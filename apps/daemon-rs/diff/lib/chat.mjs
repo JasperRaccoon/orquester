@@ -38,6 +38,12 @@ export function timeless(value) {
   return value;
 }
 
+/** The index of the chats' items: with rows that depend on the clock, only which tables hold any is certain. */
+export function filledIndex(entry) {
+  const { rows, ...rest } = entry.sqlite;
+  return { sqlite: { ...rest, filled: Object.fromEntries(Object.entries(rows).map(([name, count]) => [name, count > 0])) } };
+}
+
 /** Compares this side's answers and files the way chats need it. */
 export function forChats(d) {
   d.pick = timeless;
@@ -55,7 +61,7 @@ export function forChats(d) {
   d.pickFile = (path, entry) => {
     if (/threads\/[^/]+\/raw\.ndjson$/.test(path)) return { raw: "the provider's frames, for diagnosis" };
     if (/threads\/[^/]+\/events\.ndjson$/.test(path)) return { log: "compared by recordLog" };
-    if (/agent\/index\.sqlite$/.test(path)) { const { rows, ...rest } = entry.sqlite; return { sqlite: { ...rest, filled: Object.fromEntries(Object.entries(rows).map(([name, count]) => [name, count > 0])) } }; }
+    if (/agent\/index\.sqlite$/.test(path)) return filledIndex(entry);
     // An account's limit is noted in the words of the turn's error or of its pause, whichever came last.
     if (path === "daemon/workflow-state.json") for (const row of Object.values(entry.json?.cooldowns ?? {})) if (row.detail) row.detail = "<the limit>";
     return timeless(entry);

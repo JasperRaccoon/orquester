@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { seedProject } from "../lib/seed.mjs";
-import { providerReady } from "../lib/chat.mjs";
+import { Chat, filledIndex, providerReady, timeless } from "../lib/chat.mjs";
 import { until } from "../lib/side.mjs";
 
 const manual = (config = {}) => ({ id: "start", type: "trigger.manual", name: "Start", config });
@@ -194,7 +194,9 @@ function anyActivity(value) {
 async function gates(d) {
   const dir = seedProject(d);
   d.pick = anyActivity;
-  d.pickFile = (path, entry) => anyActivity(entry);
+  // Two readings of a CLI's context use are one when their requests fell in the same millisecond, so the rows
+  // of the agent's chat are not counted: `recordLog` compares them.
+  d.pickFile = (path, entry) => (/agent\/index\.sqlite$/.test(path) ? filledIndex(entry) : anyActivity(path === "daemon/sessions.json" ? timeless(entry) : entry));
   await d.start();
   await d.events();
   await providerReady(d, "claude");
@@ -234,8 +236,11 @@ async function gates(d) {
   const chain = [{ agent: "claude", model: "sonnet", accounts: { strategy: "least-used", includeSystem: true } }];
   const agent = await create(d, dir, "Agent", [node("Work", "agent", { prompt: { kind: "text", text: "do: write agent.txt {{ input.word }}; say Finished the work" }, chain, session: { kind: "new" } }), node("Read", "shell", { script: "cat agent.txt" })], [edge("Start", "Work"), edge("Work", "Read")]);
   await run(d, agent, "an agent block", { input: { word: "written" } });
-  await d.get("/api/sessions", { step: "the agent's tab", pick: (rows) => rows.map(({ activity, ...row }) => row) });
+  const { json: tabs } = await d.get("/api/sessions", { step: "the agent's tab", pick: (rows) => rows.map(({ activity, ...row }) => row) });
   await d.all([["POST", "/api/workflow-step-report", { summary: "x" }], ["POST", "/api/workflow-step-report", {}], ["POST", "/api/workflow-step-report", { summary: "x" }, { via: "unix" }]]);
+  const chat = new Chat(d, tabs.find((row) => row.kind === "agent-chat"), "claude");
+  await chat.idle();
+  chat.recordLog("the agent's chat");
   await d.stop();
   d.recordTree("the project", dir, { skip: (path) => path.startsWith(".git/") });
   d.recordAppdir("appdir on disk", { skip: (path) => /agent\/threads|workflow-runs?\/.*\.(log|ndjson)$/.test(path) });

@@ -17,6 +17,8 @@ export const PASSWORD_HASH = "$2b$12$3dH0opHvjohH9FfsmGmaDuHj0/S1E3nSV2D7Uk4XRlP
 const HIDDEN_HEADERS = new Set(["date", "connection", "keep-alive"]);
 /** Bus events that background checks publish whenever they finish: their moment is no promise. */
 const BACKGROUND_EVENTS = new Set(["daemon.heartbeat", "storage.changed", "agent.providers.changed", "agentProfile.changed"]);
+/** The answer of an installed CLI to `--version`, which a start asks for in the background: often before a client can listen, after it when the CLI is slow. */
+const foundVersion = ({ type, payload }) => type === "registry.changed" && payload.installState === "idle" && payload.version !== undefined;
 const TEXT_LIMIT = 200_000;
 
 /** What the agent host asks of the daemon and what background work writes to the journal, whenever it gets to it. */
@@ -260,7 +262,7 @@ export class Side {
   recordEvents(step, { drop = [], collapse = [], from = 0 } = {}) {
     const byType = {};
     for (const item of this.bus.items.slice(from)) {
-      if (BACKGROUND_EVENTS.has(item?.type) || drop.includes(item?.type) || this.dropEvent?.(item)) continue;
+      if (BACKGROUND_EVENTS.has(item?.type) || drop.includes(item?.type) || foundVersion(item ?? {}) || this.dropEvent?.(item)) continue;
       const key = `${item?.channel} ${item?.type}`;
       (byType[key] ??= []).push(item);
     }

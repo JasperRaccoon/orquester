@@ -32,9 +32,13 @@ async function knowledge(d) {
     { title: "Prune in winter", body: "Prune apple trees in late winter, before the buds open.", kind: "thread", handle: "@gardener", collections: ["Gardens"] },
     { title: "Knives", body: "A sharp knife is safer than a dull one.\n\n- stone\n- strop", collections: ["Cooking", "Tools"] }
   ];
-  // One by one: entries saved in the same millisecond are listed by their random ids.
+  // One by one, each in a millisecond of its own: entries saved in the same one are listed by their random ids.
   const saved = [];
-  for (const entry of entries) saved.push(await d.post(`${K}/save`, { entries: [entry], ...(entry.collections.includes("Tools") ? { newCollections: [{ name: "Tools", description: "What one works with" }] } : {}) }, { step: `save ${entry.title}` }));
+  for (const entry of entries) {
+    saved.push(await d.post(`${K}/save`, { entries: [entry], ...(entry.collections.includes("Tools") ? { newCollections: [{ name: "Tools", description: "What one works with" }] } : {}) }, { step: `save ${entry.title}` }));
+    const at = Date.now();
+    await until("the clock shows another millisecond", () => Date.now() > at, { everyMs: 1 });
+  }
   const ids = saved.map((answer) => answer.json?.results?.[0]?.entryId);
   await d.all([
     ["POST", `${K}/save`, { entries: [{ title: "Rest the dough", body: "Let the dough rest for thirty minutes before you roll it: the gluten relaxes.", collections: ["Cooking"] }] }],
