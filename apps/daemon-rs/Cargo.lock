@@ -3560,6 +3560,8 @@ dependencies = [
 name = "orq-repo-identities-1"
 version = "0.0.0"
 dependencies = [
+ "fastify",
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "orq-root-1",
