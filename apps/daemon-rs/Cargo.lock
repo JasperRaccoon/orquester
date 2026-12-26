@@ -2802,6 +2802,7 @@ dependencies = [
  "orq-knowledge-1",
  "orq-mcp-1",
  "orq-mcp-2",
+ "orq-mcp-3",
  "orq-mcp-4",
  "orq-mcp-7",
  "orq-mcp-catalog-1",

@@ -55,6 +55,48 @@ impl SlotPool {
     /// A slot, FIFO behind earlier waiters: taken or queued by this call, awaited or not. Fails with [`SlotAbortedError`] when `signal`
     /// aborts first.
     pub fn acquire(self: &Rc<Self>, signal: &AbortSignal, opts: AcquireOptions) -> Promise<Result<SlotRelease>> {
-        todo!()
+        if signal.aborted() {
+            return Promise::resolved(Err(SlotAbortedError.into()));
+        }
+        if opts.force || (self.held.get() < self.cap && self.queue.borrow().is_empty()) {
+            self.held.set(self.held.get() + 1);
+            return Promise::resolved(Ok(self.make_release()));
+        }
+        let entry = Rc::new(SlotWaiter { granted: Deferred::new(), signal: signal.clone(), on_abort: Cell::new(None) });
+        let granted = entry.granted.promise();
+        self.queue.borrow_mut().push_back(entry.clone());
+        let (pool, waiter) = (self.clone(), entry.clone());
+        entry.on_abort.set(Some(signal.on_abort(move |_| {
+            pool.queue.borrow_mut().retain(|other| !Rc::ptr_eq(other, &waiter));
+            waiter.granted.reject(SlotAbortedError.into());
+        })));
+        granted
+    }
+
+    fn make_release(self: &Rc<Self>) -> SlotRelease {
+        let (pool, released) = (self.clone(), Cell::new(false));
+        Rc::new(move || {
+            if released.replace(true) {
+                return;
+            }
+            pool.held.set(pool.held.get().saturating_sub(1));
+            pool.drain();
+        })
+    }
+
+    fn drain(self: &Rc<Self>) {
+        while self.held.get() < self.cap {
+            let next = self.queue.borrow_mut().pop_front();
+            let Some(next) = next else { return };
+            if let Some(id) = next.on_abort.take() {
+                next.signal.off(id);
+            }
+            self.held.set(self.held.get() + 1);
+            next.granted.resolve(Ok(self.make_release()));
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "scheduler_queue_test.rs"]
+mod scheduler_queue_test;
