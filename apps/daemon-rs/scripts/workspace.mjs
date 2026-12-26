@@ -28,7 +28,7 @@ debug = false
 opt-level = 1
 
 [profile.release]
-debug = "line-tables-only"
+strip = "debuginfo"
 panic = "unwind"
 
 [workspace.dependencies]
