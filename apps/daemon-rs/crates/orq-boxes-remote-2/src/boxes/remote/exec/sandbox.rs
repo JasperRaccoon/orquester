@@ -594,26 +594,30 @@ impl BoxAttempt {
         self.reattaching.set(true);
         let this = self.clone();
         rt::spawn(async move {
-            if let Err(error) = this.reattach_to(&connection).await {
-                this.warn("box sandbox reattach failed", error.to_string());
+            match this.reattach_to(&connection).await {
+                // Over since the stream is followed: another reattach may run by now.
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => this.warn("box sandbox reattach failed", error.to_string()),
             }
             this.reattaching.set(false);
         })
         .detach();
     }
-    async fn reattach_to(self: &Rc<Self>, connection: &Rc<dyn BoxConnection>) -> Result<()> {
+    /// True once the stream is followed again.
+    async fn reattach_to(self: &Rc<Self>, connection: &Rc<dyn BoxConnection>) -> Result<bool> {
         let procs = connection.request(box_methods::ProcList, BoxNoParams {}, BoxRequestOptions::default()).await?;
         let proc_id = self.proc_id();
         let Some(info) = procs.into_iter().find(|entry| entry.proc_id == proc_id) else {
             // Gone from the box without a stream to tell the end: what the daemon kept is all there is.
             self.finish_lost().await;
-            return Ok(());
+            return Ok(false);
         };
         if self.state.borrow().abandoned {
             // Given up before (an earlier daemon run): nothing more to read; its process is reaped.
             self.on_abandoned();
             self.finish_lost().await;
-            return Ok(());
+            return Ok(false);
         }
         let start = self.offset.get().max(info.buffer_start);
         if start > self.offset.get() {
@@ -622,13 +626,17 @@ impl BoxAttempt {
             self.enqueue(async move { this.stderr.note(&format!("{lost} bytes of output were lost while the daemon was away.")).await });
         }
         let proc = connection.attach(&proc_id, start)?;
-        if wait_spawned(&*proc).await.is_err() {
+        let (this, running) = (self.clone(), proc.clone());
+        let followed = wait_spawned(&*proc, move || {
+            this.reattaching.set(false);
+            this.pump(&running, start);
+        });
+        if followed.await.is_err() {
             // The box no longer has the process: what the daemon kept is all there is.
             self.finish_lost().await;
-            return Ok(());
+            return Ok(false);
         }
-        self.pump(&proc, start);
-        Ok(())
+        Ok(true)
     }
     fn on_abandoned(&self) {
         if let Some(runner) = self.runner.upgrade() {
@@ -997,7 +1005,8 @@ impl BoxRunner {
         let spawned = async {
             let options = BoxExecOptions { command: command.to_owned(), args, cwd: Some(cwd), env: Some(env), detach: Some(detach), ..Default::default() };
             let proc = connection.exec(options)?;
-            wait_spawned(&*proc).await?;
+            let (following, running) = (attempt.clone(), proc.clone());
+            wait_spawned(&*proc, move || following.pump(&running, 0)).await?;
             Ok::<_, Error>(proc)
         };
         let proc = match spawned.await {
@@ -1012,7 +1021,6 @@ impl BoxRunner {
                 });
             }
         };
-        attempt.pump(&proc, 0);
         match input {
             Some(input) => proc.stdin().end_with(input),
             None => proc.stdin().end(),

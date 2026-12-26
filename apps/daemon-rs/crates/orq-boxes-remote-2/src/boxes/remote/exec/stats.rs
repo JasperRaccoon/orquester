@@ -4,8 +4,7 @@
 //! the plugin page. A user-authenticated route like the plugin's others; it reveals nothing secret. 404 for an unknown box, 409
 //! `BOX_NOT_READY` while it is away or destroyed, 502 `BOX_ERROR` when the box does not answer.
 use fastify::{Fastify, Payload};
-use orq_api_5::api_pkg::{BoxNoParams, box_methods};
-use orq_boxes_1::boxes::contracts::{BoxConnectionExt, BoxHub, BoxRegistry, BoxRequestOptions};
+use orq_boxes_1::boxes::contracts::{BoxHub, BoxRegistry, BoxRequestOptions};
 use serde_json::json;
 use std::rc::Rc;
 
@@ -33,7 +32,8 @@ pub fn register_box_stats_route(app: &Fastify, deps: BoxStatsRouteDeps) {
             let Some(connection) = connection else {
                 return reply.code(409).send(json!({ "code": "BOX_NOT_READY", "message": "The box is not connected right now." }));
             };
-            match connection.request(box_methods::SysStats, BoxNoParams {}, BoxRequestOptions { timeout_ms: Some(10_000), ..Default::default() }).await {
+            // The box's answer as it is: a newer `orq-agent` may report more.
+            match connection.request_value("sys.stats", json!({}), BoxRequestOptions { timeout_ms: Some(10_000), ..Default::default() }).await {
                 Ok(stats) => Ok(Payload::json(&stats)),
                 Err(error) => {
                     let message = format!("The box did not report its stats: {}", error.message());

@@ -1,5 +1,6 @@
 //! Port of apps/daemon/src/boxes/remote/exec/sandbox.test.ts
 use super::*;
+use crate::boxes::remote::exec::run::run_test::short_process;
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_boxes_remote_1::boxes::remote::exec::testing::{
     FakeAgentConnection, FakeAgentConnectionOptions, FakeBoxes, FakeProcHandlers, FakeProcStream, box_record, fake_agent_connection, fake_boxes,
@@ -187,6 +188,17 @@ async fn a_box_that_is_not_connected_fails_the_spawn_with_box_not_ready() {
     r.connection.set_connected(false);
     let refused = r.runner.spawn(dirs.request(SandboxKind::Shell, "true").await).await.unwrap_err();
     assert!(refused.message().contains("not connected"), "{refused}");
+}
+
+/// Not in the TS suite: a block over at once, whose start and end the link reports in one read.
+#[rt::test]
+async fn a_block_whose_exit_arrives_with_its_spawn_still_ends() {
+    let dirs = Dirs::new().await;
+    let r = local_rig(&dirs);
+    r.connection.exec.replace(Rc::new(|_| Ok(short_process("done\n", 4))));
+    let (exit, stdout, _) = r.run(dirs.request(SandboxKind::Shell, "echo done; exit 4").await).await;
+    assert_eq!((exit.code, exit.timed_out, exit.interrupted), (Some(4), false, None));
+    assert_eq!(stdout, "done\n");
 }
 
 // code blocks in a box

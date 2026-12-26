@@ -1,5 +1,6 @@
 //! Port of apps/daemon/src/boxes/remote/exec/terminals.test.ts
 use super::*;
+use crate::boxes::remote::exec::run::run_test::short_process;
 use orq_boxes_1::boxes::contracts::SessionToolingContribution;
 use orq_boxes_client_1::boxes::testing::BoxSysInfoOverrides;
 use orq_boxes_remote_1::boxes::remote::exec::testing::{
@@ -279,6 +280,18 @@ async fn a_box_projects_terminal_runs_a_detached_login_shell_in_the_box() {
     assert_eq!(r.sessions.get(id).unwrap().cols, 120);
     assert!(r.host.persisted.get() > 0, "box records are persisted through the host's index writer");
     assert_eq!(r.sessions.list(Some(PROJECT)).iter().map(|session| &session.id).collect::<Vec<_>>(), [id]);
+}
+
+/// Not in the TS suite: a shell over at once, whose start and end the link reports in one read.
+#[rt::test]
+async fn a_shell_whose_exit_arrives_with_its_spawn_ends_the_tab() {
+    let r = rig(RigOptions::default());
+    r.connection.exec.replace(Rc::new(|_| Ok(short_process("bye\n", 3))));
+    let exited = once(&r.sessions.lifecycle.exited);
+    let summary = r.sessions.create(shell(Some(PROJECT))).await.unwrap();
+    let ended = exited.await;
+    assert_eq!((ended.id.as_str(), ended.status, ended.exit_code), (summary.id.as_str(), SessionStatus::Exited, Some(3)));
+    assert_eq!(r.sessions.buffer(&summary.id), "bye\n");
 }
 
 /// "with tmux in the box the shell is a private tmux session; close kills it"

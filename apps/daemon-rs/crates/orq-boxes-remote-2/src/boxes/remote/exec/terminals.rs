@@ -468,15 +468,16 @@ impl BoxTerminalManager {
             detach: Some(BoxDetachSpec { proc_id: session.id.clone(), buffer_bytes: None }),
             ..Default::default()
         })?;
-        wait_spawned(&*proc).await?;
-        self.wire(session, proc, 0);
-        Ok(())
+        let (this, session, running) = (self.clone(), session.clone(), proc.clone());
+        wait_spawned(&*proc, move || this.wire(&session, running, 0)).await
     }
 
     /// The process's listeners hold neither it nor the terminal.
     fn wire(self: &Rc<Self>, session: &Rc<BoxTerminal>, proc: Rc<dyn BoxProcess>, start_offset: i64) {
         let own = Rc::downgrade(&proc);
         session.proc.replace(Some(proc.clone()));
+        // A reattach that led here is over: the stream may already fail and need another.
+        session.reattaching.set(false);
         session.offset.set(start_offset);
         let decoder = Rc::new(RefCell::new(StringDecoder::new()));
         for stream in [proc.stdout(), proc.stderr()] {
@@ -604,20 +605,26 @@ impl BoxTerminalManager {
         }
         let Some(connection) = self.connection(&session.box_id) else { return };
         session.reattaching.set(true);
-        if let Err(error) = self.try_reattach(session, &connection).await {
+        match self.try_reattach(session, &connection).await {
+            // Over since `wire`: another reattach may run by now.
+            Ok(true) => return,
+            Ok(false) => {}
             // Stays running; the next connect tries again.
-            self.warn("box terminal reattach failed", [("sessionId", &session.id), ("boxId", &session.box_id), ("error", error.message())]);
+            Err(error) => {
+                self.warn("box terminal reattach failed", [("sessionId", &session.id), ("boxId", &session.box_id), ("error", error.message())]);
+            }
         }
         session.reattaching.set(false);
     }
-    async fn try_reattach(self: &Rc<Self>, session: &Rc<BoxTerminal>, connection: &Rc<dyn BoxConnection>) -> Result<()> {
+    /// True once the terminal's stream is wired again.
+    async fn try_reattach(self: &Rc<Self>, session: &Rc<BoxTerminal>, connection: &Rc<dyn BoxConnection>) -> Result<bool> {
         let id = &session.id;
         let procs = match connection.request(box_methods::ProcList, BoxNoParams {}, Default::default()).await {
             Ok(procs) => procs,
             Err(_) => connection.detached_procs(),
         };
         if !self.owns(session) {
-            return Ok(());
+            return Ok(false);
         }
         // A process a restarted orq-agent lost (stopped, its output gone) cannot be attached: as if it were not listed.
         if let Some(info) = procs.iter().find(|proc| proc.proc_id == *id && proc.lost.is_none()) {
@@ -628,28 +635,35 @@ impl BoxTerminalManager {
                 session.buffer.borrow_mut().clear();
             }
             let proc = connection.attach(id, start)?;
-            wait_spawned(&*proc).await?;
-            if !self.owns(session) {
-                proc.kill(Some(SIGHUP));
-                return Ok(());
-            }
-            session.offset_known.set(true);
-            self.wire(session, proc.clone(), start);
-            // The tab may have been resized while the stream was gone (the resize then reached no process): the PTY gets the tab's
-            // size again.
-            let (cols, rows) = {
-                let summary = session.summary.borrow();
-                (summary.cols, summary.rows)
-            };
-            proc.resize(cols, rows);
-            return Ok(());
+            let (this, terminal, running) = (self.clone(), session.clone(), proc.clone());
+            let wired = Rc::new(Cell::new(false));
+            let rewired = wired.clone();
+            wait_spawned(&*proc, move || {
+                if !this.owns(&terminal) {
+                    running.kill(Some(SIGHUP));
+                    return;
+                }
+                rewired.set(true);
+                terminal.offset_known.set(true);
+                this.wire(&terminal, running.clone(), start);
+                // The tab may have been resized while the stream was gone (the resize then reached no process): the PTY gets the
+                // tab's size again.
+                let (cols, rows) = {
+                    let summary = terminal.summary.borrow();
+                    (summary.cols, summary.rows)
+                };
+                running.resize(cols, rows);
+            })
+            .await?;
+            return Ok(wired.get());
         }
         if connection.sys().tmux && tmux_alive(connection, id).await {
-            return self.spawn(session, connection).await;
+            self.spawn(session, connection).await?;
+            return Ok(true);
         }
         // Its shell ended while nobody watched (or the box restarted without tmux).
         self.mark_exited(session, None);
-        Ok(())
+        Ok(false)
     }
 
     async fn on_box_connected(self: &Rc<Self>, box_id: &str) {

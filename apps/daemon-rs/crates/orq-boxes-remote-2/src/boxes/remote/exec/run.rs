@@ -101,8 +101,12 @@ impl ErrorClass for BoxRunError {
 
 /// Returns once a box process is running; fails with its spawn error (or an exit before it ran). Await it before anything else
 /// awaits: its listeners are attached on the first poll.
-pub async fn wait_spawned(proc: &dyn BoxProcess) -> Result<()> {
+///
+/// `listen` runs within the spawn event: attach the listeners of what follows there, not after the await. JS resumes after
+/// `await waitSpawned(proc)` before the link reports anything more; a task here may resume only after the exit of a short process.
+pub async fn wait_spawned(proc: &dyn BoxProcess, listen: impl FnOnce() + 'static) -> Result<()> {
     if proc.pid().is_some() {
+        listen();
         return Ok(());
     }
     let settled: Deferred<Result<()>> = Deferred::new();
@@ -112,8 +116,12 @@ pub async fn wait_spawned(proc: &dyn BoxProcess) -> Result<()> {
         Rc::new(move || listening.take().iter().for_each(Subscription::off))
     };
     let (clean, spawned) = (cleanup.clone(), settled.clone());
+    let listen = Cell::new(Some(listen));
     let on_spawn = proc.on_spawn(move || {
         clean();
+        if let Some(listen) = listen.take() {
+            listen();
+        }
         spawned.resolve(Ok(()));
     });
     let (clean, failed) = (cleanup.clone(), settled.clone());
@@ -286,3 +294,7 @@ pub async fn run_in_box(connection: &dyn BoxConnection, file: &str, args: &[impl
     drop(child);
     settled.promise().await
 }
+
+#[cfg(test)]
+#[path = "run_test.rs"]
+pub(super) mod run_test;

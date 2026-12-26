@@ -117,7 +117,7 @@ fn refuse(res: &ServerResponse, status: i64, message: &str) {
         res.destroy();
         return;
     }
-    let body = json!({ "message": message }).to_string();
+    let body = rt::json::stringify(&json!({ "message": message }));
     let length = body.len().to_string();
     let head = [("content-type", "application/json; charset=utf-8"), ("content-length", &length), ("connection", "close")];
     match res.write_head(status, head) {
