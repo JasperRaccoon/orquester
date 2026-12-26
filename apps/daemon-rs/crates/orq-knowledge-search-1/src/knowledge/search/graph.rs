@@ -1409,7 +1409,7 @@ impl KnowledgeGraph {
         };
         let groups: Vec<Vec<String>> = terms.iter().map(|term| vec![term.clone()]).collect();
         let mut best: IndexMap<String, f64> = IndexMap::new();
-        for hit in view.snapshot.bm25.search(&groups, &accept, limit + view.snapshot.extra_search_keys) {
+        for hit in view.snapshot.bm25.search(&groups, &accept, limit.saturating_add(view.snapshot.extra_search_keys)) {
             let id = hit.key.split_once('\0').map_or(hit.key.as_str(), |(id, _)| id);
             if !best.contains_key(id) {
                 best.insert(id.to_owned(), hit.score);

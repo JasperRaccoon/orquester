@@ -2,6 +2,7 @@
 //!
 //! An in-memory [`KnowledgeVectorIndex`] for tests: chunk vectors set by hand, the port's semantics (accept before score, L2-normalized entry
 //! means, a generation bumped on every change), with generation changes matching the production port.
+use super::concept_vectors::dot;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeChunkScore, KnowledgeVectorHit, KnowledgeVectorIndex, KnowledgeVectorSpan, KnowledgeVectorThresholds};
@@ -16,10 +17,6 @@ fn normalize(vector: &[f32]) -> Rc<[f32]> {
     let norm = vector.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
     let norm = if norm == 0.0 { 1.0 } else { norm };
     vector.iter().map(|x| (f64::from(*x) / norm) as f32).collect()
-}
-
-fn dot(a: &[f32], b: &[f32]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| f64::from(*x) * f64::from(*y)).sum()
 }
 
 /// Where the fake says chunk `i` is in the body.
@@ -155,3 +152,7 @@ impl KnowledgeVectorIndex for FakeVectorIndex {
         self.changes.get()
     }
 }
+
+#[cfg(test)]
+#[path = "fake_vector_index_test.rs"]
+mod fake_vector_index_test;
