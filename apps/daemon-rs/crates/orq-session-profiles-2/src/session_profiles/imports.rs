@@ -17,8 +17,8 @@
 //!   (`plugins/<itemId>/`). Provenance (marketplace, version, commit, URL) is recorded on the item.
 //! - **Export / import a profile**: `export.rs`.
 //!
-//! Every temp directory lives under `work_dir` (Agent config's imports dir, whose import store sweeps leftovers) and is removed here once the
-//! store has copied it.
+//! Every temp directory lives under `work_dir` (Agent config's imports dir, whose import store sweeps a leaked one after its TTL) and is
+//! removed when the request ends. Portable items carry REAL secret values: never logged, never returned.
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_1::agent_profile::convert::{
@@ -62,9 +62,8 @@ use rt::{Error, str16};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// What Import from Global and the plugin flow read of an agent's Global setup. The daemon passes its `AgentProfileService`
-/// (`agent_profile/service.rs`, whose methods of these names it is; the impl belongs in
-/// orq-agent-profile-2, which this crate does not reach); tests put a fake here.
+/// What Import from Global and the plugin flow read of an agent's Global setup: the `AgentProfileService`, which implements it in
+/// `agent_profile/service.rs`.
 #[async_trait(?Send)]
 pub trait SessionProfileGlobalConfig {
     /// The agent's items and instructions as they are now.
@@ -274,8 +273,8 @@ struct ClonedSource {
     r#ref: Option<String>,
 }
 
-/// Fills profiles, shared as the `Rc` [`new`](Self::new) answers. A method that writes spawns its work with its own `Rc`, so the store
-/// mutation and the removal of its temp trees finish even when the caller drops the future.
+/// Fills profiles, shared as the `Rc` [`new`](Self::new) answers. A method that writes spawns its work with its own `Rc`, so a scan,
+/// the store mutation and the removal of its temp trees finish even when the caller drops the future.
 pub struct SessionProfileImports {
     store: Rc<SessionProfileStore>,
     global: Rc<dyn SessionProfileGlobalConfig>,
@@ -427,17 +426,26 @@ impl SessionProfileImports {
     // Git / .zip / .md
 
     /// Clones `url` and lists its candidates; only this profile can take the scan.
-    pub async fn scan_git(&self, profile_id: &str, url: &str) -> rt::Result<ProfileImportScanResponse> {
-        self.store.read(profile_id).await?;
-        let scan = self.scanner.scan_git(url).await?;
-        self.opened(profile_id, scan).await
+    pub async fn scan_git(self: &Rc<Self>, profile_id: &str, url: &str) -> rt::Result<ProfileImportScanResponse> {
+        let (this, profile_id, url) = (self.clone(), profile_id.to_owned(), url.to_owned());
+        rt::spawn(async move {
+            this.store.read(&profile_id).await?;
+            let scan = this.scanner.scan_git(&url).await?;
+            this.opened(&profile_id, scan).await
+        })
+        .await
     }
 
     /// Lists an upload's candidates. `file_path` stays the caller's (the upload route deletes it).
-    pub async fn scan_upload(&self, profile_id: &str, name: &str, file_path: &str) -> rt::Result<ProfileImportScanResponse> {
-        self.store.read(profile_id).await?;
-        let scan = self.scanner.scan_upload(name, file_path).await?;
-        self.opened(profile_id, scan).await
+    pub async fn scan_upload(self: &Rc<Self>, profile_id: &str, name: &str, file_path: &str) -> rt::Result<ProfileImportScanResponse> {
+        let (this, profile_id) = (self.clone(), profile_id.to_owned());
+        let (name, file_path) = (name.to_owned(), file_path.to_owned());
+        rt::spawn(async move {
+            this.store.read(&profile_id).await?;
+            let scan = this.scanner.scan_upload(&name, &file_path).await?;
+            this.opened(&profile_id, scan).await
+        })
+        .await
     }
 
     /// Refusals decided before an upload is read (a missing profile).
@@ -937,18 +945,19 @@ fn with_notes(mut notes: Vec<String>, result: ImportedStoredItems) -> StoredImpo
     StoredImportResult { profile, item_ids, notes }
 }
 
-/// The stored values of `keys`, in their order; a key without one goes to `missing`.
+/// The stored values of `keys`, in the order a JS object has them; a key without one goes to `missing`.
 fn pick(keys: Option<&[String]>, values: Option<&IndexMap<String, String>>, missing: &mut Vec<String>) -> IndexMap<String, String> {
-    let mut out = IndexMap::new();
+    let mut out = Map::new();
     for key in keys.unwrap_or_default() {
         match values.and_then(|values| values.get(key)) {
             Some(value) => {
-                out.insert(key.clone(), value.clone());
+                out.insert(key.clone(), value.as_str().into());
             }
             None => missing.push(key.clone()),
         }
     }
-    out
+    json::order_keys(&mut out);
+    out.into_iter().filter_map(|(key, value)| Some((key, value.as_str()?.to_owned()))).collect()
 }
 
 /// `"<kind>:<name>"` of the profile's readable items.
@@ -1012,3 +1021,7 @@ async fn remove_all(paths: &[String]) {
         let _ = fs::rm(path, RmOptions::RECURSIVE_FORCE).await;
     }
 }
+
+#[cfg(test)]
+#[path = "imports_test.rs"]
+mod imports_test;
