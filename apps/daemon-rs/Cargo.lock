@@ -2381,6 +2381,7 @@ dependencies = [
 name = "orq-api-agent-chat-7"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-api-agent-chat-2",
  "orq-api-agent-chat-4",
  "rt",
