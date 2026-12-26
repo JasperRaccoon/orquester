@@ -29,6 +29,11 @@ pub const TAILNET_MACHINE_ID_PREFIX: &str = "ts:";
 /// Prefix of a paired machine with no tailnet peer: `box:<boxId>`.
 pub const BOX_MACHINE_ID_PREFIX: &str = "box:";
 
+/// Whether `part` holds only the characters a StableID or box id may hold in a machine id.
+fn is_machine_id_part(part: &str) -> bool {
+    rt::re!(r"^[A-Za-z0-9._-]{1,128}$").test(part)
+}
+
 /// What a machine id names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -40,18 +45,30 @@ pub enum MachineIdParts {
 /// A tailnet peer's id; an error for anything that is no StableID. A paired machine matched to a peer takes this id; its
 /// `machines.json` record moves from the `box:` key to it on first match (the record's `byoBoxId` keeps the link).
 pub fn tailnet_machine_id(stable_id: &str) -> rt::Result<String> {
-    todo!()
+    if !is_machine_id_part(stable_id) {
+        return Err(rt::Error::new(format!("Not a Tailscale StableID: {}", rt::json::stringify(stable_id))));
+    }
+    Ok(format!("{TAILNET_MACHINE_ID_PREFIX}{stable_id}"))
 }
 
 /// A paired machine's id while no tailnet peer matches it; an error for anything that is no box id. Same form as its
 /// device-host id.
 pub fn box_machine_id(box_id: &str) -> rt::Result<String> {
-    todo!()
+    if !is_machine_id_part(box_id) {
+        return Err(rt::Error::new(format!("Not a box id: {}", rt::json::stringify(box_id))));
+    }
+    Ok(format!("{BOX_MACHINE_ID_PREFIX}{box_id}"))
 }
 
 /// Parse a machine id; `None` for anything else (callers answer `MACHINE_NOT_FOUND`).
 pub fn parse_machine_id(id: &str) -> Option<MachineIdParts> {
-    todo!()
+    if let Some(stable_id) = id.strip_prefix(TAILNET_MACHINE_ID_PREFIX) {
+        return is_machine_id_part(stable_id).then(|| MachineIdParts::Tailnet { stable_id: stable_id.to_string() });
+    }
+    if let Some(box_id) = id.strip_prefix(BOX_MACHINE_ID_PREFIX) {
+        return is_machine_id_part(box_id).then(|| MachineIdParts::Box { box_id: box_id.to_string() });
+    }
+    None
 }
 
 // Facts and states
@@ -90,7 +107,12 @@ impl std::ops::Index<MachineOs> for MachineOsLabels {
 
 /// [`MachineOs`] of a Tailscale status `OS` string (`linux`, `macOS`, `windows`, `iOS`, …).
 pub fn machine_os_of_tailscale(os: Option<&str>) -> MachineOs {
-    todo!()
+    match rt::str16::trim(os.unwrap_or("")).to_lowercase().as_str() {
+        "linux" => MachineOs::Linux,
+        "macos" | "darwin" => MachineOs::Macos,
+        "windows" => MachineOs::Windows,
+        _ => MachineOs::Other,
+    }
 }
 
 /// [`MachineOs`] of an `orq-agent`-reported [`BoxOs`].
@@ -484,3 +506,7 @@ string_enum! {
         MachineUnsupported = "MACHINE_UNSUPPORTED",
     }
 }
+
+#[cfg(test)]
+#[path = "machines_test.rs"]
+mod machines_test;
