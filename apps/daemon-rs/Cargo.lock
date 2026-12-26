@@ -1400,6 +1400,7 @@ dependencies = [
 name = "orq-adapter-claude-6"
 version = "0.0.0"
 dependencies = [
+ "claude-sdk",
  "indexmap",
  "orq-adapter-claude-1",
  "orq-adapter-claude-2",
@@ -1409,9 +1410,9 @@ dependencies = [
  "orq-adapters-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-orchestration-1",
+ "orq-agent-host-support-1",
  "orq-api-agent-chat-13",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -3329,6 +3330,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
