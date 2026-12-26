@@ -5,9 +5,9 @@
 //! Only the store may assign `seq`, so everything built here is an [`AppendableDomainEvent`] (its `seq` is 0 and means nothing).
 use super::runtime_seams::{Clock, IdGen};
 use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEventBody, DomainEventMetadata, RuntimeItemStatus, ThreadActivityItem, ThreadActivityTone};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEventBase, DomainEventBody, DomainEventMetadata, RuntimeItemStatus, ThreadActivityItem, ThreadActivityTone};
 use rt::Error;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
 /// What a caller may set on the envelope; the default is `{}`.
@@ -22,7 +22,6 @@ pub struct EventBuilderOptions {
 
 /// TS's `buildEvent` function, called as [`BuildEvent::build`]. A clone shares the clock and the id source.
 #[derive(Clone)]
-#[allow(dead_code)]
 pub struct BuildEvent {
     clock: Rc<dyn Clock>,
     ids: Rc<dyn IdGen>,
@@ -36,8 +35,16 @@ pub fn create_event_builder(clock: Rc<dyn Clock>, ids: Rc<dyn IdGen>) -> BuildEv
 impl BuildEvent {
     /// One event of `thread_id`. `body` is TS's `type` and `payload` in one: any `Thread…Payload` converts into it.
     pub fn build(&self, thread_id: &str, body: impl Into<DomainEventBody>, options: EventBuilderOptions) -> AppendableDomainEvent {
-        let _ = (thread_id, body.into(), options);
-        todo!()
+        let base = DomainEventBase {
+            seq: 0,
+            event_id: self.ids.event_id(),
+            thread_id: thread_id.to_owned(),
+            occurred_at: options.occurred_at.unwrap_or_else(|| self.clock.now_iso()),
+            command_id: options.command_id,
+            causation_event_id: options.causation_event_id,
+            metadata: options.metadata,
+        };
+        AppendableDomainEvent::new(base, body)
     }
 }
 
@@ -57,8 +64,20 @@ pub struct MakeActivityInput {
 
 /// An activity row the host writes itself.
 pub fn make_activity(input: MakeActivityInput) -> ThreadActivityItem {
-    let _ = input;
-    todo!()
+    ThreadActivityItem {
+        id: input.id,
+        tone: input.tone,
+        activity_kind: input.activity_kind,
+        summary: input.summary,
+        payload: input.payload,
+        turn_id: input.turn_id,
+        agent_id: None,
+        parent_tool_use_id: None,
+        status: input.status,
+        updated_at: input.created_at.clone(),
+        created_at: input.created_at,
+        extra: Map::new(),
+    }
 }
 
 /// [`CancelledRequestInput::kind`].
@@ -84,12 +103,20 @@ pub struct CancelledRequestInput {
 /// "Question cancelled", never the provider's "resolved" or "submitted", which would say someone answered. Its id is the request's own,
 /// prefixed, and the resolution kind closes the request in the fold for good (`closed_request_ids`).
 pub fn cancelled_request_activity(input: CancelledRequestInput) -> ThreadActivityItem {
-    let _ = input;
-    todo!()
+    let approval = input.kind == CancelledRequestKind::Approval;
+    make_activity(MakeActivityInput {
+        id: format!("settle-cancel:{}", input.request_id),
+        tone: ThreadActivityTone::Info,
+        activity_kind: if approval { "approval.resolved" } else { "user-input.resolved" }.to_owned(),
+        summary: if approval { "Request cancelled" } else { "Question cancelled" }.to_owned(),
+        payload: if approval { json!({ "requestId": input.request_id, "decision": "cancel" }) } else { json!({ "requestId": input.request_id }) },
+        turn_id: input.turn_id,
+        created_at: input.created_at,
+        status: None,
+    })
 }
 
 /// Flatten a failure into the one-line detail an activity carries: its message.
 pub fn describe_failure(error: &Error) -> String {
-    let _ = error;
-    todo!()
+    error.message().to_owned()
 }

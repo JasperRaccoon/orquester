@@ -7,6 +7,7 @@
 //! serial path uses. Keeping them here means a test can drive the whole orchestration without a timer.
 use rt::crypto::random_uuid;
 use rt::date::Date;
+use rt::promise::after_microtasks;
 use rt::{Promise, Result};
 use std::cell::RefCell;
 use std::future::Future;
@@ -70,7 +71,6 @@ pub fn create_deferred<T: Clone>() -> Deferred<T> {
 ///
 /// A clone is the same queue.
 #[derive(Clone)]
-#[allow(dead_code)]
 pub struct SerialQueue {
     /// Settles when the last task queued has finished, whatever its outcome.
     tail: Rc<RefCell<Promise<()>>>,
@@ -90,12 +90,40 @@ impl SerialQueue {
         T: Clone + 'static,
         F: Future<Output = Result<T>> + 'static,
     {
-        let _ = task;
-        todo!()
+        let previous = self.tail.borrow().clone();
+        let result = rt::spawn(async move {
+            // `then` never calls back on the caller's stack, a settled tail included.
+            after_microtasks(1).await;
+            previous.await;
+            task().await
+        });
+        let finished = result.clone();
+        *self.tail.borrow_mut() = rt::spawn(async move {
+            let _ = finished.await;
+        });
+        result
     }
 
     /// Resolves when the queue is empty and the running task has finished (§9), tasks queued by tasks included.
     pub fn drain(&self) -> Promise<()> {
-        todo!()
+        let queue = self.clone();
+        rt::spawn(async move {
+            // Tasks queued by tasks: keep draining until the tail stops moving.
+            let mut previous: Option<Promise<()>> = None;
+            loop {
+                let tail = queue.tail.borrow().clone();
+                if previous.as_ref().is_some_and(|seen| seen.ptr_eq(&tail)) {
+                    return;
+                }
+                previous = Some(tail.clone());
+                // Awaiting a settled promise yields too: a task queued right after this call is still waited for.
+                after_microtasks(1).await;
+                tail.await;
+            }
+        })
     }
 }
+
+#[cfg(test)]
+#[path = "runtime_seams_test.rs"]
+mod runtime_seams_test;

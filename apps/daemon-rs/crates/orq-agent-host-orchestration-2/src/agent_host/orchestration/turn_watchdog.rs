@@ -21,8 +21,10 @@
 //!   later instead of cancelling.
 use super::runtime_seams::Clock;
 use indexmap::IndexSet;
-use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeEvent;
-use rt::time::Timer;
+use orq_agent_host_support_2::agent_host::support::deadline::TURN_LIVENESS_WINDOWS;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeEvent, RuntimeEventBody, is_tool_lifecycle_item_type};
+use rt::num::round_i64;
+use rt::time::{Timer, set_timeout};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -57,7 +59,6 @@ pub struct TurnWatchdogOptions {
 }
 
 #[derive(Default)]
-#[allow(dead_code)]
 struct WatchdogState {
     turn_id: Option<String>,
     observed_progress: bool,
@@ -68,7 +69,6 @@ struct WatchdogState {
 }
 
 /// One thread's watchdog. An armed timer keeps it alive, as its closure does in TS: [`TurnWatchdog::stop`] it before dropping it.
-#[allow(dead_code)]
 pub struct TurnWatchdog {
     options: TurnWatchdogOptions,
     state: RefCell<WatchdogState>,
@@ -82,18 +82,174 @@ pub fn create_turn_watchdog(options: TurnWatchdogOptions) -> Rc<TurnWatchdog> {
 impl TurnWatchdog {
     /// Feed every runtime event for this thread, in order.
     pub fn observe(self: &Rc<Self>, event: &RuntimeEvent) {
-        let _ = event;
-        todo!()
+        match &event.body {
+            RuntimeEventBody::TurnStarted(_) => {
+                let now = self.now();
+                {
+                    let mut state = self.state.borrow_mut();
+                    if event.turn_id.is_some() {
+                        state.turn_id.clone_from(&event.turn_id);
+                    }
+                    state.observed_progress = false;
+                    state.open_tools.clear();
+                    state.last_activity_at = now;
+                }
+                // The deadline does not start until the protocol produces observable progress, so `turn.started` alone does not arm it.
+                self.disarm();
+            }
+            RuntimeEventBody::TurnCompleted(_) | RuntimeEventBody::TurnAborted(_) | RuntimeEventBody::SessionExited(_) => self.stop(),
+            RuntimeEventBody::ItemStarted(payload) => {
+                if let Some(item_id) = present(&event.item_id)
+                    && is_tool_lifecycle_item_type(payload.item_type.as_str())
+                {
+                    self.state.borrow_mut().open_tools.insert(item_id.to_owned());
+                }
+                self.touch();
+            }
+            RuntimeEventBody::ItemCompleted(_) => {
+                if let Some(item_id) = present(&event.item_id) {
+                    self.state.borrow_mut().open_tools.swap_remove(item_id);
+                }
+                self.touch();
+            }
+            RuntimeEventBody::RequestOpened(_) | RuntimeEventBody::UserInputRequested(_) => {
+                if let Some(request_id) = present(&event.request_id) {
+                    self.state.borrow_mut().open_requests.insert(request_id.to_owned());
+                }
+                // Paused: a turn waiting on a human is not a stalled turn.
+                self.disarm();
+                let now = self.now();
+                let mut state = self.state.borrow_mut();
+                state.last_activity_at = now;
+                state.observed_progress = true;
+            }
+            RuntimeEventBody::RequestResolved(_) | RuntimeEventBody::UserInputResolved(_) => {
+                if let Some(request_id) = present(&event.request_id) {
+                    self.state.borrow_mut().open_requests.swap_remove(request_id);
+                }
+                self.touch();
+            }
+            _ => self.touch(),
+        }
     }
 
     /// Forget the turn and its timer; a later event starts it over.
     pub fn stop(&self) {
-        todo!()
+        {
+            let mut state = self.state.borrow_mut();
+            state.turn_id = None;
+            state.observed_progress = false;
+            state.open_tools.clear();
+            state.open_requests.clear();
+        }
+        self.disarm();
+    }
+
+    fn now(&self) -> i64 {
+        self.options.clock.now().ms().unwrap_or(0)
+    }
+
+    fn paused(&self) -> bool {
+        !self.state.borrow().open_requests.is_empty()
+    }
+
+    fn normal_window_ms(&self) -> i64 {
+        if self.state.borrow().open_tools.is_empty() { TURN_LIVENESS_WINDOWS.idle_ms } else { TURN_LIVENESS_WINDOWS.active_tool_ms }
+    }
+
+    fn window_ms(&self) -> i64 {
+        let normal = self.normal_window_ms();
+        // Never shorter than the normal window: a goal only ever buys time.
+        if self.options.is_goal_active.as_ref().is_some_and(|active| active()) { TURN_LIVENESS_WINDOWS.goal_ms.max(normal) } else { normal }
+    }
+
+    fn disarm(&self) {
+        let handle = self.state.borrow_mut().handle.take();
+        if let Some(handle) = handle {
+            handle.clear();
+        }
+    }
+
+    fn arm(self: &Rc<Self>) {
+        self.disarm();
+        let watching = {
+            let state = self.state.borrow();
+            state.turn_id.is_some() && state.observed_progress
+        };
+        if !watching || self.paused() {
+            return;
+        }
+        let elapsed = self.now() - self.state.borrow().last_activity_at;
+        // Never sleep past the NORMAL window on the goal's word (goals §5.2): the goal row lands after the event that armed this timer (the
+        // watchdog observes an event before ingestion folds it), so a goal that just ended still reads active here. Every wake re-reads the
+        // window; a goal that is still active simply re-arms.
+        self.wake_after((self.window_ms() - elapsed).max(0).min(self.normal_window_ms()));
+    }
+
+    fn wake_after(self: &Rc<Self>, ms: i64) {
+        let me = self.clone();
+        let handle = set_timeout(ms, move || me.expire()).unref();
+        self.state.borrow_mut().handle = Some(handle);
+    }
+
+    fn expire(self: &Rc<Self>) {
+        self.state.borrow_mut().handle = None;
+        // Re-check the pause immediately before cancelling: a request may have opened while the timer was sleeping.
+        let turn_id = self.state.borrow().turn_id.clone();
+        let Some(turn_id) = turn_id.filter(|_| !self.paused()) else {
+            self.arm();
+            return;
+        };
+        let since_activity = self.now() - self.state.borrow().last_activity_at;
+        // The window that expired, read before the open tools are forgotten, so the message names the limit that actually applied.
+        let expired = self.window_ms();
+        if since_activity < expired {
+            self.arm();
+            return;
+        }
+        if self.options.waiting_on_user.as_ref().is_some_and(|waiting| waiting()) {
+            // A card the user still holds (an earlier turn's, which this turn's own pause no longer knows) is never a stall: look again a
+            // normal window later (no timer sleeps past one on the goal's word).
+            self.wake_after(self.normal_window_ms());
+            return;
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            state.turn_id = None;
+            state.observed_progress = false;
+            state.open_tools.clear();
+        }
+        (self.options.on_stalled)(StalledTurn {
+            thread_id: self.options.thread_id.clone(),
+            turn_id,
+            elapsed_ms: since_activity,
+            window_ms: expired,
+        });
+    }
+
+    fn touch(self: &Rc<Self>) {
+        let now = self.now();
+        {
+            let mut state = self.state.borrow_mut();
+            state.last_activity_at = now;
+            state.observed_progress = true;
+        }
+        self.arm();
     }
 }
 
 /// The message a stalled turn is settled with (§3.1).
 pub fn stalled_turn_message(elapsed_ms: i64, window_ms: i64) -> String {
-    let _ = (elapsed_ms, window_ms);
-    todo!()
+    let minutes = round_i64(window_ms as f64 / 60_000.0).max(1);
+    let elapsed_minutes = round_i64(elapsed_ms as f64 / 60_000.0).max(1);
+    format!("The agent produced no activity for {elapsed_minutes} minutes (the limit is {minutes}). The turn was cancelled.")
 }
+
+/// JS truthiness of an optional id: an empty one counts as absent.
+fn present(id: &Option<String>) -> Option<&str> {
+    id.as_deref().filter(|id| !id.is_empty())
+}
+
+#[cfg(test)]
+#[path = "turn_watchdog_test.rs"]
+mod turn_watchdog_test;
