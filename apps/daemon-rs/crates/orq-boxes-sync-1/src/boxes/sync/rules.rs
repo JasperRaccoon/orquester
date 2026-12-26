@@ -628,3 +628,7 @@ pub fn is_executable_change(input: &ExecutableChangeInput<'_>) -> bool {
         && (SCRIPT_EXTENSIONS.contains(&rt::path::extname(input.rel).to_lowercase().as_str())
             || input.content.is_some_and(|content| content.starts_with(b"#!")))
 }
+
+#[cfg(test)]
+#[path = "rules_test.rs"]
+mod rules_test;

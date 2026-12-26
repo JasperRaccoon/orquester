@@ -8,8 +8,11 @@
 //! Watches are held per (box, agent, roots), once each; [`BoxConfigWatches::syncing`] wraps a `BoxConfigSync` so that every successful
 //! `ensure_synced` keeps its scope watched.
 use super::config_sync::BoxSyncLogger;
-use indexmap::IndexMap;
-use orq_boxes_1::boxes::contracts::{BoxConfigSync, BoxSyncScope};
+use async_trait::async_trait;
+use indexmap::{IndexMap, IndexSet};
+use orq_boxes_1::boxes::contracts::{BoxConfigSync, BoxEnsureSyncedOptions, BoxSyncScope};
+use rt::Result;
+use rt::abort::AbortSignal;
 use rt::events::Subscription;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -39,18 +42,70 @@ impl BoxConfigWatches {
     /// Keep a scope of a box watched (idempotent; its `thread_id` is ignored); nothing for a box that is not
     /// [`BoxConfigWatchesOptions::active`].
     pub fn keep(&self, box_id: &str, scope: &BoxSyncScope) {
-        todo!()
+        let roots: IndexSet<&String> = scope.config_roots.iter().filter(|root| !root.is_empty()).collect();
+        let mut roots: Vec<String> = roots.into_iter().cloned().collect();
+        rt::sort::sort(&mut roots);
+        if roots.is_empty() || !(self.options.active)(box_id) {
+            return;
+        }
+        let key = format!("{}\n{}", scope.agent, roots.join("\n"));
+        if self.held.borrow().get(box_id).is_some_and(|scopes| scopes.contains_key(&key)) {
+            return;
+        }
+        let release = match self.options.sync.watch(box_id, &BoxSyncScope { agent: scope.agent, config_roots: roots, thread_id: None }) {
+            Ok(release) => release,
+            Err(error) => {
+                if let Some(logger) = &self.options.logger {
+                    logger.warn(&format!("box sync ({box_id}): could not watch a config scope: {}", error.message()));
+                }
+                return;
+            }
+        };
+        self.held.borrow_mut().entry(box_id.to_owned()).or_default().insert(key, release);
     }
     /// Stop every watch of a box (its destroy).
     pub fn release(&self, box_id: &str) {
-        todo!()
+        let scopes = self.held.borrow_mut().shift_remove(box_id);
+        for release in scopes.into_iter().flat_map(IndexMap::into_values) {
+            release.off();
+        }
     }
     /// Stop every watch (the plugin was turned off, the daemon stops).
     pub fn release_all(&self) {
-        todo!()
+        let box_ids: Vec<String> = self.held.borrow().keys().cloned().collect();
+        for box_id in box_ids {
+            self.release(&box_id);
+        }
     }
     /// `sync` with every successful `ensure_synced` also keeping its scope watched.
     pub fn syncing(self: &Rc<Self>, sync: Rc<dyn BoxConfigSync>) -> Rc<dyn BoxConfigSync> {
-        todo!()
+        Rc::new(WatchedSync { watches: self.clone(), sync })
     }
 }
+
+/// What [`BoxConfigWatches::syncing`] answers.
+struct WatchedSync {
+    watches: Rc<BoxConfigWatches>,
+    sync: Rc<dyn BoxConfigSync>,
+}
+#[async_trait(?Send)]
+impl BoxConfigSync for WatchedSync {
+    async fn ensure_synced(&self, box_id: &str, scope: &BoxSyncScope, signal: AbortSignal, options: BoxEnsureSyncedOptions) -> Result<()> {
+        self.sync.ensure_synced(box_id, scope, signal, options).await?;
+        self.watches.keep(box_id, scope);
+        Ok(())
+    }
+    fn watch(&self, box_id: &str, scope: &BoxSyncScope) -> Result<Subscription> {
+        self.sync.watch(box_id, scope)
+    }
+    async fn turn_ended(&self, box_id: &str, thread_id: &str) -> Result<()> {
+        self.sync.turn_ended(box_id, thread_id).await
+    }
+    fn turn_started(&self, box_id: &str, thread_id: &str) -> Result<()> {
+        self.sync.turn_started(box_id, thread_id)
+    }
+}
+
+#[cfg(test)]
+#[path = "watches_test.rs"]
+mod watches_test;

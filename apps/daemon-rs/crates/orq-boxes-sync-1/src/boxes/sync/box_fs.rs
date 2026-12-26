@@ -9,12 +9,22 @@
 use super::host_fs::MAX_SYNC_FILE_BYTES;
 use super::rules::is_safe_entry_name;
 use super::tar::{TarFileEntry, pack_tar};
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{BoxFsStat, host_to_box_path};
-use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxFileData};
-use rt::abort::AbortSignal;
-use rt::stream::Bytes;
-use rt::{LocalBoxFuture, Result};
+use orq_api_5::api_pkg::{BoxFsKind, BoxFsRmParams, BoxFsStat, BoxFsStatParams, BoxOs, BoxPathParams, BoxTarCompression, box_methods, host_to_box_path};
+use orq_boxes_1::boxes::contracts::{
+    BoxConnection, BoxConnectionExt, BoxExecOptions, BoxFileData, BoxProcessExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions,
+    BoxWriteTarOptions,
+};
+use rt::abort::{AbortController, AbortSignal};
+use rt::path::posix;
+use rt::stream::{Bytes, Readable};
+use rt::zlib::{ZlibOptions, create_gzip};
+use rt::{Deferred, Error, LocalBoxFuture, Result};
+use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// Box entry of a walk, keyed by its HOST path.
@@ -46,7 +56,39 @@ pub fn box_path_of(connection: &dyn BoxConnection, host_path: &str) -> Result<St
 
 /// The box's stat of a host path, links followed; `None` when it is not there.
 pub async fn box_stat(connection: &dyn BoxConnection, host_path: &str, signal: Option<&AbortSignal>) -> Result<Option<BoxFsStat>> {
-    todo!()
+    let params = BoxFsStatParams { path: box_path_of(connection, host_path)?, follow_symlinks: Some(true) };
+    connection.request(box_methods::FsStat, params, request_options(signal)).await
+}
+
+fn request_options(signal: Option<&AbortSignal>) -> BoxRequestOptions {
+    BoxRequestOptions { signal: signal.cloned(), ..Default::default() }
+}
+
+/// One listed entry. TS only casts a listing, so an odd entry must not lose the others: they are read one by one.
+struct Listed {
+    name: String,
+    kind: String,
+    size: i64,
+    mtime_ms: f64,
+}
+
+/// The dir's entries whose name is text; none when it cannot be listed.
+async fn list_box_dir(connection: &dyn BoxConnection, host_path: &str, signal: Option<&AbortSignal>) -> Result<Vec<Listed>> {
+    let params = rt::json::to_value(&BoxPathParams { path: box_path_of(connection, host_path)? });
+    let entries = match connection.request_value("fs.readdir", params, request_options(signal)).await {
+        Ok(Value::Array(entries)) => entries,
+        Ok(_) => return Err(Error::type_error("entries is not iterable")),
+        Err(_) => Vec::new(),
+    };
+    let listed = |entry: &Value| {
+        Some(Listed {
+            name: entry.get("name")?.as_str()?.to_owned(),
+            kind: entry.get("kind").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            size: entry.get("size").and_then(Value::as_f64).unwrap_or_default() as i64,
+            mtime_ms: entry.get("mtimeMs").and_then(Value::as_f64).unwrap_or_default(),
+        })
+    };
+    Ok(entries.iter().filter_map(listed).collect())
 }
 
 /// Walk box dirs below each of `starts` (host paths). `accept(host_path, is_dir)` decides what is entered or reported. Box-side symlinks to
@@ -59,7 +101,93 @@ pub async fn walk_box(
     accept: &dyn Fn(&str, bool) -> bool,
     signal: Option<&AbortSignal>,
 ) -> Result<BoxTree> {
-    todo!()
+    let tree = RefCell::new(BoxTree::default());
+    let queue: RefCell<VecDeque<(String, usize)>> = RefCell::default();
+    for start in starts {
+        let Some(info) = box_stat(connection, start, signal).await? else { continue };
+        if info.kind == BoxFsKind::Dir {
+            if accept(start, true) {
+                tree.borrow_mut().dirs.insert(start.clone());
+                queue.borrow_mut().push_back((start.clone(), 0));
+            }
+        } else if info.kind == BoxFsKind::File && accept(start, false) {
+            let file = BoxFile { path: start.clone(), size: info.size, mtime_ms: info.mtime_ms };
+            tree.borrow_mut().files.insert(start.clone(), file);
+        }
+    }
+    let visit = |(path, depth): (String, usize)| {
+        let (tree, queue) = (&tree, &queue);
+        async move {
+            signal.map_or(Ok(()), AbortSignal::throw_if_aborted)?;
+            for entry in list_box_dir(connection, &path, signal).await? {
+                if !is_safe_entry_name(&entry.name) {
+                    continue;
+                }
+                let child = format!("{path}/{}", entry.name);
+                match entry.kind.as_str() {
+                    "dir" => {
+                        if depth < MAX_DEPTH && accept(&child, true) {
+                            tree.borrow_mut().dirs.insert(child.clone());
+                            queue.borrow_mut().push_back((child, depth + 1));
+                        }
+                    }
+                    "file" => {
+                        if accept(&child, false) {
+                            let file = BoxFile { path: child.clone(), size: entry.size, mtime_ms: entry.mtime_ms };
+                            tree.borrow_mut().files.insert(child, file);
+                        }
+                    }
+                    "symlink" if accept(&child, false) => {
+                        let target = box_stat(connection, &child, signal).await.ok().flatten();
+                        if let Some(target) = target
+                            && target.kind == BoxFsKind::File
+                        {
+                            let file = BoxFile { path: child.clone(), size: target.size, mtime_ms: target.mtime_ms };
+                            tree.borrow_mut().files.insert(child, file);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+    };
+    // A pool, not levels: up to `READDIR_CONCURRENCY` listings in flight whatever the tree's shape.
+    let mut active = FuturesUnordered::new();
+    let mut failure: Option<Error> = None;
+    loop {
+        while failure.is_none() && active.len() < READDIR_CONCURRENCY {
+            let Some(next) = queue.borrow_mut().pop_front() else { break };
+            active.push(visit(next));
+        }
+        match active.next().await {
+            None => break,
+            Some(Ok(())) => {}
+            Some(Err(error)) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    drop(active);
+    failure.map_or_else(|| Ok(tree.take()), Err)
+}
+
+async fn collect(stream: Readable, max_bytes: i64) -> Result<Bytes> {
+    let mut chunks = Vec::new();
+    let mut iter = stream.iter();
+    while let Some(chunk) = iter.next().await {
+        let chunk = chunk?;
+        if (chunks.len() + chunk.len()) as i64 > max_bytes {
+            stream.destroy();
+            return Err(larger_than(max_bytes));
+        }
+        chunks.extend_from_slice(&chunk);
+    }
+    Ok(chunks.into())
+}
+
+fn larger_than(max_bytes: i64) -> Error {
+    Error::new(format!("box file larger than {max_bytes} bytes"))
 }
 
 /// Options of [`read_box_file`].
@@ -76,23 +204,80 @@ pub struct ReadBoxFileOptions {
 /// claims: a file the stat already shows past it fails before any byte is read. The read always names its `length` (the stat's size from
 /// `offset` when the caller gave none), so the box sends no more than that: a file that grew since the stat is read up to the stat's size.
 pub async fn read_box_file(connection: &dyn BoxConnection, host_path: &str, options: ReadBoxFileOptions) -> Result<Option<Bytes>> {
-    todo!()
+    let max_bytes = options.max_bytes.unwrap_or(MAX_SYNC_FILE_BYTES as f64);
+    let Some(max_bytes) = rt::num::safe_int(max_bytes).filter(|max_bytes| *max_bytes >= 0) else {
+        return Err(Error::range_error(format!("maxBytes must be a byte count (got {})", rt::num::to_string(max_bytes))));
+    };
+    let offset = options.offset.unwrap_or(0);
+    let info = match box_stat(connection, host_path, options.signal.as_ref()).await? {
+        Some(info) if info.kind == BoxFsKind::File => info,
+        _ => return Ok(None),
+    };
+    let available = (info.size - offset).max(0);
+    if options.length.unwrap_or(available).min(available) > max_bytes {
+        return Err(larger_than(max_bytes));
+    }
+    // An explicit `length` past the stat's size may still find bytes (the file grew): ask for at most one past `max_bytes` so `collect` can
+    // tell such a file from one at the limit.
+    let length = options.length.map_or(available, |length| length.min(max_bytes + 1));
+    if length == 0 {
+        return Ok(Some(Bytes::new()));
+    }
+    let read = BoxReadFileOptions { offset: (offset != 0).then_some(offset), length: Some(length), signal: options.signal };
+    let stream = connection.read_file(&box_path_of(connection, host_path)?, read).await?;
+    collect(stream, max_bytes).await.map(Some)
 }
 
 /// Writes one box file, making its parent dirs.
 pub async fn write_box_file(connection: &dyn BoxConnection, host_path: &str, data: BoxFileData, mode: i64) -> Result<()> {
-    todo!()
+    let options = BoxWriteFileOptions { mode: Some(mode), mkdirs: Some(true) };
+    connection.write_file(&box_path_of(connection, host_path)?, data, options).await
 }
 
 /// Run `run` over `items`, at most `limit` at once; the first failure stops new starts and is returned once all running ones end.
 pub async fn for_each_limited<T>(items: &[T], limit: usize, run: impl AsyncFn(&T) -> Result<()>) -> Result<()> {
-    todo!()
+    let mut items = items.iter();
+    let mut active = FuturesUnordered::new();
+    let mut failure: Option<Error> = None;
+    loop {
+        while failure.is_none() && active.len() < limit {
+            let Some(item) = items.next() else { break };
+            active.push(run(item));
+        }
+        match active.next().await {
+            None => break,
+            Some(Ok(())) => {}
+            Some(Err(error)) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    failure.map_or(Ok(()), Err)
 }
 
 /// The box's size and mtime of each of `paths` (host paths) that is a regular file there: one `fs.readdir` per distinct parent dir, 32 at a
 /// time (the same numbers a later [`walk_box`] reports, so a baseline made from them matches it exactly).
 pub async fn stat_box_files(connection: &dyn BoxConnection, paths: &[String], signal: Option<&AbortSignal>) -> Result<IndexMap<String, BoxFile>> {
-    todo!()
+    let mut by_dir: IndexMap<String, IndexSet<String>> = IndexMap::new();
+    for path in paths {
+        by_dir.entry(posix::dirname(path)).or_default().insert(posix::basename(path));
+    }
+    let out = RefCell::new(IndexMap::new());
+    let by_dir: Vec<(String, IndexSet<String>)> = by_dir.into_iter().collect();
+    for_each_limited(&by_dir, STAT_READDIR_CONCURRENCY, async |(dir, names)| {
+        signal.map_or(Ok(()), AbortSignal::throw_if_aborted)?;
+        for entry in list_box_dir(connection, dir, signal).await? {
+            if entry.kind != "file" || !names.contains(&entry.name) {
+                continue;
+            }
+            let path = format!("{dir}/{}", entry.name);
+            let file = BoxFile { path: path.clone(), size: entry.size, mtime_ms: entry.mtime_ms };
+            out.borrow_mut().insert(path, file);
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(out.into_inner())
 }
 
 /// One file of a bulk push: its host path below the push's dir, where its bytes are, its mode.
@@ -122,12 +307,37 @@ pub async fn write_box_tar(
     files: &[BoxTarFile],
     options: WriteBoxTarOptions,
 ) -> Result<IndexMap<String, i64>> {
-    todo!()
+    let prefix = if host_dir == "/" { "/".to_owned() } else { format!("{host_dir}/") };
+    let entries = files.iter().map(|file| match file.path.strip_prefix(&prefix) {
+        Some(name) => Ok(TarFileEntry { name: name.to_owned(), source: file.source.clone(), mode: file.mode }),
+        None => Err(Error::new(format!("{} is not below {host_dir}", file.path))),
+    });
+    let entries = entries.collect::<Result<Vec<_>>>()?;
+    let written: Rc<RefCell<IndexMap<String, i64>>> = Rc::default();
+    let on_entry = options.on_file.map(|on_file| Rc::new(move |_: &str| on_file()) as Rc<dyn Fn(&str)>);
+    let tar = pack_tar(entries, written.clone(), on_entry);
+    let gzip = options.gzip;
+    let stream = if gzip { Readable::from_stream(create_gzip(ZlibOptions::level(4))?.pipe(tar)) } else { Readable::from_stream(tar) };
+    let aborting = stream.clone();
+    let listener = options.signal.as_ref().map(|signal| signal.on_abort(move |reason| aborting.destroy_with(reason.clone())));
+    let sent = async {
+        let compression = gzip.then_some(BoxTarCompression::Gzip);
+        connection.write_tar(&box_path_of(connection, host_dir)?, stream.clone(), BoxWriteTarOptions { compression }).await
+    }
+    .await;
+    if let (Some(signal), Some(listener)) = (&options.signal, listener) {
+        signal.off(listener);
+    }
+    // Stops the packer (it closes its file) when the box did not take it all.
+    stream.destroy();
+    sent?;
+    Ok(written.borrow().iter().map(|(name, bytes)| (format!("{prefix}{name}"), *bytes)).collect())
 }
 
 /// `fs.rm` with `force`: a missing path is fine.
 pub async fn remove_box_path(connection: &dyn BoxConnection, host_path: &str, recursive: bool) -> Result<()> {
-    todo!()
+    let params = BoxFsRmParams { path: box_path_of(connection, host_path)?, recursive: Some(recursive), force: Some(true) };
+    connection.request(box_methods::FsRm, params, BoxRequestOptions::default()).await
 }
 
 // Hashing in the box
@@ -213,7 +423,161 @@ pub struct BoxProcessResult {
 
 /// Run one box process to completion with a deadline.
 pub async fn run_box_process(connection: &dyn BoxConnection, options: RunBoxProcessOptions, signal: Option<&AbortSignal>) -> Result<BoxProcessResult> {
-    todo!()
+    let controller = AbortController::new();
+    let (expired, timeout_ms) = (controller.clone(), options.timeout_ms);
+    let timer = rt::time::set_timeout(timeout_ms, move || expired.abort_with(Error::new(format!("box process timed out after {timeout_ms} ms")))).unref();
+    let cancelled = controller.clone();
+    let listener = signal.map(|signal| signal.on_abort(move |reason| cancelled.abort_with(reason.clone())));
+    let result = box_process(connection, options, controller.signal()).await;
+    timer.clear();
+    if let (Some(signal), Some(listener)) = (signal, listener) {
+        signal.off(listener);
+    }
+    result
+}
+
+async fn box_process(connection: &dyn BoxConnection, options: RunBoxProcessOptions, signal: AbortSignal) -> Result<BoxProcessResult> {
+    let child = connection.exec(BoxExecOptions {
+        command: options.command,
+        args: options.args,
+        cwd: options.cwd,
+        env: options.env,
+        signal: Some(signal),
+        ..Default::default()
+    })?;
+    let (out, err): (Rc<RefCell<Vec<u8>>>, Rc<RefCell<Vec<u8>>>) = Default::default();
+    let (stdout, stderr) = (child.stdout(), child.stderr());
+    let to = out.clone();
+    stdout.on_data(move |chunk| to.borrow_mut().extend_from_slice(chunk));
+    let to = err.clone();
+    stderr.on_data(move |chunk| to.borrow_mut().extend_from_slice(chunk));
+    let exited: Deferred<Result<Option<i64>>> = Deferred::new();
+    let failed = exited.clone();
+    child.once_error(move |error| {
+        failed.reject(error.clone());
+    });
+    let ended = exited.clone();
+    child.once_exit(move |code, _| {
+        ended.resolve(Ok(code));
+    });
+    let stdin = child.stdin();
+    stdin.on_error(|_| {});
+    match options.stdin {
+        Some(text) => stdin.end_with(text),
+        None => stdin.end(),
+    }
+    let code = exited.promise().await?;
+    // Output streams may still hold their last chunks after the exit event.
+    rt::promise::all_settled([finished(&stdout), finished(&stderr)]).await;
+    let (stdout_bytes, stderr) = (Bytes::from(out.take()), rt::buffer::to_utf8(&err.take()));
+    Ok(BoxProcessResult { code, stdout: rt::buffer::to_utf8(&stdout_bytes), stderr, stdout_bytes })
+}
+
+fn finished(stream: &Readable) -> rt::Promise<()> {
+    let over = Deferred::new();
+    if stream.readable_ended() || stream.destroyed() {
+        over.resolve(());
+        return over.promise();
+    }
+    let done = over.clone();
+    stream.once_end(move || {
+        done.resolve(());
+    });
+    let done = over.clone();
+    stream.once_close(move || {
+        done.resolve(());
+    });
+    let done = over.clone();
+    stream.once_error(move |_| {
+        done.resolve(());
+    });
+    over.promise()
+}
+
+fn parse_hash_lines(stdout: &str, count: usize) -> Option<Vec<Option<String>>> {
+    let lines: Vec<&str> = rt::re!(r"\r?\n").split(stdout).into_iter().filter(|line| !line.is_empty()).collect();
+    if lines.len() != count {
+        return None;
+    }
+    let read = |line: &&str| {
+        let value = rt::str16::trim(line).to_lowercase();
+        if value == "-" {
+            return Some(None);
+        }
+        rt::re!(r"^[0-9a-f]{64}$").test(&value).then_some(Some(value))
+    };
+    lines.iter().map(read).collect()
+}
+
+/// `None`: no hash tool answered for the whole batch.
+async fn exec_hash_batch(connection: &dyn BoxConnection, items: &[BoxHashItem], signal: Option<&AbortSignal>) -> Result<Option<Vec<Option<String>>>> {
+    let box_paths = items.iter().map(|item| box_path_of(connection, &item.path)).collect::<Result<Vec<_>>>()?;
+    let listed = items.iter().zip(box_paths).map(|(item, path)| (item.length.map_or_else(|| "-".to_owned(), |length| length.to_string()), path));
+    let options = if connection.sys().os == BoxOs::Win32 {
+        let args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"].map(str::to_owned);
+        RunBoxProcessOptions {
+            command: "powershell.exe".to_owned(),
+            args: args.into_iter().chain([encode_power_shell(POWERSHELL_HASH_SCRIPT)]).collect(),
+            stdin: Some(listed.map(|(length, path)| format!("{length}\t{path}\n")).collect::<String>().into()),
+            timeout_ms: HASH_TIMEOUT_MS,
+            ..Default::default()
+        }
+    } else {
+        let args = ["-c", POSIX_HASH_SCRIPT, "orq-sync-hash"].map(str::to_owned);
+        RunBoxProcessOptions {
+            command: "/bin/sh".to_owned(),
+            args: args.into_iter().chain(listed.flat_map(|(length, path)| [length, path])).collect(),
+            timeout_ms: HASH_TIMEOUT_MS,
+            ..Default::default()
+        }
+    };
+    let result = run_box_process(connection, options, signal).await?;
+    if result.code != Some(0) {
+        return Ok(None);
+    }
+    Ok(parse_hash_lines(&result.stdout, items.len()))
+}
+
+/// Hash by reading the bytes over the file channel (no hash tool in the box).
+async fn read_hash_batch(connection: &dyn BoxConnection, items: &[BoxHashItem], signal: Option<&AbortSignal>) -> Result<Vec<Option<String>>> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let info = match box_stat(connection, &item.path, signal).await? {
+            Some(info) if info.kind == BoxFsKind::File => info,
+            _ => {
+                out.push(None);
+                continue;
+            }
+        };
+        let mut hash = rt::crypto::sha256();
+        // Always a bounded read: the stat's size (or the prefix asked for), never "until the box stops".
+        let length = item.length.map_or(info.size, |length| length.min(info.size));
+        if length != 0 {
+            let options = BoxReadFileOptions { length: Some(length), signal: signal.cloned(), ..Default::default() };
+            let stream = connection.read_file(&box_path_of(connection, &item.path)?, options).await?;
+            let mut chunks = stream.iter();
+            while let Some(chunk) = chunks.next().await {
+                hash.push(chunk?);
+            }
+        }
+        out.push(Some(hash.digest_hex()));
+    }
+    Ok(out)
+}
+
+fn batches(items: &[BoxHashItem]) -> Vec<&[BoxHashItem]> {
+    let mut out = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (index, item) in items.iter().enumerate() {
+        let size = item.path.len() + 24;
+        if index > start && (index - start >= HASH_BATCH_FILES || bytes + size > HASH_BATCH_ARG_BYTES) {
+            out.extend(items.get(start..index));
+            (start, bytes) = (index, 0);
+        }
+        bytes += size;
+    }
+    out.extend(items.get(start..).filter(|rest| !rest.is_empty()));
+    out
 }
 
 /// The default [`BoxHasher`]: one exec per batch, falling back to reading the files.
@@ -222,5 +586,19 @@ pub fn exec_box_hasher(
     items: Vec<BoxHashItem>,
     signal: Option<AbortSignal>,
 ) -> LocalBoxFuture<'static, Result<Vec<Option<String>>>> {
-    todo!()
+    Box::pin(async move {
+        let mut out = Vec::with_capacity(items.len());
+        for batch in batches(&items) {
+            let hashed = exec_hash_batch(&*connection, batch, signal.as_ref()).await.ok().flatten();
+            out.extend(match hashed {
+                Some(hashed) => hashed,
+                None => read_hash_batch(&*connection, batch, signal.as_ref()).await?,
+            });
+        }
+        Ok(out)
+    })
 }
+
+#[cfg(test)]
+#[path = "box_fs_test.rs"]
+mod box_fs_test;

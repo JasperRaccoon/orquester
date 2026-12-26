@@ -9,14 +9,18 @@
 //! `/private/var`).
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{BoxAgentCapability, BoxChannelKind, BoxChannelSpec, BoxDetachedProcInfo, BoxForwardSpec, BoxNic, BoxPathMap, BoxSysInfo, BoxTarCompression};
+use orq_api_5::api_pkg::{
+    BoxChannelKind, BoxChannelSpec, BoxDetachedProcInfo, BoxForwardSpec, BoxPathMap, BoxSysInfo, BoxTarCompression, box_to_host_path,
+    host_to_box_path,
+};
 use orq_boxes_1::boxes::contracts::{
     BoxChannelHandler, BoxConnection, BoxExecOptions, BoxFileData, BoxForwardOutcome, BoxForwardToHostOptions, BoxHostForward, BoxHub, BoxProcess,
     BoxRawRequestHandler, BoxReadFileOptions, BoxReadTarOptions, BoxRequestOptions, BoxSetForwardsOptions, BoxWaitConnectedOptions,
     BoxWriteFileOptions, BoxWriteTarOptions,
 };
 use orq_boxes_client_1::boxes::testing::{
-    BoxSysInfoOverrides, LocalBoxCall, LocalBoxConnection, LocalExec, LocalReadFile, LocalReadTar, LocalRequest, LocalWriteFile, LocalWriteTar,
+    BoxSysInfoOverrides, LocalBoxCall, LocalBoxConnection, LocalBoxConnectionOptions, LocalExec, LocalReadFile, LocalReadTar, LocalRequest,
+    LocalWriteFile, LocalWriteTar, local_box_connection,
 };
 use rt::events::{Emitter, Subscription};
 use rt::stream::{Duplex, Readable};
@@ -38,8 +42,7 @@ pub struct MappedBoxTar {
 /// take are box paths; the ones not here go to `inner` unmapped.
 pub struct MappedBoxConnection {
     box_id: String,
-    box_root: String,
-    paths: BoxPathMap,
+    mapping: Rc<Mapping>,
     /// Every request (method + params as sent, box paths), in order.
     pub calls: Rc<RefCell<Vec<LocalBoxCall>>>,
     /// Box paths of every file written, in order.
@@ -69,9 +72,137 @@ pub struct MappedBoxConnectionOptions {
     pub realpaths: IndexMap<String, String>,
 }
 
+/// How the box's paths stand for local ones.
+struct Mapping {
+    paths: BoxPathMap,
+    box_root: String,
+    realpaths: IndexMap<String, String>,
+}
+impl Mapping {
+    fn to_local(&self, box_path: &str) -> Result<String> {
+        let Some(host) = box_to_host_path(&self.paths, box_path) else {
+            return Err(Error::new(format!("not a box path of this map: {box_path}")));
+        };
+        Ok(format!("{}{}", self.box_root, if host == "/" { "" } else { &host }))
+    }
+    fn from_local(&self, local: &str) -> Result<String> {
+        match local.strip_prefix(&self.box_root) {
+            None => Ok(local.to_owned()),
+            Some("") => host_to_box_path(&self.paths, "/"),
+            Some(host) => host_to_box_path(&self.paths, host),
+        }
+    }
+    fn is_box_path(&self, value: &str) -> bool {
+        box_to_host_path(&self.paths, value).is_some() && (self.paths != BoxPathMap::Identity || value.starts_with('/'))
+    }
+    fn map_params(&self, method: &str, mut params: Value) -> Result<Value> {
+        let Some(out) = params.as_object_mut() else { return Ok(params) };
+        for key in ["path", "from", "to"] {
+            if let Some(Value::String(path)) = out.get_mut(key) {
+                *path = self.to_local(path)?;
+            }
+        }
+        if let Some(Value::Array(paths)) = out.get_mut("paths") {
+            for path in paths {
+                *path = self.to_local(path.as_str().unwrap_or_default())?.into();
+            }
+        }
+        // A link the sync makes in the box names a box path: it points inside this box too.
+        if method == "fs.symlink"
+            && let Some(Value::String(target)) = out.get_mut("target")
+            && self.is_box_path(target)
+        {
+            *target = self.to_local(target)?;
+        }
+        Ok(params)
+    }
+    fn realpath_override(&self, box_path: &str) -> Option<String> {
+        self.realpaths.iter().find_map(|(from, to)| {
+            let below = box_path.strip_prefix(from.as_str())?;
+            (below.is_empty() || below.starts_with('/')).then(|| format!("{to}{below}"))
+        })
+    }
+}
+
 /// A box over a directory of this machine.
 pub fn mapped_box_connection(options: MappedBoxConnectionOptions) -> Rc<MappedBoxConnection> {
-    todo!()
+    let paths = options.paths.unwrap_or(BoxPathMap::Identity);
+    let inner = local_box_connection(LocalBoxConnectionOptions {
+        box_id: Some(options.box_id.clone()),
+        sys: options.sys,
+        paths: Some(paths.clone()),
+        ..Default::default()
+    });
+    let mapping = Rc::new(Mapping { paths, box_root: options.box_root, realpaths: options.realpaths });
+    let calls: Rc<RefCell<Vec<LocalBoxCall>>> = Rc::default();
+    let writes: Rc<RefCell<Vec<String>>> = Rc::default();
+    let tars: Rc<RefCell<Vec<MappedBoxTar>>> = Rc::default();
+
+    let (map, to, made) = (mapping.clone(), inner.clone(), calls.clone());
+    let request: LocalRequest = Rc::new(move |method, params, options| {
+        made.borrow_mut().push(LocalBoxCall { method: method.clone(), params: params.clone() });
+        let (map, to) = (map.clone(), to.clone());
+        Box::pin(async move {
+            let path = params.get("path").and_then(Value::as_str).unwrap_or_default().to_owned();
+            if method == "fs.realpath"
+                && let Some(over) = map.realpath_override(&path)
+            {
+                return Ok(over.into());
+            }
+            let result = to.request_value(&method, map.map_params(&method, params)?, options).await?;
+            match (method.as_str(), result) {
+                ("fs.realpath", Value::String(local)) => Ok(map.from_local(&local)?.into()),
+                ("fs.stat", Value::Object(mut stat)) => {
+                    stat.insert("path".to_owned(), path.into());
+                    Ok(stat.into())
+                }
+                (_, result) => Ok(result),
+            }
+        })
+    });
+    let (map, to) = (mapping.clone(), inner.clone());
+    let exec: LocalExec = Rc::new(move |options| {
+        let cwd = options.cwd.as_deref().map(|cwd| map.to_local(cwd)).transpose()?;
+        let args = options.args.iter().map(|arg| if map.is_box_path(arg) { map.to_local(arg) } else { Ok(arg.clone()) });
+        let args = args.collect::<Result<Vec<_>>>()?;
+        to.exec(BoxExecOptions { cwd, args, ..options })
+    });
+    let (map, to) = (mapping.clone(), inner.clone());
+    let read_file: LocalReadFile = Rc::new(move |path, options| {
+        let (map, to) = (map.clone(), to.clone());
+        Box::pin(async move { to.read_file(&map.to_local(&path)?, options).await })
+    });
+    let (map, to, made) = (mapping.clone(), inner.clone(), writes.clone());
+    let write_file: LocalWriteFile = Rc::new(move |path, data, options| {
+        made.borrow_mut().push(path.clone());
+        let (map, to) = (map.clone(), to.clone());
+        Box::pin(async move { to.write_file(&map.to_local(&path)?, data, options).await })
+    });
+    let (map, to) = (mapping.clone(), inner.clone());
+    let read_tar: LocalReadTar = Rc::new(move |path, options| {
+        let (map, to) = (map.clone(), to.clone());
+        Box::pin(async move { to.read_tar(&map.to_local(&path)?, options).await })
+    });
+    let (map, to, made) = (mapping.clone(), inner.clone(), tars.clone());
+    let write_tar: LocalWriteTar = Rc::new(move |path, tar, options| {
+        made.borrow_mut().push(MappedBoxTar { path: path.clone(), compression: options.compression });
+        let (map, to) = (map.clone(), to.clone());
+        Box::pin(async move { to.write_tar(&map.to_local(&path)?, tar, options).await })
+    });
+    Rc::new(MappedBoxConnection {
+        box_id: options.box_id,
+        mapping,
+        calls,
+        writes,
+        tars,
+        inner,
+        request: RefCell::new(request),
+        exec: RefCell::new(exec),
+        read_file: RefCell::new(read_file),
+        write_file: RefCell::new(write_file),
+        read_tar: RefCell::new(read_tar),
+        write_tar: RefCell::new(write_tar),
+    })
 }
 
 impl MappedBoxConnection {
@@ -85,7 +216,8 @@ impl MappedBoxConnection {
     }
     /// The local file standing for a HOST path (an absolute one) in this box.
     pub fn local(&self, host_path: &str) -> String {
-        todo!()
+        let local = host_to_box_path(&self.mapping.paths, host_path).and_then(|box_path| self.mapping.to_local(&box_path));
+        local.unwrap_or_else(|error| panic!("{error}"))
     }
 }
 #[async_trait(?Send)]
@@ -97,7 +229,7 @@ impl BoxConnection for MappedBoxConnection {
         self.inner.sys()
     }
     fn paths(&self) -> BoxPathMap {
-        self.paths.clone()
+        self.mapping.paths.clone()
     }
     fn connected(&self) -> bool {
         self.inner.connected()
