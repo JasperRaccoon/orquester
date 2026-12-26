@@ -1,7 +1,10 @@
 //! For ported tests: the fixtures of `apps/daemon`, read where they are, and temporary directories.
 use crate::fs::{MkdirOptions, RmOptions, sync};
 use crate::{os, path};
+use std::cell::RefCell;
 use std::ops::Deref;
+use std::os::fd::RawFd;
+use std::rc::Rc;
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../..");
 
@@ -84,6 +87,27 @@ pub(crate) fn open_up(dir: &str) {
     }
 }
 
+thread_local!(static ON_FILE_SYNC: RefCell<Option<Rc<dyn Fn(RawFd)>>> = const { RefCell::new(None) });
+/// Ends what [`on_file_sync`] started, once dropped.
+#[must_use = "the observer ends when this is dropped"]
+pub struct FileSyncGuard(());
+impl Drop for FileSyncGuard {
+    fn drop(&mut self) {
+        let _ = ON_FILE_SYNC.try_with(RefCell::take);
+    }
+}
+/// `t.mock.method(FileHandle.prototype, "sync", …)` around the original: on this thread `f` is given the descriptor of every
+/// `FileHandle::sync` just before it runs, until the guard is dropped.
+pub fn on_file_sync(f: impl Fn(RawFd) + 'static) -> FileSyncGuard {
+    ON_FILE_SYNC.set(Some(Rc::new(f)));
+    FileSyncGuard(())
+}
+pub(crate) fn file_syncing(fd: RawFd) {
+    if let Some(f) = ON_FILE_SYNC.with_borrow(Clone::clone) {
+        f(fd);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +129,20 @@ mod tests {
         drop(dir);
         assert!(!sync::exists(&path));
         assert!(sync::exists(&fixture_path("claude")), "a link in it is not followed");
+    }
+    #[test]
+    fn file_syncs_are_observed_while_the_guard_lives() {
+        rt_core::runtime::run_test(false, async {
+            let dir = temp_dir("rt-fs-sync-");
+            let handle = crate::fs::open(&dir.join("a"), "w").await.unwrap();
+            let seen = Rc::new(RefCell::new(vec![]));
+            let log = seen.clone();
+            let guard = on_file_sync(move |fd| log.borrow_mut().push(fd));
+            handle.sync().await.unwrap();
+            drop(guard);
+            handle.sync().await.unwrap();
+            assert_eq!(*seen.borrow(), [handle.fd()]);
+            handle.close().await.unwrap();
+        });
     }
 }

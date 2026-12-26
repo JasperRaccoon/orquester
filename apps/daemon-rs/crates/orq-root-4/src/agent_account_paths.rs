@@ -1,5 +1,6 @@
 //! Port of apps/daemon/src/agent-account-paths.ts
-use rt::{ErrorClass, Regex, Result, re};
+use rt::path::{SEP, join};
+use rt::{ErrorClass, Regex, Result, fs, re, str16};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -32,5 +33,32 @@ impl ErrorClass for AgentAccountError {
 /// Fails with an [`AgentAccountError`] unless `home` is `<accounts_dir>/<agent>/<id>/home`, a real directory (no symlink)
 /// carrying this id's [`ACCOUNT_MARKER`].
 pub async fn assert_owned_account_home(accounts_dir: &str, agent: &str, id: &str, home: &str) -> Result<()> {
-    todo!()
+    // The home must not itself be a symlink (a swapped link could redirect writes).
+    let Ok(st) = fs::lstat(home).await else {
+        return Err(AgentAccountError::new(format!("Account home is missing: {agent}/{id}")).into());
+    };
+    if st.is_symbolic_link() {
+        return Err(AgentAccountError::new(format!("Account home is a symlink: {agent}/{id}")).into());
+    }
+    // Canonicalize both sides so /var vs /private/var and any parent symlink can't fool us.
+    let real_root = fs::realpath(accounts_dir).await?;
+    let expected = join(&[&real_root, agent, id, "home"]);
+    let real_home = fs::realpath(home).await?;
+    if real_home != expected && !real_home.starts_with(&format!("{expected}{SEP}")) {
+        return Err(AgentAccountError::new(format!("Account home is outside the accounts dir: {agent}/{id}")).into());
+    }
+    if real_home != expected {
+        return Err(AgentAccountError::new(format!("Account home path shape is wrong: {agent}/{id}")).into());
+    }
+    let Ok(marker) = fs::read_file_to_string(&join(&[home, ACCOUNT_MARKER])).await else {
+        return Err(AgentAccountError::new(format!("Account marker missing: {agent}/{id}")).into());
+    };
+    if str16::trim(&marker) != id {
+        return Err(AgentAccountError::new(format!("Account marker mismatch: {agent}/{id}")).into());
+    }
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "agent_account_paths_test.rs"]
+mod agent_account_paths_test;

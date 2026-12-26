@@ -4,7 +4,9 @@
 //! for the version files it finds, corepack for `packageManager`, then each lockfile's install command. Pure: the step reads the
 //! files and runs the commands. Every command is a POSIX shell script run in the project directory; Windows boxes get no plan.
 use indexmap::{IndexMap, IndexSet};
+use super::box_exec::sh_quote;
 use orq_api_5::api_pkg::BoxOs;
+use rt::{json, num, re, str16};
 
 /// One of [`TOOLCHAIN_PROBE_FILES`].
 pub type ToolchainProbeFile = &'static str;
@@ -83,16 +85,97 @@ pub struct ToolchainInput {
     pub contents: IndexMap<String, String>,
 }
 
+/// Where mise puts itself and its shims; prepended to PATH in every command.
+const PATH_PREAMBLE: &str = r#"export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" MISE_YES=1"#;
+const ENSURE_MISE: &str = "command -v mise >/dev/null 2>&1 || curl -fsSL https://mise.run | sh";
+const SHIMS_MARKER: &str = "# orquester: mise shims";
+const SHIMS_LINE: &str = r#"export PATH="$HOME/.local/share/mise/shims:$PATH" # orquester: mise shims"#;
+const NPM_GLOBAL_MARKER: &str = "# orquester: npm global bin";
+/// Where the box's agent CLI installs put npm's global packages (`ensureBoxAgentCli`).
+const NPM_GLOBAL_LINE: &str = r#"export PATH="$HOME/.npm-global/bin:$PATH" # orquester: npm global bin"#;
+
+fn script<S: Into<String>>(lines: impl IntoIterator<Item = S>) -> String {
+    let lines: Vec<String> = std::iter::once(PATH_PREAMBLE.to_owned()).chain(lines.into_iter().map(Into::into)).collect();
+    lines.join("\n")
+}
+
+/// Append `line` to the login and interactive shell profiles that lack its marker: terminals opened later get it.
+fn persist_line(marker: &str, line: &str) -> impl Iterator<Item = String> {
+    let (marker, line) = (sh_quote(marker), sh_quote(line));
+    ["~/.profile", "~/.bashrc", "~/.zshrc"]
+        .into_iter()
+        .map(move |file| format!("grep -qF {marker} {file} 2>/dev/null || printf '%s\\n' {line} >> {file}"))
+}
+
+/// `command -v <bin>` or install `<tool>` through mise.
+fn ensure_tool(bin: &str, tool: &str) -> String {
+    format!("command -v {bin} >/dev/null 2>&1 || {{ {ENSURE_MISE}; mise use -g {tool}; }}")
+}
+
+fn first_token(text: Option<&str>) -> Option<String> {
+    for raw in re!(r"\r?\n").split(text?) {
+        let line = re!(r"#.*$").replace(raw, "");
+        let line = str16::trim(&line);
+        if !line.is_empty() {
+            return re!(r"\s+").split(line).first().map(|token| (*token).to_owned());
+        }
+    }
+    None
+}
+
+fn node_version(text: Option<&str>) -> Option<String> {
+    let token = first_token(text)?;
+    if re!(r"^lts", "i").test(&token) {
+        return Some("lts".into());
+    }
+    if token == "node" || token == "stable" || token == "latest" {
+        return Some("latest".into());
+    }
+    Some(re!(r"^v", "i").replace(&token, ""))
+}
+
+fn go_version(text: Option<&str>) -> Option<String> {
+    let text = text?;
+    let toolchain = re!(r"^toolchain\s+go(\S+)", "m").exec(text);
+    toolchain.or_else(|| re!(r"^go\s+(\d+(?:\.\d+){0,2})\s*$", "m").exec(text)).map(|m| m.str(1).to_owned())
+}
+
+fn rust_version(toml: Option<&str>, plain: Option<&str>) -> Option<String> {
+    match toml {
+        Some(toml) => re!(r#"^\s*channel\s*=\s*"([^"]+)""#, "m").exec(toml).map(|m| m.str(1).to_owned()),
+        None => first_token(plain),
+    }
+}
+
+/// Whether the package.json names a `packageManager`.
+fn has_package_manager(text: Option<&str>) -> bool {
+    text.and_then(|text| json::parse(text).ok()).is_some_and(|parsed| json::get_str(&parsed, &["packageManager"]).is_some_and(|v| !v.is_empty()))
+}
 /// Install bubblewrap (Codex's Linux sandbox) where it is missing: as root or through passwordless sudo, with whichever package
 /// manager the box has. Exits 0 when it cannot (no root, no package manager: a container): the caller treats a failure as a note,
 /// never a failed step.
 pub fn bubblewrap_script() -> String {
-    todo!()
+    [
+        "command -v bwrap >/dev/null 2>&1 && { echo 'bubblewrap is installed.'; exit 0; }",
+        r#"SUDO="""#,
+        r#"if [ "$(id -u)" != 0 ]; then"#,
+        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped bubblewrap.'; exit 0; fi",
+        "fi",
+        "if command -v apt-get >/dev/null 2>&1; then",
+        "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap; }",
+        "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q bubblewrap",
+        "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q bubblewrap",
+        "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache bubblewrap",
+        "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install bubblewrap",
+        "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed bubblewrap",
+        "else echo 'No package manager: skipped bubblewrap.'; fi",
+    ]
+    .join("\n")
 }
 
 /// The swap a box gets: as much as its memory, from 1 to 8 GiB.
 pub fn box_swap_gi_b(mem_bytes: f64) -> i64 {
-    todo!()
+    num::round(mem_bytes / 1024f64.powi(3)).clamp(1.0, 8.0) as i64
 }
 
 /// The TS defaults of [`swap_script`]'s `path` and `fstab`.
@@ -104,9 +187,46 @@ pub const SWAP_FSTAB: &str = "/etc/fstab";
 /// disk has three times that free. Exits 0 when it skips (swap already on, no root, too little disk); 1 when it failed. The TS
 /// defaults are [`SWAP_PATH`] and [`SWAP_FSTAB`].
 pub fn swap_script(size_gib: i64, path: &str, fstab: &str) -> String {
-    todo!()
+    let size = size_gib.max(1);
+    [
+        r#"[ -n "$(swapon --noheadings 2>/dev/null)" ] && { echo 'Swap is already on.'; exit 0; }"#.to_owned(),
+        r#"SUDO="""#.into(),
+        r#"if [ "$(id -u)" != 0 ]; then"#.into(),
+        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped adding swap.'; exit 0; fi".into(),
+        "fi".into(),
+        format!(r#"avail=$(df -Pk "$(dirname '{path}')" | awk 'NR==2{{print $4}}')"#),
+        format!(
+            r#"[ "${{avail:-0}}" -ge {} ] || {{ echo 'Less than {} GiB free on disk: skipped adding swap.'; exit 0; }}"#,
+            size * 3 * 1024 * 1024,
+            size * 3
+        ),
+        format!(
+            "$SUDO fallocate -l {size}G '{path}' && $SUDO chmod 600 '{path}' && $SUDO mkswap '{path}' >/dev/null && $SUDO swapon '{path}' || {{ echo 'Adding swap failed.'; $SUDO rm -f '{path}'; exit 1; }}"
+        ),
+        format!("grep -q '^{path} ' '{fstab}' 2>/dev/null || echo '{path} none swap sw 0 0' | $SUDO tee -a '{fstab}' >/dev/null"),
+        format!("echo 'Added {size} GiB of swap.'"),
+    ]
+    .join("\n")
 }
 
+/// Node.js 26's builds do not start without libatomic.so.1, which minimal images (Hetzner's Ubuntu) lack. Best effort, in a subshell
+/// so its exits end only this part: an image may have it already, and a failed Node.js install says what it missed.
+const LIBATOMIC_INSTALL: &[&str] = &[
+    "(",
+    r#"SUDO="""#,
+    r#"if [ "$(id -u)" != 0 ]; then"#,
+    "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped libatomic.'; exit 0; fi",
+    "fi",
+    "if command -v apt-get >/dev/null 2>&1; then",
+    "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1 || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1; }",
+    "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q libatomic",
+    "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q libatomic",
+    "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache libatomic",
+    "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install libatomic1",
+    "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed gcc-libs",
+    "else echo 'No package manager: skipped libatomic.'; fi",
+    ")",
+];
 /// Options of [`node_script`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeScriptOptions {
@@ -118,17 +238,135 @@ pub struct NodeScriptOptions {
 /// Grok, OpenCode) and the `npx` MCP servers synced into the box need it. Puts mise's shims and npm's global bin dir on the PATH of
 /// terminals opened later.
 pub fn node_script(options: NodeScriptOptions) -> String {
-    todo!()
+    let mut lines =
+        vec!["command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && { echo 'Node.js is installed.'; exit 0; }".to_owned()];
+    if options.system_packages {
+        lines.push(LIBATOMIC_INSTALL.join("\n"));
+    }
+    lines.extend(["echo 'Installing Node.js LTS with mise.'".to_owned(), ENSURE_MISE.into(), "mise use -g node@lts".into()]);
+    lines.extend(persist_line(SHIMS_MARKER, SHIMS_LINE));
+    lines.extend(persist_line(NPM_GLOBAL_MARKER, NPM_GLOBAL_LINE));
+    lines.push("command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1".into());
+    script(lines)
 }
 
 /// Install git and an SSH client (box clones go over SSH, spec §7) where either is missing: as root or through passwordless sudo,
 /// with whichever package manager the box has (minimal images such as Debian 12 ship neither). Exits 0 once both are on PATH, 1 when
 /// they are missing and cannot be installed (the message says why).
 pub fn git_client_script() -> String {
-    todo!()
+    [
+        "command -v git >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1 && exit 0",
+        r#"SUDO="""#,
+        r#"if [ "$(id -u)" != 0 ]; then"#,
+        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'git or ssh is missing and there is no root access to install them.'; exit 1; fi",
+        "fi",
+        "echo 'Installing git and the SSH client.'",
+        "if command -v apt-get >/dev/null 2>&1; then",
+        "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git openssh-client || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git openssh-client; }",
+        "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q git openssh-clients",
+        "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q git openssh-clients",
+        "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache git openssh-client",
+        "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install git openssh-clients",
+        "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed git openssh",
+        "else echo 'git or ssh is missing and the box has no known package manager.'; exit 1; fi",
+        "command -v git >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1 && exit 0",
+        "echo 'Installing git and the SSH client failed.'",
+        "exit 1",
+    ]
+    .join("\n")
 }
 
 /// The commands that prepare this project's toolchain.
 pub fn plan_toolchain(input: &ToolchainInput) -> ToolchainPlan {
-    todo!()
+    let has = |file: ToolchainProbeFile| input.present.contains(file);
+    let contents = |file: ToolchainProbeFile| input.contents.get(file).map(String::as_str);
+    let command = |label: &str, script: String| ToolchainCommand { label: label.to_owned(), script };
+    let mut notes: Vec<String> = Vec::new();
+    if input.os == BoxOs::Win32 {
+        let notes = vec!["Automatic toolchain setup is not available on Windows boxes.".into()];
+        return ToolchainPlan { mode: ToolchainPlanMode::Unsupported, commands: vec![], notes };
+    }
+
+    let devcontainer = has(".devcontainer/devcontainer.json") || has(".devcontainer.json");
+    if devcontainer && input.docker {
+        let up = format!("npx -y @devcontainers/cli up --workspace-folder {}", sh_quote(&input.project_dir));
+        return ToolchainPlan {
+            mode: ToolchainPlanMode::Devcontainer,
+            commands: vec![command("devcontainer up", script([ensure_tool("npx", "node@lts"), up]))],
+            notes: vec!["Found a devcontainer and a working Docker: using the devcontainer.".into()],
+        };
+    }
+    if devcontainer {
+        notes.push("Found a devcontainer, but Docker does not work in this box: installing natively.".into());
+    }
+
+    let mut commands: Vec<ToolchainCommand> = Vec::new();
+    // Tools mise installs globally in the box (a repo's own mise config is installed in place).
+    let mut tools: Vec<String> = Vec::new();
+    let ruby = first_token(contents(".ruby-version")).map(|token| re!(r"^ruby-").replace(&token, ""));
+    let versions = [
+        ("node", node_version(contents(".nvmrc").or(contents(".node-version"))), if has(".nvmrc") { ".nvmrc" } else { ".node-version" }),
+        ("python", first_token(contents(".python-version")), ".python-version"),
+        ("ruby", ruby, ".ruby-version"),
+        ("java", first_token(contents(".java-version")), ".java-version"),
+        ("go", go_version(contents("go.mod")), "go.mod"),
+        ("rust", rust_version(contents("rust-toolchain.toml"), contents("rust-toolchain")), "rust-toolchain"),
+    ];
+    for (tool, version, file) in versions {
+        let Some(version) = version else { continue };
+        if !re!(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$").test(&version) {
+            notes.push(format!("Ignored the version in {file}: it is not a plain version."));
+            continue;
+        }
+        tools.push(format!("{tool}@{version}"));
+    }
+    let mise_config = has("mise.toml") || has(".mise.toml") || has(".tool-versions");
+
+    if mise_config || !tools.is_empty() {
+        // Terminals opened later find the tools too.
+        let lines = std::iter::once(ENSURE_MISE.to_owned()).chain(persist_line(SHIMS_MARKER, SHIMS_LINE));
+        commands.push(command("install mise", script(lines)));
+    }
+    if mise_config {
+        commands.push(command("mise install", script(["mise trust", "mise install"])));
+    }
+    if !tools.is_empty() {
+        let install = format!("mise use -g {}", tools.join(" "));
+        commands.push(command(&install, script([install.clone()])));
+    }
+
+    if has_package_manager(contents("package.json")) || has("pnpm-lock.yaml") || has("yarn.lock") {
+        commands.push(command("corepack enable", script([ensure_tool("node", "node@lts"), "corepack enable".into()])));
+    }
+    if has("pnpm-lock.yaml") {
+        commands.push(command("pnpm install --frozen-lockfile", script(["pnpm install --frozen-lockfile"])));
+    } else if has("yarn.lock") {
+        commands.push(command("yarn install", script(["yarn install"])));
+    } else if has("bun.lock") || has("bun.lockb") {
+        let lines = [ensure_tool("bun", "bun@latest"), "bun install --frozen-lockfile".into()];
+        commands.push(command("bun install --frozen-lockfile", script(lines)));
+    } else if has("package-lock.json") {
+        commands.push(command("npm ci", script([ensure_tool("npm", "node@lts"), "npm ci".into()])));
+    } else if has("package.json") {
+        notes.push("package.json has no lockfile: skipped the JavaScript install.".into());
+    }
+
+    if has("uv.lock") {
+        commands.push(command("uv sync --frozen", script([ensure_tool("uv", "uv@latest"), "uv sync --frozen".into()])));
+    } else if has("poetry.lock") {
+        commands.push(command("poetry install", script([ensure_tool("poetry", "poetry@latest"), "poetry install --no-interaction".into()])));
+    } else if has("requirements.txt") {
+        let lines = [ensure_tool("python3", "python@3"), "python3 -m venv .venv".into(), ".venv/bin/pip install -r requirements.txt".into()];
+        commands.push(command("pip install -r requirements.txt", script(lines)));
+    }
+
+    if has("Cargo.toml") || has("Cargo.lock") {
+        commands.push(command("cargo fetch", script([ensure_tool("cargo", "rust@stable"), "cargo fetch".into()])));
+    }
+    if has("go.mod") {
+        commands.push(command("go mod download", script([ensure_tool("go", "go@latest"), "go mod download".into()])));
+    }
+
+    let mode = if commands.is_empty() { ToolchainPlanMode::None } else { ToolchainPlanMode::Native };
+    ToolchainPlan { mode, commands, notes }
 }

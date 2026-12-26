@@ -183,6 +183,7 @@ impl FileHandle {
     }
     /// `handle.sync()`.
     pub async fn sync(&self) -> Result<()> {
+        crate::testing::file_syncing(self.fd());
         self.call("fsync", sync::fsync).await
     }
     /// `handle.datasync()`.

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/errors.ts
 use orq_api_5::api_pkg::BoxErrorCode;
-use rt::{Error, ErrorClass};
+use rt::{Error, ErrorClass, str16};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
@@ -77,7 +77,8 @@ pub fn error_line(error: &Error) -> String {
 }
 /// [`error_line`] with its `fallback` argument.
 pub fn error_line_or(error: &Error, fallback: &str) -> String {
-    todo!()
+    let line = error.message().split('\n').map(str16::trim).find(|part| !part.is_empty()).unwrap_or(fallback);
+    if str16::len(line) > 300 { format!("{}…", str16::slice(line, 0, 297)) } else { line.to_owned() }
 }
 
 /// Whether it is what an aborted call fails with.

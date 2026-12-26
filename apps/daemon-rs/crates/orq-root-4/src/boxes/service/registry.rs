@@ -2,14 +2,16 @@
 //!
 //! [`BoxRegistry`] (boxes/contracts) over the box records: which box a host path lives in, and the summaries every other module and
 //! route shows. Lookups are in memory and synchronous enough for hot paths (file routes call `locate` per request).
+use super::errors::BoxError;
 use super::store::BoxStore;
 use super::summary::{BoxLendRuntimeLookup, BoxSummaryOptions, to_box_summary};
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::BoxSummary;
+use orq_api_5::api_pkg::{BoxErrorCode, BoxSummary};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxHub, BoxProviderRegistry, BoxRegistry, ProjectLocation};
 use orq_config_3::config_pkg::StoredBox;
-use rt::Result;
+use rt::path::{dirname, resolve};
+use rt::{Result, fs, sort, str16};
 use rt::events::Subscription;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -59,12 +61,57 @@ impl StoreBoxRegistry {
 
     /// Every record this build can show, newest first.
     pub fn summaries(&self) -> Vec<BoxSummary> {
-        todo!()
+        let mut summaries: Vec<_> = self.store.list().iter().filter_map(|record| self.summarize(record)).collect();
+        sort::sort_by(&mut summaries, |a, b| str16::compare(&b.created_at, &a.created_at));
+        summaries
+    }
+
+    fn index(&self) -> Rc<IndexMap<String, Rc<StoredBox>>> {
+        if let Some(index) = &*self.project_index.borrow() {
+            return index.clone();
+        }
+        let mut index: IndexMap<String, Rc<StoredBox>> = IndexMap::new();
+        for record in self.store.list() {
+            let Some(project) = record.project.as_ref().and_then(Option::as_ref) else { continue };
+            if record.purpose != "project" || project_deleted(&record) {
+                continue;
+            }
+            let root = resolve(&[&project.path]);
+            // Its canonical path too: a chat's principal names its project that way, and the workspaces root may be a symlink.
+            // Resolved here, once per record change, so `locate` stays free of syscalls. None on this host (yet): only the path as
+            // given.
+            let canonical = fs::sync::realpath_native(&root).unwrap_or_else(|_| root.clone());
+            let keys = if canonical == root { vec![root] } else { vec![root, canonical] };
+            for key in keys {
+                // The newest record wins when a stale one (an older build's) names the same path.
+                if index.get(&key).is_none_or(|current| str16::compare(&record.created_at, &current.created_at).is_gt()) {
+                    index.insert(key, record.clone());
+                }
+            }
+        }
+        let index = Rc::new(index);
+        self.project_index.replace(Some(index.clone()));
+        index
     }
 
     /// The project box record for exactly `path` (or one that contains it), deleted projects excluded.
     pub fn project_record(&self, path: &str) -> Option<Rc<StoredBox>> {
-        todo!()
+        let index = self.index();
+        if index.is_empty() {
+            return None;
+        }
+        // Walk up from the path: a box project is a directory, so a file under it maps to it too.
+        let mut current = resolve(&[path]);
+        loop {
+            if let Some(record) = index.get(&current) {
+                return Some(record.clone());
+            }
+            let parent = dirname(&current);
+            if parent == current {
+                return None;
+            }
+            current = parent;
+        }
     }
 }
 
@@ -86,7 +133,20 @@ impl BoxRegistry for StoreBoxRegistry {
         }
     }
     async fn require_connected(&self, path: &str) -> Result<Option<Rc<dyn BoxConnection>>> {
-        todo!()
+        let ProjectLocation::Box { record, connection, .. } = self.locate(path) else { return Ok(None) };
+        let connection = connection.filter(|connection| connection.connected());
+        if record.state == "ready"
+            && let Some(connection) = connection
+        {
+            return Ok(Some(connection));
+        }
+        let why = match record.state.as_str() {
+            "destroyed" => "This project's box was destroyed.".to_owned(),
+            "provisioning" => "This project's box is still being set up.".into(),
+            "unreachable" | "ready" => "This project's box is reconnecting.".into(),
+            state => format!("This project's box is {state}."),
+        };
+        Err(BoxError::new(409, BoxErrorCode::BoxNotReady, why).into())
     }
     fn on_change(&self, listener: Rc<dyn Fn(&str)>) -> Subscription {
         self.store.events.on(move |box_id| {

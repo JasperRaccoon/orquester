@@ -2,7 +2,8 @@
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{AccountLinkState, DeviceLink, DeviceLinkStatus};
 use rt::events::Emitter;
-use rt::{LocalBoxFuture, Result};
+use rt::date::{self, Date};
+use rt::{LocalBoxFuture, Result, json};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -124,11 +125,119 @@ impl<H: 'static, T: 'static> DeviceLinkService<H, T> {
     /// Start a link. Nothing here waits on the user: a background poll watches for the verdict. `Err` only where the
     /// [`DeviceAuth::start`] fails.
     pub async fn start(&self) -> Result<DeviceLinkStartResult> {
-        todo!()
+        let conflict = || {
+            let error = format!("a {} link is already in progress", self.opts.name);
+            Ok(Err(DeviceLinkRefusal { code: DeviceLinkErrorCode::Conflict, error, status: None }))
+        };
+        if self.pending.borrow().is_some() {
+            return conflict();
+        }
+        let prompt = match self.opts.auth.start().await? {
+            Ok(prompt) => prompt,
+            Err(res) => {
+                let status = res.status.filter(|status| *status != 0);
+                return Ok(Err(DeviceLinkRefusal { code: DeviceLinkErrorCode::Upstream, error: res.error, status }));
+            }
+        };
+        // A start that raced another one lost: the first stays the pending link.
+        if self.pending.borrow().is_some() {
+            return conflict();
+        }
+        let expires_at_ms = date::now() as f64 + prompt.expires_in * 1000.0;
+        let link = DeviceLink { url: prompt.url, user_code: prompt.user_code, expires_at: Date::new(expires_at_ms).to_iso_string()? };
+        let pending = Rc::new(PendingLink {
+            link: link.clone(),
+            handle: prompt.handle,
+            expires_at_ms,
+            interval_ms: (prompt.interval_sec * 1000.0).max(POLL_INTERVAL_MS),
+        });
+        *self.pending.borrow_mut() = Some(pending.clone());
+        // A fresh attempt supersedes the previous verdict.
+        *self.last_error.borrow_mut() = None;
+        self.changed();
+        if let Some(me) = self.me.upgrade() {
+            rt::spawn(async move { me.poll(&pending, prompt.expires_in).await }).detach();
+        }
+        Ok(Ok(link))
     }
 
     /// Abandon a pending link. Purely local: the device code expires on its own. Idempotent: nothing pending is a no-op.
     pub fn cancel(&self) -> DeviceLinkStatus {
-        todo!()
+        let pending = self.pending.borrow_mut().take();
+        if pending.is_some() {
+            self.changed();
+        }
+        self.status()
+    }
+
+    /// Watch a device-code grant to its verdict. Bounded by both the code's expiry and an attempt cap, so neither a frozen clock nor
+    /// an endpoint stuck on `authorization_pending` can spin forever. Honors RFC 8628 `slow_down` by widening the interval.
+    async fn poll(&self, attempt: &Rc<PendingLink<H>>, expires_in: f64) {
+        let mut interval_ms = attempt.interval_ms;
+        let max_attempts = (expires_in * 1000.0 / interval_ms).ceil() + 1.0;
+        let mut i = 0.0;
+        while i < max_attempts {
+            i += 1.0;
+            rt::time::sleep(interval_ms as i64).await;
+            // Cancelled or superseded: this poll is stale.
+            if !self.is_pending(attempt) {
+                return;
+            }
+            if date::now() as f64 >= attempt.expires_at_ms {
+                break;
+            }
+            match self.opts.auth.poll(&attempt.handle).await {
+                Ok(DeviceAuthPoll::Wait { slow_down }) => {
+                    if slow_down {
+                        interval_ms += 5000.0; // RFC 8628 §3.5
+                    }
+                }
+                Ok(DeviceAuthPoll::Ok { tokens }) => return self.complete(attempt, &tokens).await,
+                Ok(DeviceAuthPoll::Error { error }) => {
+                    return self.end(attempt, if error.is_empty() { "authorization failed" } else { &error });
+                }
+                // An unhandled rejection in TS, which would end the process.
+                Err(error) => return self.end(attempt, error.message()),
+            }
+        }
+        self.end(attempt, "device authorization expired");
+    }
+
+    async fn complete(&self, attempt: &Rc<PendingLink<H>>, tokens: &T) {
+        if !self.is_pending(attempt) {
+            return;
+        }
+        *self.pending.borrow_mut() = None;
+        let imported = match (self.opts.credential)(tokens) {
+            Ok(credential) => (self.opts.import_account)(json::stringify(&credential)).await,
+            Err(error) => Err(error),
+        };
+        let last_error = imported.err().map(|error| {
+            rt::console::error(&format!("{} device link: importing the linked account failed {error:?}", self.opts.name));
+            error.message().to_owned()
+        });
+        *self.last_error.borrow_mut() = last_error;
+        self.changed();
+    }
+
+    fn end(&self, attempt: &Rc<PendingLink<H>>, reason: &str) {
+        if !self.is_pending(attempt) {
+            return;
+        }
+        *self.pending.borrow_mut() = None;
+        *self.last_error.borrow_mut() = Some(reason.to_owned());
+        self.changed();
+    }
+
+    fn is_pending(&self, attempt: &Rc<PendingLink<H>>) -> bool {
+        self.pending.borrow().as_ref().is_some_and(|pending| Rc::ptr_eq(pending, attempt))
+    }
+
+    fn changed(&self) {
+        self.events.emit(&self.status());
     }
 }
+
+#[cfg(test)]
+#[path = "device_link_test.rs"]
+mod device_link_test;
