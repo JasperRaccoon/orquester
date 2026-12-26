@@ -225,7 +225,7 @@ impl ApiKeys {
         };
         if let Some(cached) = &*self.oauth_cache.borrow()
             && cached.client_id == client_id
-            && cached.expires_at - OAUTH_EXPIRY_MARGIN_MS > now_ms()
+            && cached.expires_at.saturating_sub(OAUTH_EXPIRY_MARGIN_MS) > now_ms()
         {
             return Ok(cached.token.clone());
         }

@@ -104,6 +104,27 @@ async fn an_oauth_token_is_reused_until_it_nearly_expires() {
     assert_eq!(calls.borrow().last().unwrap().authorization.as_deref(), Some("Bearer oauth-2"));
 }
 
+/// Not in the TS suite: a lifetime beyond an integer's range is an expired token, not an overflow.
+#[rt::test]
+async fn an_oauth_token_with_an_absurd_lifetime_is_not_reused() {
+    let issued = Rc::new(Cell::new(0));
+    let issuing = issued.clone();
+    let (_calls, _fetch) = fake_api(move |route, _| match route {
+        "POST /api/v2/oauth/token" => {
+            issuing.set(issuing.get() + 1);
+            answer(json!({ "access_token": "oauth", "expires_in": -1e300 }))
+        }
+        "DELETE /api/v2/tailnet/-/keys/k1" => Some(Response::new((), 200)),
+        _ => None,
+    });
+    let keys = create_tailscale_keys(TailscaleKeysDeps::new(Rc::new(|| {
+        Some(TailscaleCredentials::OauthClient { oauth_client_id: "client-id".into(), oauth_client_secret: "tskey-client-SECRET".into() })
+    })));
+    keys.delete_auth_key("k1", AbortSignal::never()).await.unwrap();
+    keys.delete_auth_key("k1", AbortSignal::never()).await.unwrap();
+    assert_eq!(issued.get(), 2);
+}
+
 /// removeNode deletes only tagged devices named orq-<boxId>
 #[rt::test]
 async fn remove_node_deletes_only_the_boxs_tagged_devices() {

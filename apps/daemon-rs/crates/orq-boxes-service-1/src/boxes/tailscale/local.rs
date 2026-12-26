@@ -529,11 +529,11 @@ impl CliTailscale {
     }
 
     fn start_snapshot(&self, options: LocalTailscaleReadOptions) -> Promise<TailscaleSnapshot> {
-        if !options.fresh
-            && let Some((at, value)) = &*self.cache.borrow()
+        let cached = if options.fresh { None } else { self.cache.borrow().clone() };
+        if let Some((at, value)) = cached
             && (self.now)() - at < CACHE_MS
         {
-            return Promise::resolved(value.clone());
+            return Promise::resolved(value);
         }
         if let Some(inflight) = &*self.inflight.borrow() {
             return inflight.clone();
