@@ -15,6 +15,18 @@ pub mod boxes {
             pub mod archive;
             pub mod routes;
             pub mod test_box;
+
+            // Tests of `orq-boxes-remote-1`'s modules, and of `orq-mcp-3`'s `FsTools`, over the box disk double.
+            #[cfg(test)]
+            mod fs_tools_test;
+            #[cfg(test)]
+            mod images_test;
+            #[cfg(test)]
+            mod project_fs_test;
+            #[cfg(test)]
+            mod search_test;
+            #[cfg(test)]
+            mod secret_files_test;
         }
         pub mod gh_api;
         pub mod git_auth;

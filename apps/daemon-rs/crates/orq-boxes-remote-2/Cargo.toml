@@ -29,6 +29,11 @@ orq-workflows-1.workspace = true
 parquet-js.workspace = true
 
 [dev-dependencies]
+orq-agent-chat-1.workspace = true
+orq-boxes-temporary-1.workspace = true
+orq-mcp-1.workspace = true
+orq-mcp-3.workspace = true
+orq-secret-files-1.workspace = true
 
 [lints]
 workspace = true
