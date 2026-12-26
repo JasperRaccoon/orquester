@@ -3452,6 +3452,7 @@ dependencies = [
 name = "orq-mcp-tools-2"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "indexmap",
  "mcp-sdk",
  "orq-api-5",

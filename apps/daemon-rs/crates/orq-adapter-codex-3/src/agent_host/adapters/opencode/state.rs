@@ -14,8 +14,10 @@
 //! `Rc<RefCell<…>>`: `Rc::ptr_eq` is TS's `===`.
 use super::protocol::{OpenCodeMessageRole, OpenCodePermissionRequest, OpenCodeQuestionRequest, OpenCodeSpan, OpenCodeTextPartType, OpenCodeTokens};
 use indexmap::{IndexMap, IndexSet};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{CanonicalItemType, RuntimeMode, RuntimeTaskStatus, RuntimeTaskUsage, TurnTokenUsage};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{CanonicalItemType, RuntimeMode, RuntimeTaskStatus, RuntimeTaskUsage, TurnTokenUsage, TurnTokenUsageStatus};
+use rt::{Regex, str16};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -49,11 +51,25 @@ pub struct MergedAssistantText {
 /// incremental `message.part.delta {field:"text"}`, then a terminal full snapshot with `time.end` (fixtures README observation 4).
 /// Because the delta branch writes **both** `emitted_text` and `text` before emitting, that closing snapshot yields no delta here.
 pub fn merge_open_code_assistant_text(previous_text: Option<&str>, next_text: &str) -> MergedAssistantText {
-    let _ = (previous_text, next_text);
-    todo!()
+    let previous = previous_text.unwrap_or("");
+    let latest = if previous.len() > next_text.len() && previous.starts_with(next_text) { previous } else { next_text };
+    let delta = match latest.strip_prefix(previous) {
+        Some(delta) => Cow::Borrowed(delta),
+        None => str16::slice_from(latest, common_prefix_length(previous, latest) as i64),
+    };
+    MergedAssistantText { latest_text: latest.to_owned(), delta_to_emit: delta.into_owned() }
+}
+
+/// In UTF-16 units.
+fn common_prefix_length(left: &str, right: &str) -> usize {
+    left.encode_utf16().zip(right.encode_utf16()).take_while(|(left, right)| left == right).count()
 }
 
 // --- Running command output ---
+
+/// The head the `bash` tool puts on a command's running output once it passes the 30 000 characters it keeps: `"...\n\n"`, then the
+/// last 30 000 (1.18.32's `ShellTool.run`, read from the source, not captured).
+const OUTPUT_WINDOW_HEAD: &str = "...\n\n";
 
 /// What [`advance_output_mark`] answers: the mark to keep, and what to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,16 +91,49 @@ pub struct AdvancedOutputMark {
 ///
 /// Repetitive output can overlap further than it really did, and then a repeat is lost, never shown twice.
 pub fn advance_output_mark(mark: &str, value: &str) -> AdvancedOutputMark {
-    let _ = (mark, value);
-    todo!()
+    let answer = |mark: &str, chunk: &str| AdvancedOutputMark { mark: mark.to_owned(), chunk: chunk.to_owned() };
+    if let Some(chunk) = value.strip_prefix(mark) {
+        return answer(value, chunk);
+    }
+    if mark.starts_with(value) {
+        return answer(mark, "");
+    }
+    let Some(body) = value.strip_prefix(OUTPUT_WINDOW_HEAD) else { return answer(value, "") };
+    let overlap = suffix_prefix_overlap(mark, body);
+    answer(value, if overlap > 0 { &body[overlap..] } else { value })
+}
+
+/// How much of the stream's end [`final_output_remainder`] looks for, in UTF-16 units.
+const FINAL_ANCHOR_CHARS: usize = 512;
+/// The shortest end it anchors on. Below it (a line or two) the same text recurs in ordinary output by chance (`ok`, a prompt, a
+/// blank line), so finding it proves nothing about where the stream ended.
+const FINAL_ANCHOR_FLOOR: usize = 64;
+
+/// The note 1.18.32's `ShellTool.run` opens a final output it cut with, by lines or bytes (read from the source, not captured):
+/// `...output truncated...\n\nFull output saved to: <file>\n\n`.
+fn final_output_cut_note() -> &'static Regex {
+    rt::re!(r"^\.\.\.output truncated\.\.\.\n\nFull output saved to: ([^\n]+)\n\n")
+}
+
+/// The note 1.18.32's generic `Truncate.output` closes an output it cut with (read from the source, not captured): every tool but
+/// the shell goes through it, each built-in one whose result does not say `metadata.truncated` itself and every MCP tool, and it
+/// keeps the HEAD. The hint is one of two lines, by whether the agent may hand the file to the Task tool; an output whose first line
+/// alone passes the byte limit keeps nothing before the note.
+fn generic_output_cut_note() -> &'static Regex {
+    rt::re!(concat!(
+        r"\n\n\.\.\.\d+ (?:lines|bytes) truncated\.\.\.\n\n",
+        r"The tool call succeeded but the output was truncated\. Full output saved to: [^\n]+\n",
+        r"(?:Use Grep to search the full content or Read with offset/limit to view specific sections\.",
+        r"|Use the Task tool to have explore agent process this file with Grep and Read \(with offset/limit\)\. ",
+        r"Do NOT read the full file yourself - delegate to save context\.)$"
+    ))
 }
 
 /// Whether a command's final `output` is one OpenCode cut, and so holds only part of it: the shell's own cut opens with a note and
 /// keeps the END of the output; the generic cut every other tool goes through keeps the HEAD and closes with its note. Either way a
 /// completion carrying it holds no whole output, and says so (`emitToolItem`).
 pub fn is_cut_final_output(r#final: &str) -> bool {
-    let _ = r#final;
-    todo!()
+    final_output_cut_note().test(r#final) || generic_output_cut_note().test(r#final)
 }
 
 /// What a command's final `output` holds past the stream a client was shown (`mark`, its last running value) for its completion to
@@ -100,8 +149,69 @@ pub fn is_cut_final_output(r#final: &str) -> bool {
 /// A final output the tool cut opens with a note that sits before the stream's end and so is never in what follows it: its pointer
 /// (where the whole output was saved) closes the remainder whichever way the rest went.
 pub fn final_output_remainder(mark: &str, r#final: &str) -> String {
-    let _ = (mark, r#final);
-    todo!()
+    if let Some(rest) = r#final.strip_prefix(mark) {
+        return rest.to_owned();
+    }
+    let saved = final_output_cut_note().exec(r#final).and_then(|note| note.get(1));
+    let pointer = saved.map(|saved| format!("\n\nFull output saved to: {saved}")).unwrap_or_default();
+    if str16::len(mark) < FINAL_ANCHOR_FLOOR {
+        return pointer;
+    }
+    format!("{}{pointer}", after_anchor(mark, r#final).unwrap_or(""))
+}
+
+/// What `final` holds after the last place it holds `mark`'s last [`FINAL_ANCHOR_CHARS`] units.
+fn after_anchor<'a>(mark: &str, r#final: &'a str) -> Option<&'a str> {
+    let cut = str16::len(mark).saturating_sub(FINAL_ANCHOR_CHARS);
+    let mut from = str16::byte_index(mark, cut);
+    // The cut may fall inside a surrogate pair: the anchor then opens with that character's second half.
+    let half = str16::char_code_at(mark, cut).filter(|unit| (0xdc00..=0xdfff).contains(unit));
+    if half.is_some() {
+        from += '\u{10000}'.len_utf8();
+    }
+    let anchor = &mark[from..];
+    let mut end = r#final.len();
+    loop {
+        let at = r#final[..end].rfind(anchor)?;
+        let before = r#final[..at].chars().next_back().and_then(|before| before.encode_utf16(&mut [0; 2]).get(1).copied());
+        if half.is_none() || half == before {
+            return Some(&r#final[at + anchor.len()..]);
+        }
+        end = at + anchor.len() - anchor.chars().next_back().map_or(0, char::len_utf8);
+    }
+}
+
+/// The length in bytes of the longest suffix of `left` that is a prefix of `right`, by Knuth-Morris-Pratt: linear in the window
+/// whatever the output. TS first tries `lastIndexOf` on the mark's end, which answers the same and is only faster in V8. An overlap
+/// starts and ends on a character of both, so the byte offset cuts none.
+fn suffix_prefix_overlap(left: &str, right: &str) -> usize {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let size = left.len().min(right.len());
+    if size == 0 {
+        return 0;
+    }
+    // `border[i]`: the longest proper prefix of `right[..=i]` that is also its suffix.
+    let mut border = vec![0usize; size];
+    let mut length = 0;
+    for index in 1..size {
+        while length > 0 && right[index] != right[length] {
+            length = border[length - 1];
+        }
+        if right[index] == right[length] {
+            length += 1;
+        }
+        border[index] = length;
+    }
+    let mut matched = 0;
+    for byte in &left[left.len() - size..] {
+        while matched > 0 && (matched == size || *byte != right[matched]) {
+            matched = border[matched - 1];
+        }
+        if *byte == right[matched] {
+            matched += 1;
+        }
+    }
+    matched
 }
 
 // --- Token usage ---
@@ -163,8 +273,19 @@ pub fn make_turn_token_usage_accumulator() -> OpenCodeTurnTokenUsageAccumulator 
 /// `input + cache.read + cache.write` into input, `output + reasoning` into output (§4.5). `false` when this part was counted
 /// already.
 pub fn accumulate_step_usage(accumulator: &mut OpenCodeTurnTokenUsageAccumulator, part: &OpenCodeStepUsage, cost_usd: Option<f64>) -> bool {
-    let _ = (accumulator, part, cost_usd);
-    todo!()
+    if !accumulator.part_ids.insert(part.id.clone()) {
+        return false;
+    }
+    let tokens = &part.tokens;
+    accumulator.input_tokens += tokens.input + tokens.cache.read + tokens.cache.write;
+    accumulator.cached_input_tokens += tokens.cache.read;
+    accumulator.cache_creation_tokens += tokens.cache.write;
+    accumulator.output_tokens += tokens.output + tokens.reasoning;
+    accumulator.reasoning_tokens += tokens.reasoning;
+    if let Some(cost_usd) = cost_usd.filter(|cost_usd| cost_usd.is_finite()) {
+        accumulator.cost_usd += cost_usd;
+    }
+    true
 }
 
 /// One step's own total: the size of the context that model call carried, and therefore the context meter's numerator (§7.6).
@@ -172,15 +293,28 @@ pub fn accumulate_step_usage(accumulator: &mut OpenCodeTurnTokenUsageAccumulator
 /// `tokens.total` is present on every step in 1.18.5 (fixtures README observation 23) and equals the parts summed; the sum is the
 /// guard for a future step that omits it.
 pub fn step_total_tokens(tokens: &OpenCodeTokens) -> i64 {
-    let _ = tokens;
-    todo!()
+    if let Some(total) = tokens.total.filter(|total| *total > 0) {
+        return total;
+    }
+    (tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write).max(0)
 }
 
 /// Takes the turn's accumulator out of the state. Settles `complete` only when the turn completed *and* every step resolved;
 /// otherwise `partial`, or `unavailable` when no part carried tokens (§4.5).
 pub fn take_turn_token_usage(state: &mut OpenCodeSessionState, complete: bool) -> TurnTokenUsage {
-    let _ = (state, complete);
-    todo!()
+    let usage = state.turn_token_usage.take();
+    let Some(usage) = usage.as_ref().filter(|usage| !usage.part_ids.is_empty()) else {
+        return TurnTokenUsage::new(TurnTokenUsageStatus::Unavailable, usage.is_some_and(|usage| usage.has_subagents));
+    };
+    let settled = complete && usage.complete && usage.unresolved_steps_by_message_id.is_empty();
+    let mut turn = TurnTokenUsage::complete(usage.input_tokens, usage.output_tokens, usage.has_subagents);
+    if !settled {
+        turn.usage_status = TurnTokenUsageStatus::Partial;
+    }
+    turn.base.cached_input_tokens = Some(usage.cached_input_tokens);
+    turn.base.cache_creation_tokens = Some(usage.cache_creation_tokens);
+    turn.base.reasoning_tokens = Some(usage.output_tokens.min(usage.reasoning_tokens));
+    turn
 }
 
 // --- Completion machines (§4.5 "Turn completion is three machines, not a flag") ---
@@ -317,8 +451,26 @@ pub struct OpenCodeChildAgent {
 
 /// A child's usage for the roster, from its steps and its finished calls; `None` before its first step.
 pub fn child_agent_usage(agent: &OpenCodeChildAgent) -> Option<RuntimeTaskUsage> {
-    let _ = agent;
-    todo!()
+    let steps = agent.step_tokens.as_ref().filter(|steps| !steps.is_empty())?;
+    let (mut total_tokens, mut input_tokens, mut cached_input_tokens, mut output_tokens, mut reasoning_output_tokens) = (0, 0, 0, 0, 0);
+    for tokens in steps.values() {
+        let input = tokens.input + tokens.cache.read + tokens.cache.write;
+        let output = tokens.output + tokens.reasoning;
+        total_tokens += tokens.total.unwrap_or(input + output);
+        input_tokens += input;
+        cached_input_tokens += tokens.cache.read;
+        output_tokens += output;
+        reasoning_output_tokens += tokens.reasoning;
+    }
+    Some(RuntimeTaskUsage {
+        total_tokens,
+        input_tokens: Some(input_tokens),
+        cached_input_tokens: Some(cached_input_tokens),
+        output_tokens: Some(output_tokens),
+        reasoning_output_tokens: Some(reasoning_output_tokens),
+        tool_uses: agent.finished_calls.as_ref().map(|calls| calls.len() as i64),
+        duration_ms: None,
+    })
 }
 
 /// How many open calls a child's record keeps ([`OpenCodeChildAgent::open_calls`]).
@@ -510,8 +662,24 @@ pub fn create_session_state(input: CreateSessionStateInput) -> OpenCodeSessionSt
 
 /// Re-point the state at a forked upstream session (cwd change or rollback).
 pub fn repoint_session(state: &mut OpenCodeSessionState, session_id: &str) {
-    let _ = (state, session_id);
-    todo!()
+    state.open_code_session_id = session_id.to_owned();
+    state.related_session_ids.clear();
+    state.related_session_ids.insert(session_id.to_owned());
+    state.child_agents.clear();
+    state.message_role_by_id.clear();
+    state.text_parts_by_message_id.clear();
+    state.output_marks.clear();
+    state.turn_token_usage = None;
+    state.active_turn_id = None;
+    // A fork re-mints every message id (fixtures README observation 17): no prompt the source session held is named in this one, and
+    // no run of the source is the fork's.
+    state.claimed_prompt_ids.clear();
+    state.parent_busy = false;
+    end_interruption(state);
+    state.abort_echo_expected = false;
+    state.pending_idle_reconciliation = None;
+    state.last_session_error_message = None;
+    state.last_emitted_title = None;
 }
 
 /// An interrupt and its leftovers are over: a later turn settled (`endInterruptionBefore` in `session.rs`), a new run said `busy`
@@ -530,22 +698,36 @@ pub fn end_interruption(state: &mut OpenCodeSessionState) {
 /// ways a turn opens share, so they cannot drift: the host's own prompt (`sendTurn` in `session.rs`) and a reply the server started on
 /// its own (`claimReply` in `normalize.rs`). Returns the generation.
 pub fn open_turn(state: &mut OpenCodeSessionState, turn_id: &str) -> i64 {
-    let _ = (state, turn_id);
-    todo!()
+    state.prompt_generation += 1;
+    state.active_turn_id = Some(turn_id.to_owned());
+    state.turn_token_usage = Some(make_turn_token_usage_accumulator());
+    state.last_session_error_message = None;
+    state.awaiting_busy_after_interruption = state.interrupted_turn_id.is_some();
+    state.prompt_generation
 }
+
+/// How many prompts [`OpenCodeSessionState::claimed_prompt_ids`] keeps.
+const CLAIMED_PROMPTS_CAP: usize = 256;
 
 /// Record that a turn owns the replies to `prompt_id`. The newest 256 are remembered: a reply names the prompt it answers as it
 /// begins (the newest user message of its run), so only recent prompts are ever named.
 pub fn claim_prompt(state: &mut OpenCodeSessionState, prompt_id: &str) {
-    let _ = (state, prompt_id);
-    todo!()
+    state.claimed_prompt_ids.shift_remove(prompt_id);
+    state.claimed_prompt_ids.insert(prompt_id.to_owned());
+    while state.claimed_prompt_ids.len() > CLAIMED_PROMPTS_CAP {
+        state.claimed_prompt_ids.shift_remove_index(0);
+    }
 }
 
 /// Record a child session of this thread. A child seen during a live turn means that turn used subagents, whether the relation came
 /// from `session.created` or from a later ancestry lookup after a reconnect.
 pub fn add_related_session(state: &mut OpenCodeSessionState, session_id: &str) {
-    let _ = (state, session_id);
-    todo!()
+    if state.related_session_ids.len() < 512 {
+        state.related_session_ids.insert(session_id.to_owned());
+    }
+    if let (Some(_), Some(usage)) = (&state.active_turn_id, &mut state.turn_token_usage) {
+        usage.has_subagents = true;
+    }
 }
 
 /// The role of the message a part belongs to; `None` while it is still unseen.

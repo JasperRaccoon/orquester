@@ -14,8 +14,16 @@
 //!   `.claude/skills` is lost too (and `[skills] paths` cannot bring it back), so it stays on and the user path is ignored instead.
 //!   The same cells are also forced off by env ([`GROK_PROFILE_ENV`]), never `GROK_CLAUDE_SKILLS_ENABLED`.
 //! - Grok rewrites its `config.toml` itself: render it at every spawn.
-use rt::{Env, Result};
-use toml_patch::TomlTable;
+use super::runtime_settings::grok_runtime_config;
+use indexmap::IndexSet;
+use orq_agent_host_session_tools_1::agent_host::support::spawn::{SpawnProviderChildOptions, describe_exit, spawn_provider_child};
+use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
+use rt::path::join;
+use rt::sort::sort;
+use rt::{Env, Result, fs, json, str16};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use toml_patch::{PartialTomlFormat, TomlTable, TomlValue};
 
 /// Env for a profile Grok process: Claude and Cursor rules, agents, MCP servers and hooks off, Cursor skills off. Claude skills
 /// compat stays on (see the module header).
@@ -38,6 +46,9 @@ pub const GROK_AUTH_PATH_ENV: &str = "GROK_AUTH_PATH";
 /// The user-level skill and command roots, as Grok's own `~` spelling.
 pub const GROK_USER_SKILL_ROOTS: [&str; 4] = ["~/.claude/skills", "~/.agents/skills", "~/.agents/commands", "~/.claude/commands"];
 
+/// The directories whose entries are listed one by one (relative to HOME).
+const LISTED_ROOTS: [[&str; 2]; 4] = [[".claude", "skills"], [".agents", "skills"], [".claude", "commands"], [".agents", "commands"]];
+
 /// Whose entries [`grok_skill_ignore_list`] lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GrokSkillIgnoreListOptions {
@@ -52,9 +63,40 @@ pub struct GrokSkillIgnoreListOptions {
 /// realpath too. Plus `<grok_home>/bundled/skills` when `hide_bundled`. Missing directories are skipped; the result has no
 /// duplicates. Compute it at every spawn: a skill linked in later must be listed.
 pub async fn grok_skill_ignore_list(options: &GrokSkillIgnoreListOptions) -> Vec<String> {
-    let _ = options;
-    todo!()
+    let mut out: IndexSet<String> = GROK_USER_SKILL_ROOTS.map(str::to_owned).into();
+    for [agent, kind] in LISTED_ROOTS {
+        let root = join(&[&options.home, agent, kind]);
+        if is_symlink(&root).await
+            && let Ok(resolved) = fs::realpath(&root).await
+        {
+            out.insert(resolved);
+        }
+        let Ok(mut names) = fs::readdir(&root).await else { continue };
+        sort(&mut names);
+        for name in names {
+            let entry = join(&[&root, &name]);
+            out.insert(entry.clone());
+            if is_symlink(&entry).await
+                && let Ok(resolved) = fs::realpath(&entry).await
+            {
+                out.insert(resolved);
+            }
+        }
+    }
+    if options.hide_bundled {
+        out.insert(join(&[&options.grok_home, "bundled", "skills"]));
+    }
+    out.into_iter().collect()
 }
+
+async fn is_symlink(path: &str) -> bool {
+    fs::lstat(path).await.is_ok_and(|st| st.is_symbolic_link())
+}
+
+// --- [plugins] disabled: `grok inspect --json` ---
+
+const DEFAULT_INSPECT_TIMEOUT_MS: i64 = 30_000;
+const INSPECT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// `{ ok: true, names }` is `Ok(names)`, `{ ok: false, error }` is `Err(error)`.
 pub type GrokPluginNamesResult = std::result::Result<Vec<String>, String>;
@@ -75,15 +117,71 @@ pub struct GrokDiscoveredPluginNamesOptions {
 /// values, in report order, without duplicates. A spawn failure, a non-zero exit, a deadline or an unreadable report is an error
 /// text.
 pub async fn grok_discovered_plugin_names(options: GrokDiscoveredPluginNamesOptions) -> GrokPluginNamesResult {
-    let _ = options;
-    todo!()
+    let child = spawn_provider_child(SpawnProviderChildOptions {
+        command: options.grok_bin,
+        args: options.args.unwrap_or_else(|| vec!["inspect".into(), "--json".into()]),
+        env: options.env,
+        cwd: options.cwd,
+        kill_grace_ms: None,
+    })
+    .map_err(|error| format!("grok inspect could not start: {}", error.message()))?;
+    child.stdin.end();
+    let stdout: Rc<RefCell<Vec<u8>>> = Rc::default();
+    let stdout_bytes = Rc::new(Cell::new(0));
+    let stderr: Rc<RefCell<String>> = Rc::default();
+    let (out, bytes) = (stdout.clone(), stdout_bytes.clone());
+    child.stdout.on_data(move |chunk| {
+        if bytes.get() < INSPECT_MAX_BYTES {
+            out.borrow_mut().extend_from_slice(chunk);
+        }
+        bytes.set(bytes.get() + chunk.len());
+    });
+    let err = stderr.clone();
+    child.stderr.on_data(move |chunk| {
+        let mut err = err.borrow_mut();
+        err.push_str(&rt::stream::text(chunk));
+        let kept = str16::slice_from(&err, -2048).into_owned();
+        *err = kept;
+    });
+    let (exited, expired) = (child.exited.clone(), child.clone());
+    let deadline = DeadlineOptions::new("grok inspect --json", options.timeout_ms.unwrap_or(DEFAULT_INSPECT_TIMEOUT_MS))
+        .on_timeout(move || expired.kill().detach());
+    let reason = match with_deadline(async move { Ok(exited.await) }, deadline).await {
+        Ok(reason) => reason,
+        Err(error) => {
+            child.kill().await;
+            return Err(error.message().to_owned());
+        }
+    };
+    if reason.code() != Some(0) {
+        let stderr = stderr.borrow();
+        let lines: Vec<&str> = str16::trim(&stderr).split('\n').collect();
+        let tail = lines[lines.len().saturating_sub(3)..].join("\n");
+        let tail = if tail.is_empty() { tail } else { format!(": {tail}") };
+        return Err(format!("grok inspect --json {}{tail}", describe_exit(&reason)));
+    }
+    if stdout_bytes.get() > INSPECT_MAX_BYTES {
+        return Err(format!("grok inspect --json printed more than {INSPECT_MAX_BYTES} bytes"));
+    }
+    let stdout = stdout.take();
+    parse_plugin_names(&String::from_utf8_lossy(&stdout))
 }
 
 /// `.plugins[].name` of an inspect report (exact strings; non-string names skipped).
 pub fn parse_plugin_names(stdout: &str) -> GrokPluginNamesResult {
-    let _ = stdout;
-    todo!()
+    let parsed = json::parse(stdout).map_err(|_| "grok inspect --json did not print JSON".to_owned())?;
+    let parsed = parsed.as_object().ok_or("grok inspect --json did not print an object")?;
+    let Some(plugins) = parsed.get("plugins") else { return Ok(Vec::new()) };
+    let plugins = plugins.as_array().ok_or("grok inspect --json: `plugins` is not an array")?;
+    let names: IndexSet<&str> =
+        plugins.iter().filter_map(|plugin| plugin.get("name")?.as_str()).filter(|name| !name.is_empty()).collect();
+    Ok(names.into_iter().map(str::to_owned).collect())
 }
+
+// --- config.toml ---
+
+/// The compat cells the profile config writes (all off except `claude.skills`).
+const GROK_COMPAT_CELLS: [&str; 5] = ["skills", "rules", "agents", "mcps", "hooks"];
 
 /// What the profile `config.toml` is made of. TOML tables, not JSON: a carried-over date or big integer is written back as one.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -102,6 +200,23 @@ pub struct GrokProfileConfigInput {
 /// `[cli] auto_update = false, use_leader = false` (other `cli` keys kept), the compat cells, `[skills] ignore`, `[plugins]
 /// disabled` and `[mcp_servers]`. The recipe's keys win.
 pub fn render_grok_profile_config_toml(input: &GrokProfileConfigInput) -> Result<String> {
-    let _ = input;
-    todo!()
+    toml_patch::stringify_with(&grok_profile_config(input), PartialTomlFormat { inline_table_start: Some(2), ..Default::default() })
+}
+
+fn grok_profile_config(input: &GrokProfileConfigInput) -> TomlTable {
+    let mut doc = grok_runtime_config(&input.carried_over);
+    let mut cli = doc.get("cli").and_then(TomlValue::as_table).cloned().unwrap_or_default();
+    cli.insert("auto_update", false);
+    cli.insert("use_leader", false);
+    doc.insert("cli", cli);
+    let claude: TomlTable = GROK_COMPAT_CELLS.map(|cell| (cell, cell == "skills")).into_iter().collect();
+    let cursor: TomlTable = GROK_COMPAT_CELLS.map(|cell| (cell, false)).into_iter().collect();
+    doc.insert("compat", TomlTable::from_iter([("claude", claude), ("cursor", cursor)]));
+    let strings = |list: &[String]| TomlValue::Array(list.iter().map(TomlValue::from).collect());
+    doc.insert("skills", TomlTable::from_iter([("ignore", strings(&input.skills_ignore))]));
+    doc.insert("plugins", TomlTable::from_iter([("disabled", strings(&input.plugins_disabled))]));
+    if !input.mcp_servers.is_empty() {
+        doc.insert("mcp_servers", input.mcp_servers.clone());
+    }
+    doc
 }

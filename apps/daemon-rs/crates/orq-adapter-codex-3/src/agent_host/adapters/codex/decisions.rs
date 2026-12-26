@@ -16,10 +16,12 @@
 //!   the default four.
 use super::generated::protocol::ExecPolicyAmendment;
 use super::generated::protocol::v2::{
-    CommandExecutionApprovalDecision, FileChangeApprovalDecision, McpServerElicitationAction, PermissionsRequestApprovalResponse,
-    RequestPermissionProfile,
+    CommandExecutionApprovalDecision, FileChangeApprovalDecision, GrantedPermissionProfile, McpServerElicitationAction, PermissionGrantScope,
+    PermissionsRequestApprovalResponse, RequestPermissionProfile,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, ApprovalOption};
+use rt::json;
+use serde_json::Value;
 use std::sync::LazyLock;
 
 /// The default set the UI shows when a provider advertises nothing (§4.3), in T3's order: Cancel, Decline, Always allow this
@@ -42,29 +44,65 @@ pub fn to_command_decision(
     decision: ApprovalDecision,
     proposed_execpolicy_amendment: Option<&ExecPolicyAmendment>,
 ) -> CommandExecutionApprovalDecision {
-    let _ = (decision, proposed_execpolicy_amendment);
-    todo!()
+    match decision {
+        ApprovalDecision::Accept => CommandExecutionApprovalDecision::Accept,
+        ApprovalDecision::AcceptForSession => CommandExecutionApprovalDecision::AcceptForSession,
+        ApprovalDecision::AcceptAlways => match proposed_execpolicy_amendment {
+            Some(amendment) => CommandExecutionApprovalDecision::AcceptWithExecpolicyAmendment { execpolicy_amendment: amendment.clone() },
+            None => CommandExecutionApprovalDecision::AcceptForSession,
+        },
+        ApprovalDecision::Decline => CommandExecutionApprovalDecision::Decline,
+        ApprovalDecision::Cancel => CommandExecutionApprovalDecision::Cancel,
+    }
 }
 
 /// The file-change enum has no amendment arms, so `acceptAlways` always downgrades.
 pub fn to_file_change_decision(decision: ApprovalDecision) -> FileChangeApprovalDecision {
-    let _ = decision;
-    todo!()
+    match decision {
+        ApprovalDecision::Accept => FileChangeApprovalDecision::Accept,
+        ApprovalDecision::AcceptForSession | ApprovalDecision::AcceptAlways => FileChangeApprovalDecision::AcceptForSession,
+        ApprovalDecision::Decline => FileChangeApprovalDecision::Decline,
+        ApprovalDecision::Cancel => FileChangeApprovalDecision::Cancel,
+    }
 }
 
 /// MCP elicitation answers `{action, content, _meta}` (fixtures README observation 12). Only `accept` runs the tool; everything
 /// else is a refusal, and `cancel` is the one the host issues when it settles an open request.
 pub fn to_elicitation_action(decision: ApprovalDecision) -> McpServerElicitationAction {
-    let _ = decision;
-    todo!()
+    match decision {
+        ApprovalDecision::Accept | ApprovalDecision::AcceptForSession | ApprovalDecision::AcceptAlways => McpServerElicitationAction::Accept,
+        ApprovalDecision::Decline => McpServerElicitationAction::Decline,
+        ApprovalDecision::Cancel => McpServerElicitationAction::Cancel,
+    }
 }
 
 /// `item/permissions/requestApproval` answers `{permissions, scope}`: approving grants the requested profile, denying answers with
 /// an **empty** grant so the app-server treats the permission as withheld, and `scope: "session"` is sent only for
 /// `acceptForSession` and `acceptAlways` (§4.5).
 pub fn to_permissions_response(decision: ApprovalDecision, requested: &RequestPermissionProfile) -> PermissionsRequestApprovalResponse {
-    let _ = (decision, requested);
-    todo!()
+    let allow = matches!(decision, ApprovalDecision::Accept | ApprovalDecision::AcceptForSession | ApprovalDecision::AcceptAlways);
+    let permissions = if allow {
+        GrantedPermissionProfile { network: requested.network.clone(), file_system: requested.file_system.clone() }
+    } else {
+        GrantedPermissionProfile::default()
+    };
+    let scope = match decision {
+        ApprovalDecision::AcceptForSession | ApprovalDecision::AcceptAlways => PermissionGrantScope::Session,
+        _ => PermissionGrantScope::Turn,
+    };
+    PermissionsRequestApprovalResponse { permissions, scope, strict_auto_review: None }
+}
+
+// --- availableDecisions → the UI's option set ---
+
+fn command_decision_label(decision: ApprovalDecision) -> &'static str {
+    match decision {
+        ApprovalDecision::Accept => "Approve",
+        ApprovalDecision::AcceptForSession => "Always allow this session",
+        ApprovalDecision::AcceptAlways => "Always allow this command",
+        ApprovalDecision::Decline => "Decline",
+        ApprovalDecision::Cancel => "Cancel",
+    }
 }
 
 /// Turn the provider's advertised decisions into §4.3's per-request `options`.
@@ -75,13 +113,55 @@ pub fn to_permissions_response(decision: ApprovalDecision, requested: &RequestPe
 ///
 /// `None` when nothing usable was advertised, which is the signal to fall back to [`DEFAULT_APPROVAL_OPTIONS`].
 pub fn approval_options_from_available_decisions(available: Option<&[CommandExecutionApprovalDecision]>) -> Option<Vec<ApprovalOption>> {
-    let _ = available;
-    todo!()
+    let mut options: Vec<ApprovalOption> = Vec::new();
+    for mapped in available?.iter().filter_map(available_decision_to_approval) {
+        if !options.iter().any(|seen| seen.decision == mapped.decision) {
+            options.push(mapped);
+        }
+    }
+    (!options.is_empty()).then_some(options)
+}
+
+fn available_decision_to_approval(entry: &CommandExecutionApprovalDecision) -> Option<ApprovalOption> {
+    let plain = |decision| Some(ApprovalOption { decision, label: command_decision_label(decision).into(), warning: None });
+    let execpolicy = || {
+        Some(ApprovalOption {
+            decision: ApprovalDecision::AcceptAlways,
+            label: command_decision_label(ApprovalDecision::AcceptAlways).into(),
+            warning: Some("Allows every command matching this shape, in every future turn.".into()),
+        })
+    };
+    let network_policy = || {
+        Some(ApprovalOption {
+            decision: ApprovalDecision::AcceptForSession,
+            label: "Allow this network access".into(),
+            warning: Some("Changes the network policy for the rest of this session.".into()),
+        })
+    };
+    match entry {
+        CommandExecutionApprovalDecision::Accept => plain(ApprovalDecision::Accept),
+        CommandExecutionApprovalDecision::AcceptForSession => plain(ApprovalDecision::AcceptForSession),
+        CommandExecutionApprovalDecision::Decline => plain(ApprovalDecision::Decline),
+        CommandExecutionApprovalDecision::Cancel => plain(ApprovalDecision::Cancel),
+        CommandExecutionApprovalDecision::AcceptWithExecpolicyAmendment { .. } => execpolicy(),
+        CommandExecutionApprovalDecision::ApplyNetworkPolicyAmendment { .. } => network_policy(),
+        // An arm whose payload has a shape this build does not know is still told by its key.
+        CommandExecutionApprovalDecision::Unrecognized(Value::Object(entry)) if entry.contains_key("acceptWithExecpolicyAmendment") => execpolicy(),
+        CommandExecutionApprovalDecision::Unrecognized(Value::Object(entry)) if entry.contains_key("applyNetworkPolicyAmendment") => network_policy(),
+        // A decision this build does not know: surfaced by the caller as a warning, never silently rendered as a wrong button.
+        CommandExecutionApprovalDecision::Unrecognized(_) => None,
+    }
 }
 
 /// The arms of `availableDecisions` this build does not understand (an unknown string, or an object's keys joined by `,`): the
 /// caller emits a `runtime.warning` rather than dropping them silently (§10).
 pub fn unknown_available_decisions(available: Option<&[CommandExecutionApprovalDecision]>) -> Vec<String> {
-    let _ = available;
-    todo!()
+    let unknown = available.unwrap_or_default().iter().filter(|entry| available_decision_to_approval(entry).is_none());
+    unknown
+        .map(|entry| match entry {
+            CommandExecutionApprovalDecision::Unrecognized(Value::Object(entry)) => json::keys(entry).join(","),
+            CommandExecutionApprovalDecision::Unrecognized(entry) => json::string(entry),
+            known => json::string(&json::to_value(known)),
+        })
+        .collect()
 }

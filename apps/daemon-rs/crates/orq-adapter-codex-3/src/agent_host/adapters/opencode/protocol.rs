@@ -610,8 +610,107 @@ pub fn is_handled_event_type(r#type: &str) -> bool {
 /// Structural narrowing for the frames the demux maps. Deliberately shallow: this proves the fields the demux needs exist, nothing
 /// more. A frame whose type is handled but whose shape is wrong is `None`, and falls through to the §10 warning.
 pub fn as_handled_event(raw: &OpenCodeRawEvent) -> Option<OpenCodeHandledEvent> {
-    let _ = raw;
-    todo!()
+    let p = raw.properties.as_ref()?.as_object()?;
+    let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned);
+    // A key the frame's guard does not ask for reads as `""` when it is missing.
+    let session = || text("sessionID").unwrap_or_default();
+    let info = || p.get("info").filter(|info| info.get("id").is_some_and(Value::is_string));
+    Some(match raw.r#type.as_str() {
+        kind @ ("session.created" | "session.updated" | "session.deleted") => {
+            info()?;
+            let (session_id, info) = (text("sessionID"), field(p, "info")?);
+            match kind {
+                "session.created" => OpenCodeHandledEvent::SessionCreated { session_id, info },
+                "session.updated" => OpenCodeHandledEvent::SessionUpdated { session_id, info },
+                _ => OpenCodeHandledEvent::SessionDeleted { session_id, info },
+            }
+        }
+        "session.compacted" => OpenCodeHandledEvent::SessionCompacted { session_id: text("sessionID")? },
+        "session.idle" => OpenCodeHandledEvent::SessionIdle { session_id: text("sessionID")? },
+        "session.status" => {
+            let session_id = text("sessionID")?;
+            let status = p.get("status")?.as_object()?;
+            let status = match status.get("type")?.as_str()? {
+                "idle" => OpenCodeSessionStatus::Idle,
+                "busy" => OpenCodeSessionStatus::Busy,
+                "retry" => OpenCodeSessionStatus::Retry {
+                    attempt: status.get("attempt").and_then(rt::json::int),
+                    message: status.get("message").and_then(Value::as_str).map(str::to_owned),
+                },
+                other => OpenCodeSessionStatus::Other(other.to_owned()),
+            };
+            OpenCodeHandledEvent::SessionStatus { session_id, status }
+        }
+        "session.error" => OpenCodeHandledEvent::SessionError { session_id: text("sessionID"), error: p.get("error").cloned() },
+        "message.updated" => {
+            OpenCodeMessageRole::from_name(info()?.get("role")?.as_str()?)?;
+            OpenCodeHandledEvent::MessageUpdated { session_id: text("sessionID"), info: field(p, "info")? }
+        }
+        "message.removed" => OpenCodeHandledEvent::MessageRemoved { session_id: text("sessionID"), message_id: text("messageID")? },
+        "message.part.updated" => {
+            let part = p.get("part")?.as_object()?;
+            if !["id", "messageID", "type"].iter().all(|key| part.get(*key).is_some_and(Value::is_string)) {
+                return None;
+            }
+            OpenCodeHandledEvent::MessagePartUpdated {
+                session_id: text("sessionID"),
+                part: field(p, "part")?,
+                time: p.get("time").and_then(Value::as_f64),
+            }
+        }
+        "message.part.delta" => OpenCodeHandledEvent::MessagePartDelta {
+            session_id: text("sessionID"),
+            message_id: text("messageID")?,
+            part_id: text("partID")?,
+            field: text("field")?,
+            delta: text("delta")?,
+        },
+        "message.part.removed" => {
+            OpenCodeHandledEvent::MessagePartRemoved { session_id: text("sessionID"), message_id: text("messageID")?, part_id: text("partID")? }
+        }
+        "permission.asked" => {
+            text("id")?;
+            text("sessionID")?;
+            text("permission")?;
+            OpenCodeHandledEvent::PermissionAsked(serde_json::from_value(p.clone().into()).ok()?)
+        }
+        "permission.replied" => OpenCodeHandledEvent::PermissionReplied {
+            session_id: session(),
+            request_id: text("requestID")?,
+            reply: OpenCodePermissionReply::from_name(&text("reply")?),
+        },
+        "question.asked" => {
+            text("id")?;
+            p.get("questions")?.as_array()?;
+            OpenCodeHandledEvent::QuestionAsked(serde_json::from_value(p.clone().into()).ok()?)
+        }
+        "question.replied" => OpenCodeHandledEvent::QuestionReplied {
+            session_id: session(),
+            request_id: text("requestID")?,
+            answers: p.get("answers").and_then(Value::as_array).map(|answers| answers.iter().map(strings).collect()).unwrap_or_default(),
+        },
+        "question.rejected" => OpenCodeHandledEvent::QuestionRejected { session_id: session(), request_id: text("requestID")? },
+        "todo.updated" => {
+            let session_id = text("sessionID")?;
+            let todos = p.get("todos")?.as_array()?;
+            OpenCodeHandledEvent::TodoUpdated {
+                session_id,
+                todos: todos.iter().filter_map(|todo| serde_json::from_value(todo.clone()).ok()).collect(),
+            }
+        }
+        "command.executed" => OpenCodeHandledEvent::CommandExecuted {
+            session_id: session(),
+            name: text("name")?,
+            arguments: text("arguments"),
+            message_id: text("messageID")?,
+        },
+        _ => return None,
+    })
+}
+
+/// The strings of an array.
+fn strings(value: &Value) -> Vec<String> {
+    value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
 /// The owning session of a frame. `session.created` / `session.updated` carry it as `properties.info.id` rather than
