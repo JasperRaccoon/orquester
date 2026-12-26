@@ -1,6 +1,4 @@
 //! orq-config-1: port of 6 TypeScript modules (see plan/PORTMAP.tsv).
-mod string_enum;
-use string_enum::string_enum;
 
 pub mod config_pkg {
     pub mod agent_tools;

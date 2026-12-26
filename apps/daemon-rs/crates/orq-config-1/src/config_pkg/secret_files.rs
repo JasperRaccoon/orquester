@@ -8,8 +8,8 @@
 //! keep them in step. A vault this build cannot read is kept VERBATIM in `rejected`; a bad outer shape is an error, so the
 //! daemon moves the file aside. Any change to an existing field's TYPE or MEANING must bump the file `version`.
 use indexmap::IndexMap;
-use rt::json::{Map as JsonMap, Value};
-use rt::{Regex, re};
+use rt::json::{self, Map as JsonMap, Value};
+use rt::{Error, Regex, re, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
@@ -38,21 +38,84 @@ const REPO_KEY_MAX: usize = 512;
 const SECRET_FILE_PATH_MAX: usize = 512;
 
 fn repo_key_problem(repo_key: &str) -> Option<&'static str> {
-    todo!()
+    if repo_key.is_empty() {
+        return Some("The repo key is empty.");
+    }
+    if str16::len(repo_key) > REPO_KEY_MAX {
+        return Some("The repo key is too long.");
+    }
+    if re!(r"[\s\u0000-\u001f\u007f]").test(repo_key) {
+        return Some("The repo key may not contain whitespace or control characters.");
+    }
+    if repo_key != repo_key.to_lowercase() {
+        return Some("The repo key must be lowercase.");
+    }
+    if re!(r"^[/\\]|^[a-z]:", "i").test(repo_key) || repo_key.contains('\\') {
+        return Some("The repo key may not be a path.");
+    }
+    let segments: Vec<&str> = repo_key.split('/').collect();
+    if segments.len() < 3 || segments.iter().any(|s| matches!(*s, "" | "." | "..")) {
+        return Some("The repo key must look like host/owner/repo.");
+    }
+    None
 }
 
 fn secret_file_path_problem(path: &str) -> Option<&'static str> {
-    todo!()
+    if path.is_empty() {
+        return Some("The path is empty.");
+    }
+    if str16::len(path) > SECRET_FILE_PATH_MAX {
+        return Some("The path is too long.");
+    }
+    if re!(r"[\u0000-\u001f\u007f]").test(path) {
+        return Some("The path may not contain control characters.");
+    }
+    if path.contains('\\') {
+        return Some("Use / to separate folders.");
+    }
+    if path.starts_with('/') || re!(r"^[a-z]:", "i").test(path) {
+        return Some("The path must be relative to the project folder.");
+    }
+    if path.split('/').any(|segment| matches!(segment, "" | "." | "..")) {
+        return Some("The path may not contain empty, '.' or '..' parts.");
+    }
+    if path.split('/').any(|segment| segment.to_lowercase() == ".git") {
+        return Some("Files inside .git can't be managed.");
+    }
+    None
 }
 
 /// The same rule as `isValidName` of `@orquester/config`'s index.
 fn workspace_name_problem(name: &str) -> Option<&'static str> {
-    todo!()
+    (name.is_empty() || name.starts_with('.') || name.contains('/') || name.contains('\\')).then_some("not a workspace name")
 }
 
 /// A map keyed by stored text (project paths, file paths). Any bad key or value fails the whole map.
 fn string_map(value: Schema, key_problem: fn(&str) -> Option<&'static str>) -> Schema {
-    z::unknown().transform_ctx(move |raw, ctx| -> Val { todo!() })
+    z::unknown().transform_ctx(move |raw, ctx| -> Val {
+        let Some(raw) = raw.as_object() else {
+            ctx.add_issue(IssueData::custom("expected an object"));
+            return NEVER.into();
+        };
+        let mut out = Map::new();
+        for (key, entry) in raw {
+            if let Some(problem) = key_problem(key) {
+                ctx.add_issue(IssueData::custom_at([key], problem));
+                return NEVER.into();
+            }
+            match value.safe_parse(entry) {
+                Ok(parsed) => {
+                    out.insert(key.clone(), parsed);
+                }
+                Err(error) => {
+                    let message = error.first().map_or("invalid", |issue| &issue.message);
+                    ctx.add_issue(IssueData::custom_at([key], message));
+                    return NEVER.into();
+                }
+            }
+        }
+        out.into()
+    })
 }
 
 /// `superRefine` with one custom issue: the text `problem` gives.
@@ -135,7 +198,12 @@ zod::schema! {
     .passthrough();
 }
 
-crate::string_enum! {
+zod::schema! {
+    static SECRET_VAULTS_OUTER_SCHEMA =
+        z::object([("version", z::literal(1).default(1)), ("vaults", z::array(z::unknown()).default(json!([])))]);
+}
+
+rt::string_enum! {
     /// Who wrote a file version.
     pub enum SecretVaultUpdatedByKind {
         User = "user",
@@ -237,10 +305,32 @@ pub struct SecretVaultsFile {
 
 /// Entry-wise tolerant; a bad outer shape (a `version` other than 1 included) is an error.
 pub fn parse_secret_vaults_config(raw: &Value) -> rt::Result<SecretVaultsFile> {
-    todo!()
+    let mut outer = SECRET_VAULTS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| {
+        let issue = error.first();
+        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(|| "the file".into(), |issue| issue.path_join("."));
+        let message = issue.map_or("invalid", |issue| &issue.message);
+        Error::new(format!("Not a version-1 secret vaults file ({place}: {message})"))
+    })?;
+    let mut vaults = vec![];
+    let mut rejected = vec![];
+    let mut keys = HashSet::new();
+    for entry in outer["vaults"].as_array_mut().map(std::mem::take).unwrap_or_default() {
+        match SECRET_VAULT_RECORD_SCHEMA.safe_parse_as::<SecretVaultRecordConfig>(&entry) {
+            Ok(vault) if keys.insert(secret_vault_key(&vault.workspace, &vault.repo_key)) => vaults.push(vault),
+            _ => rejected.push(entry),
+        }
+    }
+    let known = |key: &str| matches!(key, "version" | "vaults");
+    let entries = raw.as_object().into_iter().flatten();
+    let extra = entries.filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
+    Ok(SecretVaultsFile { version: 1, vaults, rejected, extra })
 }
 
 /// The file as written: the vaults, then the entries this build could not read and the unknown keys, verbatim.
 pub fn serialize_secret_vaults_file(file: &SecretVaultsFile) -> Map {
-    todo!()
+    let vaults = file.vaults.iter().map(json::to_value).chain(file.rejected.iter().cloned());
+    let mut out = Map::from_iter([("version".to_string(), 1.into()), ("vaults".to_string(), Value::Array(vaults.collect()))]);
+    out.extend(file.extra.clone());
+    json::order_keys(&mut out);
+    out
 }

@@ -262,7 +262,8 @@ pub struct StoredAccountLend {
 /// The lends of `StoredBox.account_lends` that parse. That field stays unknown in the box's own schema: one malformed lend
 /// must not lose its box, and a rewrite keeps an entry this build cannot read.
 pub fn parse_stored_account_lends(raw: Option<&Value>) -> Vec<StoredAccountLend> {
-    todo!()
+    let entries = raw.and_then(Value::as_array).into_iter().flatten();
+    entries.filter_map(|entry| STORED_ACCOUNT_LEND_SCHEMA.safe_parse_as(entry).ok()).collect()
 }
 
 /// One box as stored (`STORED_BOX_SCHEMA`).
@@ -561,7 +562,19 @@ pub struct ParsedBoxConfigChangesStore {
 
 /// Tolerant read of `config-changes.json`; a value that is not an envelope at all reads as empty.
 pub fn parse_box_config_changes_store(value: Option<&Value>) -> ParsedBoxConfigChangesStore {
-    todo!()
+    let Ok(Value::Object(mut envelope)) = BOX_CONFIG_CHANGES_STORE_SCHEMA.safe_parse(value) else {
+        let envelope = Map::from_iter([("version".to_string(), BOX_CONFIG_CHANGES_VERSION.into())]);
+        return ParsedBoxConfigChangesStore { envelope, ..Default::default() };
+    };
+    let changes = rt::json::delete(&mut envelope, "changes");
+    let mut store = ParsedBoxConfigChangesStore { envelope, ..Default::default() };
+    for entry in changes.as_ref().and_then(Value::as_array).into_iter().flatten() {
+        match STORED_BOX_CONFIG_CHANGE_SET_SCHEMA.safe_parse_as(entry) {
+            Ok(set) => store.sets.push(set),
+            Err(_) => store.unreadable.push(entry.clone()),
+        }
+    }
+    store
 }
 
 /// `h`: SHA-256 of the file's synced view (equal on both sides then); `s`/`m`: the box file's size and mtime then (a box

@@ -8,14 +8,16 @@
 //! read is kept (`unreadable_grants`) and never honoured. Anything that is not a version-1 file is an error, so the daemon
 //! moves it aside and starts with no grants (fail closed). Any change to an existing field's TYPE or MEANING must bump the
 //! file `version`.
-use rt::json::{Map as JsonMap, Value};
+use rt::Error;
+use rt::json::{self, Map as JsonMap, Value};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::rc::Rc;
 use zod::z;
 
 type Map = JsonMap<String, Value>;
 
-crate::string_enum! {
+rt::string_enum! {
     /// Where a grant applies: this chat only, or every chat of the caller's project.
     pub enum AgentToolGrantScope {
         Chat = "chat",
@@ -114,12 +116,36 @@ pub fn create_default_agent_tools_file() -> AgentToolsFile {
 /// Reads `agent-tools.json`: tolerant of another build of the same version; an error on anything that is not a version-1
 /// file, so the caller moves it aside.
 pub fn parse_agent_tools_file(raw: &Value) -> rt::Result<AgentToolsFile> {
-    todo!()
+    let Some(raw) = raw.as_object() else { return Err(Error::new("Not an agent-tools file (not an object)")) };
+    if let Some(version) = raw.get("version").filter(|version| version.as_f64() != Some(1.0)) {
+        return Err(Error::new(format!("Not a version-1 agent-tools file (version {})", json::stringify(version))));
+    }
+    let entries = match raw.get("grants") {
+        None => &[][..],
+        Some(Value::Array(entries)) => entries,
+        Some(_) => return Err(Error::new("Not an agent-tools file (grants is not a list)")),
+    };
+    let mut grants: Vec<AgentToolGrantRecord> = vec![];
+    let mut unreadable_grants = vec![];
+    let mut ids = HashSet::new();
+    for entry in entries {
+        match AGENT_TOOL_GRANT_RECORD_SCHEMA.safe_parse_as::<AgentToolGrantRecord>(entry) {
+            Ok(grant) if ids.insert(grant.id.clone()) => grants.push(grant),
+            _ => unreadable_grants.push(entry.clone()),
+        }
+    }
+    let extra: Map =
+        raw.iter().filter(|(key, _)| !matches!(key.as_str(), "version" | "grants")).map(|(k, v)| (k.clone(), v.clone())).collect();
+    Ok(AgentToolsFile { version: 1, grants, unreadable_grants, extra: Some(extra).filter(|extra| !extra.is_empty()) })
 }
 
 /// The file as written: unknown keys first, then the known ones; unreadable grants after the readable ones.
 pub fn serialize_agent_tools_file(file: &AgentToolsFile) -> String {
-    todo!()
+    let mut out = file.extra.clone().unwrap_or_default();
+    out.insert("version".into(), 1.into());
+    let grants = file.grants.iter().map(json::to_value).chain(file.unreadable_grants.iter().cloned());
+    out.insert("grants".into(), Value::Array(grants.collect()));
+    json::stringify_pretty(&out, 2)
 }
 
 /// One gated call, as the gate asks whether a grant already covers it.
@@ -153,11 +179,69 @@ pub struct AgentToolGrantQuery {
 /// allows; Admin only inside the caller's own project; `workflows` only for a workflow recorded in that chat;
 /// `cross-project` only for its one target project.
 pub fn find_grant<'a>(file: &'a AgentToolsFile, query: &AgentToolGrantQuery) -> Option<&'a AgentToolGrantRecord> {
-    todo!()
+    if query.caller_runtime_mode != "full-access" || query.workflow_owned {
+        return None;
+    }
+    let scopes = grant_scopes_of(&query.family);
+    if scopes.is_empty() || query.workflow_referenced_prompt == Some(true) {
+        return None;
+    }
+    let chat_grant = |grant: &AgentToolGrantRecord| {
+        grant.scope == "chat"
+            && scopes.contains(&AgentToolGrantScope::Chat)
+            && grant.thread_id.as_ref() == Some(&query.thread_id)
+            && grant.project_path == query.project_path
+    };
+    if query.family == "cross-project" {
+        let target = json::non_empty(query.target_project_path.as_deref())?;
+        return file
+            .grants
+            .iter()
+            .find(|grant| grant.family == "cross-project" && chat_grant(grant) && grant.target_project_path.as_deref() == Some(target));
+    }
+    // Admin families: never across projects, never for a temp project not created yet.
+    if query.project_path.is_empty()
+        || query.pending_projects.unwrap_or(0) > 0
+        || query.workspace_targets.unwrap_or(0) > 0
+        || query.projects.iter().any(|project| *project != query.project_path)
+    {
+        return None;
+    }
+    file.grants.iter().filter(|grant| grant.family == query.family).find(|grant| {
+        if query.family == "workflows" {
+            return chat_grant(grant)
+                && query.workflow_id.as_ref().is_some_and(|id| grant.workflow_ids.as_ref().is_some_and(|ids| ids.contains(id)));
+        }
+        chat_grant(grant)
+            || (grant.scope == "project"
+                && scopes.contains(&AgentToolGrantScope::Project)
+                && grant.project_path == query.project_path)
+    })
+}
+
+/// Takes `key` out of `record`; false when it has none (or is not an object).
+fn without_key(record: Option<&mut Value>, key: &str) -> bool {
+    record.and_then(Value::as_object_mut).is_some_and(|record| json::delete(record, key).is_some())
 }
 
 /// `file` without anything of `thread_id`: its chat grants, and its rows of older builds' `toolsets.threads` and
 /// `toolsetDeclines`. The same `Rc` (`Rc::ptr_eq`) when nothing of the thread is in it.
 pub fn remove_thread_from_agent_tools(file: &Rc<AgentToolsFile>, thread_id: &str) -> Rc<AgentToolsFile> {
-    todo!()
+    let grants: Vec<_> = file
+        .grants
+        .iter()
+        .filter(|grant| !(grant.scope == "chat" && grant.thread_id.as_deref() == Some(thread_id)))
+        .cloned()
+        .collect();
+    let mut extra = file.extra.clone();
+    let mut changed = grants.len() != file.grants.len();
+    if let Some(extra) = &mut extra {
+        let toolsets = extra.get_mut("toolsets").and_then(Value::as_object_mut);
+        changed |= toolsets.is_some_and(|toolsets| without_key(toolsets.get_mut("threads"), thread_id));
+        changed |= without_key(extra.get_mut("toolsetDeclines"), thread_id);
+    }
+    if !changed {
+        return file.clone();
+    }
+    Rc::new(AgentToolsFile { version: file.version, grants, unreadable_grants: file.unreadable_grants.clone(), extra })
 }

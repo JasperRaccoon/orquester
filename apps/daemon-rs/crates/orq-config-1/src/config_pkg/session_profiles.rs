@@ -9,11 +9,12 @@
 //! error: the profile is listed as unreadable and never rewritten. Any change to an existing field's TYPE or MEANING must
 //! bump the manifest `version`.
 use indexmap::IndexMap;
-use rt::json::{Map as JsonMap, Value};
-use rt::re;
+use rt::json::{self, Map as JsonMap, Value};
+use rt::{Error, re};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
-use zod::{Schema, UNDEFINED, z};
+use std::collections::HashSet;
+use zod::{Schema, UNDEFINED, ZodError, z};
 
 type Map = JsonMap<String, Value>;
 
@@ -194,7 +195,7 @@ impl<'de> Deserialize<'de> for SessionProfileScopeRecord {
     }
 }
 
-crate::string_enum! {
+rt::string_enum! {
     /// How an MCP server is reached.
     pub enum SessionProfileMcpTransport {
         Stdio = "stdio",
@@ -262,7 +263,7 @@ pub struct SessionProfilePluginRecord {
     pub extra: Map,
 }
 
-crate::string_enum! {
+rt::string_enum! {
     /// Where a plugin came from.
     pub enum SessionProfilePluginSourceType {
         Marketplace = "marketplace",
@@ -291,10 +292,10 @@ pub struct SessionProfilePluginSourceRecord {
 
 /// A plugin record's `source`, or `None` when it is absent or does not read (a newer build's shape).
 pub fn read_session_profile_plugin_source(value: Option<&Value>) -> Option<SessionProfilePluginSourceRecord> {
-    todo!()
+    SESSION_PROFILE_PLUGIN_SOURCE_RECORD_SCHEMA.safe_parse_as(value).ok()
 }
 
-crate::string_enum! {
+rt::string_enum! {
     /// An item's `kind`.
     pub enum SessionProfileItemRecordKind {
         Skill = "skill",
@@ -473,15 +474,60 @@ pub struct SessionProfileManifestFile {
     pub items: Vec<SessionProfileItemEntry>,
 }
 
+fn issue_text(error: &ZodError) -> String {
+    let issues = error.issues.iter().take(3).map(|issue| {
+        if issue.path.is_empty() { issue.message.clone() } else { format!("{}: {}", issue.path_join("."), issue.message) }
+    });
+    issues.collect::<Vec<_>>().join("; ")
+}
+
+fn raw_id(value: &Value) -> Option<String> {
+    let id = value.get("id")?;
+    SESSION_PROFILE_ID_SCHEMA.safe_parse_as(id).ok()
+}
+
+/// `JSON.stringify(value, null, 2)` and a newline.
+fn file_text(value: &Map) -> String {
+    format!("{}\n", json::stringify_pretty(value, 2))
+}
+
 /// Reads a `profile.json` value: an error (with the reason) when it is not a version-1 manifest; otherwise every item is
 /// read on its own.
 pub fn parse_session_profile_manifest(value: &Value) -> rt::Result<SessionProfileManifestFile> {
-    todo!()
+    let mut parsed = SESSION_PROFILE_MANIFEST_SCHEMA.safe_parse(value).map_err(|error| {
+        let why = issue_text(&error);
+        Error::new(format!("Not a version-{SESSION_PROFILE_MANIFEST_VERSION} profile manifest ({why})."))
+    })?;
+    let raw_items = parsed.as_object_mut().and_then(|parsed| json::delete(parsed, "items"));
+    let manifest = json::from_value(parsed)?;
+    let mut seen = HashSet::new();
+    let raw_items = raw_items.and_then(|items| if let Value::Array(items) = items { Some(items) } else { None });
+    let items = raw_items.unwrap_or_default().into_iter().map(|raw| {
+        match SESSION_PROFILE_ITEM_RECORD_SCHEMA.safe_parse_as::<SessionProfileItemRecord>(&raw) {
+            Err(error) => SessionProfileItemEntry::Unreadable { error: issue_text(&error), id: raw_id(&raw), raw },
+            Ok(record) if seen.contains(&record.id) => {
+                let error = format!("An earlier item already has the id \"{}\".", record.id);
+                SessionProfileItemEntry::Unreadable { raw, error, id: Some(record.id) }
+            }
+            Ok(record) => {
+                seen.insert(record.id.clone());
+                SessionProfileItemEntry::Ok { record }
+            }
+        }
+    });
+    Ok(SessionProfileManifestFile { manifest, items: items.collect() })
 }
 
 /// The manifest's file text: records as they are now, unreadable entries exactly as they were read.
 pub fn serialize_session_profile_manifest(file: &SessionProfileManifestFile) -> String {
-    todo!()
+    let items = file.items.iter().map(|entry| match entry {
+        SessionProfileItemEntry::Ok { record } => json::to_value(record),
+        SessionProfileItemEntry::Unreadable { raw, .. } => raw.clone(),
+    });
+    let mut out = Map::new();
+    json::spread(&mut out, &json::to_value(&file.manifest));
+    out.insert("items".into(), Value::Array(items.collect()));
+    file_text(&out)
 }
 
 // secrets.json
@@ -512,7 +558,22 @@ pub struct SessionProfileSecretsFile {
 
 /// Reads a `secrets.json` value: an error when it is not a version-1 file. Error messages never quote a value.
 pub fn parse_session_profile_secrets(value: &Value) -> rt::Result<SessionProfileSecretsFile> {
-    todo!()
+    let Ok(Value::Object(mut extra)) = SESSION_PROFILE_SECRETS_FILE_SCHEMA.safe_parse(value) else {
+        return Err(Error::new(format!("Not a version-{SESSION_PROFILE_SECRETS_VERSION} profile secrets file.")));
+    };
+    let entries = json::delete(&mut extra, "items").and_then(|v| if let Value::Object(v) = v { Some(v) } else { None });
+    let mut file = SessionProfileSecretsFile { extra, items: IndexMap::new(), unreadable: Map::new() };
+    for (id, raw) in entries.unwrap_or_default() {
+        match SESSION_PROFILE_ITEM_SECRETS_SCHEMA.safe_parse_as(&raw) {
+            Ok(entry) => {
+                file.items.insert(id, entry);
+            }
+            Err(_) => {
+                file.unreadable.insert(id, raw);
+            }
+        }
+    }
+    Ok(file)
 }
 
 /// A version-1 file without entries.
@@ -523,7 +584,12 @@ pub fn empty_session_profile_secrets() -> SessionProfileSecretsFile {
 
 /// The file's text.
 pub fn serialize_session_profile_secrets(file: &SessionProfileSecretsFile) -> String {
-    todo!()
+    let mut out = file.extra.clone();
+    out.insert("version".into(), SESSION_PROFILE_SECRETS_VERSION.into());
+    let mut entries = file.unreadable.clone();
+    entries.extend(file.items.iter().map(|(id, entry)| (id.clone(), json::to_value(entry))));
+    out.insert("items".into(), Value::Object(entries));
+    file_text(&out)
 }
 
 // deleted.json: the names of deleted profiles (a chat's fallback notice names its profile)
@@ -553,7 +619,22 @@ pub struct SessionProfileDeletedFile {
 
 /// Reads a `deleted.json` value: an error when it is not a version-1 file.
 pub fn parse_session_profile_deleted(value: &Value) -> rt::Result<SessionProfileDeletedFile> {
-    todo!()
+    let Ok(Value::Object(mut extra)) = SESSION_PROFILE_DELETED_FILE_SCHEMA.safe_parse(value) else {
+        return Err(Error::new(format!("Not a version-{SESSION_PROFILE_DELETED_VERSION} deleted-profiles file.")));
+    };
+    let entries = json::delete(&mut extra, "profiles").and_then(|v| if let Value::Object(v) = v { Some(v) } else { None });
+    let mut file = SessionProfileDeletedFile { extra, profiles: IndexMap::new(), unreadable: Map::new() };
+    for (id, raw) in entries.unwrap_or_default() {
+        match SESSION_PROFILE_DELETED_ENTRY_SCHEMA.safe_parse_as(&raw) {
+            Ok(entry) => {
+                file.profiles.insert(id, entry);
+            }
+            Err(_) => {
+                file.unreadable.insert(id, raw);
+            }
+        }
+    }
+    Ok(file)
 }
 
 /// A version-1 file without entries.
@@ -564,5 +645,10 @@ pub fn empty_session_profile_deleted() -> SessionProfileDeletedFile {
 
 /// The file's text.
 pub fn serialize_session_profile_deleted(file: &SessionProfileDeletedFile) -> String {
-    todo!()
+    let mut out = file.extra.clone();
+    out.insert("version".into(), SESSION_PROFILE_DELETED_VERSION.into());
+    let mut entries = file.unreadable.clone();
+    entries.extend(file.profiles.iter().map(|(id, entry)| (id.clone(), json::to_value(entry))));
+    out.insert("profiles".into(), Value::Object(entries));
+    file_text(&out)
 }

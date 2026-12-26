@@ -10,10 +10,12 @@
 //! through, but would serve and rewrite a changed one wrongly. Configs check SHAPE; editor limits are enforced on write by
 //! `validate_workflow` (`@orquester/api`), never on read.
 use indexmap::IndexMap;
-use rt::json::{Map as JsonMap, Value};
-use rt::{Regex, re};
+use rt::json::{self, Map as JsonMap, Value};
+use rt::{Error, Regex, re};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
+use std::collections::HashSet;
 use std::ops::Deref;
 use std::sync::LazyLock;
 use zod::{DatetimeOptions, Schema, z};
@@ -69,7 +71,7 @@ fn outcome_id() -> Schema {
 
 // Enums and constants
 
-crate::string_enum! {
+rt::string_enum! {
     /// A block's `type`.
     pub enum WorkflowNodeType {
         TriggerManual = "trigger.manual",
@@ -91,7 +93,7 @@ crate::string_enum! {
 }
 pub const WORKFLOW_NODE_TYPES: &[WorkflowNodeType] = WorkflowNodeType::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// A declared input's type.
     pub enum WorkflowInputType {
         String = "string",
@@ -102,7 +104,7 @@ crate::string_enum! {
 }
 pub const WORKFLOW_INPUT_TYPES: &[WorkflowInputType] = WorkflowInputType::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// A declared agent output's type.
     pub enum WorkflowOutputType {
         String = "string",
@@ -114,7 +116,7 @@ crate::string_enum! {
 }
 pub const WORKFLOW_OUTPUT_TYPES: &[WorkflowOutputType] = WorkflowOutputType::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// What happened to a pull request.
     pub enum GitPullRequestAction {
         Opened = "opened",
@@ -125,7 +127,7 @@ crate::string_enum! {
 }
 pub const GIT_PR_ACTIONS: &[GitPullRequestAction] = GitPullRequestAction::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// An HTTP block's method.
     pub enum HttpMethod {
         Get = "GET",
@@ -138,7 +140,7 @@ crate::string_enum! {
 }
 pub const HTTP_METHODS: &[HttpMethod] = HttpMethod::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// A rule's comparison.
     pub enum RuleOperator {
         Equals = "equals",
@@ -161,7 +163,7 @@ crate::string_enum! {
 }
 pub const RULE_OPERATORS: &[RuleOperator] = RuleOperator::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// How a gate's choice is drawn.
     pub enum WorkflowGateChoiceColor {
         Default = "default",
@@ -173,7 +175,7 @@ crate::string_enum! {
 }
 pub const WORKFLOW_GATE_CHOICE_COLORS: &[WorkflowGateChoiceColor] = WorkflowGateChoiceColor::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// Whether a gate's choice asks for a comment.
     pub enum WorkflowGateCommentMode {
         None = "none",
@@ -183,7 +185,7 @@ crate::string_enum! {
 }
 pub const WORKFLOW_GATE_COMMENT_MODES: &[WorkflowGateCommentMode] = WorkflowGateCommentMode::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// A note's color.
     pub enum NoteColor {
         Yellow = "yellow",
@@ -196,7 +198,7 @@ crate::string_enum! {
 }
 pub const NOTE_COLORS: &[NoteColor] = NoteColor::ALL;
 
-crate::string_enum! {
+rt::string_enum! {
     /// What a loop edge does with the chats of the agent blocks it runs again.
     pub enum WorkflowLoopSessionMode {
         Continue = "continue",
@@ -209,7 +211,7 @@ pub const WORKFLOW_MAX_LOOPS: i64 = 20;
 /// Default minutes of a gate's agent phase (`decider.maxMinutes`).
 pub const WORKFLOW_GATE_AGENT_PHASE_DEFAULT_MINUTES: i64 = 60;
 
-crate::string_enum! {
+rt::string_enum! {
     /// How an account is picked.
     pub enum AccountPolicyStrategy {
         LeastUsed = "least-used",
@@ -217,14 +219,14 @@ crate::string_enum! {
         Fixed = "fixed",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// The window `soonest-reset` looks at.
     pub enum AccountPolicyResetWindow {
         Weekly = "weekly",
         Session = "session",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// What `least-used` compares.
     pub enum AccountPolicyUsageMetric {
         Max = "max",
@@ -232,49 +234,49 @@ crate::string_enum! {
         Session = "session",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// Where an account of unknown usage goes.
     pub enum AccountPolicyUnknownUsage {
         Last = "last",
         Exclude = "exclude",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// What an agent block does when only watch loops of its chat remain.
     pub enum AgentWatchLoopsPolicy {
         Finish = "finish",
         Wait = "wait",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// A shell block's shell.
     pub enum ShellKind {
         Bash = "bash",
         Sh = "sh",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// How a list of rules is combined.
     pub enum WorkflowCombine {
         All = "all",
         Any = "any",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// When a merge block goes on.
     pub enum MergeMode {
         All = "all",
         First = "first",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// How a stop block ends the run.
     pub enum StopAs {
         Success = "success",
         Failure = "failure",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// What a trigger does while a run of its workflow is active.
     pub enum WorkflowOverlap {
         Skip = "skip",
@@ -282,7 +284,7 @@ crate::string_enum! {
         Parallel = "parallel",
     }
 }
-crate::string_enum! {
+rt::string_enum! {
     /// Why an account cools down.
     pub enum AccountCooldownReason {
         UsageLimit = "usage_limit",
@@ -292,6 +294,10 @@ crate::string_enum! {
 
 // Schemas
 
+/// `z.enum(VALUES)` of one of the lists above.
+fn one_of<T: Copy>(values: &[T], name: fn(T) -> &'static str) -> Schema {
+    z::enum_(values.iter().map(|value| name(*value)))
+}
 fn key_values() -> Schema {
     z::array(WORKFLOW_KEY_VALUE_SCHEMA.clone())
 }
@@ -347,7 +353,7 @@ zod::schema! {
     /// `validate_workflow`'s.
     pub static WORKFLOW_INPUT_DECL_SCHEMA = loose_object([
         ("name", value_name()),
-        ("type", z::enum_(WORKFLOW_INPUT_TYPES)),
+        ("type", one_of(WORKFLOW_INPUT_TYPES, |v| v.as_str())),
         ("values", z::array(z::string()).optional()),
         ("required", z::boolean().optional()),
         ("default", z::union([z::string(), z::number(), z::boolean()]).optional()),
@@ -378,7 +384,7 @@ zod::schema! {
         loose_object([("kind", z::literal("release")), ("includePrereleases", z::boolean().default(false))]),
         loose_object([
             ("kind", z::literal("pull_request")),
-            ("actions", z::array(z::enum_(GIT_PR_ACTIONS)).min(1)),
+            ("actions", z::array(one_of(GIT_PR_ACTIONS, |v| v.as_str())).min(1)),
             ("baseBranches", z::array(z::string()).optional()),
         ]),
     ]);
@@ -442,7 +448,7 @@ zod::schema! {
     /// One typed output an agent block reports. Counts and uniqueness are `validate_workflow`'s.
     pub static WORKFLOW_OUTPUT_DECL_SCHEMA = loose_object([
         ("name", value_name()),
-        ("type", z::enum_(WORKFLOW_OUTPUT_TYPES)),
+        ("type", one_of(WORKFLOW_OUTPUT_TYPES, |v| v.as_str())),
         ("values", z::array(z::string()).optional()),
         ("required", z::boolean().optional()),
         ("description", z::string().optional()),
@@ -488,7 +494,7 @@ zod::schema! {
     ]);
 
     pub static HTTP_CONFIG_SCHEMA = loose_object([
-        ("method", z::enum_(HTTP_METHODS).default("GET")),
+        ("method", one_of(HTTP_METHODS, |v| v.as_str()).default("GET")),
         ("url", z::string()),
         ("headers", key_values().default(json!([]))),
         ("query", key_values().default(json!([]))),
@@ -503,7 +509,7 @@ zod::schema! {
 
     pub static WORKFLOW_RULE_SCHEMA = loose_object([
         ("left", z::string()),
-        ("op", z::enum_(RULE_OPERATORS)),
+        ("op", one_of(RULE_OPERATORS, |v| v.as_str())),
         ("right", z::string().optional()),
     ]);
 
@@ -540,8 +546,8 @@ zod::schema! {
     pub static GATE_CHOICE_SCHEMA = loose_object([
         ("id", outcome_id()),
         ("label", z::string().min(1)),
-        ("color", z::enum_(WORKFLOW_GATE_CHOICE_COLORS).optional()),
-        ("comment", z::enum_(WORKFLOW_GATE_COMMENT_MODES).default("none")),
+        ("color", one_of(WORKFLOW_GATE_CHOICE_COLORS, |v| v.as_str()).optional()),
+        ("comment", one_of(WORKFLOW_GATE_COMMENT_MODES, |v| v.as_str()).default("none")),
     ]);
 
     pub static GATE_DECIDER_SCHEMA = z::discriminated_union("kind", [
@@ -579,7 +585,7 @@ zod::schema! {
         loose_object([("workflowId", z::string().min(1)), ("input", z::string().optional())]);
 
     pub static NOTE_CONFIG_SCHEMA =
-        loose_object([("text", z::string().default("")), ("color", z::enum_(NOTE_COLORS).default("yellow"))]);
+        loose_object([("text", z::string().default("")), ("color", one_of(NOTE_COLORS, |v| v.as_str()).default("yellow"))]);
 
     pub static WORKFLOW_NODE_SCHEMA = z::discriminated_union("type", [
         node_of(WorkflowNodeType::TriggerManual, &TRIGGER_MANUAL_CONFIG_SCHEMA),
@@ -602,7 +608,7 @@ zod::schema! {
     /// A loop edge's settings: the edge points back to an ancestor and is followed at most `maxLoops` times per run.
     pub static WORKFLOW_EDGE_LOOP_SCHEMA = loose_object([
         ("maxLoops", z::number().int().min(1).max(WORKFLOW_MAX_LOOPS)),
-        ("session", z::enum_(WORKFLOW_LOOP_SESSION_MODES).default("continue")),
+        ("session", one_of(WORKFLOW_LOOP_SESSION_MODES, |v| v.as_str()).default("continue")),
     ]);
 
     pub static WORKFLOW_EDGE_SCHEMA = loose_object([
@@ -688,6 +694,17 @@ zod::schema! {
     ]);
 
     pub static WORKFLOW_SECRET_ENTRY_SCHEMA = loose_object([("value", z::string()), ("updatedAt", iso_datetime())]);
+
+    static WORKFLOWS_OUTER_SCHEMA =
+        z::object([("version", z::literal(1).default(1)), ("workflows", z::array(z::unknown()).default(json!([])))]);
+
+    static ETAG_SCHEMA = z::object([("etag", z::string()), ("body", z::unknown())]);
+
+    static WORKFLOW_SECRETS_OUTER_SCHEMA = z::object([
+        ("version", z::literal(1).default(1)),
+        ("global", z::unknown().optional()),
+        ("workflows", z::unknown().optional()),
+    ]);
 }
 
 // Triggers
@@ -952,7 +969,32 @@ impl Default for AccountPolicy {
 /// items that do not parse are left out, unknown keys are kept. `None` when `value` is not an object. (Every field was
 /// checked by then, so TS's last `parse` never throws.)
 pub fn read_account_policy(value: Option<&Value>) -> Option<AccountPolicy> {
-    todo!()
+    let value = value?.as_object()?;
+    let mut out = Map::new();
+    for (key, field) in value {
+        match (key.as_str(), field) {
+            ("__proto__", _) => {}
+            ("accounts", Value::Array(items)) => {
+                let accounts = items.iter().filter(|item| item.as_str().is_some_and(|item| !item.is_empty()));
+                out.insert(key.clone(), accounts.cloned().collect());
+            }
+            ("scoped", Value::Array(items)) => {
+                let rule = ACCOUNT_POLICY_SCHEMA.field("scoped")?.unwrap().element();
+                out.insert(key.clone(), items.iter().filter_map(|item| rule.safe_parse(item).ok()).collect());
+            }
+            _ => match ACCOUNT_POLICY_SCHEMA.field(key) {
+                Some(schema) => {
+                    if let Ok(Some(parsed)) = schema.safe_parse_opt(field) {
+                        out.insert(key.clone(), parsed);
+                    }
+                }
+                None => {
+                    out.insert(key.clone(), field.clone());
+                }
+            },
+        }
+    }
+    ACCOUNT_POLICY_SCHEMA.parse_as(&Value::Object(out)).ok()
 }
 
 /// One agent of a chain, tried in order.
@@ -1734,7 +1776,25 @@ pub struct WorkflowsFile {
 /// A record that fails its schema is set aside in `rejected` and the rest load. A bad OUTER shape (a version other than 1
 /// included) is an error, which the daemon reads as "not mine to rewrite": the file is moved aside, never overwritten.
 pub fn parse_workflows_file(raw: &Value) -> rt::Result<WorkflowsFile> {
-    todo!()
+    let mut outer = WORKFLOWS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| {
+        let issue = error.first();
+        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(|| "the file".into(), |issue| issue.path_join("."));
+        let message = issue.map_or("invalid", |issue| &issue.message);
+        Error::new(format!("Not a version-1 workflows file ({place}: {message})"))
+    })?;
+    let mut workflows = vec![];
+    let mut rejected = vec![];
+    let mut ids = HashSet::new();
+    for entry in outer["workflows"].as_array_mut().map(std::mem::take).unwrap_or_default() {
+        match WORKFLOW_RECORD_SCHEMA.safe_parse_as::<WorkflowRecord>(&entry) {
+            Ok(workflow) if ids.insert(workflow.id.clone()) => workflows.push(workflow),
+            _ => rejected.push(entry),
+        }
+    }
+    let known = |key: &str| matches!(key, "version" | "workflows");
+    let entries = raw.as_object().into_iter().flatten();
+    let extra = entries.filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
+    Ok(WorkflowsFile { version: 1, workflows, rejected, extra })
 }
 
 // workflow-state.json: runtime state that changes without an edit
@@ -1821,9 +1881,21 @@ pub fn create_default_workflow_state_file() -> WorkflowStateFile {
     }
 }
 
+/// The entries of `raw` that parse. `__proto__` never becomes an own key of the plain object TS fills.
+fn tolerant_record<T: DeserializeOwned>(raw: Option<&Value>, schema: &Schema) -> IndexMap<String, T> {
+    let entries = raw.and_then(Value::as_object).into_iter().flatten().filter(|(key, _)| *key != "__proto__");
+    entries.filter_map(|(key, value)| Some((key.clone(), schema.safe_parse_as(value).ok()?))).collect()
+}
+
 /// Tolerant throughout: state is a cache of progress, so a bad entry is dropped, never fatal.
 pub fn parse_workflow_state_file(raw: &Value) -> WorkflowStateFile {
-    todo!()
+    WorkflowStateFile {
+        version: 1,
+        schedules: tolerant_record(raw.get("schedules"), &SCHEDULE_CURSOR_SCHEMA),
+        git: tolerant_record(raw.get("git"), &GIT_TRIGGER_CURSOR_SCHEMA),
+        cooldowns: tolerant_record(raw.get("cooldowns"), &ACCOUNT_COOLDOWN_SCHEMA),
+        etags: tolerant_record(raw.get("etags"), &ETAG_SCHEMA),
+    }
 }
 
 // workflow-secrets.json: 0600, values never leave the daemon
@@ -1882,10 +1954,76 @@ pub fn create_default_workflow_secrets_file() -> WorkflowSecretsFile {
 
 /// An error on a foreign version (the daemon moves the file aside); tolerant per entry otherwise.
 pub fn parse_workflow_secrets_file(raw: &Value) -> rt::Result<WorkflowSecretsFile> {
-    todo!()
+    let foreign = || Error::new("Not a version-1 workflow secrets file");
+    let record = |key: &str| match raw.get(key) {
+        None => Ok(Map::new()),
+        Some(Value::Object(map)) => Ok(map.clone()),
+        Some(_) => Err(foreign()),
+    };
+    let Some(top) = raw.as_object().filter(|_| WORKFLOW_SECRETS_OUTER_SCHEMA.safe_parse(raw).is_ok()) else {
+        return Err(foreign());
+    };
+    let (raw_global, raw_workflows) = (record("global")?, record("workflows")?);
+    /// The accepted entries; the rest aside (verbatim).
+    fn named(value: Map) -> (IndexMap<String, WorkflowSecretEntry>, Map) {
+        let (mut into, mut aside) = (null_proto_record(), Map::new());
+        for (name, entry) in value {
+            match WORKFLOW_SECRET_ENTRY_SCHEMA.safe_parse_as(&entry) {
+                Ok(parsed) if WORKFLOW_SECRET_NAME_PATTERN.test(&name) => {
+                    into.insert(name, parsed);
+                }
+                _ => {
+                    aside.insert(name, entry);
+                }
+            }
+        }
+        (into, aside)
+    }
+    let (global, global_aside) = named(raw_global);
+    let mut rejected = WorkflowSecretsRejected { global: global_aside, workflows: Map::new() };
+    let mut workflows = null_proto_record();
+    for (id, value) in raw_workflows {
+        match value {
+            Value::Object(value) if !id.is_empty() => {
+                let (scope, aside) = named(value);
+                if !scope.is_empty() {
+                    workflows.insert(id.clone(), scope);
+                }
+                if !aside.is_empty() {
+                    rejected.workflows.insert(id, Value::Object(aside));
+                }
+            }
+            value => {
+                rejected.workflows.insert(id, value);
+            }
+        }
+    }
+    let known = |key: &str| matches!(key, "version" | "global" | "workflows");
+    let extra = top.iter().filter(|(key, _)| !known(key)).map(|(key, value)| (key.clone(), value.clone())).collect();
+    Ok(WorkflowSecretsFile { version: 1, global, workflows, extra: Some(extra), rejected: Some(rejected) })
 }
 
 /// The file as written: the accepted entries over what this build could not read, verbatim.
 pub fn serialize_workflow_secrets_file(file: &WorkflowSecretsFile) -> Map {
-    todo!()
+    let over = |mut aside: Map, scope: &IndexMap<String, WorkflowSecretEntry>| {
+        aside.extend(scope.iter().map(|(name, entry)| (name.clone(), json::to_value(entry))));
+        json::order_keys(&mut aside);
+        Value::Object(aside)
+    };
+    let rejected = file.rejected.clone().unwrap_or_default();
+    let global = over(rejected.global, &file.global);
+    let mut workflows = rejected.workflows;
+    for (id, scope) in &file.workflows {
+        let aside = workflows.get(id).and_then(Value::as_object).cloned().unwrap_or_default();
+        workflows.insert(id.clone(), over(aside, scope));
+    }
+    json::order_keys(&mut workflows);
+    let mut out = file.extra.clone().unwrap_or_default();
+    out.extend([("version".to_string(), 1.into()), ("global".to_string(), global), ("workflows".to_string(), workflows.into())]);
+    json::order_keys(&mut out);
+    out
 }
+
+#[cfg(test)]
+#[path = "workflows_config_test.rs"]
+mod workflows_config_test;
