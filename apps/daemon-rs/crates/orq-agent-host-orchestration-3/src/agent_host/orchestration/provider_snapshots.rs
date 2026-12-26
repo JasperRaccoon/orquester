@@ -62,6 +62,9 @@ pub struct ProbeInput {
 /// [`ProviderProbe::refresh`].
 pub type ProbeRefresh = Rc<dyn Fn(ProbeInput) -> LocalBoxFuture<'static, Result<ProviderSnapshot>>>;
 
+/// [`ProviderProbe::pending`].
+pub type ProbePending = Rc<dyn Fn(&str) -> ProviderSnapshot>;
+
 /// How the registry probes one adapter. [`ProviderProbe::new`] sets what every probe has.
 #[derive(Clone)]
 pub struct ProviderProbe {
@@ -75,7 +78,7 @@ pub struct ProviderProbe {
     /// any probe. Synchronous by contract: it runs while the host is still wiring itself up.
     ///
     /// `None`: this provider simply has no row until its first probe. Every real adapter supplies one via `ADAPTER_PENDING_SNAPSHOTS`.
-    pub pending: Option<Rc<dyn Fn(&str) -> ProviderSnapshot>>,
+    pub pending: Option<ProbePending>,
     /// What the cached snapshot on disk is CORRELATED against (layer two).
     ///
     /// The identity is written beside the snapshot and re-read at boot; an entry whose identity no longer matches is discarded rather than rendered, so a
