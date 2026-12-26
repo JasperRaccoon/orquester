@@ -5,22 +5,27 @@ pub mod config;
 pub mod events;
 pub mod session;
 
-use self::config::DEFAULT_MODEL;
-use self::session::AntigravitySession;
+use self::config::{AntigravityConfig, DEFAULT_MODEL};
+use self::session::{AntigravityInit, AntigravitySession, CLIENT_INFO, SIGN_IN, failure_message, initialize};
 use indexmap::IndexMap;
 use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::{AsyncEventQueue, EventQueueOptions};
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::AcpRpcError;
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::peer::AcpRequestOptions;
+use orq_adapter_grok_3::agent_host::adapters::grok::acp::connection::{AcpConnection, AcpConnectionOptions};
 use orq_adapters_1::agent_host::adapters::pending::pending_status_message;
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AdapterMethods, AgentAdapter, ApprovalResponseOptions, RefreshSnapshotInput, RollbackTarget, RuntimeEventStream, SendTurnInput,
+    AdapterContext, AdapterMethods, AgentAdapter, ApprovalResponseOptions, BuildEnvInput, RefreshSnapshotInput, RollbackTarget, RuntimeEventStream, SendTurnInput,
     SendTurnResult, SessionCatalog, StartSessionInput, StopSessionOptions, UserInputResponseOptions,
 };
+use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, AgentAdapterId, ApprovalDecision, ProviderAuth, ProviderAuthStatus, ProviderCompaction, ProviderSession, ProviderSnapshot,
+    ANTIGRAVITY_ACP_ARGS, AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, InteractionMode, ProviderAuth, ProviderAuthStatus, ProviderCompaction, ProviderSession, ProviderSnapshot,
     ProviderSnapshotStatus, RuntimeEvent, SessionModelSwitch, ThreadSnapshot,
 };
-use rt::abort::AbortController;
-use rt::{Error, Promise, Result};
-use serde_json::{Map, Value};
+use rt::abort::{AbortController, AbortSignal};
+use rt::fs::{self, RmOptions};
+use rt::{Error, LocalBoxFuture, Promise, Result, json, path, promise};
+use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -61,6 +66,102 @@ pub fn pending_antigravity_snapshot(checked_at: &str) -> ProviderSnapshot {
         version_advisory: None,
         capabilities: CAPABILITIES,
     }
+}
+
+const NOT_INSTALLED: &str = "Install Antigravity CLI in Settings → Harnesses.";
+
+/// One read of the CLI's state: its version, its login, and without a `background` snapshot its models too. A failure once the CLI was found
+/// is a snapshot with the status `error`.
+async fn probe(context: &AdapterContext, signal: &AbortSignal, background: Option<ProviderSnapshot>) -> Result<ProviderSnapshot> {
+    let mut snapshot = pending_antigravity_snapshot(&context.clock.now_iso());
+    let Some(command) = context.resolve_bin("agy").await? else {
+        return Ok(ProviderSnapshot { status: ProviderSnapshotStatus::Error, message: Some(NOT_INSTALLED.to_owned()), ..snapshot });
+    };
+    snapshot.installed = true;
+    // agy can create skill directories or run workspace hooks at session start. Catalog discovery has its own empty working directory and
+    // never submits a prompt or receives a tools grant.
+    let cwd = fs::mkdtemp(&path::join(&[&context.tmp_dir(), "agy-catalog-"])).await?;
+    let mut connection = None;
+    let probed = probe_in(context, signal, background, &command, &cwd, &mut snapshot, &mut connection).await;
+    let answer = probed.unwrap_or_else(|error| {
+        if error.downcast_ref::<AcpRpcError>().is_some_and(|error| error.code == -32000) {
+            snapshot.auth = ProviderAuth { label: Some(SIGN_IN.clone()), ..ProviderAuth::new(ProviderAuthStatus::Unauthenticated) };
+        }
+        ProviderSnapshot { status: ProviderSnapshotStatus::Error, message: Some(failure_message(&error)), ..snapshot }
+    });
+    if let Some(connection) = connection {
+        connection.stop().await;
+    }
+    fs::rm(&cwd, RmOptions::RECURSIVE_FORCE).await?;
+    Ok(answer)
+}
+
+/// The part of [`probe`] whose failure is told in the snapshot. Leaves what it learned in `snapshot`, and its child in `connection`.
+async fn probe_in(
+    context: &AdapterContext,
+    signal: &AbortSignal,
+    background: Option<ProviderSnapshot>,
+    command: &str,
+    cwd: &str,
+    snapshot: &mut ProviderSnapshot,
+    connection: &mut Option<Rc<AcpConnection>>,
+) -> Result<ProviderSnapshot> {
+    let config = Rc::new(AntigravityConfig::new());
+    let env = context.build_env(BuildEnvInput {
+        thread_id: "agy-catalog".to_owned(),
+        home: AccountHome { kind: AccountHomeKind::System, account_id: None, path: String::new() },
+        project_path: None,
+        extra_env: None,
+    })?;
+    let logger = context.logger.clone();
+    let child = AcpConnection::spawn(AcpConnectionOptions {
+        on_warning: Some(Rc::new(move |message, _| logger.warn(message, None))),
+        ..AcpConnectionOptions::new(command, ANTIGRAVITY_ACP_ARGS.map(str::to_owned).to_vec(), env, cwd, CLIENT_INFO.clone())
+    })?;
+    *connection = Some(child.clone());
+    let stopped = child.clone();
+    let listener = signal.on_abort(move |_| {
+        let child = stopped.clone();
+        rt::spawn(async move { child.stop().await }).detach();
+    });
+    let answer = async {
+        signal.throw_if_aborted()?;
+        let read = config.clone();
+        child.peer.on_notification("session/update", move |params| read.update(params.get("update")).map(drop));
+        let AntigravityInit { version, capabilities } = initialize(&child).await?;
+        snapshot.version = Some(version.clone());
+        let ready = ProviderSnapshot {
+            status: ProviderSnapshotStatus::Ready,
+            message: None,
+            auth: ProviderAuth { label: Some("Antigravity CLI".to_owned()), ..ProviderAuth::new(ProviderAuthStatus::Authenticated) },
+            ..snapshot.clone()
+        };
+        let options = || AcpRequestOptions::timeout(AGENT_HOST_DEADLINES.auth_probe_ms);
+        if let Some(background) = background {
+            // A periodic auth check never opens a conversation or changes Google's model selection.
+            child.peer.request("session/list", Some(json!({ "cwd": cwd })), options()).await?;
+            let same_version = background.version.as_ref() == Some(&version) && background.auth.status == ProviderAuthStatus::Authenticated;
+            let (models, slash_commands) =
+                if same_version { (background.models, background.slash_commands) } else { (vec![DEFAULT_MODEL.clone()], Vec::new()) };
+            return Ok(ProviderSnapshot { models, slash_commands, ..ready });
+        }
+        let response = child.peer.request("session/new", Some(json!({ "cwd": cwd, "mcpServers": [] })), options()).await?;
+        let Some(session_id) = json::non_empty(json::get_str(&response, &["sessionId"])) else {
+            return Err(Error::new("Missing Antigravity catalog session."));
+        };
+        config.load(&response);
+        if config.discover_levels(&child.peer, session_id).await.is_err() {
+            context.logger.warn("Antigravity could not list every model's thinking levels.", None);
+        }
+        if capabilities.session_capabilities.is_some_and(|session| matches!(session.close, Some(Some(_)))) {
+            let options = AcpRequestOptions::timeout(AGENT_HOST_DEADLINES.interrupt_child_ms);
+            let _ = child.peer.request("session/close", Some(json!({ "sessionId": session_id })), options).await;
+        }
+        Ok(ProviderSnapshot { models: config.models(), slash_commands: config.slash_commands(), ..ready })
+    }
+    .await;
+    signal.off(listener);
+    answer
 }
 
 /// The adapter. Private: the host and the tests know it as an [`AgentAdapter`]. No borrow of a field is held while a session, the queue or the
@@ -107,6 +208,40 @@ impl AntigravityAdapter {
     fn session(&self, thread_id: &str) -> Option<Rc<AntigravitySession>> {
         self.sessions.borrow().get(thread_id).cloned()
     }
+
+    /// TS `get`.
+    fn running(&self, thread_id: &str) -> Result<Rc<AntigravitySession>> {
+        self.session(thread_id).ok_or_else(|| Error::new("Antigravity session is not running."))
+    }
+
+    async fn start(self: Rc<Self>, input: StartSessionInput) -> Result<ProviderSession> {
+        if input.box_.is_some() || input.profile.is_some() || input.home.kind != AccountHomeKind::System {
+            return Err(Error::new("Antigravity requires a Global chat and the CLI login on this host."));
+        }
+        let Some(command) = self.context.resolve_bin("agy").await? else { return Err(Error::new(NOT_INSTALLED)) };
+        let thread_id = input.thread_id.clone();
+        if let Some(previous) = self.session(&thread_id) {
+            previous.stop().await;
+        }
+        self.shutdown.signal().throw_if_aborted()?;
+        let events = self.events.clone();
+        let (me, id) = (self.me.clone(), thread_id.clone());
+        let on_exit = move |exited: &Rc<AntigravitySession>| {
+            let Some(adapter) = me.upgrade() else { return };
+            if adapter.session(&id).is_some_and(|session| Rc::ptr_eq(&session, exited)) {
+                adapter.sessions.borrow_mut().shift_remove(&id);
+            }
+        };
+        let session = AntigravitySession::new(self.context.clone(), input, &command, Rc::new(move |event| events.push(event)), Rc::new(on_exit))?;
+        self.sessions.borrow_mut().insert(thread_id, session.clone());
+        match session.open().await {
+            Ok(opened) => Ok(opened),
+            Err(error) => {
+                session.stop().await;
+                Err(Error::new(failure_message(&error)))
+            }
+        }
+    }
 }
 
 impl AgentAdapter for AntigravityAdapter {
@@ -121,22 +256,45 @@ impl AgentAdapter for AntigravityAdapter {
     }
 
     fn start_session(&self, input: StartSessionInput) -> Promise<Result<ProviderSession>> {
-        todo!()
+        match self.me.upgrade() {
+            Some(adapter) => rt::spawn(adapter.start(input)),
+            None => Promise::resolved(Err(Error::new("Antigravity session is not running."))),
+        }
     }
     fn send_turn(&self, input: SendTurnInput) -> Promise<Result<SendTurnResult>> {
-        todo!()
+        let session = self.running(&input.thread_id);
+        rt::spawn(async move {
+            let sent = async { session?.send(input).await }.await;
+            sent.map_err(|error| Error::new(failure_message(&error)))
+        })
     }
     fn interrupt_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
-        todo!()
+        let interrupted = self.session(thread_id).map(|session| session.interrupt(turn_id));
+        rt::spawn(async move {
+            if let Some(interrupted) = interrupted {
+                interrupted.await;
+            }
+            Ok(())
+        })
     }
     fn respond_to_approval(&self, thread_id: &str, request_id: &str, decision: ApprovalDecision, _options: ApprovalResponseOptions) -> Promise<Result<()>> {
-        todo!()
+        Promise::resolved(self.running(thread_id).and_then(|session| session.events.respond(request_id, decision, None)))
     }
     fn respond_to_user_input(&self, thread_id: &str, request_id: &str, answers: Map<String, Value>, options: UserInputResponseOptions) -> Promise<Result<()>> {
-        todo!()
+        let answers = if options.cancel == Some(true) { Map::new() } else { answers };
+        Promise::resolved(self.running(thread_id).and_then(|session| session.events.respond(request_id, ApprovalDecision::Cancel, Some(answers))))
     }
     fn compact(&self, thread_id: &str) -> Promise<Result<()>> {
-        todo!()
+        let input = SendTurnInput {
+            thread_id: thread_id.to_owned(),
+            input: "/compact".to_owned(),
+            interaction_mode: InteractionMode::Default,
+            attachments: Vec::new(),
+            model_selection: None,
+            continuation: None,
+        };
+        let sent = self.running(thread_id).map(|session| session.send(input));
+        rt::spawn(async move { sent?.await.map(drop) })
     }
     fn session_catalog(&self, thread_id: &str) -> Promise<Result<Option<SessionCatalog>>> {
         let session = self.session(thread_id);
@@ -158,16 +316,64 @@ impl AgentAdapter for AntigravityAdapter {
         self.sessions.borrow().contains_key(thread_id)
     }
     fn stop_session(&self, thread_id: &str, _options: StopSessionOptions) -> Promise<Result<()>> {
-        todo!()
+        let stopped = self.session(thread_id).map(|session| session.stop());
+        rt::spawn(async move {
+            if let Some(stopped) = stopped {
+                stopped.await;
+            }
+            Ok(())
+        })
     }
     /// Every call answers the first one's teardown, which ends the event stream last.
     fn stop_all(&self) -> Promise<Result<()>> {
-        todo!()
+        self.shutdown.abort();
+        let stopping = self.stopping.borrow().clone();
+        if let Some(stopping) = stopping {
+            return stopping;
+        }
+        let sessions: Vec<_> = self.sessions.borrow().values().cloned().collect();
+        let mut ends: Vec<LocalBoxFuture<'static, Result<()>>> = Vec::new();
+        for session in sessions {
+            let stopped = session.stop();
+            ends.push(Box::pin(async move {
+                stopped.await;
+                Ok(())
+            }));
+        }
+        let refreshing = self.refreshing.borrow().clone();
+        if let Some(refreshing) = refreshing {
+            ends.push(Box::pin(async move { refreshing.await.map(drop) }));
+        }
+        let events = self.events.clone();
+        let stopping = rt::spawn(async move {
+            promise::all(ends).await?;
+            events.close();
+            Ok(())
+        });
+        self.stopping.replace(Some(stopping.clone()));
+        stopping
     }
 
     /// Only an explicit refresh (no `background`) opens the disposable session the model list needs.
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
-        todo!()
+        let refreshing = self.refreshing.borrow().clone();
+        if let Some(refreshing) = refreshing {
+            return refreshing;
+        }
+        let signal = AbortSignal::any(&[self.shutdown.signal(), AbortSignal::timeout(AGENT_HOST_DEADLINES.handshake_ms)]);
+        let (context, me) = (self.context.clone(), self.me.clone());
+        let probing = rt::spawn(async move {
+            let snapshot = probe(&context, &signal, input.background).await;
+            if let Some(adapter) = me.upgrade() {
+                adapter.refreshing.take();
+            }
+            snapshot
+        });
+        // A probe that waited for nothing is over already.
+        if !probing.is_settled() {
+            self.refreshing.replace(Some(probing.clone()));
+        }
+        probing
     }
     fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
         pending_antigravity_snapshot(checked_at)
@@ -176,3 +382,7 @@ impl AgentAdapter for AntigravityAdapter {
         self.events.clone()
     }
 }
+
+#[cfg(test)]
+#[path = "index_test.rs"]
+mod index_test;

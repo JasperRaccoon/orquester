@@ -21,9 +21,12 @@ orq-agent-host-support-2.workspace = true
 orq-api-agent-chat-13.workspace = true
 
 [dev-dependencies]
+mcp-sdk.workspace = true
 orq-adapter-codex-4.workspace = true
 orq-adapter-grok-2.workspace = true
 orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-session-tools-1.workspace = true
+orq-api-1.workspace = true
 
 [lints]
 workspace = true
