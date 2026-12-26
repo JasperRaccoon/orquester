@@ -3450,6 +3450,7 @@ name = "orq-knowledge-transfer-1"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "futures",
  "indexmap",
  "onnx",
  "orq-agent-profile-import-1",
