@@ -12,6 +12,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{ThreadActivityTone, Thre
 use orq_api_agent_chat_5::api_pkg::agent_chat::thread_tools::THREAD_MESSAGE_CONTEXT_KIND;
 use orq_api_agent_chat_10::api_pkg::agent_chat::thread_head::assistant_text_for_turn;
 use rt::{json, str16};
+use rt::serde_ext::lenient;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -117,7 +118,9 @@ pub fn delegate_preview_of(items: &[ThreadItem], turns: &[Turn]) -> Option<Deleg
 #[serde(rename_all = "camelCase")]
 pub struct DelegateView {
     /// The model slug the child's head runs, `None` when it has none yet.
+    #[serde(default, deserialize_with = "lenient")]
     pub model: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub preview: Option<DelegatePreview>,
 }
 

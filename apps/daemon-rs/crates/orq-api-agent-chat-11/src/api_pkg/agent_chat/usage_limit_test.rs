@@ -213,3 +213,16 @@ fn the_continue_message_is_recognised() {
     assert!(is_usage_limit_continue_message("Continue where you left off.\n"), "an older build's message");
     assert!(!is_usage_limit_continue_message("Continue where you left off. Then push."), "the user's own text");
 }
+
+/// Not in the TS suite: TS only casts the state on a session summary, so an odd field costs itself, never the limit.
+#[test]
+fn an_odd_field_does_not_lose_the_recovery_state() {
+    let read = |value: Value| rt::json::from_value::<ChatUsageLimitState>(value).unwrap();
+    let state = read(json!({ "noticeId": "n", "resetAt": 5, "parked": true, "autoResume": "soon", "action": { "kind": "teleport" }, "kind": "melted" }));
+    assert_eq!((state.notice_id.as_str(), state.reset_at, state.parked), ("n", None, true));
+    assert_eq!((state.auto_resume, state.action, state.kind), (ChatAutoResumeStatus::Off, None, None));
+    let state = read(json!({ "noticeId": "n", "autoResume": "armed", "action": { "kind": "switch", "commandId": "c", "accountId": 1 } }));
+    let action = state.action.unwrap();
+    assert_eq!((state.auto_resume, action.kind, action.command_id.as_str()), (ChatAutoResumeStatus::Armed, ChatUsageLimitActionKind::Switch, "c"));
+    assert_eq!(action.account_id, None);
+}

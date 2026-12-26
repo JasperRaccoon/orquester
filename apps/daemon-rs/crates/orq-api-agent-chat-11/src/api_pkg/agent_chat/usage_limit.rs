@@ -14,6 +14,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::compaction::is_agent_owned_activi
 use orq_api_agent_chat_4::api_pkg::agent_chat::failure_reason::{AccountFailureReason, failure_reason_of_activity, overload_of_activity};
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{ThreadItem, ThreadMessageRole, Turn, TurnState};
 use rt::{date, str16};
+use rt::serde_ext::lenient;
 use serde::{Deserialize, Serialize};
 
 /// What the daemon sends into a chat when its limit has reset, automatically or on "Resume now": a limit stops the agent's
@@ -54,20 +55,25 @@ const NOTICE_SCAN_ROWS: usize = 500;
 #[serde(rename_all = "camelCase")]
 pub struct ThreadUsageLimitNotice {
     /// The failure row's id (`ThreadActivityItem::id`).
+    #[serde(default, deserialize_with = "lenient")]
     pub activity_id: String,
     /// The turn the limit hit; `None` when it hit before the provider named the turn, or between turns.
+    #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
     /// ISO time the provider says the limit resets, when it said.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<String>,
     /// The row's own message.
+    #[serde(default, deserialize_with = "lenient")]
     pub message: String,
     /// When the row was written (ISO).
+    #[serde(default, deserialize_with = "lenient")]
     pub at: String,
     /// The turn is still open: the Claude SDK parks a turn on a rejected window instead of failing it.
+    #[serde(default, deserialize_with = "lenient")]
     pub parked: bool,
     /// Absent: a usage limit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub kind: Option<UsageLimitKind>,
 }
 
@@ -144,12 +150,15 @@ pub fn usage_limit_notice_of(items: &[ThreadItem], turns: &[Turn]) -> Option<Thr
 
 rt::string_enum! {
     /// Where the automatic resume of a limited chat stands.
+    /// A spelling this build does not know reads as `Off`, as the tab record's schema reads it.
+    #[derive(Default)]
     pub enum ChatAutoResumeStatus {
         /// The daemon sends [`USAGE_LIMIT_CONTINUE_MESSAGE`] at `resume_at`.
         Armed = "armed",
         /// It is sending it (or switching the account) now.
         Resuming = "resuming",
         /// The reset is known but nothing is scheduled (cancelled, or the setting is off).
+        #[default]
         Off = "off",
         /// No reset time is known, so nothing can be scheduled.
         Unscheduled = "unscheduled",
@@ -170,13 +179,15 @@ rt::string_enum! {
 pub struct ChatUsageLimitAction {
     pub kind: ChatUsageLimitActionKind,
     /// The command id the turn goes out under (the switch's account command adds `:account`).
+    #[serde(default, deserialize_with = "lenient")]
     pub command_id: String,
     /// `Switch`: the account the chat moves to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub started_at: String,
     /// Started by the daemon (a scheduled resume, an automatic failover), not by the user.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub automatic: Option<bool>,
 }
 
@@ -186,31 +197,40 @@ pub struct ChatUsageLimitAction {
 #[serde(rename_all = "camelCase")]
 pub struct ChatUsageLimitState {
     /// The failure row the limit was read from ([`ThreadUsageLimitNotice::activity_id`]).
+    #[serde(default, deserialize_with = "lenient")]
     pub notice_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
     /// When the daemon noticed the limit.
+    #[serde(default, deserialize_with = "lenient")]
     pub detected_at: String,
     /// When the provider reported it (the row's time).
+    #[serde(default, deserialize_with = "lenient")]
     pub limited_at: String,
     /// When the account's limit resets: the provider's stamp, else the usage reading's; `None` when unknown.
+    #[serde(default, deserialize_with = "lenient")]
     pub reset_at: Option<String>,
     /// The account the chat ran on when the limit hit; "" for the system login.
+    #[serde(default, deserialize_with = "lenient")]
     pub account_id: String,
     /// The turn is parked rather than failed (it is interrupted before the resume).
+    #[serde(default, deserialize_with = "lenient")]
     pub parked: bool,
+    #[serde(default, deserialize_with = "lenient")]
     pub auto_resume: ChatAutoResumeStatus,
     /// When the automatic resume goes out (`Armed` only).
+    #[serde(default, deserialize_with = "lenient")]
     pub resume_at: Option<String>,
     /// The user cancelled the automatic resume; the setting turning on again does not re-arm it. `true` or absent.
-    #[serde(default, skip_serializing_if = "rt::serde_ext::is_false")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub user_cancelled: bool,
     /// The provider's message, for a tooltip.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub action: Option<ChatUsageLimitAction>,
     /// Absent: a usage limit. `Overloaded`: `reset_at` is when the retry is due, not an account reset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub kind: Option<UsageLimitKind>,
 }
 
@@ -218,10 +238,14 @@ pub struct ChatUsageLimitState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatLimitFailover {
+    #[serde(default, deserialize_with = "lenient")]
     pub from_account_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub to_account_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub at: String,
     /// The daemon switched on its own (the opt-in setting), not the user from the banner.
+    #[serde(default, deserialize_with = "lenient")]
     pub automatic: bool,
 }
 
@@ -267,7 +291,9 @@ pub struct UsageLimitSwitchRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimitActionResponse {
+    #[serde(default, deserialize_with = "lenient")]
     pub usage_limit: Option<ChatUsageLimitState>,
+    #[serde(default, deserialize_with = "lenient")]
     pub limit_failover: Option<ChatLimitFailover>,
 }
 

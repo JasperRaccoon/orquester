@@ -4,6 +4,7 @@ use super::*;
 use crate::api_pkg::agent_chat::idle_compaction::IdleCompactionTab;
 use crate::api_pkg::agent_chat::usage_limit::UsageLimitAction;
 use serde::de::DeserializeOwned;
+use serde_json::json;
 use std::fmt::Debug;
 
 fn same<T: Serialize + DeserializeOwned + PartialEq + Debug>(text: &str) -> T {
@@ -54,7 +55,6 @@ fn routes_encode_their_ids() {
 
 #[test]
 fn remote_bodies_lose_their_socket_trusted_fields() {
-    use serde_json::json;
     let left = |body: Value| rt::json::stringify(&body);
     assert_eq!(left(strip_remote_turn_fields(json!({ "a": 1, "causedBy": null, "b": 2, "c": 3 }))), r#"{"a":1,"b":2,"c":3}"#);
     assert_eq!(left(strip_remote_merge_back_fields(json!({ "causedBy": {}, "cause": 1 }))), r#"{"cause":1}"#);
@@ -64,7 +64,6 @@ fn remote_bodies_lose_their_socket_trusted_fields() {
 
 #[test]
 fn refusals_are_told_apart() {
-    use serde_json::json;
     let refusal = |code: &str, message: &str, detail: Value| is_deadline_refusal(&json!({ "code": code, "message": message, "detail": detail }));
     assert!(refusal("COMMAND_REJECTED", "x", json!({ "reason": "deadline" })));
     assert!(refusal("COMMAND_REJECTED", "Start timed out after 30000ms", Value::Null));
@@ -81,7 +80,6 @@ fn refusals_are_told_apart() {
 
 #[test]
 fn an_output_window_is_told_from_the_whole_join() {
-    use serde_json::json;
     let window = json!({ "toolUseId": "u", "text": "x", "offset": 0, "totalBytes": 9, "nextOffset": 1, "complete": true, "truncated": false });
     assert!(is_thread_item_output_window(&window));
     let with = |key: &str, value: Value| {
@@ -95,4 +93,86 @@ fn an_output_window_is_told_from_the_whole_join() {
     }
     assert!(!is_thread_item_output_window(&json!({ "toolUseId": "u", "output": "x" })));
     assert!(!is_thread_item_output_window(&json!([])));
+}
+
+fn read<T: DeserializeOwned>(value: Value) -> T {
+    json::from_value(value).unwrap()
+}
+
+/// TS only casts the summary fields another version's daemon or host wrote: an odd one costs itself, never the tab.
+#[test]
+fn an_odd_summary_field_costs_only_itself() {
+    let tab: IdleCompactionTab = read(json!({
+        "id": "s1", "hasPendingApprovals": "yes", "hasPendingUserInput": true, "backgroundLiveness": "dreaming", "chatSessionStatus": "napping",
+        "latestTurn": { "turnId": "t1", "state": "completed" }, "goal": { "objective": "g", "status": "active" }, "lineage": { "relation": "clone" },
+        "pendingMerges": [{ "parentSessionId": "s1", "state": "queued" }, { "parentSessionId": "s1", "state": "lost" }, 4], "workflowOwned": 1,
+        "delegateView": { "model": 3, "preview": { "kind": "result", "text": "done", "at": "now" } },
+    }));
+    assert_eq!((tab.has_pending_approvals, tab.has_pending_user_input), (None, Some(true)));
+    assert_eq!((tab.background_liveness, tab.chat_session_status, tab.lineage, tab.workflow_owned), (None, None, None, None));
+    assert_eq!(tab.latest_turn.as_ref().unwrap().as_ref().unwrap().turn_id.as_deref(), Some("t1"));
+    assert!(!tab.goal.as_ref().unwrap().as_ref().unwrap().continuing);
+    assert_eq!(tab.pending_merges.as_ref().unwrap().len(), 1);
+    let view = tab.delegate_view.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!((view.model.as_deref(), view.preview.as_ref().unwrap().text.as_str()), (None, "done"));
+}
+
+/// The same for the answers another version's host or daemon gives.
+#[test]
+fn an_odd_answer_field_costs_only_itself() {
+    let status: AgentHostStatusResponse = read(json!({
+        "state": "molting", "pid": "7", "generation": 2.0,
+        "pendingRestart": { "reason": "code", "restartsAt": null, "blockers": [{ "threadId": "t", "kind": "daydream", "stoppable": "no" }, null] },
+        "retiringHosts": [{ "generation": 1, "threads": [{ "threadId": "t" }, 3] }], "stuckAdoptions": "none",
+    }));
+    assert_eq!((status.state, status.pid, status.generation), (AgentHostStatusState::Error, None, Some(2)));
+    let restart = status.pending_restart.unwrap();
+    assert_eq!((restart.reason.as_str(), restart.restarts_at), ("code", Some(None)));
+    let [blocker] = restart.blockers.as_slice() else { panic!("{:?}", restart.blockers) };
+    assert_eq!((blocker.thread_id.as_str(), blocker.kind, blocker.stoppable), ("t", AgentHostRestartBlockerKind::Work, None));
+    assert_eq!(status.retiring_hosts.unwrap()[0].threads.len(), 1);
+    assert_eq!(status.stuck_adoptions, None);
+
+    let diff: TurnDiffResponse = read(json!({ "diff": "+one", "toTurnCount": "2" }));
+    assert_eq!(diff, TurnDiffResponse { from_turn_count: 0, to_turn_count: 0, diff: "+one".into() });
+    let sent: ReplySubscriptionResponse = read(json!({ "subscriptionId": "r", "commandId": "c", "delivery": "sent", "seq": "x" }));
+    assert_eq!((sent.delivery, sent.seq), (ReplySubscriptionDelivery::Sent, None));
+
+    let page: ThreadHistoryPage = read(json!({ "threadId": "t", "turns": [{ "turnId": "t1", "ordinal": 4 }, "odd"], "page": { "beforeCursor": 9 }, "seq": 5 }));
+    assert_eq!((page.turns.len(), page.turns[0].ordinal, page.turns[0].rewindable), (1, 4, false));
+    assert_eq!((page.page, page.seq), (ThreadHistoryPageBounds::default(), 5));
+}
+
+/// A reply is not lost, nor called complete, because a field beside it is odd. What it is (`outcome`) must read.
+#[test]
+fn an_odd_wait_answer_keeps_its_reply() {
+    let answer: ReplyWaitResponse = read(json!({ "outcome": "replied", "state": "evaporated", "reply": "done", "emptyReply": "no", "error": 5 }));
+    let expected =
+        ReplyWaitResponse::Replied { turn_id: None, state: ReplyWaitTurnState::Failed, reply: Some("done".into()), empty_reply: false, error: None };
+    assert_eq!(answer, expected);
+    assert!(json::from_value::<ReplyWaitResponse>(json!({ "outcome": "vanished" })).is_err());
+}
+
+/// A dropped row takes its `after` with it: every other row keeps its own place.
+#[test]
+fn an_odd_row_leaves_the_frame_with_its_place() {
+    let row = json!({
+        "kind": "message", "id": "m2", "role": "assistant", "text": "hi", "turnId": null, "streaming": false, "createdAt": "a", "updatedAt": "b",
+    });
+    let frame = json!({ "kind": "agent-rows", "seq": 3, "agentIds": ["a", 1], "items": ["odd", row], "after": ["x", null, "z"] });
+    let AgentChatStreamFrame::AgentRows(frame) = read(frame) else { panic!("not rows") };
+    assert_eq!((frame.seq, frame.agent_ids, frame.truncated), (3, vec!["a".to_owned()], false));
+    assert_eq!(frame.items.iter().map(ThreadItem::id).collect::<Vec<_>>(), ["m2"]);
+    assert_eq!(frame.after, [None, Some("z".to_owned())]);
+}
+
+/// Only a line with NO `code` is told by its wording: a code this build does not know is some other failure.
+#[test]
+fn a_stream_error_with_an_unknown_code_is_not_a_missing_thread() {
+    let message = "Thread 't' was not found.";
+    let gone = |line: Value| is_thread_gone_stream_error(&read(line));
+    assert!(gone(json!({ "kind": "error", "message": message })));
+    assert!(gone(json!({ "kind": "error", "code": "THREAD_NOT_FOUND" })));
+    assert!(!gone(json!({ "kind": "error", "code": "THREAD_ON_FIRE", "message": message })));
+    assert!(!gone(json!({ "kind": "error", "code": null, "message": message })));
 }
