@@ -2538,6 +2538,8 @@ dependencies = [
 name = "orq-boxes-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "rt",
@@ -2861,6 +2863,8 @@ dependencies = [
 name = "orq-desktops-x11-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "bytes",
  "orq-api-5",
  "rt",
  "serde",
