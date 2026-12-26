@@ -86,6 +86,7 @@ pub async fn write_file(path: &str, data: impl AsRef<[u8]>) -> Result<()> {
 }
 /// `writeFile(path, data, { mode, flag, flush, signal })`.
 pub async fn write_file_with(path: &str, data: impl AsRef<[u8]>, o: WriteFileOptions) -> Result<()> {
+    crate::testing::file_write_held(path, data.as_ref()).await?;
     let (path, data) = (path.to_owned(), data.as_ref().to_vec());
     abortable(o.signal, move |check| sync::write_path(&path, &data, o.flag.unwrap_or("w"), o.mode, o.flush, check)).await
 }

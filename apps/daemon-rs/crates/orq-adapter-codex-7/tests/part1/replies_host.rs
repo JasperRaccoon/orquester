@@ -151,7 +151,11 @@ impl Host {
             }));
             let status = if running.is_null() { "ready" } else { "running" };
             let mut snapshot = json!({
-                "head": { "id": id, "session": { "status": status, "activeTurnId": running, "lastError": null } },
+                "head": {
+                    "id": id, "projectPath": "", "cwd": "", "title": "", "adapter": "claude", "refId": "claude", "accountId": "", "home": "account",
+                    "modelSelection": { "model": "" }, "runtimeMode": "auto", "createdAt": "", "updatedAt": "",
+                    "session": { "status": status, "activeTurnId": running, "lastError": null }
+                },
                 "items": t.items, "turns": t.turns, "checkpoints": [], "pending": { "approvals": [], "userInputs": user_inputs }, "roster": [], "seq": t.seq
             });
             let archived = t.archived.len();
@@ -397,30 +401,20 @@ impl Host {
             answer(200, json!({ "threadId": id, "turns": turns, "items": t.items, "checkpoints": [], "page": page, "seq": t.seq }))
         })
     }
-}
-impl LineageSessions for Host {
-    fn get(&self, id: &str) -> Option<SessionSummary> {
-        self.sessions.borrow().get(id).cloned()
-    }
-    fn list(&self, _project_path: Option<&str>) -> Vec<SessionSummary> {
-        self.sessions.borrow().values().cloned().collect()
-    }
-}
-#[async_trait(?Send)]
-impl DaemonApi for Host {
-    async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
+    /// What the daemon's routes answer; whatever a request changes is done at once.
+    async fn answer_to(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> DaemonResponse {
         let intercept = self.intercept.borrow().clone();
         if let Some(intercept) = intercept
             && let Some(answered) = intercept(method, path, &opts).await
         {
-            return Ok(answered);
+            return answered;
         }
         let missing = answer(404, Value::Null);
-        let Some(found) = rt::re!(r"^/api/sessions/([^/]+)/(thread|head|history|interrupt|turn)$").exec(path) else { return Ok(missing) };
+        let Some(found) = rt::re!(r"^/api/sessions/([^/]+)/(thread|head|history|interrupt|turn)$").exec(path) else { return missing };
         let id = rt::uri::decode_uri_component(found.str(1)).unwrap().to_string();
         let body = opts.body.unwrap_or_else(|| json!({}));
         let known = self.sessions.borrow().contains_key(&id);
-        Ok(match (method, found.str(2)) {
+        match (method, found.str(2)) {
             (DaemonMethod::Get, "thread" | "head") if !known => missing,
             (DaemonMethod::Get, "thread") => {
                 if let Some(after) = opts.query.as_ref().and_then(|query| query.get("after")) {
@@ -428,7 +422,7 @@ impl DaemonApi for Host {
                     let (seq, events) = self.thread(&id, |t| {
                         (t.seq, t.events.iter().filter(|event| event["seq"].as_i64().unwrap() > after).cloned().collect::<Vec<_>>())
                     });
-                    return Ok(answer(200, json!({ "kind": "events", "seq": seq, "events": events })));
+                    return answer(200, json!({ "kind": "events", "seq": seq, "events": events }));
                 }
                 *self.snapshot_reads.borrow_mut().entry(id.clone()).or_default() += 1;
                 answer(200, json!({ "kind": "snapshot", "thread": self.snapshot_of(&id) }))
@@ -445,7 +439,24 @@ impl DaemonApi for Host {
             (DaemonMethod::Post, "interrupt") => self.interrupt(&id, body),
             (DaemonMethod::Post, "turn") => self.turn(&id, body),
             _ => missing,
-        })
+        }
+    }
+}
+impl LineageSessions for Host {
+    fn get(&self, id: &str) -> Option<SessionSummary> {
+        self.sessions.borrow().get(id).cloned()
+    }
+    fn list(&self, _project_path: Option<&str>) -> Vec<SessionSummary> {
+        self.sessions.borrow().values().cloned().collect()
+    }
+}
+#[async_trait(?Send)]
+impl DaemonApi for Host {
+    async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
+        let answered = self.answer_to(method, path, opts).await;
+        // An answer takes its turns to come back through the async functions that asked, as in JS: whoever else is ready goes on first.
+        rt::promise::after_microtasks(2).await;
+        Ok(answered)
     }
     async fn upload_attachment(&self, _: &str, _: UploadAttachmentMeta, _: Readable) -> Result<UploadAttachmentResponse> {
         Ok(UploadAttachmentResponse { status: 503, value: Value::Null })

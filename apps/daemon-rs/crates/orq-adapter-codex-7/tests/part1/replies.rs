@@ -141,8 +141,15 @@ async fn binds_through_a_retried_post() {
     w.host.settle("tgt", "user");
     let error = json!({ "code": "COMMAND_REJECTED", "message": "timed out", "detail": { "reason": "deadline" } });
     w.host.refuse_next_with(DaemonResponse { status: 409, body: json!({ "error": error }) });
-    let res = w.subscribe("tgt", request("notify")).await;
-    assert_eq!(w.host.posts_to("tgt").len(), 1, "the first attempt was refused");
+    // The queue's own retry is already on its way (it has no delay here). A task of its own looks as soon as the answer is there, as a JS caller
+    // does; the test's own future goes on only once the ready tasks have run.
+    let (router, host) = (w.router.clone(), w.host.clone());
+    let (res, posts) = rt::spawn(async move {
+        let res = router.subscribe("tgt", &request("notify"), None).await.unwrap();
+        (res, host.posts_to("tgt").len())
+    })
+    .await;
+    assert_eq!(posts, 1, "the first attempt was refused");
     // The retry delay is the queue's; act on it directly (Deliver now) to keep the test clock-free.
     w.deliver_now("tgt", &res.command_id).await;
     w.idle().await;

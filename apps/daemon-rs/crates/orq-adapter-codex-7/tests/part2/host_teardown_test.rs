@@ -21,7 +21,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHomeKind, AgentChatComma
 use orq_config_3::config_pkg::{agent_chat_thread_events_path, agent_chat_thread_meta_path, agent_host_socket_path, agent_host_token_path};
 use rt::crypto::random_uuid;
 use rt::fs::{RmOptions, sync};
-use rt::http::create_server;
+use rt::http::{Server, create_server};
 use rt::path::join;
 use rt::process::{SIGKILL, kill, node_path};
 use rt::testing::{TempDir, fixture_path, temp_dir};
@@ -143,6 +143,8 @@ struct Rig {
     env: Env,
     host: Rc<AgentHost>,
     stopped: Promise<()>,
+    /// Answers manifests while the rig lives: nobody serves a connection to a server whose last handle is gone.
+    _daemon: Server,
 }
 
 /// Point the shim `name` of the rig's PATH at `script`, run under this node.
@@ -180,7 +182,7 @@ async fn stop_through_http(rig: &Rig, marked_thread_ids: &[&str]) {
 
 /// The daemon's half a provider session needs at its start: the session-tool manifest route (`daemon_routes_for_host::SESSION_TOOLS_MANIFEST`), answering
 /// every thread with no tools and no MCP denials. Without a daemon the host knows no denials and refuses to start a session (§12.1).
-async fn serve_daemon_manifests(socket_path: &str) {
+async fn serve_daemon_manifests(socket_path: &str) -> Server {
     let manifest = json::stringify(&SessionToolsManifest::default());
     let server = create_server(move |request, response| {
         request.resume();
@@ -192,7 +194,7 @@ async fn serve_daemon_manifests(socket_path: &str) {
         });
     });
     server.listen(socket_path).await.unwrap();
-    server.unref();
+    server
 }
 
 /// A host on a temp appdir whose PATH resolves exactly `shim` (its name → the script it runs under this node) and a daemon socket that answers manifests.
@@ -205,7 +207,7 @@ async fn boot_host(shim: (&str, &str), extra_env: &[(&str, &str)]) -> Rig {
     }
     write_shim(&home, shim.0, shim.1);
     let daemon_socket = root.join("daemon.sock");
-    serve_daemon_manifests(&daemon_socket).await;
+    let daemon = serve_daemon_manifests(&daemon_socket).await;
     let base = [
         ("HOME", home.as_str()),
         ("PATH", "/usr/bin:/bin"),
@@ -220,7 +222,7 @@ async fn boot_host(shim: (&str, &str), extra_env: &[(&str, &str)]) -> Rig {
         on_stopped.resolve(());
     });
     let host = start_host(&appdir, &env, Some(on_stopped)).await;
-    Rig { thread_id: random_uuid(), root, appdir, project, env, host, stopped: stopped.promise() }
+    Rig { thread_id: random_uuid(), root, appdir, project, env, host, stopped: stopped.promise(), _daemon: daemon }
 }
 
 impl Rig {

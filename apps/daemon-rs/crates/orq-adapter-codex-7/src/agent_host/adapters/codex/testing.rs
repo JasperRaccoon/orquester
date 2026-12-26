@@ -604,7 +604,8 @@ impl EventCollectorState {
             on_event();
         }
         // Last first, as TS walks them; the list is not borrowed while a test's predicate runs.
-        for index in (0..self.waiters.borrow().len()).rev() {
+        let waiting = self.waiters.borrow().len();
+        for index in (0..waiting).rev() {
             let waiter = self.waiters.borrow()[index].clone();
             if (waiter.matches)(&event) {
                 self.waiters.borrow_mut().remove(index);

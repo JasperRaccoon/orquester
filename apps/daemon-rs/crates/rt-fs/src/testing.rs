@@ -157,6 +157,31 @@ pub(crate) async fn file_call_held(call: &str, fd: RawFd) -> Result<()> {
     }
 }
 
+type FileWriteHold = Rc<dyn Fn(&str, &[u8]) -> LocalBoxFuture<'static, Result<()>>>;
+thread_local!(static FILE_WRITE_HOLD: RefCell<Option<FileWriteHold>> = const { RefCell::new(None) });
+/// Ends what [`hold_file_writes`] started, once dropped.
+#[must_use = "the hold ends when this is dropped"]
+pub struct FileWriteHoldGuard(());
+impl Drop for FileWriteHoldGuard {
+    fn drop(&mut self) {
+        let _ = FILE_WRITE_HOLD.try_with(RefCell::take);
+    }
+}
+/// `t.mock.method(fs, "writeFile", async (...args) => { await …; return original(...args) })`: on this thread every `fs::write_file*(path)` and
+/// `fs::append_file*(path)` first waits for what `f` answers for its path and data, and fails when that fails, until the guard is dropped. A write
+/// already waiting then still waits.
+pub fn hold_file_writes(f: impl Fn(&str, &[u8]) -> LocalBoxFuture<'static, Result<()>> + 'static) -> FileWriteHoldGuard {
+    FILE_WRITE_HOLD.set(Some(Rc::new(f)));
+    FileWriteHoldGuard(())
+}
+pub(crate) async fn file_write_held(path: &str, data: &[u8]) -> Result<()> {
+    let held = FILE_WRITE_HOLD.with_borrow(Clone::clone).map(|f| f(path, data));
+    match held {
+        Some(held) => held.await,
+        None => Ok(()),
+    }
+}
+
 type FileReadObserver = Rc<dyn Fn(&str, usize)>;
 thread_local!(static ON_FILE_READ: RefCell<Option<FileReadObserver>> = const { RefCell::new(None) });
 /// Ends what [`on_file_read`] started, once dropped.
@@ -245,6 +270,36 @@ mod tests {
             drop(guard);
             assert_eq!(handle.read_up_to(4, Some(0)).await.unwrap(), b"text");
             handle.close().await.unwrap();
+        });
+    }
+    #[test]
+    fn file_writes_wait_while_the_guard_lives() {
+        rt_core::runtime::run_test(false, async {
+            let dir = temp_dir("rt-fs-write-hold-");
+            let (seen, gate) = (Rc::new(RefCell::new(Vec::new())), rt_core::Deferred::<()>::new());
+            let guard = hold_file_writes({
+                let (seen, gate) = (seen.clone(), gate.clone());
+                move |path, data| {
+                    seen.borrow_mut().push((path.to_owned(), data.to_vec()));
+                    let gate = gate.clone();
+                    Box::pin(async move {
+                        gate.promise().await;
+                        Ok(())
+                    })
+                }
+            });
+            let file = dir.join("held");
+            let write = rt_core::spawn({
+                let file = file.clone();
+                async move { crate::fs::write_file(&file, "x").await }
+            });
+            assert_eq!(*seen.borrow(), [(file.clone(), b"x".to_vec())]);
+            drop(guard);
+            crate::fs::write_file(&dir.join("free"), "y").await.unwrap();
+            assert!(!sync::exists(&file), "a write already waiting still waits");
+            gate.resolve(());
+            write.await.unwrap();
+            assert_eq!(sync::read_file_to_string(&file).unwrap(), "x");
         });
     }
     #[test]
