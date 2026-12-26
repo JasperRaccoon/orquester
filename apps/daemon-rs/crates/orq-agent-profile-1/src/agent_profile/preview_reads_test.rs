@@ -1,8 +1,8 @@
 //! The part of apps/daemon/src/agent-profile/preview-reads.test.ts that reads this crate's modules only (all of it is ported with the
 //! service, in `orq-agent-profile-2`).
 use super::*;
-use crate::agent_profile::import::{ProfileImportStore, ProfileImportStoreOptions};
-use orq_agent_profile_infra_1::agent_profile::adapters::types::ProfileLogger;
+use crate::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportStoreOptions};
+use orq_agent_profile_infra_1::agent_profile::adapters::types::{PortableItem, ProfileLogger};
 use orq_api_5::api_pkg::agent_profile::{AgentProfileAgentId, ProfileDocumentKind, ProfileImportSource};
 use rt::fs::sync;
 use rt::testing::{TempDir, temp_dir};
@@ -205,6 +205,31 @@ async fn inspect_shows_picks_as_imported() {
     assert_eq!(rows(&command.tree.files), [("SKILL.md", "", Some(text))]);
     assert_eq!(command.notes, Some(vec!["Codex has no custom commands; imported as a skill.".to_owned()]));
     assert_eq!((command.tree.files[0].sha256.as_str(), command.tree.files[0].size), (sha256_hex(text).as_str(), text.len() as i64));
+    // On the wire: what the candidate is, then its files and notes.
+    let wire = rt::json::to_value(alpha);
+    assert_eq!(keys(wire.as_object().unwrap()), ["ref", "kind", "name", "exists", "files", "complete", "notes"]);
+    assert_eq!(keys(wire["files"][0].as_object().unwrap()), ["path", "size", "sha256", "text"]);
+}
+
+/// Not in the TS suite: a scan for an Agent Profile keeps every item as found, in `inspect` and in `take`.
+#[rt::test]
+async fn a_portable_scan_is_never_converted() {
+    let root = temp_dir("orq-preview-reads-");
+    let skill = "---\nname: alpha\nx-custom: 1\n---\nalpha body";
+    let files = &[("skills/alpha/SKILL.md", "---\nname: alpha\nx-custom: 1\n---\nalpha body"), ("commands/git/pr.md", "---\nx-custom: 2\n---\nDo it.")];
+    let store = store(&root, &[], files);
+    let scan = store.scan_git(ImportTarget::Portable, "https://git.example/acme/kit.git").await.unwrap();
+    assert_eq!(scan.notes, Vec::<String>::new());
+    let detail = store.inspect(ImportTarget::Portable, &scan.import_id).await.unwrap();
+    let shown: Vec<_> = detail.candidates.iter().map(|c| (c.kind, c.name.as_str(), c.notes.as_ref(), c.tree.files[0].path.as_str())).collect();
+    assert_eq!(shown, [(ProfileDocumentKind::Command, "git/pr", None, "pr.md"), (ProfileDocumentKind::Skill, "alpha", None, "SKILL.md")]);
+    let picks: Vec<String> = scan.candidates.iter().map(|candidate| candidate.r#ref.clone()).collect();
+    let taken = store.take(ImportTarget::Portable, &scan.import_id, &picks).await.unwrap();
+    assert_eq!(taken.notes, Vec::<String>::new());
+    let [PortableItem::Command { name, frontmatter, body }, PortableItem::Skill { dir, .. }] = taken.items.as_slice() else { panic!("two items") };
+    assert_eq!((name.as_str(), frontmatter["x-custom"].as_f64(), body.as_str()), ("git/pr", Some(2.0), "Do it."));
+    assert_eq!(sync::read_file_to_string(&join(&[dir, "SKILL.md"])).unwrap(), skill, "the skill as found");
+    taken.release().await;
 }
 
 /// readInstalledPlugin: the reported version, symlinked versions only inside the plugin cache, and unreadable reasons

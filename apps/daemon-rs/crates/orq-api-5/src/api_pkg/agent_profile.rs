@@ -1277,16 +1277,16 @@ impl Default for ProfileImportSource {
     }
 }
 
-/// One of [`ProfileImportDetailResponse::candidates`]: its files, then what it is.
+/// One of [`ProfileImportDetailResponse::candidates`]: what it is, then its files (the key order the daemon answers in).
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProfileImportDetailCandidate {
-    #[serde(flatten)]
-    pub tree: ProfilePreviewTree,
     pub r#ref: String,
     pub kind: ProfileDocumentKind,
     pub name: String,
     pub exists: bool,
+    #[serde(flatten)]
+    pub tree: ProfilePreviewTree,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<String>>,
     /// `?onConflict=keep-both`: the name the import will write (`name` itself when free); the shown `SKILL.md` carries it. Computed in

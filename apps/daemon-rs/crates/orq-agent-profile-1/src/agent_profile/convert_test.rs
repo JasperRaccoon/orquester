@@ -186,6 +186,19 @@ fn the_skill_directory_may_be_a_symlink() {
     assert!(sync::lstat(&join(&[dir_of(&result.item), "scripts", "run.sh"])).unwrap().is_file());
 }
 
+/// Not in the TS suite: folders nested as deep as a path can be are copied, not a stack overflow.
+#[test]
+fn a_deeply_nested_skill_is_copied() {
+    let Scratch { root, convert, .. } = scratch();
+    let dir = make_skill(&root, "deep", json!({ "name": "deep", "description": "D", "x-custom": 1 }));
+    let nested = "/d".repeat(1900);
+    sync::mkdir(&format!("{dir}{nested}"), MkdirOptions::RECURSIVE).unwrap();
+    sync::chmod(&format!("{dir}/d/d"), 0o750).unwrap();
+    let result = convert(&skill("deep", &dir), Claude, Codex).unwrap();
+    assert!(sync::stat(&format!("{}{nested}", dir_of(&result.item))).unwrap().is_directory());
+    assert_eq!(sync::stat(&format!("{}/d/d", dir_of(&result.item))).unwrap().mode & 0o777, 0o750);
+}
+
 /// skill: an unparseable SKILL.md is an invalid item
 #[test]
 fn an_unparseable_skill_is_an_invalid_item() {

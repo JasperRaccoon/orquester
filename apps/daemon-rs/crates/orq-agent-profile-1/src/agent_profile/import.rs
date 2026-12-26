@@ -417,11 +417,11 @@ impl ProfileImportStore {
             let tree = read_preview_tree(&assert_inside(&record.root, &candidate.found.path).await?).await?;
             let (tree, notes) = as_imported(&record, agent, candidate, tree).await?;
             candidates.push(ProfileImportDetailCandidate {
-                tree,
                 r#ref: r#ref.clone(),
                 kind: candidate.kind,
                 name: candidate.name.clone(),
                 exists: existing.contains(&item_key(candidate)),
+                tree,
                 notes: (!notes.is_empty()).then_some(notes),
                 written_name: None,
             });

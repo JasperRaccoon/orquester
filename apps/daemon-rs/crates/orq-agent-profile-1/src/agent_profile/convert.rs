@@ -172,23 +172,48 @@ fn make_temp_dir(temp_root: &str) -> rt::Result<String> {
     sync::mkdtemp(&join(&[temp_root, CONVERT_DIR_PREFIX]))
 }
 
+/// A directory being copied by [`copy_dir_contents_sync`].
+struct CopyFrame {
+    src: String,
+    dest: String,
+    /// Relative to the skill, as errors show it.
+    rel: String,
+    entries: std::vec::IntoIter<String>,
+    /// Set on `dest` once its contents are in; the skill's own directory keeps the one it has.
+    mode: Option<i64>,
+}
+
+impl CopyFrame {
+    fn open(src: String, dest: String, rel: String, mode: Option<i64>) -> rt::Result<Self> {
+        let mut entries = sync::readdir(&src)?;
+        rt::sort::sort(&mut entries);
+        Ok(Self { src, dest, rel, entries: entries.into_iter(), mode })
+    }
+}
+
 /// Copies the directory `src` (followed when it is itself a symlink: the host symlinks shared skills in) into the existing, empty directory
-/// `dest`, never following a symlink inside it: one is refused (`IMPORT_FAILED`).
-fn copy_dir_contents_sync(src: &str, dest: &str, rel: &str) -> rt::Result<()> {
-    let mut entries = sync::readdir(src)?;
-    rt::sort::sort(&mut entries);
-    for entry in &entries {
-        let from = join(&[src, entry]);
-        let to = join(&[dest, entry]);
-        let shown = if rel.is_empty() { entry.clone() } else { format!("{rel}/{entry}") };
+/// `dest`, never following a symlink inside it: one is refused (`IMPORT_FAILED`). Depth first in name order, on its own stack: folders
+/// nested thousands deep would overflow the thread's.
+fn copy_dir_contents_sync(src: &str, dest: &str) -> rt::Result<()> {
+    let mut stack = vec![CopyFrame::open(src.to_owned(), dest.to_owned(), String::new(), None)?];
+    while let Some(frame) = stack.last_mut() {
+        let Some(entry) = frame.entries.next() else {
+            if let Some(mode) = frame.mode {
+                sync::chmod(&frame.dest, mode)?;
+            }
+            stack.pop();
+            continue;
+        };
+        let from = join(&[&frame.src, &entry]);
+        let to = join(&[&frame.dest, &entry]);
+        let shown = if frame.rel.is_empty() { entry } else { format!("{}/{entry}", frame.rel) };
         let st = sync::lstat(&from)?;
         if st.is_symbolic_link() {
             return Err(profile_errors::import_failed(format!("\"{shown}\" is a symlink; symlinks are not imported.")).into());
         }
         if st.is_directory() {
             sync::mkdir(&to, MkdirOptions::new().mode(0o700))?;
-            copy_dir_contents_sync(&from, &to, &shown)?;
-            sync::chmod(&to, st.mode & 0o777)?;
+            stack.push(CopyFrame::open(from, to, shown, Some(st.mode & 0o777))?);
         } else if st.is_file() {
             sync::copy_file(&from, &to, constants::COPYFILE_EXCL)?;
             sync::chmod(&to, st.mode & 0o777)?;
@@ -206,7 +231,7 @@ fn write_skill_copy(temp_root: &str, text: &str, src_dir: Option<&str>) -> rt::R
             if !sync::stat(src_dir)?.is_directory() {
                 return Err(profile_errors::invalid_item(format!("{src_dir} is not a skill directory.")).into());
             }
-            copy_dir_contents_sync(src_dir, &dir, "")?;
+            copy_dir_contents_sync(src_dir, &dir)?;
             sync::rm(&join(&[&dir, SKILL_FILE]), RmOptions::FORCE)?;
         }
         sync::write_file_with(&join(&[&dir, SKILL_FILE]), text, WriteFileOptions::new().mode(0o644))
