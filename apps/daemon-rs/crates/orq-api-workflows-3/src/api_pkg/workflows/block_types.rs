@@ -3,6 +3,7 @@
 //! Automated workflows, the block catalogue: titles, descriptions, output shapes, default configs and default names (spec §4).
 //! Served to the editor palette and to the MCP's `list_workflow_block_types`; each type's runtime contract is in `guide`
 //! (`WORKFLOW_BLOCK_GUIDES`).
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -371,5 +372,17 @@ const fn default_name_base(r#type: WorkflowNodeType) -> &'static str {
 
 /// "Agent", then "Agent2", "Agent3", …: the first not in `existing_names`.
 pub fn default_node_name<S: AsRef<str>>(r#type: WorkflowNodeType, existing_names: impl IntoIterator<Item = S>) -> String {
-    todo!()
+    let taken: HashSet<String> = existing_names.into_iter().map(|name| name.as_ref().to_owned()).collect();
+    let base = default_name_base(r#type);
+    if !taken.contains(base) {
+        return base.to_owned();
+    }
+    let mut n: u64 = 2;
+    loop {
+        let candidate = format!("{base}{n}");
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
 }

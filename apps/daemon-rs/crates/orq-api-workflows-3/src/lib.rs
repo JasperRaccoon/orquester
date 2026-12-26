@@ -4,5 +4,6 @@ pub mod api_pkg {
         pub mod block_types;
         pub mod graph;
         pub mod inputs;
+        pub mod testing;
     }
 }
