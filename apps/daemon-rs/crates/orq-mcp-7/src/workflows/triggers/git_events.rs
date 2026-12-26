@@ -119,7 +119,7 @@ pub fn event_key_of(event: &GitTriggerEvent) -> String {
 /// A payload with only what every event has.
 fn payload(event: GitTriggerEventKind, repo: &RepoInfo, r#ref: String, sha: &str) -> GitTriggerPayload {
     let sha = sha.to_owned();
-    GitTriggerPayload { event, repo: repo.clone(), r#ref, sha, previous_sha: None, branch: None, tag: None, release: None, pr: None }
+    GitTriggerPayload { event, repo: repo.clone(), r#ref, sha, ..Default::default() }
 }
 
 /// Push: one event per matching branch whose head moved since the last poll (several pushes in between are ONE event, `previousSha..sha`); a
@@ -206,7 +206,7 @@ pub fn detect_releases(include_prereleases: bool, cursor: SeenCursor<'_>, items:
             text: format!("Release {}", if name.is_empty() { &tag } else { &name }),
             payload: GitTriggerPayload {
                 tag: Some(tag.clone()),
-                release: Some(GitTriggerRelease { id, name, tag: tag.clone(), body, url, prerelease }),
+                release: Some(GitTriggerRelease { id, name, tag: tag.clone(), body, url, prerelease, extra: Default::default() }),
                 ..payload(GitTriggerEventKind::Release, repo, format!("refs/tags/{tag}"), "")
             },
         });
@@ -301,6 +301,7 @@ pub fn detect_pull_requests(
                         base: pr.base.clone(),
                         action,
                         head_sha: head_sha.clone(),
+                        extra: Default::default(),
                     }),
                     ..payload(GitTriggerEventKind::PullRequest, repo, format!("refs/heads/{}", pr.head), head_sha)
                 },

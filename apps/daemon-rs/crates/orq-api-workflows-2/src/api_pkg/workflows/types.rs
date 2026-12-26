@@ -376,6 +376,9 @@ string_enum! {
 pub struct ManualTriggerPayload {
     #[serde(default)]
     pub input: Value,
+    /// Keys this build does not know: `{{ trigger }}` reads them.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// [`WorkflowTriggerPayload::Schedule`].
@@ -386,6 +389,9 @@ pub struct ScheduleTriggerPayload {
     pub fired_at: String,
     #[serde(default, deserialize_with = "lenient")]
     pub scheduled_for: String,
+    /// Keys this build does not know: `{{ trigger }}` reads them.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 string_enum! {
@@ -409,6 +415,9 @@ pub struct GitTriggerRepo {
     pub url: String,
     #[serde(default, deserialize_with = "lenient")]
     pub name: String,
+    /// Keys this build does not know: `{{ trigger }}` reads them.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// The release of a `release` event.
@@ -427,6 +436,9 @@ pub struct GitTriggerRelease {
     pub url: String,
     #[serde(default, deserialize_with = "lenient")]
     pub prerelease: bool,
+    /// Keys this build does not know: `{{ trigger }}` reads them.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// The pull request of a `pull_request` event.
@@ -451,6 +463,9 @@ pub struct GitTriggerPullRequest {
     pub action: GitPullRequestAction,
     #[serde(default, deserialize_with = "lenient")]
     pub head_sha: String,
+    /// Keys this build does not know: `{{ trigger }}` reads them.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// [`WorkflowTriggerPayload::Git`].
@@ -475,6 +490,9 @@ pub struct GitTriggerPayload {
     pub release: Option<GitTriggerRelease>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pr: Option<GitTriggerPullRequest>,
+    /// Keys this build does not know: `{{ trigger }}` reads them.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// [`WorkflowTriggerPayload::Subworkflow`].
@@ -490,6 +508,9 @@ pub struct SubWorkflowTriggerPayload {
     /// Set (`true`) when the parent passed data someone else wrote (prompt_safety): the child frames it.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub untrusted: Option<bool>,
+    /// Keys this build does not know: `{{ trigger }}` reads them.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// What `{{ trigger }}` reads. TS's `kind` of each payload is this enum's tag, so serialise the enum, never a payload alone.

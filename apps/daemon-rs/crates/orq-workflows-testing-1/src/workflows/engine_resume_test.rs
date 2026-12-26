@@ -625,6 +625,37 @@ async fn a_run_another_version_froze_goes_on_to_the_block_it_cannot_run() {
     assert_eq!((&run["definition"], &run["blocks"]["A"]["type"]), (&foreign, &json!("telepathy")));
 }
 
+/// Not in the TS suite: a queued run another version wrote starts here. Its reason to wait goes, known or not, and its trigger is read whole, by a
+/// retry of it too.
+#[rt::test]
+async fn a_queued_run_another_version_wrote_starts_with_its_whole_trigger() {
+    let env = Env::new(vec![one_code_block(Value::Null)], "run");
+    let first = env.boot(execs![controlled_executor(Code)]);
+    let run_id = first.begin("w1", json!({})).await;
+    flush().await;
+    first.engine.stop().await.unwrap();
+    let mut trigger = Value::Null;
+    rewrite_json(&env.runs(), &run_id, |run| {
+        run["status"] = "queued".into();
+        run["queuedFor"] = "quota".into();
+        for id in ["T", "A"] {
+            run["blocks"][id] = json!({ "nodeId": id, "name": id, "type": run["blocks"][id]["type"], "status": "pending", "attempt": 0 });
+        }
+        run["triggerPayload"]["deployment"] = json!({ "id": 7 });
+        trigger = run["triggerPayload"].clone();
+    });
+
+    let seen = answers(|ctx| ok(js(&ctx.expression_context().trigger)));
+    let second = env.boot(execs![scripted(Code, [("A", seen)])]);
+    second.engine.resume().await.unwrap();
+    assert_eq!(second.ended(&run_id).await["status"], "succeeded");
+    let run = second.stored(&run_id).await;
+    assert_eq!((run.get("queuedFor"), &run["blocks"]["A"]["output"]), (None, &trigger));
+    let again = second.begin("w1", json!({ "retryOf": run_id })).await;
+    second.ended(&again).await;
+    assert_eq!(second.stored(&again).await["triggerPayload"], trigger);
+}
+
 /// stop() persists the last state and writes nothing after
 #[rt::test]
 async fn stop_persists_the_last_state_and_writes_nothing_after() {

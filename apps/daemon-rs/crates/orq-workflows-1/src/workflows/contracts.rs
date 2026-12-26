@@ -467,7 +467,7 @@ pub struct NodeLoopContext {
 rt::string_enum! {
     /// Why a `queued` run has not started: the one pending fire of an overlap:"queue" workflow, waiting for its active run to
     /// end; or the global run cap (engine).
-    pub enum QueuedFor { Overlap = "overlap", Capacity = "capacity" }
+    pub enum QueuedFor { Overlap = "overlap", Capacity = "capacity", ..Unknown }
 }
 
 fn version_1() -> i64 {

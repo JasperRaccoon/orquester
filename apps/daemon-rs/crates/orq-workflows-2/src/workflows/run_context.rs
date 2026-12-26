@@ -308,10 +308,14 @@ pub fn public_run(run: &PersistedRun) -> WorkflowRun {
     }
 }
 
-/// The revisions of the sub-workflows a run froze (the wire's view of `sub_workflows`), or `None` with none.
+/// The revisions of the sub-workflows a run froze (the wire's view of `sub_workflows`), or `None` with none. One whose record holds no
+/// number (another version's) has none.
 pub fn sub_workflow_revisions_of(run: &PersistedRun) -> Option<IndexMap<String, i64>> {
-    let frozen = run.sub_workflows.as_ref().filter(|frozen| !frozen.is_empty())?;
-    Some(frozen.iter().map(|(id, workflow)| (id.clone(), workflow.revision)).collect())
+    let read = run.as_read.as_ref().map(|read| &read.raw()["subWorkflows"]);
+    let numbered = |id: &str| read.is_none_or(|read| read[id]["revision"].is_number());
+    let frozen = run.sub_workflows.iter().flatten().filter(|(id, _)| numbered(id));
+    let revisions: IndexMap<_, _> = frozen.map(|(id, workflow)| (id.clone(), workflow.revision)).collect();
+    (!revisions.is_empty()).then_some(revisions)
 }
 
 /// Succeeded, failed, skipped or cancelled.

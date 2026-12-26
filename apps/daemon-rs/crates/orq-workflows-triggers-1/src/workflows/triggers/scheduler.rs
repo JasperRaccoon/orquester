@@ -291,7 +291,7 @@ impl Scheduler {
                 workflow_id: trigger.workflow_id,
                 trigger_node_id: Some(trigger.node_id),
                 kind: WorkflowTriggerKind::Schedule,
-                payload: WorkflowTriggerPayload::Schedule(ScheduleTriggerPayload { fired_at, scheduled_for }),
+                payload: WorkflowTriggerPayload::Schedule(ScheduleTriggerPayload { fired_at, scheduled_for, ..Default::default() }),
                 text: Some(format!("Scheduled · {}", describe_schedule(&trigger.preset, &trigger.cron))),
             };
             let started = if fire {

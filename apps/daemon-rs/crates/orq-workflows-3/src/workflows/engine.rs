@@ -3258,6 +3258,7 @@ impl WorkflowRuntimeEngine {
                     parent_run_id: input.parent_run_id.clone(),
                     parent_node_id: input.parent_node_id.clone(),
                     untrusted: input.untrusted.filter(|untrusted| *untrusted),
+                    ..Default::default()
                 }),
             )
         };
@@ -3509,7 +3510,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
             }
         }
         valid(&workflow, "The workflow")?;
-        let mut payload = WorkflowTriggerPayload::Manual(ManualTriggerPayload { input: request.input.clone().unwrap_or_default() });
+        let mut payload = WorkflowTriggerPayload::Manual(ManualTriggerPayload { input: request.input.clone().unwrap_or_default(), ..Default::default() });
         let mut trigger_node_id = None;
         if let Some(retry_of) = &request.retry_of {
             if self.active_run(retry_of).is_some() {
@@ -3556,7 +3557,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
                 if !check.errors.is_empty() {
                     return Err(invalid_input("The input does not fit the workflow's inputs", check.errors));
                 }
-                payload = WorkflowTriggerPayload::Manual(ManualTriggerPayload { input: check.value.unwrap_or_default() });
+                payload = WorkflowTriggerPayload::Manual(ManualTriggerPayload { input: check.value.unwrap_or_default(), ..Default::default() });
             }
         }
         let spec = RunSpec {
@@ -3604,7 +3605,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
             test_node_only: true,
             use_pinned: true,
             started_by: Some(WorkflowRunStartedBy::Human),
-            ..RunSpec::new(trigger, WorkflowTriggerPayload::Manual(ManualTriggerPayload { input }))
+            ..RunSpec::new(trigger, WorkflowTriggerPayload::Manual(ManualTriggerPayload { input, ..Default::default() }))
         };
         self.this()?.launch(workflow, spec).await
     }

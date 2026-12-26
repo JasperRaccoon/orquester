@@ -489,7 +489,7 @@ impl GitPoller {
                 poller_key: poller_key.clone(),
             });
             entries.push(entry.clone());
-            repo_of_trigger.insert(key, RepoInfo { name: repo_display_name(&url), url: url.clone() });
+            repo_of_trigger.insert(key, RepoInfo { name: repo_display_name(&url), url: url.clone(), ..Default::default() });
             let group = wanted.entry(poller_key).or_insert_with(|| Group { url, account_id: target.account_id, entries: Vec::new() });
             group.entries.push(entry);
         }
@@ -564,7 +564,7 @@ impl GitPoller {
             key: key.clone(),
             url: group.url.clone(),
             account_id: group.account_id.clone(),
-            repo: RepoInfo { url: group.url.clone(), name: repo_display_name(&group.url) },
+            repo: RepoInfo { url: group.url.clone(), name: repo_display_name(&group.url), ..Default::default() },
             rest_interval_ms: if remote_host == Some("bitbucket.org") { BITBUCKET_CLOUD_REST_POLL_MS } else { REST_POLL_MS },
             // GitHub's quota takes the plain sweep; every other forge here is Bitbucket (Cloud or DC).
             rest_spread_ms: if remote_host == Some("github.com") { INITIAL_SPREAD_MS } else { BITBUCKET_REST_INITIAL_SPREAD_MS },

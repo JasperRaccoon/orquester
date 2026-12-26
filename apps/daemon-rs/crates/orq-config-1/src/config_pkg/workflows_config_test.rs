@@ -176,6 +176,32 @@ fn loop_edges() {
     }
 }
 
+/// Not in the TS suite: TS compares a run's loop count with the `maxLoops` its definition holds, and no count reaches one that is not there.
+#[test]
+fn a_loop_without_a_limit_has_none() {
+    let read = |r#loop: Value| {
+        let mut edge = json!({ "id": "e", "source": "a", "sourceHandle": "outcome:changes", "target": "b" });
+        edge["loop"] = r#loop;
+        json::from_value::<WorkflowEdge>(edge).unwrap()
+    };
+    let max_loops = |r#loop| read(r#loop).r#loop.unwrap().max_loops;
+    for none in [json!({ "until": "done" }), json!(true), json!({ "maxLoops": { "count": 3 } })] {
+        assert_eq!(max_loops(none), NO_LOOP_LIMIT);
+    }
+    assert_eq!((max_loops(json!({ "maxLoops": 2.5 })), max_loops(json!({ "maxLoops": null }))), (3, 0));
+    let kept = json!({ "session": "new", "until": "done" });
+    assert_eq!(json::to_value(&read(kept.clone()))["loop"], kept);
+}
+
+/// Not in the TS suite: one setting written differently costs that setting, not the others.
+#[test]
+fn an_odd_setting_leaves_the_others() {
+    let record = json!({ "id": "w", "settings": { "maxConcurrent": "many", "timezone": "Europe/Madrid", "keepFailedTempDays": 9, "notify": { "onFailure": false } } });
+    let settings = json::from_value::<WorkflowRecord>(record).unwrap().settings;
+    assert_eq!((settings.max_concurrent, settings.timezone.as_str(), settings.keep_failed_temp_days), (2, "Europe/Madrid", 9));
+    assert!(!settings.notify.on_failure);
+}
+
 /// a workflows file mixing old and new records: both load, and a broken new field sets only its record aside
 #[test]
 fn a_file_mixing_old_and_new_records() {

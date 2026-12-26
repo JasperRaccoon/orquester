@@ -140,6 +140,23 @@ async fn a_run_without_a_blocks_object_is_unreadable() {
     store.flush().await;
 }
 
+/// Not in the TS suite: a frozen child counts by a revision that is a number, as TS lists them.
+#[rt::test]
+async fn only_numbered_revisions_of_the_frozen_children_are_served() {
+    let dir = temp_dir("orq-wf-runs-");
+    let mut record = json::to_value(&run("run-1", json!({})));
+    record["subWorkflows"] = json!({ "w2": { "id": "w2", "revision": 4 }, "w3": { "id": "w3", "revision": "v2" }, "w4": { "id": "w4" }, "w5": null });
+    dir.write("run-1/run.json", record.to_string());
+    record["id"] = "run-2".into();
+    record["subWorkflows"] = json!({ "w3": { "id": "w3", "revision": "v2" } });
+    dir.write("run-2/run.json", record.to_string());
+    let store = open(&dir).await;
+    let served = async |id: &str| json::to_value(&persisted_run_to_wire(&store.load(id).await.unwrap().unwrap())).get("subWorkflowRevisions").cloned();
+    assert_eq!(served("run-1").await, Some(json!({ "w2": 4 })));
+    assert_eq!(served("run-2").await, None);
+    store.flush().await;
+}
+
 /// Not in the TS suite: TS never looks into the frozen definition, so a run is listed, read, rewritten and swept whatever build wrote it.
 #[rt::test]
 async fn a_run_with_a_foreign_definition_is_listed_read_and_swept() {

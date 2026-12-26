@@ -67,10 +67,11 @@ async fn get_usage_keeps_odd_rows() {
 }
 
 #[rt::test]
-async fn list_workflows_keeps_the_readable_inputs() {
+async fn list_workflows_keeps_an_input_of_an_unknown_type() {
     let inputs = json!([{ "name": "later", "type": "file" }, { "name": "ticket", "type": "string", "required": true }]);
     let workflow = json!({ "id": "wf-1", "name": "Fix", "triggers": [{ "type": "trigger.manual", "text": "Manual", "inputs": inputs }], "activeRuns": [] });
     let api = FakeDaemonApi::new().on(Get, "/api/workflows", reply(200, json!({ "workflows": [workflow] })));
     let listed = called(&api, tool(workflows_family(), "list_workflows"), json!({})).await;
-    assert_eq!(listed["workflows"][0]["inputs"], json!([{ "name": "ticket", "type": "string", "required": true }]));
+    let expected = json!([{ "name": "later", "type": "file", "required": false }, { "name": "ticket", "type": "string", "required": true }]);
+    assert_eq!(listed["workflows"][0]["inputs"], expected);
 }

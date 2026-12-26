@@ -10,7 +10,7 @@ use std::collections::HashSet;
 const UPDATED_AT: &str = "2026-09-28T10:00:00.000Z";
 
 fn repo() -> RepoInfo {
-    RepoInfo { url: "https://github.com/o/r".into(), name: "o/r".into() }
+    RepoInfo { url: "https://github.com/o/r".into(), name: "o/r".into(), ..Default::default() }
 }
 
 fn first(seen: &IndexMap<String, String>) -> SeenCursor<'_> {

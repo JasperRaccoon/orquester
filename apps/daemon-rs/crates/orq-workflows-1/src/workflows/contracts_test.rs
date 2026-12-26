@@ -118,7 +118,8 @@ fn odd_fields_never_lose_the_run_or_its_waits() {
     assert_eq!(keys(&read.loop_counters), Some(vec!["e1"]));
     assert_eq!(keys(&read.gate_notices), Some(vec!["g1"]));
     assert_eq!(keys(&read.sub_workflows), Some(vec!["w2", "w3"]));
-    assert_eq!((&read.loop_limits, read.parked_ms, read.queued_for, read.parent_attempt), (&None, None, None, None));
+    assert_eq!((&read.loop_limits, read.parked_ms, read.parent_attempt), (&None, None, None));
+    assert_eq!(read.queued_for.map(|queued_for| queued_for.as_str()), Some("luck"));
     assert_eq!(read.blocks.len(), 8, "only what is no object is dropped");
 
     // The gate a restart re-awaits: an unreadable wait would open a second one.

@@ -1778,11 +1778,28 @@ impl<C> Deref for WorkflowNodeOf<'_, C> {
     }
 }
 
+/// The `max_loops` of a loop that holds none a count reaches (another version's): TS's `count >= undefined`.
+pub const NO_LOOP_LIMIT: i64 = rt::num::MAX_SAFE_INTEGER;
+fn no_loop_limit() -> i64 {
+    NO_LOOP_LIMIT
+}
+fn is_no_loop_limit(limit: &i64) -> bool {
+    *limit == NO_LOOP_LIMIT
+}
+/// The first whole count that is `>= maxLoops`, as TS compares them.
+fn loop_limit<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Null => 0,
+        value => value.as_f64().map_or(NO_LOOP_LIMIT, |limit| (limit.ceil() as i64).min(NO_LOOP_LIMIT)),
+    })
+}
+
 /// `z.infer<typeof workflowEdgeLoopSchema>`.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowEdgeLoop {
-    #[serde(default, deserialize_with = "lenient")]
+    /// [`NO_LOOP_LIMIT`] when there is none.
+    #[serde(default = "no_loop_limit", deserialize_with = "loop_limit", skip_serializing_if = "is_no_loop_limit")]
     pub max_loops: i64,
     /// Applies to every agent block the loop runs again.
     #[serde(default, deserialize_with = "lenient")]
@@ -1790,6 +1807,12 @@ pub struct WorkflowEdgeLoop {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+}
+
+impl Default for WorkflowEdgeLoop {
+    fn default() -> Self {
+        Self { max_loops: NO_LOOP_LIMIT, session: WorkflowLoopSessionMode::default(), extra: Map::new() }
+    }
 }
 
 /// Any `loop` but null makes a loop edge, whatever it holds: never a forward edge for being unreadable.
@@ -1920,6 +1943,13 @@ fn each<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Resul
     Ok(list.into_iter().map(|entry| T::deserialize(entry).unwrap_or_default()).collect())
 }
 
+/// Settings without the keys this build cannot read, which are their defaults.
+fn each_setting<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowSettings, D::Error> {
+    let mut settings = lenient::<D, Map>(d)?;
+    settings.retain(|key, value| WorkflowSettings::deserialize(json!({ key.as_str(): value })).is_ok());
+    Ok(WorkflowSettings::deserialize(Value::from(settings)).unwrap_or_default())
+}
+
 /// A workflow as stored and served. A stored one is read through [`WORKFLOW_RECORD_SCHEMA`] first; the one frozen in a run is
 /// read as TS casts it, so a missing or odd field is its default and never refuses the run around it.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -1937,7 +1967,7 @@ pub struct WorkflowRecord {
     pub revision: i64,
     #[serde(default)]
     pub project: WorkflowProject,
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "each_setting")]
     pub settings: WorkflowSettings,
     #[serde(default, deserialize_with = "each")]
     pub nodes: Vec<WorkflowNode>,

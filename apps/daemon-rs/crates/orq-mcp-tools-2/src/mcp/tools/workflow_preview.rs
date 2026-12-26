@@ -26,7 +26,7 @@ use orq_api_5::api_pkg::{
     WorkflowNodeType, WorkflowProblem, WorkflowProblemSeverity, WorkflowProject, WorkflowReferenceNode, downstream_of, is_trigger_type, members_of,
     reachable_from_triggers, trigger_summary_text, upstream_of, workflow_routes,
 };
-use orq_config_3::config_pkg::{TriggerGitConfig, WorkflowProjectSource};
+use orq_config_3::config_pkg::{NO_LOOP_LIMIT, TriggerGitConfig, WorkflowProjectSource};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
 use orq_mcp_1::mcp::result::clip_text;
@@ -1198,7 +1198,8 @@ pub fn connection_text(names: &IndexMap<&str, &str>, edge: &WorkflowEdge) -> Str
         None => format!("{from} → {to}"),
         Some(settings) => {
             let chat = if settings.session == WorkflowLoopSessionMode::New { "new chat" } else { "same chat" };
-            format!("{from} ↺ {to} (loop: at most {}, {chat})", settings.max_loops)
+            let most = if settings.max_loops == NO_LOOP_LIMIT { "undefined".to_owned() } else { settings.max_loops.to_string() };
+            format!("{from} ↺ {to} (loop: at most {most}, {chat})")
         }
     }
 }

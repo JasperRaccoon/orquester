@@ -255,7 +255,7 @@ async fn push_baselines_then_fires_once() {
     s.run(60 * S).await;
     assert_eq!(s.fired(), 1, "an unchanged head fires nothing");
     let expected = GitTriggerState {
-        repo: Some(RepoInfo { url: URL.into(), name: "acme/app".into() }),
+        repo: Some(RepoInfo { url: URL.into(), name: "acme/app".into(), ..Default::default() }),
         baselined: true,
         last_poll_at: Some("2026-09-28T10:02:05.000Z".into()),
         last_error: None,
@@ -393,6 +393,7 @@ async fn releases_and_pre_releases() {
         body: "notes".into(),
         url: "https://github.com/acme/app/releases/2".into(),
         prerelease: false,
+        ..Default::default()
     };
     assert_eq!(s.payloads()[0].release, Some(expected));
     // The pre-release is promoted: the stable trigger now sees it for the first time.
