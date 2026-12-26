@@ -117,6 +117,7 @@ fn selection_value(value: &AgentModelOptionValue) -> ProviderOptionSelectionValu
     match value {
         AgentModelOptionValue::Boolean(value) => ProviderOptionSelectionValue::Boolean(*value),
         AgentModelOptionValue::String(value) => ProviderOptionSelectionValue::String(value.clone()),
+        AgentModelOptionValue::Other(value) => ProviderOptionSelectionValue::String(json::string(value)),
     }
 }
 

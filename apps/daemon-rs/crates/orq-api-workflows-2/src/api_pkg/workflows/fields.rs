@@ -42,7 +42,7 @@ macro_rules! each_template_field {
                 match &$($m)? config.prompt {
                     AgentPrompt::Text { text, .. } => visit("prompt.text".into(), Prompt, text),
                     AgentPrompt::Saved { append: Some(append), .. } => visit("prompt.append".into(), Prompt, append),
-                    AgentPrompt::Saved { append: None, .. } => {}
+                    AgentPrompt::Saved { append: None, .. } | AgentPrompt::Other(_) => {}
                 }
                 if let AgentSessionMode::New { title: Some(title), .. } = &$($m)? config.session {
                     visit("session.title".into(), Title, title);
@@ -68,7 +68,7 @@ macro_rules! each_template_field {
                             visit(format!("body.fields.{index}.value"), Value, &$($m)? entry.value);
                         }
                     }
-                    None => {}
+                    Some(HttpBody::Other(_)) | None => {}
                 }
             }
             WorkflowNodeConfig::If(config) => {
@@ -111,7 +111,7 @@ macro_rules! each_template_field {
                     match prompt {
                         AgentPrompt::Text { text, .. } => visit("decider.prompt.text".into(), Prompt, text),
                         AgentPrompt::Saved { append: Some(append), .. } => visit("decider.prompt.append".into(), Prompt, append),
-                        AgentPrompt::Saved { append: None, .. } => {}
+                        AgentPrompt::Saved { append: None, .. } | AgentPrompt::Other(_) => {}
                     }
                 }
             }
@@ -121,7 +121,8 @@ macro_rules! each_template_field {
             | WorkflowNodeConfig::Code(_)
             | WorkflowNodeConfig::Merge(_)
             | WorkflowNodeConfig::Wait(_)
-            | WorkflowNodeConfig::Note(_) => {}
+            | WorkflowNodeConfig::Note(_)
+            | WorkflowNodeConfig::Other { .. } => {}
         }
     }};
 }

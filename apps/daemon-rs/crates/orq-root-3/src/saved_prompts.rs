@@ -655,6 +655,7 @@ fn saved_prompt_workflow_uses(index: &WorkflowReferenceIndex, prompt_id: &str, w
 /// The workspace of a workflow's own project: a temp project's, or an existing project's under `workspaces_dir`.
 fn workflow_workspace(project: &WorkflowProject, workspaces_dir: Option<&str>) -> Option<String> {
     match project {
+        WorkflowProject::Other(_) => None,
         WorkflowProject::Temp { workspace, .. } => Some(workspace.clone()),
         WorkflowProject::Existing { project_path, .. } => {
             let workspaces_dir = workspaces_dir.filter(|dir| !dir.is_empty())?;

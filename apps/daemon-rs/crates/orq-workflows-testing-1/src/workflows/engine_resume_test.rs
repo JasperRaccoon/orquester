@@ -570,8 +570,7 @@ async fn a_side_effecting_block_running_without_a_wait_is_interrupted() {
     assert_eq!(result["status"], "succeeded");
 }
 
-/// queued runs start after a restart; a run whose definition cannot be read is marked interrupted (a block id this build refuses stands in for
-/// TS's `definition: null`: NOT_PORTED.md)
+/// queued runs start after a restart; a run whose definition cannot be read is marked interrupted
 #[rt::test]
 async fn queued_runs_start_after_a_restart() {
     let ids = ["a", "b", "c", "d", "queued"];
@@ -588,7 +587,7 @@ async fn queued_runs_start_after_a_restart() {
     // A broken record beside them.
     let mut broken = first.stored(&b).await;
     broken["id"] = "broken".into();
-    broken["definition"]["nodes"][1]["id"] = "__proto__".into();
+    broken["definition"] = Value::Null;
     env.runs().create(&of(broken)).await.unwrap();
 
     let second = env.boot(execs![scripted(Code, [])]);
@@ -597,6 +596,33 @@ async fn queued_runs_start_after_a_restart() {
     assert_eq!(second.ended(&a).await["status"], "failed", "A's code block was cut by the restart (no retry)");
     assert_eq!(second.ended(&b).await["status"], "succeeded");
     assert_eq!(second.stored("broken").await["status"], "interrupted");
+}
+
+/// Not in the TS suite: TS walks whatever definition a run froze. A block of a type this build has no executor for fails as it is reached, and
+/// what this build does not know of the definition stays on record.
+#[rt::test]
+async fn a_run_another_version_froze_goes_on_to_the_block_it_cannot_run() {
+    let env = Env::new(vec![one_code_block(Value::Null)], "run");
+    let first = env.boot(execs![controlled_executor(Code)]);
+    let run_id = first.begin("w1", json!({})).await;
+    flush().await;
+    first.engine.stop().await.unwrap();
+    let mut foreign = Value::Null;
+    rewrite_json(&env.runs(), &run_id, |run| {
+        run["definition"]["nodes"][1]["type"] = "telepathy".into();
+        run["definition"]["nodes"][1]["config"] = json!({ "wave": "alpha" });
+        run["definition"]["settings"]["overlap"] = "interleave".into();
+        run["definition"]["futureKey"] = json!([1]);
+        run["blocks"]["A"] = json!({ "nodeId": "A", "name": "A", "type": "telepathy", "status": "pending", "attempt": 0 });
+        foreign = run["definition"].clone();
+    });
+
+    let second = env.boot(execs![scripted(Code, [])]);
+    second.engine.resume().await.unwrap();
+    let ended = second.ended(&run_id).await;
+    assert_eq!((&ended["status"], &ended["error"]), (&json!("failed"), &json!("A: No executor is installed for \"telepathy\" blocks.")));
+    let run = second.stored(&run_id).await;
+    assert_eq!((&run["definition"], &run["blocks"]["A"]["type"]), (&foreign, &json!("telepathy")));
 }
 
 /// stop() persists the last state and writes nothing after

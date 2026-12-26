@@ -379,6 +379,7 @@ pub fn serve_workflow_references(
     let with_workspace = Rc::new(move |entry: &WorkflowReference, value: Value| {
         let workspace = match &entry.project {
             WorkflowProject::Temp { workspace, .. } => Some(workspace.clone()),
+            WorkflowProject::Other(_) => None,
             WorkflowProject::Existing { project_path, .. } => match &workspace_of_path {
                 Some(workspace_of_path) => workspace_of_path(project_path),
                 None => Some(basename(&dirname(project_path))),

@@ -312,6 +312,11 @@ fn decide_rule(rule: &WorkflowRule, operands: &mut RuleOperands, ctx: &Expressio
         RuleOperator::Exists => left.is_some(),
         RuleOperator::IsTrue => says(true),
         RuleOperator::IsFalse => says(false),
+        // A run's frozen definition may name one another version knows.
+        RuleOperator::Unknown(op) => {
+            warnings.push(format!("Unknown rule operator \"{op}\""));
+            false
+        }
     }
 }
 

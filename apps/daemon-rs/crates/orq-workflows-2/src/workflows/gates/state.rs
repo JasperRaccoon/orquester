@@ -206,7 +206,7 @@ pub fn actor_for(gate: &WorkflowGateState, principal: &CallerPrincipal) -> Resul
         WorkflowGateDeciderKind::Agent => WorkflowGateDecidedByKind::Agent,
         WorkflowGateDeciderKind::Launcher => WorkflowGateDecidedByKind::Launcher,
         // Never the decider's label: another project's chat title is not this chat's to read.
-        WorkflowGateDeciderKind::Human => return refuse(GATE_NOT_DECIDER_MESSAGE),
+        WorkflowGateDeciderKind::Human | WorkflowGateDeciderKind::Unknown(_) => return refuse(GATE_NOT_DECIDER_MESSAGE),
     };
     if gate.decider.session_id.as_ref() != Some(&agent.thread_id) {
         return refuse(GATE_NOT_DECIDER_MESSAGE);

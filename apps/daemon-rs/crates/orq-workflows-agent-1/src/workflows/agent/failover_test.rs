@@ -20,7 +20,7 @@ fn an_odd_persisted_field_costs_only_itself() {
     let odd = json!({ "agent": "claude", "model": null, "options": [{ "id": "effort", "value": 3 }], "accountId": "a1", "accountLabel": 7 });
     let odd: AgentCandidate = json::from_value(odd).unwrap();
     assert_eq!((odd.agent.as_str(), odd.account_id.as_str(), odd.account_label), ("claude", "a1", None));
-    assert_eq!(odd.options, []);
+    assert_eq!(json::to_value(&odd.options), json!([{ "id": "effort", "value": 3 }]));
 
     let odd = json!({ "tried": { "claude:a1": 5, "claude:a2": "2026-09-28T13:00:00.000Z" }, "unusable": null, "strikes": { "claude:a1": 1.5, "claude:a2": 2 } });
     let odd: FailoverMemory = json::from_value(odd).unwrap();

@@ -338,7 +338,7 @@ pub async fn preview_expressions(input: ExpressionPreviewInput<'_>) -> Result<Pr
     let attempt = own_block.map_or(1, |block| block.attempt.max(1));
     let project_path = run.and_then(|run| run.project_path.clone()).unwrap_or_else(|| match &workflow.project {
         WorkflowProject::Existing { project_path, .. } => project_path.clone(),
-        WorkflowProject::Temp { .. } => String::new(),
+        WorkflowProject::Temp { .. } | WorkflowProject::Other(_) => String::new(),
     });
     let run_root = match run {
         Some(run) => json!({

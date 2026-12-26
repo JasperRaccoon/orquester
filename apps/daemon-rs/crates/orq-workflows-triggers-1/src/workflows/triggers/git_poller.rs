@@ -224,7 +224,7 @@ fn git_cursor_key(workflow_id: &str, node_id: &str) -> String {
 
 fn channel_of(event: &GitTriggerEvent) -> ChannelName {
     match event {
-        GitTriggerEvent::Push { .. } | GitTriggerEvent::Tag { .. } => ChannelName::Refs,
+        GitTriggerEvent::Push { .. } | GitTriggerEvent::Tag { .. } | GitTriggerEvent::Other(_) => ChannelName::Refs,
         GitTriggerEvent::PullRequest { .. } => ChannelName::Pulls,
         GitTriggerEvent::Release { .. } => ChannelName::Releases,
     }
@@ -468,7 +468,7 @@ impl GitPoller {
             let Some(target) = target else {
                 let problem = match repo {
                     GitRepoRef::Project { .. } => "The project has no git remote to watch",
-                    GitRepoRef::Url { .. } => "The repository could not be resolved",
+                    GitRepoRef::Url { .. } | GitRepoRef::Other(_) => "The repository could not be resolved",
                 };
                 unresolved.insert(key, problem.to_owned());
                 continue;

@@ -102,12 +102,14 @@ pub fn trigger_summary_text(node: &WorkflowNode, opts: &TriggerSummaryOptions) -
                         _ => format!("PR {actions}"),
                     }
                 }
+                GitTriggerEvent::Other(_) => "Git event".into(),
             };
             let place = match &config.repo {
                 GitRepoRef::Project { .. } => {
                     json::non_empty(opts.project_name.as_deref().map(str16::trim)).unwrap_or("this project").to_owned()
                 }
                 GitRepoRef::Url { url, .. } => repo_display_name(url),
+                GitRepoRef::Other(repo) => repo_display_name(repo.get("url").and_then(json::Value::as_str).unwrap_or_default()),
             };
             format!("{what} · {place}")
         }

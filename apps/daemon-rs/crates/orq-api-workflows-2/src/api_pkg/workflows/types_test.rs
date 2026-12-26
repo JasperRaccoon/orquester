@@ -1,5 +1,6 @@
 use super::*;
 use rt::json;
+use serde_json::json;
 
 fn read<T: serde::de::DeserializeOwned>(text: &str) -> T {
     json::parse_as(text).unwrap()
@@ -28,10 +29,11 @@ fn a_run_with_missing_and_odd_fields_still_reads() {
             "gates": { "g": { "gateId": "g", "phase": "agent", "decider": { "kind": "committee", "label": "all" }, "choices": [{ "id": "ok", "color": "teal" }] } }
         }"#,
     );
-    assert_eq!((run.id.as_str(), run.status, run.duration_ms, run.skip_reason), ("r1", WorkflowRunStatus::Running, None, None));
-    assert_eq!((run.trigger.kind, run.trigger.text.as_deref()), (WorkflowTriggerKind::Manual, Some("From a hook")));
+    assert_eq!((run.id.as_str(), run.status, run.duration_ms), ("r1", WorkflowRunStatus::Running, None));
+    assert_eq!(run.skip_reason.map(|reason| reason.as_str()), Some("paused"));
+    assert_eq!((run.trigger.kind.as_str(), run.trigger.text.as_deref()), ("webhook", Some("From a hook")));
     assert_eq!(run.temp_project, Some(WorkflowRunTempProject { path: "/tmp/p".into(), ..Default::default() }));
-    assert_eq!((run.summary.extra.get("later"), run.started_by.as_ref(), run.taken_edges.as_slice()), (Some(&1.into()), None, &["e1".to_owned()][..]));
+    assert_eq!((run.summary.extra.get("later"), run.taken_edges.as_slice()), (Some(&1.into()), &["e1".to_owned()][..]));
     assert_eq!(run.loop_counters, Some(IndexMap::from([("e1".to_owned(), 2)])));
     let Some(WorkflowTriggerPayload::Git(git)) = &run.trigger_payload else { panic!("the payload is lost") };
     assert_eq!((git.sha.as_str(), git.pr.as_ref().map(|pr| pr.number)), ("abc", Some(7)));
@@ -49,7 +51,7 @@ fn a_run_with_missing_and_odd_fields_still_reads() {
 
     let gate = &run.gates.as_ref().unwrap()["g"];
     assert!(is_gate_waiting(gate) && !is_gate_waiting_for_person(gate));
-    assert_eq!((gate.choices[0].id.as_str(), gate.choices[0].color, gate.decider.label.as_str()), ("ok", None, "all"));
+    assert_eq!((gate.choices[0].id.as_str(), gate.choices[0].color.map(|color| color.as_str()), gate.decider.label.as_str()), ("ok", Some("teal"), "all"));
 }
 
 /// A status this build does not know is neither active nor to run, as TS's comparisons read it: nothing is executed again because of it.
@@ -58,12 +60,38 @@ fn an_unknown_status_is_never_run_again() {
     let summary: WorkflowRunSummary = read(r#"{ "id": "r", "status": "archived" }"#);
     assert!(!is_run_active(summary.status));
     let block: WorkflowBlockRun = read(r#"{ "nodeId": "a", "type": "telepathy", "status": "parked" }"#);
-    assert_eq!((block.status, block.r#type), (WorkflowBlockStatus::Cancelled, WorkflowNodeType::Note));
+    assert_eq!((block.status.as_str(), block.r#type.as_str()), ("parked", "telepathy"));
 }
 
 /// What a run holds is written back as it was read, unknown keys of the run, its blocks and its gates included.
 #[test]
 fn a_run_is_rewritten_as_it_was_read() {
+    // Another version's: values, settings and keys this build does not know, at every level of the definition.
+    let foreign = json!({
+        "id": "r", "workflowId": "w", "workflowName": "W", "status": "archived", "trigger": { "kind": "webhook", "hook": 1 }, "test": "no", "queuedAt": "t",
+        "definition": {
+            "id": "w", "revision": "v2", "project": { "kind": "existing", "projectPath": "/p", "branch": "b" }, "settings": { "overlap": "interleave", "calm": true },
+            "nodes": [
+                { "id": "a", "name": "A", "type": "telepathy", "position": null, "config": { "wave": 1 }, "aura": "blue" },
+                { "id": "b", "type": "if", "config": { "combine": "most", "rules": [{ "left": "x", "op": "resembles", "right": 5 }] } },
+                { "id": "c", "type": "wait", "config": { "kind": "moon", "phase": "full" } },
+                { "id": "d", "type": "agent", "config": 3 },
+            ],
+            "edges": [{ "id": "e", "source": "a", "target": "b", "loop": { "until": "dawn" } }],
+            "inputs": [{ "name": "n", "type": "colour" }],
+        },
+        "triggerPayload": { "kind": "webhook", "body": {} }, "blocks": { "a": { "nodeId": "a", "status": "parked", "mood": 1 }, "b": null },
+        "startedBy": { "kind": "robot" }, "gates": { "g": 5 },
+    });
+    let mut run: WorkflowRun = json::from_ref(&foreign).unwrap();
+    assert_eq!(json::to_value(&run), foreign);
+    run.status = WorkflowRunStatus::Interrupted;
+    run.error = Some("over".into());
+    let mut expected = foreign;
+    expected["status"] = "interrupted".into();
+    expected["error"] = "over".into();
+    assert_eq!(json::to_value(&run), expected);
+
     let summary = r#"{"id":"r","workflowId":"w","workflowName":"W","status":"succeeded","trigger":{"kind":"manual"},"test":false,"queuedAt":"t","pendingGates":1,"newer":{"a":null}}"#;
     assert_eq!(json::stringify(&read::<WorkflowRunSummary>(summary)), summary);
     let block = r#"{"nodeId":"a","name":"A","type":"code","status":"succeeded","attempt":1,"output":null,"logs":{"stdoutBytes":3,"stderrBytes":0},"pass":2,"newer":1}"#;

@@ -735,7 +735,7 @@ impl AgentBlockRun {
         let since = self.st.creating_since.clone().unwrap_or_else(|| self.st.started_at.clone());
         let configured = match &self.config.session {
             AgentSessionMode::New { title, .. } => render_session_title(title.as_deref(), || Ok(ctx.expression_context()), &ctx.secrets),
-            AgentSessionMode::Continue { .. } => None,
+            AgentSessionMode::Continue { .. } | AgentSessionMode::Other(_) => None,
         };
         let title = session_title(&ctx.workflow.name, &ctx.node.name, configured.as_deref());
         let profile_id = self.config.profile_id.clone();
@@ -1215,13 +1215,19 @@ impl AgentBlockRun {
         let hops = if self.st.hops.is_empty() { String::new() } else { format!(" Hops: {}.", describe_hops(&self.st.hops)) };
         let skips = json::non_empty(Some(&describe_skips(&decision.skipped))).map_or(String::new(), |skips| format!("\n{skips}"));
         let message = format!("Every account of every agent in the chain is burnt.{hops}{skips}");
-        let AgentWhenAllBurnt::WaitForReset { max_wait_hours, .. } = self.config.when_all_burnt else {
-            return self.fail(WorkflowBlockErrorKind::AllBurnt, message, Some(detail)).await;
+        let (max_wait_hours, hours) = match &self.config.when_all_burnt {
+            AgentWhenAllBurnt::Fail { .. } => return self.fail(WorkflowBlockErrorKind::AllBurnt, message, Some(detail)).await,
+            AgentWhenAllBurnt::WaitForReset { max_wait_hours, .. } => (*max_wait_hours, num::to_string(*max_wait_hours)),
+            // Every kind but `fail` waits; with no limit of its own, for as long as it takes.
+            AgentWhenAllBurnt::Other(policy) => {
+                let hours = policy.get("maxWaitHours");
+                (hours.and_then(Value::as_f64).unwrap_or(f64::NAN), hours.map_or("undefined".to_owned(), json::string))
+            }
         };
         let now = self.now();
         let first_wait_at = json::non_empty(self.st.first_wait_at.as_deref()).map_or(now, Date::parse);
         let Some(until) = reset_wait_until(&decision, ResetWaitInput { now, first_wait_at, max_wait_hours }) else {
-            let message = format!("{message}\nNo account frees up within {} h.", num::to_string(max_wait_hours));
+            let message = format!("{message}\nNo account frees up within {hours} h.");
             return self.fail(WorkflowBlockErrorKind::AllBurnt, message, Some(detail)).await;
         };
         let now = now.to_iso_string()?;

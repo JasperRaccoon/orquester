@@ -338,6 +338,29 @@ async fn without_the_engine_runs_are_read_from_the_store() {
     h.close().await;
 }
 
+/// Not in the TS suite: a run another version froze is served as it stands, in the list and in full.
+#[rt::test]
+async fn a_run_of_another_version_is_served_as_it_stands() {
+    let h = harness().await;
+    let workflow = h.create_workflow(json!({})).await;
+    let mut definition = json::to_value(&workflow);
+    definition["nodes"][1] = json!({ "id": "c", "name": "Run", "type": "telepathy", "config": { "wave": 1 }, "aura": "blue" });
+    definition["project"] = json!({ "kind": "cloud", "region": "eu" });
+    definition["edges"][0]["loop"] = json!({ "until": "dawn" });
+    let blocks = json!({ "c": block("c", "Run", "telepathy", json!(1)) });
+    h.record(persisted_run(&workflow, "run-1", json!({ "definition": definition, "blocks": blocks }))).await;
+
+    let list = body_of(&h.get(workflow_routes::runs(&workflow.id)).await);
+    assert_eq!(texts(&list["runs"], "id"), ["run-1"]);
+    let detail = h.get(workflow_routes::run_detail("run-1")).await;
+    assert_eq!(detail.status_code, 200);
+    let run = &body_of(&detail)["run"];
+    assert_eq!((&run["definition"], &run["blocks"]), (&definition, &blocks));
+    assert!(run.get("version").is_none());
+    assert_eq!(body_of(&h.get(workflow_routes::node_output("run-1", "c")).await), json!({ "output": 1 }));
+    h.close().await;
+}
+
 /// validate uses the daemon's saved-prompt catalog and reports malformed or missing resources
 #[rt::test]
 async fn validate_uses_the_saved_prompt_catalog() {

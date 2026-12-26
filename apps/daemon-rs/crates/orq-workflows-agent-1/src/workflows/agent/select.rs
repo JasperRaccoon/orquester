@@ -378,7 +378,7 @@ fn metric_of(policy: &AccountPolicy, reading: &UsageReading<'_>) -> f64 {
     match policy.least_used_metric {
         AccountPolicyUsageMetric::Session => session,
         AccountPolicyUsageMetric::Weekly => weekly,
-        AccountPolicyUsageMetric::Max => num::max(session, weekly),
+        AccountPolicyUsageMetric::Max | AccountPolicyUsageMetric::Unknown(_) => num::max(session, weekly),
     }
 }
 
@@ -391,11 +391,11 @@ fn sort_known(known: &mut Vec<Eligible<'_>>, policy: &AccountPolicy) {
         AccountPolicyStrategy::SoonestReset => sort::sort_by(known, |a, b| {
             let resets = match policy.soonest_reset_window {
                 AccountPolicyResetWindow::Session => by_reset(&a.1.session, &b.1.session),
-                AccountPolicyResetWindow::Weekly => by_reset(&a.1.weekly, &b.1.weekly),
+                AccountPolicyResetWindow::Weekly | AccountPolicyResetWindow::Unknown(_) => by_reset(&a.1.weekly, &b.1.weekly),
             };
             resets.then_with(|| by_label(a, b))
         }),
-        AccountPolicyStrategy::LeastUsed => sort::sort_by(known, |a, b| {
+        AccountPolicyStrategy::LeastUsed | AccountPolicyStrategy::Unknown(_) => sort::sort_by(known, |a, b| {
             compare(metric_of(policy, &a.1), metric_of(policy, &b.1))
                 .then_with(|| by_reset(&a.1.weekly, &b.1.weekly))
                 .then_with(|| by_label(a, b))
@@ -411,7 +411,7 @@ fn known_reason((candidate, reading): &Eligible<'_>, position: usize, policy: &A
             let which = policy.soonest_reset_window;
             let (window, max) = match which {
                 AccountPolicyResetWindow::Session => (&reading.session, policy.max_session_pct),
-                AccountPolicyResetWindow::Weekly => (&reading.weekly, policy.max_weekly_pct),
+                AccountPolicyResetWindow::Weekly | AccountPolicyResetWindow::Unknown(_) => (&reading.weekly, policy.max_weekly_pct),
             };
             let t = reset_ms(window.as_ref());
             let when = if t.is_finite() { format!("in {}", format_duration(t as i64 - now_ms)) } else { "reset time unknown".to_owned() };
@@ -422,7 +422,7 @@ fn known_reason((candidate, reading): &Eligible<'_>, position: usize, policy: &A
             let nth = if position == 0 { "first".to_owned() } else { format!("#{}", position + 1) };
             format!("{label}: {nth} eligible in the fixed order")
         }
-        AccountPolicyStrategy::LeastUsed => {
+        AccountPolicyStrategy::LeastUsed | AccountPolicyStrategy::Unknown(_) => {
             let session = policy.max_session_pct.map(|max| format!("session {}", pct(max)));
             let weekly = policy.max_weekly_pct.map(|max| format!("weekly {}", pct(max)));
             let limits = session.into_iter().chain(weekly).collect::<Vec<_>>().join(", ");

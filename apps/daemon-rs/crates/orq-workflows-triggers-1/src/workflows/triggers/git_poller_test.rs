@@ -192,7 +192,7 @@ fn setup_with(workflows: Vec<Rc<Workflow>>, opts: Opts) -> Setup {
         Box::pin(async move {
             Ok(match repo {
                 GitRepoRef::Url { url, account_id, .. } => Some(ResolvedRepo { url, account_id }),
-                GitRepoRef::Project { .. } => None,
+                _ => None,
             })
         })
     });

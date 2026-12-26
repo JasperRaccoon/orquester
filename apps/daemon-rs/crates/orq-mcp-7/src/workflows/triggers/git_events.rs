@@ -112,6 +112,7 @@ pub fn event_key_of(event: &GitTriggerEvent) -> String {
             let actions: Vec<&str> = actions.iter().map(|action| action.as_str()).collect();
             json!({ "kind": "pull_request", "actions": sorted(&actions), "baseBranches": sorted(base_branches.as_deref().unwrap_or_default()) })
         }
+        GitTriggerEvent::Other(event) => event.clone(),
     })
 }
 

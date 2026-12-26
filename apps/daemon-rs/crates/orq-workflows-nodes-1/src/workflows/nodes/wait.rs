@@ -8,8 +8,8 @@ use orq_config_3::config_pkg::WaitConfig;
 use orq_workflows_1::workflows::contracts::{NodeExecutionContext, NodeExecutor, NodeResult, NodeRunPatch, TimerPurpose, TimerWait, WaitingOn};
 use orq_workflows_2::workflows::run_context::sleep_until;
 use rt::date::Date;
-use rt::json::{Map, Value};
-use rt::{Result, num};
+use rt::json::{self, Map, Value};
+use rt::{Error, Result, num};
 use std::rc::Rc;
 
 /// `createWaitExecutor`'s object.
@@ -26,16 +26,24 @@ impl NodeExecutor for WaitExecutor {
         let until = if let Some(WaitingOn::Timer(wait)) = &ctx.resume_from {
             Date::parse(&wait.until)
         } else {
-            let until = match ctx.config::<WaitConfig>()? {
+            let config = ctx.config::<WaitConfig>()?;
+            let until = match &config {
                 WaitConfig::Duration { minutes, .. } => {
                     let max_ms = WORKFLOW_LIMITS.wait_max_minutes as f64 * 60_000.0;
                     Date::new(now.get_time() + (minutes.max(0.0) * 60_000.0).min(max_ms))
                 }
-                WaitConfig::Until { time, timezone, .. } => {
+                // Every kind but `duration` reads as `until`.
+                WaitConfig::Until { .. } | WaitConfig::Other(_) => {
+                    let (time, timezone) = match &config {
+                        WaitConfig::Until { time, timezone, .. } => (Some(time.as_str()), timezone.as_deref()),
+                        WaitConfig::Other(config) => (json::get_str(config, &["time"]), json::get_str(config, &["timezone"])),
+                        WaitConfig::Duration { .. } => (None, None),
+                    };
+                    let time = time.ok_or_else(|| Error::type_error("Cannot read properties of undefined (reading 'split')"))?;
                     let mut parts = time.split(':').map(|part| num::to_string(num::number(part)));
                     let mut part = || parts.next().unwrap_or_else(|| "undefined".to_owned());
                     let (hh, mm) = (part(), part());
-                    let time_zone = timezone.as_deref().unwrap_or(&ctx.workflow.settings.timezone);
+                    let time_zone = timezone.unwrap_or(&ctx.workflow.settings.timezone);
                     let Some(next) = next_schedule_run(&format!("{mm} {hh} * * *"), time_zone, Some(now)) else {
                         let message = format!("Cannot compute the next {time} in {time_zone}.");
                         return Ok(NodeResult::failed(WorkflowBlockError::new(WorkflowBlockErrorKind::Validation, message)));

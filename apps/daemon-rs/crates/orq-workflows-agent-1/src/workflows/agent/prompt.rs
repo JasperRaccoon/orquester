@@ -56,7 +56,7 @@ fn handoff_notice(agent: &str, reason: Option<AgentFailureReason>) -> String {
     let why = match reason {
         Some(AgentFailureReason::UsageLimit) => "was cut off by a usage limit",
         Some(AgentFailureReason::Auth) => "was stopped because its account's login failed",
-        None => "was stopped before it finished",
+        Some(AgentFailureReason::Unknown(_)) | None => "was stopped before it finished",
     };
     format!(
         "A previous agent ({agent}) {why}. Its partial work may already be in the working tree — inspect it and continue from there. Subagents or background commands it started stopped with it: run again the ones whose results you still need, and check before repeating anything that changes state."
@@ -162,16 +162,17 @@ pub type PromptSourceResult = std::result::Result<String, String>;
 
 /// The block's prompt template: its text, or a saved prompt's body plus the optional `append`.
 pub fn prompt_source(config: &AgentBlockConfig, prompts: &dyn PromptRenderer) -> PromptSourceResult {
-    match &config.prompt {
-        AgentPrompt::Text { text, .. } => Ok(text.clone()),
-        AgentPrompt::Saved { prompt_id, append, .. } => {
-            let Some(saved) = prompts.saved_prompt_body(prompt_id) else {
-                return Err(format!("The saved prompt \"{prompt_id}\" no longer exists."));
-            };
-            let append = append.as_deref().filter(|append| !str16::trim(append).is_empty()).map_or(String::new(), |append| format!("\n\n{append}"));
-            Ok(format!("{}{append}", saved.body))
-        }
-    }
+    let (prompt_id, append) = match &config.prompt {
+        AgentPrompt::Text { text, .. } => return Ok(text.clone()),
+        AgentPrompt::Saved { prompt_id, append, .. } => (prompt_id.as_str(), append.as_deref()),
+        // Every kind but `text` reads as a saved prompt.
+        AgentPrompt::Other(prompt) => (json::get_str(prompt, &["promptId"]).unwrap_or("undefined"), json::get_str(prompt, &["append"])),
+    };
+    let Some(saved) = prompts.saved_prompt_body(prompt_id) else {
+        return Err(format!("The saved prompt \"{prompt_id}\" no longer exists."));
+    };
+    let append = append.filter(|append| !str16::trim(append).is_empty()).map_or(String::new(), |append| format!("\n\n{append}"));
+    Ok(format!("{}{append}", saved.body))
 }
 
 /// Pass 1: `{{…}}` against the run context, every inserted value escaped for the `{variables}` pass and every untrusted one framed.

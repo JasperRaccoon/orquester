@@ -268,7 +268,11 @@ impl<'a> Trust<'a> {
             | WorkflowNodeType::Merge
             | WorkflowNodeType::Wait
             | WorkflowNodeType::Stop => self.derived_untrusted(&node.id),
-            WorkflowNodeType::TriggerSchedule | WorkflowNodeType::Agent | WorkflowNodeType::Gate | WorkflowNodeType::Note => false,
+            WorkflowNodeType::TriggerSchedule
+            | WorkflowNodeType::Agent
+            | WorkflowNodeType::Gate
+            | WorkflowNodeType::Note
+            | WorkflowNodeType::Unknown(_) => false,
         }
     }
 }

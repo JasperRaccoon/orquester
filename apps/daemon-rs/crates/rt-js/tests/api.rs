@@ -66,6 +66,40 @@ fn a_present_null_is_not_an_absent_key() {
     }
 }
 
+/// What a struct could not read, or reads as a default, is written back as it was read, until that very part changes.
+#[test]
+fn a_struct_is_written_back_with_what_it_could_not_read() {
+    #[derive(Serialize, Deserialize)]
+    struct Part {
+        #[serde(default)]
+        n: i64,
+    }
+    #[derive(Serialize, Deserialize)]
+    struct Whole {
+        #[serde(default, deserialize_with = "serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default)]
+        open: bool,
+        parts: Vec<Part>,
+    }
+    let known = json!({ "title": "T", "open": true, "parts": [{ "n": 1 }] });
+    let read: Whole = rt_js::json::from_ref(&known).unwrap();
+    assert_eq!(serde_ext::AsRead::of(known, &read), None);
+
+    let raw = json!({ "title": 5, "later": 1, "parts": [{ "n": 1, "m": 2 }, { "m": 3 }] });
+    let mut now: Whole = rt_js::json::from_ref(&raw).unwrap();
+    let read = serde_ext::AsRead::of(raw.clone(), &now).unwrap();
+    let written = |now: &Whole| read.restore(rt_js::json::to_value(now));
+    assert_eq!(written(&now), raw);
+    now.open = true;
+    now.parts[0].n = 7;
+    now.parts.push(Part { n: 9 });
+    assert_eq!(written(&now), json!({ "title": 5, "later": 1, "parts": [{ "n": 7 }, { "m": 3 }, { "n": 9 }], "open": true }));
+    now.title = Some("U".into());
+    now.parts.clear();
+    assert_eq!(written(&now), json!({ "title": "U", "later": 1, "parts": [], "open": true }));
+}
+
 #[test]
 fn a_repeated_key_keeps_its_last_value() {
     #[derive(Deserialize)]

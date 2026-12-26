@@ -53,6 +53,7 @@ fn run_json() -> Value {
 fn a_run_is_written_back_as_it_was_read() {
     let read: PersistedRun = json::from_value(run_json()).unwrap();
     assert_eq!(json::to_value(&read), run_json());
+    assert_eq!(read.as_read, None, "nothing of it is held twice");
 
     assert_eq!((read.status, read.id.as_str()), (WorkflowRunStatus::Running, "r1"));
     let kinds: Vec<&str> = read.blocks.values().filter_map(|block| block.waiting_on.as_ref()).map(WaitingOn::kind).collect();
@@ -109,13 +110,14 @@ fn odd_fields_never_lose_the_run_or_its_waits() {
     odd["blocks"]["X"] = "not a block".into();
 
     let read: PersistedRun = json::from_value(odd).unwrap();
-    assert_eq!((read.id.as_str(), read.depth, &read.trigger_payload, &read.started_by), ("r1", 0, &None, &None));
+    assert_eq!((read.id.as_str(), read.depth), ("r1", 0));
+    assert_eq!(read.trigger_payload.as_ref().map(|payload| payload.kind().as_str()), Some("webhook"));
+    assert_eq!(read.started_by, Some(WorkflowRunStartedBy::Other(json!({ "kind": "robot" }))));
     assert_eq!((read.taken_edges.as_slice(), read.dead_edges.len()), (["e1".to_owned()].as_slice(), 0));
     assert_eq!(keys(&read.gates), Some(vec!["g1"]));
     assert_eq!(keys(&read.loop_counters), Some(vec!["e1"]));
     assert_eq!(keys(&read.gate_notices), Some(vec!["g1"]));
-    // Still a frozen map: the child it cannot read is gone from it, never read from the current definitions.
-    assert_eq!(keys(&read.sub_workflows), Some(vec!["w3"]));
+    assert_eq!(keys(&read.sub_workflows), Some(vec!["w2", "w3"]));
     assert_eq!((&read.loop_limits, read.parked_ms, read.queued_for, read.parent_attempt), (&None, None, None, None));
     assert_eq!(read.blocks.len(), 8, "only what is no object is dropped");
 

@@ -290,9 +290,16 @@ pub fn workflow_project_label(project: &WorkflowProject, workspaces_dir: &str) -
                     let at = json::non_empty(r#ref.as_deref()).map(|r#ref| format!(" at {ref}")).unwrap_or_default();
                     format!("a clone of {url}{at}")
                 }
-                WorkflowProjectSource::Empty { .. } => "empty".to_owned(),
+                WorkflowProjectSource::Empty { .. } | WorkflowProjectSource::Other(_) => "empty".to_owned(),
             };
             format!("temporary project in workspace {workspace} ({source})")
+        }
+        // Every kind but `existing` reads as a temporary project.
+        WorkflowProject::Other(project) => {
+            let read = |key: &str| project.get(key).cloned().unwrap_or_default();
+            let workspace = read("workspace").as_str().unwrap_or("undefined").to_owned();
+            let source = json::from_value(read("source")).unwrap_or(WorkflowProjectSource::Other(Value::Null));
+            workflow_project_label(&WorkflowProject::Temp { workspace, source, extra: Map::new() }, workspaces_dir)
         }
     }
 }
@@ -666,7 +673,7 @@ pub async fn home_scope(api: &dyn DaemonApi, project: Option<&WorkflowProject>) 
             let canonical = canonical_project(api, project_path).await;
             ScopeClaim { projects: canonical.into_iter().map(|project| project.canonical).collect(), ..Default::default() }
         }
-        None => ScopeClaim::default(),
+        Some(WorkflowProject::Other(_)) | None => ScopeClaim::default(),
     }
 }
 

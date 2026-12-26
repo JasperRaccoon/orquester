@@ -91,7 +91,7 @@ fn http<'a>(workflow: &'a Workflow, node_ref: &str) -> &'a HttpBlockConfig {
 fn prompt_text(config: &AgentBlockConfig) -> &str {
     match &config.prompt {
         AgentPrompt::Text { text, .. } => text,
-        AgentPrompt::Saved { .. } => panic!("a saved prompt"),
+        other => panic!("{other:?}"),
     }
 }
 fn unique<'a>(ids: impl Iterator<Item = &'a String>) -> usize {

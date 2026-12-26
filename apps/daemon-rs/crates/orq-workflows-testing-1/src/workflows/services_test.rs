@@ -75,6 +75,12 @@ fn finished_run(id: &str, extra: Value) -> PersistedRun {
     rt::json::spread(run.as_object_mut().unwrap(), &extra);
     of(run)
 }
+/// The run's definition is another version's: a block type and a project kind this build does not know.
+fn with_foreign_definition(mut extra: Value) -> Value {
+    let node = json!({ "id": "x", "name": "X", "type": "telepathy", "config": { "wave": 1 } });
+    extra["definition"] = json!({ "id": "w1", "project": { "kind": "cloud", "region": "eu" }, "nodes": [node], "edges": [] });
+    extra
+}
 fn temp_project(path: &str, delete_after: &str) -> Value {
     json!({ "tempProject": { "path": path, "deleted": false, "deleteAfter": delete_after } })
 }
@@ -89,7 +95,7 @@ async fn a_sweep_deletes_temp_projects_and_closes_old_tabs() {
     let mut running = finished_run("running", json!({ "status": "running" }));
     running.ended_at = None;
     for run in [
-        finished_run("old", temp_project("/w/ws/wf-old", "2026-09-27T10:00:00.000Z")),
+        finished_run("old", with_foreign_definition(temp_project("/w/ws/wf-old", "2026-09-27T10:00:00.000Z"))),
         finished_run("fresh", temp_project("/w/ws/wf-fresh", "2026-09-30T10:00:00.000Z")),
         finished_run("recent", json!({ "endedAt": "2026-09-27T10:00:00.000Z" })),
         running,
@@ -165,6 +171,7 @@ async fn a_sweep_deletes_temp_projects_and_closes_old_tabs() {
     let temp_of = |id: &str| js(&run_store.runs.borrow()[id])["tempProject"].take();
     assert_eq!(temp_of("old"), json!({ "path": "/w/ws/wf-old", "deleted": true }));
     assert_eq!(temp_of("fresh")["deleted"], false);
+    assert_eq!(js(&run_store.runs.borrow()["old"])["definition"], with_foreign_definition(json!({}))["definition"], "saved as it was");
     assert_eq!(report.tabs_closed, ["s-old", "s-gone-old"]);
     for path in ["/api/sessions/s-old", "/api/sessions/s-gone-old"] {
         assert!(calls.borrow().iter().any(|(method, called)| *method == DaemonMethod::Delete && called == path), "{path} was closed");

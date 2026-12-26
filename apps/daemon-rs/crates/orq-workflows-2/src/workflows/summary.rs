@@ -104,7 +104,7 @@ fn workflow_project_name(workflow: &Workflow) -> Option<String> {
     match &workflow.project {
         WorkflowProject::Existing { project_path, .. } => Some(path::basename(project_path)).filter(|name| !name.is_empty()),
         WorkflowProject::Temp { source: WorkflowProjectSource::Clone { url, .. }, .. } => Some(repo_display_name(url)),
-        WorkflowProject::Temp { source: WorkflowProjectSource::Empty { .. }, .. } => None,
+        WorkflowProject::Temp { .. } | WorkflowProject::Other(_) => None,
     }
 }
 

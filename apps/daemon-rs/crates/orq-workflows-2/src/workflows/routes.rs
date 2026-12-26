@@ -151,6 +151,7 @@ impl WorkflowRouteDeps {
     fn named(&self, entry: WorkflowReference) -> WorkflowReference {
         let workspace = match &entry.project {
             WorkflowProject::Temp { workspace, .. } => Some(workspace.clone()),
+            WorkflowProject::Other(_) => None,
             WorkflowProject::Existing { project_path, .. } => {
                 self.project_path_filter.as_ref().and_then(|filter| filter(project_path)).map(|target| target.workspace)
             }
@@ -171,8 +172,8 @@ impl WorkflowRouteDeps {
     }
 }
 
-fn config_schema(r#type: WorkflowNodeType) -> &'static Schema {
-    match r#type {
+fn config_schema(r#type: WorkflowNodeType) -> Option<&'static Schema> {
+    Some(match r#type {
         WorkflowNodeType::TriggerManual => &TRIGGER_MANUAL_CONFIG_SCHEMA,
         WorkflowNodeType::TriggerSchedule => &TRIGGER_SCHEDULE_CONFIG_SCHEMA,
         WorkflowNodeType::TriggerGit => &TRIGGER_GIT_CONFIG_SCHEMA,
@@ -188,7 +189,8 @@ fn config_schema(r#type: WorkflowNodeType) -> &'static Schema {
         WorkflowNodeType::Gate => &GATE_CONFIG_SCHEMA,
         WorkflowNodeType::Workflow => &SUB_WORKFLOW_CONFIG_SCHEMA,
         WorkflowNodeType::Note => &NOTE_CONFIG_SCHEMA,
-    }
+        WorkflowNodeType::Unknown(_) => return None,
+    })
 }
 
 thread_local! {
@@ -211,7 +213,7 @@ fn workflow_block_types() -> Payload {
                 title: entry.title.into(),
                 description: entry.description.into(),
                 handles: output_handles(&RawNode::new("example", r#type, entry.example.clone())),
-                config_schema: zod_to_json_schema(config_schema(r#type), &options),
+                config_schema: zod_to_json_schema(config_schema(r#type)?, &options),
                 example: entry.example.clone(),
                 output: entry.output.into(),
                 guide: WORKFLOW_BLOCK_GUIDES.get(&r#type).cloned(),
@@ -287,7 +289,7 @@ async fn delete_workflow_cascade(deps: &WorkflowRouteDeps, id: &str, revision: O
     for run_id in &keep {
         let Some(mut run) = deps.run_store.load(run_id).await.ok().flatten() else { continue };
         if let Some(path) = run.temp_project.as_ref().filter(|temp| !temp.deleted).map(|temp| temp.path.clone()) {
-            run.temp_project = Some(WorkflowRunTempProject { path, deleted: false, delete_after: Some(rt::date::now_iso()), pending: None });
+            run.temp_project = Some(WorkflowRunTempProject { path, deleted: false, delete_after: Some(rt::date::now_iso()), ..Default::default() });
             _ = deps.run_store.save(&run).await;
         }
     }
@@ -459,6 +461,7 @@ async fn list_workflows(deps: Deps, request: Request, _reply: Reply) -> Result<P
         workflows.retain(|workflow| match &workflow.project {
             WorkflowProject::Existing { project_path, .. } => resolve(&[project_path]) == target.path,
             WorkflowProject::Temp { workspace, .. } => *workspace == target.workspace,
+            WorkflowProject::Other(_) => false,
         });
     }
     let mut summaries = workflows.iter().map(|workflow| deps.summarize(workflow)).collect::<Result<Vec<_>>>()?;

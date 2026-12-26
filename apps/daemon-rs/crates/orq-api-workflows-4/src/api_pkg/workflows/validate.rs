@@ -935,7 +935,8 @@ fn check_config(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOpti
         | WorkflowNodeConfig::Switch(_)
         | WorkflowNodeConfig::Merge(_)
         | WorkflowNodeConfig::Stop(_)
-        | WorkflowNodeConfig::Note(_) => {}
+        | WorkflowNodeConfig::Note(_)
+        | WorkflowNodeConfig::Other { .. } => {}
     }
 }
 

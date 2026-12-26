@@ -81,10 +81,10 @@ async fn resolve(deps: &RepoResolverDeps, workflow: &Workflow, repo: GitRepoRef)
             let url = deps.git.remote_url(project_path).await.ok().flatten().filter(|url| !url.is_empty())?;
             Some(ResolvedRepo { url, account_id: account_of(deps, &workspace).await })
         }
-        WorkflowProject::Temp { source: WorkflowProjectSource::Empty { .. }, .. } => None,
         WorkflowProject::Temp { workspace, source: WorkflowProjectSource::Clone { url, .. }, .. } => {
             Some(ResolvedRepo { url: trimmed(url)?, account_id: account_of(deps, workspace).await })
         }
+        WorkflowProject::Temp { .. } | WorkflowProject::Other(_) => None,
     }
 }
 

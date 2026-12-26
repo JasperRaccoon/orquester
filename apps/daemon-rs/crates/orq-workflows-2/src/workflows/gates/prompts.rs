@@ -93,6 +93,12 @@ pub fn reviewer_prompt(
             append: Some(format!("{}\n{section}", append.as_deref().unwrap_or_default())),
             extra: json::Map::new(),
         },
+        // Every kind but `text` reads as a saved prompt.
+        AgentPrompt::Other(prompt) => AgentPrompt::Saved {
+            prompt_id: json::get_str(prompt, &["promptId"]).unwrap_or("undefined").to_owned(),
+            append: Some(format!("{}\n{section}", json::get_str(prompt, &["append"]).unwrap_or_default())),
+            extra: json::Map::new(),
+        },
     }
 }
 

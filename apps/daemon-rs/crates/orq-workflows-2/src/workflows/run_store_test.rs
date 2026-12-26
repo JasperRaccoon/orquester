@@ -140,38 +140,44 @@ async fn a_run_without_a_blocks_object_is_unreadable() {
     store.flush().await;
 }
 
-/// Not in the TS suite: TS never looks into the frozen definition, so a finished run is listed and swept whatever build wrote it. One still
-/// active cannot be resumed here, and must not hold its workflow's overlap policy, not even when the cached index names it.
+/// Not in the TS suite: TS never looks into the frozen definition, so a run is listed, read, rewritten and swept whatever build wrote it.
 #[rt::test]
-async fn a_finished_run_with_a_foreign_definition_is_listed_and_swept() {
+async fn a_run_with_a_foreign_definition_is_listed_read_and_swept() {
     rt::time::mock_now(NOON);
     let dir = temp_dir("orq-wf-runs-");
     let foreign = |id: &str, over: Value| {
         let mut record = json::to_value(&run(id, over));
-        record["definition"] = json!({ "id": "wf-1", "project": { "kind": "cloud" } });
-        dir.write(&format!("{id}/run.json"), record.to_string())
+        record["definition"] = json!({
+            "id": "wf-1", "project": { "kind": "cloud" }, "settings": { "overlap": "interleave" }, "futureKey": 1,
+            "nodes": [{ "id": "a", "name": "A", "type": "telepathy", "config": { "wave": 1 } }, { "id": "b", "type": "wait", "config": { "kind": "moon" } }],
+            "edges": [{ "id": "e", "source": "a", "target": "b", "weight": 2 }]
+        });
+        dir.write(&format!("{id}/run.json"), record.to_string());
+        record
     };
     const DAY: i64 = 24 * 60;
     let kept = json!({ "path": "/w/ws/wf-kept", "deleted": false });
     foreign("run-new", json!({ "queuedAt": at(5), "error": "boom", "futureKey": 1 }));
     foreign("run-kept", json!({ "queuedAt": at(40 * DAY), "status": "failed", "tempProject": kept }));
     foreign("run-old", json!({ "queuedAt": at(41 * DAY) }));
-    let active = foreign("run-active", json!({ "status": "running" }));
-    let stat = sync::stat(&active).unwrap();
-    let summary = json!({ "id": "run-active", "workflowId": "wf-1", "queuedAt": at(1), "status": "running" });
-    let entry = json!({ "size": stat.size, "mtimeMs": stat.mtime_ms(), "summary": summary });
-    dir.write("index.json", json!({ "version": 1, "runs": { "run-active": entry } }).to_string());
+    let mut active = foreign("run-active", json!({ "queuedAt": at(6), "status": "running" }));
 
-    let lines = Lines::new();
-    let store = open_logged(&dir, &lines).await;
-    assert_eq!(page(&store, "wf-1", 10, None).await.0, ["run-new", "run-kept", "run-old"]);
+    let store = open(&dir).await;
+    assert_eq!(page(&store, "wf-1", 10, None).await.0, ["run-new", "run-active", "run-kept", "run-old"]);
     let listed = json::to_value(&store.summary_of("run-new").unwrap());
     assert_eq!(listed["error"], "boom");
     has_none(&listed, &["definition", "blocks", "futureKey"]);
-    assert!(store.active_for_workflow("wf-1").is_empty());
-    assert!(lines.text().contains("workflow-runs/run-active/run.json is unreadable; the run is not listed."));
+    let [mut unfinished] = <[PersistedRun; 1]>::try_from(store.list_unfinished().await.unwrap()).unwrap();
+    assert_eq!(json::to_value(&unfinished), active);
+    assert_eq!(json::to_value(&persisted_run_to_wire(&unfinished))["definition"], active["definition"]);
+    unfinished.status = json::from_value("interrupted".into()).unwrap();
+    store.save(&unfinished).await.unwrap();
+    active["status"] = "interrupted".into();
+    let written = sync::read_file_to_string(&dir.join("run-active/run.json")).unwrap();
+    assert_eq!(json::parse(&written).unwrap(), active);
+
     store.sweep().await.unwrap();
-    assert_eq!(page(&store, "wf-1", 10, None).await.0, ["run-new", "run-kept"]);
+    assert_eq!(page(&store, "wf-1", 10, None).await.0, ["run-new", "run-active", "run-kept"]);
     assert!(!names_in(&dir).contains(&"run-old".to_owned()));
     store.flush().await;
 }

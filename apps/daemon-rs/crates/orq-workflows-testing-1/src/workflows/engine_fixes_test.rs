@@ -222,18 +222,24 @@ fn unreadable_definition() -> Rc<Workflow> {
     Rc::new(definition)
 }
 
-/// a run whose saved state cannot be read is due for the sweeper (its state is unreadable by a block id, not by TS's `definition: null`: that
-/// record does not parse here, NOT_PORTED.md)
+/// a run whose saved state cannot be read is due for the sweeper (here every state TS cannot walk, not only `definition: null`)
 #[rt::test]
 async fn a_run_whose_saved_state_cannot_be_read_is_due_for_the_sweeper() {
     let env = Env::new(vec![empty_temp_workflow()], "run");
-    let temp = json!({ "tempProject": { "path": "/w/ws/wf-x", "deleted": false } });
-    env.runs().create(&running("broken", &unreadable_definition(), temp)).await.unwrap();
+    let definitions = [json!(null), json!("later"), json!({ "nodes": {}, "edges": [] }), json!({ "nodes": [] }), json!({ "nodes": [null], "edges": [] })];
+    for (index, definition) in definitions.iter().enumerate() {
+        let broken = json!({ "definition": definition, "tempProject": { "path": "/w/ws/wf-x", "deleted": false, "pending": true } });
+        env.runs().create(&running(&format!("broken-{index}"), &just(code_node("A")), broken)).await.unwrap();
+    }
     let h = env.boot(execs![]);
     h.engine.resume().await.unwrap();
-    let run = h.stored("broken").await;
-    assert_eq!(run["status"], "interrupted");
-    assert_ne!(text(&run["tempProject"]["deleteAfter"]), "", "the sweeper will delete its project");
+    for (index, definition) in definitions.iter().enumerate() {
+        let run = h.stored(&format!("broken-{index}")).await;
+        assert_eq!((&run["status"], &run["definition"]), (&json!("interrupted"), definition));
+        assert_eq!(run["error"], "The run's saved state could not be read.");
+        assert_ne!(text(&run["tempProject"]["deleteAfter"]), "", "the sweeper will delete its project");
+        assert!(run["tempProject"].get("pending").is_none());
+    }
 }
 
 /// stopping during the finalize's delete leaves the project due for the sweeper

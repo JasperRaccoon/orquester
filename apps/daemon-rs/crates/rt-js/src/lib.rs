@@ -11,6 +11,7 @@ pub mod date;
 pub mod intl;
 pub mod json;
 pub mod num;
+pub mod origin;
 pub mod regex;
 mod regex_syntax;
 pub mod serde_ext;
@@ -19,4 +20,5 @@ pub mod str16;
 pub mod uri;
 pub mod url;
 
+pub use origin::Origin;
 pub use regex::Regex;

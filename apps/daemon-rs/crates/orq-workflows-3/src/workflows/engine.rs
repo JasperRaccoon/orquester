@@ -289,7 +289,7 @@ impl RunSpec {
     }
     /// A trigger's fire.
     fn fired(request: FireRequest) -> Self {
-        let trigger = WorkflowRunTrigger { kind: request.kind, node_id: request.trigger_node_id, text: request.text };
+        let trigger = WorkflowRunTrigger { kind: request.kind, node_id: request.trigger_node_id, text: request.text, ..Default::default() };
         Self { started_by: Some(WorkflowRunStartedBy::Trigger), ..Self::new(trigger, request.payload) }
     }
     /// The blocks a run from `from_node_id` executes.
@@ -1421,7 +1421,7 @@ impl WorkflowRuntimeEngine {
             return;
         }
         let name = a.nodes.get(&node_id).map_or_else(|| node_id.clone(), |node| node.name.clone());
-        run.current = Some(WorkflowRunProgress { node_id, name, index, total: a.order.len() });
+        run.current = Some(WorkflowRunProgress { node_id, name, index, total: a.order.len(), ..Default::default() });
         a.summary_dirty.set(true);
     }
 
@@ -1965,7 +1965,7 @@ impl WorkflowRuntimeEngine {
                 }
                 let ending = Ending {
                     status: if success { WorkflowRunStatus::Stopped } else { WorkflowRunStatus::Failed },
-                    error: message.or_else(|| (!success).then(stopped_by)),
+                    error: message.or_else(|| (r#as == StopAs::Failure).then(stopped_by)),
                     error_kind: None,
                     final_output_node_id: Some(node.id.clone()),
                 };
@@ -2361,15 +2361,34 @@ impl WorkflowRuntimeEngine {
                 self.mark_dirty(a, None);
                 return;
             }
-            WorkflowProject::Temp { workspace, source, .. } => (workspace, source),
+            WorkflowProject::Temp { workspace, source, .. } => (workspace.as_str(), source.clone()),
+            WorkflowProject::Other(project) if project["kind"] == "existing" => {
+                let path = project.get("projectPath").map_or("undefined".to_owned(), json::string);
+                self.fail_run(a, missing(format!("The project {path} does not exist.")));
+                return;
+            }
+            // Every other kind reads as a temporary project.
+            WorkflowProject::Other(project) => {
+                let source = project.get("source").and_then(|source| json::from_ref::<WorkflowProjectSource>(source).ok());
+                let read = match (project["workspace"].as_str(), source) {
+                    (_, None) => Err("Cannot read properties of undefined (reading 'kind')"),
+                    (None, _) => Err("The \"path\" argument must be of type string. Received undefined"),
+                    (Some(workspace), Some(source)) => Ok((workspace, source)),
+                };
+                match read {
+                    Ok(read) => read,
+                    Err(error) => {
+                        self.fail_run(a, Ending::failed(format!("Could not prepare the project: {error}")));
+                        return;
+                    }
+                }
+            }
         };
         let short_id: String = run_id.chars().filter(char::is_ascii_alphanumeric).take(8).collect();
         let name = format!("wf-{}-{short_id}", slugify(&a.def.name));
         let source = match declared {
-            WorkflowProjectSource::Empty { .. } => TempProjectSource::Empty,
-            WorkflowProjectSource::Clone { url, r#ref, .. } => {
-                TempProjectSource::Clone { url: url.clone(), r#ref: a.git_ref().or_else(|| r#ref.clone()) }
-            }
+            WorkflowProjectSource::Clone { url, r#ref, .. } => TempProjectSource::Clone { url, r#ref: a.git_ref().or(r#ref) },
+            WorkflowProjectSource::Empty { .. } | WorkflowProjectSource::Other(_) => TempProjectSource::Empty,
         };
         // A creation a restart cut short left its directory (maybe half cloned): remove it first.
         if let Some(leftover) = leftover.filter(|leftover| leftover.pending == Some(true) && !leftover.deleted) {
@@ -2384,7 +2403,7 @@ impl WorkflowRuntimeEngine {
         // On disk BEFORE the creation: a restart in between finds the directory and cleans it up.
         let path = projects.temp_path_for(workspace, &name);
         a.run.borrow_mut().temp_project =
-            Some(WorkflowRunTempProject { path: path.clone(), deleted: false, delete_after: None, pending: Some(true) });
+            Some(WorkflowRunTempProject { path: path.clone(), deleted: false, pending: Some(true), ..Default::default() });
         self.mark_dirty(a, None);
         self.save(a, false).await;
         if !self.alive(a) {
@@ -2414,7 +2433,7 @@ impl WorkflowRuntimeEngine {
         {
             let mut run = a.run.borrow_mut();
             run.project_path = Some(created.path.clone());
-            run.temp_project = Some(WorkflowRunTempProject { path: created.path.clone(), deleted: false, delete_after: None, pending: None });
+            run.temp_project = Some(WorkflowRunTempProject { path: created.path.clone(), deleted: false, ..Default::default() });
         }
         a.project.replace(Some(ProjectContext { temp: true, ..created }));
         self.mark_dirty(a, None);
@@ -2449,7 +2468,7 @@ impl WorkflowRuntimeEngine {
     }
 
     async fn discard_project(self: &Rc<Self>, a: &Rc<ActiveRun>, path: &str) {
-        let mut temp = WorkflowRunTempProject { path: path.to_owned(), deleted: true, delete_after: None, pending: None };
+        let mut temp = WorkflowRunTempProject { path: path.to_owned(), deleted: true, ..Default::default() };
         if let Err(error) = self.opts.services.projects.delete_project(path).await {
             let meta = json!({ "runId": a.id(), "path": path, "error": error.message() });
             self.logger().warn("workflow temp project delete failed", meta);
@@ -3233,7 +3252,7 @@ impl WorkflowRuntimeEngine {
             // The child carries only its own subtree of the frozen map.
             sub_workflows: frozen.as_ref().map(|frozen| subtree_of(id, frozen)),
             ..RunSpec::new(
-                WorkflowRunTrigger { kind: WorkflowTriggerKind::Subworkflow, node_id: None, text },
+                WorkflowRunTrigger { kind: WorkflowTriggerKind::Subworkflow, node_id: None, text, ..Default::default() },
                 WorkflowTriggerPayload::Subworkflow(SubWorkflowTriggerPayload {
                     input: child_input,
                     parent_run_id: input.parent_run_id.clone(),
@@ -3346,18 +3365,18 @@ impl WorkflowRuntimeEngine {
     }
 
     async fn resume_run(self: &Rc<Self>, mut run: PersistedRun) -> Option<Rc<ActiveRun>> {
-        // Block ids key the run's state: an id this build refuses (`__proto__` from an older one) is never used as a key. (A run with no
-        // readable definition or blocks is not a `PersistedRun`.)
+        // Block ids key the run's state: an id this build refuses (`__proto__` from an older one) is never used as a key. (A run whose blocks
+        // are no object is not a `PersistedRun`.)
         let mut ids = run.definition.nodes.iter().map(|node| &node.id).chain(run.blocks.keys());
-        if !ids.all(|id| WORKFLOW_GRAPH_ID_PATTERN.test(id)) {
-            self.logger().warn("workflow run cannot be resumed", json!({ "runId": run.id, "error": "malformed block id" }));
+        let refused = run.unresumable().or_else(|| (!ids.all(|id| WORKFLOW_GRAPH_ID_PATTERN.test(id))).then_some("malformed block id"));
+        if let Some(error) = refused {
+            self.logger().warn("workflow run cannot be resumed", json!({ "runId": run.id, "error": error }));
             run.status = WorkflowRunStatus::Interrupted;
             run.ended_at = Some(self.now_iso());
             run.error = Some("The run's saved state could not be read.".into());
             // Its temporary project is nobody's any more: due for the sweeper now (it skips a project with no `delete_after`).
-            if let Some(temp) = run.temp_project.as_mut().filter(|temp| !temp.deleted) {
-                temp.delete_after = Some(iso(self.opts.clock.now()));
-                temp.pending = None;
+            if let Some(temp) = run.temp_project.take_if(|temp| !temp.deleted) {
+                run.temp_project = Some(WorkflowRunTempProject { path: temp.path, delete_after: Some(self.now_iso()), ..Default::default() });
             }
             let _ = self.opts.run_store.save(&run).await;
             return None;
@@ -3549,7 +3568,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
             fresh_retry,
             from_node_id,
             use_pinned: request.use_pinned == Some(true),
-            ..RunSpec::new(WorkflowRunTrigger { kind, node_id: trigger_node_id, text: None }, payload)
+            ..RunSpec::new(WorkflowRunTrigger { kind, node_id: trigger_node_id, text: None, ..Default::default() }, payload)
         };
         self.this()?.launch(workflow, spec).await
     }
@@ -3577,7 +3596,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         let declared = workflow_run_inputs(&workflow.nodes, manual.as_deref());
         let defaults = validate_workflow_input(declared, Some(&Value::Null), ValidateWorkflowInputOptions { require_all: Some(false) });
         let input = defaults.value.filter(|_| defaults.errors.is_empty()).unwrap_or_default();
-        let trigger = WorkflowRunTrigger { kind: WorkflowTriggerKind::Test, node_id: manual, text: None };
+        let trigger = WorkflowRunTrigger { kind: WorkflowTriggerKind::Test, node_id: manual, text: None, ..Default::default() };
         let spec = RunSpec {
             test: true,
             force: true,
@@ -3645,7 +3664,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
             let Some(mut run) = run_store.load(&run_id).await?.filter(|run| !is_run_active(run.status)) else { return Ok(false) };
             let Some(temp) = run.temp_project.clone().filter(|temp| !temp.deleted) else { return Ok(false) };
             engine.opts.services.projects.delete_project(&temp.path).await?;
-            run.temp_project = Some(WorkflowRunTempProject { path: temp.path, deleted: true, delete_after: None, pending: None });
+            run.temp_project = Some(WorkflowRunTempProject { path: temp.path, deleted: true, ..Default::default() });
             run_store.save(&run).await?;
             let payload = json!({ "run": json::to_value(&to_run_summary(&run)), "blocks": [] });
             engine.emit(WorkflowsEventType::WorkflowRunUpdated, payload);

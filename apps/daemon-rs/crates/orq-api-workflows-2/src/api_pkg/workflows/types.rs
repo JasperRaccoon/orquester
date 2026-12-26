@@ -6,19 +6,22 @@
 //! that crosses the wire: the run model, events, REST bodies, limits and error codes. Types and constants only.
 //!
 //! In this port:
-//! - The run records are also `run.json` and `index.json`, which TS only casts: a missing or odd field reads as its default and
-//!   never refuses the run around it (only the frozen `definition` must be readable). Unknown keys of a run, a block, a pass
-//!   and a gate are kept in `extra` (of the summary, for a whole run); those of the objects nested in them are not.
+//! - The run records are also `run.json` and `index.json`, which TS only casts, and another version may have written them: a
+//!   missing or odd field reads as its default and never refuses the run around it, the frozen `definition` included. A
+//!   spelling this build does not know is kept as `Unknown`, a payload of an unknown kind as `Other`. Unknown keys of a run, a
+//!   block, a pass, a gate and a summary's parts are in `extra` (of the summary, for a whole run); what no field holds comes
+//!   back from [`WorkflowRun::as_read`] when the run is written or served.
 //! - The write bodies ([`WorkflowPatchOp`], [`WorkflowPatchNodeInput`], [`CreateWorkflowRequest`], [`ReplaceWorkflowRequest`],
 //!   [`PatchWorkflowRequest`], …) are what a CLIENT sends. The daemon answers a bad one with a message naming the odd field,
 //!   so its handlers read the body as a `Value`, never through these types.
 use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
 use rt::json::{Map as JsonMap, Value};
 use rt::{Regex, re, string_enum};
-use rt::serde_ext::{lenient, lenient_vec};
+use rt::serde_ext::{AsRead, lenient, lenient_vec};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -64,6 +67,41 @@ lenient_as! {
     /// The type that does nothing.
     lenient_node_type, unknown_node_type: WorkflowNodeType = WorkflowNodeType::Note;
     lenient_pr_action, unknown_pr_action: GitPullRequestAction = GitPullRequestAction::Updated;
+}
+
+/// A run's frozen definition, which TS never checks.
+pub fn lenient_definition<'de, D: Deserializer<'de>>(from: D) -> Result<Workflow, D::Error> {
+    let value = Value::deserialize(from)?;
+    Ok(Workflow::deserialize(if value.is_object() { value } else { Map::new().into() }).unwrap_or_default())
+}
+
+/// `Serialize` and `Deserialize` for a struct that derives them with `remote = "Self"` and has an `as_read` field.
+#[macro_export]
+macro_rules! cast_as_read {
+    ($name:ident) => {
+        impl ::serde::Serialize for $name {
+            fn serialize<S: ::serde::Serializer>(&self, to: S) -> ::std::result::Result<S::Ok, S::Error> {
+                struct Fields<'a>(&'a $name);
+                impl ::serde::Serialize for Fields<'_> {
+                    fn serialize<S: ::serde::Serializer>(&self, to: S) -> ::std::result::Result<S::Ok, S::Error> {
+                        $name::serialize(self.0, to)
+                    }
+                }
+                match &self.as_read {
+                    None => $name::serialize(self, to),
+                    Some(read) => ::serde::Serialize::serialize(&read.restore(::rt::json::to_value(&Fields(self))), to),
+                }
+            }
+        }
+        impl<'de> ::serde::Deserialize<'de> for $name {
+            fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> ::std::result::Result<Self, D::Error> {
+                let raw = <::rt::json::Value as ::serde::Deserialize>::deserialize(from)?;
+                let mut run = $name::deserialize(&raw).map_err(::serde::de::Error::custom)?;
+                run.as_read = ::rt::serde_ext::AsRead::of(raw, &run).map(::std::rc::Rc::new);
+                Ok(run)
+            }
+        }
+    };
 }
 
 /// A workflow as stored and served (`WorkflowRecord` in `@orquester/config`).
@@ -239,7 +277,7 @@ string_enum! {
 pub static WORKFLOW_NODE_CATEGORY: LazyLock<IndexMap<WorkflowNodeType, WorkflowNodeCategory>> = LazyLock::new(|| {
     WorkflowNodeType::ALL
         .iter()
-        .map(|&r#type| {
+        .filter_map(|&r#type| {
             let category = match r#type {
                 WorkflowNodeType::TriggerManual | WorkflowNodeType::TriggerSchedule | WorkflowNodeType::TriggerGit => {
                     WorkflowNodeCategory::Trigger
@@ -255,8 +293,9 @@ pub static WORKFLOW_NODE_CATEGORY: LazyLock<IndexMap<WorkflowNodeType, WorkflowN
                 | WorkflowNodeType::Gate
                 | WorkflowNodeType::Workflow => WorkflowNodeCategory::Flow,
                 WorkflowNodeType::Note => WorkflowNodeCategory::Note,
+                WorkflowNodeType::Unknown(_) => return None,
             };
-            (r#type, category)
+            Some((r#type, category))
         })
         .collect()
 });
@@ -327,6 +366,7 @@ string_enum! {
         Retry = "retry",
         Test = "test",
         Subworkflow = "subworkflow",
+        ..Unknown
     }
 }
 
@@ -357,6 +397,7 @@ string_enum! {
         Tag = "tag",
         Release = "release",
         PullRequest = "pull_request",
+        ..Unknown
     }
 }
 
@@ -459,6 +500,9 @@ pub enum WorkflowTriggerPayload {
     Schedule(ScheduleTriggerPayload),
     Git(Box<GitTriggerPayload>),
     Subworkflow(SubWorkflowTriggerPayload),
+    /// One this build cannot read (another version's), kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 impl WorkflowTriggerPayload {
     /// `payload.kind`.
@@ -468,6 +512,10 @@ impl WorkflowTriggerPayload {
             Self::Schedule(_) => WorkflowTriggerKind::Schedule,
             Self::Git(_) => WorkflowTriggerKind::Git,
             Self::Subworkflow(_) => WorkflowTriggerKind::Subworkflow,
+            Self::Other(value) => {
+                let kind = value.get("kind").and_then(|kind| WorkflowTriggerKind::deserialize(kind).ok());
+                kind.unwrap_or(WorkflowTriggerKind::Unknown(""))
+            }
         }
     }
 }
@@ -506,6 +554,7 @@ string_enum! {
         Cancelled = "cancelled",
         Skipped = "skipped",
         Interrupted = "interrupted",
+        ..Unknown
     }
 }
 
@@ -514,6 +563,7 @@ string_enum! {
     pub enum WorkflowRunSkipReason {
         Overlap = "overlap",
         Missed = "missed",
+        ..Unknown
     }
 }
 
@@ -530,6 +580,7 @@ string_enum! {
         Failed = "failed",
         Skipped = "skipped",
         Cancelled = "cancelled",
+        ..Unknown
     }
 }
 
@@ -588,6 +639,7 @@ string_enum! {
     pub enum AgentFailureReason {
         UsageLimit = "usage_limit",
         Auth = "auth",
+        ..Unknown
     }
 }
 
@@ -602,6 +654,7 @@ string_enum! {
         /// A new session.
         Handoff = "handoff",
         Resumed = "resumed",
+        ..Unknown
     }
 }
 
@@ -944,6 +997,7 @@ string_enum! {
         Human = "human",
         Agent = "agent",
         Launcher = "launcher",
+        ..Unknown
     }
 }
 
@@ -957,6 +1011,7 @@ string_enum! {
         Agent = "agent",
         Launcher = "launcher",
         Timeout = "timeout",
+        ..Unknown
     }
 }
 
@@ -1004,6 +1059,7 @@ string_enum! {
         Agent = "agent",
         #[default]
         Person = "person",
+        ..Unknown
     }
 }
 
@@ -1028,6 +1084,7 @@ string_enum! {
         #[default]
         Gate = "gate",
         LoopLimit = "loop_limit",
+        ..Unknown
     }
 }
 
@@ -1162,6 +1219,9 @@ pub enum WorkflowRunStartedBy {
     Human,
     /// A schedule or git trigger.
     Trigger,
+    /// One this build cannot read (another version's), kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// The block a run is at.
@@ -1177,6 +1237,9 @@ pub struct WorkflowRunProgress {
     pub index: usize,
     #[serde(default, deserialize_with = "lenient")]
     pub total: usize,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 string_enum! {
@@ -1197,6 +1260,9 @@ pub struct WorkflowRunTrigger {
     pub node_id: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// `WorkflowRunSummary["tempProject"]`.
@@ -1213,6 +1279,9 @@ pub struct WorkflowRunTempProject {
     /// Recorded BEFORE the creation (a restart finds and removes the directory).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pending: Option<bool>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
 }
 
 /// A run without its blocks.
@@ -1276,12 +1345,13 @@ pub struct WorkflowRunSummary {
 
 /// A run: its summary (this derefs to it: `run.status`) and its blocks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowRun {
     /// `extends WorkflowRunSummary`; its `extra` holds the unknown keys of the whole run.
     #[serde(flatten)]
     pub summary: WorkflowRunSummary,
-    /// The frozen definition the run started with.
+    /// The frozen definition the run started with. One that is no object has no blocks.
+    #[serde(default, deserialize_with = "lenient_definition")]
     pub definition: Workflow,
     /// The revision of every sub-workflow the run froze when its top-level run started (by workflow id; recursively): its Run
     /// workflow blocks run these definitions, not later edits. An older daemon omits it, and a run with no sub-workflow has none.
@@ -1318,7 +1388,11 @@ pub struct WorkflowRun {
     /// When the current parked stretch began; absent while not parked.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub parked_since: Option<String>,
+    /// The record this run was read from, when these fields do not say all of it (another version's).
+    #[serde(skip)]
+    pub as_read: Option<Rc<AsRead>>,
 }
+cast_as_read!(WorkflowRun);
 impl Deref for WorkflowRun {
     type Target = WorkflowRunSummary;
     fn deref(&self) -> &WorkflowRunSummary {

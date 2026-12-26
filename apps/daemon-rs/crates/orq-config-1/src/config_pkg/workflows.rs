@@ -11,8 +11,10 @@
 //! `validate_workflow` (`@orquester/api`), never on read.
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
+use rt::serde_ext::lenient;
 use rt::{Error, Regex, re};
 use serde::de::DeserializeOwned;
+use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 use std::collections::HashSet;
@@ -89,6 +91,7 @@ rt::string_enum! {
         Gate = "gate",
         Workflow = "workflow",
         Note = "note",
+        ..Unknown
     }
 }
 pub const WORKFLOW_NODE_TYPES: &[WorkflowNodeType] = WorkflowNodeType::ALL;
@@ -100,6 +103,7 @@ rt::string_enum! {
         Number = "number",
         Boolean = "boolean",
         Enum = "enum",
+        ..Unknown
     }
 }
 pub const WORKFLOW_INPUT_TYPES: &[WorkflowInputType] = WorkflowInputType::ALL;
@@ -112,6 +116,7 @@ rt::string_enum! {
         Boolean = "boolean",
         Enum = "enum",
         Json = "json",
+        ..Unknown
     }
 }
 pub const WORKFLOW_OUTPUT_TYPES: &[WorkflowOutputType] = WorkflowOutputType::ALL;
@@ -123,6 +128,7 @@ rt::string_enum! {
         Updated = "updated",
         Merged = "merged",
         Closed = "closed",
+        ..Unknown
     }
 }
 pub const GIT_PR_ACTIONS: &[GitPullRequestAction] = GitPullRequestAction::ALL;
@@ -138,6 +144,7 @@ rt::string_enum! {
         Patch = "PATCH",
         Delete = "DELETE",
         Head = "HEAD",
+        ..Unknown
     }
 }
 pub const HTTP_METHODS: &[HttpMethod] = HttpMethod::ALL;
@@ -161,6 +168,7 @@ rt::string_enum! {
         Exists = "exists",
         IsTrue = "isTrue",
         IsFalse = "isFalse",
+        ..Unknown
     }
 }
 pub const RULE_OPERATORS: &[RuleOperator] = RuleOperator::ALL;
@@ -173,6 +181,7 @@ rt::string_enum! {
         Success = "success",
         Warning = "warning",
         Danger = "danger",
+        ..Unknown
     }
 }
 pub const WORKFLOW_GATE_CHOICE_COLORS: &[WorkflowGateChoiceColor] = WorkflowGateChoiceColor::ALL;
@@ -185,6 +194,7 @@ rt::string_enum! {
         None = "none",
         Optional = "optional",
         Required = "required",
+        ..Unknown
     }
 }
 pub const WORKFLOW_GATE_COMMENT_MODES: &[WorkflowGateCommentMode] = WorkflowGateCommentMode::ALL;
@@ -200,6 +210,7 @@ rt::string_enum! {
         Pink = "pink",
         Purple = "purple",
         Neutral = "neutral",
+        ..Unknown
     }
 }
 pub const NOTE_COLORS: &[NoteColor] = NoteColor::ALL;
@@ -211,6 +222,7 @@ rt::string_enum! {
         #[default]
         Continue = "continue",
         New = "new",
+        ..Unknown
     }
 }
 pub const WORKFLOW_LOOP_SESSION_MODES: &[WorkflowLoopSessionMode] = WorkflowLoopSessionMode::ALL;
@@ -225,6 +237,7 @@ rt::string_enum! {
         LeastUsed = "least-used",
         SoonestReset = "soonest-reset",
         Fixed = "fixed",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -232,6 +245,7 @@ rt::string_enum! {
     pub enum AccountPolicyResetWindow {
         Weekly = "weekly",
         Session = "session",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -240,6 +254,7 @@ rt::string_enum! {
         Max = "max",
         Weekly = "weekly",
         Session = "session",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -247,6 +262,7 @@ rt::string_enum! {
     pub enum AccountPolicyUnknownUsage {
         Last = "last",
         Exclude = "exclude",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -256,6 +272,7 @@ rt::string_enum! {
         #[default]
         Finish = "finish",
         Wait = "wait",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -265,6 +282,7 @@ rt::string_enum! {
         #[default]
         Bash = "bash",
         Sh = "sh",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -274,6 +292,7 @@ rt::string_enum! {
         #[default]
         All = "all",
         Any = "any",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -283,6 +302,7 @@ rt::string_enum! {
         #[default]
         All = "all",
         First = "first",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -292,6 +312,7 @@ rt::string_enum! {
         #[default]
         Success = "success",
         Failure = "failure",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -300,6 +321,7 @@ rt::string_enum! {
         Skip = "skip",
         Queue = "queue",
         Parallel = "parallel",
+        ..Unknown
     }
 }
 rt::string_enum! {
@@ -803,6 +825,9 @@ pub enum SchedulePreset {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// `z.infer<typeof workflowInputDeclSchema>`.
@@ -875,6 +900,9 @@ pub enum GitRepoRef {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// What a git trigger fires on.
@@ -908,6 +936,9 @@ pub enum GitTriggerEvent {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// `trigger.git`.
@@ -929,6 +960,8 @@ pub struct TriggerGitConfig {
 pub enum AgentModelOptionValue {
     Boolean(bool),
     String(String),
+    /// Anything else another build wrote, as written.
+    Other(Value),
 }
 
 /// `z.infer<typeof agentModelOptionSchema>`.
@@ -1063,6 +1096,9 @@ pub enum AgentPrompt {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// `z.infer<typeof agentSessionModeSchema>`.
@@ -1081,6 +1117,9 @@ pub enum AgentSessionMode {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 impl Default for AgentSessionMode {
     fn default() -> Self {
@@ -1101,6 +1140,9 @@ pub enum AgentWhenAllBurnt {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 impl Default for AgentWhenAllBurnt {
     fn default() -> Self {
@@ -1227,6 +1269,9 @@ pub enum HttpBody {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// The statuses an HTTP block takes for success: `"2xx"`, or a list.
@@ -1236,28 +1281,26 @@ pub enum HttpSuccessStatuses {
     #[default]
     Any2xx,
     List(Vec<i64>),
+    /// Anything else another build wrote, as written.
+    Other(Value),
 }
 impl Serialize for HttpSuccessStatuses {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Any2xx => s.serialize_str("2xx"),
             Self::List(statuses) => statuses.serialize(s),
+            Self::Other(value) => value.serialize(s),
         }
     }
 }
 impl<'de> Deserialize<'de> for HttpSuccessStatuses {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Raw {
-            Text(String),
-            List(Vec<i64>),
-        }
-        match Raw::deserialize(d)? {
-            Raw::Text(text) if text == "2xx" => Ok(Self::Any2xx),
-            Raw::Text(text) => Err(serde::de::Error::unknown_variant(&text, &["2xx"])),
-            Raw::List(statuses) => Ok(Self::List(statuses)),
-        }
+        let value = Value::deserialize(d)?;
+        Ok(match Vec::<i64>::deserialize(&value) {
+            Ok(statuses) => Self::List(statuses),
+            Err(_) if value == "2xx" => Self::Any2xx,
+            Err(_) => Self::Other(value),
+        })
     }
 }
 
@@ -1382,6 +1425,9 @@ pub enum WaitConfig {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 // Gate
@@ -1425,6 +1471,9 @@ pub enum WorkflowGateDecider {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 impl Default for WorkflowGateDecider {
     fn default() -> Self {
@@ -1445,6 +1494,9 @@ pub enum WorkflowGateTimeoutThen {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// The person phase's deadline and what happens when it passes.
@@ -1520,39 +1572,26 @@ pub struct WorkflowNodeRetry {
 
 /// A block's `type` and `config`, always together: `match &node.config { WorkflowNodeConfig::Agent(config) => … }`.
 /// Serialised as the two keys; `config_value` gives the config alone.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "config")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WorkflowNodeConfig {
-    #[serde(rename = "trigger.manual")]
     TriggerManual(TriggerManualConfig),
-    #[serde(rename = "trigger.schedule")]
     TriggerSchedule(TriggerScheduleConfig),
-    #[serde(rename = "trigger.git")]
     TriggerGit(TriggerGitConfig),
-    #[serde(rename = "agent")]
     Agent(AgentBlockConfig),
-    #[serde(rename = "code")]
     Code(CodeBlockConfig),
-    #[serde(rename = "shell")]
     Shell(ShellBlockConfig),
-    #[serde(rename = "http")]
     Http(HttpBlockConfig),
-    #[serde(rename = "if")]
     If(IfConfig),
-    #[serde(rename = "switch")]
     Switch(SwitchConfig),
-    #[serde(rename = "merge")]
     Merge(MergeConfig),
-    #[serde(rename = "stop")]
     Stop(StopConfig),
-    #[serde(rename = "wait")]
     Wait(WaitConfig),
-    #[serde(rename = "gate")]
     Gate(GateBlockConfig),
-    #[serde(rename = "workflow")]
     Workflow(SubWorkflowConfig),
-    #[serde(rename = "note")]
     Note(NoteConfig),
+    /// A block of a definition another version wrote (only a run's frozen one is read without its schema): a `type` this build
+    /// does not know, or a known one whose `config` it cannot read. `config` is as written, null when absent.
+    Other { r#type: WorkflowNodeType, config: Value },
 }
 
 /// `WorkflowNodeConfig<T>` and `WorkflowNodeOf<T>` of TS, by the config's Rust type.
@@ -1584,16 +1623,19 @@ macro_rules! node_configs {
         impl WorkflowNodeConfig {
             /// The block type this config belongs to.
             pub fn node_type(&self) -> WorkflowNodeType {
-                match self { $(Self::$variant(_) => WorkflowNodeType::$variant),* }
+                match self { $(Self::$variant(_) => WorkflowNodeType::$variant,)* Self::Other { r#type, .. } => *r#type }
             }
             /// The `config` object alone.
             pub fn config_value(&self) -> Value {
-                match self { $(Self::$variant(config) => rt::json::to_value(config)),* }
+                match self { $(Self::$variant(config) => rt::json::to_value(config),)* Self::Other { config, .. } => config.clone() }
             }
             /// `config as WorkflowNodeConfig<type>`: a `TypeError` when the parsed config does not fit. Defaults are the
             /// schema's: parse it first.
             pub fn from_value(r#type: WorkflowNodeType, config: Value) -> rt::Result<Self> {
-                Ok(match r#type { $(WorkflowNodeType::$variant => Self::$variant(rt::json::from_value(config)?)),* })
+                Ok(match r#type {
+                    $(WorkflowNodeType::$variant => Self::$variant(rt::json::from_value(config)?),)*
+                    WorkflowNodeType::Unknown(_) => Self::Other { r#type, config },
+                })
             }
         }
     };
@@ -1616,9 +1658,22 @@ node_configs! {
     Note(NoteConfig),
 }
 
-/// `z.infer<typeof workflowNodeSchema>`: one block.
+impl Serialize for WorkflowNodeConfig {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut keys = s.serialize_map(Some(2))?;
+        keys.serialize_entry("type", &self.node_type())?;
+        match self {
+            Self::Other { config: Value::Null, .. } => {}
+            config => keys.serialize_entry("config", &config.config_value())?,
+        }
+        keys.end()
+    }
+}
+
+/// `z.infer<typeof workflowNodeSchema>`: one block. Read back from a run's frozen definition it takes what TS's cast takes: a
+/// missing or odd field reads as its default (an `id` as `""`), a block this build cannot read as `WorkflowNodeConfig::Other`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "WorkflowNodeJson")]
 pub struct WorkflowNode {
     pub id: String,
     pub name: String,
@@ -1639,6 +1694,55 @@ pub struct WorkflowNode {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+}
+/// [`WorkflowNode`] as read: `type` and `config` apart.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct WorkflowNodeJson {
+    #[serde(deserialize_with = "lenient")]
+    id: String,
+    #[serde(deserialize_with = "lenient")]
+    name: String,
+    #[serde(deserialize_with = "lenient")]
+    position: WorkflowPosition,
+    #[serde(deserialize_with = "lenient")]
+    disabled: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
+    notes: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    retry: Option<WorkflowNodeRetry>,
+    #[serde(deserialize_with = "lenient")]
+    timeout_minutes: Option<f64>,
+    #[serde(deserialize_with = "lenient")]
+    project_override: Option<String>,
+    r#type: Value,
+    config: Value,
+    #[serde(flatten)]
+    extra: Map,
+}
+impl From<WorkflowNodeJson> for WorkflowNode {
+    fn from(node: WorkflowNodeJson) -> Self {
+        let r#type = WorkflowNodeType::deserialize(node.r#type).unwrap_or(WorkflowNodeType::Unknown(""));
+        let config = WorkflowNodeConfig::from_value(r#type, node.config.clone());
+        Self {
+            id: node.id,
+            name: node.name,
+            position: node.position,
+            disabled: node.disabled,
+            notes: node.notes,
+            retry: node.retry,
+            timeout_minutes: node.timeout_minutes,
+            project_override: node.project_override,
+            config: config.unwrap_or(WorkflowNodeConfig::Other { r#type, config: node.config }),
+            extra: node.extra,
+        }
+    }
+}
+impl Default for WorkflowNode {
+    /// An entry of a frozen `nodes` that is no object.
+    fn default() -> Self {
+        WorkflowNodeJson::default().into()
+    }
 }
 impl WorkflowNode {
     /// `node.type`.
@@ -1675,29 +1779,39 @@ impl<C> Deref for WorkflowNodeOf<'_, C> {
 }
 
 /// `z.infer<typeof workflowEdgeLoopSchema>`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowEdgeLoop {
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient")]
     pub max_loops: i64,
     /// Applies to every agent block the loop runs again.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub session: WorkflowLoopSessionMode,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
 }
 
-/// A connection between two blocks.
+/// Any `loop` but null makes a loop edge, whatever it holds: never a forward edge for being unreadable.
+fn edge_loop<'de, D: Deserializer<'de>>(d: D) -> Result<Option<WorkflowEdgeLoop>, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok((!value.is_null()).then(|| WorkflowEdgeLoop::deserialize(value).unwrap_or_default()))
+}
+
+/// A connection between two blocks. Read as [`WorkflowNode`] is.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowEdge {
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub source: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub source_handle: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub target: String,
     /// Present = a loop edge; absent = an ordinary forward edge.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "edge_loop", skip_serializing_if = "Option::is_none")]
     pub r#loop: Option<WorkflowEdgeLoop>,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
@@ -1719,6 +1833,9 @@ pub enum WorkflowProjectSource {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
 }
 
 /// Where a workflow runs.
@@ -1738,6 +1855,16 @@ pub enum WorkflowProject {
         #[serde(flatten)]
         extra: Map,
     },
+    /// A kind this build does not know, or one it cannot read: kept as written.
+    #[serde(untagged)]
+    Other(Value),
+}
+
+impl Default for WorkflowProject {
+    /// None named (a frozen definition without one).
+    fn default() -> Self {
+        Self::Other(Value::Null)
+    }
 }
 
 /// Which ends of a run notify.
@@ -1787,29 +1914,41 @@ impl Default for WorkflowSettings {
     }
 }
 
-/// A workflow as stored and served.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A list whose every entry is kept, in its place: one that is no object reads as `T::default()`. Anything that is no array is empty.
+fn each<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<Vec<T>, D::Error> {
+    let list = lenient::<D, Vec<Value>>(d)?;
+    Ok(list.into_iter().map(|entry| T::deserialize(entry).unwrap_or_default()).collect())
+}
+
+/// A workflow as stored and served. A stored one is read through [`WORKFLOW_RECORD_SCHEMA`] first; the one frozen in a run is
+/// read as TS casts it, so a missing or odd field is its default and never refuses the run around it.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowRecord {
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub enabled: bool,
-    #[serde(default, with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient")]
     pub revision: i64,
+    #[serde(default)]
     pub project: WorkflowProject,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub settings: WorkflowSettings,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub nodes: Vec<WorkflowNode>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each")]
     pub edges: Vec<WorkflowEdge>,
     /// Pinned outputs for test runs, by node id.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pinned: Option<Map>,
+    #[serde(default, deserialize_with = "lenient")]
     pub created_at: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub updated_at: String,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]

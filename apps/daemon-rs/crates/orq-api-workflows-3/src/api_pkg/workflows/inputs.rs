@@ -43,6 +43,7 @@ impl<'a> From<&'a WorkflowInputDecl> for WorkflowTypedValueSpec<'a> {
             WorkflowInputType::Number => WorkflowOutputType::Number,
             WorkflowInputType::Boolean => WorkflowOutputType::Boolean,
             WorkflowInputType::Enum => WorkflowOutputType::Enum,
+            WorkflowInputType::Unknown(name) => WorkflowOutputType::Unknown(name),
         };
         Self { r#type, values: decl.values.as_deref() }
     }
@@ -80,6 +81,8 @@ pub fn typed_value_expectation<'a>(spec: impl Into<WorkflowTypedValueSpec<'a>>) 
         WorkflowOutputType::Boolean => "must be true or false".into(),
         WorkflowOutputType::Enum => one_of(spec.values),
         WorkflowOutputType::Json => "must be JSON".into(),
+        // Only in a run's frozen definition: no value fits a type this build does not know.
+        WorkflowOutputType::Unknown(name) => format!("has a type this Orquester does not know (\"{name}\")"),
     }
 }
 
@@ -258,6 +261,7 @@ fn required_hint(decl: &WorkflowInputDecl) -> String {
             let values = first(decl.values.as_deref().unwrap_or_default(), 20).join(", ");
             format!("pass one of: {}", if values.is_empty() { "(no values declared)" } else { &values })
         }
+        WorkflowInputType::Unknown(_) => typed_value_expectation(decl),
     }
 }
 
@@ -280,6 +284,7 @@ fn default_fits(decl: &WorkflowInputDecl, value: &Value) -> bool {
         WorkflowInputType::Enum => {
             value.as_str().is_some_and(|value| decl.values.iter().flatten().any(|allowed| allowed == value))
         }
+        WorkflowInputType::Unknown(_) => false,
     }
 }
 

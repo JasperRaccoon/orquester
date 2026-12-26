@@ -24,7 +24,7 @@ pub fn members_of(project: Option<&WorkflowProject>, nodes: &[WorkflowNode]) -> 
     match project {
         Some(WorkflowProject::Existing { project_path, .. }) => members.projects.push(project_path.clone()),
         Some(WorkflowProject::Temp { workspace, .. }) => members.pending_workspaces.push(workspace.clone()),
-        None => {}
+        Some(WorkflowProject::Other(_)) | None => {}
     }
     for node in nodes {
         if let Some(path) = json::non_empty(node.project_override.as_deref()) {
@@ -46,7 +46,7 @@ pub fn saved_prompt_id_of_node(node: &WorkflowNode) -> Option<&str> {
     match &node.config {
         WorkflowNodeConfig::Agent(config) => match &config.prompt {
             AgentPrompt::Saved { prompt_id, .. } => Some(prompt_id),
-            AgentPrompt::Text { .. } => None,
+            AgentPrompt::Text { .. } | AgentPrompt::Other(_) => None,
         },
         _ => None,
     }

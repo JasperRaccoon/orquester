@@ -40,7 +40,10 @@ impl NodeLike for WorkflowNode {
         self.config.node_type()
     }
     fn config_view(&self) -> NodeConfigView<'_> {
-        NodeConfigView::Typed(&self.config)
+        match &self.config {
+            WorkflowNodeConfig::Other { config, .. } => NodeConfigView::Raw(config),
+            config => NodeConfigView::Typed(config),
+        }
     }
 }
 
@@ -52,7 +55,7 @@ impl<C> NodeLike for WorkflowNodeOf<'_, C> {
         self.node.config.node_type()
     }
     fn config_view(&self) -> NodeConfigView<'_> {
-        NodeConfigView::Typed(&self.node.config)
+        self.node.config_view()
     }
 }
 
@@ -263,7 +266,7 @@ pub fn output_handles(node: &(impl NodeLike + ?Sized)) -> Vec<String> {
             handles.push("error".into());
             handles
         }
-        WorkflowNodeType::Stop | WorkflowNodeType::Note => Vec::new(),
+        WorkflowNodeType::Stop | WorkflowNodeType::Note | WorkflowNodeType::Unknown(_) => Vec::new(),
     }
 }
 

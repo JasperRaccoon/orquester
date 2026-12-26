@@ -8,7 +8,7 @@
 //! - A TS `() => void` unsubscribe is a [`Subscription`] (`off()`; dropping it keeps the listener).
 //! - An `async fn` here is lazy. Where TS calls one without awaiting it at once, spawn it: `rt::spawn(async move { store.save(&run).await })`.
 //! - `run.json` is only cast by TS: a missing or odd field reads as its default and never refuses the run (or the wait) around it,
-//!   unknown keys are kept in `extra`. Only the frozen `definition`, and `blocks` as an object, must be readable.
+//!   and is written back as it was read while nobody changes it (`as_read`). Only `blocks` must be an object.
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -20,12 +20,13 @@ use orq_api_5::api_pkg::{
     WorkflowSecretName, WorkflowStepReport, WorkflowSummary, WorkflowTriggerKind, WorkflowTriggerPayload,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
+use orq_api_workflows_2::api_pkg::workflows::types::lenient_definition;
 use orq_config_3::config_pkg::{AccountCooldown, ShellKind, StopAs, WorkflowConfigOf, WorkflowGateTimeoutThen};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::events::Subscription;
-use rt::serde_ext::{lenient, lenient_vec};
+use rt::serde_ext::{AsRead, lenient, lenient_vec};
 use rt::{Error, LocalBoxFuture, Promise, Result, json};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -476,7 +477,7 @@ fn version_1() -> i64 {
 /// `run.json`. `extends Omit<WorkflowRun, "blocks">`; derefs to the run's summary (`run.status`). Build one with
 /// [`PersistedRun::new`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct PersistedRun {
     /// Always 1.
     #[serde(default = "version_1", with = "rt::serde_ext::int")]
@@ -485,7 +486,8 @@ pub struct PersistedRun {
     #[serde(flatten)]
     pub summary: WorkflowRunSummary,
     // `WorkflowRun`'s own fields
-    /// The frozen definition the run started with.
+    /// The frozen definition the run started with. One that is no object has no blocks: [`PersistedRun::unresumable`].
+    #[serde(default, deserialize_with = "shared_definition")]
     pub definition: Rc<Workflow>,
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub sub_workflow_revisions: Option<IndexMap<String, i64>>,
@@ -539,7 +541,7 @@ pub struct PersistedRun {
     /// reach, recursively, up to the depth cap): a child run runs the frozen definition, never a later edit, so what a run's
     /// approval showed is what runs. A child run carries only its own subtree of its top-level run's map (what its blocks reach).
     /// Pinned test data is left out (a child never uses it). Absent: none to freeze, or a run recorded by an older build (its
-    /// children then read the current definitions). One this build cannot read is left out: its block fails, never a later edit.
+    /// children then read the current definitions). One that is no object is left out: its block fails, never a later edit.
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub sub_workflows: Option<IndexMap<String, Rc<Workflow>>>,
     /// A child run: the attempt of its parent's Run workflow block that started it (its id is derived from parent run, block and
@@ -550,9 +552,28 @@ pub struct PersistedRun {
     /// same phase twice. Engine bookkeeping, never on the wire.
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub gate_notices: Option<IndexMap<String, String>>,
+    /// The record this run was read from, when these fields do not say all of it (another version's): written back with it.
+    #[serde(skip)]
+    pub as_read: Option<Rc<AsRead>>,
 }
+orq_api_workflows_2::cast_as_read!(PersistedRun);
 extends!(PersistedRun.summary: WorkflowRunSummary);
+fn shared_definition<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Rc<Workflow>, D::Error> {
+    lenient_definition(from).map(Rc::new)
+}
 impl PersistedRun {
+    /// Why the engine cannot walk this record: what TS trips over in one it only cast. An odd block id is the engine's to refuse.
+    pub fn unresumable(&self) -> Option<&'static str> {
+        let definition = self.as_read.as_ref()?.raw().get("definition");
+        let list = |key: &str| definition.and_then(|definition| definition.get(key)).and_then(Value::as_array);
+        if list("nodes").is_none() {
+            return Some("malformed run");
+        }
+        match list("edges") {
+            None => Some("workflow.edges is not iterable"),
+            Some(edges) => edges.iter().any(Value::is_null).then_some("Cannot read properties of null (reading 'loop')"),
+        }
+    }
     /// A top-level run with no blocks yet and every optional field absent.
     pub fn new(summary: WorkflowRunSummary, definition: Rc<Workflow>, trigger_payload: Option<WorkflowTriggerPayload>) -> Self {
         Self {
@@ -581,6 +602,7 @@ impl PersistedRun {
             sub_workflows: None,
             parent_attempt: None,
             gate_notices: None,
+            as_read: None,
         }
     }
 }
@@ -872,10 +894,10 @@ pub struct NodeExecutionContext {
     pub host: Rc<dyn NodeExecutionHost>,
 }
 impl NodeExecutionContext {
-    /// `ctx.node.config`, typed: `ctx.config::<AgentBlockConfig>()?`. An executor only ever gets blocks of its own type; another's
-    /// is a `TypeError`.
+    /// `ctx.node.config`, typed: `ctx.config::<AgentBlockConfig>()?`. An executor only ever gets blocks of its own type; another's,
+    /// or a config of a frozen definition that this build cannot read, is a `TypeError`.
     pub fn config<C: WorkflowConfigOf>(&self) -> Result<&C> {
-        self.node.config_of::<C>().ok_or_else(|| Error::type_error(format!("Block {} is no {} block.", self.node.id, C::TYPE)))
+        self.node.config_of::<C>().ok_or_else(|| Error::type_error(format!("Block {} holds no {} settings this Orquester can read.", self.node.id, C::TYPE)))
     }
     /// See [`NodeExecutionHost::render`].
     pub fn render(&self, template: &str) -> RenderResult {

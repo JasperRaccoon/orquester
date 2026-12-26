@@ -8,7 +8,7 @@ use super::process::describe_duration;
 use crate::workflows::sandbox::redact::create_redactor;
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{WORKFLOW_LIMITS, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowNodeType, single_expression};
-use orq_config_3::config_pkg::{HttpBlockConfig, HttpBody, HttpMethod, HttpSuccessStatuses};
+use orq_config_3::config_pkg::{HttpBlockConfig, HttpBody, HttpMethod, HttpSuccessStatuses, WorkflowKeyValue};
 use orq_workflows_1::workflows::contracts::{HttpWait, NodeExecutionContext, NodeExecutor, NodeResult, WaitingOn};
 use rt::abort::AbortController;
 use rt::fetch::{Headers, Redirect, RequestInit, Response};
@@ -31,6 +31,9 @@ fn status_accepted(status: i64, accepted: &HttpSuccessStatuses) -> bool {
     match accepted {
         HttpSuccessStatuses::Any2xx => (200..300).contains(&status),
         HttpSuccessStatuses::List(accepted) => accepted.contains(&status),
+        // Another version's, as `includes` reads it.
+        HttpSuccessStatuses::Other(Value::String(accepted)) => accepted.contains(&status.to_string()),
+        HttpSuccessStatuses::Other(accepted) => accepted.as_array().is_some_and(|accepted| accepted.iter().any(|one| *one == status)),
     }
 }
 
@@ -142,9 +145,15 @@ fn build_request(ctx: &NodeExecutionContext) -> Result<std::result::Result<Built
                 init.body = ctx.render(value).text.into();
                 content_type.as_deref().unwrap_or("text/plain; charset=utf-8")
             }
-            HttpBody::Form { fields, .. } => {
+            // A kind this build does not know is sent as a form, when it holds one.
+            HttpBody::Form { .. } | HttpBody::Other(_) => {
+                let fields = match body {
+                    HttpBody::Form { fields, .. } => Some(fields.clone()),
+                    HttpBody::Other(body) => body.get("fields").and_then(|fields| json::from_ref::<Vec<WorkflowKeyValue>>(fields).ok()),
+                    _ => None,
+                };
                 let mut form = UrlSearchParams::new();
-                for field in fields {
+                for field in fields.ok_or_else(|| Error::type_error("body.fields is not iterable"))? {
                     if !field.name.is_empty() {
                         form.append(&field.name, ctx.render(&field.value).text);
                     }

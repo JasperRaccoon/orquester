@@ -252,11 +252,6 @@ pub fn output_preview(value: &Value, max_bytes: usize) -> String {
 
 /// Summary fields shared by the engine's events and the persisted run index: this build's fields only, never the record's unknown keys.
 pub fn to_run_summary(run: &PersistedRun) -> WorkflowRunSummary {
-    known_summary(&run.summary)
-}
-
-/// [`to_run_summary`] of a record whose summary alone was read.
-pub(crate) fn known_summary(run: &WorkflowRunSummary) -> WorkflowRunSummary {
     WorkflowRunSummary {
         id: run.id.clone(),
         workflow_id: run.workflow_id.clone(),
@@ -309,6 +304,7 @@ pub fn public_run(run: &PersistedRun) -> WorkflowRun {
         loop_limits: run.loop_limits.clone(),
         parked_ms: run.parked_ms,
         parked_since: run.parked_since.clone(),
+        as_read: run.as_read.clone(),
     }
 }
 

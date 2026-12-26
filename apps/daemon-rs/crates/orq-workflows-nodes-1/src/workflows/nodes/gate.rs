@@ -219,6 +219,8 @@ impl GateRun {
             WorkflowGateDecider::Human { .. } => (WorkflowGateDeciderKind::Human, None),
             WorkflowGateDecider::Agent { max_minutes, .. } => (WorkflowGateDeciderKind::Agent, Some(*max_minutes)),
             WorkflowGateDecider::Launcher { max_minutes, .. } => (WorkflowGateDeciderKind::Launcher, Some(*max_minutes)),
+            // Another version's: the person decides.
+            WorkflowGateDecider::Other(decider) => (json::from_ref(&decider["kind"]).unwrap_or_default(), None),
         };
         let who = if test {
             // A test run's gate is the editor's to answer (§7.5): no agent, no launcher, no push.
@@ -255,12 +257,12 @@ impl GateRun {
                 }
             }
         } else {
-            person(kind)
+            person(WorkflowGateDeciderKind::Human)
         };
         let gate_id = (ctx.services.mint_id)();
         let deadline = match phase {
             WorkflowGatePhase::Agent => agent_deadline(now, max_minutes),
-            WorkflowGatePhase::Person => person_deadline(now, config.timeout.as_ref()),
+            WorkflowGatePhase::Person | WorkflowGatePhase::Unknown(_) => person_deadline(now, config.timeout.as_ref()),
         };
         let root = host.root_run_id(&ctx.run_id);
         let opened_at = now.to_iso_string()?;
@@ -348,7 +350,7 @@ impl GateRun {
             }
             match gate.phase {
                 WorkflowGatePhase::Agent => self.agent_phase(&gate).await?,
-                WorkflowGatePhase::Person => self.person_phase(&gate).await?,
+                WorkflowGatePhase::Person | WorkflowGatePhase::Unknown(_) => self.person_phase(&gate).await?,
             }
         }
     }

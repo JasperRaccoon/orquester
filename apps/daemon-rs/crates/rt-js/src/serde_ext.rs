@@ -83,3 +83,62 @@ pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<O
 pub fn is_false(v: &bool) -> bool {
     !*v
 }
+
+/// The JSON a struct was cast from, held when the struct cannot say all of it: TS's `JSON.parse(text) as Foo` IS that JSON, so
+/// writing it back writes everything it held. A struct read with [`lenient`] fields keeps one beside them and serialises through
+/// [`AsRead::restore`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct AsRead {
+    raw: Value,
+    /// `raw` as the struct gives it back.
+    read: Value,
+}
+impl AsRead {
+    /// `None` when `typed`, just read from `raw`, gives all of it back.
+    pub fn of(raw: Value, typed: &impl Serialize) -> Option<Self> {
+        let read = crate::json::to_value(typed);
+        (read != raw).then_some(Self { raw, read })
+    }
+    /// The JSON the struct was read from.
+    pub fn raw(&self) -> &Value {
+        &self.raw
+    }
+    /// `now`, the struct as it stands, with what reading it lost: every part that has not changed since is the JSON as it was
+    /// read, and a key of the outermost object that the struct could not read stays.
+    pub fn restore(&self, now: Value) -> Value {
+        restored(&self.raw, &self.read, now, true)
+    }
+}
+fn restored(raw: &Value, read: &Value, now: Value, outermost: bool) -> Value {
+    if now == *read {
+        return raw.clone();
+    }
+    match (raw, read, now) {
+        (Value::Object(raw), Value::Object(read), Value::Object(mut now)) => {
+            let mut out = serde_json::Map::new();
+            for (key, raw) in raw {
+                let value = match (read.get(key), now.shift_remove(key)) {
+                    (Some(read), Some(now)) => restored(raw, read, now, false),
+                    (None, Some(now)) => now,
+                    (None, None) if outermost => raw.clone(),
+                    (_, None) => continue,
+                };
+                out.insert(key.clone(), value);
+            }
+            // Left of `now`: what was set since, and the defaults reading put in, which were never there.
+            out.extend(now.into_iter().filter(|(key, now)| read.get(key) != Some(now)));
+            crate::json::order_keys(&mut out);
+            out.into()
+        }
+        (Value::Array(raw), Value::Array(read), Value::Array(now)) if raw.len() == read.len() => {
+            let mut known = raw.iter().zip(read);
+            now.into_iter()
+                .map(|now| match known.next() {
+                    Some((raw, read)) => restored(raw, read, now, false),
+                    None => now,
+                })
+                .collect()
+        }
+        (.., now) => now,
+    }
+}

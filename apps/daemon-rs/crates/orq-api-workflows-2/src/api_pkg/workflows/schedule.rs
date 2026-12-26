@@ -67,7 +67,7 @@ pub fn preset_to_cron(preset: &SchedulePreset) -> Option<String> {
             let (hour, minute) = split_time(time);
             format!("{minute} {hour} {day} * *")
         }
-        SchedulePreset::Cron { .. } => return None,
+        SchedulePreset::Cron { .. } | SchedulePreset::Other(_) => return None,
     })
 }
 
@@ -119,7 +119,7 @@ pub fn describe_schedule(preset: &SchedulePreset, cron: &str) -> String {
             format!("{} at {time}", names.join(", "))
         }
         SchedulePreset::Monthly { day, time, .. } => format!("Monthly on day {day} at {time}"),
-        SchedulePreset::Cron { .. } => format!("Cron {}", normalise_cron(cron)),
+        SchedulePreset::Cron { .. } | SchedulePreset::Other(_) => format!("Cron {}", normalise_cron(cron)),
     }
 }
 

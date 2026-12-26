@@ -37,7 +37,7 @@ fn decider(prompt: Value, chain: Value) -> ReviewerDecider {
 fn text_of(prompt: &AgentPrompt) -> &str {
     match prompt {
         AgentPrompt::Text { text, .. } => text,
-        AgentPrompt::Saved { .. } => panic!("a text prompt"),
+        other => panic!("{other:?}"),
     }
 }
 fn launched(workflow_name: &str, root_run_id: &str, max_minutes: i64) -> LauncherMessageInput {
@@ -78,7 +78,7 @@ fn reviewer_prompt_frames_and_names_the_call() {
             assert_eq!(prompt_id, "p1");
             assert!(append.unwrap().starts_with("Be strict.\n"));
         }
-        AgentPrompt::Text { .. } => panic!("a saved prompt"),
+        other => panic!("{other:?}"),
     }
     has(&two_passes(text_of(&reviewer_reminder(&gate))), "one of: approve, reject");
 }

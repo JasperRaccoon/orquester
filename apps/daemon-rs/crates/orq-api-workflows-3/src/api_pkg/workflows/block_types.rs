@@ -347,6 +347,7 @@ pub fn default_node_config(r#type: WorkflowNodeType) -> WorkflowNodeConfig {
         .into(),
         WorkflowNodeType::Workflow => SubWorkflowConfig { workflow_id: UNSET_SUBWORKFLOW_ID.into(), ..Default::default() }.into(),
         WorkflowNodeType::Note => NoteConfig { text: String::new(), color: NoteColor::Yellow, extra }.into(),
+        WorkflowNodeType::Unknown(_) => WorkflowNodeConfig::Other { r#type, config: Value::Null },
     }
 }
 
@@ -367,6 +368,7 @@ const fn default_name_base(r#type: WorkflowNodeType) -> &'static str {
         WorkflowNodeType::Gate => "Gate",
         WorkflowNodeType::Workflow => "Workflow",
         WorkflowNodeType::Note => "Note",
+        WorkflowNodeType::Unknown(name) => name,
     }
 }
 
