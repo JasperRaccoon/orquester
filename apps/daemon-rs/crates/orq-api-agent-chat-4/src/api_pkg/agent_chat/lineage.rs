@@ -6,9 +6,12 @@
 //!
 //! Additive everywhere it is persisted: a record without lineage is a thread with no parent, and a lineage that does not
 //! read is dropped, never the record that carries it. Read a persisted one with [`parse_thread_lineage`], never serde.
+//!
+//! The request bodies here are for the callers that write them: the services check a received one as raw JSON, field by field.
 
-use super::thread::CausedBy;
+use super::thread::{CausedBy, lenient_int, lenient_int_opt};
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{InteractionMode, ModelSelection};
+use rt::serde_ext::lenient;
 use rt::{json, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,34 +46,34 @@ pub struct ThreadLineage {
     pub parent_thread_id: String,
     pub relation: ThreadLineageRelation,
     /// Set for a fork taken from a message; absent for a delegate and a fork of the whole thread.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<ThreadForkPoint>,
     /// When the child was created.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub created_at: String,
     /// How many agent links lie between the top-level thread and this one, this one's own included: every AGENT-CREATED
     /// `delegate` or `opened` link counts (§5.6, §13 c); a fork carries its parent's, and a link the user or an external
     /// client made adds nothing. A top-level thread's delegate: 1. Stamped by the daemon at creation, so closing a thread
     /// in the middle never resets it: the agent-depth cap (2) reads it. Absent on records written before it.
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub delegation_depth: Option<i64>,
     /// A chat tool created this child (`create_session`, `delegate`, `fork_session` from a chat caller; §13 c): only such
     /// children are the parent agent's own, counted by the open children cap and the only ones it may stop, rewind,
     /// compact, close or reconfigure. On the wire `true` or absent.
-    #[serde(default, skip_serializing_if = "rt::serde_ext::is_false")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub agent_created: bool,
     /// This thread inherits workflow ownership (§5.4): its creator was owned by a workflow, or itself carried this marker.
     /// Stamped by the DAEMON at creation from the creator's tab (never from a request body), so the trait survives the
     /// creator's tab closing. Its absence proves nothing (older records fall back to the walk). `true` or absent.
-    #[serde(default, skip_serializing_if = "rt::serde_ext::is_false")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub workflow_owned: bool,
     /// A fork CONTINUED in another agent or account: the adapter the parent ran on at the fork (`claude`, `codex`, …),
     /// absent for an ordinary fork. The child is still a `fork`, but its conversation was handed over as a budgeted
     /// transcript.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub source_agent: Option<String>,
     /// With `source_agent`: the parent's model slug at the fork, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub source_model: Option<String>,
 }
 
@@ -307,7 +310,9 @@ rt::string_enum! {
 
 rt::string_enum! {
     /// [`PendingMergeBack::state`].
+    #[derive(Default)]
     pub enum PendingMergeBackState {
+        #[default]
         Queued = "queued",
         Failed = "failed",
     }
@@ -322,24 +327,30 @@ pub struct PendingMergeBack {
     /// What the queued turn is (§8.3): a fork's `merge` (absent reads as `merge`), a `reply` another chat's turn produced
     /// for this one, or a `message` sent with `reply: "wait" | "notify"` that awaits delivery. For `reply` and `message`,
     /// `child_session_id` is the other chat (the one that replied / sent) and `parent_session_id` the one that receives it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub kind: Option<PendingMergeBackKind>,
+    #[serde(default, deserialize_with = "lenient")]
     pub merge_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub parent_session_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub child_session_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub queued_at: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub state: PendingMergeBackState,
     /// The result as the parent will read it, cut to [`MERGE_PREVIEW_CHARS`].
+    #[serde(default, deserialize_with = "lenient")]
     pub preview: String,
     /// Refused deliveries so far.
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub attempts: i64,
     /// The last refusal, in the parent's words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// With `state: "failed"`: not refused but held, a reply that waited for this chat when it was stopped. Only the user's
     /// Deliver now posts it (or Discard drops it). `true` or absent.
-    #[serde(default, skip_serializing_if = "rt::serde_ext::is_false")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub held: bool,
 }
 

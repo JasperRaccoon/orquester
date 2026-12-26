@@ -40,3 +40,50 @@ fn absent_and_null_stay_apart() {
     let fork: ForkSessionRequest = round_trip(r#"{"messageId":"m","role":"user","agentCreated":true,"profileId":null}"#);
     assert_eq!((fork.message_id.as_deref(), &fork.profile_id), (Some("m"), &Some(None)));
 }
+
+/// A whole snapshot survives fields that are missing, of another shape, or spelled by another build: TS only casts it.
+#[test]
+fn a_snapshot_survives_missing_and_odd_fields() {
+    let head = r#"{"id":"t","adapter":"claude","runtimeMode":"auto","home":7,"session":{"status":"parked","providerThreadId":null,"lastError":3},"turnCount":"x","lineage":{"parentThreadId":"p","relation":"fork","delegationDepth":"deep","agentCreated":"yes","forkedFrom":{"messageId":"m"}},"continueAfterRestart":{"turnId":"u","crashAttempt":2.0}}"#;
+    let text = format!(
+        "{{\"head\":{head},{}",
+        concat!(
+            r#""items":[{"kind":"activity","tone":"loud","activityKind":"k","payload":1},{"kind":"from-the-future","id":"x"},"#,
+            r#"{"kind":"message","id":"m","role":"narrator","streaming":"no"}],"#,
+            r#""turns":[{"turnId":"u","state":"paused","turnCount":1.0,"stopReason":4,"causedBy":{"threadId":"c"}},9],"#,
+            r#""checkpoints":[{"status":"odd","files":[{"path":"a"},null]}],"#,
+            r#""pending":{"approvals":[{"requestId":"r","requestKind":"new","options":[{"decision":"accept"},{"decision":"new"}]}]},"#,
+            r#""roster":[{"id":"a","kind":"new","status":"new","usage":{"totalTokens":"many"},"phases":null}],"goal":5,"history":{"hasOlder":true}}"#
+        )
+    );
+    let snapshot: ThreadSnapshotPayload = rt::json::parse_as(&text).unwrap();
+
+    let head = &snapshot.head;
+    assert_eq!((head.session.status, &head.session.last_error, head.turn_count), (ThreadSessionStatus::Idle, &None, 0));
+    let lineage = head.lineage.as_ref().unwrap();
+    assert_eq!((lineage.parent_thread_id.as_str(), lineage.delegation_depth, lineage.agent_created), ("p", None, false));
+    assert_eq!(head.continue_after_restart.as_ref().unwrap().crash_attempt, Some(2));
+
+    assert_eq!(snapshot.items.len(), 2, "only the row of no known kind is left out");
+    assert_eq!(snapshot.items[0].as_activity().unwrap().tone, ThreadActivityTone::Info);
+    let message = snapshot.items[1].as_message().unwrap();
+    assert_eq!((message.role, message.streaming), (ThreadMessageRole::Reasoning, false));
+
+    let [turn] = snapshot.turns.as_slice() else { panic!("one turn") };
+    assert!(!turn.state.is_settled(), "a state TS does not know is not settled");
+    assert_eq!((turn.turn_count, &turn.stop_reason, turn.caused_by.as_ref().unwrap().hop), (Some(1), &None, 0));
+    assert_eq!((snapshot.checkpoints[0].status, snapshot.checkpoints[0].files.len()), (CheckpointStatus::Missing, 1));
+    assert_eq!(snapshot.pending.approvals[0].options.as_ref().unwrap().len(), 1);
+    let agent = &snapshot.roster[0];
+    assert!(!ACTIVE_SUBAGENT_STATUSES.contains(&agent.status) && !TERMINAL_SUBAGENT_STATUSES.contains(&agent.status));
+    assert_eq!((agent.usage.as_ref().unwrap().total_tokens, snapshot.seq, &snapshot.goal), (0, 0, &None));
+    assert!(snapshot.history.unwrap().has_older);
+}
+
+/// The permission mode is never guessed.
+#[test]
+fn a_head_without_a_readable_runtime_mode_does_not_read() {
+    let head = |mode: &str| rt::json::parse_as::<ThreadHead>(&format!(r#"{{"adapter":"claude","runtimeMode":"{mode}","session":{{}}}}"#));
+    assert!(head("auto").is_ok());
+    assert!(head("wider-than-ever").is_err());
+}
