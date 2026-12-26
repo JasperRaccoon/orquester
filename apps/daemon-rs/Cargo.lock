@@ -2694,6 +2694,7 @@ dependencies = [
  "orq-config-3",
  "orq-devices-1",
  "orq-devices-2",
+ "orq-root-1",
  "orq-root-4",
  "rt",
  "serde",
