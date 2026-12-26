@@ -27,6 +27,13 @@ orq-root-3.workspace = true
 orq-root-5.workspace = true
 
 [dev-dependencies]
+orq-agent-chat-2.workspace = true
+orq-mcp-1.workspace = true
+orq-mcp-2.workspace = true
+orq-mcp-tools-1.workspace = true
+orq-workflows-1.workspace = true
+orq-workflows-2.workspace = true
+web-push-js.workspace = true
 
 [lints]
 workspace = true

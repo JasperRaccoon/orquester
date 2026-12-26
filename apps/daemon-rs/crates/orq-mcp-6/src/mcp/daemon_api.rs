@@ -652,3 +652,7 @@ impl DaemonApi for Bound {
 pub fn with_principal(api: Rc<dyn DaemonApi>, principal: CallerPrincipal) -> Rc<dyn DaemonApi> {
     Rc::new(Bound { api, principal })
 }
+
+#[cfg(test)]
+#[path = "daemon_api_test.rs"]
+mod daemon_api_test;
