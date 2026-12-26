@@ -55,6 +55,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 **Modules**
 - `process`: `spawn`, `ChildProcess`, `exec_file`, `exec`, `spawn_sync`, `exec_file_sync(_bytes)`, `exec_sync`, `Stdio`, `Signal` and the SIG* consts, `kill`, `on_signal`, `umask`, pid/ids/cwd/title/exit/warnings, memory/cpu/resource usage, `node_path`, `node_version`, `stdin`/`stdout` streams.
 - `net`: `connect`, `connected().await`, `Socket` (derefs to `Duplex`), `create_server`, `Server`, `is_ip*`, `BlockList`; `net::raw` has plain tokio streams.
+- `console`: `log`, `info`, `warn`, `error`; the injected-logger trait `Logger` (every `Pick<Console, …>`), `console()` and `silent()` to pass as one. Append an error argument as ` {error:?}`. An object argument (`logger.warn("x failed", { id, code })`): append `inspect_fields(&[("id", id.into()), ("code", Logged::or_undefined(code))])`, console's own `util.inspect` layout.
 - `dgram`: `create_socket`. `dns`: `lookup*`, `Resolver` (resolve4/6/cname/ns/ptr/txt/mx/srv, reverse, set_servers, cancel). `errors`: Node's error texts.
 
 **Tests:** 23 passed, 0 failed (process 8, net 7, dns 5, dgram 2, umask 1), mostly against golden output of Node 24.22.1. Oracles are in `crates/rt-process/tests/oracle`. Clippy is clean.

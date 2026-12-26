@@ -1,0 +1,3 @@
+[
+  {"title": "orq-chat-client-1: the shared DaemonApi helpers and the internal client (no body left after the surface stage)", "modules": ["src/chat_client/mod.rs"]}
+]
