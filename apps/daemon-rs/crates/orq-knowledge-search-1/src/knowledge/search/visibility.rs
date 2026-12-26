@@ -24,20 +24,46 @@ pub struct KnowledgeScope {
 
 /// The scope of a caller over the collections that exist, narrowed to `filter` when given.
 pub fn knowledge_scope(visibility: &KnowledgeVisibility, known: impl IntoIterator<Item = impl Into<String>>, filter: Option<&[String]>) -> KnowledgeScope {
-    todo!()
+    let known: IndexSet<String> = known.into_iter().map(Into::into).collect();
+    let (can_see, all) = match visibility {
+        KnowledgeVisibility::All => (None, true),
+        KnowledgeVisibility::Collections { ids } => (Some(Rc::new(ids.iter().filter(|id| known.contains(*id)).cloned().collect())), false),
+    };
+    let unfiled = all && filter.is_none_or(|filter| filter.iter().any(|id| id == UNFILED));
+    let filter = filter.map(|filter| Rc::new(filter.iter().filter(|id| *id != UNFILED).cloned().collect()));
+    KnowledgeScope { can_see, filter, unfiled, known: Rc::new(known) }
+}
+
+/// Whether a collection exists and the caller can see it.
+fn can_see(scope: &KnowledgeScope, id: &str) -> bool {
+    scope.known.contains(id) && scope.can_see.as_ref().is_none_or(|seen| seen.contains(id))
+}
+
+fn passes(scope: &KnowledgeScope, id: &str) -> bool {
+    can_see(scope, id) && scope.filter.as_ref().is_none_or(|filter| filter.contains(id))
 }
 
 /// Whether the scope can see an entry (by its collections).
 pub fn entry_in_scope(meta: &KnowledgeEntryMeta, scope: &KnowledgeScope) -> bool {
-    todo!()
+    let mut filed = false;
+    for id in &meta.collections {
+        if !scope.known.contains(id) {
+            continue;
+        }
+        filed = true;
+        if passes(scope, id) {
+            return true;
+        }
+    }
+    !filed && scope.unfiled
 }
 
 /// The entry's collections the caller can see (the request's narrowing does not hide labels).
 pub fn visible_collections(meta: &KnowledgeEntryMeta, scope: &KnowledgeScope) -> Vec<String> {
-    todo!()
+    meta.collections.iter().filter(|id| can_see(scope, id)).cloned().collect()
 }
 
 /// The collection ids a request ran over (`searched`), in `order`.
 pub fn scope_collection_ids(scope: &KnowledgeScope, order: &[String]) -> Vec<String> {
-    todo!()
+    order.iter().filter(|id| passes(scope, id)).cloned().collect()
 }

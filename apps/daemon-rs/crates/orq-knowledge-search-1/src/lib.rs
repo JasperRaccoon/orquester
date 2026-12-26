@@ -2,6 +2,11 @@
 /// `src/knowledge/search/`: the concept graph, BM25, scopes, filters and facets, contradictions, and the concept merges, families and
 /// vectors over the graph. The rest of `search/` is in `orq-knowledge-transfer-1` and `orq-knowledge-search-{2,3}`.
 pub mod knowledge {
+    /// `linking/context.ts`'s tests: they need this crate's fake vector index.
+    #[cfg(test)]
+    mod linking {
+        mod context_test;
+    }
     pub mod search {
         pub mod bm25;
         pub mod concept_attribution;
