@@ -194,10 +194,10 @@ impl SessionToolsHost for RecordingTools {
     }
 }
 
-struct Setup {
+pub(super) struct Setup {
     adapter: Rc<dyn AgentAdapter>,
     tools: Rc<RecordingTools>,
-    cwd: TempDir,
+    pub(super) cwd: TempDir,
 }
 impl Deref for Setup {
     type Target = Rc<dyn AgentAdapter>;
@@ -207,8 +207,13 @@ impl Deref for Setup {
 }
 
 async fn setup(logged_in: bool) -> Setup {
+    setup_with(MOCK_CLI, logged_in, Rc::new(RandomIds)).await
+}
+
+/// The adapter over `cli`, a Node script.
+pub(super) async fn setup_with(cli: &str, logged_in: bool, ids: Rc<dyn IdGen>) -> Setup {
     let cwd = temp_dir("orq-agy-test-");
-    let bin = cwd.write("agy.cjs", MOCK_CLI);
+    let bin = cwd.write("agy.cjs", cli);
     rt::fs::chmod(&bin, 0o700).await.unwrap();
     let tools = Rc::new(RecordingTools::default());
     let dir = cwd.path().to_owned();
@@ -218,7 +223,7 @@ async fn setup(logged_in: bool) -> Setup {
     let adapter = create_antigravity_adapter(AdapterContext {
         logger: Rc::new(Quiet),
         clock: Rc::new(Now),
-        ids: Rc::new(RandomIds),
+        ids,
         resolve_bin: Rc::new(move |ref_id| {
             let bin = (ref_id == "agy").then(|| bin.clone());
             Box::pin(async move { Ok(bin) })
@@ -275,20 +280,20 @@ impl Setup {
     async fn next_delta(&self) -> String {
         self.next(RuntimeEventType::ContentDelta).await.as_content_delta().unwrap().payload.delta.clone()
     }
-    fn start(&self) -> StartSessionInput {
+    pub(super) fn start(&self) -> StartSessionInput {
         let home = AccountHome { kind: AccountHomeKind::System, account_id: None, path: String::new() };
         StartSessionInput::new("t", self.cwd.path(), home, model("first"), default_runtime_mode_for("agy"))
     }
     /// `t.after`.
-    async fn done(self) {
+    pub(super) async fn done(self) {
         self.stop_all().await.unwrap();
     }
 }
 
-fn model(slug: &str) -> ModelSelection {
+pub(super) fn model(slug: &str) -> ModelSelection {
     ModelSelection { model: slug.to_owned(), ..Default::default() }
 }
-fn turn(input: &str) -> SendTurnInput {
+pub(super) fn turn(input: &str) -> SendTurnInput {
     SendTurnInput {
         thread_id: "t".to_owned(),
         input: input.to_owned(),

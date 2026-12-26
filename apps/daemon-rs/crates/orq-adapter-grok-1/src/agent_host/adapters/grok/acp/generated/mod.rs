@@ -14,10 +14,15 @@ pub use methods::*;
 pub use schema::*;
 pub use xai::*;
 
-/// `x?: T | null`, tolerated: `null` is `Some(None)`, a value of the wrong shape `None`.
+/// `x?: T | null`, tolerated: `null` is `Some(None)`, a value of the wrong shape `None`. A `true` where an object belongs is that object
+/// without fields: a capability TS only asks the truth of (`resume: true`) is there.
 fn nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
     let value = Value::deserialize(d)?;
-    Ok(if value.is_null() { Some(None) } else { serde_json::from_value(value).ok().map(Some) })
+    if value.is_null() {
+        return Ok(Some(None));
+    }
+    let empty = (value == Value::Bool(true)).then(|| Value::Object(Default::default()));
+    Ok(serde_json::from_value(value).ok().or_else(|| serde_json::from_value(empty?).ok()).map(Some))
 }
 
 /// `x?: ReadonlyArray<T>`, tolerated: an entry of the wrong shape is dropped and the others stay, what is no array is `None`.

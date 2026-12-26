@@ -221,10 +221,11 @@ impl AntigravityEvents {
 
     fn tool(&self, update: &Map<String, Value>) {
         self.close_text();
-        let Some(item_id) = json::non_empty(text(Some(update), "toolCallId")) else {
+        // TS keeps an id that is no string as it came; events here name an item by text.
+        let Some(item_id) = update.get("toolCallId").filter(|id| json::truthy(id)).map(json::string) else {
             return self.warn("Antigravity sent a tool call without an id.");
         };
-        let previous = self.calls.borrow().get(item_id).cloned();
+        let previous = self.calls.borrow().get(&item_id).cloned();
         let merged = |key: &str| coalesce(update.get(key), previous.as_ref().and_then(|previous| previous.get(key))).map(|value| Rc::new(value.clone()));
         let raw_output = merged("rawOutput").map(|value| (*bound_raw_output(&value)).clone());
         let content = merged("content").map(|value| (*bound_tool_content(&value)).clone());
@@ -236,9 +237,9 @@ impl AntigravityEvents {
         let failed = text(Some(&call), "status") == Some("failed");
         let done = failed || text(Some(&call), "status") == Some("completed");
         if done {
-            self.calls.borrow_mut().shift_remove(item_id);
+            self.calls.borrow_mut().shift_remove(&item_id);
         } else {
-            self.calls.borrow_mut().insert(item_id.to_owned(), call.clone());
+            self.calls.borrow_mut().insert(item_id.clone(), call.clone());
         }
         let title = text(Some(&call), "title");
         let tool = rt::re!(r"^Run mcp_orquester_([a-z][a-z0-9_]{0,47})\??$").exec(title.unwrap_or_default()).map(|found| found.str(1).to_owned());

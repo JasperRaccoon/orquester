@@ -61,3 +61,11 @@ fn an_odd_entry_of_an_optional_list_costs_only_itself() {
     assert_eq!(methods(json!([])), Some(Vec::new()));
     assert_eq!(methods(json!("none")), None);
 }
+
+/// a capability announced as `true` is there, as one announced as an object
+#[test]
+fn a_capability_may_be_true() {
+    let session = json!({ "resume": true, "close": {}, "fork": false, "list": null });
+    let read: SessionCapabilities = serde_json::from_value(session).unwrap();
+    assert_eq!((read.resume, read.close, read.fork, read.list), (Some(Some(Default::default())), Some(Some(Default::default())), None, Some(None)));
+}

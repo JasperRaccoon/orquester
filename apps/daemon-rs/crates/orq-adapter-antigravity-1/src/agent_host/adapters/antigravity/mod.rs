@@ -6,7 +6,7 @@ pub mod events;
 pub mod session;
 
 use self::config::{AntigravityConfig, DEFAULT_MODEL};
-use self::session::{AntigravityInit, AntigravitySession, CLIENT_INFO, SIGN_IN, failure_message, initialize};
+use self::session::{AntigravityInit, AntigravitySession, CLIENT_INFO, SIGN_IN, failure_message, initialize, permission_answers_written};
 use indexmap::IndexMap;
 use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::AcpRpcError;
@@ -214,6 +214,17 @@ impl AntigravityAdapter {
         self.session(thread_id).ok_or_else(|| Error::new("Antigravity session is not running."))
     }
 
+    /// Answers a parked request. As in TS, the CLI has the answer by the time the caller goes on: what it sends next comes after it.
+    fn respond(&self, thread_id: &str, request_id: &str, decision: ApprovalDecision, answers: Option<Map<String, Value>>) -> Promise<Result<()>> {
+        let answered = self.running(thread_id).and_then(|session| session.events.respond(request_id, decision, answers));
+        rt::spawn(async move {
+            if answered.is_ok() {
+                permission_answers_written().await;
+            }
+            answered
+        })
+    }
+
     async fn start(self: Rc<Self>, input: StartSessionInput) -> Result<ProviderSession> {
         if input.box_.is_some() || input.profile.is_some() || input.home.kind != AccountHomeKind::System {
             return Err(Error::new("Antigravity requires a Global chat and the CLI login on this host."));
@@ -278,11 +289,11 @@ impl AgentAdapter for AntigravityAdapter {
         })
     }
     fn respond_to_approval(&self, thread_id: &str, request_id: &str, decision: ApprovalDecision, _options: ApprovalResponseOptions) -> Promise<Result<()>> {
-        Promise::resolved(self.running(thread_id).and_then(|session| session.events.respond(request_id, decision, None)))
+        self.respond(thread_id, request_id, decision, None)
     }
     fn respond_to_user_input(&self, thread_id: &str, request_id: &str, answers: Map<String, Value>, options: UserInputResponseOptions) -> Promise<Result<()>> {
         let answers = if options.cancel == Some(true) { Map::new() } else { answers };
-        Promise::resolved(self.running(thread_id).and_then(|session| session.events.respond(request_id, ApprovalDecision::Cancel, Some(answers))))
+        self.respond(thread_id, request_id, ApprovalDecision::Cancel, Some(answers))
     }
     fn compact(&self, thread_id: &str) -> Promise<Result<()>> {
         let input = SendTurnInput {
@@ -386,3 +397,6 @@ impl AgentAdapter for AntigravityAdapter {
 #[cfg(test)]
 #[path = "index_test.rs"]
 mod index_test;
+#[cfg(test)]
+#[path = "scripted_test.rs"]
+mod scripted_test;

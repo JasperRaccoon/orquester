@@ -157,6 +157,12 @@ fn cursor_id(cursor: Option<&Value>) -> Option<&str> {
     json::get_str(cursor, &["sessionId"]).filter(|id| !str16::trim(id).is_empty())
 }
 
+/// Resolves once the permission answers settled just before are on the wire: the peer writes one the round after it settled. Await it in a
+/// future spawned after they were.
+pub(super) async fn permission_answers_written() {
+    promise::after_microtasks(2).await;
+}
+
 /// Why the open turn will end `failed`: the first failure of its prompts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TurnFailure {
@@ -498,7 +504,8 @@ impl AntigravitySession {
         rt::spawn(async move {
             session.interrupted.set(true);
             session.events.cancel_requests();
-            session.flush_permission_answers().await;
+            // Flush the parked permission responses before sending cancel.
+            permission_answers_written().await;
             session.peer().notify("session/cancel", Some(json!({ "sessionId": session.provider_session_id() })));
             let prompts: Vec<_> = session.prompts.borrow().values().cloned().collect();
             let settled = async {
@@ -509,11 +516,6 @@ impl AntigravitySession {
                 session.stop().await;
             }
         })
-    }
-
-    /// Flush the parked permission responses before sending cancel: the peer writes one the round after its answer settled.
-    async fn flush_permission_answers(&self) {
-        promise::after_microtasks(2).await;
     }
 
     /// Close the conversation and stop the CLI. Every call answers the same stop.
@@ -532,7 +534,7 @@ impl AntigravitySession {
         self.interrupted.set(true);
         self.events.cancel_requests();
         self.revoke_grant();
-        self.flush_permission_answers().await;
+        permission_answers_written().await;
         let params = json!({ "sessionId": self.provider_session_id() });
         if self.events.turn_id().is_some() {
             self.peer().notify("session/cancel", Some(params.clone()));
