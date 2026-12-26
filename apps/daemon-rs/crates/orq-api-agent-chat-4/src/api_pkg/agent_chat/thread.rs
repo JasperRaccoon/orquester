@@ -1156,10 +1156,6 @@ pub struct RuntimeSubagent {
     /// or an adapter without the notion.
     #[serde(default, deserialize_with = "lenient")]
     pub is_backgrounded: Option<bool>,
-    /// The run's stop was the adapter's, at an end its process outlived (a deploy, a restart, a crash; Grok), and `result` is
-    /// the note saying so. Present only then, and dropped by a new run.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub left_running: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     pub parent_agent_id: Option<String>,
     #[serde(default, deserialize_with = "lenient_int_opt")]
@@ -1187,6 +1183,11 @@ pub struct RuntimeSubagent {
     pub completed_at: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub updated_at: String,
+    /// The run's stop was the adapter's, at an end its process outlived (a deploy, a restart, a crash; Grok), and `result` is
+    /// the note saying so. Present only then, and dropped by a new run.
+    /// Last although TS declares it earlier: the fold adds it to a finished row, so it is the last key of the JSON.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub left_running: Option<bool>,
 }
 
 rt::string_enum! {

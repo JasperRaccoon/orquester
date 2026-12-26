@@ -895,6 +895,90 @@ fn task_stop_an_unknown_settled_or_driver_row_is_refused() {
     assert!(task_stop_refusal(&agents, "loop-1").is_some());
 }
 
+// --- what the TS suite leaves uncovered (expected values read off the TS fold) ---
+
+/// A row as it goes out: TS's key order, `leftRunning` last, and every odd field of a payload read as absent.
+#[test]
+fn a_row_goes_out_as_ts_writes_it() {
+    reset_activity_ids();
+    let agents = fold(&[
+        activity(
+            "task.started",
+            json!({
+                "taskId": " s1 ", "agentKind": "background", "description": " dev ", "isBackgrounded": "yes", "agentIndex": -1,
+                "attempt": null, "parentAgentId": null, "exitCode": 1.5,
+                "phases": [{ "index": 2, "title": "B" }, 7, { "index": 1, "title": " A " }, { "index": "x", "title": "C" }],
+                "runHandles": { "runId": " r ", "scriptPath": "/s" }
+            }),
+        ),
+        activity(
+            "task.progress",
+            json!({
+                "taskId": "s1", "isBackgrounded": false, "lastToolName": "Bash", "usage": { "totalTokens": -1 },
+                "typedUsage": { "totalTokens": 5, "toolUses": "2", "durationMs": 7 },
+                "runHandles": { "runId": "", "sessionUrl": "HTTPS://x/1" }
+            }),
+        ),
+        activity("tool.progress", json!({ "taskId": "s1", "toolName": "Bash" })),
+        activity("task.completed", json!({ "taskId": "s1", "status": "stopped", "summary": "left", "leftRunning": true, "exitCode": -9 })),
+    ]);
+    assert_eq!(
+        rt::json::stringify(&agents),
+        concat!(
+            r#"[{"id":"s1","kind":"workflow_agent","agentKind":"background","title":"dev","role":null,"model":null,"effort":null,"#,
+            r#""status":"interrupted","activationCount":1,"usage":{"totalTokens":5,"durationMs":7},"progress":null,"#,
+            r#""lastToolName":"Bash","result":"left","error":null,"outputFile":null,"exitCode":-9,"isBackgrounded":false,"#,
+            r#""parentAgentId":null,"agentIndex":null,"phaseIndex":null,"phaseTitle":null,"attempt":null,"workflowName":null,"#,
+            r#""phases":[{"index":1,"title":"A"},{"index":2,"title":"B"}],"#,
+            r#""runHandles":{"runId":"r","scriptPath":"/s","sessionUrl":"HTTPS://x/1"},"#,
+            r#""recentActivity":[{"at":"2026-01-01T00:00:02.000Z","summary":"▸ Bash"}],"firstSeenAt":"2026-01-01T00:00:01.000Z","#,
+            r#""startedAt":"2026-01-01T00:00:01.000Z","completedAt":"2026-01-01T00:00:04.000Z","#,
+            r#""updatedAt":"2026-01-01T00:00:04.000Z","leftRunning":true}]"#
+        )
+    );
+}
+
+/// Recent activity keeps the last six lines, and a summary is cut to 180 UTF-16 units, the ellipsis included.
+#[test]
+fn recent_activity_and_summaries_are_bounded() {
+    reset_activity_ids();
+    let long = format!("{}{}", "\u{1F600}".repeat(50), "é".repeat(81));
+    let mut summaries: Vec<String> = (0..7).map(|n| n.to_string()).collect();
+    summaries.push(long);
+    let rows: Vec<Row> =
+        summaries.iter().map(|summary| activity("task.progress", agent_task("t1", json!({ "summary": summary })))).collect();
+    let agents = fold(&rows);
+    let agent = by_id(&agents, "t1");
+    let cut = format!("{}{}…", "\u{1F600}".repeat(50), "é".repeat(79));
+    let lines: Vec<&str> = agent.recent_activity.iter().map(|entry| entry.summary.as_str()).collect();
+    assert_eq!(lines, ["2", "3", "4", "5", "6", cut.as_str()]);
+    assert_eq!(agent.progress.as_deref(), Some(cut.as_str()));
+}
+
+/// A nested coordinator its parent's end settles passes that end on to its own members only when it comes after the parent.
+#[test]
+fn a_nested_coordinator_cascades_only_after_its_parent() {
+    let wf = |id: &str, parent: Option<&str>| {
+        let mut payload = json!({ "taskType": "local_workflow" });
+        if let Some(parent) = parent {
+            payload["parentAgentId"] = parent.into();
+        }
+        activity("task.started", agent_task(id, payload))
+    };
+    for (nested_first, member) in [(false, Status::Completed), (true, Status::Running)] {
+        let mut rows = vec![wf("outer", None), wf("inner", Some("outer"))];
+        if nested_first {
+            rows.reverse();
+        }
+        rows.push(activity("task.started", agent_task("m", json!({ "parentAgentId": "inner" }))));
+        rows.push(activity("task.completed", agent_task("outer", json!({ "status": "completed" }))));
+        let agents = fold(&rows);
+        assert_eq!(by_id(&agents, "inner").status, Status::Completed);
+        assert_eq!(by_id(&agents, "inner").completed_at, by_id(&agents, "outer").completed_at);
+        assert_eq!(by_id(&agents, "m").status, member, "nested first: {nested_first}");
+    }
+}
+
 // --- the engine's invariant (no TS counterpart: the TS tests reach the engine only through the thread fold) ---
 
 const READS: [RosterOptions; 2] = [RosterOptions { session_live: None }, RosterOptions { session_live: Some(false) }];

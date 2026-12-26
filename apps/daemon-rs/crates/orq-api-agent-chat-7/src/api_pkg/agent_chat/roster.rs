@@ -249,10 +249,8 @@ fn fill_metadata(agent: &mut RuntimeSubagent, payload: &Map<String, Value>) {
         _ => {}
     }
     // Any integer: a shell killed by a signal reports a negative code.
-    if let Some(exit_code) = payload.get("exitCode").and_then(Value::as_number) {
-        if let Some(whole) = exit_code.as_i64().or_else(|| exit_code.as_f64().filter(|n| rt::num::is_integer(*n)).map(|n| n as i64)) {
-            agent.exit_code = Some(whole);
-        }
+    if let Some(exit_code) = payload.get("exitCode").and_then(rt::json::int) {
+        agent.exit_code = Some(exit_code);
     }
     if let Some(entries) = payload.get("phases").and_then(Value::as_array) {
         let mut phases: Vec<TaskWorkflowPhase> = entries
@@ -407,10 +405,10 @@ fn apply_task_row(cursor: &mut TaskCursor, task_id: &str, activity: &ThreadActiv
             } else if agent.status == RuntimeSubagentStatus::Idle || resumed || (retried && is_terminal(agent.status)) {
                 apply_status(agent, RuntimeSubagentStatus::Running, at);
             }
-            if let Some(description) = task_description(payload) {
-                if agent.title == agent.id {
-                    agent.title = description.to_owned();
-                }
+            if let Some(description) = task_description(payload)
+                && agent.title == agent.id
+            {
+                agent.title = description.to_owned();
             }
             agent.updated_at = at.to_owned();
         }
@@ -466,10 +464,11 @@ fn apply_task_row(cursor: &mut TaskCursor, task_id: &str, activity: &ThreadActiv
                 agent.error = Some(bounded(error));
             }
             // Provider end time beats ingestion time for the transition that actually settled the run.
-            if let Some(ended_at) = as_string(payload.get("endedAt")) {
-                if !was_terminal && is_terminal(agent.status) {
-                    agent.completed_at = Some(ended_at.to_owned());
-                }
+            if let Some(ended_at) = as_string(payload.get("endedAt"))
+                && !was_terminal
+                && is_terminal(agent.status)
+            {
+                agent.completed_at = Some(ended_at.to_owned());
             }
             agent.updated_at = at.to_owned();
         }
