@@ -130,3 +130,7 @@ fn body_of(request: &Request) -> Value {
 fn actor_in(request: &Request) -> SecretFilesActor {
     actor_of(Some(&request.get::<CallerPrincipal>("principal").unwrap_or(USER_PRINCIPAL)))
 }
+
+#[cfg(test)]
+#[path = "routes_test.rs"]
+mod routes_test;

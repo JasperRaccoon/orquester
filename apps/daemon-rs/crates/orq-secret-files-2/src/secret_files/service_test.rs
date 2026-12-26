@@ -1396,3 +1396,58 @@ async fn reset_re_reads_each_copy_right_before_overwriting_it() {
     let last = writes.last().unwrap();
     assert_eq!((last.path.as_str(), last.options.create_only), (b_env.as_str(), true));
 }
+
+// What the TS suite does not cover
+
+/// A field that is `null` is not one left out: TS defaults only `undefined`.
+#[rt::test]
+async fn a_null_field_is_refused_not_defaulted() {
+    let h = harness().await;
+    let a = h.add("a");
+    h.put(&format!("{a}/.env"), "KEY=one\n");
+    let source = || json!([from_clone(".env", &a)]);
+    refused(candidates(&h, json!({ "path": null })), SecretFilesErrorCode::InvalidPath).await;
+    refused(setup(&h, source(), json!(null)), SecretFilesErrorCode::InvalidRequest).await;
+    setup_env(&h, "a", &[".env"]).await;
+    refused(update_files(&h, json!({ "add": null, "exclude": [".env.x"] })), SecretFilesErrorCode::InvalidRequest).await;
+    refused(push(&h, json!({ "projectPath": a, "files": null })), SecretFilesErrorCode::InvalidRequest).await;
+    refused(push(&h, json!({ "projectPath": a, "expect": null })), SecretFilesErrorCode::InvalidRequest).await;
+}
+
+/// A reset stopped by an edit half way names what it already reset, and those keep their new baseline.
+#[rt::test]
+async fn a_reset_stopped_half_way_names_what_was_reset() {
+    let h = harness().await;
+    let (a, b) = (h.add("a"), h.add("b"));
+    let paths = [".env", ".env.one", ".env.two"];
+    for path in paths {
+        h.put(&format!("{a}/{path}"), "KEY=vault\n");
+        h.put(&format!("{b}/{path}"), "KEY=b\n");
+    }
+    setup_env(&h, "a", &paths).await;
+    // The last file is edited as the one before it is written.
+    let edit = |on: String, target: String, content: &'static str| {
+        let fs = h.fs.clone();
+        *h.fs.on_before_write.borrow_mut() = Some(Rc::new(move |abs| {
+            if abs == on {
+                fs.put(&target, content, FakePutOptions::default());
+            }
+        }));
+    };
+    edit(format!("{b}/.env.one"), format!("{b}/.env.two"), "KEY=edited\n");
+    let error = refused(reset(&h, json!({ "projectPath": b })), SecretFilesErrorCode::ContentChanged).await;
+    assert_eq!(error.message, ".env.two changed in b while it was being reset; it was left as it is (.env, .env.one were reset).");
+    let record = h.record();
+    for path in [".env", ".env.one"] {
+        h.holds(&format!("{b}/{path}"), "KEY=vault\n");
+        assert_eq!(baseline(&record, &b, path), Some(&file(&record, path).versions[0].id));
+    }
+    h.holds(&format!("{b}/.env.two"), "KEY=edited\n");
+    assert_eq!(baseline(&record, &b, ".env.two"), None);
+    assert_state(&last_vault(&h), "b", ".env.two", "modified");
+
+    h.put(&format!("{b}/.env"), "KEY=b\n");
+    edit(format!("{b}/.env"), format!("{b}/.env.two"), "KEY=again\n");
+    let error = refused(reset(&h, json!({ "projectPath": b, "files": [".env.two", ".env"] })), SecretFilesErrorCode::ContentChanged).await;
+    assert_eq!(error.message, ".env.two changed in b while it was being reset; it was left as it is (.env was reset).");
+}

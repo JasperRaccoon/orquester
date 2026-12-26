@@ -996,7 +996,7 @@ impl SecretFilesService {
         .await;
     }
 
-    // -- reads. Their arguments are what a caller sent, checked here: `Null` is TS's `undefined`.
+    // -- reads. Their arguments are what a caller sent, checked here.
 
     /// Every vault's summary.
     pub async fn list(self: &Rc<Self>) -> rt::Result<SecretVaultsResponse> {
@@ -1077,7 +1077,7 @@ impl SecretFilesService {
     pub async fn candidates(self: &Rc<Self>, query: &Value) -> rt::Result<SecretFileCandidatesResponse> {
         let (workspace, repo_key) = vault_id_of(query.get("workspace"), query.get("repoKey"))?;
         let single = match query.get("path") {
-            None | Some(Value::Null) => None,
+            None => None,
             Some(Value::String(path)) if path.is_empty() => None,
             path => Some(new_path_of(path)?),
         };

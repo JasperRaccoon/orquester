@@ -82,8 +82,19 @@ impl Host {
         store.load().await;
         store
     }
-    /// Started, idle.
+    /// Started, idle; without watches or timers.
     async fn service(&self, store: Rc<SecretVaultStore>) -> (Rc<SecretFilesService>, Rc<RefCell<Vec<SecretFilesChangedPayload>>>) {
+        let quiet = |options: &mut SecretFilesServiceOptions| {
+            options.watch = Some(Rc::new(|_, _, _| Ok(Rc::new(NoWatch))));
+            options.timers = Some(Rc::new(NoTimers));
+        };
+        self.service_with(store, quiet).await
+    }
+    async fn service_with(
+        &self,
+        store: Rc<SecretVaultStore>,
+        set: impl FnOnce(&mut SecretFilesServiceOptions),
+    ) -> (Rc<SecretFilesService>, Rc<RefCell<Vec<SecretFilesChangedPayload>>>) {
         let events = Rc::new(RefCell::new(Vec::new()));
         let (projects, published, root) = (self.projects.clone(), events.clone(), self.dir.join("workspaces"));
         let list_projects = move || -> LocalBoxFuture<'static, rt::Result<Vec<SecretFilesProject>>> {
@@ -97,8 +108,7 @@ impl Host {
         let enabled = Rc::new(|| -> LocalBoxFuture<'static, rt::Result<bool>> { Box::pin(async { Ok(true) }) });
         let mut options =
             SecretFilesServiceOptions::new(store, Rc::new(list_projects), enabled, Rc::new(|_| Subscription::new(|| {})), Rc::new(publish));
-        options.watch = Some(Rc::new(|_, _, _| Ok(Rc::new(NoWatch))));
-        options.timers = Some(Rc::new(NoTimers));
+        set(&mut options);
         options.workspaces_root = Some(Rc::new(move || root.clone()));
         options.logger = Some(silent());
         let service = SecretFilesService::new(options);
@@ -224,5 +234,52 @@ async fn an_unmanaged_file_keeps_its_history_on_disk_and_expect_pins_the_bytes()
     let refused = service.push(&of_vault(json!({ "projectPath": b, "expect": { ".env.local": seen } })), user).await.unwrap_err();
     assert_eq!(refused.code(), Some("CONTENT_CHANGED"));
     assert_eq!(read(&format!("{a}/.env.local")).await, "LOCAL=fake-local-2\n");
+    service.stop();
+}
+
+/// Not in the TS suite: the defaults (`fs.watch`, `stat`, the clock's timers) notice an edit, a directory that goes and the one that
+/// takes its place.
+#[rt::test]
+async fn the_hosts_own_watches_and_timers_drive_the_checks() {
+    let host = Host::new();
+    let a = host.clone("a").await;
+    let api = format!("{a}/api");
+    let conf = format!("{api}/.env");
+    fs::mkdir(&api, fs::MkdirOptions::default()).await.unwrap();
+    write(&conf, "API=one\n").await;
+    let published: Rc<RefCell<Deferred<()>>> = Rc::new(RefCell::new(Deferred::new()));
+    let next = published.clone();
+    let set = move |options: &mut SecretFilesServiceOptions| {
+        options.debounce_ms = Some(5);
+        let publish = options.publish.clone();
+        options.publish = Rc::new(move |payload| {
+            publish(payload)?;
+            next.replace(Deferred::new()).resolve(());
+            Ok(())
+        });
+    };
+    let (service, events) = host.service_with(host.store().await, set).await;
+    let request = of_vault(json!({ "files": [{ "path": "api/.env", "source": { "projectPath": a } }], "excluded": [] }));
+    service.setup(&request, SecretFilesActor::User).await.unwrap();
+    let state = || match events.borrow().last() {
+        Some(SecretFilesChangedPayload::Changed { vault }) => vault.clones[0].files.first().map(|file| file.state),
+        _ => None,
+    };
+    let until = async |wanted: SecretFileState| {
+        while state() != Some(wanted) {
+            let next = published.borrow().promise();
+            next.await;
+        }
+        // The watches are armed after the change is published.
+        service.idle().await;
+    };
+    write(&conf, "API=two\n").await;
+    until(SecretFileState::Modified).await;
+    fs::rm(&api, fs::RmOptions { recursive: true, ..Default::default() }).await.unwrap();
+    until(SecretFileState::MissingDir).await;
+    fs::mkdir(&api, fs::MkdirOptions::default()).await.unwrap();
+    until(SecretFileState::Deleted).await;
+    write(&conf, "API=one\n").await;
+    until(SecretFileState::Synced).await;
     service.stop();
 }
