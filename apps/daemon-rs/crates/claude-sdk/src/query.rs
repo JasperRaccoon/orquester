@@ -350,6 +350,9 @@ impl Core {
                 if let Some(message) = self.take(&line, &mut error_result)? {
                     self.deliver(message);
                 }
+                // Lines that came together are still taken one at a time, as a `for await` takes them: a reader that
+                // waits has each message before the request on the next line is asked of the callbacks.
+                rt::promise::after_microtasks(1).await;
             }
             tokio::select! {
                 biased;

@@ -526,6 +526,75 @@ async fn recorded_sessions_come_through_whole() {
     }
 }
 
+/// The CLI writes a tool's stream events and the request to run it in one go. A reader that keeps up has the events
+/// first; a request does not wait for one that does not. Both orders are the SDK's own, seen with the same chunk.
+#[rt::test(paused)]
+async fn lines_of_one_chunk_are_taken_one_at_a_time() {
+    for (reads, want) in [(true, "m1 m2 ask1 ask2 m3 answer m4 abort1 m5 ask3 m6"), (false, "ask1 ask2 answer abort1 ask3 m1 m2 m3 m4 m5 m6")] {
+        let log: Rc<RefCell<Vec<String>>> = Rc::default();
+        let asked = log.clone();
+        let options = Options {
+            can_use_tool: Some(can_use_tool(move |_, _, options| {
+                let log = asked.clone();
+                async move {
+                    log.borrow_mut().push(format!("ask{}", options.tool_use_id));
+                    options.signal.wait().await;
+                    log.borrow_mut().push(format!("abort{}", options.tool_use_id));
+                    Ok(None)
+                }
+            })),
+            ..Options::default()
+        };
+        let cli: Rc<RefCell<Option<Rc<FakeCli>>>> = Rc::default();
+        let started = cli.clone();
+        let spawner = FakeCli::spawner(move |cli| *started.borrow_mut() = Some(cli.clone()), |_, _| {});
+        let options = Options { path_to_claude_code_executable: Some("/x/claude".into()), spawn_claude_code_process: Some(spawner), ..options };
+        let q = query(QueryParams { prompt: Prompt::never(), options }).unwrap();
+        let cli = cli.take().unwrap();
+        let read = {
+            let (q, log) = (q.clone(), log.clone());
+            move || {
+                rt::spawn(async move {
+                    while let Ok(Some(message)) = q.next().await {
+                        log.borrow_mut().push(format!("m{}", Value::from(message)["n"]));
+                    }
+                })
+                .detach();
+            }
+        };
+        let read = if reads {
+            read();
+            None
+        } else {
+            Some(read)
+        };
+        let (usage, answered) = (q.get_context_usage(None), log.clone());
+        rt::spawn(async move {
+            if usage.await.is_ok() {
+                answered.borrow_mut().push("answer".into());
+            }
+        })
+        .detach();
+        rt::time::sleep(1).await;
+        let request = cli.frames().last().unwrap()["request_id"].clone();
+        let message = |n: u8| json!({ "type": "stream_event", "n": n });
+        let ask = |n: u8| json!({ "type": "control_request", "request_id": format!("r{n}"), "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": {}, "tool_use_id": n.to_string() } });
+        let answer = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request, "response": {} } });
+        let cancel = json!({ "type": "control_cancel_request", "request_id": "r1" });
+        let said = [message(1), message(2), ask(1), ask(2), message(3), answer, message(4), cancel, message(5), ask(3), message(6)];
+        cli.write(said.iter().map(|line| json::stringify(line) + "\n").collect::<String>());
+        rt::time::sleep(1).await;
+        if let Some(read) = read {
+            read();
+        }
+        rt::time::sleep(1).await;
+        assert_eq!(log.borrow().join(" "), want);
+        q.close();
+        cli.exit(Some(0), None);
+        rt::time::sleep(1).await;
+    }
+}
+
 /// The daemon's session tools: a real `McpServer` whose tools change under a running query.
 #[rt::test(paused)]
 async fn an_mcp_server_of_this_process_serves_the_cli() {
