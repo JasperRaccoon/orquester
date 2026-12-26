@@ -5,10 +5,10 @@ use super::{
 use indexmap::IndexMap;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 use orq_api_5::api_pkg::AgentProfileErrorCode;
-use rt::fs::{self, WatchOptions};
+use rt::fs::{self, FsWatcher, WatchOptions};
 use rt::json;
-use rt::process::{SIGKILL, SIGTERM, exec_file};
-use rt::promise::Deferred;
+use rt::process::{self, SIGKILL, SIGTERM, exec_file};
+use rt::promise::{Deferred, Promise};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Env, os, path};
 
@@ -29,6 +29,15 @@ async fn fake_cli(body: &str) -> FakeCli {
 }
 fn run(bin: &str, args: &[&str], timeout_ms: i64) -> AgentCliRun {
     AgentCliRun { bin: bin.to_owned(), args: args.iter().map(|arg| (*arg).to_owned()).collect(), timeout_ms, ..AgentCliRun::default() }
+}
+/// Settles once something is written in `dir`; close the watcher afterwards.
+fn first_change(dir: &str) -> (FsWatcher, Promise<()>) {
+    let changed = Deferred::<()>::new();
+    let promise = changed.promise();
+    let watcher = fs::watch(dir, WatchOptions::default(), move |_| {
+        changed.resolve(());
+    });
+    (watcher.unwrap(), promise)
 }
 fn vars(pairs: &[(&str, &str)]) -> IndexMap<String, String> {
     pairs.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
@@ -132,16 +141,11 @@ async fn a_child_that_ignores_sigterm_is_sigkilled_after_the_grace_period() {
         r#"process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(args[0], "ready"); setInterval(() => {}, 1000);"#,
     )
     .await;
-    let ready = Deferred::<()>::new();
-    let seen = ready.clone();
-    let watcher = fs::watch(&cli.root, WatchOptions::default(), move |_| {
-        seen.resolve(());
-    })
-    .unwrap();
+    let (watcher, ready) = first_change(&cli.root);
     let args = [path::join(&[&cli.root, "ready"])];
     let pending = rt::spawn(run_agent_cli(AgentCliRun { kill_grace_ms: Some(100), ..run(&cli.bin, &[&args[0]], 30_000) }));
     // SIGTERM is ignored before the deadline can fire, even on a loaded host.
-    let started = rt::time::timeout(10_000, ready.promise()).await;
+    let started = rt::time::timeout(10_000, ready).await;
     watcher.close();
     tokio::time::pause();
     rt::time::advance(30_000).await;
@@ -151,6 +155,60 @@ async fn a_child_that_ignores_sigterm_is_sigkilled_after_the_grace_period() {
     assert!(started.is_some(), "the child never got ready");
     assert!(result.timed_out);
     assert_eq!(result.signal, Some(SIGKILL));
+}
+
+/// Not in the TS suite: a CLI that ended and left a helper of its group holding the output is waited for until the deadline, which
+/// then ends the helper.
+#[rt::test]
+async fn a_deadline_reaches_the_helper_an_ended_cli_left_in_its_group() {
+    // The helper gets ready once its parent is gone.
+    let cli = fake_cli(
+        r#"const helper = `const parent = ${process.pid}; const poll = setInterval(() => {
+          if (process.ppid === parent) return;
+          clearInterval(poll); require("node:fs").writeFileSync(process.argv[1], "ready"); setInterval(() => {}, 1000);
+        }, 5);`;
+        require("node:child_process").spawn(process.execPath, ["-e", helper, args[0]], { stdio: "inherit" }).unref();"#,
+    )
+    .await;
+    let (watcher, ready) = first_change(&cli.root);
+    let marker = path::join(&[&cli.root, "ready"]);
+    let pending = rt::spawn(run_agent_cli(run(&cli.bin, &[&marker], 30_000)));
+    let started = rt::time::timeout(10_000, ready).await;
+    watcher.close();
+    tokio::time::pause();
+    rt::time::advance(30_000).await;
+    tokio::time::resume();
+    let result = rt::time::timeout(10_000, pending).await.expect("the helper was not ended").unwrap();
+    assert!(started.is_some(), "the helper never got ready");
+    assert_eq!((result.timed_out, result.code, result.signal), (true, Some(0), None));
+}
+
+/// Not in the TS suite: a helper that left the group and holds the output cannot keep a timed-out run pending.
+#[rt::test]
+async fn a_helper_that_escaped_the_group_does_not_hold_a_timed_out_run() {
+    let cli = fake_cli(
+        r#"const helper = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "inherit" });
+        const { mkdirSync, writeFileSync } = require("node:fs");
+        writeFileSync(args[0], String(helper.pid)); mkdirSync(args[1]); setInterval(() => {}, 1000);"#,
+    )
+    .await;
+    let (pid_file, watched) = (path::join(&[&cli.root, "pid"]), path::join(&[&cli.root, "watched"]));
+    fs::mkdir(&watched, Default::default()).await.unwrap();
+    let (watcher, ready) = first_change(&watched);
+    let pending = rt::spawn(run_agent_cli(run(&cli.bin, &[&pid_file, &path::join(&[&watched, "ready"])], 30_000)));
+    let started = rt::time::timeout(10_000, ready).await;
+    watcher.close();
+    tokio::time::pause();
+    rt::time::advance(30_000).await;
+    tokio::time::resume();
+    let result = rt::time::timeout(10_000, pending).await;
+    // Alive until here: it was the pipes' closing that ended the run.
+    let helper: i64 = fs::read_file_to_string(&pid_file).await.unwrap().parse().unwrap();
+    let ended = process::kill(helper, SIGKILL);
+    assert!(started.is_some(), "the helper never got ready");
+    let result = result.expect("the run is still pending").unwrap();
+    assert_eq!((result.timed_out, result.code, result.signal), (true, None, Some(SIGTERM)));
+    assert!(ended.is_ok(), "the helper had left the group");
 }
 
 /// output is capped per stream with a marker, and the child is still drained to its exit
