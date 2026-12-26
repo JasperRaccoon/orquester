@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use indexmap::IndexMap;
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentAuthCapabilities {
@@ -22,7 +22,7 @@ pub struct AgentAuthCapabilities {
 pub struct AgentCapabilities {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub auth: Option<AgentAuthCapabilities>,
     /// Whether the agent supports `session/load`.
@@ -125,7 +125,7 @@ pub struct AudioContent {
     pub mime_type: String,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuthCapabilities {
@@ -155,7 +155,7 @@ pub struct AuthenticateResponse {
     pub meta: Option<Value>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuthEnvVar {
@@ -220,7 +220,7 @@ pub struct AuthMethodAgent {
     pub name: String,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuthMethodEnvVar {
@@ -243,14 +243,14 @@ pub struct AuthMethodEnvVar {
     pub vars: Vec<AuthEnvVar>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuthMethodTerminal {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
     /// Additional arguments to pass when running the agent binary for terminal auth.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     /// Optional description providing more details about this authentication method.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
@@ -337,7 +337,7 @@ pub struct CancelNotification {
     pub session_id: SessionId,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CancelRequestNotification {
@@ -354,10 +354,10 @@ pub struct CancelRequestNotification {
 pub struct ClientCapabilities {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub auth: Option<AuthCapabilities>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub elicitation: Option<Option<ElicitationCapabilities>>,
     /// File system capabilities supported by the client.
@@ -427,7 +427,7 @@ impl<'de> Deserialize<'de> for ClientResponse {
     }
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CloseSessionRequest {
@@ -438,7 +438,7 @@ pub struct CloseSessionRequest {
     pub session_id: SessionId,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CloseSessionResponse {
@@ -513,12 +513,12 @@ pub struct ContentChunk {
     /// A single item of content
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub content: ContentBlock,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub message_id: Option<Option<String>>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Cost {
@@ -537,7 +537,7 @@ pub struct CreateTerminalRequest {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
     /// Array of command arguments.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     /// The command to execute.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
@@ -546,7 +546,7 @@ pub struct CreateTerminalRequest {
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub cwd: Option<Option<String>>,
     /// Environment variables for the command.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
     pub env: Option<Vec<EnvVariable>>,
     /// Maximum number of output bytes to retain.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
@@ -595,7 +595,7 @@ pub struct Diff {
     pub path: String,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ElicitationAcceptAction {
@@ -604,7 +604,7 @@ pub struct ElicitationAcceptAction {
     pub content: Option<Option<IndexMap<String, ElicitationContentValue>>>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action")]
 pub enum ElicitationAction {
@@ -635,7 +635,7 @@ impl Default for ElicitationAction {
     }
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ElicitationCapabilities {
@@ -649,7 +649,7 @@ pub struct ElicitationCapabilities {
     pub url: Option<Option<ElicitationUrlCapabilities>>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ElicitationCompleteNotification {
@@ -674,7 +674,7 @@ impl Default for ElicitationContentValue {
     }
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ElicitationFormCapabilities {
@@ -682,7 +682,7 @@ pub struct ElicitationFormCapabilities {
     pub meta: Option<Value>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ElicitationFormMode {
@@ -691,7 +691,7 @@ pub struct ElicitationFormMode {
     pub requested_schema: ElicitationSchema,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 pub type ElicitationId = String;
 
 /// Property schema for elicitation form fields.
@@ -731,7 +731,7 @@ impl Default for ElicitationPropertySchema {
     }
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode")]
 pub enum ElicitationRequest {
@@ -759,7 +759,7 @@ impl Default for ElicitationRequest {
     }
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ElicitationResponse {
@@ -817,7 +817,7 @@ impl Default for ElicitationStringType {
     }
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ElicitationUrlCapabilities {
@@ -825,7 +825,7 @@ pub struct ElicitationUrlCapabilities {
     pub meta: Option<Value>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ElicitationUrlMode {
@@ -936,7 +936,7 @@ pub struct FileSystemCapabilities {
     pub write_text_file: Option<bool>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ForkSessionRequest {
@@ -946,14 +946,14 @@ pub struct ForkSessionRequest {
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cwd: String,
     /// List of MCP servers to connect to for this session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
     pub mcp_servers: Option<Vec<McpServer>>,
     /// The ID of the session to fork.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub session_id: SessionId,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ForkSessionResponse {
@@ -962,7 +962,7 @@ pub struct ForkSessionResponse {
     /// Initial session configuration options if supported by the Agent.
     #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub config_options: Option<Value>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub models: Option<Option<SessionModelState>>,
     /// Initial mode state if supported by the Agent See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes)
@@ -1050,7 +1050,7 @@ pub struct InitializeResponse {
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub agent_info: Option<Option<Implementation>>,
     /// Authentication methods supported by the agent.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
     pub auth_methods: Option<Vec<AuthMethod>>,
     /// The protocol version the client specified if supported by the agent, or the latest protocol version supported by the agent.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
@@ -1154,7 +1154,7 @@ pub struct LoadSessionResponse {
     /// Initial session configuration options if supported by the Agent.
     #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub config_options: Option<Value>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub models: Option<Option<SessionModelState>>,
     /// Initial mode state if supported by the Agent See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes)
@@ -1162,7 +1162,7 @@ pub struct LoadSessionResponse {
     pub modes: Option<Option<SessionModeState>>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LogoutCapabilities {
@@ -1170,7 +1170,7 @@ pub struct LogoutCapabilities {
     pub meta: Option<Value>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LogoutRequest {
@@ -1178,7 +1178,7 @@ pub struct LogoutRequest {
     pub meta: Option<Value>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LogoutResponse {
@@ -1282,10 +1282,10 @@ pub struct McpServerStdio {
     pub name: String,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 pub type ModelId = String;
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelInfo {
@@ -1369,7 +1369,7 @@ pub struct NewSessionResponse {
     /// Initial session configuration options if supported by the Agent.
     #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub config_options: Option<Value>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub models: Option<Option<SessionModelState>>,
     /// Initial mode state if supported by the Agent See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes)
@@ -1518,7 +1518,7 @@ pub struct PromptCapabilities {
 pub struct PromptRequest {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub message_id: Option<Option<String>>,
     /// The blocks of content that compose the user's message.
@@ -1538,10 +1538,10 @@ pub struct PromptResponse {
     /// Indicates why the agent stopped processing the turn.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub stop_reason: StopReason,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub usage: Option<Option<Usage>>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub user_message_id: Option<Option<String>>,
 }
@@ -1689,7 +1689,7 @@ pub struct ResourceLink {
     pub uri: String,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ResumeSessionRequest {
@@ -1699,14 +1699,14 @@ pub struct ResumeSessionRequest {
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cwd: String,
     /// List of MCP servers to connect to for this session.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
     pub mcp_servers: Option<Vec<McpServer>>,
     /// The ID of the session to resume.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub session_id: SessionId,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ResumeSessionResponse {
@@ -1715,7 +1715,7 @@ pub struct ResumeSessionResponse {
     /// Initial session configuration options if supported by the Agent.
     #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub config_options: Option<Value>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub models: Option<Option<SessionModelState>>,
     /// Initial mode state if supported by the Agent See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes)
@@ -1754,21 +1754,21 @@ pub struct SelectedPermissionOutcome {
 pub struct SessionCapabilities {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub close: Option<Option<SessionCloseCapabilities>>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub fork: Option<Option<SessionForkCapabilities>>,
     /// Whether the agent supports `session/list`.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub list: Option<Option<SessionListCapabilities>>,
-    /// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+    /// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub resume: Option<Option<SessionResumeCapabilities>>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionCloseCapabilities {
@@ -1776,7 +1776,7 @@ pub struct SessionCloseCapabilities {
     pub meta: Option<Value>,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SessionConfigBoolean {
@@ -1903,7 +1903,7 @@ impl<'de> Deserialize<'de> for SessionConfigSelectOptions {
 /// Unique identifier for a session configuration option value.
 pub type SessionConfigValueId = String;
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionForkCapabilities {
@@ -1973,7 +1973,7 @@ pub struct SessionMode {
 /// Unique identifier for a Session Mode.
 pub type SessionModeId = String;
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SessionModelState {
@@ -2015,7 +2015,7 @@ pub struct SessionNotification {
     pub update: SessionUpdate,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionResumeCapabilities {
@@ -2141,7 +2141,7 @@ pub struct SetSessionConfigOptionResponse {
     pub config_options: Value,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SetSessionModelRequest {
@@ -2155,7 +2155,7 @@ pub struct SetSessionModelRequest {
     pub session_id: SessionId,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SetSessionModelResponse {
@@ -2515,7 +2515,7 @@ pub struct UntitledMultiSelectItems {
     pub r#type: ElicitationStringType,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Usage {
@@ -2539,7 +2539,7 @@ pub struct Usage {
     pub total_tokens: i64,
 }
 
-/// *UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
+/// **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UsageUpdate {

@@ -20,5 +20,11 @@ fn nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Opti
     Ok(if value.is_null() { Some(None) } else { serde_json::from_value(value).ok().map(Some) })
 }
 
+/// `x?: ReadonlyArray<T>`, tolerated: an entry of the wrong shape is dropped and the others stay, what is no array is `None`.
+fn optional_vec<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok(if value.is_array() { rt::serde_ext::lenient_vec(value).ok() } else { None })
+}
+
 #[cfg(test)]
 mod frames_test;

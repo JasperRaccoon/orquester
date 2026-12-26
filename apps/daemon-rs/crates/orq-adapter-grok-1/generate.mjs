@@ -42,7 +42,7 @@ for (const sf of Object.values(sources)) for (const s of sf.statements) if (ts.i
 const docs = (n, pad = "") => {
   const text = n.getSourceFile().text, at = (ts.getLeadingCommentRanges(text, n.getFullStart()) ?? []).filter(r => text.startsWith("/**", r.pos)).pop();
   if (!at) return "";
-  const lines = text.slice(at.pos + 3, at.end - 2).split("\n").map(l => l.replace(/^\s*\*? ?/, "").trimEnd());
+  const lines = text.slice(at.pos + 3, at.end - 2).split("\n").map(l => l.replace(/^\s*(?:\*(?!\*))? ?/, "").trimEnd());
   while (lines.length && !lines[0]) lines.shift(); while (lines.length && !lines.at(-1)) lines.pop();
   return lines.map(l => `${pad}///${l ? " " + l.replace(/\{@link (\S+?)\}/g, "`$1`").replace(/\[(?=[^\]]*\](?!\())/g, "\\[") : ""}\n`).join("");
 };
@@ -96,7 +96,8 @@ function struct(name, members, doc, tag = null) { // `tag`: the key a tagged uni
     if ((isCamel ? camel(k) : snake(k)) !== k) attrs.push(`rename = "${k}"`);
     if (t === "Value") { if (optional) attrs.push(`deserialize_with = "rt::serde_ext::present"`); }
     else if (optional && nullable) attrs.push(`deserialize_with = "super::nullable"`);
-    else attrs.push(`deserialize_with = "rt::serde_ext::${!optional && t.startsWith("Vec<") ? "lenient_vec" : "lenient"}"`);
+    else if (t.startsWith("Vec<")) attrs.push(`deserialize_with = "${optional ? "super::optional_vec" : "rt::serde_ext::lenient_vec"}"`);
+    else attrs.push(`deserialize_with = "rt::serde_ext::lenient"`);
     if (optional) { attrs.push(`skip_serializing_if = "Option::is_none"`); t = nullable && t !== "Value" ? `Option<Option<${t}>>` : `Option<${t}>`; }
     else if (nullable && t !== "Value") throw new Error(`${name}.${k}: required and nullable`);
     body += (k === "_meta" ? "" : docs(m, "    ")) + (attrs.length ? `    #[serde(${attrs.join(", ")})]\n` : "") + `    pub ${ident(k)}: ${t},\n`;

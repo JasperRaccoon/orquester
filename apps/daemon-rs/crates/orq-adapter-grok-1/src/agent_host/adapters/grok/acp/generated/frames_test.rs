@@ -51,3 +51,13 @@ fn odd_frames_are_tolerated() {
     let resource: EmbeddedResourceResource = serde_json::from_value(json!({ "uri": "u", "blob": "b" })).unwrap();
     assert!(matches!(resource, EmbeddedResourceResource::Blob(_)));
 }
+
+/// an odd entry of an optional list costs only itself
+#[test]
+fn an_odd_entry_of_an_optional_list_costs_only_itself() {
+    let methods = |list: Value| serde_json::from_value::<InitializeResponse>(json!({ "protocolVersion": 1, "authMethods": list })).unwrap().auth_methods;
+    let kept = methods(json!(["odd", { "id": "cached_token", "name": 7 }])).unwrap();
+    assert!(matches!(kept.as_slice(), [AuthMethod::Agent(method)] if method.id == "cached_token"));
+    assert_eq!(methods(json!([])), Some(Vec::new()));
+    assert_eq!(methods(json!("none")), None);
+}
