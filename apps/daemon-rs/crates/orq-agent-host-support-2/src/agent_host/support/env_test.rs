@@ -185,3 +185,18 @@ fn a_claude_child_gets_the_todo_tools_unless_the_launcher_env_set_them() {
         assert_eq!(get(&build_provider_env(base(adapter)), NAME), None, "{adapter}");
     }
 }
+
+/// Not in the TS suite: Antigravity's denylist ignores case, and no account home is bound for it.
+#[test]
+fn antigravity_drops_its_credentials_in_any_case_and_binds_no_home() {
+    let env = build_provider_env(BuildProviderEnvInput {
+        account_home_dir: Some("/accounts/agy/home".into()),
+        extra_env: extra(&[("gemini_api_key", "secret"), ("GEMINI_HOME", "/elsewhere"), ("GEMINI_MODEL", "pro")]),
+        ..base(AgentAdapterId::Antigravity)
+    });
+    assert_eq!(get(&env, "gemini_api_key"), None);
+    assert_eq!(get(&env, "GEMINI_HOME"), None);
+    assert_eq!(get(&env, "GEMINI_MODEL"), Some("pro"));
+    // The other adapters' lists are matched as they are spelled.
+    assert_eq!(get(&with_extra(AgentAdapterId::Grok, &[("xai_api_key", "kept")]), "xai_api_key"), Some("kept"));
+}

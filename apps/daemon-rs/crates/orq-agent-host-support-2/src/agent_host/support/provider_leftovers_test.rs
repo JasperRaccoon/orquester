@@ -9,8 +9,11 @@ const OTHER: &str = "PATH=/bin\0ORQUESTER_AGENT_LAUNCH=launch-b\0";
 const BROWSER_DAEMON: &str = "PATH=/bin\0ORQUESTER_AGENT_LAUNCH=launch-a\0AGENT_BROWSER_DAEMON=1\0";
 
 #[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
+struct Warnings(RefCell<Vec<String>>, RefCell<Vec<String>>);
 impl ProviderLeftoversLogger for Warnings {
+    fn debug(&self, line: &str) {
+        self.1.borrow_mut().push(line.to_owned());
+    }
     fn warn(&self, line: &str) {
         self.0.borrow_mut().push(line.to_owned());
     }
@@ -53,6 +56,7 @@ async fn a_cli_that_leads_its_group_stops_its_marked_members() {
     assert_eq!(*proc.signals.borrow(), [(901, SIGTERM)]);
     assert!(proc.table.borrow().contains_key(&902), "the shared agent-browser daemon survives");
     assert!(warnings.0.borrow().is_empty());
+    assert_eq!(*warnings.1.borrow(), ["test: stopped what the agent left running { found: 1, terminated: 1, killed: 0 }"]);
 }
 
 /// a CLI in the host's group: only its helpers, recorded at its first init, are stopped — never the user's later work

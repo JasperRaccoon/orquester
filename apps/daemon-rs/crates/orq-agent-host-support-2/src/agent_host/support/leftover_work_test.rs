@@ -80,6 +80,18 @@ async fn a_foreign_file_reads_as_nothing_entry_by_entry() {
     assert_eq!(read_leftover_work(&path).await.len(), 1, "and is replaced by the next record");
 }
 
+/// Not in the TS suite: as there, a recorded starttime that is no whole number matches no live leader.
+#[rt::test]
+async fn a_fractional_starttime_matches_no_live_leader() {
+    let (_dir, path) = scratch();
+    let file = json!({ "version": 1, "launches": [{ "launchId": "l", "sessions": [{ "sid": 200, "leaderStarttime": 20.5 }] }] });
+    fs::write_file(&path, file.to_string()).await.unwrap();
+    let environ = "ORQUESTER_AGENT_LAUNCH=l\0".to_owned();
+    let proc = mock_proc([(200, KernelProcess { environ, starttime: 20, sid: 200, ..Default::default() })]);
+    assert_eq!(sweep_leftover_work(&path, SweepLeftoverWorkOptions::default()).await, swept(0, 0, 0));
+    assert!(proc.signals.borrow().is_empty());
+}
+
 /// a record never recreates a thread directory that is gone — no ghost thread at the next boot
 #[rt::test]
 async fn a_record_never_recreates_a_thread_directory() {

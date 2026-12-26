@@ -60,7 +60,9 @@ fn pid(value: &Value) -> Option<i64> {
 
 fn parse_session(value: &Value) -> Option<RecordedSession> {
     let sid = pid(value.get("sid")?)?;
-    let leader_starttime = value.get("leaderStarttime")?.as_f64().filter(|number| number.is_finite())? as i64;
+    let starttime = value.get("leaderStarttime")?.as_f64().filter(|number| number.is_finite())?;
+    // A fraction is no process's starttime: kept as one that matches none, never cut to one that could.
+    let leader_starttime = if num::is_integer(starttime) { starttime as i64 } else { -1 };
     Some(RecordedSession { sid, leader_starttime })
 }
 
