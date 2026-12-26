@@ -3705,6 +3705,7 @@ dependencies = [
  "fastify",
  "indexmap",
  "orq-agent-chat-1",
+ "orq-agent-chat-2",
  "orq-agent-chat-5",
  "orq-api-5",
  "orq-api-agent-chat-13",
@@ -3716,6 +3717,8 @@ dependencies = [
  "orq-desktops-automation-1",
  "orq-devices-1",
  "orq-html-preview-1",
+ "orq-mcp-1",
+ "orq-mcp-2",
  "orq-mcp-3",
  "orq-root-3",
  "orq-root-5",
@@ -4393,7 +4396,9 @@ dependencies = [
 name = "orq-workflows-4"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-api-5",
+ "orq-boxes-remote-2",
  "orq-contracts-1",
  "orq-root-3",
  "orq-workflows-1",
@@ -4403,7 +4408,6 @@ dependencies = [
  "orq-workflows-agent-3",
  "orq-workflows-triggers-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
