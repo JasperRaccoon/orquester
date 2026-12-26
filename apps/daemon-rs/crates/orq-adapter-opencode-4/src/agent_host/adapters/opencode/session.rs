@@ -489,6 +489,9 @@ impl OpenCodeThreadSession {
         // this session be collected as soon as it stops, rather than for as long as the project keeps any thread open.
         let (watched, mut exited, mut closed) = (session.clone(), server.exited.clone(), session.closed_signal());
         rt::spawn(async move {
+            // A server that is gone already ends the session only once `ready` is said and the caller has it, as a promise's callbacks would: it
+            // keeps the session it is given, and `on_closed` is what drops it.
+            rt::promise::after_microtasks(3).await;
             let outcome = std::future::poll_fn(|cx| match Pin::new(&mut exited).poll(cx) {
                 Poll::Ready(reason) => Poll::Ready(Some(reason)),
                 Poll::Pending => Pin::new(&mut closed).poll(cx).map(|()| None),
@@ -2209,7 +2212,7 @@ impl OpenCodeThreadSession {
             }
             None => {
                 let snapshot = self.read_snapshot().await?;
-                let target_index = (snapshot.turns.len() as i64 - num_turns).max(0);
+                let target_index = (snapshot.turns.len() as i64).saturating_sub(num_turns).max(0);
                 match snapshot.turns.get(target_index as usize) {
                     Some(turn) => turn.id.clone(),
                     None => return Ok(snapshot),

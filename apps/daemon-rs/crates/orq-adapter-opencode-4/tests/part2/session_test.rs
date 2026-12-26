@@ -2617,6 +2617,20 @@ async fn interrupt_withdraws_every_parked_card() {
     assert_eq!(closings_of(&harness, "per_1").len(), 1, "the stop finds nothing left to close");
 }
 
+/// The server went while the event stream connected: the caller has its `ready` session before that session ends and says it closed.
+#[rt::test(paused)]
+async fn server_gone_during_the_start_ends_the_session_after_it_is_given() {
+    let harness = Harness::new();
+    harness.kill_server();
+    // The adapter starts it on a task of its own: what it finds when it is handed the session.
+    let caller = harness.clone();
+    let (session, types, closed) = rt::spawn(async move { (caller.start().await, caller.types(), caller.closed.get()) }).await;
+    assert_eq!((types.join(" ").as_str(), closed), ("session.started thread.started session.state.changed", 0));
+    harness.wait_for("session.exited").await;
+    session.closed_signal().await;
+    assert_eq!((reads(&session).0.as_str(), harness.closed.get(), harness.released.get()), ("error", 1, 1));
+}
+
 /// a dead server withdraws every parked card once, before session.exited
 #[rt::test(paused)]
 async fn dead_server_withdraws_every_parked_card() {
