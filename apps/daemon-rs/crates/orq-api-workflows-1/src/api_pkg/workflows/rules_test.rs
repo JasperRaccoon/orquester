@@ -210,3 +210,76 @@ async fn switch_falls_back_to_default_or_nothing() {
     none.fallback = false;
     assert_eq!(evaluate_switch_async(&none, &context(), &matcher()).await.handle, None);
 }
+
+/// Port: the whole text of the warnings, and the pattern and flags the matcher is handed (`None`: it is not asked).
+#[rt::test]
+async fn warning_texts_and_match_jobs() {
+    let ctx = ExpressionContext {
+        input: Some(json!({"s": "İΣ aΣ\r\nß😀", "list": [1, 2, null]})),
+        secrets: [("TOKEN", "s3cret-value"), ("A_", "abcd1234"), ("x y", "abcd1234")].map(|(name, value)| (name.to_owned(), value.to_owned())).into(),
+        ..Default::default()
+    };
+    for (left, op, right, result, warnings, job) in [
+        ("{{ input.s }}", Gt, "1", false, &["Rule \"gt\": \"İΣ aΣ\r\nß😀\" is not a number"], None),
+        ("1", Gt, "z", false, &[r#"Rule "gt": "z" is not a number"#], None),
+        ("abcd1234 zz", Lt, "1", false, &[r#"Rule "lt": "«secret:A_» zz" is not a number"#], None),
+        ("{{ input.nope }}", Gt, "1", false, &["{{ input.nope }} is empty: nothing at input.nope", r#"Rule "gt": "" is not a number"#], None),
+        ("5.", Equals, "+5", true, &[], None),
+        ("1.e2", Equals, "100", true, &[], None),
+        ("{{ input.list }}", Contains, "null", true, &[], None),
+        ("{{ input.list }}", Contains, "2.0", true, &[], None),
+        ("1e999", Gt, "1", false, &[r#"Rule "gt": "1e999" is not a number"#], None),
+        ("x", Matches, "(a", false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /(a/: Unterminated group"#], None),
+        ("x", Matches, "/(a/i", false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /(a/i: Unterminated group"#], None),
+        ("x", Matches, "/a/qx", false, &[r#"Rule "matches": the pattern is refused — unknown regular-expression flags "qx""#], None),
+        ("x", Matches, "", true, &[], Some(("(?:)", ""))),
+        ("x", Matches, "//", true, &[], Some(("(?:)", ""))),
+        ("X", Matches, "/x/yiig", true, &[], Some(("x", "i"))),
+        ("a/b", Matches, "a/b", true, &[], Some(("a/b", ""))),
+        ("a\nb", Matches, "a\nb", true, &[], Some(("a\nb", ""))),
+        ("x", Matches, "(a+)+", false, &[r#"Rule "matches": the pattern is refused — nested quantifiers (like (a+)+ or (.*)*) can take forever to match"#], None),
+        ("x", Matches, "(a|)+", false, &[r#"Rule "matches": the pattern is refused — a repeated alternation (like (a|aa)*) can take forever to match"#], None),
+        ("x", Matches, "(a|A)+", false, &[r#"Rule "matches": the pattern is refused — a repeated alternation (like (a|aa)*) can take forever to match"#], None),
+        ("x", Matches, "(😀|😁)+", false, &[r#"Rule "matches": the pattern is refused — a repeated alternation (like (a|aa)*) can take forever to match"#], None),
+        ("x", Matches, "(?:é|a)+", false, &[], Some(("(?:é|a)+", ""))),
+        ("x", Matches, "(?<n>foo|bar)*", true, &[], Some(("(?<n>foo|bar)*", ""))),
+        ("x", Matches, "(?=a|b)*", false, &[r#"Rule "matches": the pattern is refused — a repeated alternation (like (a|aa)*) can take forever to match"#], None),
+        ("x", Matches, "a**", false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /a**/: Nothing to repeat"#], None),
+        ("x", Matches, r#"(a)\1"#, false, &[r#"Rule "matches": the pattern is refused — backreferences are not allowed"#], None),
+        ("x", Matches, "[z-a]", false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /[z-a]/: Range out of order in character class"#], None),
+        ("x", Matches, r#"/\q/u"#, false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /\q/u: Invalid escape"#], None),
+        ("x", Matches, "a{2,1}", false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /a{2,1}/: numbers out of order in {} quantifier"#], None),
+        ("x", Matches, ")", false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /)/: Unmatched ')'"#], None),
+        ("x", Matches, "[a", false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /[a/: Unterminated character class"#], None),
+        ("x", Matches, r#"\"#, false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /\/: \ at end of pattern"#], None),
+        ("x", Matches, "(?<a>x)(?<a>y)", false, &[r#"Rule "matches": the pattern is refused — Invalid regular expression: /(?<a>x)(?<a>y)/: Duplicate capture group name"#], None),
+        ("", Matches, "/^$/m", true, &[], Some(("^$", "m"))),
+    ] as [Case; 34] {
+        let jobs: Rc<std::cell::RefCell<Vec<RuleMatchJob>>> = Rc::default();
+        let (seen, answer) = (jobs.clone(), matcher());
+        let recording: RuleMatcher = Rc::new(move |job| {
+            seen.borrow_mut().push(job.clone());
+            answer(job)
+        });
+        let evaluated = evaluate_rule_async(&rule(left, op, right), &ctx, &recording).await;
+        assert_eq!(evaluated, RuleEvaluation { result, warnings: warnings.iter().map(|w| (*w).to_owned()).collect() }, "{left} {op} {right}");
+        let jobs = jobs.borrow();
+        assert_eq!(jobs.iter().map(|job| (job.source.as_str(), job.flags.as_str())).collect::<Vec<_>>(), job.into_iter().collect::<Vec<_>>(), "{right}");
+    }
+}
+/// Left, operator, right; the answer, its warnings, the job.
+type Case = (&'static str, RuleOperator, &'static str, bool, &'static [&'static str], Option<(&'static str, &'static str)>);
+
+/// Port: a matcher's warning is kept, and its error becomes one; a pattern over the cap is refused with its reason.
+#[rt::test]
+async fn matcher_warnings_and_errors() {
+    let slow: RuleMatcher = Rc::new(|_| Box::pin(async { Ok(RuleMatchAnswer { result: false, warning: Some("too slow".into()) }) }));
+    let broken: RuleMatcher = Rc::new(|_| Box::pin(async { Err(rt::Error::new("no worker")) }));
+    let missing = "{{ input.nope }} is empty: nothing at input.nope";
+    for (matcher, warning) in [(&slow, "too slow"), (&broken, "Rule \"matches\": the pattern could not be evaluated — no worker")] {
+        let evaluated = evaluate_rule_async(&rule("{{ input.nope }}", Matches, "a"), &context(), matcher).await;
+        assert_eq!(evaluated, RuleEvaluation { result: false, warnings: vec![missing.into(), warning.into()] });
+    }
+    let long = evaluate(rule("x", Matches, "a".repeat(1001).as_str())).await;
+    assert_eq!(long.warnings, ["Rule \"matches\": the pattern is refused — the pattern is longer than 1000 characters"]);
+}

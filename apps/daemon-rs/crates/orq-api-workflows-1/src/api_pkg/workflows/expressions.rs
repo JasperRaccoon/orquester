@@ -227,7 +227,8 @@ pub struct ParsedTemplate {
     pub errors: Vec<TemplateParseError>,
 }
 
-/// One block's entry under `nodes`. Its key order is the engine's (`{{ nodes.X | json }}` shows it).
+/// One block's entry under `nodes`. Its key order is the engine's (`{{ nodes.X | json }}` shows it), which always sets
+/// `output`: `None` is a key holding `undefined`, left out of the JSON and still counted by `length`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct ExpressionNodeState {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -818,6 +819,8 @@ fn evaluate<'a>(expr: &TemplateExpression, ctx: &'a ExpressionContext) -> Evalua
     let mut missing_at = String::new();
     // `None` exactly while the TS flag `missing` is set: no value here is `undefined` without being missing.
     let mut value: Option<Cow<'a, Value>> = None;
+    // Keys of the object read that hold `undefined`: its `Value` does not have them.
+    let mut undefined_keys = 0;
 
     if expr.root == ExpressionRoot::Secrets {
         if let [ExpressionPathKey::Key(name)] = expr.path.as_slice() {
@@ -840,6 +843,9 @@ fn evaluate<'a>(expr: &TemplateExpression, ctx: &'a ExpressionContext) -> Evalua
                         missing_at = format_path(expr.root.as_str(), &expr.path[..=index]);
                         break;
                     }
+                }
+                if let Some(Reading::Node(ExpressionNodeState { output: None, .. })) = reading {
+                    undefined_keys = 1;
                 }
                 value = reading.map(Reading::into_value);
             }
@@ -896,7 +902,8 @@ fn evaluate<'a>(expr: &TemplateExpression, ctx: &'a ExpressionContext) -> Evalua
                 let length = match &*current {
                     Value::Array(list) => Some(list.len()),
                     Value::String(text) => Some(text.chars().count()),
-                    Value::Object(map) => Some(map.len()),
+                    // Only the object the path read gets here: no filter makes one, `first` and `last` take theirs from a list.
+                    Value::Object(map) => Some(map.len() + undefined_keys),
                     _ => None,
                 };
                 if length.is_none() {

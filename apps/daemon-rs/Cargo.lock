@@ -3336,6 +3336,7 @@ dependencies = [
  "indexmap",
  "orq-api-5",
  "orq-boxes-1",
+ "orq-boxes-client-1",
  "orq-boxes-github-1",
  "orq-boxes-lends-1",
  "orq-boxes-service-1",

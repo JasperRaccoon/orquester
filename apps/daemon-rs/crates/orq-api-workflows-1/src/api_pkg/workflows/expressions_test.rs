@@ -394,3 +394,128 @@ fn spans_are_utf16_units() {
     assert_eq!((found.start, found.end, found.path[0].as_str()), (4, 31, Some("Größe")));
     assert_eq!(rewrite_node_references(src, "Größe", "😀x"), "é😀 {{ nodes['😀x'].output }} ü");
 }
+
+/// Port: the whole text of every syntax error, and the root it names.
+#[test]
+fn syntax_error_texts() {
+    for (src, message, root) in [
+        ("{{ }}", "Empty expression", None),
+        ("{{ foo.bar }}", r#"Unknown "foo" — an expression starts with one of nodes, input, trigger, run, project, secrets, workflow, loop"#, Some("foo")),
+        (r#"{{ "x" }}"#, "An expression starts with one of nodes, input, trigger, run, project, secrets, workflow, loop — not a text literal", None),
+        ("{{ ) }}", r#"An expression starts with one of nodes, input, trigger, run, project, secrets, workflow, loop — not ")""#, None),
+        ("{{ 1.50 }}", r#"An expression starts with one of nodes, input, trigger, run, project, secrets, workflow, loop — not "1.5""#, None),
+        ("{{ input. }}", r#"Expected a name after ".", found the end of the expression"#, Some("input")),
+        (r#"{{ input."a" }}"#, r#"Expected a name after ".", found a text literal"#, Some("input")),
+        ("{{ input.list.0 }}", "Use [0] to read a list item, not .0", Some("input")),
+        ("{{ input.list.-1.50 }}", "Use [-1.5] to read a list item, not .-1.5", Some("input")),
+        ("{{ input[-1] }}", "A list index is a whole number, 0 or more", Some("input")),
+        ("{{ input[a] }}", r#"Expected a list index or a quoted key after "[", found "a""#, Some("input")),
+        ("{{ input[ }}", r#"Expected a list index or a quoted key after "[", found the end of the expression"#, Some("input")),
+        ("{{ input[0 }}", r#"Expected "]", found the end of the expression"#, Some("input")),
+        ("{{ input[0) }}", r#"Expected "]", found ")""#, Some("input")),
+        ("{{ input | }}", r#"Expected a filter name after "|", found the end of the expression"#, Some("input")),
+        ("{{ input | nope }}", r#"Unknown filter "nope" — filters: json, compact, default, trim, lines, first, last, length, upper, lower"#, Some("input")),
+        ("{{ input | default }}", r#"The filter "default" takes 1 argument"#, Some("input")),
+        ("{{ input | json(1) }}", r#"The filter "json" takes no arguments"#, Some("input")),
+        (r#"{{ input | lines("a") }}"#, "lines(n) takes a whole number, e.g. lines(20)", Some("input")),
+        ("{{ input | lines(-1) }}", "lines(n) takes a whole number, e.g. lines(20)", Some("input")),
+        ("{{ input | default(1,2) }}", r#"The filter "default" takes 1 argument"#, Some("input")),
+        ("{{ input | default(x) }}", r#"A filter argument is a quoted text, a number, true, false or null — not "x""#, Some("input")),
+        ("{{ input | default(1 2) }}", r#"Expected ")", found "2""#, Some("input")),
+        (r#"{{ input | default("a) }}"#, "A text literal is not closed (missing quote)", Some("input")),
+        ("{{ input input }}", r#"Unexpected "input" — use "|" before a filter"#, Some("input")),
+        (r#"{{ input | json "x" }}"#, r#"Unexpected a text literal — use "|" before a filter"#, Some("input")),
+        ("{{ input ] }}", r#"Unexpected "]" — use "|" before a filter"#, Some("input")),
+        ("{{ input.__proto__ }}", r#""__proto__" cannot be read in an expression"#, Some("input")),
+        ("{{ input é }}", r#"Unexpected character "é""#, Some("input")),
+        ("{{ input 😀 }}", r#"Unexpected character "�""#, Some("input")),
+        ("{{ input[1111111111111111111111111111111111111111] }}", "The number 11111111111111111111… is too long", Some("input")),
+        ("{{ input[9007199254740993] }}", "A list index is a whole number, 0 or more", Some("input")),
+        ("x {{ \u{a0}input.a", r#"An expression is not closed: "{{" without "}}" (write \{{ for literal braces)"#, Some("input")),
+        ("{{ .State }}", r#"An expression starts with one of nodes, input, trigger, run, project, secrets, workflow, loop — not ".""#, None),
+        (r#"{{ input['a\"#, r#"An expression is not closed: "{{" without "}}" (write \{{ for literal braces)"#, Some("input")),
+    ] {
+        let errors = parse_template(src).errors;
+        assert_eq!(errors.iter().map(|error| (error.message.as_str(), error.root.as_deref())).collect::<Vec<_>>(), [(message, root)], "{src}");
+    }
+    let too_long = format!("{{{{ input | default(\"{}\") }}}}", "a".repeat(4097));
+    assert_eq!(parse_template(&too_long).errors[0].message, "A text literal is longer than 4096 characters");
+    let deep = format!("{{{{ input{} }}}}", ".a".repeat(33));
+    assert_eq!(parse_template(&deep).errors[0].message, "A path is at most 32 steps deep");
+    let filters = format!("{{{{ input{} }}}}", " | trim".repeat(17));
+    assert_eq!(parse_template(&filters).errors[0].message, "At most 16 filters");
+}
+
+/// Port: the text and the whole warning of what an expression reads.
+#[test]
+fn values_and_warning_texts() {
+    let context = ExpressionContext {
+        nodes: [
+            ("b".to_owned(), state("succeeded", Some(json!({"x": 1})), None)),
+            ("10".to_owned(), state("failed", None, Some(json!(null)))),
+            ("2".to_owned(), state("skipped", None, None)),
+        ]
+        .into(),
+        input: Some(json::parse(r#"{"a":1,"big":1e21,"neg":-0,"f":1.5,"list":[1,2,null],"e":[],"s":"İΣ aΣ\r\nß😀","o":{"b":1,"2":2,"1":3}}"#).unwrap()),
+        trigger: Some(json!(null)),
+        run: Some(json!({})),
+        secrets: [("TOKEN".to_owned(), "s3cret-value".to_owned())].into(),
+        r#loop: Some(ExpressionLoopContext { pass: 2, feedback: None }),
+        ..Default::default()
+    };
+    for (src, expected, warning) in [
+        ("{{ nodes }}", "{\n  \"2\": {\n    \"status\": \"skipped\"\n  },\n  \"10\": {\n    \"status\": \"failed\",\n    \"error\": null\n  },\n  \"b\": {\n    \"output\": {\n      \"x\": 1\n    },\n    \"status\": \"succeeded\"\n  }\n}", None),
+        ("{{ nodes | compact }}", r#"{"2":{"status":"skipped"},"10":{"status":"failed","error":null},"b":{"output":{"x":1},"status":"succeeded"}}"#, None),
+        ("{{ nodes | length }}", "3", None),
+        ("{{ nodes[10].error }}", "null", None),
+        ("{{ nodes[2].output }}", "", Some("{{ nodes[2].output }} is empty: nothing at nodes[2].output")),
+        ("{{ nodes.b | length }}", "2", None),
+        ("{{ nodes.b | compact }}", r#"{"output":{"x":1},"status":"succeeded"}"#, None),
+        ("{{ nodes.q }}", "", Some("{{ nodes.q }} is empty: nothing at nodes.q")),
+        (r#"{{ nodes["q r"].x }}"#, "", Some(r#"{{ nodes["q r"].x }} is empty: nothing at nodes["q r"]"#)),
+        (r#"{{ input["q\"r é"] }}"#, "", Some(r#"{{ input["q\"r é"] }} is empty: nothing at input["q\"r é"]"#)),
+        ("{{ input.big }}|{{ input.neg }}|{{ input.f }}", "1e+21|0|1.5", None),
+        ("{{ input.s | lower }}", "i̇ς aς\r\nß😀", None),
+        ("{{ input.s | upper }}", "İΣ AΣ\r\nSS😀", None),
+        ("{{ input.s | length }}", "9", None),
+        ("{{ input.s | last }}", "😀", None),
+        ("{{ input.s | lines(1) }}", "İΣ aΣ", None),
+        ("{{ input.list | last }}", "null", None),
+        ("{{ input.list[5] }}", "", Some("{{ input.list[5] }} is empty: nothing at input.list[5]")),
+        (r#"{{ input.list["0"] }}"#, "", Some(r#"{{ input.list["0"] }} is empty: nothing at input.list["0"]"#)),
+        ("{{ input.list[-0] }}", "1", None),
+        ("{{ input.e | first }}", "", Some("{{ input.e | first }} is empty: nothing at input.e | first (empty)")),
+        (r#"{{ input.e | first | default("") | first }}"#, "", Some(r#"{{ input.e | first | default("") | first }} is empty: nothing at input.e | first | default("") | first (empty)"#)),
+        ("{{ input.a | first | default(7) }}", "7", Some(r#"{{ input.a | first | default(7) }}: "first" needs a list or a text"#)),
+        ("{{ input.a | length }}", "", Some(r#"{{ input.a | length }}: "length" needs a list, a text or an object"#)),
+        ("{{ input.o | compact }}", r#"{"1":3,"2":2,"b":1}"#, None),
+        ("{{ input.o[1] }}", "3", None),
+        ("{{ trigger }}", "null", None),
+        ("{{ trigger.x }}", "", Some("{{ trigger.x }} is empty: nothing at trigger.x")),
+        ("{{ trigger | default(-0) }}", "0", None),
+        ("{{ project }}", "", Some("{{ project }} is empty: nothing at project")),
+        ("{{ project | default(null) }}", "null", None),
+        ("{{ secrets }}", "", Some("{{ secrets }}: name exactly one secret, e.g. secrets.API_TOKEN")),
+        ("{{ secrets.A.B }}", "", Some("{{ secrets.A.B }}: name exactly one secret, e.g. secrets.API_TOKEN")),
+        (r#"{{ secrets[0] | default("z") }}"#, "z", Some(r#"{{ secrets[0] | default("z") }}: name exactly one secret, e.g. secrets.API_TOKEN"#)),
+        ("{{ secrets.NO }}", "", Some("{{ secrets.NO }} is empty: nothing at secrets.NO")),
+        ("{{ secrets.TOKEN | first }}", "s", None),
+        ("{{ loop }}", "{\n  \"pass\": 2\n}", None),
+        ("{{ loop.feedback }}", "", Some("{{ loop.feedback }} is empty: nothing at loop.feedback")),
+        ("{{ loop.pass | trim }}", "2", None),
+        ("{{ workflow.name }}", "", Some("{{ workflow.name }} is empty: nothing at workflow")),
+        ("{{ input.a.b }}", "", Some("{{ input.a.b }} is empty: nothing at input.a.b")),
+    ] {
+        let result = render_in(src, &context);
+        assert_eq!((result.text.as_str(), result.warnings), (expected, warning.into_iter().map(str::to_owned).collect()), "{src}");
+    }
+}
+
+/// Port: the engine always sets a block's `output`, `undefined` when it has none, and `Object.keys` counts it.
+#[test]
+fn length_counts_an_undefined_output() {
+    assert_eq!(text("{{ nodes.Broken | length }}"), "3");
+    assert_eq!(text("{{ nodes.Broken | default(1) | length }}"), "3");
+    assert_eq!(text("{{ nodes.Broken.error | length }}"), "2");
+    assert_eq!(text("{{ nodes.Review | length }}"), "2");
+}
