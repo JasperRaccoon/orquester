@@ -4,20 +4,34 @@
 //! registered project root is in that box. Not used by production code.
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{BoxAgentCapability, BoxChannelSpec, BoxDetachedProcInfo, BoxNic, BoxPathMap, BoxSysInfo};
-use orq_boxes_1::boxes::contracts::{
-    BoxConnection, BoxExecOptions, BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxHub, BoxProcess, BoxReadFileOptions, BoxReadTarOptions,
-    BoxRegistry, BoxRequestOptions, BoxWriteFileOptions, BoxWriteTarOptions,
+use orq_api_5::api_pkg::{
+    BoxAgentCapability, BoxChannelKind, BoxChannelSpec, BoxDetachedProcInfo, BoxForwardSpec, BoxNic, BoxPathMap, BoxSummary, BoxSysInfo,
 };
-use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection};
+use orq_boxes_1::boxes::contracts::{
+    BoxChannelHandler, BoxConnection, BoxExecOptions, BoxFileData, BoxForwardOutcome, BoxForwardToHostOptions, BoxHostForward, BoxHub, BoxProcess,
+    BoxProcessEvents, BoxRawRequestHandler, BoxReadFileOptions, BoxReadTarOptions, BoxRegistry, BoxRequestOptions, BoxSetForwardsOptions,
+    BoxWaitConnectedOptions, BoxWriteFileOptions, BoxWriteTarOptions, ProjectLocation,
+};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxCall, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_config_3::config_pkg::StoredBox;
 use rt::events::{Emitter, Subscription};
-use rt::json::Value;
-use rt::stream::{Duplex, Readable};
-use rt::{Promise, Result};
-use std::cell::RefCell;
+use rt::json::{Value, to_value};
+use rt::process::Signal;
+use rt::stream::{Bytes, Duplex, PassThrough, Readable, Writable, text};
+use rt::{Deferred, Error, Promise, Result};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ops::Deref;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+
+/// `setImmediate(f)`: after the streams' pending work.
+fn set_immediate(f: impl FnOnce() + 'static) {
+    rt::spawn(async move {
+        rt::promise::after_microtasks(12).await;
+        f();
+    })
+    .detach();
+}
 
 /// A ready Hetzner project box `id` without a project; `overrides` edits it (`|_| {}` for none).
 pub fn box_record(id: &str, overrides: impl FnOnce(&mut StoredBox)) -> StoredBox {
@@ -47,6 +61,72 @@ struct FakeBoxesState {
     connection_changes: Emitter<(String, bool)>,
 }
 
+#[async_trait(?Send)]
+impl BoxRegistry for FakeBoxesState {
+    fn list(&self) -> Vec<Rc<StoredBox>> {
+        self.records.borrow().values().cloned().collect()
+    }
+    fn get(&self, box_id: &str) -> Option<Rc<StoredBox>> {
+        self.records.borrow().get(box_id).cloned()
+    }
+    fn summary(&self, _box_id: &str) -> Option<BoxSummary> {
+        None
+    }
+    fn locate(&self, path: &str) -> ProjectLocation {
+        for record in self.records.borrow().values() {
+            let Some(root) = record.project.as_ref().and_then(Option::as_ref).map(|project| project.path.as_str()).filter(|root| !root.is_empty()) else {
+                continue;
+            };
+            if record.purpose == "project" && path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) {
+                let connection = self.connections.borrow().get(&record.id).cloned().flatten();
+                return ProjectLocation::Box { box_id: record.id.clone(), record: record.clone(), connection };
+            }
+        }
+        ProjectLocation::Host
+    }
+    async fn require_connected(&self, path: &str) -> Result<Option<Rc<dyn BoxConnection>>> {
+        let ProjectLocation::Box { record, connection, .. } = self.locate(path) else { return Ok(None) };
+        match connection {
+            Some(connection) if connection.connected() && record.state == "ready" => Ok(Some(connection)),
+            _ => Err(Error::new("The project's box is not connected.").with_code("BOX_NOT_READY").with_prop("status", 409)),
+        }
+    }
+    fn on_change(&self, listener: Rc<dyn Fn(&str)>) -> Subscription {
+        self.changes.on(move |box_id| listener(box_id))
+    }
+}
+
+/// The hub's half.
+struct FakeHub(Rc<FakeBoxesState>);
+impl FakeHub {
+    fn not_modelled<T>() -> Result<T> {
+        Err(Error::new("not modelled by the fake hub"))
+    }
+}
+#[async_trait(?Send)]
+impl BoxHub for FakeHub {
+    fn get(&self, box_id: &str) -> Option<Rc<dyn BoxConnection>> {
+        self.0.connections.borrow().get(box_id).cloned().flatten()
+    }
+    async fn wait_connected(&self, _box_id: &str, _options: BoxWaitConnectedOptions) -> Result<Rc<dyn BoxConnection>> {
+        Self::not_modelled()
+    }
+    async fn issue_bootstrap_token(&self, _box_id: &str, _ttl_ms: i64) -> Result<String> {
+        Self::not_modelled()
+    }
+    async fn revoke(&self, _box_id: &str) -> Result<()> {
+        Self::not_modelled()
+    }
+    async fn set_forwards(&self, _box_id: &str, _forwards: Vec<BoxForwardSpec>, _options: BoxSetForwardsOptions) -> Result<Vec<BoxForwardOutcome>> {
+        Self::not_modelled()
+    }
+    fn handle_raw(&self, _method: &str, _handler: BoxRawRequestHandler) {}
+    fn handle_channel(&self, _kind: BoxChannelKind, _handler: BoxChannelHandler) {}
+    fn on_connection_change(&self, listener: Rc<dyn Fn(&str, bool)>) -> Subscription {
+        self.0.connection_changes.on(move |(box_id, connected)| listener(box_id, *connected))
+    }
+}
+
 /// The registry and hub pair; a clone is the same pair.
 #[derive(Clone)]
 pub struct FakeBoxes {
@@ -59,26 +139,38 @@ pub struct FakeBoxes {
 
 /// A pair without boxes.
 pub fn fake_boxes() -> FakeBoxes {
-    todo!()
+    let state = Rc::new(FakeBoxesState::default());
+    FakeBoxes { registry: state.clone(), hub: Rc::new(FakeHub(state.clone())), state }
 }
 
 impl FakeBoxes {
     /// Register a box; its record's `project.path` makes paths under it box paths. The connection's link changes are announced by the
     /// hub from then on.
     pub fn add(&self, record: StoredBox, connection: Option<Rc<dyn BoxConnection>>) {
-        todo!()
+        let box_id = record.id.clone();
+        self.state.records.borrow_mut().insert(box_id.clone(), Rc::new(record));
+        self.state.connections.borrow_mut().insert(box_id.clone(), connection.clone());
+        // Like the hub: a connection's link changes are announced per box.
+        if let Some(connection) = connection {
+            let changes = self.state.connection_changes.clone();
+            connection.on_status(Rc::new(move |connected| _ = changes.emit(&(box_id.clone(), connected))));
+        }
     }
     /// What the hub and `locate` answer for the box from now on.
     pub fn set_connection(&self, box_id: &str, connection: Option<Rc<dyn BoxConnection>>) {
-        todo!()
+        self.state.connections.borrow_mut().insert(box_id.to_owned(), connection);
     }
     /// Update a record (state changes) and fire `on_change`. An unknown box is ignored.
     pub fn update(&self, box_id: &str, patch: impl FnOnce(&mut StoredBox)) {
-        todo!()
+        let Some(record) = self.state.get(box_id) else { return };
+        let mut record = StoredBox::clone(&record);
+        patch(&mut record);
+        self.state.records.borrow_mut().insert(box_id.to_owned(), Rc::new(record));
+        self.state.changes.emit(&box_id.to_owned());
     }
     /// Fire the hub's connection-change listeners.
     pub fn emit_connection(&self, box_id: &str, connected: bool) {
-        todo!()
+        self.state.connection_changes.emit(&(box_id.to_owned(), connected));
     }
 }
 
@@ -103,6 +195,206 @@ pub struct FakeProcResize {
 struct FakeProc {
     proc_id: String,
     pid: i64,
+    /// Bytes of output kept for a reattach.
+    cap: usize,
+    running: Cell<bool>,
+    exit_code: Cell<Option<i64>>,
+    signal: RefCell<Option<String>>,
+    /// Output kept for reattach, from `buffer_start`, in emission order.
+    buffer: RefCell<VecDeque<(FakeProcStream, Bytes)>>,
+    buffer_start: Cell<i64>,
+    output_bytes: Cell<i64>,
+    handles: RefCell<Vec<Rc<FakeHandle>>>,
+    /// None for a command answered by [`FakeRunHandler`].
+    control: RefCell<Weak<FakeProcControl>>,
+    behavior: RefCell<FakeProcHandlers>,
+    /// Set by [`FakeAgentRestart::Lose`]: the box's `lost` reason.
+    lost: RefCell<Option<String>>,
+}
+impl FakeProc {
+    fn new(proc_id: &str, pid: i64, cap: usize) -> Rc<Self> {
+        Rc::new(Self {
+            proc_id: proc_id.to_owned(),
+            pid,
+            cap,
+            running: Cell::new(true),
+            exit_code: Cell::new(None),
+            signal: RefCell::default(),
+            buffer: RefCell::default(),
+            buffer_start: Cell::new(0),
+            output_bytes: Cell::new(0),
+            handles: RefCell::default(),
+            control: RefCell::default(),
+            behavior: RefCell::default(),
+            lost: RefCell::default(),
+        })
+    }
+    fn control(&self) -> Option<Rc<FakeProcControl>> {
+        self.control.borrow().upgrade()
+    }
+    fn handles(&self) -> Vec<Rc<FakeHandle>> {
+        self.handles.borrow().clone()
+    }
+    fn emit_output(&self, data: Bytes, stream: FakeProcStream) {
+        self.output_bytes.set(self.output_bytes.get() + data.len() as i64);
+        {
+            let mut buffer = self.buffer.borrow_mut();
+            buffer.push_back((stream, data.clone()));
+            let mut kept: usize = buffer.iter().map(|(_, segment)| segment.len()).sum();
+            while kept > self.cap {
+                let Some((_, first)) = buffer.front_mut() else { break };
+                let drop = first.len().min(kept - self.cap);
+                if drop == first.len() {
+                    buffer.pop_front();
+                } else {
+                    *first = first.slice(drop..);
+                }
+                self.buffer_start.set(self.buffer_start.get() + drop as i64);
+                kept -= drop;
+            }
+        }
+        for handle in self.handles() {
+            handle.output(stream).write(data.clone());
+        }
+    }
+    fn exit(&self, code: Option<i64>, signal: Option<&str>) {
+        if !self.running.replace(false) {
+            return;
+        }
+        self.exit_code.set(code);
+        self.signal.replace(signal.map(str::to_owned));
+        let handles = std::mem::take(&mut *self.handles.borrow_mut());
+        for handle in handles {
+            handle.finish(code, signal);
+        }
+    }
+    fn signalled(&self, signal: &str) {
+        if let Some(control) = self.control() {
+            control.signals.borrow_mut().push(signal.to_owned());
+        }
+        let on_signal = self.behavior.borrow().on_signal.clone();
+        match on_signal {
+            Some(on_signal) => on_signal(signal),
+            None => self.exit(None, Some(signal)),
+        }
+    }
+    /// A new handle on it.
+    fn open(self: &Rc<Self>) -> Rc<FakeHandle> {
+        let handle = FakeHandle::new(self, false);
+        self.handles.borrow_mut().push(handle.clone());
+        handle
+    }
+}
+
+/// A [`BoxProcess`] of a [`FakeProc`].
+struct FakeHandle {
+    proc: Rc<FakeProc>,
+    /// A command answered by [`FakeRunHandler`]: signals do nothing.
+    loose: bool,
+    stdin: PassThrough,
+    stdout: PassThrough,
+    stderr: PassThrough,
+    exit_code: Cell<Option<i64>>,
+    signal_code: RefCell<Option<String>>,
+    killed: Cell<bool>,
+    ended: Cell<bool>,
+    events: BoxProcessEvents,
+}
+impl FakeHandle {
+    fn new(proc: &Rc<FakeProc>, loose: bool) -> Rc<Self> {
+        let handle = Self {
+            proc: proc.clone(),
+            loose,
+            stdin: PassThrough::new(),
+            stdout: PassThrough::new(),
+            stderr: PassThrough::new(),
+            exit_code: Cell::new(None),
+            signal_code: RefCell::default(),
+            killed: Cell::new(false),
+            ended: Cell::new(false),
+            events: BoxProcessEvents::new(),
+        };
+        let proc = proc.clone();
+        handle.stdin.on_data(move |chunk| {
+            let data = text(chunk);
+            if let Some(control) = proc.control() {
+                control.input.borrow_mut().push(data.clone().into_owned());
+            }
+            let on_input = proc.behavior.borrow().on_input.clone();
+            if let Some(on_input) = on_input {
+                on_input(&data);
+            }
+        });
+        Rc::new(handle)
+    }
+    fn output(&self, stream: FakeProcStream) -> &PassThrough {
+        match stream {
+            FakeProcStream::Stdout => &self.stdout,
+            FakeProcStream::Stderr => &self.stderr,
+        }
+    }
+    fn finish(&self, code: Option<i64>, signal: Option<&str>) {
+        if self.ended.replace(true) {
+            return;
+        }
+        self.exit_code.set(code);
+        self.signal_code.replace(signal.map(str::to_owned));
+        self.stdout.end();
+        self.stderr.end();
+        let (events, signal) = (self.events.clone(), signal.map(str::to_owned));
+        set_immediate(move || events.emit_exit(code, signal.as_deref()));
+    }
+    fn detach(&self) {
+        if self.ended.replace(true) {
+            return;
+        }
+        let events = self.events.clone();
+        set_immediate(move || events.emit_detached());
+    }
+}
+impl BoxProcess for FakeHandle {
+    fn stdin(&self) -> Writable {
+        self.stdin.clone().into()
+    }
+    fn stdout(&self) -> Readable {
+        self.stdout.clone().into()
+    }
+    fn stderr(&self) -> Readable {
+        self.stderr.clone().into()
+    }
+    fn pid(&self) -> Option<i64> {
+        Some(self.proc.pid)
+    }
+    fn proc_id(&self) -> Option<&str> {
+        Some(&self.proc.proc_id)
+    }
+    fn exit_code(&self) -> Option<i64> {
+        self.exit_code.get()
+    }
+    fn signal_code(&self) -> Option<String> {
+        self.signal_code.borrow().clone()
+    }
+    fn killed(&self) -> bool {
+        self.killed.get()
+    }
+    fn kill(&self, signal: Option<Signal>) -> bool {
+        if !self.proc.running.get() {
+            return false;
+        }
+        self.killed.set(true);
+        if !self.loose {
+            self.proc.signalled(signal.map_or("SIGTERM", Signal::name));
+        }
+        true
+    }
+    fn resize(&self, cols: i64, rows: i64) {
+        if let Some(control) = self.proc.control() {
+            control.resizes.borrow_mut().push(FakeProcResize { cols, rows });
+        }
+    }
+    fn events(&self) -> &BoxProcessEvents {
+        &self.events
+    }
 }
 
 /// What a test scripts a detached process to do.
@@ -117,11 +409,13 @@ pub struct FakeProcControl {
 impl FakeProcControl {
     /// Emit output, counted toward the attach offset. Nothing once it has ended.
     pub fn write(&self, data: impl AsRef<[u8]>, stream: FakeProcStream) {
-        todo!()
+        if self.proc.running.get() {
+            self.proc.emit_output(Bytes::copy_from_slice(data.as_ref()), stream);
+        }
     }
     /// End the process: `(code, signal)`. Nothing once it has ended.
     pub fn exit(&self, code: Option<i64>, signal: Option<&str>) {
-        todo!()
+        self.proc.exit(code, signal);
     }
 }
 
@@ -182,9 +476,33 @@ struct FakeProcEntry {
 #[derive(Default)]
 struct FakeAgentState {
     procs: RefCell<IndexMap<String, FakeProcEntry>>,
+    /// The commands [`FakeRunHandler`] is answering.
+    loose: RefCell<Vec<Rc<FakeHandle>>>,
     /// `(method, params)` of each `proc.*` request.
     call_waiters: Emitter<(String, Value)>,
     exec_waiters: Emitter<BoxExecOptions>,
+}
+
+impl FakeAgentState {
+    fn proc(&self, proc_id: &str) -> Option<Rc<FakeProc>> {
+        self.procs.borrow().get(proc_id).map(|entry| entry.proc.clone())
+    }
+    fn all(&self) -> Vec<Rc<FakeProc>> {
+        self.procs.borrow().values().map(|entry| entry.proc.clone()).collect()
+    }
+    fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
+        let info = |proc: Rc<FakeProc>| BoxDetachedProcInfo {
+            proc_id: proc.proc_id.clone(),
+            pid: proc.running.get().then_some(proc.pid),
+            running: proc.running.get(),
+            exit_code: proc.exit_code.get(),
+            signal: proc.signal.borrow().clone(),
+            output_bytes: proc.output_bytes.get(),
+            buffer_start: proc.buffer_start.get(),
+            lost: proc.lost.borrow().clone(),
+        };
+        self.all().into_iter().map(info).collect()
+    }
 }
 
 /// The connection of [`fake_agent_connection`]: a [`LocalBoxConnection`] (which it derefs to: `calls`, `sys`, `set_connected`, …)
@@ -202,7 +520,153 @@ pub struct FakeAgentConnection {
 /// `proc.release` work on the table. Detached processes are scripted by `behavior`; other commands go to `run` or run on this
 /// machine.
 pub fn fake_agent_connection(options: FakeAgentConnectionOptions) -> Rc<FakeAgentConnection> {
-    todo!()
+    let FakeAgentConnectionOptions { box_id, sys, behavior, run, buffer_bytes } = options;
+    let base = local_box_connection(LocalBoxConnectionOptions { box_id: Some(box_id.unwrap_or_else(|| "box-1".into())), sys, ..Default::default() });
+    let state = Rc::new(FakeAgentState::default());
+    let execs: Rc<RefCell<Vec<BoxExecOptions>>> = Rc::default();
+    let cap = buffer_bytes.unwrap_or(1024 * 1024);
+    let next_pid = Cell::new(4000);
+    let empty_proc = move |proc_id: &str| FakeProc::new(proc_id, next_pid.replace(next_pid.get() + 1), cap);
+    let link = Rc::downgrade(&base);
+    let require_connected = Rc::new(move || {
+        if link.upgrade().is_some_and(|link| link.connected()) { Ok(()) } else { Err(Error::new("Box is not connected").with_code("BOX_NOT_CONNECTED")) }
+    });
+
+    let local_exec = base.exec.borrow().clone();
+    let (this, connected, recorded) = (state.clone(), require_connected.clone(), execs.clone());
+    base.exec.replace(Rc::new(move |spec| {
+        connected()?;
+        recorded.borrow_mut().push(spec.clone());
+        this.exec_waiters.emit(&spec);
+        let Some(detach) = spec.detach.clone() else {
+            let Some(answer) = run.as_ref().and_then(|run| run(&spec)) else { return local_exec(spec) };
+            let proc = empty_proc("");
+            let handle = FakeHandle::new(&proc, true);
+            this.loose.borrow_mut().push(handle.clone());
+            let (this, answered) = (this.clone(), handle.clone());
+            set_immediate(move || {
+                if let Some(stdout) = answer.stdout.filter(|text| !text.is_empty()) {
+                    answered.stdout.write(stdout);
+                }
+                if let Some(stderr) = answer.stderr.filter(|text| !text.is_empty()) {
+                    answered.stderr.write(stderr);
+                }
+                answered.proc.running.set(false);
+                this.loose.borrow_mut().retain(|loose| !Rc::ptr_eq(loose, &answered));
+                answered.finish(Some(answer.code), None);
+            });
+            return Ok(handle);
+        };
+        let proc_id = detach.proc_id;
+        if this.proc(&proc_id).is_some_and(|proc| proc.running.get()) {
+            return Err(Error::new(format!("procId {proc_id} is already running")));
+        }
+        let proc = empty_proc(&proc_id);
+        let control = Rc::new(FakeProcControl {
+            spec,
+            input: RefCell::default(),
+            resizes: RefCell::default(),
+            signals: RefCell::default(),
+            proc: proc.clone(),
+        });
+        proc.control.replace(Rc::downgrade(&control));
+        this.procs.borrow_mut().insert(proc_id, FakeProcEntry { proc: proc.clone(), control: control.clone() });
+        let handle = proc.open();
+        if let Some(behavior) = &behavior {
+            let handlers = behavior(&control);
+            proc.behavior.replace(handlers);
+        }
+        Ok(handle)
+    }));
+
+    let (this, connected) = (state.clone(), require_connected.clone());
+    base.attach.replace(Rc::new(move |proc_id, from_offset| {
+        connected()?;
+        let Some(proc) = this.proc(&proc_id) else {
+            return Err(Error::new(format!("UNKNOWN_PROC {proc_id}")).with_code("UNKNOWN_PROC"));
+        };
+        let handle = FakeHandle::new(&proc, false);
+        let lost = proc.lost.borrow().clone();
+        if let Some(lost) = lost {
+            // As orq-agent: the open fails; there is no output to replay.
+            let events = handle.events.clone();
+            rt::next_tick(move || events.emit_error(&Error::new(lost).with_code("LOST")));
+            return Ok(handle);
+        }
+        // Replay what is kept from `from_offset`, each byte on the stream it was emitted on.
+        let mut at = proc.buffer_start.get();
+        for (stream, data) in proc.buffer.borrow().iter() {
+            let end = at + data.len() as i64;
+            if end > from_offset {
+                handle.output(*stream).write(data.slice((from_offset - at).max(0) as usize..));
+            }
+            at = end;
+        }
+        if proc.running.get() {
+            proc.handles.borrow_mut().push(handle.clone());
+        } else {
+            handle.finish(proc.exit_code.get(), proc.signal.borrow().as_deref());
+        }
+        Ok(handle)
+    }));
+
+    let this = state.clone();
+    base.detached_procs.replace(Rc::new(move || this.detached_procs()));
+
+    let local_request = base.request.borrow().clone();
+    let (this, calls) = (state.clone(), base.calls.clone());
+    base.request.replace(Rc::new(move |method, params, options| {
+        if !matches!(method.as_str(), "proc.list" | "proc.signal" | "proc.release") {
+            return local_request(method, params, options);
+        }
+        let answer = (|| {
+            require_connected()?;
+            calls.borrow_mut().push(LocalBoxCall { method: method.clone(), params: params.clone() });
+            let (waiters, call) = (this.call_waiters.clone(), (method.clone(), params.clone()));
+            set_immediate(move || _ = waiters.emit(&call));
+            let param = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or_default();
+            let proc_id = param("procId");
+            match method.as_str() {
+                "proc.list" => return Ok(to_value(&this.detached_procs())),
+                "proc.signal" => {
+                    if let Some(proc) = this.proc(proc_id).filter(|proc| proc.running.get()) {
+                        proc.signalled(param("signal"));
+                    }
+                }
+                _ => {
+                    // As orq-agent: a running process is not released (BUSY); an unknown one is a no-op.
+                    if this.proc(proc_id).is_some_and(|proc| proc.running.get()) {
+                        return Err(Error::new("the process is still running; signal it first").with_code("BUSY"));
+                    }
+                    let released = this.procs.borrow_mut().shift_remove(proc_id);
+                    drop(released);
+                }
+            }
+            Ok(Value::Null)
+        })();
+        Box::pin(async move { answer })
+    }));
+
+    Rc::new(FakeAgentConnection { base, execs, state })
+}
+
+/// The next event `predicate` takes, waiting from this call on.
+fn next_matching<E: Clone + 'static>(events: &Emitter<E>, predicate: impl Fn(&E) -> bool + 'static) -> Promise<E> {
+    let next = Deferred::new();
+    let found = next.promise();
+    let listening: Rc<RefCell<Option<Subscription>>> = Rc::default();
+    let own = listening.clone();
+    let subscription = events.on(move |event| {
+        if !predicate(event) {
+            return;
+        }
+        if let Some(subscription) = own.borrow_mut().take() {
+            subscription.off();
+        }
+        next.resolve(event.clone());
+    });
+    listening.replace(Some(subscription));
+    found
 }
 
 impl FakeAgentConnection {
@@ -212,7 +676,13 @@ impl FakeAgentConnection {
     }
     /// Drop the link: detached handles emit `detached`, others end with SIGHUP.
     pub fn drop_link(&self) {
-        todo!()
+        for proc in self.state.all() {
+            let handles = std::mem::take(&mut *proc.handles.borrow_mut());
+            handles.iter().for_each(|handle| handle.detach());
+        }
+        let loose = std::mem::take(&mut *self.state.loose.borrow_mut());
+        loose.iter().for_each(|handle| handle.finish(None, Some("SIGHUP")));
+        self.base.set_connected(false);
     }
     /// The link comes back.
     pub fn restore_link(&self) {
@@ -220,15 +690,31 @@ impl FakeAgentConnection {
     }
     /// An orq-agent restart.
     pub fn restart_agent(&self, mode: FakeAgentRestart) {
-        todo!()
+        if mode == FakeAgentRestart::Forget {
+            let forgotten = std::mem::take(&mut *self.state.procs.borrow_mut());
+            drop(forgotten);
+            return;
+        }
+        for proc in self.state.all() {
+            if !proc.running.replace(false) {
+                continue;
+            }
+            proc.signal.replace(Some("SIGTERM".into()));
+            proc.buffer.borrow_mut().clear();
+            proc.lost.replace(Some(
+                "orq-agent restarted in the box, so this process's output could no longer be followed; it was stopped".into(),
+            ));
+        }
     }
     /// Resolves with the params of the next `proc.*` request of `method`, waiting from this call on.
     pub fn next_call(&self, method: &str) -> Promise<Value> {
-        todo!()
+        let method = method.to_owned();
+        let call = next_matching(&self.state.call_waiters, move |(called, _)| *called == method);
+        rt::spawn(async move { call.await.1 })
     }
     /// Resolves with the next exec matching `predicate`, waiting from this call on.
     pub fn next_exec(&self, predicate: impl Fn(&BoxExecOptions) -> bool + 'static) -> Promise<BoxExecOptions> {
-        todo!()
+        next_matching(&self.state.exec_waiters, predicate)
     }
 }
 
