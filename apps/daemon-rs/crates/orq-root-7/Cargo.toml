@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+fastify.workspace = true
+indexmap.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -29,6 +32,7 @@ orq-boxes-service-1.workspace = true
 orq-boxes-service-2.workspace = true
 orq-chat-client-1.workspace = true
 orq-config-3.workspace = true
+orq-contracts-1.workspace = true
 orq-desktops-1.workspace = true
 orq-desktops-automation-1.workspace = true
 orq-devices-hosts-2.workspace = true
@@ -41,6 +45,7 @@ orq-machines-1.workspace = true
 orq-mcp-6.workspace = true
 orq-mcp-7.workspace = true
 orq-mcp-catalog-2.workspace = true
+orq-providers-1.workspace = true
 orq-repo-identities-1.workspace = true
 orq-root-1.workspace = true
 orq-root-2.workspace = true
@@ -61,6 +66,7 @@ orq-workflows-3.workspace = true
 orq-workflows-4.workspace = true
 orq-workflows-agent-1.workspace = true
 orq-workflows-agent-3.workspace = true
+ws.workspace = true
 
 [dev-dependencies]
 
