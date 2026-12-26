@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/agent-profile/adapters/opencode/jsonc.test.ts
-use super::{Segment, assert_jsonc_object, set_jsonc};
+use super::{Segment, assert_jsonc_object, insert_jsonc_array_item, insert_jsonc_member, replace_jsonc_object, set_jsonc};
 use rt::json::Value;
 use serde_json::json;
 
@@ -87,4 +87,28 @@ fn crlf_files_keep_crlf() {
     let text = "{\r\n  \"a\": 1\r\n}\r\n";
     assert_eq!(set(text, &["b".into()], json!({ "c": 1 })), "{\r\n  \"a\": 1,\r\n  \"b\": {\r\n    \"c\": 1\r\n  }\r\n}\r\n");
     assert_eq!(remove("{\r\n  \"a\": 1,\r\n  \"b\": 2\r\n}\r\n", &["a".into()]), "{\r\n  \"b\": 2\r\n}\r\n");
+}
+
+/// Not in the TS suite: the smallest rewrite touches only what changed, and a new key that is `null` is not one (`stableStringify` reads
+/// `undefined` and `null` the same).
+#[test]
+fn replacing_an_object_writes_only_the_changed_keys_and_no_new_null() {
+    let text = "{\n  \"o\": {\n    \"keep\": 1, // mine\n    \"gone\": 2,\n    \"deep\": { \"a\": 1, \"b\": [1] }\n  }\n}\n";
+    let before = assert_jsonc_object(text).unwrap();
+    let after = json!({ "keep": 1, "deep": { "a": 2, "b": [1] }, "none": null, "new": "x" });
+    let out = replace_jsonc_object(text, &["o".into()], before["o"].as_object(), after.as_object().unwrap()).unwrap();
+    assert_eq!(out, "{\n  \"o\": {\n    \"keep\": 1, // mine\n    \"deep\": { \"a\": 2, \"b\": [1] },\n    \"new\": \"x\"\n  }\n}\n");
+}
+
+/// Not in the TS suite: offsets are UTF-16 units in the tree and bytes in the text.
+#[test]
+fn edits_after_text_that_is_not_ascii_land_where_they_should() {
+    let text = "{\n  // señal 😀\n  \"é😀\": [\"😀\", \"b\"], // ñ\n  \"z\": 1\n}\n";
+    assert_eq!(remove(text, &["é😀".into(), 0.into()]), text.replacen("\"😀\", ", "", 1));
+    assert_eq!(remove(text, &["z".into()]), "{\n  // señal 😀\n  \"é😀\": [\"😀\", \"b\"] // ñ\n}\n");
+    assert_eq!(set(text, &["z".into()], json!("ü")), text.replacen("\"z\": 1", "\"z\": \"ü\"", 1));
+    let item = insert_jsonc_array_item(text, &["é😀".into()], 1, &json!("ø"), None).unwrap();
+    assert_eq!(item, text.replacen("\"b\"]", "\"ø\", \"b\"]", 1));
+    let member = insert_jsonc_member(text, &[], "k", 1, &json!([1]), Some("[ 1 ]")).unwrap();
+    assert_eq!(member, text.replacen("  \"z\"", "  \"k\": [ 1 ],\n  \"z\"", 1));
 }

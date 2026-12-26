@@ -473,7 +473,8 @@ pub fn replace_jsonc_object(text: &str, path: &[Segment], before: Option<&JsonOb
     }
     for (key, value) in after {
         let old = before.get(key);
-        if old.is_some_and(|old| deep_equal(old, value)) {
+        // `undefined` and `null` read the same to `stableStringify`: a new key that is `null` is not written.
+        if deep_equal(old.unwrap_or(&Value::Null), value) {
             continue;
         }
         let at = child_path(path, key);
