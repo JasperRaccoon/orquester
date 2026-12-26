@@ -595,6 +595,41 @@ async fn lines_of_one_chunk_are_taken_one_at_a_time() {
     }
 }
 
+/// An answer goes out as many turns of the loop after its callback as the SDK takes: an `interrupt()` two turns after the user's answer is
+/// still first, one three turns after it is not (measured on the SDK).
+#[rt::test(paused)]
+async fn an_interrupt_right_behind_an_answer_overtakes_it_as_in_the_sdk() {
+    for (turns, want) in [(2, ["interrupt", "answer"]), (3, ["answer", "interrupt"])] {
+        let decided = Deferred::<()>::new();
+        let of = decided.clone();
+        let options = Options {
+            can_use_tool: Some(can_use_tool(move |_, _, _| {
+                let decided = of.promise();
+                async move {
+                    decided.await;
+                    Ok(Some(PermissionResult::deny("no")))
+                }
+            })),
+            ..Options::default()
+        };
+        let (q, cli) = started(Prompt::never(), options);
+        cli.send(&json!({ "type": "control_request", "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": {}, "tool_use_id": "t" } }));
+        rt::time::sleep(1).await;
+        decided.resolve(());
+        let asks = q.clone();
+        rt::spawn(async move {
+            rt::promise::after_microtasks(turns).await;
+            asks.interrupt().detach();
+        })
+        .detach();
+        rt::time::sleep(1).await;
+        let frames = cli.frames();
+        let said: Vec<&str> = frames.iter().skip(1).map(|f| if f["type"] == "control_response" { "answer" } else { f["request"]["subtype"].as_str().unwrap() }).collect();
+        assert_eq!(said, want, "{turns}");
+        q.close();
+    }
+}
+
 /// The daemon's session tools: a real `McpServer` whose tools change under a running query.
 #[rt::test(paused)]
 async fn an_mcp_server_of_this_process_serves_the_cli() {

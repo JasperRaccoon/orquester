@@ -506,6 +506,8 @@ impl Core {
         rt::spawn(async move {
             let answer = me.answer(&key, frame.get("request"), &controller).await;
             me.in_flight.borrow_mut().shift_remove(&key);
+            // As many turns of the loop as the SDK takes to write a callback's answer: an `interrupt()` within them goes out first.
+            rt::promise::after_microtasks(2).await;
             let mut response = Map::new();
             let mut put = |key: &str, value: Option<Value>| {
                 if let Some(value) = value {

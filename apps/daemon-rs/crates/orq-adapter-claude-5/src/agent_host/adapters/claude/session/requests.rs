@@ -72,7 +72,10 @@ impl ClaudeSession {
         if tool_name == "AskUserQuestion" {
             let (signal, request_id) = (options.signal, options.request_id);
             let tool_input = json::record(Some(&tool_input)).cloned().unwrap_or_default();
-            return self.handle_ask_user_question(AskUserQuestion { tool_input, signal, tool_use_id, request_id }).await;
+            let answer = self.handle_ask_user_question(AskUserQuestion { tool_input, signal, tool_use_id, request_id }).await;
+            // One turn of the loop more than an approval, as the TypeScript's nested promise takes: a Stop's interrupt can go out in between.
+            rt::promise::after_microtasks(1).await;
+            return answer;
         }
 
         // Session tools are pre-approved in every mode (design 2026-10-14 §1.3): `allowedTools` already covers them, this is the belt to its
