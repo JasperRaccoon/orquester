@@ -7,6 +7,8 @@ edition.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
+zod.workspace = true
 orq-adapter-codex-6.workspace = true
 orq-adapter-grok-1.workspace = true
 orq-adapter-grok-3.workspace = true
@@ -19,6 +21,9 @@ orq-agent-host-support-2.workspace = true
 orq-api-agent-chat-13.workspace = true
 
 [dev-dependencies]
+orq-adapter-codex-4.workspace = true
+orq-adapter-grok-2.workspace = true
+orq-agent-host-orchestration-1.workspace = true
 
 [lints]
 workspace = true

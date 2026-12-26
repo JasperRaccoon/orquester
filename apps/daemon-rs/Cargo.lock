@@ -1274,11 +1274,15 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 name = "orq-adapter-antigravity-1"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
+ "orq-adapter-codex-4",
  "orq-adapter-codex-6",
  "orq-adapter-grok-1",
+ "orq-adapter-grok-2",
  "orq-adapter-grok-3",
  "orq-adapters-1",
  "orq-agent-host-boxes-1",
+ "orq-agent-host-orchestration-1",
  "orq-agent-host-session-tools-2",
  "orq-agent-host-store-1",
  "orq-agent-host-support-1",
@@ -1287,6 +1291,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
