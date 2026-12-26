@@ -609,3 +609,7 @@ du -sh "$HOME/.agent-device/apple-runner"
     agent_device = box_device_tool_bin(DeviceToolName::AgentDevice)
 )
 });
+
+#[cfg(test)]
+#[path = "device_cache_test.rs"]
+mod device_cache_test;

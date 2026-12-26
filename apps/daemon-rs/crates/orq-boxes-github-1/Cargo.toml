@@ -20,6 +20,7 @@ orq-devices-2.workspace = true
 orq-root-4.workspace = true
 
 [dev-dependencies]
+orq-root-1.workspace = true
 
 [lints]
 workspace = true
