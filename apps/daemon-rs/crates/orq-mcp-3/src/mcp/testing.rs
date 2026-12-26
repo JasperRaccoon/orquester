@@ -1,17 +1,20 @@
 //! Port of apps/daemon/src/mcp/testing.ts
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{EventMessage, HtmlRenderReference, Workflow};
+use orq_api_5::api_pkg::{EventMessage, HtmlRenderReference, Workflow, WorkflowProject, WorkflowReference};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadSnapshotPayload, thread_head_of, thread_head_query_of};
 use orq_contracts_1::mcp::daemon_api_contract::{
     DaemonApi, DaemonApiOptional, DaemonEventListener, DaemonMethod, DaemonOutcome, DaemonRefusal, DaemonRequestOptions, DaemonResponse, HtmlPreview,
     HtmlPreviewRequest, HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
 };
+use orq_workflows_1::workflows::reference_index::{ReferenceIndexSource, WorkflowReferenceIndex};
 use rt::events::Subscription;
+use rt::path::{basename, dirname};
 use rt::stream::{Bytes, Readable};
-use rt::{LocalBoxFuture, Result};
+use rt::{LocalBoxFuture, Result, date, json, num, uri};
 use serde::Serialize;
-use serde_json::Value;
-use std::cell::RefCell;
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// One request made; `query` and `body` only when given.
@@ -106,6 +109,7 @@ pub struct FakeDaemonApi {
     routes: RefCell<Vec<Route>>,
     /// One entry per `subscribe` call, by its own number, in subscription order.
     listeners: Rc<RefCell<IndexMap<u64, DaemonEventListener>>>,
+    next_listener: Cell<u64>,
     upload_handler: RefCell<Option<UploadHandler>>,
     publish_handler: RefCell<PublishHandler>,
     preview_handler: RefCell<PreviewHandler>,
@@ -125,6 +129,7 @@ impl FakeDaemonApi {
             overrides: RefCell::default(),
             routes: RefCell::default(),
             listeners: Rc::default(),
+            next_listener: Cell::default(),
             upload_handler: RefCell::default(),
             publish_handler: RefCell::new(Rc::new(|_| Err(DaemonRefusal::new("UNAVAILABLE", "no fake publish")))),
             preview_handler: RefCell::new(Rc::new(|_| Err(DaemonRefusal::new("UNAVAILABLE", "no fake preview")))),
@@ -172,7 +177,14 @@ impl FakeDaemonApi {
 
     /// Deliver a bus event to every listener, now.
     pub fn emit(&self, event: &EventMessage) {
-        todo!()
+        // Numbers rise in subscription order, so the live set is walked by them.
+        let mut last = None;
+        loop {
+            let next = self.listeners.borrow().iter().find(|(id, _)| last.is_none_or(|last| **id > last)).map(|(id, listener)| (*id, listener.clone()));
+            let Some((id, listener)) = next else { return };
+            last = Some(id);
+            let _ = listener(event); // swallowed, and the listener stays: InjectDaemonApi's sink never throws
+        }
     }
 
     /// How many subscriptions are open.
@@ -182,17 +194,84 @@ impl FakeDaemonApi {
 
     /// `request`, whatever [`overrides`](Self::overrides) says.
     pub async fn default_request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
-        todo!()
+        let DaemonRequestOptions { query, body, .. } = opts;
+        self.calls.borrow_mut().push(Call { method, path: path.into(), query: query.clone(), body: body.clone() });
+        let route = self.find(method, path);
+        if route.is_none()
+            && method == DaemonMethod::Get
+            && let Some(head) = rt::re!(r"^\/api\/sessions\/([^/]+)\/head$").exec(path)
+        {
+            let thread_path = format!("/api/sessions/{}/thread", head.str(1));
+            if let Some(thread) = self.find(DaemonMethod::Get, &thread_path) {
+                let read = answer(&thread, ResponderCall { path: thread_path, ..Default::default() })?;
+                return Ok(head_from_thread_read(read, query.as_ref()));
+            }
+        }
+        match route {
+            Some(route) => answer(&route, ResponderCall { query, body, path: path.into() }),
+            None => Ok(DaemonResponse { status: 404, body: json!({ "code": "NOT_FOUND", "message": format!("no fake route for {method} {path}") }) }),
+        }
+    }
+
+    /// The newest route that takes the request.
+    fn find(&self, method: DaemonMethod, path: &str) -> Option<Responder> {
+        let routes = self.routes.borrow();
+        let route = routes.iter().find(|r| {
+            r.method == method
+                && match r.path.strip_suffix('*') {
+                    Some(prefix) => path.starts_with(prefix),
+                    None => r.path == path,
+                }
+        });
+        route.map(|r| r.responder.clone())
     }
 
     /// `upload_attachment`, whatever [`overrides`](Self::overrides) says.
     pub async fn default_upload_attachment(&self, session_id: &str, meta: UploadAttachmentMeta, bytes: Readable) -> Result<UploadAttachmentResponse> {
-        todo!()
+        let mut read = Vec::new();
+        let mut chunks = bytes.iter();
+        while let Some(chunk) = chunks.next().await {
+            read.extend_from_slice(&chunk?);
+        }
+        let bytes = Bytes::from(read);
+        let nth = {
+            let mut uploads = self.uploads.borrow_mut();
+            uploads.push(Upload { session_id: session_id.into(), meta: meta.clone(), bytes: bytes.clone() });
+            uploads.len()
+        };
+        let handler = self.upload_handler.borrow().clone();
+        if let Some(handler) = handler {
+            return Ok(handler(session_id, &meta, &bytes));
+        }
+        let image = meta.r#type.as_deref().is_some_and(|mime| mime.starts_with("image/"));
+        let mut value = json!({ "type": if image { "image" } else { "file" }, "id": format!("{session_id}-att-{nth}"), "name": meta.name });
+        if let Some(mime) = meta.r#type {
+            value["mimeType"] = mime.into();
+        }
+        value["sizeBytes"] = bytes.len().into();
+        Ok(UploadAttachmentResponse { status: 200, value })
     }
 
     /// `subscribe`, whatever [`overrides`](Self::overrides) says.
     pub fn default_subscribe(&self, listener: DaemonEventListener) -> Subscription {
-        todo!()
+        let id = self.next_listener.get();
+        self.next_listener.set(id + 1);
+        self.listeners.borrow_mut().insert(id, listener);
+        let listeners = Rc::downgrade(&self.listeners);
+        Subscription::new(move || {
+            if let Some(listeners) = listeners.upgrade() {
+                let removed = listeners.borrow_mut().shift_remove(&id);
+                drop(removed); // out of the borrow: what it owns may unsubscribe too
+            }
+        })
+    }
+}
+
+/// What a responder answers a call.
+fn answer(responder: &Responder, call: ResponderCall) -> Result<DaemonResponse> {
+    match responder {
+        Responder::Response(response) => Ok(response.clone()),
+        Responder::Function(respond) => respond(&call),
     }
 }
 
@@ -247,13 +326,26 @@ pub fn bus_event(r#type: &str, payload: impl Serialize) -> EventMessage {
 
 /// [`bus_event`] with its third argument: the channel.
 pub fn bus_event_on(channel: &str, r#type: &str, payload: impl Serialize) -> EventMessage {
-    todo!()
+    EventMessage {
+        id: format!("{type}-{}", num::to_string(num::random())),
+        channel: channel.into(),
+        r#type: r#type.into(),
+        created_at: date::now_iso(),
+        payload: json::to_value(&payload),
+    }
 }
 
 /// A `GET …/head` answer from a `GET …/thread` one, as the daemon's proxy derives it from a host that predates the head route: a
-/// snapshot through `thread_head_of` (with the head's query), anything else (an error, an events answer) as it came.
+/// snapshot through `thread_head_of` (with the head's query), anything else (an error, an events answer) as it came. Panics on a
+/// `snapshot` answer whose `thread` is no snapshot: a mistake of the test serving it.
 pub fn head_from_thread_read(read: DaemonResponse, query: Option<&IndexMap<String, String>>) -> DaemonResponse {
-    todo!()
+    if read.status >= 400 || json::get_str(&read.body, &["kind"]) != Some("snapshot") {
+        return read;
+    }
+    let thread = read.body.get("thread").unwrap_or(&Value::Null);
+    let snapshot: ThreadSnapshotPayload = json::from_ref(thread).unwrap_or_else(|error| panic!("the thread route served no snapshot: {error}"));
+    let query = thread_head_query_of(|name| query?.get(name).cloned());
+    DaemonResponse { status: read.status, body: json::to_value(&thread_head_of(&snapshot, &query)) }
 }
 
 /// [`serve_workflow_references`]' optional arguments.
@@ -273,5 +365,51 @@ pub fn serve_workflow_references(
     workflows: impl Fn() -> Vec<Rc<Workflow>> + 'static,
     options: ServeWorkflowReferencesOptions,
 ) -> Rc<FakeDaemonApi> {
-    todo!()
+    const WORKFLOWS: &str = "/api/workflow-references/workflows/";
+    const PROMPTS: &str = "/api/workflow-references/prompts/";
+    let ServeWorkflowReferencesOptions { unreadable, workspace_of_path } = options;
+    let index = Rc::new(move || {
+        let built = WorkflowReferenceIndex::new();
+        let unreadable = unreadable.as_ref().map(|unreadable| unreadable()).unwrap_or_default();
+        built.rebuild(ReferenceIndexSource { workflows: &workflows(), unreadable: &unreadable, unavailable: None });
+        built
+    });
+    let prompt_index = index.clone();
+    // An entry with the workspace of its own project, when known.
+    let with_workspace = Rc::new(move |entry: &WorkflowReference, value: Value| {
+        let workspace = match &entry.project {
+            WorkflowProject::Temp { workspace, .. } => Some(workspace.clone()),
+            WorkflowProject::Existing { project_path, .. } => match &workspace_of_path {
+                Some(workspace_of_path) => workspace_of_path(project_path),
+                None => Some(basename(&dirname(project_path))),
+            },
+        };
+        let mut value = value;
+        if let Some(workspace) = workspace.filter(|workspace| !workspace.is_empty()) {
+            value["workspace"] = workspace.into();
+        }
+        value
+    });
+    let use_with_workspace = with_workspace.clone();
+    api.on_fn(DaemonMethod::Get, &format!("{WORKFLOWS}*"), move |call| {
+        let id = uri::decode_uri_component(&call.path[WORKFLOWS.len()..])?;
+        let built = index();
+        let found = built.callers(&id);
+        let callers = found.callers.map(|callers| callers.iter().map(|caller| with_workspace(caller, json::to_value(caller))).collect::<Vec<_>>());
+        let mut body = json!({ "version": found.version, "workflowId": id, "calls": built.calls(&id), "callers": callers });
+        if let Some(reason) = found.unknown_reason {
+            body["unknownReason"] = reason.into();
+        }
+        Ok(DaemonResponse { status: 200, body })
+    });
+    api.on_fn(DaemonMethod::Get, &format!("{PROMPTS}*"), move |call| {
+        let prompt_id = uri::decode_uri_component(&call.path[PROMPTS.len()..])?;
+        let found = prompt_index().prompt_uses(&prompt_id);
+        let workflows: Vec<Value> = found.workflows.iter().map(|used| use_with_workspace(&used.reference, json::to_value(used))).collect();
+        let mut body = json!({ "version": found.version, "promptId": prompt_id, "workflows": workflows });
+        if let Some(reason) = found.unknown_reason {
+            body["unknownReason"] = reason.into();
+        }
+        Ok(DaemonResponse { status: 200, body })
+    })
 }

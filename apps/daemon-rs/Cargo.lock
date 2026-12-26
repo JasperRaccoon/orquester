@@ -2107,6 +2107,9 @@ dependencies = [
 name = "orq-agent-profile-adapters-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
+ "jsonc",
  "orq-agent-profile-infra-1",
  "orq-agent-profile-infra-2",
  "orq-api-5",
@@ -2942,6 +2945,9 @@ dependencies = [
 name = "orq-devices-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "orq-desktops-x11-1",
