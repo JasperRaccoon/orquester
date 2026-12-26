@@ -19,10 +19,11 @@
 //! 21).
 use orq_adapter_claude_3::agent_host::adapters::claude::cursor::ClaudeTurnBoundary;
 use orq_api_agent_chat_13::api_pkg::agent_chat::ProviderThreadTurnSnapshot;
-use rt::Result;
-use rt::json::Value;
+use rt::json::{self, Value};
+use rt::{Error, Result, str16};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Map;
+use std::collections::{HashMap, HashSet};
 
 rt::string_enum! {
     /// [`ClaudeHistoryMessage`]'s `type`. A spelling TS would let through is kept, and is neither a turn start nor conversation.
@@ -74,9 +75,24 @@ pub const ROLLBACK_COMPACTED: &str = "This conversation was compacted after that
 /// The refusal of a session with no native id.
 pub const ROLLBACK_SESSION_UNAVAILABLE: &str = "Claude session id is unavailable.";
 
+fn is_claude_conversation_message(message: &ClaudeHistoryMessage) -> bool {
+    matches!(message.r#type, ClaudeHistoryMessageType::User | ClaudeHistoryMessageType::Assistant)
+}
+
 /// Only human prompts begin a turn. Tool results are user-role messages too, and so are the CLI's synthetic notices, so neither may be counted.
 pub fn is_claude_human_turn_start(message: &ClaudeHistoryMessage) -> bool {
-    todo!()
+    if message.r#type != ClaudeHistoryMessageType::User || message.is_meta == Some(true) {
+        return false;
+    }
+    if matches!(message.parent_tool_use_id, Some(Some(_))) {
+        return false;
+    }
+    match message.message.as_ref().and_then(|body| body.get("content")) {
+        Some(Value::String(content)) => !str16::trim(content).is_empty(),
+        // A block array that holds a tool_result is the tool half of a turn, never its start.
+        Some(Value::Array(content)) => !content.iter().any(|entry| json::get_str(entry, &["type"]) == Some("tool_result")),
+        _ => false,
+    }
 }
 
 /// Group a native transcript into turns, the way `ThreadSnapshot` wants them: a turn opens at each human prompt and runs to the next one, and
@@ -85,7 +101,20 @@ pub fn is_claude_human_turn_start(message: &ClaudeHistoryMessage) -> bool {
 /// The turn's id is the human row's uuid, which for a session this adapter started IS our own turn id (every `SDKUserMessage` is stamped with
 /// it, §4.5), so a projected turn and a live one agree.
 pub fn group_claude_history_turns(messages: &[ClaudeHistoryMessage]) -> Vec<ProviderThreadTurnSnapshot> {
-    todo!()
+    let mut turns: Vec<ProviderThreadTurnSnapshot> = Vec::new();
+    for message in messages {
+        if is_claude_human_turn_start(message) {
+            turns.push(ProviderThreadTurnSnapshot { id: message.uuid.clone(), items: vec![json::to_value(message)] });
+            continue;
+        }
+        if !is_claude_conversation_message(message) {
+            continue;
+        }
+        if let Some(turn) = turns.last_mut() {
+            turn.items.push(json::to_value(message));
+        }
+    }
+    turns
 }
 
 /// Re-align the retained turn boundaries onto the fork's rewritten uuids. `first_removed` indexes `messages`. `None` when the fork did not
@@ -96,7 +125,30 @@ pub fn remap_claude_fork_turn_boundaries(
     first_removed: usize,
     retained_boundaries: &[Option<String>],
 ) -> Option<Vec<Option<String>>> {
-    todo!()
+    let retained_conversation: Vec<_> = messages.iter().take(first_removed).filter(|message| is_claude_conversation_message(message)).collect();
+    let fork_conversation: Vec<_> = fork_messages.iter().filter(|message| is_claude_conversation_message(message)).collect();
+
+    if retained_conversation.is_empty() {
+        return retained_boundaries.iter().all(Option::is_none).then(|| retained_boundaries.to_vec());
+    }
+
+    let offset = fork_conversation.len().checked_sub(retained_conversation.len())?;
+    // Index only the verified prefix. Looking up each boundary by scanning both histories again made a long conversation quadratic to rewind.
+    let mut fork_ids: HashMap<&str, &str> = HashMap::new();
+    for (index, message) in retained_conversation.into_iter().enumerate() {
+        let copy = fork_conversation.get(index + offset)?;
+        let same_body = match (&copy.message, &message.message) {
+            (Some(a), Some(b)) => json::deep_equal(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if copy.r#type != message.r#type || !same_body {
+            return None;
+        }
+        fork_ids.entry(&message.uuid).or_insert(&copy.uuid);
+    }
+
+    // A boundary that is unknown, or that the prefix does not hold, refuses the whole remap.
+    retained_boundaries.iter().map(|id| fork_ids.get(id.as_deref()?).map(|uuid| Some((*uuid).to_owned()))).collect()
 }
 
 /// [`plan_claude_rollback`]'s answer.
@@ -124,7 +176,31 @@ pub struct PlanClaudeRollbackInput<'a> {
 /// Decide what a rollback of `num_turns` removes, from the persisted boundaries and the native history. Fails with the exact §4.5 refusal when
 /// the boundary cannot be established.
 pub fn plan_claude_rollback(input: PlanClaudeRollbackInput<'_>) -> Result<RollbackPlan> {
-    todo!()
+    let PlanClaudeRollbackInput { messages, num_turns, .. } = input;
+    if messages.is_empty() {
+        return Err(Error::new(ROLLBACK_HISTORY_UNAVAILABLE));
+    }
+
+    let mut boundaries = input.boundaries.to_vec();
+    // Older cursors did not record native boundaries. Infer them only when their turn count agrees; a steer must never be treated as an extra
+    // turn.
+    let turn_starts: Vec<_> = messages.iter().filter(|message| is_claude_human_turn_start(message)).collect();
+    let no_native_boundaries = !boundaries.iter().any(Option::is_some);
+    if !boundaries.is_empty() && no_native_boundaries && boundaries.len() == turn_starts.len() {
+        boundaries = turn_starts.into_iter().map(|message| Some(message.uuid.clone())).collect();
+    }
+
+    let retained_count = usize::try_from((boundaries.len() as i64).saturating_sub(num_turns)).unwrap_or(0);
+    let first_removed_id = boundaries.get(retained_count).and_then(Option::as_ref);
+    let first_removed = first_removed_id.and_then(|id| messages.iter().position(|message| message.uuid == *id));
+
+    if boundaries.is_empty() || boundaries.iter().any(Option::is_none) || (retained_count > 0 && first_removed.is_none_or(|index| index < 1)) {
+        return Err(Error::new(ROLLBACK_BOUNDARY_UNAVAILABLE));
+    }
+
+    let rollback_at = first_removed.filter(|_| retained_count > 0).and_then(|index| messages.get(index - 1)).map(|message| message.uuid.clone());
+    boundaries.truncate(retained_count);
+    Ok(RollbackPlan { retained_count, retained_boundaries: boundaries, rollback_at, first_removed })
 }
 
 /// A turn boundary the native history can place.
@@ -148,7 +224,28 @@ pub struct PlacedClaudeTurnBoundary {
 /// A recorded pair beats the identity reading of its uuid because the uuid may be a fork's: a rewind rewrites every uuid, and only the pair
 /// still says which of our turns that turn start is.
 pub fn merge_claude_turn_boundaries(messages: &[ClaudeHistoryMessage], known: &[ClaudeTurnBoundary]) -> Vec<PlacedClaudeTurnBoundary> {
-    todo!()
+    let mut index_by_uuid: HashMap<&str, usize> = HashMap::new();
+    for (index, message) in messages.iter().enumerate() {
+        index_by_uuid.entry(&message.uuid).or_insert(index);
+    }
+
+    let mut placed = Vec::new();
+    let mut mapped: HashSet<&str> = HashSet::new();
+    for boundary in known {
+        let Some(uuid) = &boundary.uuid else { continue };
+        // Stale: the transcript no longer holds this uuid.
+        let Some(&index) = index_by_uuid.get(uuid.as_str()) else { continue };
+        placed.push(PlacedClaudeTurnBoundary { turn_id: boundary.turn_id.clone(), uuid: uuid.clone(), index });
+        mapped.insert(uuid);
+    }
+    for (index, message) in messages.iter().enumerate() {
+        let uuid = message.uuid.as_str();
+        if is_claude_human_turn_start(message) && !mapped.contains(uuid) && index_by_uuid.get(uuid) == Some(&index) {
+            placed.push(PlacedClaudeTurnBoundary { turn_id: uuid.to_owned(), uuid: uuid.to_owned(), index });
+        }
+    }
+    placed.sort_by_key(|boundary| boundary.index);
+    placed
 }
 
 /// [`plan_claude_rollback_by_id`]'s answer.
@@ -184,7 +281,36 @@ pub struct PlanClaudeRollbackByIdInput<'a> {
 /// an id the history cannot place (or places twice) is [`ROLLBACK_BOUNDARY_UNAVAILABLE`], an anchor a later compaction dropped is
 /// [`ROLLBACK_COMPACTED`], both before any fork exists, so a doomed rewind leaves no orphan session on disk.
 pub fn plan_claude_rollback_by_id(input: PlanClaudeRollbackByIdInput<'_>) -> Result<ClaudeRollbackByIdPlan> {
-    todo!()
+    let messages = input.messages;
+    if messages.is_empty() {
+        return Err(Error::new(ROLLBACK_HISTORY_UNAVAILABLE));
+    }
+
+    let boundaries = merge_claude_turn_boundaries(messages, input.boundaries);
+    let mut matches = boundaries.iter().filter(|boundary| boundary.turn_id == input.first_removed_turn_id);
+    let target = match (matches.next(), matches.next()) {
+        (Some(target), None) => Some(target),
+        _ => None,
+    };
+    let Some(first_removed) = target.and_then(|target| messages.iter().position(|message| message.uuid == target.uuid)) else {
+        return Err(Error::new(ROLLBACK_BOUNDARY_UNAVAILABLE));
+    };
+
+    // Nothing of the conversation precedes the cut: every turn goes, which is a fresh session, never a fork (§4.5).
+    let before = &messages[..first_removed];
+    let Some(anchor) = before.last().filter(|_| before.iter().any(is_claude_conversation_message)) else {
+        return Ok(ClaudeRollbackByIdPlan { dropped: boundaries.clone(), boundaries, retained: vec![], rollback_at: None, first_removed });
+    };
+
+    let rollback_at = anchor.uuid.clone();
+    // A compaction between the anchor and now makes the anchor unreachable (§4.5 "or a compaction in between", fixtures README obs. 17).
+    let anchor = AnchorReachableInput { anchor_uuid: &rollback_at, preserved_uuids: input.preserved_uuids, messages: Some(messages) };
+    if !is_anchor_reachable_after_compaction(anchor) {
+        return Err(Error::new(ROLLBACK_COMPACTED));
+    }
+
+    let (retained, dropped) = boundaries.iter().cloned().partition(|boundary| boundary.index < first_removed);
+    Ok(ClaudeRollbackByIdPlan { boundaries, retained, dropped, rollback_at: Some(rollback_at), first_removed })
 }
 
 /// [`is_anchor_reachable_after_compaction`]'s argument.
@@ -207,5 +333,16 @@ pub struct AnchorReachableInput<'a> {
 /// this process never saw) it is refused rather than guessed. Without a transcript, or on a transcript whose summary is not flagged, the list
 /// alone decides.
 pub fn is_anchor_reachable_after_compaction(input: AnchorReachableInput<'_>) -> bool {
-    todo!()
+    let AnchorReachableInput { anchor_uuid, preserved_uuids, messages } = input;
+    let preserved = |uuids: &[String]| uuids.iter().any(|uuid| uuid == anchor_uuid);
+    if let Some(messages) = messages
+        && let Some(last_summary) = messages.iter().rposition(|message| message.is_compact_summary == Some(true))
+    {
+        return match messages.iter().position(|message| message.uuid == anchor_uuid) {
+            Some(anchor) if anchor < last_summary => preserved_uuids.is_some_and(preserved),
+            // Not before the compaction (an anchor the transcript cannot place at all fails later, precisely, as a missing boundary).
+            _ => true,
+        };
+    }
+    preserved_uuids.is_none_or(|uuids| uuids.is_empty() || preserved(uuids))
 }
