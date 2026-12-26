@@ -6,7 +6,9 @@
 //! throughout. Every wait is on a process's own line, a stream's end or an exit, never a timer.
 //!
 //! The host process is the port of `two-hosts.fixture.ts` (`two_hosts_fixture.rs` in orq-agent-host-2, which depends on this
-//! crate): a binary of that name, built into the same target directory.
+//! crate): a binary of that name, built into the same target directory. One lane gives both commands the same one:
+//! `ORQ_RS_LANES=1 scripts/x build -p orq-agent-host-2 --bin two_hosts_fixture`, then
+//! `ORQ_RS_LANES=1 scripts/x test -p orq-agent-host-support-1`.
 use super::host_protocol::{AGENT_HOST_ENV, AgentHostHealthResponse, agent_host_routes as routes, agent_host_socket_path, agent_host_token_path};
 use orq_config_3::config_pkg::{agent_chat_index_path, agent_chat_thread_attachments_dir, agent_chat_thread_dir, agent_host_foreign_threads_path};
 use rt::Promise;

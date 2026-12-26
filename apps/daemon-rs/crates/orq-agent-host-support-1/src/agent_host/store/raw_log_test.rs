@@ -200,6 +200,27 @@ async fn the_file_rotates_past_10_mib_and_keeps_at_most_10_generations() {
     assert_eq!(fs::readdir(dir).unwrap().len(), 10);
 }
 
+/// Not in the TS file: the age bound a rotation applies to the thread's own rungs.
+#[rt::test]
+async fn a_rotation_drops_the_rungs_past_the_age_bound() {
+    let dir = temp_dir("orq-raw-log-");
+    let file = dir.join("raw.ndjson");
+    sized_file(&file, 10 * MIB);
+    let day = 24 * 60 * 60 * 1000;
+    for (generation, age) in [(1, 13 * day), (2, 15 * day)] {
+        let rung = dir.write(&format!("raw.ndjson.{generation}"), "old");
+        let when = FileTime::date(rt::time::now_ms() - age);
+        fs::utimes(&rung, when, when).unwrap();
+    }
+    let log = RawFrameLog::new(RawLogOptions { file_path: file.clone(), now: Some(Rc::new(rt::time::now_ms)), ..Default::default() });
+    log.write(&json!({ "type": "turn/completed" }));
+    log.close();
+    let mut left = fs::readdir(&dir).unwrap();
+    left.sort();
+    assert_eq!(left, ["raw.ndjson", "raw.ndjson.1", "raw.ndjson.2"], "the 15-day-old one, now .3, is gone");
+    assert_eq!(fs::stat(&file).unwrap().mode & 0o777, 0o600);
+}
+
 /// "a writer that cannot open its file degrades to a no-op"
 #[rt::test]
 async fn a_writer_that_cannot_open_its_file_degrades_to_a_no_op() {

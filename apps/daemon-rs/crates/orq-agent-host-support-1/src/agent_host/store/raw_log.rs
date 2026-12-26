@@ -142,7 +142,10 @@ impl Scrubber<'_> {
                     } else {
                         self.scrub(entry, depth + 1, false)
                     };
-                    out.insert(key.clone(), scrubbed);
+                    // Assigned to a JS object, this one name sets the prototype and is never written.
+                    if key != "__proto__" {
+                        out.insert(key.clone(), scrubbed);
+                    }
                 }
                 out.into()
             }

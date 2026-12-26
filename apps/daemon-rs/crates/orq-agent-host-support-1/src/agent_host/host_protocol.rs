@@ -9,13 +9,13 @@
 //! read tolerantly: a field of the wrong shape reads as absent, or, where "unreadable" must not pass for "absent" (`profile`,
 //! `box`, `resume`), as its `Default`, which the host's own parser refuses.
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{BoxPathMap, BoxSysInfo};
+use orq_api_5::api_pkg::{BOX_WINDOWS_PATH_PREFIX, BoxArch, BoxOs, BoxPathMap, BoxSysInfo};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, ForkHandoffSummary, Skill, SlashCommand, ThreadForkStrategy, ThreadForkTarget, ThreadHead, ThreadLineage, parse_thread_lineage,
 };
 use orq_boxes_1::boxes::contracts::{BoxAgentId, BoxSyncScope, SessionToolingContribution};
 use rt::uri::encode_uri_component;
-use serde::de::{DeserializeOwned, Deserializer};
+use serde::de::{DeserializeOwned, Deserializer, Error as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -47,10 +47,48 @@ fn string_map<'de, D: Deserializer<'de>>(d: D) -> Result<Option<IndexMap<String,
     let Value::Object(map) = Value::deserialize(d)? else { return Ok(None) };
     Ok(Some(map.into_iter().filter_map(|(key, value)| if let Value::String(value) = value { Some((key, value)) } else { None }).collect()))
 }
-/// `x?: string[]`: entries that are no string are dropped.
-fn string_list<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+/// `x?: T[]`: entries of the wrong shape are dropped, so one of them never empties the list.
+fn list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
     let Value::Array(list) = Value::deserialize(d)? else { return Ok(None) };
-    Ok(Some(list.into_iter().filter_map(|value| if let Value::String(value) = value { Some(value) } else { None }).collect()))
+    Ok(Some(list.into_iter().filter_map(|value| serde_json::from_value(value).ok()).collect()))
+}
+/// A box's `sys`. [`BoxSysInfo`] reads an odd field as a Linux x64 machine's: an operating system or architecture this build does not
+/// know must refuse the box instead, and a missing shell is its system's own.
+fn box_sys<'de, D: Deserializer<'de>>(d: D) -> Result<BoxSysInfo, D::Error> {
+    let value = Value::deserialize(d)?;
+    let known = |key: &str, known: fn(&Value) -> bool| value.get(key).is_some_and(known);
+    if !known("os", |os| BoxOs::from_value(os).is_some()) || !known("arch", |arch| BoxArch::from_value(arch).is_some()) {
+        return Err(D::Error::custom("not a box this build knows"));
+    }
+    let has_shell = known("shell", Value::is_string);
+    let mut sys: BoxSysInfo = serde_json::from_value(value).map_err(D::Error::custom)?;
+    if !has_shell {
+        sys.shell = if sys.os == BoxOs::Win32 { "powershell.exe" } else { "/bin/sh" }.to_owned();
+    }
+    Ok(sys)
+}
+/// A box's `paths`: a Windows map without its prefix has the usual one; any other kind is not guessed at.
+fn box_paths<'de, D: Deserializer<'de>>(d: D) -> Result<BoxPathMap, D::Error> {
+    let mut value = Value::deserialize(d)?;
+    if value.get("kind").is_some_and(|kind| kind == "windows-prefix") && !value.get("prefix").is_some_and(Value::is_string) {
+        value["prefix"] = BOX_WINDOWS_PATH_PREFIX.into();
+    }
+    serde_json::from_value(value).map_err(D::Error::custom)
+}
+/// A box's `tooling`, field by field.
+fn box_tooling<'de, D: Deserializer<'de>>(d: D) -> Result<SessionToolingContribution, D::Error> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Tooling {
+        #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
+        path_prepend: Vec<String>,
+        #[serde(deserialize_with = "string_map")]
+        env: Option<IndexMap<String, String>>,
+        #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
+        node_require: Vec<String>,
+    }
+    let Tooling { path_prepend, env, node_require } = rt::serde_ext::lenient(d)?;
+    Ok(SessionToolingContribution { path_prepend, env: env.unwrap_or_default(), node_require })
 }
 /// `lineage`, through the parser every reader of one uses.
 fn lineage<'de, D: Deserializer<'de>>(d: D) -> Result<Option<ThreadLineage>, D::Error> {
@@ -390,7 +428,7 @@ pub struct ThreadLaunchProfileResponse {
     pub profile: Option<HostThreadProfile>,
     #[serde(default, deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
     pub launch_env: Option<IndexMap<String, String>>,
-    #[serde(default, deserialize_with = "string_list", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "list", skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub home_path: Option<String>,
@@ -552,6 +590,7 @@ pub struct AgentHostResumeGoalSessionsResponse {
 pub struct AgentHostPendingWake {
     pub thread_id: String,
     /// When the first un-consumed completion landed (ISO).
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub since: String,
 }
 
@@ -574,17 +613,17 @@ pub struct AgentHostBackgroundTask {
     pub task_id: String,
     pub kind: AgentHostBackgroundTaskKind,
     /// When the host first saw it running (ISO).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub since: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub task_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// A shell's command line, when its launching call named one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     /// The `task/stop` command can stop it alone (the adapter supports it and the roster allows it).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub stoppable: bool,
 }
 
@@ -600,21 +639,21 @@ pub struct AgentHostHealthResponse {
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub host_instance_id: String,
     /// Threads the host currently holds a live session for.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub live_thread_ids: Vec<String>,
     /// Threads with an active turn: the drain-restart of §3.1 waits on this.
-    #[serde(deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub active_turn_thread_ids: Vec<String>,
     /// Threads with live BACKGROUND work: a subagent fleet or a background shell that keeps running after the turn that launched
     /// it settled. The drain-restart waits on these exactly as on `active_turn_thread_ids`. An older host omits it.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
     pub background_work_thread_ids: Option<Vec<String>>,
     /// Threads with a pending WAKE (`ThreadHead.pendingWake`): the provider is about to start a turn by itself. The drain waits
     /// on these too, but only for so long (`since`, `SupervisorOptions.pendingWakeCapMs`). An older host omits it.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
     pub pending_wakes: Option<Vec<AgentHostPendingWake>>,
     /// Every live background task behind `background_work_thread_ids`. An older host omits it.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
     pub background_tasks: Option<Vec<AgentHostBackgroundTask>>,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub pid: i64,
@@ -640,7 +679,7 @@ pub struct AgentHostHealthResponse {
     pub retiring: Option<bool>,
     /// Host updates (P2.3 R20): while `retiring`, the threads this host still owns. A thread missing from it was released and
     /// must be adopted by the primary (P2.4 R26).
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
     pub owned_thread_ids: Option<Vec<String>>,
 }
 
@@ -737,7 +776,7 @@ pub struct HostThreadServerPool {
     /// `OPENCODE_SERVER_PASSWORD`. Absolute values.
     #[serde(default, deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
     pub env: Option<IndexMap<String, String>>,
-    #[serde(default, deserialize_with = "string_list", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "list", skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
 }
 
@@ -792,7 +831,7 @@ pub struct HostThreadCreateFields {
     #[serde(deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
     pub launch_env: Option<IndexMap<String, String>>,
     /// Ambient vars to remove for this launch: the ambient-credential denylist (the `unset` half of §3.1).
-    #[serde(deserialize_with = "string_list", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
     /// Absolute home dir for `home`, resolved daemon-side. Never on a client wire.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
@@ -845,10 +884,12 @@ pub struct HostThreadBox {
     /// The box's local relay socket (`box_socket_path`), which the host opens with `connect_box_relay`.
     pub socket_path: String,
     /// What `orq-agent` reported, like `paths` (the live connection's own values win when they differ).
+    #[serde(deserialize_with = "box_sys")]
     pub sys: BoxSysInfo,
+    #[serde(deserialize_with = "box_paths")]
     pub paths: BoxPathMap,
     /// The per-session env the box's tooling plugins contribute, in the box's path syntax.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "box_tooling")]
     pub tooling: SessionToolingContribution,
     /// Orquester may install system packages in the box: a rented one, not the owner's own machine.
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
@@ -963,7 +1004,7 @@ pub struct SetThreadIdentityRequest {
     pub home: Option<AccountHomeKind>,
     #[serde(deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
     pub launch_env: Option<IndexMap<String, String>>,
-    #[serde(deserialize_with = "string_list", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "list", skip_serializing_if = "Option::is_none")]
     pub unset_env: Option<Vec<String>>,
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub home_path: Option<String>,
