@@ -14,12 +14,17 @@
 //!
 //! When only `vphone-launchpad-cli` is installed, every command runs as `vphone-launchpad-cli exec …`.
 use indexmap::IndexMap;
-use orq_boxes_1::boxes::contracts::BoxConnection;
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions, BoxProcess, BoxProcessExt};
+use orq_config_3::config_pkg::is_vphone_source;
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
 use orq_devices_1::devices::host::DeviceCommandResult;
-use rt::Promise;
 use rt::abort::AbortSignal;
 use rt::json::Value;
-use std::cell::RefCell;
+use rt::process::SIGTERM;
+use rt::stream::Readable;
+use rt::time::{Timer, set_timeout};
+use rt::{Deferred, Error, Promise, str16};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// TS picks what the module uses of the connection (here `exec`; the host adds `box_id`, `sys`, `connected`, `forward_to_host`, `request`,
@@ -50,7 +55,87 @@ const OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
 
 /// Run one program in the box, without a shell; never fails for a nonzero exit. It starts now, awaited or not.
 pub fn run_in_box(link: &VphoneBoxLink, command: &str, args: &[String], options: RunOptions) -> Promise<rt::Result<DeviceCommandResult>> {
-    todo!()
+    if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
+        return Promise::resolved(Err(Error::new("cancelled")));
+    }
+    let child = match link.exec(BoxExecOptions { command: command.to_owned(), args: args.to_vec(), env: options.env, ..Default::default() }) {
+        Ok(child) => child,
+        Err(error) => return Promise::resolved(Err(error)),
+    };
+    let run = Rc::new(BoxRun {
+        out: RefCell::default(),
+        err: RefCell::default(),
+        size: Cell::new(0),
+        lines: options.on_line.map(line_splitter),
+        timer: RefCell::default(),
+        abort: RefCell::default(),
+        done: Deferred::new(),
+    });
+    run.collect(&child.stdout(), |run| &run.out);
+    run.collect(&child.stderr(), |run| &run.err);
+    let (this, killed) = (run.clone(), child.clone());
+    let late = format!("{command} {} did not finish in time", args[..args.len().min(3)].join(" "));
+    let timer = set_timeout(options.timeout_ms.unwrap_or(120_000), move || {
+        killed.kill(Some(SIGTERM));
+        this.finish(Err(Error::new(late)));
+    });
+    run.timer.replace(Some(timer));
+    if let Some(signal) = options.signal {
+        let (this, killed) = (run.clone(), child.clone());
+        let id = signal.on_abort(move |_| {
+            killed.kill(Some(SIGTERM));
+            this.finish(Err(Error::new("cancelled")));
+        });
+        run.abort.replace(Some((signal, id)));
+    }
+    let this = run.clone();
+    child.on_error(move |error| this.finish(Err(error.clone())));
+    let this = run.clone();
+    child.on_exit(move |code, _| this.finish(Ok(code.unwrap_or(-1))));
+    run.done.promise()
+}
+
+/// One [`run_in_box`].
+struct BoxRun {
+    out: RefCell<Vec<u8>>,
+    err: RefCell<Vec<u8>>,
+    /// Bytes kept of both.
+    size: Cell<usize>,
+    lines: Option<LineSplitter>,
+    timer: RefCell<Option<Timer>>,
+    abort: RefCell<Option<(AbortSignal, u64)>>,
+    done: Deferred<rt::Result<DeviceCommandResult>>,
+}
+impl BoxRun {
+    fn collect(self: &Rc<Self>, stream: &Readable, into: fn(&Self) -> &RefCell<Vec<u8>>) {
+        let run = self.clone();
+        stream.on_data(move |chunk| {
+            if run.size.get() < OUTPUT_LIMIT {
+                into(&run).borrow_mut().extend_from_slice(chunk);
+                run.size.set(run.size.get() + chunk.len());
+            }
+            if let Some(lines) = &run.lines {
+                lines.push(chunk);
+            }
+        });
+    }
+    fn finish(&self, end: rt::Result<i64>) {
+        if self.done.is_settled() {
+            return;
+        }
+        if let Some(timer) = self.timer.take() {
+            timer.clear();
+        }
+        if let Some((signal, id)) = self.abort.take() {
+            signal.off(id);
+        }
+        // Settled first: a line's listener may end the run again.
+        let text = |bytes: &RefCell<Vec<u8>>| rt::buffer::to_utf8(&bytes.borrow());
+        self.done.resolve(end.map(|exit_code| DeviceCommandResult { exit_code, stdout: text(&self.out), stderr: text(&self.err) }));
+        if let Some(lines) = &self.lines {
+            lines.flush();
+        }
+    }
 }
 
 /// Splits byte chunks into lines ([`line_splitter`]).
@@ -61,11 +146,31 @@ pub struct LineSplitter {
 impl LineSplitter {
     /// More output: every whole non-blank line in it is handed on.
     pub fn push(&self, chunk: &[u8]) {
-        todo!()
+        self.pending.borrow_mut().push_str(&rt::buffer::to_utf8(chunk));
+        loop {
+            let line = {
+                let mut pending = self.pending.borrow_mut();
+                let Some(at) = pending.find(['\r', '\n']) else { break };
+                let end = at + if pending[at..].starts_with("\r\n") { 2 } else { 1 };
+                let line = pending[..at].to_owned();
+                pending.drain(..end);
+                line
+            };
+            if !str16::trim(&line).is_empty() {
+                (self.on_line)(&line);
+            }
+        }
+        if str16::len(&self.pending.borrow()) > 64 * 1024 {
+            let pending = self.pending.take();
+            (self.on_line)(&pending);
+        }
     }
     /// The output ended: hand the rest on.
     pub fn flush(&self) {
-        todo!()
+        let pending = self.pending.take();
+        if !str16::trim(&pending).is_empty() {
+            (self.on_line)(&pending);
+        }
     }
 }
 
@@ -91,35 +196,69 @@ pub struct VphoneTemplate {
     pub stale: bool,
 }
 
+fn text(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned)
+}
+
 /// The JSON document in a command's stdout (from the first line that opens one, if notes preceded it); `Null` when there is none.
 pub fn parse_json_output(stdout: &str) -> Value {
-    todo!()
+    let trimmed = str16::trim(stdout);
+    if let Ok(document) = rt::json::parse(trimmed) {
+        return document;
+    }
+    // Some builds print notes before the document: take the first line that opens one.
+    match rt::re!(r"^[[{]", "m").exec(trimmed) {
+        Some(open) if open.start() > 0 => rt::json::parse(&trimmed[open.start()..]).unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+/// The list a document is, or holds under `key`.
+fn list_in(document: Value, key: &str) -> Vec<Value> {
+    match document {
+        Value::Array(list) => list,
+        Value::Object(mut record) => match record.remove(key) {
+            Some(Value::Array(list)) => list,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
 }
 
 /// One machine of `vm list` or `vm info`; `None` without a name.
 pub fn parse_machine(value: &Value) -> Option<VphoneMachine> {
-    todo!()
+    let record = value.as_object()?;
+    let name = text(record.get("name"))?;
+    let ios_version = text(record.get("restoreInfo").and_then(|info| info.get("ios")?.get("version")));
+    Some(VphoneMachine { name, ios_version, template: text(record.get("template")), udid: text(record.get("udid")) })
 }
 
 /// `vm list --json`'s machines.
 pub fn parse_machine_list(stdout: &str) -> Vec<VphoneMachine> {
-    todo!()
+    list_in(parse_json_output(stdout), "machines").iter().filter_map(parse_machine).collect()
 }
 
 /// `vm template list --json`'s templates.
 pub fn parse_template_list(stdout: &str) -> Vec<VphoneTemplate> {
-    todo!()
+    let template = |entry: &Value| {
+        let record = entry.as_object()?;
+        let id = text(record.get("id"))?;
+        let summary = text(record.get("key").and_then(|key| key.get("summary"))).unwrap_or_else(|| id.clone());
+        Some(VphoneTemplate { id, summary, stale: record.get("stale") == Some(&Value::Bool(true)) })
+    };
+    list_in(parse_json_output(stdout), "templates").iter().filter_map(template).collect()
 }
 
 /// The address `vm launch --api-listen 127.0.0.1:0` reports: `[api] HTTP/WebSocket API: http://127.0.0.1:8765`.
 pub fn parse_api_listen_port(line: &str) -> Option<u16> {
-    todo!()
+    let found = rt::re!(r"\[api\][^\n]*?https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})\b", "i").exec(line)?;
+    found.str(1).parse().ok().filter(|port| *port > 0)
 }
 
 /// A stage banner (`=== CFW install (host-mount) ===`), as vphone-cli prints them between the stages of a long command; `None` for any other
 /// line. Tolerant of drift: any run of `=` around text.
 pub fn parse_stage_banner(line: &str) -> Option<String> {
-    todo!()
+    Some(rt::re!(r"^\s*={2,}\s*(.+?)\s*={2,}\s*$").exec(line)?.str(1).to_owned())
 }
 
 /// One stage of `vm create`.
@@ -177,17 +316,29 @@ impl VphoneCli {
 
     /// Every machine; fails when the CLI does.
     pub async fn list_machines(&self, signal: Option<&AbortSignal>) -> rt::Result<Vec<VphoneMachine>> {
-        todo!()
+        let result = self.run_for(&["vm", "list", "--json"], 60_000, RunOptions { signal: signal.cloned(), ..Default::default() }).await?;
+        if result.exit_code != 0 {
+            return Err(Error::new(format!("vphone-cli vm list failed: {}", last_line(&result))));
+        }
+        Ok(parse_machine_list(&result.stdout))
     }
 
     /// One machine; `None` when the CLI knows none.
     pub async fn machine_info(&self, name: &str, signal: Option<&AbortSignal>) -> rt::Result<Option<VphoneMachine>> {
-        todo!()
+        let result = self.run_for(&["vm", "info", name, "--json"], 60_000, RunOptions { signal: signal.cloned(), ..Default::default() }).await?;
+        if result.exit_code != 0 {
+            return Ok(None);
+        }
+        Ok(parse_machine(&parse_json_output(&result.stdout)))
     }
 
     /// Every template; empty when the CLI fails.
     pub async fn list_templates(&self, signal: Option<&AbortSignal>) -> rt::Result<Vec<VphoneTemplate>> {
-        todo!()
+        let result = self.run_for(&["vm", "template", "list", "--json"], 60_000, RunOptions { signal: signal.cloned(), ..Default::default() }).await?;
+        if result.exit_code != 0 {
+            return Ok(Vec::new());
+        }
+        Ok(parse_template_list(&result.stdout))
     }
 
     /// Clone `name` from a frozen template: a new identity, no IPSWs, seconds on APFS.
@@ -224,7 +375,14 @@ impl VphoneCli {
     /// absolute path or an https:// URL (`is_vphone_source`; the settings check it too): nothing that `sudo -n vphone-cli` could read as an
     /// option.
     pub fn create_template_args(&self, name: &str, iphone_source: &str, cloudos_source: &str) -> rt::Result<Vec<String>> {
-        todo!()
+        for (label, source) in [("iPhone", iphone_source), ("cloudOS", cloudos_source)] {
+            if !is_vphone_source(source) {
+                let message = format!("The {label} IPSW source must be an absolute path on the Mac or an https:// URL.");
+                return Err(DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into());
+            }
+        }
+        let args = ["vm", "create", name, "--iphone-source", iphone_source, "--cloudos-source", cloudos_source, "--skip-first-boot"];
+        Ok(args.map(str::to_owned).to_vec())
     }
 
     /// [`Self::run`] with the command's own default timeout.
@@ -236,7 +394,9 @@ impl VphoneCli {
 
 /// The last meaningful output line of a failed command (no secrets: vphone-cli never prints ours).
 pub fn last_line(result: &DeviceCommandResult) -> String {
-    todo!()
+    let output = format!("{}\n{}", result.stderr, result.stdout);
+    let last = output.split('\n').map(str16::trim).rfind(|line| !line.is_empty());
+    last.map_or_else(|| format!("exit {}", result.exit_code), |line| str16::slice(line, 0, 300).into_owned())
 }
 
 /// A lease's machine: `orq-<leaseId>` (letters, digits and dashes).

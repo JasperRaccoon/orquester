@@ -10,21 +10,23 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{BoxChannelSpec, BoxDetachedProcInfo, BoxPathMap, BoxSysInfo};
+use orq_api_5::api_pkg::{BoxChannelSpec, BoxDetachedProcInfo, BoxOs, BoxPathMap, BoxSysInfo};
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxExecOptions, BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxProcess, BoxProcessEvents, BoxReadFileOptions, BoxReadTarOptions,
     BoxRequestOptions, BoxWriteFileOptions, BoxWriteTarOptions,
 };
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, local_sys_info};
 use rt::events::{Emitter, Subscription};
-use rt::http::{HttpHeaders, Server};
+use rt::http::{HttpHeaders, IncomingMessage, Server, ServerResponse, create_server};
 use rt::json::{Map, Value};
-use rt::process::Signal;
+use rt::process::{SIGTERM, Signal};
 use rt::stream::{Duplex, PassThrough, Readable, Writable};
-use rt::{Error, Promise};
+use rt::url::Url;
+use rt::{Deferred, Error, Promise};
+use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use ws::WebSocketServer;
+use ws::{SendOptions, ServerOptions, WebSocket, WebSocketServer};
 
 // Recorded-shape H.264 (an iPhone screen at 738×1600, High profile)
 
@@ -86,7 +88,28 @@ pub struct AvccDemuxed {
 
 /// `AvccDemuxer.push` over one buffer (same loop, same tags, unknown tags skipped).
 pub fn avcc_demux(bytes: &[u8]) -> AvccDemuxed {
-    todo!()
+    let mut out = AvccDemuxed::default();
+    let mut rest = bytes;
+    while let Some((length, after)) = rest.split_first_chunk::<4>() {
+        let length = u32::from_be_bytes(*length) as usize;
+        if after.len() < length {
+            break;
+        }
+        let (envelope, next) = after.split_at(length);
+        if let Some((tag, payload)) = envelope.split_first() {
+            let type_ = match tag {
+                1 => Some(AvccChunkType::Description),
+                2 => Some(AvccChunkType::Keyframe),
+                3 => Some(AvccChunkType::Delta),
+                4 => Some(AvccChunkType::Seed),
+                _ => None,
+            };
+            out.chunks.extend(type_.map(|type_| AvccChunk { type_, payload: Bytes::copy_from_slice(payload) }));
+        }
+        rest = next;
+    }
+    out.rest = rest.len();
+    out
 }
 
 // Fake vphoned
@@ -159,17 +182,219 @@ pub struct FakeVphoned {
 impl FakeVphoned {
     /// Resolves with the first call to `method` from now on (or already made, after `since`; TS's default 0).
     pub fn wait_for_call(&self, method: &str, since: usize) -> Promise<FakeVphonedCall> {
-        todo!()
+        if let Some(made) = self.calls.borrow().iter().skip(since).find(|call| call.method == method) {
+            return Promise::resolved(made.clone());
+        }
+        let (made, method) = (Deferred::new(), method.to_owned());
+        let promise = made.promise();
+        self.made.on(move |call: &FakeVphonedCall| {
+            if call.method == method {
+                made.resolve(call.clone());
+            }
+        });
+        promise
     }
     /// Stop serving.
     pub async fn close(&self) {
-        todo!()
+        for client in self.wss.clients() {
+            client.terminate();
+        }
+        self.server.close_all_connections();
+        let _ = self.server.close().await;
+    }
+}
+
+/// The default screen answers: a key frame with its avcC first, then deltas, an `unchanged` every fourth.
+fn default_screen(request: &Map<String, Value>, index: usize) -> FakeScreenReply {
+    let mut header = json!({
+        "id": request.get("id"), "session": 1, "width": 738, "height": 1600, "sourceWidth": 1290, "sourceHeight": 2796, "scale": 3, "captureUs": 900,
+        "encodeUs": 2100
+    });
+    let mut add = |more: Value| rt::json::spread(header.as_object_mut().expect("an object"), &more);
+    let payload = if request.get("key") == Some(&Value::Bool(true)) || index == 0 {
+        add(json!({ "status": "frame", "key": true, "record": rt::base64::encode(FIXTURE_AVCC) }));
+        Some(Bytes::from_static(FIXTURE_KEY_AU))
+    } else if index % 4 == 3 {
+        add(json!({ "status": "unchanged" }));
+        None
+    } else {
+        add(json!({ "status": "frame", "key": false }));
+        Some(Bytes::from_static(FIXTURE_DELTA_AU))
+    };
+    FakeScreenReply { header, payload }
+}
+
+/// What a [`FakeVphoned`]'s listeners share.
+struct FakeGuest {
+    options: FakeVphonedOptions,
+    unhealthy: Cell<i64>,
+    calls: Rc<RefCell<Vec<FakeVphonedCall>>>,
+    screen_requests: Rc<RefCell<Vec<Map<String, Value>>>>,
+    uploads: Rc<RefCell<IndexMap<String, Bytes>>>,
+    origin_refusals: Rc<RefCell<Vec<String>>>,
+    token_refusals: Rc<RefCell<Vec<String>>>,
+    heads: Rc<RefCell<Vec<Rc<HttpHeaders>>>>,
+    made: Emitter<FakeVphonedCall>,
+}
+impl FakeGuest {
+    /// The status a request is refused with.
+    fn refusal(&self, request: &IncomingMessage) -> Option<i64> {
+        self.heads.borrow_mut().push(request.headers());
+        if request.header("authorization") != Some(format!("Bearer {}", self.options.token)) {
+            self.token_refusals.borrow_mut().push(request.url());
+            return Some(401);
+        }
+        if request.headers().has("origin") {
+            self.origin_refusals.borrow_mut().push(request.url());
+            return Some(403);
+        }
+        None
+    }
+    /// Records the RPC and answers it.
+    fn respond(&self, message: &Value, via: FakeVphonedVia) -> String {
+        let method = message["method"].as_str().unwrap_or_default().to_owned();
+        let params = message.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
+        let call = FakeVphonedCall { method: method.clone(), params: params.clone(), via };
+        self.calls.borrow_mut().push(call.clone());
+        self.made.emit(&call);
+        let mut response = json!({ "type": "response", "id": message["id"] });
+        let (key, answer) = if params.contains_key("force") {
+            ("error", json!({ "code": "invalid_request", "message": "force methods are refused by this fake" }))
+        } else {
+            match self.options.rpc.get(&method) {
+                None => ("error", json!({ "code": "unknown_method", "message": format!("Unknown method: {method}") })),
+                Some(FakeRpc::Value(value)) => ("result", value.clone()),
+                Some(FakeRpc::Call(answer)) => ("result", answer(&params)),
+            }
+        };
+        response[key] = answer;
+        rt::json::stringify(&response)
+    }
+    fn serve(&self, request: &IncomingMessage, body: Vec<u8>, response: &ServerResponse) -> rt::Result<()> {
+        let url = Url::parse_with_base(&request.url(), "http://vphoned")?;
+        let json_type = || HttpHeaders::from([("content-type", "application/json")]);
+        match (request.method().as_str(), url.pathname()) {
+            ("GET", "/v1/health") => {
+                if self.unhealthy.get() > 0 {
+                    self.unhealthy.set(self.unhealthy.get() - 1);
+                    response.write_head(503, ())?.end();
+                    return Ok(());
+                }
+                let health = json!({ "ok": true, "instance": "fake", "capabilities": ["screen_unlock"] });
+                response.write_head(200, json_type())?.end_with(rt::json::stringify(&health));
+            }
+            ("POST", "/v1/rpc") => {
+                if request.header("content-type").as_deref() != Some("application/json") {
+                    response.write_head(415, ())?.end();
+                    return Ok(());
+                }
+                let answer = self.respond(&rt::json::parse_bytes(&body)?, FakeVphonedVia::Http);
+                response.write_head(200, json_type())?.end_with(answer);
+            }
+            ("PUT", "/v1/files/content") => {
+                self.uploads.borrow_mut().insert(url.search_params().get("path").unwrap_or_default().to_owned(), body.into());
+                response.write_head(200, json_type())?.end_with(rt::json::stringify(&json!({ "ok": true })));
+            }
+            _ => response.write_head(404, ())?.end(),
+        }
+        Ok(())
+    }
+    /// A WebSocket on `path`.
+    fn socket(self: &Rc<Self>, path: &str, ws: &WebSocket) {
+        let (this, peer) = (self.clone(), ws.downgrade());
+        match path {
+            "/v1/events" => {
+                let _ = ws.send(rt::json::stringify(&json!({ "type": "event", "event": "connected", "data": {} })));
+                ws.on_message(move |data, _| {
+                    let message = rt::json::parse_bytes(data).unwrap_or_default();
+                    let answer = this.respond(&message, FakeVphonedVia::Ws);
+                    if let Some(ws) = peer.upgrade() {
+                        let _ = ws.send(answer);
+                    }
+                });
+            }
+            "/v1/host/screen" => {
+                let index = Cell::new(0);
+                ws.on_message(move |data, binary| {
+                    let Some(ws) = peer.upgrade() else { return };
+                    if binary {
+                        let _ = ws.close_with(1003, "");
+                        return;
+                    }
+                    let Ok(Value::Object(request)) = rt::json::parse_bytes(data) else { return };
+                    this.screen_requests.borrow_mut().push(request.clone());
+                    let at = index.replace(index.get() + 1);
+                    let reply = this.options.screen.as_ref().map_or_else(|| default_screen(&request, at), |screen| screen(&request, at));
+                    let _ = ws.send_with(encode_screen_reply(&reply.header, &reply.payload.unwrap_or_default()), SendOptions::binary(true));
+                });
+            }
+            _ => {
+                let _ = ws.close_with(1008, "");
+            }
+        }
     }
 }
 
 /// Listen on a loopback port the OS chose.
 pub async fn start_fake_vphoned(options: FakeVphonedOptions) -> rt::Result<Rc<FakeVphoned>> {
-    todo!()
+    let guest = Rc::new(FakeGuest {
+        unhealthy: Cell::new(options.unhealthy_first),
+        options,
+        calls: Rc::default(),
+        screen_requests: Rc::default(),
+        uploads: Rc::default(),
+        origin_refusals: Rc::default(),
+        token_refusals: Rc::default(),
+        heads: Rc::default(),
+        made: Emitter::new(),
+    });
+    let serving = guest.clone();
+    let server = create_server(move |request, response| {
+        if let Some(status) = serving.refusal(request) {
+            if let Ok(response) = response.write_head(status, ()) {
+                response.end();
+            }
+            return;
+        }
+        let chunks = Rc::new(RefCell::new(Vec::<u8>::new()));
+        let into = chunks.clone();
+        request.on_data(move |chunk| into.borrow_mut().extend_from_slice(chunk));
+        let (serving, whole, response) = (serving.clone(), request.downgrade(), response.clone());
+        request.on_end(move || {
+            if let Some(request) = whole.upgrade()
+                && let Err(error) = serving.serve(&request, chunks.take(), &response)
+            {
+                rt::tick::uncaught(&error);
+            }
+        });
+    });
+    let wss = WebSocketServer::new(ServerOptions { no_server: true, ..Default::default() })?;
+    let (sockets, upgrading) = (wss.clone(), guest.clone());
+    server.on_upgrade(move |request, socket, head| {
+        if let Some(status) = upgrading.refusal(request) {
+            socket.end_with(format!("HTTP/1.1 {status} Refused\r\nConnection: close\r\n\r\n"));
+            return;
+        }
+        let url = request.url();
+        let path = url.split('?').next().unwrap_or_default().to_owned();
+        let guest = upgrading.clone();
+        if let Err(error) = sockets.handle_upgrade(request, socket, head, move |ws, _| guest.socket(&path, ws)) {
+            rt::tick::uncaught(&error);
+        }
+    });
+    server.listen((0, "127.0.0.1")).await?;
+    Ok(Rc::new(FakeVphoned {
+        port: server.port(),
+        calls: guest.calls.clone(),
+        screen_requests: guest.screen_requests.clone(),
+        uploads: guest.uploads.clone(),
+        origin_refusals: guest.origin_refusals.clone(),
+        token_refusals: guest.token_refusals.clone(),
+        heads: guest.heads.clone(),
+        made: guest.made.clone(),
+        server,
+        wss,
+    }))
 }
 
 // Fake Mac (box link)
@@ -197,6 +422,9 @@ impl FakeAnswer {
     }
 }
 
+/// Rounds of the event loop after which what was ready has run (`setImmediate`).
+const TURN: usize = 20;
+
 /// A process on the fake Mac.
 pub struct FakeProcess {
     pub stdin: PassThrough,
@@ -223,11 +451,34 @@ impl FakeProcess {
     }
     /// Write output, then exit (on a later tick).
     pub fn answer(self: &Rc<Self>, result: FakeAnswer) {
-        todo!()
+        let this = self.clone();
+        rt::spawn(async move {
+            rt::promise::after_microtasks(TURN).await;
+            if let Some(text) = result.stdout.filter(|text| !text.is_empty()) {
+                this.stdout.write(text);
+            }
+            if let Some(text) = result.stderr.filter(|text| !text.is_empty()) {
+                this.stderr.write(text);
+            }
+            this.finish(Some(result.exit_code.unwrap_or(0)), None);
+        })
+        .detach();
     }
     /// End it: the outputs end now, `exit` is emitted on a later tick. Nothing once it ended.
     pub fn finish(&self, code: Option<i64>, signal: Option<&str>) {
-        todo!()
+        if self.exit_code.get().is_some() || self.signal_code.borrow().is_some() {
+            return;
+        }
+        self.exit_code.set(code);
+        *self.signal_code.borrow_mut() = signal.map(str::to_owned);
+        self.stdout.end();
+        self.stderr.end();
+        let (events, signal) = (self.events.clone(), signal.map(str::to_owned));
+        rt::spawn(async move {
+            rt::promise::after_microtasks(TURN).await;
+            events.emit_exit(code, signal.as_deref());
+        })
+        .detach();
     }
 }
 impl BoxProcess for FakeProcess {
@@ -256,7 +507,12 @@ impl BoxProcess for FakeProcess {
         self.killed.get()
     }
     fn kill(&self, signal: Option<Signal>) -> bool {
-        todo!()
+        if self.exit_code.get().is_some() {
+            return false;
+        }
+        self.killed.set(true);
+        self.finish(None, Some(signal.unwrap_or(SIGTERM).name()));
+        true
     }
     fn resize(&self, _cols: i64, _rows: i64) {}
     fn events(&self) -> &BoxProcessEvents {
@@ -278,6 +534,43 @@ pub struct FakeMacOptions {
 }
 
 pub const VPHONE_CLI_PATH: &str = "/opt/homebrew/bin/vphone-cli";
+
+/// What a ready Mac answers (captured shapes).
+fn default_mac_answer(command: &str, args: &[String]) -> FakeAnswer {
+    let joined = args.join(" ");
+    let arg = |index: usize| args.get(index).map_or("undefined", String::as_str);
+    let document = |value: Value| FakeAnswer::stdout(rt::json::stringify(&value));
+    match (command, joined.as_str()) {
+        ("/usr/bin/printenv", _) | ("/usr/bin/which", "vphone-launchpad-cli") => FakeAnswer::exit(1),
+        ("/usr/bin/which", "vphone-cli") => FakeAnswer::stdout(format!("{VPHONE_CLI_PATH}\n")),
+        ("/bin/test", _) => FakeAnswer::exit(if arg(1) == VPHONE_CLI_PATH { 0 } else { 1 }),
+        ("/usr/bin/sw_vers", _) => FakeAnswer::stdout("26.1\n"),
+        ("/usr/sbin/sysctl", _) => FakeAnswer::stdout("0\n"),
+        ("/usr/bin/csrutil", _) => FakeAnswer::stdout("Allow Research Guests status: enabled.\n"),
+        ("/usr/sbin/nvram", _) => FakeAnswer::stdout("boot-args\tamfi_get_out_of_my_way=1 -v\n"),
+        ("/bin/ps", _) => FakeAnswer::stdout("/sbin/launchd\n/usr/libexec/amfid\n"),
+        (VPHONE_CLI_PATH, "host preflight") => FakeAnswer::stdout("host preflight: ok\n"),
+        (VPHONE_CLI_PATH, "vm template list --json") => document(json!({
+            "templates": [{ "id": "3f2a91c0d4e7", "key": { "summary": "iPhone17,3 iOS 26.1 standard" }, "stale": false, "machines": [] }],
+            "building": [],
+            "damaged": []
+        })),
+        (VPHONE_CLI_PATH, "vm list --json") => {
+            document(json!([{ "name": "orq-base", "cpuCount": 8, "memoryMB": 8192, "restoreInfo": { "ios": { "version": "26.1", "build": "23B85" } } }]))
+        }
+        (VPHONE_CLI_PATH, _) if arg(0) == "vm" && arg(1) == "info" => document(json!({
+            "name": args.get(2),
+            "cpuCount": 8,
+            "memoryMB": 8192,
+            "restoreInfo": { "ios": { "version": "26.1", "build": "23B85" }, "cloudOS": { "version": "26.1", "build": "x" } },
+            "template": "3f2a91c0d4e7"
+        })),
+        (VPHONE_CLI_PATH, _) if arg(0) == "vm" && matches!(arg(1), "create" | "clone" | "stop" | "delete") => {
+            FakeAnswer::stdout(format!("{} {}: done\n", arg(1), arg(2)))
+        }
+        _ => FakeAnswer::failed(127, format!("{command}: not found\n")),
+    }
+}
 
 /// One `exec` the fake Mac ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -331,7 +624,26 @@ pub struct FakeMacLink {
 impl FakeMacLink {
     /// A connected Apple Silicon Mac `mac1` with 32 GB, its agent neither root nor able to elevate.
     pub fn new(options: FakeMacOptions) -> Rc<Self> {
-        todo!()
+        let sys = options.sys.clone();
+        let sys = BoxSysInfoOverrides {
+            os: sys.os.or(Some(BoxOs::Darwin)),
+            mem_bytes: sys.mem_bytes.or(Some(32 * 1024 * 1024 * 1024)),
+            is_root: sys.is_root.or(Some(false)),
+            can_elevate: sys.can_elevate.or(Some(false)),
+            ..sys
+        };
+        Rc::new_cyclic(|this| Self {
+            this: this.clone(),
+            sys: Rc::new(local_sys_info(sys)),
+            execs: RefCell::default(),
+            requests: RefCell::default(),
+            forwards: RefCell::default(),
+            vphoneds: RefCell::default(),
+            launches: RefCell::default(),
+            options,
+            connected: Cell::new(true),
+            status: Emitter::new(),
+        })
     }
     /// The link drops or comes back.
     pub fn set_connected(&self, connected: bool) {
@@ -340,7 +652,12 @@ impl FakeMacLink {
     }
     /// End every launched machine and its vphoned.
     pub async fn close(&self) {
-        todo!()
+        let launches = self.launches.borrow().clone();
+        for process in launches {
+            process.finish(Some(0), None);
+        }
+        let vphoneds = self.vphoneds.borrow().clone();
+        rt::promise::all_settled(vphoneds.into_iter().map(|vphoned| async move { vphoned.close().await })).await;
     }
 }
 fn unused(name: &str) -> Error {
@@ -371,7 +688,34 @@ impl BoxConnection for FakeMacLink {
         Ok(Value::Null)
     }
     fn exec(&self, options: BoxExecOptions) -> rt::Result<Rc<dyn BoxProcess>> {
-        todo!()
+        let BoxExecOptions { command, args, env, detach, .. } = options;
+        let proc_id = detach.map(|detach| detach.proc_id);
+        self.execs.borrow_mut().push(FakeMacExec { command: command.clone(), args: args.clone(), env: env.clone(), detach: proc_id.clone() });
+        let process = FakeProcess::new(proc_id);
+        if let [first, second, rest @ ..] = &args[..]
+            && first == "vm"
+            && second == "launch"
+        {
+            self.launches.borrow_mut().push(process.clone());
+            let token = env.and_then(|env| env.get("VPHONE_API_TOKEN").cloned()).unwrap_or_default();
+            let options = FakeVphonedOptions { token: token.clone(), ..self.options.vphoned.clone() };
+            let (this, out, name) = (self.this.clone(), process.stdout.clone(), rest.first().cloned().unwrap_or_default());
+            rt::spawn(async move {
+                let Ok(vphoned) = start_fake_vphoned(options).await else { return };
+                let port = vphoned.port;
+                if let Some(this) = this.upgrade() {
+                    this.vphoneds.borrow_mut().push(vphoned);
+                }
+                out.write(format!(
+                    "[vm] starting {name}\n[api] HTTP/WebSocket API: http://127.0.0.1:{port}\n[api] token: {token}\n[api] send it as: Authorization: Bearer {token}\n"
+                ));
+            })
+            .detach();
+            return Ok(process);
+        }
+        let scripted = self.options.answer.as_ref().and_then(|answer| answer(&command, &args));
+        process.answer(scripted.unwrap_or_else(|| default_mac_answer(&command, &args)));
+        Ok(process)
     }
     fn attach(&self, _proc_id: &str, _from_offset: i64) -> rt::Result<Rc<dyn BoxProcess>> {
         Err(unused("attach"))

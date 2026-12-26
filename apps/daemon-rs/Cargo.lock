@@ -3365,6 +3365,7 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-boxes-1",
  "orq-boxes-client-1",
+ "orq-boxes-github-1",
  "orq-boxes-lends-1",
  "orq-boxes-providers-2",
  "orq-boxes-service-2",

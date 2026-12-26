@@ -12,6 +12,8 @@
 //!
 //! Pure: no I/O. The bridge (`bridge.rs`) drives the sockets.
 use bytes::Bytes;
+use rt::Error;
+use rt::json::Value;
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
 
@@ -83,7 +85,66 @@ pub fn encode_screen_request(request: &HostScreenRequest) -> String {
 
 /// Parse one binary answer. Fails on a malformed message (the bridge drops the socket).
 pub fn decode_screen_reply(message: &Bytes) -> rt::Result<HostScreenReply> {
-    todo!()
+    let Some(length) = message.first_chunk::<4>() else { return Err(Error::new("host screen reply shorter than its header length")) };
+    let header_length = u32::from_le_bytes(*length) as usize;
+    if header_length > MAX_HEADER_BYTES || 4 + header_length > message.len() {
+        return Err(Error::new(format!("host screen reply header of {header_length} bytes")));
+    }
+    let raw = rt::json::parse_bytes(&message[4..4 + header_length]).map_err(|_| Error::new("host screen reply header is not JSON"))?;
+    let Value::Object(record) = raw else { return Err(Error::new("host screen reply header is not an object")) };
+    let num = |key: &str| record.get(key).and_then(rt::json::num).filter(|value| value.is_finite());
+    let error = record.get("error").filter(|error| error.is_object() || error.is_array()).map(|error| {
+        let text = |key: &str, fallback: &str| error.get(key).and_then(Value::as_str).unwrap_or(fallback).to_owned();
+        HostScreenError { code: text("code", "unknown"), message: text("message", "") }
+    });
+    let header = HostScreenHeader {
+        id: num("id"),
+        status: record.get("status").and_then(Value::as_str).and_then(HostScreenStatus::from_name),
+        error,
+        key: record.get("key") == Some(&Value::Bool(true)),
+        record: record.get("record").and_then(Value::as_str).filter(|text| !text.is_empty()).map(|text| rt::base64::decode(text).into()),
+        session: num("session"),
+        width: num("width"),
+        height: num("height"),
+        source_width: num("sourceWidth"),
+        source_height: num("sourceHeight"),
+        scale: num("scale"),
+    };
+    if header.error.is_none() && header.status.is_none() {
+        return Err(Error::new("host screen reply has neither status nor error"));
+    }
+    Ok(HostScreenReply { header, payload: message.slice(4 + header_length..) })
+}
+
+/// One serve-sim envelope.
+fn avcc_envelope(tag: u8, payload: &[u8]) -> Bytes {
+    let mut out = Vec::with_capacity(5 + payload.len());
+    out.extend_from_slice(&(payload.len() as u32 + 1).to_be_bytes());
+    out.push(tag);
+    out.extend_from_slice(payload);
+    out.into()
+}
+
+/// Whether `payload` is a run of 4-byte big-endian length-prefixed NAL units that ends exactly.
+fn is_length_prefixed_access_unit(payload: &[u8]) -> bool {
+    if payload.is_empty() {
+        return false;
+    }
+    let mut rest = payload;
+    while !rest.is_empty() {
+        let Some((length, after)) = rest.split_first_chunk::<4>() else { return false };
+        let length = u32::from_be_bytes(*length) as usize;
+        if length == 0 || length > after.len() {
+            return false;
+        }
+        rest = &after[length..];
+    }
+    true
+}
+
+/// Whether `record` looks like an AVCDecoderConfigurationRecord with 4-byte NAL lengths.
+fn is_avcc(record: &[u8]) -> bool {
+    record.len() >= 7 && record[0] == 1 && record[4] & 0x03 == 3
 }
 
 /// Turns `/v1/host/screen` answers into serve-sim envelopes for one subscriber: the avcC description goes out before the first key frame and
@@ -101,7 +162,25 @@ impl HostScreenToAvcc {
 
     /// Envelopes for one answer (none for `unchanged`, `dropped`, errors and unusable frames).
     pub fn convert(&self, reply: &HostScreenReply) -> Vec<Bytes> {
-        todo!()
+        let HostScreenReply { header, payload } = reply;
+        if header.status != Some(HostScreenStatus::Frame) || !is_length_prefixed_access_unit(payload) {
+            return Vec::new();
+        }
+        if header.key {
+            let Some(record) = header.record.as_ref().filter(|record| is_avcc(record)) else { return Vec::new() };
+            let mut out = Vec::new();
+            if self.description.borrow().as_ref() != Some(record) {
+                *self.description.borrow_mut() = Some(record.clone());
+                out.push(avcc_envelope(AVCC_TAG_DESCRIPTION, record));
+            }
+            self.keyed.set(true);
+            out.push(avcc_envelope(AVCC_TAG_KEYFRAME, payload));
+            return out;
+        }
+        if !self.keyed.get() {
+            return Vec::new();
+        }
+        vec![avcc_envelope(AVCC_TAG_DELTA, payload)]
     }
 
     /// The next frame must be a key frame (after an encoder error, or a skipped frame).
