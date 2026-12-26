@@ -15,6 +15,7 @@
 //!   the rest through its Skill tool when it reads `/name` in the prompt, so earlier mentions are rewritten to `/name` inline.
 use indexmap::IndexSet;
 use rt::regex::Regex;
+use rt::str16;
 use std::sync::LazyLock;
 
 /// The same token shape the composer and the timeline chips recognise, so a rendered chip and a dispatched skill are always the same
@@ -41,5 +42,32 @@ pub struct ClaudeSkillDispatch {
 /// which case the prompt goes out unchanged. Mentions that do not match a discovered skill stay literal: a `$HOME` in prose must not
 /// become a command.
 pub fn plan_claude_skill_dispatch(prompt: &str, skill_names: &IndexSet<String>) -> Option<ClaudeSkillDispatch> {
-    todo!()
+    struct Mention<'p> {
+        name: &'p str,
+        start: usize,
+        end: usize,
+    }
+    let mut mentions: Vec<Mention> = Vec::new();
+    for found in SKILL_MENTION_PATTERN.match_all(prompt) {
+        let name = found.str(2);
+        if !skill_names.contains(name) {
+            continue;
+        }
+        mentions.push(Mention { name, start: found.start() + found.str(1).len(), end: found.end() });
+    }
+
+    let last = mentions.pop()?;
+
+    // From the last to the first, so the earlier positions stay true.
+    let mut leading = prompt[..last.start].to_owned();
+    for mention in mentions.iter().rev() {
+        leading.replace_range(mention.start..mention.end, &format!("/{}", mention.name));
+    }
+    let leading = str16::trim_end(&leading);
+
+    Some(ClaudeSkillDispatch {
+        leading_text: (!leading.is_empty()).then(|| leading.to_owned()),
+        command_text: str16::trim_end(&format!("/{}{}", last.name, &prompt[last.end..])).to_owned(),
+        skill_name: last.name.to_owned(),
+    })
 }
