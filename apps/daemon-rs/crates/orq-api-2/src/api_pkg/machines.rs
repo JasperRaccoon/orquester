@@ -14,7 +14,7 @@
 //! a secret: SSH private keys and `orq-agent` credentials stay on the daemon.
 use orq_api_1::api_pkg::boxes::{BoxOs, ByoMachineKind};
 use rt::string_enum;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 pub use orq_config_3::config_pkg::machines::{
@@ -75,10 +75,12 @@ pub fn parse_machine_id(id: &str) -> Option<MachineIdParts> {
 
 string_enum! {
     /// A machine's operating system, from Tailscale's `OS` or `orq-agent`'s `sys.os`.
+    #[derive(Default)]
     pub enum MachineOs {
         Linux = "linux",
         Macos = "macos",
         Windows = "windows",
+        #[default]
         Other = "other",
     }
 }
@@ -136,8 +138,10 @@ pub const fn byo_kind_of_machine_os(os: MachineOs) -> Option<ByoMachineKind> {
 
 string_enum! {
     /// One state per machine.
+    #[derive(Default)]
     pub enum MachineState {
         /// A tailnet peer with no `orq-agent` pairing.
+        #[default]
         NotPaired = "not-paired",
         /// A pairing (by command or over SSH) is under way.
         Pairing = "pairing",
@@ -156,9 +160,10 @@ pub const MACHINE_STATES: &[MachineState] = MachineState::ALL;
 #[serde(rename_all = "camelCase")]
 pub struct MachineWakeInfo {
     /// A magic packet can be sent: WoL details are known and a sender is on its subnet.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub can_wake: bool,
     /// The machine id that would send it (the daemon's own machine is listed with `self: true`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
 }
 
@@ -167,46 +172,79 @@ pub struct MachineWakeInfo {
 #[serde(rename_all = "camelCase")]
 pub struct MachineSudoInfo {
     /// Passwordless sudo (Administrator on Windows): a chat with SSH there is effectively root. Absent: unknown.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub passwordless: Option<bool>,
 }
 
-/// One machine as the Machines list, `list_machines` and the approval flow see it.
+fn hidden() -> MachineVisibility {
+    MachineVisibility::Hidden
+}
+/// An unreadable visibility is `Hidden`: never more open than the owner chose.
+fn visibility_or_hidden<'de, D: Deserializer<'de>>(d: D) -> Result<MachineVisibility, D::Error> {
+    Ok(rt::serde_ext::lenient::<D, Option<MachineVisibility>>(d)?.unwrap_or_else(hidden))
+}
+/// A capability that is missing or no boolean is off; the others are kept.
+fn capabilities_or_off<'de, D: Deserializer<'de>>(d: D) -> Result<MachineCapabilities, D::Error> {
+    let value = Value::deserialize(d)?;
+    let mut out = MachineCapabilities::default();
+    for capability in MACHINE_CAPABILITIES {
+        out.set(*capability, value.get(capability.as_str()) == Some(&Value::Bool(true)));
+    }
+    Ok(out)
+}
+
+/// One machine as the Machines list, `list_machines` and the approval flow see it. The daemon's answers are only cast when
+/// a tool reads them back, so no missing or odd field refuses the machine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineSummary {
     /// [`tailnet_machine_id`] or [`box_machine_id`].
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
     /// The owner's name for a paired machine, else the tailnet hostname.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
     /// The tailnet hostname (`jasper`); null for a paired machine with no peer.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub hostname: Option<String>,
     /// MagicDNS name without the trailing dot (`jasper.tail1234.ts.net`); null when none.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub dns_name: Option<String>,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub os: MachineOs,
     /// Tailscale IPs (IPv4 first), empty for a machine with no peer.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub tailnet_ips: Vec<String>,
     /// The tailnet peer is online (no peer: `orq-agent` is connected).
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub online: bool,
     /// ISO time last seen on the tailnet or by `orq-agent`; null when never.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub last_seen_at: Option<String>,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub state: MachineState,
+    #[serde(default = "hidden", deserialize_with = "visibility_or_hidden")]
     pub visibility: MachineVisibility,
+    #[serde(default, deserialize_with = "capabilities_or_off")]
     pub capabilities: MachineCapabilities,
     /// The paired BYO box record; null when not paired.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub box_id: Option<String>,
     /// TS `self`. The daemon's own machine (Tailscale `Self`): listed, never pairable or removable.
-    #[serde(rename = "self", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", rename = "self", skip_serializing_if = "Option::is_none")]
     pub self_: Option<bool>,
     /// The `orq-<name>` alias the caller may `ssh` to right now; absent when none.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub ssh_alias: Option<String>,
     /// The owner's saved "Pair over SSH" settings (owner only; absent when none are saved).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub ssh_overrides: Option<MachineSshOverrides>,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub wake: MachineWakeInfo,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub sudo: MachineSudoInfo,
     /// Probe, pairing and reachability problems, each with its fix; empty when none.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub problems: Vec<MachineProblem>,
 }
 
@@ -274,12 +312,13 @@ pub fn is_machine_problem_code(value: &Value) -> bool {
 pub struct MachineProblem {
     pub code: MachineProblemCode,
     /// The machine that needs the fix; absent for the daemon host itself.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
     /// One line naming the machine: "jasper can't open /dev/kvm".
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub message: String,
     /// The fix, a command or a place to click: "sudo usermod -aG kvm jasper, then log out and in".
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
 }
 
@@ -291,6 +330,7 @@ pub struct MachineProblem {
 pub struct MachinesResponse {
     pub machines: Vec<MachineSummary>,
     /// Daemon-wide problems (Tailscale unavailable on the daemon host); empty when none.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub problems: Vec<MachineProblem>,
 }
 
@@ -387,10 +427,13 @@ pub struct PairMachineOverSshRequest {
 #[serde(rename_all = "camelCase")]
 pub struct MachineSshHostKey {
     /// `ssh-ed25519`, `ecdsa-sha2-nistp256`, …
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub key_type: String,
     /// `SHA256:…`, as `ssh-keygen -lf` prints it.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub fingerprint: String,
     /// The host or alias it was read from.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub host: String,
 }
 
@@ -416,8 +459,10 @@ pub enum PairMachineOverSshResponse {
 #[serde(rename_all = "camelCase")]
 pub struct RemoveMachineResponse {
     /// False when the machine was not connected: `orq-agent uninstall-service` must be run on it by hand.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub uninstalled: bool,
     /// Cleanup that could not be done (e.g. an `authorized_keys` line on an offline machine).
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub problems: Vec<MachineProblem>,
 }
 
@@ -433,11 +478,13 @@ pub struct WakeMachineRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WakeMachineResponse {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub sent: bool,
     /// The sending machine's id; null when nothing was sent.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub via: Option<String>,
     /// Why nothing was sent (`wake-unavailable`, …).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub problem: Option<MachineProblem>,
 }
 
@@ -447,8 +494,9 @@ pub struct WakeMachineResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestartMachineResponse {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub restarting: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub problem: Option<MachineProblem>,
 }
 
