@@ -420,6 +420,10 @@ async fn a_daemon_that_died_with_cards_open_resolves_them_as_cancelled_at_the_ne
     let second = ToolApprovalOpenInput { thread_id: "t2".into(), tool: "run_workflow".into(), family: ApprovalFamily::Workflows, ..card() };
     before.open(second).detach();
     let journal = written.await;
+    // The first card's write already holds both; the second card's own write is still queued. A dead daemon writes nothing after
+    // the next one recovered, so it must not land then (TS's test leaves this race open).
+    let queued = before.registry.journal_writes.borrow().clone();
+    queued.await;
     assert_eq!(journal["open"].as_array().unwrap().len(), 2);
     assert!(!stringify(&journal).contains("release-notes"), "ids and kinds only");
 
