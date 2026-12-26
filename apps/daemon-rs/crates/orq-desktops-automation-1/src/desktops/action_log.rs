@@ -5,9 +5,9 @@
 //! it out as `desktop.action`. Typed text is kept cut to 60 characters; clipboard contents never are.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    DesktopActionEntry, DesktopActionKind, DesktopActor, DesktopModifier, DesktopMouseButton, DesktopPoint, DesktopScrollDirection, DesktopWaitFor,
+    DESKTOP_ACTION_LOG_LIMIT, DesktopActionEntry, DesktopActionKind, DesktopActor, DesktopModifier, DesktopMouseButton, DesktopPoint, DesktopScrollDirection, DesktopWaitFor,
 };
-use rt::date::Date;
+use rt::{date::Date, re, str16};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -73,7 +73,33 @@ impl DesktopActionLog {
 
     /// Append a row (stamped with an id and time; the summary one short line); returns it.
     pub fn append(&self, desktop_id: &str, draft: DesktopActionDraft) -> DesktopActionEntry {
-        todo!()
+        let summary = re!(r"\s+", "g").replace(&draft.summary, " ");
+        let summary = str16::trim(&summary);
+        let now = self.options.now.as_ref().map_or_else(Date::now, |now| now());
+        let entry = DesktopActionEntry {
+            id: rt::crypto::random_uuid(),
+            at: now.to_iso_string().unwrap_or_default(),
+            actor: draft.actor,
+            kind: draft.kind,
+            summary: if str16::len(summary) > SUMMARY_MAX_CHARS { format!("{}…", str16::slice(summary, 0, SUMMARY_MAX_CHARS as i64 - 1)) } else { summary.into() },
+            point: draft.point,
+            to: draft.to,
+            button: draft.button,
+            count: draft.count,
+            direction: draft.direction,
+            text: draft.text,
+            keys: draft.keys,
+            screenshot_id: draft.screenshot_id,
+            ok: draft.ok,
+            error: draft.error,
+        };
+        let mut logs = self.logs.borrow_mut();
+        let log = logs.entry(desktop_id.into()).or_default();
+        log.push(entry.clone());
+        if log.len() > DESKTOP_ACTION_LOG_LIMIT {
+            log.drain(..log.len() - DESKTOP_ACTION_LOG_LIMIT);
+        }
+        entry
     }
 
     /// The desktop's rows, oldest first (a copy).
@@ -175,17 +201,97 @@ fn key_label(lower: &str) -> Option<&'static str> {
 
 /// "ctrl+shift+t" → "Ctrl+Shift+T", "alt+f4" → "Alt+F4".
 pub fn key_combo_label(keys: &str) -> String {
-    todo!()
+    let mut parts: Vec<&str> = keys.split('+').filter(|part| !part.is_empty()).collect();
+    // A trailing "+" names the plus key itself ("ctrl++").
+    if keys.ends_with('+') {
+        parts.push("+");
+    }
+    let labels: Vec<String> = parts
+        .into_iter()
+        .map(|part| {
+            let lower = part.to_lowercase();
+            match key_label(&lower) {
+                Some(label) => label.into(),
+                None if re!(r"^f\d{1,2}$").test(&lower) || part.chars().count() == 1 => part.to_uppercase(),
+                None => part.into(),
+            }
+        })
+        .collect();
+    labels.join("+")
 }
 
 /// The first [`DESKTOP_LOGGED_TEXT_MAX_CHARS`] characters of typed text (code points: never split inside one).
 pub fn logged_text(text: &str) -> String {
-    todo!()
+    if text.chars().count() <= DESKTOP_LOGGED_TEXT_MAX_CHARS {
+        return text.into();
+    }
+    text.chars().take(DESKTOP_LOGGED_TEXT_MAX_CHARS - 1).chain(['…']).collect()
+}
+
+fn at(point: Option<DesktopPoint>) -> String {
+    let DesktopPoint { x, y } = point.unwrap_or_default();
+    format!("{x}, {y}")
+}
+
+fn seconds(ms: i64) -> String {
+    let value = rt::num::to_fixed(ms as f64 / 1000.0, 1);
+    format!("{} s", value.strip_suffix(".0").unwrap_or(&value))
+}
+
+fn with_modifiers(text: String, modifiers: Option<&[DesktopModifier]>) -> String {
+    match modifiers {
+        Some(held) if !held.is_empty() => format!("{text} with {}", held.iter().map(|modifier| modifier_label(*modifier)).collect::<Vec<_>>().join("+")),
+        _ => text,
+    }
+}
+
+fn click_word(button: DesktopMouseButton, count: i64) -> &'static str {
+    match (count, button) {
+        (3, DesktopMouseButton::Left) => "Triple-clicked",
+        (3, DesktopMouseButton::Right) => "Triple-right-clicked",
+        (3, DesktopMouseButton::Middle) => "Triple-middle-clicked",
+        (2, DesktopMouseButton::Left) => "Double-clicked",
+        (2, DesktopMouseButton::Right) => "Double-right-clicked",
+        (2, DesktopMouseButton::Middle) => "Double-middle-clicked",
+        (_, DesktopMouseButton::Left) => "Clicked",
+        (_, DesktopMouseButton::Right) => "Right-clicked",
+        (_, DesktopMouseButton::Middle) => "Middle-clicked",
+    }
 }
 
 /// The log line of a successful action.
 pub fn action_summary(facts: &DesktopActionFacts) -> String {
-    todo!()
+    let button = facts.button.unwrap_or(DesktopMouseButton::Left);
+    let point = || at(facts.point);
+    let modifiers = facts.modifiers.as_deref();
+    match facts.kind {
+        DesktopActionKind::Screenshot => "Took a screenshot".into(),
+        DesktopActionKind::Wait => {
+            let wait = facts.wait.unwrap_or(DesktopActionWaitFacts { r#for: DesktopWaitFor::Idle, waited_ms: 0, timed_out: false });
+            let what = if wait.r#for == DesktopWaitFor::Idle { "settle" } else { "change" };
+            format!("Waited {} for the screen to {what}{}", seconds(wait.waited_ms), if wait.timed_out { " (timed out)" } else { "" })
+        }
+        DesktopActionKind::Move => format!("Moved the pointer to {}", point()),
+        DesktopActionKind::Click => with_modifiers(format!("{} at {}", click_word(button, facts.count.unwrap_or(1)), point()), modifiers),
+        DesktopActionKind::MouseDown => format!("Pressed the {button} button at {}", point()),
+        DesktopActionKind::MouseUp => format!("Released the {button} button at {}", point()),
+        DesktopActionKind::Drag => with_modifiers(format!("Dragged from {} to {}", point(), at(facts.to)), modifiers),
+        DesktopActionKind::Scroll => {
+            let direction = facts.direction.map_or("", |direction| direction.as_str());
+            with_modifiers(format!("Scrolled {direction} {} at {}", facts.amount.unwrap_or(3), point()), modifiers)
+        }
+        DesktopActionKind::Key => {
+            let repeat = facts.repeat.unwrap_or(1);
+            let times = if repeat > 1 { format!(" ×{repeat}") } else { String::new() };
+            format!("Pressed {}{times}", key_combo_label(facts.keys.as_deref().unwrap_or("")))
+        }
+        DesktopActionKind::Type => format!("Typed “{}”", logged_text(facts.text.as_deref().unwrap_or(""))),
+        DesktopActionKind::ClipboardGet => "Read the clipboard".into(),
+        DesktopActionKind::ClipboardSet => {
+            let length = facts.text.as_deref().unwrap_or("").chars().count();
+            format!("Set the clipboard ({length} character{})", if length == 1 { "" } else { "s" })
+        }
+    }
 }
 
 /// `FAILED[kind]`.
@@ -208,5 +314,8 @@ fn failed_words(kind: DesktopActionKind) -> &'static str {
 
 /// The log line of an action that failed or was refused (its error goes in the row's `error`).
 pub fn failed_action_summary(kind: DesktopActionKind, keys: Option<&str>) -> String {
-    todo!()
+    match keys {
+        Some(keys) if kind == DesktopActionKind::Key && !keys.is_empty() => format!("Could not press {}", key_combo_label(keys)),
+        _ => format!("Could not {}", failed_words(kind)),
+    }
 }

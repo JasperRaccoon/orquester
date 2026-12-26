@@ -2,7 +2,9 @@
 //!
 //! Key names and keysyms for the automation engine's `key` and `type`: combo parsing ("ctrl+shift+t"), the named keys, a table of X
 //! keysym names, and the Unicode → keysym rule. Keysym values are from X11's keysymdef.h.
+use super::types::{DesktopAutomationError, DesktopAutomationErrorCode};
 use orq_api_5::api_pkg::DesktopModifier;
+use rt::str16;
 
 /// One key of a combo: a modifier (pressed through the modifier map) or a keysym.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,15 +86,82 @@ fn modifier_name(lower: &str) -> Option<DesktopModifier> {
     })
 }
 
+fn invalid(message: String) -> rt::Error {
+    DesktopAutomationError::new(DesktopAutomationErrorCode::InvalidArgument, message).into()
+}
+
+/// The keysym for a Unicode code point: Latin-1 printable code points are their own keysym, others `0x01000000 + cp`.
+fn keysym_for_code_point(code_point: u32) -> u32 {
+    match code_point {
+        0x20..=0x7e | 0xa0..=0xff => code_point,
+        _ => 0x0100_0000 + code_point,
+    }
+}
+
+/// C0, DEL and C1 controls.
+fn is_control(code_point: u32) -> bool {
+    code_point < 0x20 || (0x7f..=0x9f).contains(&code_point)
+}
+
+/// One key name of a combo (case-insensitive names; a single character as itself).
+fn parse_key_name(name: &str) -> rt::Result<ComboKey> {
+    let lower = name.to_lowercase();
+    if let Some(modifier) = modifier_name(&lower) {
+        return Ok(ComboKey::Modifier { modifier });
+    }
+    let named = |names: &[(&str, u32)], is: &dyn Fn(&str) -> bool| names.iter().find(|(known, _)| is(known)).map(|(_, keysym)| *keysym);
+    if let Some(keysym) = named(NAMED_KEYS, &|known| known == lower) {
+        return Ok(ComboKey::Keysym { keysym });
+    }
+    let mut chars = name.chars();
+    if let (Some(only), None) = (chars.next(), chars.next()) {
+        let code_point = u32::from(only);
+        if is_control(code_point) {
+            return Err(invalid(format!("\"{name}\" is a control character, not a key name")));
+        }
+        return Ok(ComboKey::Keysym { keysym: keysym_for_code_point(code_point) });
+    }
+    let keysym = named(KEYSYM_NAMES, &|known| known == name).or_else(|| named(KEYSYM_NAMES, &|known| known.to_ascii_lowercase() == lower));
+    keysym.map(|keysym| ComboKey::Keysym { keysym }).ok_or_else(|| invalid(format!("Unknown key \"{name}\"")))
+}
+
 /// A `+`-separated combo ("ctrl+shift+t", "ctrl++"), its keys in press order; a `DesktopAutomationError` (`INVALID_ARGUMENT`) for an
 /// empty or unknown key name.
 pub fn parse_combo(combo: &str) -> rt::Result<Vec<ComboKey>> {
-    todo!()
+    let trimmed = str16::trim(combo);
+    if trimmed.is_empty() {
+        return Err(invalid("The key combo is empty".into()));
+    }
+    let names: Vec<&str> = if trimmed == "+" {
+        vec!["+"]
+    } else if let Some(before) = trimmed.strip_suffix("++") {
+        before.split('+').chain(["+"]).collect()
+    } else {
+        trimmed.split('+').collect()
+    };
+    let last = names.len() - 1;
+    let key = |(index, raw): (usize, &&str)| {
+        // "+" itself is only the trailing key; any other empty part is a stray separator.
+        let name = if *raw == "+" && index == last { raw } else { str16::trim(raw) };
+        if name.is_empty() {
+            return Err(invalid(format!("\"{combo}\" has an empty key name")));
+        }
+        parse_key_name(name)
+    };
+    names.iter().enumerate().map(key).collect()
 }
 
 /// `type`'s text as keysyms: `\n` → Return, `\t` → Tab; any other control character is refused (`INVALID_ARGUMENT`).
 pub fn keysyms_for_text(text: &str) -> rt::Result<Vec<u32>> {
-    todo!()
+    let keysym = |char: char| match char {
+        '\n' => Ok(keysym::RETURN),
+        '\t' => Ok(keysym::TAB),
+        _ if is_control(char.into()) => {
+            Err(invalid(format!("The text has a control character (U+{:04X}); only \\n and \\t are typed", u32::from(char))))
+        }
+        _ => Ok(keysym_for_code_point(char.into())),
+    };
+    text.chars().map(keysym).collect()
 }
 
 /// [`letter_cases`]'s answer.
@@ -105,5 +174,10 @@ pub struct LetterCases {
 /// The lower- and upper-case keysyms of a Latin-1 letter, or `None` for anything else. The core protocol reads a keycode listing one
 /// letter (and NoSymbol) as lower case unshifted, upper case shifted.
 pub fn letter_cases(keysym: u32) -> Option<LetterCases> {
-    todo!()
+    match keysym {
+        0xd7 | 0xf7 => None,
+        0x61..=0x7a | 0xe0..=0xfe => Some(LetterCases { lower: keysym, upper: keysym - 0x20 }),
+        0x41..=0x5a | 0xc0..=0xde => Some(LetterCases { lower: keysym + 0x20, upper: keysym }),
+        _ => None,
+    }
 }
