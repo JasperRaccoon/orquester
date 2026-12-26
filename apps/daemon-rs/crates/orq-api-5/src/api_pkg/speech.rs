@@ -113,10 +113,10 @@ pub enum SpeechEvent {
         text: String,
     },
     Error {
-        message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         needs_download: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         busy: Option<bool>,
+        message: String,
     },
 }
