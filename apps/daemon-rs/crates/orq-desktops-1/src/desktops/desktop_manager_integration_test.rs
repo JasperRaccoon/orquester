@@ -236,6 +236,26 @@ async fn a_created_desktop_becomes_running() {
     host.manager.shutdown().await;
 }
 
+/// Not in TS: the first app of a new desktop, which the manager launches as soon as the host is up, has its window managed.
+#[rt::test]
+async fn the_first_apps_window_is_managed() {
+    let Some(host) = Host::new().await else { return };
+    let managed = Deferred::new();
+    let seen = managed.promise();
+    host.manager.events.windows.on(move |payload| {
+        if payload.windows.iter().any(|window| window.app_id.is_some()) {
+            managed.resolve(());
+        }
+    });
+    let app = LaunchAppInput { command: "xterm -e cat".into(), cwd: host.project.clone(), env: Env::new() };
+    let input = CreateDesktopInput { project_path: host.project.clone(), project_real_path: host.project.clone(), app: Some(app), ..Default::default() };
+    let desktop = host.manager.create(input).await.unwrap();
+    host.note_host_group(&desktop.id).await;
+    timeout(10_000, seen).await.expect("the window is in the window manager's list");
+    host.manager.close(&desktop.id).await.unwrap();
+    host.manager.shutdown().await;
+}
+
 /// 2–3. xterm's window appears with its appId; closing it exits the app, not the desktop
 #[rt::test]
 async fn closing_an_apps_window_exits_the_app_not_the_desktop() {

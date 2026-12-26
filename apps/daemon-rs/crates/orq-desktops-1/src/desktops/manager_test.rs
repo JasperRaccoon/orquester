@@ -161,6 +161,60 @@ async fn an_apps_exit_is_never_seen_without_its_code() {
     manager.shutdown().await;
 }
 
+/// Not in TS: the first app waits for the window manager, but no longer than its bound.
+#[rt::test(paused)]
+async fn the_first_app_waits_for_the_window_manager() {
+    /// A display whose window manager comes when told.
+    struct Unmanaged(NoTracker, Promise<()>);
+    #[async_trait(?Send)]
+    impl WindowTracker for Unmanaged {
+        fn events(&self) -> &DesktopWindowTrackerEvents {
+            self.0.events()
+        }
+        async fn start(&self) -> Result<()> {
+            Ok(())
+        }
+        fn stop(&self) {}
+        fn snapshot(&self) -> DesktopWindowSnapshot {
+            self.0.snapshot()
+        }
+        fn refresh_apps(&self) {}
+        async fn action(&self, window_id: &str, action: DesktopWindowAction) -> Result<()> {
+            self.0.action(window_id, action).await
+        }
+        async fn window_manager(&self) -> Result<()> {
+            self.1.clone().await;
+            Ok(())
+        }
+    }
+    for comes in [true, false] {
+        let temp = temp_dir("orq-desktop-manager-");
+        let (openbox, waiting) = (Deferred::new(), Deferred::new());
+        let (up, asked) = (openbox.promise(), waiting.clone());
+        let manager = DesktopManager::new(DesktopManagerOptions {
+            create_tracker: Some(Rc::new(move |_| {
+                asked.resolve(());
+                Rc::new(Unmanaged(NoTracker::default(), up.clone()))
+            })),
+            ..options(temp.path(), Rc::new(ScriptedTmux))
+        });
+        manager.load().await;
+        let app = LaunchAppInput { command: "true".into(), cwd: temp.path().into(), env: Env::new() };
+        let creating = rt::spawn({
+            let manager = manager.clone();
+            async move { manager.create(CreateDesktopInput { app: Some(app), ..in_project("/ws/p") }).await }
+        });
+        waiting.promise().await;
+        rt::time::sleep(WINDOW_MANAGER_TIMEOUT_MS - 1).await;
+        assert!(manager.list(None, None)[0].apps.is_empty(), "nothing opens a window yet");
+        if comes {
+            openbox.resolve(());
+        }
+        assert_eq!(creating.await.unwrap().apps.len(), 1);
+        manager.shutdown().await;
+    }
+}
+
 fn in_project(project: &str) -> CreateDesktopInput {
     CreateDesktopInput { project_path: project.into(), project_real_path: project.into(), ..Default::default() }
 }

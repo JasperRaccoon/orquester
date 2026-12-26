@@ -251,6 +251,8 @@ enum BoxLinkState {
 
 const READY_TIMEOUT_MS: i64 = 15_000;
 const STOP_GRACE_MS: i64 = 5_000;
+/// The wait of a started host for its window manager, which a healthy one ends within a moment.
+const WINDOW_MANAGER_TIMEOUT_MS: i64 = 5_000;
 /// The tail of an app log the log route returns, and of host.log in an error.
 const APP_LOG_TAIL_BYTES: i64 = 64 * 1024;
 const HOST_LOG_ERROR_TAIL_BYTES: i64 = 2048;
@@ -1449,6 +1451,13 @@ impl DesktopManager {
         desk.status.set(DesktopStatus::Running);
         self.watch(desk);
         self.start_tracker(desk).await;
+        // Not in TS: the host script writes `ready` just before it starts Openbox, and a window opened while Openbox starts may never be
+        // managed (no title bar, not in the list). TS rarely gets there first; this daemon often did. So the desktop is said to run, and its
+        // first app starts (this step holds the desktop's queue), once the window manager answers, or as in TS when it takes too long.
+        let tracker = desk.tracker.borrow().clone();
+        if let Some(tracker) = tracker {
+            let _ = rt::time::timeout(WINDOW_MANAGER_TIMEOUT_MS, tracker.window_manager()).await;
+        }
         self.persist();
         self.emit_updated(desk);
         self.attach_voxl(desk, VoxlAttachOptions::default());

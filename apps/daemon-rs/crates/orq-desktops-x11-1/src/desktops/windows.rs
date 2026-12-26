@@ -5,7 +5,10 @@
 //! through EWMH ClientMessages.
 
 use super::x11::connection::{X11ConnectOptions, X11Connection, X11ConnectionClosedError, X11Error, X11MessageTooLargeError, x11_socket_path};
-use super::x11::protocol::{PropertyEncoding, XEvent, encode_client_message, event_mask, predefined_atom, property_strings, property_uint32s};
+use super::x11::protocol::{
+    CreateWindowValues, PropertyEncoding, XEvent, encode_client_message, encode_create_window, event_mask, predefined_atom, property_strings,
+    property_uint32s, window_class,
+};
 use super::x11::xauth::{find_mit_cookie, parse_xauthority, read_xauth_cookie};
 use super::x11::xres::XRES_EXTENSION_NAME;
 use async_trait::async_trait;
@@ -16,7 +19,7 @@ use rt::buffer::{to_latin1, to_utf8};
 use rt::events::Emitter;
 use rt::stream::Duplex;
 use rt::time::{Timer, now_ms, set_timeout};
-use rt::{Error, ErrorClass, LocalBoxFuture, Promise, Result, json, num, str16};
+use rt::{Deferred, Error, ErrorClass, LocalBoxFuture, Promise, Result, json, num, str16};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -336,6 +339,10 @@ pub trait WindowTracker {
     fn refresh_apps(&self);
     /// Fails with [`DesktopWindowNotFoundError`] for an unknown window id.
     async fn action(&self, window_id: &str, action: DesktopWindowAction) -> Result<()>;
+    /// See [`DesktopWindowTracker::window_manager`]. A tracker without a display has nothing to wait for.
+    async fn window_manager(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// The tracker of one display. It keeps a `Weak` to itself for its timers and listeners, so its methods take `&self`; hold the
@@ -498,6 +505,40 @@ impl DesktopWindowTracker {
             DesktopWindowAction::Close => encode_client_message(id, atoms.net_close_window, &[0, SOURCE_PAGER, 0, 0, 0])?,
         };
         conn.send_event(false, conn.root(), CLIENT_MESSAGE_MASK, &message).await
+    }
+
+    /// Not in TS: resolves once the window manager answers, or the connection closes. The caller sets the bound.
+    ///
+    /// `_NET_SUPPORTING_WM_CHECK` on the root says too little: Openbox sets it before it listens, and a window mapped in the milliseconds
+    /// between is not managed until some other event wakes Openbox. It drops a question asked too early the same way and tells nothing of
+    /// its own when it begins, so this asks again until there is an answer: `_NET_REQUEST_FRAME_EXTENTS`, for a window that is never mapped.
+    pub async fn window_manager(&self) -> Result<()> {
+        const ASK_AGAIN_MS: i64 = 25;
+        let Some(session) = self.session.borrow().clone() else { return Ok(()) };
+        let conn = &session.conn;
+        let (ask, extents) = (conn.intern_atom("_NET_REQUEST_FRAME_EXTENTS", false).await?, conn.intern_atom("_NET_FRAME_EXTENTS", false).await?);
+        let window = conn.allocate_id()?;
+        let answered = Deferred::new();
+        let (set, closed) = (answered.clone(), answered.clone());
+        let on_event = conn.events.event.on(move |event| {
+            if matches!(event, XEvent::PropertyNotify(event) if (event.window, event.atom) == (window, extents)) {
+                set.resolve(());
+            }
+        });
+        let on_close = conn.events.close.on(move |_| _ = closed.resolve(()));
+        let values = CreateWindowValues { event_mask: Some(event_mask::PROPERTY_CHANGE), ..Default::default() };
+        let rect = DesktopRect { x: -1, y: -1, width: 1, height: 1 };
+        conn.request_void(encode_create_window(window, conn.root(), &rect, window_class::INPUT_ONLY, &values)?).await?;
+        let question = encode_client_message(window, ask, &[])?;
+        while !conn.is_closed() {
+            conn.send_event(false, conn.root(), CLIENT_MESSAGE_MASK, &question).await?;
+            if rt::time::timeout(ASK_AGAIN_MS, answered.promise()).await.is_some() {
+                break;
+            }
+        }
+        on_event.off();
+        on_close.off();
+        Ok(())
     }
 
     /// Open the X connection, as the tracker does without [`DesktopWindowTrackerTuning::open_connection`].
@@ -882,6 +923,9 @@ impl WindowTracker for DesktopWindowTracker {
     }
     async fn action(&self, window_id: &str, action: DesktopWindowAction) -> Result<()> {
         self.action(window_id, action).await
+    }
+    async fn window_manager(&self) -> Result<()> {
+        self.window_manager().await
     }
 }
 

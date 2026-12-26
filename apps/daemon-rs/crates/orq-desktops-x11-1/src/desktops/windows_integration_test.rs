@@ -159,22 +159,18 @@ async fn world() -> Option<World> {
     let probe = X11Connection::connect(X11ConnectOptions { path: x11_socket_path(display), auth, timeout_ms: None }).await.unwrap();
     let world = World { dir, cookie, display, env, xvnc, clients: RefCell::default(), probe: probe.clone(), apps: Rc::default() };
 
-    // Openbox is up once it has set _NET_SUPPORTING_WM_CHECK on the root; subscribe before starting it.
-    let wm_check = probe.intern_atom("_NET_SUPPORTING_WM_CHECK", false).await.unwrap();
-    probe.select_input(probe.root(), event_mask::PROPERTY_CHANGE).await.unwrap();
-    let managed = Rc::new(Cell::new(false));
-    let seen = managed.clone();
-    let subscribe = |check: Rc<dyn Fn()>| {
-        let subscription = probe.events.event.on(move |event| {
-            if matches!(event, XEvent::PropertyNotify(event) if event.atom == wm_check) {
-                seen.set(true);
-            }
-            check();
-        });
-        world.start("openbox", &[]);
-        vec![subscription]
-    };
-    wait_until(subscribe, move || managed.get().then_some(()), "openbox to manage the display").await;
+    // Openbox is up once it answers: the tracker's own wait, started before it (TS's test waits for _NET_SUPPORTING_WM_CHECK).
+    let (tracker, _) = world.tracker(1_000);
+    tracker.start().await.unwrap();
+    let managed = rt::spawn({
+        let tracker = tracker.clone();
+        async move { tracker.window_manager().await }
+    });
+    probe.sync().await.unwrap();
+    assert!(managed.peek().is_none(), "nothing manages the display yet");
+    world.start("openbox", &[]);
+    rt::time::timeout(10_000, managed).await.expect("openbox to manage the display").unwrap();
+    tracker.stop();
     Some(world)
 }
 
@@ -283,6 +279,23 @@ async fn the_server_refuses_a_missing_or_wrong_cookie() {
         let refused = X11Connection::connect(X11ConnectOptions { path: x11_socket_path(world.display), auth, timeout_ms: None }).await;
         assert!(refused.err().unwrap().is::<X11SetupError>());
     }
+    world.end().await;
+}
+
+/// Not in TS: a window mapped as soon as the window manager answers is managed. Openbox, only said to be there, would leave it out.
+#[rt::test]
+async fn a_window_is_managed_as_soon_as_the_window_manager_answers() {
+    let Some(world) = world().await else { return };
+    let id = world.probe.allocate_id().unwrap();
+    let rect = DesktopRect { x: 10, y: 10, width: 200, height: 100 };
+    let create = encode_create_window(id, world.probe.root(), &rect, window_class::INPUT_OUTPUT, &CreateWindowValues::default()).unwrap();
+    world.probe.request_void(create).await.unwrap();
+    let map_window: Vec<u8> = [&[8, 0, 2, 0], &id.to_le_bytes()[..]].concat();
+    world.probe.request_void(map_window).await.unwrap();
+    let (tracker, _) = world.tracker(30_000);
+    tracker.start().await.unwrap();
+    wait_for_snapshot(&tracker, |s| s.windows.len() == 1, "the window").await;
+    tracker.stop();
     world.end().await;
 }
 
