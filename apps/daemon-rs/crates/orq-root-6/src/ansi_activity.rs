@@ -2,7 +2,8 @@
 //!
 //! TS default arguments `now = Date.now()` are `now: Option<i64>`: `None` is the clock.
 use orq_api_5::api_pkg::{SessionActivity, SessionActivityState, SessionAttention};
-use rt::time::Timer;
+use rt::date::iso;
+use rt::time::{Timer, now_ms, set_timeout};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -19,12 +20,32 @@ enum ScannerState {
 /// Cap on a buffered OSC payload (UTF-16 units); anything longer is not a window title.
 const MAX_OSC_PAYLOAD: usize = 1024;
 
+const BEL: char = '\u{07}';
+const ESC: char = '\u{1b}';
+const CSI: char = '\u{9b}';
+const DCS: char = '\u{90}';
+const SOS: char = '\u{98}';
+const OSC: char = '\u{9d}';
+const ST: char = '\u{9c}';
+const PM: char = '\u{9e}';
+const APC: char = '\u{9f}';
+
+fn is_csi_final(ch: char) -> bool {
+    ('\u{40}'..='\u{7e}').contains(&ch)
+}
+
+fn is_string_introducer(ch: char) -> bool {
+    matches!(ch, DCS | SOS | OSC | PM | APC)
+}
+
 /// Counts the bells of a byte stream and reads its window titles, across chunk boundaries.
 #[derive(Debug, Default)]
 pub struct BellScanner {
     state: ScannerState,
     /// Payload accumulated for the OSC string being scanned; `None` = not buffering.
     osc_payload: Option<String>,
+    /// UTF-16 units in `osc_payload`.
+    osc_units: usize,
     chunk_title: Option<String>,
 }
 impl BellScanner {
@@ -38,7 +59,77 @@ impl BellScanner {
     }
     /// Scan a chunk; the bells it rang (an OSC 9 / OSC 777 desktop notification counts as one).
     pub fn feed(&mut self, chunk: &str) -> i64 {
-        todo!()
+        let mut bells = 0;
+        self.chunk_title = None;
+        for ch in chunk.chars() {
+            match self.state {
+                ScannerState::Ground => match ch {
+                    BEL => bells += 1,
+                    ESC => self.state = ScannerState::Esc,
+                    CSI => self.state = ScannerState::Csi,
+                    _ if is_string_introducer(ch) => self.begin_string(ch == OSC),
+                    _ => {}
+                },
+                ScannerState::Esc => match ch {
+                    '[' | CSI => self.state = ScannerState::Csi,
+                    ']' | 'P' | 'X' | '^' | '_' => self.begin_string(ch == ']'),
+                    ESC => {}
+                    _ if is_string_introducer(ch) => self.begin_string(ch == OSC),
+                    _ => self.state = ScannerState::Ground,
+                },
+                ScannerState::Csi => {
+                    if ch == ESC {
+                        self.state = ScannerState::Esc;
+                    } else if is_csi_final(ch) {
+                        self.state = ScannerState::Ground;
+                    }
+                }
+                ScannerState::String => match ch {
+                    // A title payload never contains ESC, so anything but an ST terminator here means this string is not one.
+                    ESC => self.state = ScannerState::StringEsc,
+                    ST | BEL => bells += i64::from(self.end_string()),
+                    _ => {
+                        if let Some(payload) = &mut self.osc_payload {
+                            self.osc_units += ch.len_utf16();
+                            if self.osc_units > MAX_OSC_PAYLOAD {
+                                self.osc_payload = None;
+                            } else {
+                                payload.push(ch);
+                            }
+                        }
+                    }
+                },
+                ScannerState::StringEsc => {
+                    if ch == '\\' {
+                        bells += i64::from(self.end_string());
+                    } else {
+                        self.osc_payload = None;
+                        self.state = if ch == ESC { ScannerState::StringEsc } else { ScannerState::String };
+                    }
+                }
+            }
+        }
+        bells
+    }
+    fn begin_string(&mut self, is_osc: bool) {
+        self.state = ScannerState::String;
+        self.osc_payload = is_osc.then(String::new);
+        self.osc_units = 0;
+    }
+    /// Terminator reached. An OSC 0/2 payload is this chunk's title; an OSC 9 (iTerm2/ConEmu) or OSC 777 (`notify`) payload is a desktop
+    /// notification: the sequence IS the attention request, and returning true here is the only way it can be seen, since its terminating
+    /// BEL was consumed as part of the string. Everything else (including an OSC 0/2 title's own BEL) is silent.
+    fn end_string(&mut self) -> bool {
+        self.state = ScannerState::Ground;
+        let Some(payload) = self.osc_payload.take() else { return false };
+        let Some(parts) = rt::re!(r"^([0-9]{1,4});([\s\S]*)$").exec(&payload) else { return false };
+        match parts.str(1) {
+            "0" | "2" => {
+                self.chunk_title = Some(parts.str(2).to_owned());
+                false
+            }
+            code => code == "9" || code == "777",
+        }
     }
 }
 
@@ -63,6 +154,12 @@ pub const TITLE_STREAK_WINDOW_MS: i64 = 3000;
 
 /// Title changes inside the window before titles become the sole heartbeat.
 const TITLE_STREAK_THRESHOLD: i64 = 2;
+
+/// Is `stamp` within `window` ms before `now`? A negative age (the wall clock jumped backwards) reads as "no", so a clock step can't leave
+/// a session echo-suppressed or title-driven until the clock catches up.
+fn within(stamp: Option<i64>, now: i64, window: i64) -> bool {
+    stamp.is_some_and(|stamp| (0..window).contains(&(now - stamp)))
+}
 
 rt::string_enum! {
     /// What made a session's activity change.
@@ -125,11 +222,59 @@ impl ActivityTracker {
     }
     /// The PTY printed `chunk`.
     pub fn note_output(&self, chunk: &str, now: Option<i64>) {
-        todo!()
+        let now = now.unwrap_or_else(now_ms);
+        self.last_output_at.set(Some(now));
+        let (rang, title) = {
+            let mut scanner = self.scanner.borrow_mut();
+            (scanner.feed(chunk) > 0, scanner.chunk_title.take())
+        };
+        let title_changed = self.note_title(title, now);
+        // Echo grace only blocks a WAKE-UP. A session that is already working is streaming real output, and typing into it must not suppress
+        // its heartbeats: a keystroke every <1500ms would otherwise starve the idle timer of every rearm and the session would go dark
+        // mid-stream.
+        let echo = self.state.get() != SessionActivityState::Working && within(self.last_input_at.get(), now, INPUT_ECHO_GRACE_MS);
+        let heartbeat = !echo && (title_changed || !self.is_title_driven(now));
+        let belled = rang && !within(self.last_input_at.get(), now, BELL_ECHO_GRACE_MS);
+
+        let mut changed = false;
+        if heartbeat && self.state.get() == SessionActivityState::Idle {
+            self.state.set(SessionActivityState::Working);
+            changed = true;
+        }
+        // "waiting" is structural: a TUI repaint at a permission prompt must not clear it, so output only rearms the idle timer for the
+        // "working" state.
+        if heartbeat && self.state.get() == SessionActivityState::Working {
+            self.arm_idle_timer(now);
+        }
+        if belled && self.attention.get().is_none() {
+            self.set_attention(Some(SessionAttention::Bell), now);
+            changed = true;
+        }
+        if belled {
+            self.emit(ActivityCause::Bell);
+        } else if changed {
+            self.emit(ActivityCause::Output);
+        }
     }
     /// A write reached the PTY: local input, which opens the echo windows [`Self::note_output`] applies.
     pub fn note_input(&self, now: Option<i64>) {
-        todo!()
+        let now = now.unwrap_or_else(now_ms);
+        self.last_input_at.set(Some(now));
+        let mut changed = false;
+        if self.attention.get().is_some() {
+            self.set_attention(None, now);
+            changed = true;
+        }
+        // Answering a prompt produces no hook event in any agent; the user's keystrokes are the answer. Optimistically resume "working": the
+        // next hook event corrects if wrong.
+        if self.state.get() == SessionActivityState::Waiting {
+            self.state.set(SessionActivityState::Working);
+            self.arm_idle_timer(now);
+            changed = true;
+        }
+        if changed {
+            self.emit(ActivityCause::Input);
+        }
     }
     /// Latch hook coverage without a transition: called for every valid managed hook delivery, including events that classify to no
     /// structural state (e.g. a generic Claude Notification), so bells demote to state-only as soon as ANY hook event has arrived.
@@ -138,20 +283,107 @@ impl ActivityTracker {
     }
     /// A structural event of the agent's hooks.
     pub fn apply_hook_event(&self, cls: HookEventClass, now: Option<i64>) {
-        todo!()
+        let now = now.unwrap_or_else(now_ms);
+        self.hook_source.set(true);
+        let before = self.key();
+        match cls {
+            HookEventClass::Working => {
+                self.state.set(SessionActivityState::Working);
+                self.set_attention(None, now);
+                self.arm_idle_timer(now);
+            }
+            HookEventClass::Waiting => {
+                self.state.set(SessionActivityState::Waiting);
+                self.set_attention(Some(SessionAttention::NeedsInput), now);
+                self.clear_idle_timer();
+            }
+            HookEventClass::Done => {
+                self.state.set(SessionActivityState::Idle);
+                self.set_attention(Some(SessionAttention::Finished), now);
+                self.clear_idle_timer();
+            }
+        }
+        if self.key() != before {
+            self.emit(ActivityCause::Hook);
+        }
     }
     /// The session's command exited: a finished process is something the user should look at, so it raises "finished" attention with a
     /// timestamp for the Attention Center. No push rides this: the "exit" cause is deliberately not a push-triggering one, since a
     /// hook-reporting agent already pushed "finished" and a bell-only one already pushed its bell.
     pub fn note_exit(&self, now: Option<i64>) {
-        todo!()
+        let now = now.unwrap_or_else(now_ms);
+        self.clear_idle_timer();
+        let before = self.key();
+        self.state.set(SessionActivityState::Idle);
+        self.set_attention(Some(SessionAttention::Finished), now);
+        if self.key() != before {
+            self.emit(ActivityCause::Exit);
+        }
     }
     /// The activity as the API sends it.
     pub fn snapshot(&self) -> SessionActivity {
-        todo!()
+        SessionActivity {
+            state: self.state.get(),
+            attention: self.attention.get(),
+            last_output_at: self.last_output_at.get().map(iso),
+            needs_attention_at: Some(self.attention_at.get().map(iso)),
+        }
     }
     /// Stops the idle timer.
     pub fn dispose(&self) {
-        todo!()
+        self.clear_idle_timer();
+    }
+
+    /// Record the title this chunk ended on and keep the streak. True only when the title actually CHANGED: a repaint that re-emits the
+    /// same title is not a heartbeat.
+    fn note_title(&self, title: Option<String>, now: i64) -> bool {
+        if title.is_none() || title == *self.last_title.borrow() {
+            return false;
+        }
+        let streaking = within(self.last_title_change_at.get(), now, TITLE_STREAK_WINDOW_MS);
+        self.title_streak.set(if streaking { self.title_streak.get() + 1 } else { 1 });
+        *self.last_title.borrow_mut() = title;
+        self.last_title_change_at.set(Some(now));
+        true
+    }
+    fn is_title_driven(&self, now: i64) -> bool {
+        self.title_streak.get() >= TITLE_STREAK_THRESHOLD && within(self.last_title_change_at.get(), now, TITLE_STREAK_WINDOW_MS)
+    }
+    fn set_attention(&self, next: Option<SessionAttention>, now: i64) {
+        if self.attention.get() == next {
+            return;
+        }
+        self.attention.set(next);
+        self.attention_at.set(next.map(|_| now));
+    }
+    fn arm_idle_timer(&self, now: i64) {
+        self.clear_idle_timer();
+        let me = self.me.clone();
+        let timer = set_timeout(if self.is_title_driven(now) { TITLE_DRIVEN_IDLE_MS } else { IDLE_MS }, move || {
+            let Some(this) = me.upgrade() else { return };
+            *this.idle_timer.borrow_mut() = None;
+            if this.state.get() == SessionActivityState::Working {
+                this.state.set(SessionActivityState::Idle);
+                this.emit(ActivityCause::Idle);
+            }
+        });
+        *self.idle_timer.borrow_mut() = Some(timer.unref());
+    }
+    fn clear_idle_timer(&self) {
+        if let Some(timer) = self.idle_timer.take() {
+            timer.clear();
+        }
+    }
+    fn key(&self) -> (SessionActivityState, Option<SessionAttention>) {
+        (self.state.get(), self.attention.get())
+    }
+    fn emit(&self, cause: ActivityCause) {
+        if let Some(on_change) = &self.on_change {
+            on_change(self, self.snapshot(), cause);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "ansi_activity_test.rs"]
+mod ansi_activity_test;

@@ -1,4 +1,9 @@
 //! Port of apps/daemon/src/known-hosts.ts
+use indexmap::IndexSet;
+use rt::abort::AbortSignal;
+use rt::fetch::RequestInit;
+use rt::fs::{self, WriteFileOptions};
+use rt::{Result, path, str16};
 use std::cell::Cell;
 
 /// The two Cloud SSH hostnames one pinned line must cover.
@@ -34,7 +39,54 @@ thread_local! {
 /// Deliberately strict: only the two Cloud hostnames, only known key types, only base64-looking key material. The document is HTML-wrapped
 /// in some responses and must never be able to inject an entry for another host.
 pub fn parse_known_hosts_document(text: &str) -> Vec<String> {
-    todo!()
+    let mut out = IndexSet::new();
+    for raw_line in text.split('\n') {
+        let line = str16::trim(raw_line);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields = rt::re!(r"\s+").split(line);
+        let &[host_field, key_type, key_data, ..] = fields.as_slice() else { continue };
+        if !KEY_TYPES.contains(&key_type) || !rt::re!(r"^[A-Za-z0-9+/]{40,}={0,2}$").test(key_data) {
+            continue;
+        }
+        if !host_field.split(',').any(|name| CLOUD_SSH_HOSTS.contains(&name.to_lowercase().as_str())) {
+            continue;
+        }
+        out.insert(format!("{CLOUD_HOST_FIELD} {key_type} {key_data}"));
+    }
+    out.into_iter().collect()
+}
+
+/// Append the lines that are not already present, verbatim.
+async fn append_missing(path: &str, lines: &[impl AsRef<str>]) -> Result<()> {
+    let existing = fs::read_file_to_string(path).await.unwrap_or_default();
+    let present: IndexSet<&str> = existing.split('\n').collect();
+    let missing: String = lines.iter().map(AsRef::as_ref).filter(|line| !present.contains(line)).map(|line| format!("{line}\n")).collect();
+    if !missing.is_empty() {
+        fs::append_file(path, missing).await?;
+    }
+    Ok(())
+}
+
+/// Best-effort refresh of the Cloud pins from Atlassian's published list, so a host-key rotation lands here without a daemon release. Only
+/// ever *adds* lines (never removes), and only over a CA-validated TLS connection to bitbucket.org. The caller ignores failures (offline
+/// host, HTML change, timeout).
+async fn refresh_known_hosts(keys_dir: String) -> Result<()> {
+    let init = RequestInit {
+        headers: [("Accept", "text/plain"), ("User-Agent", "orquester")].into(),
+        signal: Some(AbortSignal::timeout(5000)),
+        ..Default::default()
+    };
+    let response = rt::fetch(KNOWN_HOSTS_SOURCE_URL, init).await?;
+    if !response.ok() {
+        return Ok(());
+    }
+    let lines = parse_known_hosts_document(&response.text().await?);
+    if lines.is_empty() {
+        return Ok(());
+    }
+    append_missing(&path::join(&[&keys_dir, "known_hosts"]), &lines).await
 }
 
 /// Options of [`ensure_known_hosts`].
@@ -49,6 +101,20 @@ pub struct EnsureKnownHostsOptions {
 /// non-22 port) survive.
 ///
 /// Also kicks off a once-per-process, fire-and-forget refresh from Atlassian's published key list. Returns the file path.
-pub async fn ensure_known_hosts(keys_dir: &str, options: EnsureKnownHostsOptions) -> rt::Result<String> {
-    todo!()
+pub async fn ensure_known_hosts(keys_dir: &str, options: EnsureKnownHostsOptions) -> Result<String> {
+    let path = path::join(&[keys_dir, "known_hosts"]);
+    if fs::read_file_to_string(&path).await.is_err() {
+        fs::write_file_with(&path, "", WriteFileOptions { mode: 0o600, ..Default::default() }).await?;
+    }
+    append_missing(&path, &KNOWN_HOSTS_SEED).await?;
+    fs::chmod(&path, 0o600).await?;
+    if options.refresh != Some(false) && !REFRESH_STARTED.replace(true) {
+        // Never blocks a clone/push: the pinned seed already covers today's keys.
+        rt::spawn(refresh_known_hosts(keys_dir.to_owned())).detach();
+    }
+    Ok(path)
 }
+
+#[cfg(test)]
+#[path = "known_hosts_test.rs"]
+mod known_hosts_test;
