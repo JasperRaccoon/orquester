@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+fastify.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -15,6 +17,7 @@ orq-boxes-1.workspace = true
 orq-boxes-github-1.workspace = true
 orq-boxes-temporary-1.workspace = true
 orq-config-3.workspace = true
+orq-contracts-1.workspace = true
 orq-desktops-automation-1.workspace = true
 orq-devices-1.workspace = true
 orq-html-preview-1.workspace = true

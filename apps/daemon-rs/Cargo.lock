@@ -1839,8 +1839,6 @@ dependencies = [
  "orq-agent-host-support-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
- "orq-api-workflows-2",
- "orq-config-1",
  "orq-config-3",
  "orq-contracts-1",
  "orq-mcp-4",
@@ -3620,6 +3618,8 @@ dependencies = [
 name = "orq-mcp-6"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
  "orq-agent-chat-1",
  "orq-agent-chat-5",
  "orq-api-5",
@@ -3628,6 +3628,7 @@ dependencies = [
  "orq-boxes-github-1",
  "orq-boxes-temporary-1",
  "orq-config-3",
+ "orq-contracts-1",
  "orq-desktops-automation-1",
  "orq-devices-1",
  "orq-html-preview-1",
