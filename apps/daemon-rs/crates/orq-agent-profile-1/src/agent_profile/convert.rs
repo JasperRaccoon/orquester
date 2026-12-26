@@ -22,9 +22,20 @@
 //!
 //! The converter is synchronous (the [`ProfileConverter`] seam): a skill is a handful of small files. It never follows a symlink inside a
 //! skill (one refuses the copy, `IMPORT_FAILED`).
-use orq_agent_profile_infra_1::agent_profile::adapters::types::PortableItem;
-use orq_agent_profile_infra_2::agent_profile::infra::Frontmatter;
-use orq_api_5::api_pkg::agent_profile::{AgentProfileAgentId, ProfileDocumentKind};
+use indexmap::{IndexMap, IndexSet};
+use orq_agent_profile_infra_1::agent_profile::adapters::types::{PortableItem, PortableMcpServer};
+use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
+use orq_agent_profile_infra_2::agent_profile::infra::{
+    Frontmatter, FrontmatterYamlOptions, MarkdownDocument, SKILL_FILE, assert_command_name, assert_mcp_server_name, assert_skill_name,
+    parse_markdown_document, serialize_markdown_document,
+};
+use orq_api_5::api_pkg::agent_profile::{
+    AGENT_PROFILE_AGENT_LABELS, AgentProfileAgentId, MCP_ADVANCED_FIELDS, MCP_TRANSPORTS, PROFILE_FRONTMATTER_FIELDS, ProfileDocumentKind,
+};
+use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, constants, sync};
+use rt::json::{Map, Value};
+use rt::path::join;
+use rt::{num, str16};
 use std::rc::Rc;
 
 /// The converted item and notes about fields changed or dropped.
@@ -50,6 +61,15 @@ const CONVERT_DIR_PREFIX: &str = "convert-";
 /// Frontmatter keys every skill keeps whatever the target's field list says.
 const SKILL_KEYS_ALWAYS_KEPT: &[&str] = &["name", "description", "metadata"];
 
+fn label(agent: AgentProfileAgentId) -> &'static str {
+    AGENT_PROFILE_AGENT_LABELS[agent]
+}
+
+/// `when_to_use` and `when-to-use` are one key: case and `_`/`-` do not matter.
+fn canonical_key(key: &str) -> String {
+    key.to_lowercase().replace('_', "-")
+}
+
 /// What [`map_frontmatter`] returns.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MappedFrontmatter {
@@ -62,22 +82,51 @@ pub struct MappedFrontmatter {
 /// not use dropped; skills keep `name`, `description` and `metadata` regardless. Key order is kept; when two keys map to one field the first
 /// wins and the other is dropped. Values are carried as they are.
 pub fn map_frontmatter(frontmatter: &Frontmatter, kind: ProfileDocumentKind, to: AgentProfileAgentId) -> MappedFrontmatter {
-    todo!()
+    let by_canonical: IndexMap<String, &str> = PROFILE_FRONTMATTER_FIELDS[to][kind].iter().map(|field| (canonical_key(field.key), field.key)).collect();
+    let mut out = Frontmatter::new();
+    let mut dropped = Vec::new();
+    for (key, value) in frontmatter {
+        if value.is_undefined() {
+            continue;
+        }
+        let target = if kind == ProfileDocumentKind::Skill && SKILL_KEYS_ALWAYS_KEPT.contains(&key.as_str()) {
+            Some(key.as_str())
+        } else {
+            by_canonical.get(&canonical_key(key)).copied()
+        };
+        match target {
+            Some(target) if !out.contains_key(target) => {
+                out.insert(target.to_owned(), value.clone());
+            }
+            _ => dropped.push(key.clone()),
+        }
+    }
+    MappedFrontmatter { frontmatter: out, dropped }
+}
+
+/// `frontmatter` with `name` set: it keeps its place in the block; a missing one leads it.
+pub(crate) fn with_name(mut frontmatter: Frontmatter, name: &str) -> Frontmatter {
+    if let Some(value) = frontmatter.get_mut("name") {
+        *value = name.into();
+    } else {
+        frontmatter.shift_insert(0, "name".to_owned(), name.into());
+    }
+    frontmatter
 }
 
 /// The owner-facing note for dropped frontmatter keys, or nothing.
 pub fn dropped_keys_note(dropped: &[String], to: AgentProfileAgentId) -> Vec<String> {
-    todo!()
+    if dropped.is_empty() { Vec::new() } else { vec![format!("Dropped frontmatter keys {} does not use: {}.", label(to), dropped.join(", "))] }
 }
 
 /// Grok's commands are flat files: `git/pr` → `git-pr`. Other agents keep the one folder level.
 pub fn command_name_for(name: &str, to: AgentProfileAgentId) -> String {
-    todo!()
+    if to == AgentProfileAgentId::Grok { name.replace('/', "-") } else { name.to_owned() }
 }
 
 /// The skill a command becomes on Codex: `git/pr` → `git-pr`.
 pub fn command_skill_name(name: &str) -> String {
-    todo!()
+    name.replace('/', "-")
 }
 
 /// What [`command_to_skill_document`] returns.
@@ -91,13 +140,207 @@ pub struct CommandSkillDocument {
 /// The `SKILL.md` document a command becomes on Codex: `{name, description}` (the command's description, else "Converted from the /<name>
 /// command"), plus any `metadata`; every other key is reported in `dropped`.
 pub fn command_to_skill_document(name: &str, frontmatter: &Frontmatter) -> CommandSkillDocument {
-    todo!()
+    let skill_name = command_skill_name(name);
+    let description = match frontmatter.get("description").and_then(|description| description.as_str()) {
+        Some(description) if !str16::trim(description).is_empty() => description.to_owned(),
+        _ => format!("Converted from the /{name} command"),
+    };
+    let mut dropped = Vec::new();
+    let mut out = Frontmatter::new();
+    out.insert("name".to_owned(), skill_name.as_str().into());
+    out.insert("description".to_owned(), description.into());
+    for (key, value) in frontmatter {
+        if value.is_undefined() || key == "description" || key == "name" {
+            continue;
+        }
+        if key == "metadata" {
+            out.insert(key.clone(), value.clone());
+        } else {
+            dropped.push(key.clone());
+        }
+    }
+    CommandSkillDocument { skill_name, frontmatter: out, dropped }
 }
 
 /// The note on a command that became a Codex skill.
 pub const CODEX_COMMAND_NOTE: &str = "Codex has no custom commands; imported as a skill.";
 
+// Sync file helpers
+
+fn make_temp_dir(temp_root: &str) -> rt::Result<String> {
+    sync::mkdir(temp_root, MkdirOptions::RECURSIVE.mode(0o700))?;
+    sync::mkdtemp(&join(&[temp_root, CONVERT_DIR_PREFIX]))
+}
+
+/// Copies the directory `src` (followed when it is itself a symlink: the host symlinks shared skills in) into the existing, empty directory
+/// `dest`, never following a symlink inside it: one is refused (`IMPORT_FAILED`).
+fn copy_dir_contents_sync(src: &str, dest: &str, rel: &str) -> rt::Result<()> {
+    let mut entries = sync::readdir(src)?;
+    rt::sort::sort(&mut entries);
+    for entry in &entries {
+        let from = join(&[src, entry]);
+        let to = join(&[dest, entry]);
+        let shown = if rel.is_empty() { entry.clone() } else { format!("{rel}/{entry}") };
+        let st = sync::lstat(&from)?;
+        if st.is_symbolic_link() {
+            return Err(profile_errors::import_failed(format!("\"{shown}\" is a symlink; symlinks are not imported.")).into());
+        }
+        if st.is_directory() {
+            sync::mkdir(&to, MkdirOptions::new().mode(0o700))?;
+            copy_dir_contents_sync(&from, &to, &shown)?;
+            sync::chmod(&to, st.mode & 0o777)?;
+        } else if st.is_file() {
+            sync::copy_file(&from, &to, constants::COPYFILE_EXCL)?;
+            sync::chmod(&to, st.mode & 0o777)?;
+        }
+        // Sockets, FIFOs and devices are not part of a skill.
+    }
+    Ok(())
+}
+
+/// Writes `text` as the skill's `SKILL.md` into a new temp dir, after a copy of `src_dir` when given.
+fn write_skill_copy(temp_root: &str, text: &str, src_dir: Option<&str>) -> rt::Result<String> {
+    let dir = make_temp_dir(temp_root)?;
+    let write = || -> rt::Result<()> {
+        if let Some(src_dir) = src_dir {
+            if !sync::stat(src_dir)?.is_directory() {
+                return Err(profile_errors::invalid_item(format!("{src_dir} is not a skill directory.")).into());
+            }
+            copy_dir_contents_sync(src_dir, &dir, "")?;
+            sync::rm(&join(&[&dir, SKILL_FILE]), RmOptions::FORCE)?;
+        }
+        sync::write_file_with(&join(&[&dir, SKILL_FILE]), text, WriteFileOptions::new().mode(0o644))
+    };
+    if let Err(error) = write() {
+        sync::rm(&dir, RmOptions::RECURSIVE_FORCE)?;
+        return Err(error);
+    }
+    Ok(dir)
+}
+
+fn read_skill_document(dir: &str, name: &str) -> rt::Result<MarkdownDocument> {
+    let text = sync::read_file_to_string(&join(&[dir, SKILL_FILE]))
+        .map_err(|error| profile_errors::invalid_item(format!("The skill \"{name}\" has no readable {SKILL_FILE} ({}).", error.message())))?;
+    let document = parse_markdown_document(&text, FrontmatterYamlOptions::default())
+        .map_err(|error| profile_errors::invalid_item(format!("The skill \"{name}\" has an invalid {SKILL_FILE}: {}", error.message())))?;
+    Ok(document)
+}
+
+// Kinds
+
+fn convert_skill(name: &str, dir: &str, to: AgentProfileAgentId, temp_root: &str) -> rt::Result<ProfileConversion> {
+    assert_skill_name(name)?;
+    let document = read_skill_document(dir, name)?;
+    let mapped = map_frontmatter(&document.frontmatter, ProfileDocumentKind::Skill, to);
+    let renamed = mapped.frontmatter.keys().any(|key| !document.frontmatter.contains_key(key));
+    let name_changed = mapped.frontmatter.get("name").and_then(|name| name.as_str()) != Some(name);
+    let notes = dropped_keys_note(&mapped.dropped, to);
+    if mapped.dropped.is_empty() && !renamed && !name_changed {
+        return Ok(ProfileConversion { item: PortableItem::Skill { name: name.to_owned(), dir: dir.to_owned() }, notes });
+    }
+    let frontmatter = if name_changed { with_name(mapped.frontmatter, name) } else { mapped.frontmatter };
+    let text = serialize_markdown_document(&frontmatter, &document.body, FrontmatterYamlOptions::default())?;
+    let dir = write_skill_copy(temp_root, &text, Some(dir))?;
+    Ok(ProfileConversion { item: PortableItem::Skill { name: name.to_owned(), dir }, notes })
+}
+
+fn convert_command(name: &str, frontmatter: &Frontmatter, body: &str, to: AgentProfileAgentId, temp_root: &str) -> rt::Result<ProfileConversion> {
+    assert_command_name(name)?;
+    if to == AgentProfileAgentId::Codex {
+        let skill = command_to_skill_document(name, frontmatter);
+        assert_skill_name(&skill.skill_name)?;
+        let text = serialize_markdown_document(&skill.frontmatter, body, FrontmatterYamlOptions::default())?;
+        let dir = write_skill_copy(temp_root, &text, None)?;
+        let mut notes = vec![CODEX_COMMAND_NOTE.to_owned()];
+        notes.extend(dropped_keys_note(&skill.dropped, to));
+        return Ok(ProfileConversion { item: PortableItem::Skill { name: skill.skill_name, dir }, notes });
+    }
+    let mut notes = Vec::new();
+    let new_name = command_name_for(name, to);
+    if new_name != name {
+        notes.push(format!("{} commands are flat: \"{name}\" is imported as \"{new_name}\".", label(to)));
+    }
+    assert_command_name(&new_name)?;
+    let mapped = map_frontmatter(frontmatter, ProfileDocumentKind::Command, to);
+    notes.extend(dropped_keys_note(&mapped.dropped, to));
+    Ok(ProfileConversion { item: PortableItem::Command { name: new_name, frontmatter: mapped.frontmatter, body: body.to_owned() }, notes })
+}
+
+fn positive_number(value: &Value) -> Option<f64> {
+    rt::json::num(value).filter(|n| n.is_finite() && *n > 0.0)
+}
+
+/// The target's `advanced` extras from the source's (spec §6):
+/// - `timeout` (ms: Claude, OpenCode) ↔ `tool_timeout_sec` (s: Codex, Grok): ms → s rounds UP, s → ms multiplies by 1000; same-unit agents
+///   copy 1:1;
+/// - every other key is kept when the target has a field of that name (`startup_timeout_sec`, `bearer_token_env_var`: Codex ↔ Grok) and
+///   dropped with a note otherwise (`enabled_tools`, `disabled_tools`, `required` are Codex-only). Only keys are ever named in a note, never
+///   values.
+fn map_mcp_advanced(advanced: Option<&Map<String, Value>>, to: AgentProfileAgentId) -> (Map<String, Value>, Vec<String>) {
+    let target_keys: IndexSet<&str> = MCP_ADVANCED_FIELDS[to].iter().map(|field| field.key).collect();
+    let mut out = Map::new();
+    let mut dropped: Vec<&str> = Vec::new();
+    let mut notes = Vec::new();
+    for (key, value) in advanced.into_iter().flatten() {
+        let (target, value) = if key == "timeout" && !target_keys.contains("timeout") && target_keys.contains("tool_timeout_sec") {
+            let Some(ms) = positive_number(value) else {
+                dropped.push(key);
+                continue;
+            };
+            let seconds = (ms / 1000.0).ceil();
+            if seconds * 1000.0 != ms {
+                notes.push(format!("The {} ms timeout was rounded up to {} s for {}.", num::to_string(ms), num::to_string(seconds), label(to)));
+            }
+            ("tool_timeout_sec", rt::json::number(seconds))
+        } else if key == "tool_timeout_sec" && !target_keys.contains("tool_timeout_sec") && target_keys.contains("timeout") {
+            let Some(seconds) = positive_number(value) else {
+                dropped.push(key);
+                continue;
+            };
+            ("timeout", rt::json::number(num::round(seconds * 1000.0)))
+        } else if target_keys.contains(key.as_str()) {
+            (key.as_str(), value.clone())
+        } else {
+            dropped.push(key);
+            continue;
+        };
+        if out.contains_key(target) {
+            dropped.push(key);
+        } else {
+            out.insert(target.to_owned(), value);
+        }
+    }
+    if !dropped.is_empty() {
+        notes.insert(0, format!("Dropped MCP settings {} does not use: {}.", label(to), dropped.join(", ")));
+    }
+    (out, notes)
+}
+
+fn convert_mcp(server: &PortableMcpServer, to: AgentProfileAgentId) -> rt::Result<ProfileConversion> {
+    if !MCP_TRANSPORTS[to].contains(&server.transport) {
+        let message = format!("{} does not support {} MCP servers, so \"{}\" cannot be copied there.", label(to), server.transport.as_str(), server.name);
+        return Err(profile_errors::invalid_item(message).into());
+    }
+    assert_mcp_server_name(&server.name)?;
+    let (advanced, notes) = map_mcp_advanced(server.advanced.as_ref(), to);
+    let server = PortableMcpServer { advanced: (!advanced.is_empty()).then_some(advanced), ..server.clone() };
+    Ok(ProfileConversion { item: PortableItem::Mcp { server }, notes })
+}
+
 /// A converter whose skill copies go under `temp_root` (see the module header for who removes them).
 pub fn create_profile_converter(options: ProfileConverterOptions) -> ProfileConverter {
-    todo!()
+    Rc::new(move |item, from, to| {
+        if from == to {
+            return Ok(ProfileConversion { item: item.clone(), notes: Vec::new() });
+        }
+        match item {
+            PortableItem::Skill { name, dir } => convert_skill(name, dir, to, &options.temp_root),
+            PortableItem::Command { name, frontmatter, body } => convert_command(name, frontmatter, body, to, &options.temp_root),
+            PortableItem::Mcp { server } => convert_mcp(server, to),
+        }
+    })
 }
+
+#[cfg(test)]
+#[path = "convert_test.rs"]
+mod convert_test;
