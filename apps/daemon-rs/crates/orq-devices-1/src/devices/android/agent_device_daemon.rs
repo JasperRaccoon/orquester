@@ -213,3 +213,7 @@ impl AgentDeviceDaemon {
         response.ok()
     }
 }
+
+#[cfg(test)]
+#[path = "agent_device_daemon_test.rs"]
+mod agent_device_daemon_test;

@@ -501,3 +501,7 @@ impl HubSupervisor {
         response.ok()
     }
 }
+
+#[cfg(test)]
+#[path = "hub_test.rs"]
+mod hub_test;

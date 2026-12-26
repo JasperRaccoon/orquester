@@ -195,3 +195,7 @@ pub fn last_line(result: &ExecResult) -> String {
     let output = format!("{}\n{}", result.stdout, result.stderr);
     output.split(['\r', '\n']).map(str16::trim).rfind(|line| !line.is_empty()).unwrap_or_default().to_owned()
 }
+
+#[cfg(test)]
+#[path = "exec_test.rs"]
+mod exec_test;

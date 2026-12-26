@@ -299,3 +299,7 @@ pub fn find_npm_cli(node_path: &str) -> Option<String> {
     let prefix = dirname(&bin);
     [join(&[&prefix, "lib", "node_modules", "npm", "bin", "npm-cli.js"]), join(&[&bin, "node_modules", "npm", "bin", "npm-cli.js"])].into_iter().find(|candidate| fs::sync::exists(candidate))
 }
+
+#[cfg(test)]
+#[path = "npm_tools_test.rs"]
+mod npm_tools_test;

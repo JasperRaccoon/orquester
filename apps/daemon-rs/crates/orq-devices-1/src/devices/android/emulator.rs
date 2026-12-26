@@ -395,3 +395,7 @@ pub async fn signal_launcher(executor: &dyn DeviceExecutor, pgid: i64, marker: &
     }
     Ok(false)
 }
+
+#[cfg(test)]
+#[path = "emulator_test.rs"]
+pub(super) mod emulator_test;

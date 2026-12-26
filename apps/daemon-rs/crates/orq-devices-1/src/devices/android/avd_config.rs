@@ -106,3 +106,7 @@ pub struct PatchAvdOptions<'a> {
 pub fn patch_avd_config(text: &str, options: PatchAvdOptions<'_>) -> String {
     avd_tuning::patch_avd_config(text, TuneAvdOptions { name: options.name, hardware: options.hardware, gpu_mode: EMULATOR_GPU_MODE })
 }
+
+#[cfg(test)]
+#[path = "avd_config_test.rs"]
+mod avd_config_test;

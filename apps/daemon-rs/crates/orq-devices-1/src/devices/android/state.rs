@@ -166,3 +166,7 @@ pub fn plan_reattach(state: &HostStateFile, ours: &IndexSet<i64>, live_leases: &
     }
     plan
 }
+
+#[cfg(test)]
+#[path = "state_test.rs"]
+mod state_test;

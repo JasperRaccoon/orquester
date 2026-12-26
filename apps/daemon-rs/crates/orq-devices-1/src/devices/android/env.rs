@@ -168,3 +168,7 @@ pub fn build_android_env(layout: &AndroidLayout, base: &Env, options: &AndroidEn
 pub fn appdir_marker(layout: &AndroidLayout) -> ProcessMarker {
     ProcessMarker { key: "ANDROID_AVD_HOME".into(), value: layout.avd.clone() }
 }
+
+#[cfg(test)]
+#[path = "env_test.rs"]
+mod env_test;

@@ -459,3 +459,7 @@ pub async fn create_golden_snapshot(profile: &DeviceProfile, deps: &GoldenDeps, 
     reserved.release();
     made
 }
+
+#[cfg(test)]
+#[path = "golden_test.rs"]
+mod golden_test;

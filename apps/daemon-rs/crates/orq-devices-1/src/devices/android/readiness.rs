@@ -201,3 +201,7 @@ pub fn group_members(etc_group: &str, group: &str) -> Vec<String> {
     }
     Vec::new()
 }
+
+#[cfg(test)]
+#[path = "readiness_test.rs"]
+mod readiness_test;

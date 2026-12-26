@@ -43,3 +43,7 @@ pub fn local_capacity(input: &CapacityInput) -> LocalCapacity {
     let total = rt::num::max(0.0, rt::num::min(input.max_local_devices as f64, by_memory));
     LocalCapacity { total: total as i64, active: input.threads.div_euclid(THREADS_PER_ACTIVE).max(1) }
 }
+
+#[cfg(test)]
+#[path = "capacity_test.rs"]
+mod capacity_test;

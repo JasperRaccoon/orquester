@@ -213,3 +213,7 @@ impl DeviceExecutor for LocalExecutor {
         download_pinned_fn()
     }
 }
+
+#[cfg(test)]
+#[path = "executor_test.rs"]
+mod executor_test;

@@ -120,3 +120,7 @@ where
     fs::rm(path, RmOptions::RECURSIVE_FORCE).await?;
     result
 }
+
+#[cfg(test)]
+#[path = "lock_test.rs"]
+mod lock_test;

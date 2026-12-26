@@ -235,3 +235,7 @@ pub fn parse_mem_available(text: &str) -> Option<i64> {
 pub async fn read_mem_available() -> Option<i64> {
     parse_mem_available(&fs::read_file_to_string("/proc/meminfo").await.ok()?)
 }
+
+#[cfg(test)]
+#[path = "procs_test.rs"]
+mod procs_test;
