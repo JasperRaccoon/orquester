@@ -57,3 +57,7 @@ pub fn daemon_unavailable_result() -> SessionToolResult {
 pub fn cancelled_result() -> SessionToolResult {
     error_result("CANCELLED", "The call was cancelled.")
 }
+
+#[cfg(test)]
+#[path = "results_test.rs"]
+mod results_test;
