@@ -30,3 +30,20 @@ fn deeper_ones_fail_like_a_js_stack() {
     assert_eq!(stringify(&table).unwrap_err().message(), "Maximum call stack size exceeded");
     assert_eq!(patch("a = 1\n", &table).unwrap_err().message(), "Maximum call stack size exceeded");
 }
+
+#[test]
+fn a_long_dotted_path_counts_as_nesting() {
+    let path = |keys: usize| vec!["b"; keys].join(".");
+    // The longest path, over the deepest value.
+    let deepest = format!("[{}]\n{}", path(399), nested("[", "]", 256));
+    assert!(parse(&deepest).unwrap().clone().to_json().is_ok());
+    let text = format!("[{}]\nx = 1\n", path(200));
+    let mut value = parse(&text).unwrap();
+    value.insert("a", 1);
+    assert_eq!(parse(patch(&text, &value).unwrap()).unwrap(), value);
+    let inline = format!("a = {}1{}\n", format!("{{{} = ", path(100)).repeat(200), "}".repeat(200));
+    for text in [format!("[{}]\n", path(100_000)), format!("[[{}]]\n", path(100_000)), inline] {
+        let error = parse(&text).unwrap_err();
+        assert!(error.message().contains("Maximum call stack size exceeded"), "{}", error.message().len());
+    }
+}

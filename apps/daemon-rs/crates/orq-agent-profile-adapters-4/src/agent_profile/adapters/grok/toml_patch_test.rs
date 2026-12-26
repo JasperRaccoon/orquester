@@ -89,3 +89,14 @@ fn refuses_to_set_below_a_value_that_is_not_a_table() {
     let error = edit_toml(HOST_CONFIG, &[TomlEdit::set(&["cli", "installer", "x"], 1)]).unwrap_err();
     assert_eq!(error.message(), "cli.installer.x: installer is not a table.");
 }
+
+/// Not in the TS suite: a table path of thousands of keys is refused as V8 refuses it, never a stack overflow; the longest one allowed
+/// still edits.
+#[test]
+fn a_table_nested_thousands_deep_is_refused() {
+    let table = |keys: usize| format!("[{}]\nx = 1\n", vec!["a"; keys].join("."));
+    let error = parse_toml(&table(20_000)).unwrap_err();
+    assert_eq!((error.name(), error.message()), ("RangeError", "Maximum call stack size exceeded"));
+    let out = edit_toml(&table(399), &[TomlEdit::set(&["z"], 1)]).unwrap();
+    assert_eq!(out, format!("z = 1\n\n{}", table(399)));
+}

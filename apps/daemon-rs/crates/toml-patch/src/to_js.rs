@@ -32,7 +32,7 @@ pub struct ParseOptions {
 }
 
 /// Deeper dotted paths fail like a JS stack overflow.
-const MAX_PATH: usize = 1000;
+const MAX_PATH: usize = 400;
 
 type Table = Rc<RefCell<IndexMap<String, Slot>>>;
 
@@ -107,6 +107,9 @@ impl<'a> ToJs<'a> {
             return Ok(());
         }
         let key = block.path();
+        if key.len() > MAX_PATH {
+            return Err(too_deep());
+        }
         if let Err(error) = self.validate_key(&self.result, &[], &key, block.ty()) {
             return err(self.input, block.k().start(), error.message());
         }
@@ -149,7 +152,7 @@ impl<'a> ToJs<'a> {
             self.defined.insert(full[..end].to_vec());
         }
         let value_node = node.v();
-        let value = match to_value(&value_node, self.options) {
+        let value = match value_at(&value_node, self.options, full.len()) {
             Ok(value) => value,
             Err(error) => return err(self.input, value_node.start(), error.message()),
         };
@@ -290,13 +293,13 @@ fn integer_from_raw(raw: &str, mode: IntegersAsBigInt) -> TomlValue {
     }
 }
 
-/// The data a value node stands for.
-pub(crate) fn to_value(node: &Node, options: ParseOptions) -> Result<TomlValue> {
+/// The data a value node stands for; `depth` keys lead to it from the document's root.
+fn value_at(node: &Node, options: ParseOptions, depth: usize) -> Result<TomlValue> {
     match node.ty() {
-        NodeType::InlineTable => inline_table_to_value(node, options).map(TomlValue::Table),
+        NodeType::InlineTable => inline_table_to_value(node, options, depth).map(TomlValue::Table),
         NodeType::InlineArray => {
             let items = node.items_ref();
-            Ok(TomlValue::Array(items.iter().map(|i| to_value(&i.it(), options)).collect::<Result<_>>()?))
+            Ok(TomlValue::Array(items.iter().map(|i| value_at(&i.it(), options, depth)).collect::<Result<_>>()?))
         }
         NodeType::Integer => Ok(integer_from_raw(&node.raw(), options.integers_as_big_int)),
         ty => match node.leaf() {
@@ -314,7 +317,7 @@ pub(crate) fn to_value(node: &Node, options: ParseOptions) -> Result<TomlValue> 
     }
 }
 
-fn inline_table_to_value(node: &Node, options: ParseOptions) -> Result<TomlTable> {
+fn inline_table_to_value(node: &Node, options: ParseOptions, depth: usize) -> Result<TomlTable> {
     let result = Table::default();
     let mut defined: HashSet<Vec<String>> = HashSet::new();
     // Each prefix with one of the full keys that uses it.
@@ -322,10 +325,11 @@ fn inline_table_to_value(node: &Node, options: ParseOptions) -> Result<TomlTable
     for item in node.items_ref().iter() {
         let kv = item.it();
         let key = kv.path();
-        if key.len() > MAX_PATH {
+        let depth = depth + key.len();
+        if depth > MAX_PATH {
             return Err(too_deep());
         }
-        let value = to_value(&kv.v(), options)?;
+        let value = value_at(&kv.v(), options, depth)?;
         let full = key.join(".");
         if defined.contains(&**key) {
             return Err(Error::new(format!("Duplicate key \"{full}\" in inline table")));

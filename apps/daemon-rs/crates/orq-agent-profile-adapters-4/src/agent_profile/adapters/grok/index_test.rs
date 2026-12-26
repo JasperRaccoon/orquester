@@ -2,14 +2,14 @@
 use super::toml_patch::parse_toml;
 use super::{GrokProfileAdapter, GrokProfileAdapterDeps};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
-    AdapterMutationResult, AdapterSnapshot, AgentHomes, PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
+    AdapterMutationResult, AdapterSnapshot, AgentHomes, KeepBothRequest, PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 use orq_agent_profile_infra_2::agent_profile::infra::{
     AgentCliResult, ProfileBackups, ProfileBackupsOptions, ProfileStash, ProfileStashOptions, RunAgentCliFn, run_agent_cli_or_throw,
 };
 use orq_api_5::api_pkg::{
-    AgentProfileAgentId, MarketplacePluginEntry, ProfileConflictPolicy, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind,
+    AgentProfileAgentId, MarketplacePluginEntry, ProfileConflictPolicy, ProfileCopyableKind, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind,
     ProfileItemSourceType,
 };
 use orq_config_3::config_pkg::{agent_profile_backups_dir, agent_profile_stash_dir};
@@ -954,8 +954,7 @@ impl HeldCli {
                     arrived.resolve(());
                 }
             }
-            let answer = answer.promise();
-            Box::pin(async move { answer.await })
+            Box::pin(answer.promise())
         })
     }
     /// Waits for `count` runs to be pending.
@@ -1010,4 +1009,33 @@ async fn an_inspect_still_running_when_a_write_lands_is_not_cached() {
     *cli.auto.borrow_mut() = Some(after);
     let fresh = adapter.snapshot().await.unwrap();
     assert!(fresh.items.iter().any(|item| item.id == "plugin:gdrive"));
+}
+
+/// Not in the TS suite: `servers[name] !== undefined` holds for what every JS object inherits, and assigning text to `__proto__` writes
+/// no entry.
+#[rt::test]
+async fn a_server_named_like_something_every_js_object_inherits_reads_as_taken() {
+    let fx = setup().await;
+    let server = |env: Value| json!({ "kind": "mcp", "mcp": { "name": "constructor", "transport": "stdio", "command": "x", "env": env } });
+    refused(fx.try_create(server(json!([])), Fail).await, "ITEM_EXISTS");
+    let asked = [KeepBothRequest { kind: ProfileCopyableKind::Mcp, name: "valueOf".to_owned() }];
+    assert_eq!(fx.adapter.keep_both_names(&asked, None).unwrap().await.unwrap(), ["valueOf-2"]);
+    refused(fx.try_create(server(json!([{ "key": "toString", "keep": true }])), Replace).await, "INVALID_ITEM");
+    // "replace" finds no table to replace, and creates it.
+    let env = json!([{ "key": "__proto__", "value": "x" }, { "key": "A", "value": "1" }]);
+    assert_eq!(fx.create(server(env), Replace).await, ["mcp:constructor"]);
+    assert_eq!(fx.doc().await["mcp_servers"]["constructor"], json!({ "command": "x", "env": { "A": "1" } }));
+}
+
+/// Not in the TS suite: a TOML date is no string, so an unquoted one is neither shown nor copied as text.
+#[rt::test]
+async fn a_date_in_a_server_is_not_copied_as_text() {
+    let fx = setup().await;
+    let server = "\n[mcp_servers.dated]\ncommand = \"x\"\nurl = 2024-01-02\nargs = [\"a\", 2024-01-02]\nenv = { DAY = 2024-01-02, K = \"v\" }\n";
+    write(&fx.grok("config.toml"), &format!("{CONFIG}{server}")).await;
+    let ProfileItemDetail::Mcp { mcp, .. } = fx.adapter.read_item("mcp:dated").await.unwrap() else { panic!("not an mcp detail") };
+    assert_eq!((mcp.url, mcp.args), (None, Some(vec!["a".to_owned()])));
+    assert_eq!(json::to_value(&mcp.env), json!([{ "key": "DAY", "set": true }, { "key": "K", "set": true }]));
+    let PortableItem::Mcp { server } = fx.adapter.export_item("mcp:dated").await.unwrap() else { panic!("not an mcp item") };
+    assert_eq!(json::to_value(&server.env), json!({ "K": "v" }));
 }

@@ -342,6 +342,21 @@ fn json_table(table: &TomlTable) -> JsonObject {
     table.iter().map(|(key, value)| (key.clone(), hashable_toml(value))).collect()
 }
 
+/// An own server's `[mcp_servers.<name>]` table as [`mcp_view`] and [`portable_mcp`] read it. Its dates are no text, as TS's `typeof`
+/// has them (an unquoted `DAY = 2024-01-02` is not copied as a value), save in an advanced setting, which is passed on as it is.
+fn own_definition(table: &TomlTable) -> JsonObject {
+    fn without_dates(value: &TomlValue) -> Value {
+        match value {
+            TomlValue::Date(_) => Value::Null,
+            TomlValue::Array(entries) => entries.iter().map(without_dates).collect(),
+            TomlValue::Table(table) => Value::Object(table.iter().map(|(key, entry)| (key.clone(), without_dates(entry))).collect()),
+            scalar => hashable_toml(scalar),
+        }
+    }
+    let read = |key: &str, value: &TomlValue| if is_advanced_key(key) { hashable_toml(value) } else { without_dates(value) };
+    table.iter().map(|(key, value)| (key.clone(), read(key, value))).collect()
+}
+
 /// Whether a `[plugins]` entry names the plugin: they are plain names or full ids `<scope>/<hash>/<name>`.
 fn names_plugin(entry: &str, name: &str) -> bool {
     entry == name || entry.strip_suffix(name).is_some_and(|rest| rest.ends_with('/'))
@@ -426,10 +441,14 @@ fn mcp_view(name: &str, def: &JsonObject) -> McpServerView {
     }
 }
 
+/// Assigning text to this key of a JS object does nothing: such an env entry or header is never carried.
+const PROTO: &str = "__proto__";
+
 fn portable_mcp(name: &str, def: &JsonObject) -> PortableMcpServer {
     let secrets = |field: &str| {
         let entries = json::record(def.get(field))?;
-        Some(entries.iter().filter_map(|(key, entry)| Some((key.clone(), entry.as_str()?.to_owned()))).collect())
+        let carried = entries.iter().filter(|(key, _)| *key != PROTO);
+        Some(carried.filter_map(|(key, entry)| Some((key.clone(), entry.as_str()?.to_owned()))).collect())
     };
     let McpServerView { name, transport, command, args, cwd, url, advanced, .. } = mcp_view(name, def);
     PortableMcpServer { name, transport, command, args, cwd, url, env: secrets("env"), headers: secrets("headers"), advanced }
@@ -516,7 +535,9 @@ fn resolve_secrets(entries: Option<&[SecretEntryDraft]>, current: Option<&TomlVa
             SecretEntryDraft::Value { value, .. } => value,
             SecretEntryDraft::Keep { .. } => return refusal(format!("The {what} {key} needs a value or keep.")),
         };
-        out.insert(key, value);
+        if key != PROTO {
+            out.insert(key, value);
+        }
     }
     Ok(out)
 }
@@ -1112,7 +1133,7 @@ impl GrokProfileAdapter {
         for (name, value) in table_at(doc, &["mcp_servers"]).into_iter().flatten() {
             taken.insert(name.clone());
             let Some(table) = value.as_table() else { continue };
-            let def = json_table(table);
+            let def = own_definition(table);
             let invalid_name = (!is_valid_mcp_server_name(name)).then(|| {
                 let message = "Grok skips the tools of a server whose name does not start with a letter or \"_\", or ends in \"_\".";
                 warning("invalid-name", message)
@@ -1132,7 +1153,7 @@ impl GrokProfileAdapter {
                 ..Default::default()
             };
             // Keyed digests of env/header values: the revision reaches clients and must not be brute-forceable into a secret.
-            let item = make_item(item, self.secrets.masked(&def).into());
+            let item = make_item(item, self.secrets.masked(&json_table(table)).into());
             entries.push(Entry { item, r#ref: Ref::McpOwn { name: name.clone(), table: table.clone() } });
         }
         let inherited = |server: InheritedMcp, warnings: Vec<ProfileItemWarning>| {
@@ -1985,7 +2006,7 @@ impl ProfileAdapter for GrokProfileAdapter {
         let Entry { item, r#ref } = model.find(id, None)?;
         let item = item.clone();
         Ok(match r#ref {
-            Ref::McpOwn { name, table } => ProfileItemDetail::Mcp { item, mcp: mcp_view(name, &json_table(table)) },
+            Ref::McpOwn { name, table } => ProfileItemDetail::Mcp { item, mcp: mcp_view(name, &own_definition(table)) },
             Ref::McpInherited(server) => {
                 let def = self.inherited_mcp_definition(server).await.unwrap_or_default();
                 ProfileItemDetail::Mcp { item, mcp: mcp_view(&server.name, &def) }
@@ -2304,7 +2325,7 @@ impl ProfileAdapter for GrokProfileAdapter {
         let model = self.load().await?;
         let Entry { item, r#ref } = model.find(id, None)?;
         match r#ref {
-            Ref::McpOwn { name, table } => Ok(PortableItem::Mcp { server: portable_mcp(name, &json_table(table)) }),
+            Ref::McpOwn { name, table } => Ok(PortableItem::Mcp { server: portable_mcp(name, &own_definition(table)) }),
             Ref::McpInherited(server) => match self.inherited_mcp_definition(server).await {
                 Some(def) => Ok(PortableItem::Mcp { server: portable_mcp(&server.name, &def) }),
                 None => {
