@@ -24,13 +24,24 @@ pub mod turn_reference;
 
 pub use self::indexer::IndexCursor;
 
-use indexmap::IndexMap;
+use self::indexer::{ThreadIndexer, ThreadIndexerInput, create_thread_indexer};
+use self::queries::{ThreadIndexQueries, create_thread_index_queries};
+use self::sqlite::{
+    DEFAULT_SQLITE_DRIVER, DEFAULT_SQLITE_DRIVER_ERROR, OpenIndexFileInput, SqliteDatabase, describe_error, open_index_file, remove_index_files,
+};
+use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock};
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, HistoryCursor, ThreadPromptEntry, ThreadSearchHit};
-use rt::{LocalBoxFuture, Promise, Result};
-use std::cell::RefCell;
+use rt::{Error, LocalBoxFuture, Promise, Result};
+use serde_json::json;
+use std::cell::{Cell, RefCell};
+use std::future::Future;
 use std::rc::Rc;
+
+/// Events applied per transaction during a catch-up, with a loop yield between.
+const INDEX_CATCH_UP_CHUNK: usize = 500;
 
 /// What [`create_thread_index`] is built from.
 #[derive(Clone)]
@@ -215,20 +226,22 @@ pub struct SeqRange {
 }
 
 /// What [`ThreadIndex::search`] is asked.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SearchInput {
     pub q: String,
-    pub limit: i64,
+    /// Clamped to `[1, THREAD_SEARCH_MAX_RESULTS]`; the maximum when it is not finite.
+    pub limit: f64,
     /// Only this project's threads.
     pub project_path: Option<String>,
 }
 
 /// What [`ThreadIndex::prompts`] is asked.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PromptsInput {
     /// A previous page's `before`.
     pub before: Option<String>,
-    pub limit: i64,
+    /// Clamped to `[1, THREAD_PROMPTS_MAX_LIMIT]`; `THREAD_PROMPTS_DEFAULT_LIMIT` when it is not finite.
+    pub limit: f64,
 }
 
 /// The index, used as `Rc<dyn ThreadIndex>`. No method fails: a read that could not be made answers its empty fallback.
@@ -332,7 +345,495 @@ pub trait ThreadIndex {
 
 /// Opens the index's file, rebuilding it when it is not one this build can use; [`create_unavailable_thread_index`] when that fails too.
 pub fn create_thread_index(options: ThreadIndexOptions) -> Rc<dyn ThreadIndex> {
-    todo!()
+    let ThreadIndexOptions { file_path, logger, clock } = options;
+    let clock = clock.unwrap_or_else(system_clock);
+    let Some(driver) = &DEFAULT_SQLITE_DRIVER else {
+        logger.warn(
+            "agent-host: thread index disabled — the SQLite driver is unavailable",
+            Some(json!({ "error": DEFAULT_SQLITE_DRIVER_ERROR }).into()),
+        );
+        return create_unavailable_thread_index();
+    };
+
+    // A file can pass every open-time check and still not fit this build's statements (a column this build added under the same version):
+    // that is a schema mismatch too, so it is deleted and rebuilt, once.
+    for attempt in 0..2 {
+        let input = OpenIndexFileInput { file_path: &file_path, driver, logger: &*logger };
+        let Some(opened) = open_index_file(input) else {
+            return create_unavailable_thread_index();
+        };
+        let db = opened.db;
+        let input = ThreadIndexerInput { db: db.clone(), logger: logger.clone(), clock: clock.clone() };
+        let prepared = create_thread_indexer(input).and_then(|indexer| Ok((indexer, create_thread_index_queries(&db)?)));
+        let (indexer, queries) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                close_quietly(&db);
+                if attempt == 0 {
+                    logger.warn(
+                        "agent-host: thread index does not fit this build; deleting and rebuilding it",
+                        Some(json!({ "filePath": file_path, "error": describe_error(&error) }).into()),
+                    );
+                    if let Err(remove_error) = remove_index_files(&file_path) {
+                        logger.warn(
+                            "agent-host: thread index could not be deleted; running without it",
+                            Some(json!({ "error": describe_error(&remove_error) }).into()),
+                        );
+                        return create_unavailable_thread_index();
+                    }
+                    continue;
+                }
+                logger.warn(
+                    "agent-host: thread index could not prepare its statements; running without it",
+                    Some(json!({ "error": describe_error(&error) }).into()),
+                );
+                return create_unavailable_thread_index();
+            }
+        };
+        if opened.rebuilt || attempt > 0 {
+            logger.info(
+                "agent-host: thread index recreated empty; threads are re-indexed by catch-up",
+                Some(json!({ "filePath": file_path }).into()),
+            );
+        }
+        return Rc::new(OpenThreadIndex(Rc::new(OpenIndex {
+            db,
+            indexer,
+            queries,
+            logger,
+            open: Cell::new(true),
+            stopping: Cell::new(false),
+            stopped: RefCell::default(),
+            lanes: RefCell::default(),
+            failing: RefCell::default(),
+            catch_ups_in_flight: RefCell::default(),
+            caught_up: RefCell::default(),
+            sweeps: Rc::default(),
+        })));
+    }
+    create_unavailable_thread_index()
+}
+
+// The open index
+
+/// One thread's writes, in order.
+struct Lane {
+    tail: RefCell<Promise<()>>,
+    /// Observed batches not applied yet; one queued flush applies them all.
+    pending: RefCell<Vec<ObserveInput>>,
+    flush_queued: Cell<bool>,
+    /// Bumped by `delete_thread`: a catch-up in flight for an older one stops.
+    generation: Cell<i64>,
+}
+
+struct OpenIndex {
+    db: SqliteDatabase,
+    indexer: ThreadIndexer,
+    queries: ThreadIndexQueries,
+    logger: Rc<dyn AdapterLogger>,
+    /// The file is open: queued work may still be applied.
+    open: Cell<bool>,
+    /// `stop` was called: nothing new is accepted, nothing is read.
+    stopping: Cell<bool>,
+    stopped: RefCell<Option<Promise<()>>>,
+    lanes: RefCell<IndexMap<String, Rc<Lane>>>,
+    /// Threads whose last write failed: logged once until one succeeds.
+    failing: RefCell<IndexSet<String>>,
+    /// Catch-ups queued or running, per thread: from `catch_up` until it settles.
+    catch_ups_in_flight: RefCell<IndexMap<String, i64>>,
+    /// Threads whose catch-up has settled, whatever it reached.
+    caught_up: RefCell<IndexSet<String>>,
+    /// Boot catch-up sweeps under way (`begin_catch_up_sweep`).
+    sweeps: Rc<Cell<i64>>,
+}
+
+impl OpenIndex {
+    /// New work and reads: only while open and not stopping.
+    fn serving(&self) -> bool {
+        self.open.get() && !self.stopping.get()
+    }
+
+    fn lane_of(&self, thread_id: &str) -> Rc<Lane> {
+        let mut lanes = self.lanes.borrow_mut();
+        let lane = lanes.entry(thread_id.to_owned()).or_insert_with(|| {
+            Rc::new(Lane {
+                tail: RefCell::new(Promise::resolved(())),
+                pending: RefCell::default(),
+                flush_queued: Cell::new(false),
+                generation: Cell::new(0),
+            })
+        });
+        lane.clone()
+    }
+
+    fn enqueue(&self, lane: &Lane, task: impl Future<Output = Result<()>> + 'static) -> Promise<()> {
+        let (tail, logger) = (lane.tail.borrow().clone(), self.logger.clone());
+        let run = rt::spawn(async move {
+            // `tail.then(task)`: never in the caller's own step, whatever the tail's state.
+            rt::promise::tick().await;
+            tail.await;
+            if let Err(error) = task.await {
+                logger.warn("agent-host: thread index task failed", Some(json!({ "error": describe_error(&error) }).into()));
+            }
+        });
+        lane.tail.replace(run.clone());
+        run
+    }
+
+    /// Apply one batch; a failure is logged, never returned, and never sticks.
+    fn apply(&self, meta: &IndexedThreadMeta, events: &[Rc<DomainEvent>], positions: &[EventPosition]) {
+        match self.indexer.apply_batch(meta, events, positions) {
+            Ok(()) => {
+                self.failing.borrow_mut().shift_remove(&meta.thread_id);
+            }
+            // The transaction rolled back and the thread reloads from its rows, so the next batch starts clean: it finds a hole only
+            // catch-up fills.
+            Err(error) => {
+                if self.failing.borrow_mut().insert(meta.thread_id.clone()) {
+                    self.logger.warn(
+                        "agent-host: thread index write failed",
+                        Some(json!({ "threadId": meta.thread_id, "error": describe_error(&error) }).into()),
+                    );
+                }
+            }
+        }
+    }
+
+    fn flush(&self, lane: &Lane) {
+        lane.flush_queued.set(false);
+        let batches = lane.pending.take();
+        // Consecutive observes become ONE transaction; the newest meta wins.
+        let Some(newest) = batches.last().filter(|_| self.open.get()) else {
+            return;
+        };
+        let meta = newest.meta.clone();
+        let mut events = Vec::new();
+        let mut positions = Vec::new();
+        for batch in batches {
+            events.extend(batch.events);
+            positions.extend(batch.positions);
+        }
+        self.apply(&meta, &events, &positions);
+    }
+
+    async fn run_catch_up(&self, lane: &Lane, generation: i64, request: CatchUpInput) -> Result<()> {
+        let CatchUpInput { meta, log_seq, read } = request;
+        // A stop ends the catch-up here too: the rest of the log waits for the next boot's catch-up, which starts from the cursor this one
+        // leaves.
+        let current = || self.serving() && lane.generation.get() == generation;
+        let mut reindexed = false;
+        // Bounded: every round either advances the cursor or returns.
+        for _round in 0..1_000 {
+            if !current() {
+                break;
+            }
+            let cursor = self.indexer.cursor(&meta.thread_id)?.unwrap_or_default();
+            if cursor.last_seq == log_seq {
+                return Ok(());
+            }
+            // Behind: read the missing tail. Ahead: `log_seq` may simply predate a live append, or the log was rewritten; the read tells
+            // which.
+            let tail = read(EventCursor { byte_offset: cursor.last_byte, after_seq: cursor.last_seq }).await?;
+            if !current() {
+                return Ok(());
+            }
+            if tail.mismatch {
+                if reindexed || (cursor.last_seq == 0 && cursor.last_byte == 0) {
+                    self.logger.warn(
+                        "agent-host: thread index cannot read this thread's log from its start",
+                        Some(json!({ "threadId": meta.thread_id }).into()),
+                    );
+                    return Ok(());
+                }
+                self.logger.info(
+                    "agent-host: thread log no longer matches its index; re-indexing it",
+                    Some(json!({ "threadId": meta.thread_id, "indexedSeq": cursor.last_seq }).into()),
+                );
+                self.indexer.reset_thread(&meta.thread_id)?;
+                reindexed = true;
+                continue;
+            }
+            if tail.events.is_empty() {
+                return Ok(());
+            }
+            let chunk = |start: usize, len: usize| start.min(len)..(start + INDEX_CATCH_UP_CHUNK).min(len);
+            for start in (0..tail.events.len()).step_by(INDEX_CATCH_UP_CHUNK) {
+                if start > 0 {
+                    // `setImmediate`.
+                    rt::promise::tick().await;
+                    if !current() {
+                        return Ok(());
+                    }
+                }
+                self.apply(&meta, &tail.events[chunk(start, tail.events.len())], &tail.positions[chunk(start, tail.positions.len())]);
+            }
+            let after = self.indexer.cursor(&meta.thread_id)?;
+            let Some(after) = after.filter(|after| after.last_seq > cursor.last_seq && !tail.truncated) else {
+                // No progress (a write failed, a malformed line): the next boot retries.
+                return Ok(());
+            };
+            if after.last_seq >= log_seq {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Until no lane's tail moves: tasks queued by tasks are waited for too.
+    async fn settle_lanes(&self) {
+        let tails_now = || -> Vec<Promise<()>> { self.lanes.borrow().values().map(|lane| lane.tail.borrow().clone()).collect() };
+        loop {
+            let tails = tails_now();
+            // An `await` gives way even when there is nothing to wait for.
+            rt::promise::tick().await;
+            for tail in &tails {
+                tail.clone().await;
+            }
+            let now = tails_now();
+            if now.len() == tails.len() && now.iter().zip(&tails).all(|(now, tail)| now.ptr_eq(tail)) {
+                return;
+            }
+        }
+    }
+
+    fn close(&self) {
+        if !self.open.replace(false) {
+            return;
+        }
+        for lane in self.lanes.borrow().values() {
+            lane.pending.borrow_mut().clear();
+        }
+        close_quietly(&self.db);
+    }
+
+    /// `query`'s answer, or `None` when the index does not serve or the read failed.
+    fn read<T>(&self, query: impl FnOnce() -> Result<T>) -> Option<T> {
+        if !self.serving() {
+            return None;
+        }
+        match query() {
+            Ok(answer) => Some(answer),
+            Err(error) => {
+                self.read_failed(&error);
+                None
+            }
+        }
+    }
+
+    fn read_failed(&self, error: &Error) {
+        self.logger.warn("agent-host: thread index read failed", Some(json!({ "error": describe_error(error) }).into()));
+    }
+
+    fn catching_up(&self, thread_id: &str) -> bool {
+        self.catch_ups_in_flight.borrow().get(thread_id).is_some_and(|count| *count > 0)
+    }
+
+    async fn coverage(&self, thread_id: &str, log_seq: i64) -> IndexCoverage {
+        let settled = || {
+            if !self.serving() {
+                return Some(IndexCoverage::Unavailable);
+            }
+            self.catching_up(thread_id).then_some(IndexCoverage::CatchingUp)
+        };
+        if let Some(early) = settled() {
+            return early;
+        }
+        // Only flushes of live observes are queued on the lane (no catch-up is): wait for them, so an append that trails the log by a moment
+        // counts.
+        let lane = self.lanes.borrow().get(thread_id).cloned();
+        if let Some(lane) = lane {
+            let tail = lane.tail.borrow().clone();
+            tail.await;
+        }
+        if let Some(late) = settled() {
+            return late;
+        }
+        let cursor = match self.indexer.cursor(thread_id) {
+            Ok(cursor) => cursor,
+            Err(error) => {
+                self.read_failed(&error);
+                return IndexCoverage::Failed;
+            }
+        };
+        if cursor.map_or(0, |cursor| cursor.last_seq) >= log_seq {
+            return IndexCoverage::Complete;
+        }
+        if self.sweeps.get() > 0 && !self.caught_up.borrow().contains(thread_id) { IndexCoverage::CatchingUp } else { IndexCoverage::Behind }
+    }
+}
+
+/// The index over an open file.
+struct OpenThreadIndex(Rc<OpenIndex>);
+
+impl ThreadIndex for OpenThreadIndex {
+    fn available(&self) -> bool {
+        self.0.serving()
+    }
+    fn observe(&self, input: ObserveInput) {
+        let this = &self.0;
+        if !this.serving() {
+            return;
+        }
+        let lane = this.lane_of(&input.meta.thread_id);
+        lane.pending.borrow_mut().push(input);
+        if !lane.flush_queued.replace(true) {
+            let (index, queued) = (this.clone(), lane.clone());
+            this.enqueue(&lane, async move {
+                index.flush(&queued);
+                Ok(())
+            })
+            .detach();
+        }
+    }
+    fn drain(&self) -> Promise<()> {
+        let this = self.0.clone();
+        rt::spawn(async move { this.settle_lanes().await })
+    }
+    fn catch_up(&self, input: CatchUpInput) -> Promise<()> {
+        let this = self.0.clone();
+        if !this.serving() {
+            return Promise::resolved(());
+        }
+        let thread_id = input.meta.thread_id.clone();
+        let lane = this.lane_of(&thread_id);
+        let generation = lane.generation.get();
+        // Catching up from the moment it is queued: a read that waited for it would wait out a whole thread's log.
+        *this.catch_ups_in_flight.borrow_mut().entry(thread_id.clone()).or_insert(0) += 1;
+        let (index, queued) = (this.clone(), lane.clone());
+        let run = this.enqueue(&lane, async move { index.run_catch_up(&queued, generation, input).await });
+        rt::spawn(async move {
+            run.await;
+            {
+                let mut in_flight = this.catch_ups_in_flight.borrow_mut();
+                let left = in_flight.get(&thread_id).copied().unwrap_or(1) - 1;
+                if left > 0 {
+                    in_flight.insert(thread_id.clone(), left);
+                } else {
+                    in_flight.shift_remove(&thread_id);
+                }
+            }
+            this.caught_up.borrow_mut().insert(thread_id);
+        })
+    }
+    fn delete_thread(&self, thread_id: &str) {
+        let this = &self.0;
+        if !this.open.get() {
+            return;
+        }
+        if let Some(lane) = this.lanes.borrow().get(thread_id) {
+            lane.generation.set(lane.generation.get() + 1);
+            lane.pending.borrow_mut().clear();
+        }
+        if let Err(error) = this.indexer.reset_thread(thread_id) {
+            this.logger.warn(
+                "agent-host: thread index could not delete a thread",
+                Some(json!({ "threadId": thread_id, "error": describe_error(&error) }).into()),
+            );
+        }
+    }
+    fn cursor(&self, thread_id: &str) -> Option<IndexCursor> {
+        self.0.read(|| self.0.indexer.cursor(thread_id)).flatten()
+    }
+    fn turn_by_ordinal(&self, thread_id: &str, ordinal: i64) -> Option<IndexedTurn> {
+        self.0.read(|| self.0.queries.turn_by_ordinal(thread_id, ordinal)).flatten()
+    }
+    fn turn_by_id(&self, thread_id: &str, turn_id: &str) -> Option<IndexedTurn> {
+        self.0.read(|| self.0.queries.turn_by_id(thread_id, turn_id)).flatten()
+    }
+    fn total_turns(&self, thread_id: &str) -> i64 {
+        self.0.read(|| self.0.queries.total_turns(thread_id)).unwrap_or_default()
+    }
+    fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Vec<IndexedTurn> {
+        self.0.read(|| self.0.queries.turns_before(thread_id, input)).unwrap_or_default()
+    }
+    fn rewindable(&self, thread_id: &str, turn: &IndexedTurn) -> bool {
+        self.0.read(|| self.0.queries.rewindable(thread_id, turn)).unwrap_or_default()
+    }
+    fn item_position(&self, thread_id: &str, item_id: &str) -> Option<IndexedItemPosition> {
+        self.0.read(|| self.0.queries.item_position(thread_id, item_id)).flatten()
+    }
+    fn item_position_by_seq(&self, thread_id: &str, seq: i64) -> Option<IndexedItemPosition> {
+        self.0.read(|| self.0.queries.item_position_by_seq(thread_id, seq)).flatten()
+    }
+    fn has_items_before(&self, thread_id: &str, seq: i64) -> bool {
+        self.0.read(|| self.0.queries.has_items_before(thread_id, seq)).unwrap_or_default()
+    }
+    fn activity_seq_before(&self, thread_id: &str, input: ActivitySeqBeforeInput) -> Option<i64> {
+        self.0.read(|| self.0.queries.activity_seq_before(thread_id, input)).flatten()
+    }
+    fn turns_in_seq_range(&self, thread_id: &str, input: SeqRange) -> Vec<IndexedTurn> {
+        self.0.read(|| self.0.queries.turns_in_seq_range(thread_id, input)).unwrap_or_default()
+    }
+    fn turn_of_seq(&self, thread_id: &str, seq: i64) -> Option<IndexedTurn> {
+        self.0.read(|| self.0.queries.turn_of_seq(thread_id, seq)).flatten()
+    }
+    fn event_position_by_seq(&self, thread_id: &str, seq: i64) -> Option<IndexedItemPosition> {
+        self.0.read(|| self.0.queries.event_position_by_seq(thread_id, seq)).flatten()
+    }
+    fn messages_spanning(&self, thread_id: &str, seq: i64) -> Vec<SpanningMessage> {
+        self.0.read(|| self.0.queries.messages_spanning(thread_id, seq)).unwrap_or_default()
+    }
+    fn latest_seqs(&self, thread_id: &str, ids: &LatestSeqsQuery) -> LatestSeqs {
+        self.0.read(|| self.0.queries.latest_seqs(thread_id, ids)).unwrap_or_default()
+    }
+    fn first_boundary_after(&self, thread_id: &str, seq: i64) -> Option<IndexedItemPosition> {
+        self.0.read(|| self.0.queries.first_boundary_after(thread_id, seq)).flatten()
+    }
+    fn latest_revert_seq(&self, thread_id: &str) -> i64 {
+        self.0.read(|| self.0.queries.latest_revert_seq(thread_id)).unwrap_or_default()
+    }
+    fn turn_by_prompt(&self, thread_id: &str, message_id: &str) -> Option<IndexedTurn> {
+        self.0.read(|| self.0.queries.turn_by_prompt(thread_id, message_id)).flatten()
+    }
+    fn keeps_user_message(&self, thread_id: &str, message_id: &str) -> bool {
+        self.0.read(|| self.0.queries.keeps_user_message(thread_id, message_id)).unwrap_or_default()
+    }
+    fn search(&self, input: SearchInput) -> Vec<ThreadSearchHit> {
+        self.0.read(|| self.0.queries.search(input)).unwrap_or_default()
+    }
+    fn coverage(&self, thread_id: &str, log_seq: i64) -> Promise<IndexCoverage> {
+        let (this, thread_id) = (self.0.clone(), thread_id.to_owned());
+        rt::spawn(async move { this.coverage(&thread_id, log_seq).await })
+    }
+    fn begin_catch_up_sweep(&self) -> CatchUpSweep {
+        let sweeps = self.0.sweeps.clone();
+        sweeps.set(sweeps.get() + 1);
+        CatchUpSweep::new(move || sweeps.set(sweeps.get() - 1))
+    }
+    // `None` on a failed read, never an empty page: the client takes an empty page for "this thread has no prompts".
+    fn prompts(&self, thread_id: &str, input: PromptsInput) -> Option<IndexedPromptsPage> {
+        self.0.read(|| self.0.queries.prompts(thread_id, input))
+    }
+    fn prompt(&self, thread_id: &str, message_id: &str) -> IndexedPromptLookup {
+        match self.0.read(|| self.0.queries.prompt(thread_id, message_id)) {
+            None => IndexedPromptLookup::Failed,
+            Some(None) => IndexedPromptLookup::Absent,
+            Some(Some(prompt)) => IndexedPromptLookup::Found(prompt),
+        }
+    }
+    fn stop(&self) -> Promise<()> {
+        let stopped = self.0.stopped.borrow().clone();
+        if let Some(stopped) = stopped {
+            return stopped;
+        }
+        self.0.stopping.set(true);
+        let this = self.0.clone();
+        let stopped = rt::spawn(async move {
+            // Observes queued before the stop apply (`flush` needs only an open file); a catch-up returns at its next `current()`.
+            this.settle_lanes().await;
+            this.close();
+        });
+        self.0.stopped.replace(Some(stopped.clone()));
+        stopped
+    }
+    fn close(&self) {
+        self.0.close();
+    }
+}
+
+fn close_quietly(db: &SqliteDatabase) {
+    // Nothing left to do with it.
+    let _ = db.close();
 }
 
 // The unavailable index
@@ -434,3 +935,7 @@ impl ThreadIndex for UnavailableThreadIndex {
     }
     fn close(&self) {}
 }
+
+#[cfg(test)]
+#[path = "index_test.rs"]
+mod index_test;

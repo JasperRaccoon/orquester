@@ -1671,6 +1671,7 @@ dependencies = [
  "orq-github-links-1",
  "rt",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3052,6 +3053,11 @@ dependencies = [
 name = "orq-desktops-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "fastify",
+ "futures",
+ "indexmap",
  "orq-api-5",
  "orq-boxes-1",
  "orq-boxes-remote-1",
@@ -3065,6 +3071,8 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "ws",
+ "zod",
 ]
 
 [[package]]

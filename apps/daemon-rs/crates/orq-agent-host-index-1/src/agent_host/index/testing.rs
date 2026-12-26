@@ -11,10 +11,14 @@ use super::{
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    CompactionMarkerState, DomainEvent, DomainEventBody, ThreadMessageRole, ThreadSearchHit, ThreadSessionStatus,
+    AccountHomeKind, AgentAdapterId, CheckpointStatus, CompactionMarkerState, DomainEvent, DomainEventBase, DomainEventBody, DomainEventMetadata,
+    InteractionMode, ModelSelection, RuntimeMode, ThreadActivityAppendedPayload, ThreadActivityItem, ThreadActivityTone, ThreadCreatedPayload,
+    ThreadDeletedPayload, ThreadMessageRole, ThreadMessageSentPayload, ThreadRevertedPayload, ThreadSearchHit, ThreadSessionSetPayload,
+    ThreadSessionSetTurn, ThreadSessionState, ThreadSessionStatus, ThreadTurnDiffCompletedPayload, ThreadTurnStartRequestedPayload,
+    ThreadTurnStartSettled, TurnState,
 };
-use rt::{Promise, Result};
-use serde_json::Value;
+use rt::{Promise, Result, date, json};
+use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -38,7 +42,7 @@ impl Draft {
 
 /// 2026-01-01T00:00:00.000Z plus that many seconds, as ISO.
 pub fn stamp_at(seconds: i64) -> String {
-    todo!()
+    date::iso(date::utc(2026, 0, 1, 0, 0, 0, 0) + seconds * 1000)
 }
 
 /// What [`TestLog::append`] and [`TestLog::all`] answer.
@@ -78,27 +82,90 @@ impl TestLog {
     }
     /// Stamps and appends the drafts, one line each.
     pub fn append(&self, drafts: impl IntoIterator<Item = Draft>) -> AppendedBatch {
-        todo!()
+        let mut batch = AppendedBatch::default();
+        for draft in drafts {
+            let seq = self.seq.get() + 1;
+            self.seq.set(seq);
+            let event = Rc::new(DomainEvent {
+                base: DomainEventBase {
+                    seq,
+                    event_id: format!("e{seq}"),
+                    thread_id: self.thread_id.clone(),
+                    occurred_at: draft.occurred_at.unwrap_or_else(|| stamp_at(seq)),
+                    command_id: None,
+                    causation_event_id: None,
+                    metadata: DomainEventMetadata::default(),
+                },
+                body: draft.body,
+            });
+            let line = format!("{}\n", json::stringify(&*event));
+            let position = EventPosition {
+                seq,
+                byte_offset: self.bytes.get(),
+                byte_length: line.len() as i64,
+            };
+            self.bytes.set(self.bytes.get() + position.byte_length);
+            self.lines.borrow_mut().push(LogLine { event: event.clone(), position });
+            batch.events.push(event);
+            batch.positions.push(position);
+        }
+        batch
     }
     /// The line holding `seq`; panics when there is none.
+    #[track_caller]
     pub fn at(&self, seq: i64) -> EventPosition {
-        todo!()
+        let found = self.lines.borrow().iter().map(|line| line.position).find(|position| position.seq == seq);
+        found.unwrap_or_else(|| panic!("no line for seq {seq}"))
     }
     /// Where the line after `seq` starts.
+    #[track_caller]
     pub fn end_of(&self, seq: i64) -> i64 {
         let position = self.at(seq);
         position.byte_offset + position.byte_length
     }
     /// The events a history page reads: every line inside `[from_byte, to_byte)`.
     pub fn slice(&self, from_byte: i64, to_byte: i64) -> Vec<Rc<DomainEvent>> {
-        todo!()
+        let lines = self.lines.borrow();
+        let inside = lines
+            .iter()
+            .filter(|line| line.position.byte_offset >= from_byte && line.position.byte_offset + line.position.byte_length <= to_byte);
+        inside.map(|line| line.event.clone()).collect()
     }
     pub fn all(&self) -> AppendedBatch {
-        todo!()
+        let lines = self.lines.borrow();
+        AppendedBatch {
+            events: lines.iter().map(|line| line.event.clone()).collect(),
+            positions: lines.iter().map(|line| line.position).collect(),
+        }
     }
     /// The store's `read_events_from`, over this log.
     pub fn read_events_from(&self, input: EventCursor) -> EventsFromResult {
-        todo!()
+        let stale = EventsFromResult {
+            events: Vec::new(),
+            positions: Vec::new(),
+            truncated: false,
+            seq: input.after_seq,
+            log_bytes: input.byte_offset,
+            mismatch: true,
+        };
+        if input.byte_offset > self.bytes.get() {
+            return stale;
+        }
+        let lines = self.lines.borrow();
+        let tail: Vec<&LogLine> = lines.iter().filter(|line| line.position.byte_offset >= input.byte_offset).collect();
+        if let Some(first) = tail.first()
+            && (first.position.byte_offset != input.byte_offset || first.event.seq != input.after_seq + 1)
+        {
+            return stale;
+        }
+        EventsFromResult {
+            events: tail.iter().map(|line| line.event.clone()).collect(),
+            positions: tail.iter().map(|line| line.position).collect(),
+            truncated: false,
+            seq: tail.last().map_or(input.after_seq, |line| line.event.seq),
+            log_bytes: if tail.is_empty() { input.byte_offset } else { self.bytes.get() },
+            mismatch: false,
+        }
     }
     /// [`Self::read_events_from`] as a catch-up takes it.
     pub fn reader(self: &Rc<Self>) -> ReadEventsFrom {
@@ -124,7 +191,24 @@ pub fn created() -> Draft {
 
 /// `created(project_path, title)`.
 pub fn created_in(project_path: &str, title: &str) -> Draft {
-    todo!()
+    Draft::new(ThreadCreatedPayload {
+        project_path: project_path.to_owned(),
+        cwd: project_path.to_owned(),
+        title: title.to_owned(),
+        adapter: AgentAdapterId::Claude,
+        ref_id: "claude".to_owned(),
+        account_id: String::new(),
+        home: AccountHomeKind::System,
+        model_selection: ModelSelection {
+            instance_id: None,
+            model: "sonnet".to_owned(),
+            options: None,
+        },
+        runtime_mode: RuntimeMode::ApprovalRequired,
+        lineage: None,
+        profile_id: None,
+        profile_revision: None,
+    })
 }
 
 /// A whole user message.
@@ -134,32 +218,60 @@ pub fn user_message(message_id: &str, text: &str, turn_id: Option<&str>) -> Draf
 
 /// [`user_message`] with the owning subagent, stamped on the message as ingestion stamps one.
 pub fn user_message_of(message_id: &str, text: &str, turn_id: Option<&str>, agent_id: Option<&str>) -> Draft {
-    todo!()
+    Draft::new(ThreadMessageSentPayload {
+        turn_id: turn_id.map(str::to_owned),
+        agent_id: agent_id.map(str::to_owned),
+        ..ThreadMessageSentPayload::new(message_id, ThreadMessageRole::User, text)
+    })
 }
 
 /// One streamed chunk; TS's default role is `assistant`.
 pub fn delta(message_id: &str, text: &str, turn_id: Option<&str>, role: ThreadMessageRole) -> Draft {
-    todo!()
+    Draft::new(ThreadMessageSentPayload {
+        streaming: true,
+        turn_id: turn_id.map(str::to_owned),
+        ..ThreadMessageSentPayload::new(message_id, role, text)
+    })
 }
 
 /// A message's final line; TS's defaults are no text and `assistant`.
 pub fn done(message_id: &str, turn_id: Option<&str>, text: &str, role: ThreadMessageRole) -> Draft {
-    todo!()
+    Draft::new(ThreadMessageSentPayload {
+        turn_id: turn_id.map(str::to_owned),
+        ..ThreadMessageSentPayload::new(message_id, role, text)
+    })
 }
 
 /// `thread.turn-start-requested`.
 pub fn turn_start(message_id: &str, turn_id: Option<&str>) -> Draft {
-    todo!()
+    Draft::new(ThreadTurnStartRequestedPayload::new(turn_id.map(str::to_owned), message_id, InteractionMode::Default))
 }
 
 /// A turn replayed from the provider's transcript: minted at its END, already settled.
 pub fn replayed_turn(message_id: &str, turn_id: &str, completed_at: &str) -> Draft {
-    todo!()
+    Draft::new(ThreadTurnStartRequestedPayload {
+        settled: Some(ThreadTurnStartSettled {
+            state: TurnState::Completed,
+            token_usage: None,
+            completed_at: completed_at.to_owned(),
+            assistant_message_id: None,
+        }),
+        ..ThreadTurnStartRequestedPayload::new(Some(turn_id.to_owned()), message_id, InteractionMode::Default)
+    })
 }
 
 /// `thread.session-set`; `settles` is the turn it ends.
 pub fn session(status: ThreadSessionStatus, active_turn_id: Option<&str>, settles: Option<&str>) -> Draft {
-    todo!()
+    Draft::new(ThreadSessionSetPayload {
+        session: ThreadSessionState {
+            active_turn_id: active_turn_id.map(str::to_owned),
+            ..ThreadSessionState::new(status)
+        },
+        turn: settles.map(|turn_id| ThreadSessionSetTurn {
+            turn_id: turn_id.to_owned(),
+            ..ThreadSessionSetTurn::default()
+        }),
+    })
 }
 
 /// What [`activity`] may set.
@@ -178,17 +290,55 @@ pub struct ActivityInput {
 
 /// `thread.activity-appended`.
 pub fn activity(id: &str, activity_kind: &str, input: ActivityInput) -> Draft {
-    todo!()
+    let ActivityInput {
+        summary,
+        payload,
+        turn_id,
+        created_at,
+        agent_id,
+    } = input;
+    let mut row = ThreadActivityItem::new(
+        id,
+        ThreadActivityTone::Info,
+        activity_kind,
+        payload.unwrap_or_else(|| Value::Object(Map::new())),
+        created_at.unwrap_or_else(|| stamp_at(0)),
+    );
+    if let Some(summary) = summary {
+        row.summary = summary;
+    }
+    row.turn_id = turn_id;
+    row.agent_id = agent_id;
+    Draft::new(ThreadActivityAppendedPayload { activity: Rc::new(row) })
 }
 
 /// A `context-compaction` row; TS's default state is `compacted`.
 pub fn compaction(id: &str, turn_id: Option<&str>, state: CompactionMarkerState) -> Draft {
-    todo!()
+    let summary = if state == CompactionMarkerState::Compacted { "Context compacted" } else { "Compacting context" };
+    activity(
+        id,
+        "context-compaction",
+        ActivityInput {
+            summary: Some(summary.to_owned()),
+            payload: Some(json!({ "state": state.as_str() })),
+            turn_id: turn_id.map(str::to_owned),
+            ..ActivityInput::default()
+        },
+    )
 }
 
 /// The settled marker as an older log spelled it: `thread.state.changed {state: "compacted"}`.
 pub fn legacy_compaction(id: &str, turn_id: Option<&str>) -> Draft {
-    todo!()
+    activity(
+        id,
+        "thread.state.changed",
+        ActivityInput {
+            summary: Some("Context compacted".to_owned()),
+            payload: Some(json!({ "state": "compacted" })),
+            turn_id: turn_id.map(str::to_owned),
+            ..ActivityInput::default()
+        },
+    )
 }
 
 /// Where [`subagent_compaction`] names its owner.
@@ -200,22 +350,44 @@ pub enum CompactionOwnerOn {
 
 /// A subagent's own settled compaction, named on the row or on its payload.
 pub fn subagent_compaction(id: &str, turn_id: Option<&str>, agent_id: &str, on: CompactionOwnerOn) -> Draft {
-    todo!()
+    let mut payload = json!({ "state": "compacted" });
+    if on == CompactionOwnerOn::Payload {
+        payload["agentId"] = agent_id.into();
+    }
+    activity(
+        id,
+        "context-compaction",
+        ActivityInput {
+            summary: Some("Context compacted".to_owned()),
+            payload: Some(payload),
+            turn_id: turn_id.map(str::to_owned),
+            agent_id: (on == CompactionOwnerOn::Row).then(|| agent_id.to_owned()),
+            ..ActivityInput::default()
+        },
+    )
 }
 
 /// `thread.turn-diff-completed`.
 pub fn checkpoint(turn_id: &str, turn_count: i64) -> Draft {
-    todo!()
+    Draft::new(ThreadTurnDiffCompletedPayload {
+        turn_count,
+        turn_id: Some(turn_id.to_owned()),
+        r#ref: format!("turn/{turn_count}"),
+        status: CheckpointStatus::Ready,
+        files: Vec::new(),
+        assistant_message_id: None,
+        completed_at: stamp_at(0),
+    })
 }
 
 /// `thread.reverted`.
 pub fn reverted(turn_count: i64) -> Draft {
-    todo!()
+    Draft::new(ThreadRevertedPayload { turn_count })
 }
 
 /// `thread.deleted`.
 pub fn deleted() -> Draft {
-    todo!()
+    Draft::new(ThreadDeletedPayload { deleted_at: stamp_at(0) })
 }
 
 /// What [`live_turn`] writes: `u<n>`, `a<n>`, `t<n>`.
@@ -234,7 +406,30 @@ pub struct LiveTurnInput {
 /// One complete live turn as the orchestrator and ingestion write it: the prompt and its turn row in one append, the provider's turn id
 /// adopted by `running`, an answer streamed in two chunks, the settle, and the turn-end checkpoint the capture appends after it.
 pub fn live_turn(input: LiveTurnInput) -> Vec<Draft> {
-    todo!()
+    let LiveTurnInput {
+        n,
+        prompt,
+        answer,
+        extra,
+        checkpoint: captured,
+    } = input;
+    let (turn_id, user_id, answer_id) = (format!("t{n}"), format!("u{n}"), format!("a{n}"));
+    let turn = Some(turn_id.as_str());
+    let [head, tail] = answer.unwrap_or_else(|| ["Answer ".to_owned(), format!("number {n}.")]);
+    let mut drafts = vec![
+        user_message(&user_id, &prompt, None),
+        turn_start(&user_id, None),
+        session(ThreadSessionStatus::Running, turn, None),
+        delta(&answer_id, &head, turn, ThreadMessageRole::Assistant),
+        delta(&answer_id, &tail, turn, ThreadMessageRole::Assistant),
+    ];
+    drafts.extend(extra);
+    drafts.push(done(&answer_id, turn, "", ThreadMessageRole::Assistant));
+    drafts.push(session(ThreadSessionStatus::Ready, None, turn));
+    if captured != Some(false) {
+        drafts.push(checkpoint(&turn_id, n));
+    }
+    drafts
 }
 
 // Logger
