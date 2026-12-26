@@ -24,7 +24,8 @@ cargo build --release --locked -p orq-root-8    # target/release/orquester-daemo
 target/release/orquester-daemon --appdir <dir>
 ```
 
-The options, `ORQUESTER_*` variables and exit codes are those of `apps/daemon/src/cli.ts`. The agent host, the history
+The options, `ORQUESTER_*` variables and exit codes are those of `apps/daemon/src/cli.ts`. As there, an unknown option
+is ignored: `--help` starts a daemon on `~/.orquester`. The agent host, the history
 and speech workers and the ssh helper are the same binary, started with another first argument.
 
 It needs, beside itself:
