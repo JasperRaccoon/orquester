@@ -2308,6 +2308,7 @@ name = "orq-api-agent-chat-13"
 version = "0.0.0"
 dependencies = [
  "orq-api-1",
+ "orq-api-3",
  "orq-api-4",
  "orq-api-agent-chat-1",
  "orq-api-agent-chat-10",

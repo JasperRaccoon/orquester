@@ -23,6 +23,7 @@ orq-api-agent-chat-8.workspace = true
 orq-api-agent-chat-9.workspace = true
 
 [dev-dependencies]
+orq-api-3.workspace = true
 
 [lints]
 workspace = true
