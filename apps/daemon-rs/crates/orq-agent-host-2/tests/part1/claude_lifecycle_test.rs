@@ -7,6 +7,7 @@
 //! Covered: spawn failure, a missing binary, a CLI below the version gate, a handshake timeout, an exit mid-turn, interrupt ordering with a
 //! pending approval, settle-as-cancel, lazy recovery after death, steering, resume, rollback and compaction.
 use crate::support::{DebugLines, connect_in_process};
+use claude_sdk::testing::FakeCli;
 use claude_sdk::{
     CanUseTool, CanUseToolOptions, DialogOptions, InterruptReceipt, McpServerConfig, Options, PermissionMode, Prompt, Query, QueryParams, SDKMessage,
     SDKUserMessage, Skills, UserDialogRequest, UserDialogResult,
@@ -1274,6 +1275,79 @@ async fn an_interrupt_settles_the_pending_request_first() {
     soon("the interrupt", String::new, interrupt).await.unwrap();
     assert!(h.has_session());
     h.close().await;
+}
+
+/// Over the real SDK: how many of several open requests are answered before a Stop's interrupt. The orders are the ones the TypeScript's callbacks,
+/// the SDK and `settlePendingRequests` give (measured).
+#[rt::test(paused)]
+async fn a_stop_with_several_open_requests_answers_as_many_before_the_interrupt() {
+    let approval = json!({ "subtype": "can_use_tool", "tool_name": "Bash", "input": {}, "tool_use_id": "t" });
+    let question = json!({
+        "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "tool_use_id": "t",
+        "input": { "questions": [{ "header": "H", "question": "Which?", "options": [], "multiSelect": false }] }
+    });
+    let dialog = json!({ "subtype": "request_user_dialog", "dialog_kind": "resume_return", "payload": {} });
+    for (open, want) in [
+        ("a", "interrupt 0"),
+        ("q", "interrupt 0"),
+        ("d", "interrupt 0"),
+        ("aa", "0 interrupt 1"),
+        ("aq", "0 interrupt 1"),
+        ("qq", "interrupt 0 1"),
+        ("dd", "interrupt 0 1"),
+        ("aaa", "0 1 interrupt 2"),
+        ("qqq", "0 interrupt 1 2"),
+        ("ddd", "0 interrupt 1 2"),
+    ] {
+        let h = harness().await;
+        h.start().await;
+        let cli: Rc<RefCell<Option<Rc<FakeCli>>>> = Rc::default();
+        let started = cli.clone();
+        let of = h.session_options();
+        let options = Options {
+            can_use_tool: of.can_use_tool,
+            on_user_dialog: of.on_user_dialog,
+            supported_dialog_kinds: of.supported_dialog_kinds,
+            path_to_claude_code_executable: Some("/x/claude".into()),
+            spawn_claude_code_process: Some(FakeCli::spawner(move |cli| *started.borrow_mut() = Some(cli.clone()), |_, _| {})),
+            ..Options::default()
+        };
+        let query = claude_sdk::query(QueryParams { prompt: Prompt::never(), options }).unwrap();
+        let cli = cli.take().unwrap();
+        for (n, kind) in open.char_indices() {
+            let request = match kind {
+                'a' => &approval,
+                'q' => &question,
+                _ => &dialog,
+            };
+            cli.send(&json!({ "type": "control_request", "request_id": n.to_string(), "request": request }));
+        }
+        drain().await;
+        assert_eq!(h.count("request.opened") + h.count("user-input.requested"), open.len(), "{open}");
+        let before = cli.frames().len();
+        // As `settle_pending_requests` and its caller, in a task of its own: the test's body does not take its turns with the tasks.
+        let (adapter, asks) = (h.adapter.clone(), query.clone());
+        rt::spawn(async move {
+            for (n, kind) in open.char_indices() {
+                let id = n.to_string();
+                let settled = match kind {
+                    'a' => adapter.respond_to_approval(THREAD, &id, ApprovalDecision::Cancel, Default::default()),
+                    _ => adapter.respond_to_user_input(THREAD, &id, Map::new(), Default::default()),
+                };
+                settled.await.unwrap();
+                after_microtasks(1).await;
+            }
+            after_microtasks(1).await;
+            asks.interrupt().detach();
+        })
+        .detach();
+        drain().await;
+        let frames = cli.frames();
+        let said: Vec<&str> = frames[before..].iter().map(|f| f["request"]["subtype"].as_str().or(f["response"]["request_id"].as_str()).unwrap()).collect();
+        assert_eq!(said.join(" "), want, "{open}");
+        query.close();
+        h.close().await;
+    }
 }
 
 /// "a non-empty interrupt receipt escalates to closing the query"

@@ -35,17 +35,18 @@ struct AskUserQuestion {
 }
 
 impl ClaudeSession {
-    /// The SDK's `canUseTool`: starts at the call, and holds no session that is gone.
+    /// The SDK's `canUseTool`: holds no session that is gone. The SDK awaits it where it calls it, so it starts at the call; a `spawn` around it
+    /// would cost the answer a turn of the loop.
     pub(super) fn can_use_tool_callback(&self) -> CanUseTool {
         let me = self.me.clone();
         Rc::new(move |tool_name, tool_input, options| {
             let session = me.upgrade();
-            Box::pin(rt::spawn(async move {
+            Box::pin(async move {
                 Ok(Some(match session {
                     Some(session) => session.can_use_tool(tool_name, tool_input, options).await,
                     None => PermissionResult::deny("The Claude session is no longer running."),
                 }))
-            }))
+            })
         })
     }
 
@@ -54,12 +55,12 @@ impl ClaudeSession {
         let me = self.me.clone();
         Rc::new(move |request, options| {
             let session = me.upgrade();
-            Box::pin(rt::spawn(async move {
+            Box::pin(async move {
                 match session {
                     Some(session) => Ok(session.on_user_dialog(request, options).await),
                     None => Ok(None),
                 }
-            }))
+            })
         })
     }
 
@@ -337,6 +338,8 @@ impl ClaudeSession {
                 request_id: options.request_id,
             })
             .await;
+        // As in `can_use_tool`: the question's own promise takes a turn.
+        rt::promise::after_microtasks(1).await;
 
         let PermissionResult::Allow { updated_input, .. } = result else { return Some(UserDialogResult::Cancelled) };
         let selection = updated_input.as_ref().and_then(|input| input.get("answers")?.as_object()?.get(&question)?.as_str());

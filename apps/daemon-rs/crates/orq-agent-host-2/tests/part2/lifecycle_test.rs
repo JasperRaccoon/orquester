@@ -531,6 +531,48 @@ async fn interrupt_settles_the_pending_approval_before_the_cancel() {
     r.dispose().await;
 }
 
+/// A card the host settled before its Stop is answered before `session/cancel`; one only the session's own Stop settles (the host does not know it yet)
+/// is answered behind it. Both as the TypeScript's adapter writes them.
+#[rt::test]
+async fn the_answer_of_a_settled_card_and_the_cancel_go_out_in_the_order_of_the_typescript() {
+    for (scenario, card) in [("cancel", "request.opened"), ("question", "user-input.requested")] {
+        for (settled_by_the_host, want) in [(true, ["answer", "session/cancel"]), (false, ["session/cancel", "answer"])] {
+            let r = rig(scenario).await;
+            r.start().await;
+            let opened = text(&r.prompted("write", card).await["requestId"]).to_owned();
+            let adapter = r.adapter.clone();
+            // The host's `settle_pending_requests`, then its interrupt.
+            let stopped = rt::spawn(async move {
+                if settled_by_the_host {
+                    let answered = if scenario == "cancel" {
+                        adapter.respond_to_approval("t1", &opened, ApprovalDecision::Cancel, Default::default())
+                    } else {
+                        let cancel = UserInputResponseOptions { cancel: Some(true), ..Default::default() };
+                        adapter.respond_to_user_input("t1", &opened, Default::default(), cancel)
+                    };
+                    answered.await.unwrap();
+                    rt::promise::after_microtasks(2).await;
+                }
+                adapter.interrupt_turn("t1", None).await.unwrap();
+            });
+            stopped.await;
+            r.turn_end().await;
+            r.drained().await;
+            let frames = r.frames.all();
+            let sent = frames.iter().filter(|entry| entry["direction"] == "send").map(|entry| &entry["frame"]);
+            let order: Vec<&str> = sent
+                .filter_map(|frame| match frame["method"].as_str() {
+                    Some("session/cancel") => Some("session/cancel"),
+                    None if frame.get("result").is_some() => Some("answer"),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(order, want, "{scenario}, settled by the host: {settled_by_the_host}");
+            r.dispose().await;
+        }
+    }
+}
+
 /// interrupt is turn-scoped: a Stop naming another turn is a no-op
 #[rt::test]
 async fn interrupt_is_turn_scoped() {
