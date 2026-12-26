@@ -1655,6 +1655,7 @@ dependencies = [
 name = "orq-adapter-opencode-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "indexmap",
  "jsonc",
  "orq-adapter-opencode-1",
@@ -1665,10 +1666,15 @@ dependencies = [
  "orq-agent-host-store-1",
  "orq-agent-host-support-1",
  "orq-agent-host-support-2",
+ "orq-agent-profile-infra-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
  "orq-github-links-1",
+ "orq-root-1",
+ "orq-root-3",
+ "orq-session-profiles-1",
+ "orq-session-profiles-3",
  "rt",
  "serde_json",
  "tokio",
@@ -2152,9 +2158,15 @@ dependencies = [
  "orq-agent-host-support-1",
  "orq-api-agent-chat-13",
  "orq-config-3",
+ "orq-contracts-1",
+ "orq-mcp-1",
+ "orq-mcp-3",
+ "orq-mcp-catalog-1",
+ "orq-mcp-tools-3",
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]

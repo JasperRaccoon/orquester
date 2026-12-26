@@ -34,8 +34,27 @@ pub async fn advance(ms: u64) {
 }
 /// `performance.now()` differences. Follows the paused clock in tests, as the timers do.
 pub fn monotonic_ms() -> f64 {
+    if let Some(now) = MONOTONIC.with_borrow(Clone::clone) {
+        return now();
+    }
     thread_local!(static START: Instant = Instant::now());
     START.with(|s| s.elapsed().as_secs_f64() * 1000.0)
+}
+
+thread_local!(static MONOTONIC: std::cell::RefCell<Option<Rc<dyn Fn() -> f64>>> = const { std::cell::RefCell::new(None) });
+/// The clock is mocked until this is dropped ([`mock_monotonic`]).
+#[must_use]
+pub struct MonotonicGuard(());
+impl Drop for MonotonicGuard {
+    fn drop(&mut self) {
+        let mocked = MONOTONIC.take();
+        drop(mocked);
+    }
+}
+/// A test's `performance.now = f`: [`monotonic_ms`] on this thread answers `f()` until the guard is dropped.
+pub fn mock_monotonic(f: impl Fn() -> f64 + 'static) -> MonotonicGuard {
+    MONOTONIC.set(Some(Rc::new(f)));
+    MonotonicGuard(())
 }
 
 /// Node clamps a delay below 1 (or past 2^31-1, or NaN) to 1 ms.
@@ -105,4 +124,21 @@ pub fn set_interval(ms: i64, mut f: impl FnMut() + 'static) -> Timer {
 /// `Some(value)`, or `None` when `ms` passed first. The future is dropped then: pass a `Promise` to keep it running.
 pub async fn timeout<T>(ms: i64, fut: impl Future<Output = T>) -> Option<T> {
     tokio::time::timeout(delay(ms), fut).await.ok()
+}
+
+#[cfg(test)]
+mod monotonic_tests {
+    use super::*;
+
+    #[test]
+    fn a_mocked_monotonic_clock_lasts_until_its_guard_drops() {
+        let checks = Cell::new(0);
+        let guard = mock_monotonic(move || {
+            checks.set(checks.get() + 1);
+            f64::from(checks.get() / 2) * 40.0 + 1e9
+        });
+        assert_eq!([monotonic_ms(), monotonic_ms(), monotonic_ms()].map(|at| at - 1e9), [0.0, 40.0, 40.0]);
+        drop(guard);
+        assert!(monotonic_ms() < 1e9);
+    }
 }
