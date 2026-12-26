@@ -13,7 +13,7 @@
 //! Where TS takes an `unknown`, `undefined` is `Value::Null` here: the same answer.
 
 use orq_api_1::api_pkg::agent_chat::session_tools::{SESSION_TOOL_REFERENCE_MAX_BYTES, session_tool_name_of_data, session_tool_references};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 /// The session tool that shows image files the agent points at (§9.3).
@@ -78,18 +78,71 @@ pub struct ChatImageReference {
     pub path: Option<String>,
 }
 
-/// The reference an image-producing call carries: one inline image row. The fields are in the order every producer
-/// writes them (`images` first), which is the JSON key order, not the TS interface's.
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// The reference an image-producing call carries: one inline image row.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageToolReference {
     pub images: Vec<ChatImageReference>,
     /// One line above the images (`show_image`'s `title`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// `generate_image`: the prompt the model actually used, when it came back.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revised_prompt: Option<String>,
+    /// Not in the JSON, only its key order: [`bound_image_tool_reference`] shortened this one, and TS builds it anew then.
+    #[serde(skip)]
+    pub shortened: bool,
+}
+
+/// The key order is the one each TS producer builds the object in, not the interface's: `images` first and an image's
+/// `path` last; in a shortened reference `title` first and an image's `caption` last.
+impl Serialize for ImageToolReference {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Whole<'a> {
+            images: &'a [ChatImageReference],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            title: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            revised_prompt: Option<&'a str>,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Shortened<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            title: Option<&'a str>,
+            images: Vec<ShortenedImage<'a>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            revised_prompt: Option<&'a str>,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ShortenedImage<'a> {
+            attachment_id: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            mime_type: Option<ChatImageMimeType>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            width: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            height: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            path: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            caption: Option<&'a str>,
+        }
+        let (title, revised_prompt) = (self.title.as_deref(), self.revised_prompt.as_deref());
+        if !self.shortened {
+            return Whole { images: &self.images, title, revised_prompt }.serialize(serializer);
+        }
+        let images = self.images.iter().map(|image| ShortenedImage {
+            attachment_id: &image.attachment_id,
+            mime_type: image.mime_type,
+            width: image.width,
+            height: image.height,
+            path: image.path.as_deref(),
+            caption: image.caption.as_deref(),
+        });
+        Shortened { title, images: images.collect(), revised_prompt }.serialize(serializer)
+    }
 }
 
 /// The text on one line, cut to `max` UTF-16 units; `None` for anything but a string with something in it.
@@ -139,6 +192,7 @@ pub fn read_image_tool_reference(value: &Value) -> Option<ImageToolReference> {
         images,
         title: one_line(record.get("title"), IMAGE_TITLE_MAX_LENGTH),
         revised_prompt: one_line(record.get("revisedPrompt"), IMAGE_CAPTION_MAX_LENGTH * 4),
+        shortened: false,
     })
 }
 
@@ -157,13 +211,12 @@ fn clip_code_points(text: Option<&str>, max: usize) -> Option<String> {
 /// slimming would otherwise drop whole, leaving a completed call with no image row. Every image producer passes its
 /// reference through here. What gives way, in order: the revised prompt, title and captions, shortened step by step and
 /// then dropped; then the images' project paths, last image first; and only past that the trailing images. The images'
-/// attachment ids, types and sizes stay. (TS writes a shortened reference's `title` first and its captions after the path; the
-/// fields keep their usual order here, the byte count being the same.)
+/// attachment ids, types and sizes stay.
 pub fn bound_image_tool_reference(reference: ImageToolReference) -> ImageToolReference {
     if reference_fits(&reference) {
         return reference;
     }
-    let mut out = reference.clone();
+    let mut out = ImageToolReference { shortened: true, ..reference.clone() };
     for max in [400, 200, 100, 50, 20, 0] {
         out.revised_prompt = clip_code_points(reference.revised_prompt.as_deref(), max);
         out.title = clip_code_points(reference.title.as_deref(), max);
@@ -188,7 +241,7 @@ pub fn bound_image_tool_reference(reference: ImageToolReference) -> ImageToolRef
 
 /// Whether two references show the same images the same way.
 pub fn image_tool_references_equal(left: &ImageToolReference, right: &ImageToolReference) -> bool {
-    left == right
+    left.title == right.title && left.revised_prompt == right.revised_prompt && left.images == right.images
 }
 
 /// The canonical item type Codex's own built-in image tool becomes (`runtime_events`).

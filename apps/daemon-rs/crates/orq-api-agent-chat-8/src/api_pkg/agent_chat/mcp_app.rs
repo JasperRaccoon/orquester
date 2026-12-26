@@ -14,6 +14,7 @@
 
 use orq_api_1::api_pkg::agent_chat::session_tools::{is_session_tools_server_name, session_tool_name_of_data};
 use orq_api_agent_chat_6::api_pkg::agent_chat::html_render::{HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD};
+use rt::serde_ext::{lenient, present};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
@@ -93,18 +94,18 @@ pub struct McpAppReference {
     pub prefers_border: Option<bool>,
 }
 
-/// An MCP `CallToolResult` as the bridge hands it to an app.
+/// An MCP `CallToolResult` as the bridge hands it to an app; also a peer's answer (`call-tool`), so an odd field costs only itself.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpAppCallToolResult {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub content: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub structured_content: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_error: Option<bool>,
     /// `_meta`.
-    #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "_meta", default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
 }
 
@@ -112,8 +113,9 @@ pub struct McpAppCallToolResult {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpAppToolCall {
+    #[serde(default, deserialize_with = "lenient")]
     pub arguments: Map<String, Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub result: Option<McpAppCallToolResult>,
 }
 
@@ -152,7 +154,7 @@ fn acceptable_domain(domain: &str) -> bool {
     }
     let Some(parts) = split_domain(domain).filter(|parts| !is_private_host(&parts.host)) else { return false };
     // `*.com`: a wildcard over a whole top-level domain is no declaration at all.
-    !(parts.wildcard && !parts.host.contains('.'))
+    !parts.wildcard || parts.host.contains('.')
 }
 
 fn read_domains(value: Option<&Value>) -> Option<Vec<String>> {

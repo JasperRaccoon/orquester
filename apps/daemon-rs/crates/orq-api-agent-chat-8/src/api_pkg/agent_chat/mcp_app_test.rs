@@ -509,3 +509,14 @@ fn an_app_document_keeps_its_own_keys() {
     );
     assert_eq!(sent, json!([]));
 }
+
+/// Not in the TS suite: a `call-tool` answer is only cast in TS, so an odd field costs itself and a `null` stays.
+#[test]
+fn a_peers_tool_result_survives_odd_fields() {
+    let read = |value: Value| rt::json::to_value(&rt::json::from_value::<McpAppCallToolResult>(value).unwrap());
+    assert_eq!(
+        read(json!({ "content": null, "structuredContent": null, "isError": "yes", "_meta": { "a": 1 } })),
+        json!({ "content": [], "structuredContent": null, "_meta": { "a": 1 } })
+    );
+    assert_eq!(read(json!({ "content": [1], "isError": true })), json!({ "content": [1], "isError": true }));
+}

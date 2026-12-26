@@ -71,3 +71,28 @@ fn image_sources_parse() {
         assert_eq!(parse_chat_image_source(value), None, "{value}");
     }
 }
+
+/// Not in the TS suite: a reference over the row's bound loses its texts, then its paths from the last image on, and is
+/// written in the key order TS rebuilds it in (`title` first, a caption after its path).
+#[test]
+fn a_reference_over_the_bound_is_shortened() {
+    let make = |caption: usize, path: usize| ImageToolReference {
+        images: vec![ChatImageReference { attachment_id: "a".to_owned(), caption: Some("🙂".repeat(caption)), path: Some("p".repeat(path)), ..Default::default() }; 6],
+        title: Some("t".to_owned()),
+        ..Default::default()
+    };
+    let small = make(1, 1);
+    let kept = bound_image_tool_reference(small.clone());
+    assert_eq!(kept, small);
+    assert!(rt::json::stringify(&kept).starts_with(r#"{"images":[{"attachmentId":"a","caption":"🙂","path":"p"}"#));
+
+    let shortened = bound_image_tool_reference(make(300, 10));
+    let text = rt::json::stringify(&shortened);
+    assert!(text.len() <= SESSION_TOOL_REFERENCE_MAX_BYTES);
+    let caption = format!("{}…", "🙂".repeat(99));
+    assert!(text.starts_with(&format!(r#"{{"title":"t","images":[{{"attachmentId":"a","path":"pppppppppp","caption":"{caption}"}},"#)), "{text}");
+
+    let pathless = bound_image_tool_reference(make(300, 1024));
+    assert_eq!((pathless.title.as_deref(), pathless.images.len()), (None, 6));
+    assert_eq!(pathless.images.iter().map(|image| (image.path.is_some(), image.caption.is_some())).collect::<Vec<_>>(), [(true, false), (true, false), (true, false), (false, false), (false, false), (false, false)]);
+}

@@ -225,3 +225,29 @@ fn acp_content_blocks_are_summarised() {
     }));
     assert_eq!(slim["data"]["rawOutput"], json!({ "content": "hello from acp" }));
 }
+
+// Not in the TS suite; the expected values are what the TS module answers.
+
+/// A null command counts as one, output that is only fences gives a line count, and a value rebuilt or dropped flags the row.
+#[test]
+fn odd_tool_data_is_projected_as_ts_does() {
+    for (data, expected) in [
+        (json!({ "command": null, "input": { "command": "x" } }), json!({ "data": { "command": null }, "truncated": true })),
+        (json!({ "rawOutput": "```\n```\n  \n```" }), json!({ "data": { "rawOutput": { "content": "3 lines" } }, "truncated": true })),
+        (json!({ "rawOutput": "```" }), json!({ "data": {}, "truncated": true })),
+        (json!({ "rawOutput": { "totalFiles": 1.5, "truncated": true } }), json!({ "data": { "rawOutput": { "totalFiles": 1.5, "truncated": true } }, "truncated": true })),
+        (json!({}), json!({ "data": {} })),
+    ] {
+        assert_eq!(slim(json!({ "data": data })), expected, "{data}");
+    }
+}
+
+/// Twelve levels in, a branch is dropped, and an object's row says so.
+#[test]
+fn a_branch_past_the_depth_limit_is_dropped() {
+    let nest = |levels: usize| (0..levels).fold(json!(1), |inner, _| json!([inner]));
+    let whole = json!({ "a": nest(11) });
+    assert_eq!(slim(whole.clone()), whole);
+    let emptied = (0..11).fold(json!([]), |inner, _| json!([inner]));
+    assert_eq!(slim(json!({ "a": nest(12) })), json!({ "a": emptied, "truncated": true }));
+}

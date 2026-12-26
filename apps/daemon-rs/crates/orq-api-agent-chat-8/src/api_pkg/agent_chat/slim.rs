@@ -202,10 +202,8 @@ fn project_mcp_tool_call_data(data: &Map<String, Value>) -> Map<String, Value> {
 
     keep(&mut projected, data, "toolName");
     keep(&mut projected, data, "input");
-    if item.is_none() {
-        if let Some(result) = summarize_mcp_result(data.get("result")) {
-            projected.insert("result".to_owned(), result.into());
-        }
+    if let Some(result) = summarize_mcp_result(data.get("result").filter(|_| item.is_none())) {
+        projected.insert("result".to_owned(), result.into());
     }
     keep(&mut projected, data, "toolCallId");
     keep(&mut projected, data, "kind");
