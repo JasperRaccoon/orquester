@@ -2167,11 +2167,14 @@ dependencies = [
 name = "orq-agent-profile-import-1"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-agent-profile-infra-1",
  "orq-agent-profile-infra-2",
+ "orq-api-5",
  "rt",
  "serde",
  "serde_json",
+ "zip-js",
 ]
 
 [[package]]
