@@ -16,6 +16,14 @@ pub struct SmallerEntries {
     pub apparent: i64,
     pub items: i64,
 }
+impl SmallerEntries {
+    /// Counts one more entry in. Sums stop at the largest `i64`: two sparse files can be 8 EiB each, which a JS number holds.
+    pub(super) fn add(&mut self, size: i64, apparent: i64, items: i64) {
+        self.size = self.size.saturating_add(size);
+        self.apparent = self.apparent.saturating_add(apparent);
+        self.items = self.items.saturating_add(items);
+    }
+}
 
 /// A saved scan's pruned tree. Paths are never stored: a node's path is its ancestors' names joined under the volume's mount point, so a
 /// rename touches one node and every descendant follows.
@@ -211,11 +219,10 @@ fn children_of(node: &ScanNode, path: &str, depth_left: i64, context: &QueryCont
         .collect();
     let folded = &entries[cut..];
     if !folded.is_empty() {
-        let totals = folded.iter().map(Entry::totals).fold(SmallerEntries::default(), |sum, entry| SmallerEntries {
-            size: sum.size + entry.size,
-            apparent: sum.apparent + entry.apparent,
-            items: sum.items + entry.items,
-        });
+        let mut totals = SmallerEntries::default();
+        for SmallerEntries { size, apparent, items } in folded.iter().map(Entry::totals) {
+            totals.add(size, apparent, items);
+        }
         out.push(synthetic(StorageNodeKind::Other, plural(folded.len() as i64, "other entry", "other entries"), path, totals));
     }
     out
@@ -240,7 +247,7 @@ pub fn subtree(scan: &SavedScan, query: &SubtreeQuery) -> Result<StorageTreeResp
     let at_volume_root = found.ancestors.is_empty();
     let unaccounted = if at_volume_root { scan.summary.unaccounted_bytes } else { 0 };
     let node = found.node.borrow();
-    let root_size = node.size + unaccounted;
+    let root_size = node.size.saturating_add(unaccounted);
     let context = QueryContext { guard: &*query.guard, min_draw_bytes: root_size as f64 * MIN_DRAW_SHARE };
     let name = if at_volume_root { &scan.volume } else { &node.name };
     let mut root = to_storage_node(&node, name, path, depth, &context);

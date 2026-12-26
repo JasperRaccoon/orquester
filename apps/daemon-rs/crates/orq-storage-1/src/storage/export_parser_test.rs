@@ -114,3 +114,14 @@ async fn a_truncated_or_malformed_export_is_rejected() {
     refused(&EXPORT.replacen("[{\"name\":\"a\"", "[[\"name\"", 1), &["Malformed", "structure"]).await;
     refused(&format!("{EXPORT}]"), &["Malformed"]).await;
 }
+
+/// Two sparse files of nearly 8 EiB each: their sum is no `i64`. TS adds numbers and goes on.
+#[rt::test]
+async fn sizes_that_add_up_past_the_largest_integer_do_not_overflow() {
+    let sparse = r#"{"name":"s","asize":9223372036854775807,"dsize":4096}"#;
+    let text = format!(r#"[1,2,{{}},[{{"name":"/v","asize":0,"dsize":4096}},{sparse},{sparse},[{{"name":"d","asize":0,"dsize":0}},{sparse}]]]"#);
+    for min_keep_bytes in [1, 1024 * 1024] {
+        let scan = parse(&text, min_keep_bytes).await.unwrap();
+        assert_eq!(totals(&scan.root), (3 * 4096, i64::MAX, 5));
+    }
+}

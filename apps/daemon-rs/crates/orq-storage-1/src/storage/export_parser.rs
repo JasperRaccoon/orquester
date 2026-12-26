@@ -442,9 +442,8 @@ struct DirFrame {
     gdu_apparent: i64,
     unreadable: bool,
     has_info: bool,
-    size: i64,
-    apparent: i64,
-    items: i64,
+    /// What its entries add up to; `items` counts itself too.
+    sum: SmallerEntries,
     kept: Vec<ScanNodeRef>,
     smaller: SmallerEntries,
 }
@@ -455,7 +454,7 @@ impl DirFrame {
             name: self.name,
             size,
             apparent,
-            items: self.items,
+            items: self.sum.items,
             dir: true,
             unreadable: self.unreadable,
             children: Some(self.kept),
@@ -546,7 +545,7 @@ impl GduExportBuilder {
             return Self::bad("more than one root");
         }
         self.frames.push(Frame::Dir);
-        self.dirs.push(DirFrame { items: 1, ..DirFrame::default() });
+        self.dirs.push(DirFrame { sum: SmallerEntries { items: 1, ..SmallerEntries::default() }, ..DirFrame::default() });
         Ok(())
     }
 
@@ -697,15 +696,11 @@ impl JsonHandler for GduExportBuilder {
             size = 0;
             apparent = 0;
         }
-        dir.size += size;
-        dir.apparent += apparent;
-        dir.items += 1;
+        dir.sum.add(size, apparent, 1);
         if size >= self.min_keep_bytes {
             dir.kept.push(ScanNodeRef::new(ScanNode { name, size, apparent, items: 1, ..ScanNode::default() }));
         } else {
-            dir.smaller.size += size;
-            dir.smaller.apparent += apparent;
-            dir.smaller.items += 1;
+            dir.smaller.add(size, apparent, 1);
         }
         Ok(())
     }
@@ -723,8 +718,8 @@ impl JsonHandler for GduExportBuilder {
             return Self::bad("an empty directory array");
         }
         // gdu's figure includes the directory's own blocks; ours is its children.
-        let size = dir.size.max(dir.gdu_usage);
-        let apparent = dir.apparent.max(dir.gdu_apparent);
+        let size = dir.sum.size.max(dir.gdu_usage);
+        let apparent = dir.sum.apparent.max(dir.gdu_apparent);
         if dir.unreadable {
             self.unreadable_dirs += 1;
         }
@@ -732,9 +727,7 @@ impl JsonHandler for GduExportBuilder {
             self.root = Some(dir.into_node(size, apparent));
             return Ok(());
         };
-        parent.size += size;
-        parent.apparent += apparent;
-        parent.items += dir.items;
+        parent.sum.add(size, apparent, dir.sum.items);
         let keep_unreadable = dir.unreadable && self.unreadable_kept < self.max_unreadable_kept;
         if size >= self.min_keep_bytes || keep_unreadable {
             if size < self.min_keep_bytes {
@@ -742,9 +735,7 @@ impl JsonHandler for GduExportBuilder {
             }
             parent.kept.push(dir.into_node(size, apparent));
         } else {
-            parent.smaller.size += size;
-            parent.smaller.apparent += apparent;
-            parent.smaller.items += dir.items;
+            parent.smaller.add(size, apparent, dir.sum.items);
         }
         Ok(())
     }

@@ -130,10 +130,10 @@ pub struct VolumeSpace {
 pub async fn volume_space(path: &str) -> VolumeSpace {
     match fs::statfs(path).await {
         Ok(stats) => VolumeSpace {
-            total_bytes: Some(stats.blocks * stats.bsize),
-            used_bytes: Some((stats.blocks - stats.bfree) * stats.bsize),
-            free_bytes: Some(stats.bavail * stats.bsize),
-            inodes_used: (stats.files > 0).then(|| (stats.files - stats.ffree).max(0)),
+            total_bytes: Some(stats.blocks.saturating_mul(stats.bsize)),
+            used_bytes: Some(stats.blocks.saturating_sub(stats.bfree).saturating_mul(stats.bsize)),
+            free_bytes: Some(stats.bavail.saturating_mul(stats.bsize)),
+            inodes_used: (stats.files > 0).then(|| stats.files.saturating_sub(stats.ffree).max(0)),
         },
         Err(_) => VolumeSpace::default(),
     }

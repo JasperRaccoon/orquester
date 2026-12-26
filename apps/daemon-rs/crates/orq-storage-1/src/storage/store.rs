@@ -20,6 +20,7 @@ use rt::fs::{self, RmOptions};
 use rt::json::{self, Map, Value};
 use rt::path::join;
 use rt::{Error, LocalBoxFuture, Result};
+use serde::de::IgnoredAny;
 use std::fmt::Write;
 
 const FORMAT: &str = "orquester.storage-scan";
@@ -144,8 +145,10 @@ impl SavedScanReader {
         let key = std::mem::take(&mut self.key);
         match self.frames.last_mut() {
             Some(Frame::File) => {
-                if key == "root" {
-                    self.root = None;
+                match &*key {
+                    "root" => self.root = None,
+                    "summary" => self.summary.clear(),
+                    _ => {}
                 }
                 self.file.insert(key, value);
             }
@@ -299,6 +302,8 @@ fn read_summary(summary: &Map<String, Value>) -> Option<StorageScanSummary> {
 
 /// Parse a saved scan file's text; `None` for anything not a valid current-format scan.
 pub fn decode_saved_scan(text: &str) -> Option<SavedScan> {
+    // The tokenizer lets through what `JSON.parse` refuses (a raw control character in a name, `01`); this check does not recurse either.
+    serde_json::from_str::<IgnoredAny>(text).ok()?;
     let mut reader = SavedScanReader::default();
     let mut tokenizer = JsonTokenizer::new(&mut reader);
     tokenizer.write(text.as_bytes()).and_then(|()| tokenizer.end()).ok()?;

@@ -46,6 +46,12 @@ fn a_saved_scan_has_the_typescript_text_and_reads_back() {
         ("[\"a\\\"b\",5,5]", "7"),
         (root, "[\"/\",12,13]"),
         (root, "{}"),
+        // What `JSON.parse` refuses.
+        ("a\\\"b", "a\0b"),
+        ("[7,8,9]", "[07,8,9]"),
+        ("[7,8,9]", "[7.,8,9]"),
+        // The last of two equal keys counts.
+        ("\"root\":", "\"summary\":1,\"root\":"),
     ] {
         let edited = text.replacen(from, to, 1);
         assert_ne!(edited, text);

@@ -206,3 +206,32 @@ fn a_loose_file_in_a_workspace_does_not_carry_a_project() {
     assert_eq!(listed, [("/srv/ws/demo/app", Some(app_project())), ("/srv/ws/demo/README.md", None)]);
     assert_eq!(children(&children(&root)[0])[0].project, Some(app_project()));
 }
+
+/// Huge sparse files fold into `other` without an overflow, and an entry can still be dropped after.
+#[test]
+fn entries_past_the_largest_integer_fold_and_are_removed() {
+    let sparse = |name: &str| ScanNode { apparent: i64::MAX, ..file(name, 1) };
+    let mut root = dir("/", vec![file("big", 1_000_000)]);
+    root.children.as_mut().unwrap().extend([sparse("a").into(), sparse("b").into()]);
+    (root.size, root.apparent, root.items) = (1_000_002, i64::MAX, 4);
+    let mut scan = scan_of("/", root, None);
+    let response = subtree(&scan, &query(None, None, guard())).unwrap();
+    let other = &children(&response.root)[1];
+    assert_eq!((other.kind, other.size_bytes, other.apparent_bytes), (StorageNodeKind::Other, 2, i64::MAX));
+    assert!(remove_from_scan(&mut scan, "/a"));
+    assert_eq!((scan.summary.scanned_bytes, scan.summary.items), (1_000_001, 3));
+}
+
+/// A rename onto an entry drops the entry it replaced; one to another directory drops the node.
+#[test]
+fn a_rename_replaces_an_entry_and_a_move_drops_the_node() {
+    let mut scan = scan_of("/", dir("/", vec![dir("d", vec![file("a", 5), file("b", 3)]), file("c", 1)]), Some(10));
+    assert!(rename_in_scan(&mut scan, "/d/a", "/d/b"));
+    let size_of = |scan: &SavedScan, path: &str| find_node(scan, path).map(|found| found.node.borrow().size);
+    assert_eq!((size_of(&scan, "/d/a"), size_of(&scan, "/d/b"), size_of(&scan, "/d")), (None, Some(5), Some(5)));
+    assert_eq!((scan.summary.scanned_bytes, scan.summary.used_bytes_at_scan), (6, Some(16)));
+    assert!(rename_in_scan(&mut scan, "/d/b", "/b"));
+    assert_eq!((size_of(&scan, "/b"), size_of(&scan, "/d")), (None, Some(0)));
+    assert!(!rename_in_scan(&mut scan, "/d/b", "/d/x"));
+    assert!(!remove_from_scan(&mut scan, "/"));
+}

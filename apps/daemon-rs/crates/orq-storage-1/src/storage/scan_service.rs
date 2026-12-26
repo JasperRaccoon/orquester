@@ -33,7 +33,7 @@ const NIGHTLY_SKIP_MS: i64 = 20 * 60 * 60 * 1000;
 const MIN_KEEP_BYTES: i64 = 1024 * 1024;
 const KEEP_DIVISOR: i64 = 500_000;
 /// Export bytes per entry with `--output-attrs name,asize,dsize,ino`, generously rounded up.
-const EXPORT_BYTES_PER_ENTRY: i64 = 96;
+const EXPORT_BYTES_PER_ENTRY: f64 = 96.0;
 /// A scan never starts with less free space than this where the export is written.
 const MIN_FREE_FOR_EXPORT: i64 = 256 * 1024 * 1024;
 
@@ -371,7 +371,7 @@ impl StorageScanService {
         let (work_dir, target) = futures::try_join!(work_dir, target)?;
         let Some(free) = work_dir.free_bytes else { return Ok(()) };
         let entries = self.last_scan(&volume.id, |summary| summary.items).or(target.inodes_used).unwrap_or(0);
-        let needed = MIN_FREE_FOR_EXPORT.max(((entries * EXPORT_BYTES_PER_ENTRY) as f64 * 1.25).ceil() as i64);
+        let needed = MIN_FREE_FOR_EXPORT.max((entries as f64 * EXPORT_BYTES_PER_ENTRY * 1.25).ceil() as i64);
         if free < needed {
             return Err(storage_errors::os(&format!(
                 "Not enough free disk space to scan {}: the scanner's export needs about {} in {}, and only {} is free.",
@@ -654,7 +654,7 @@ impl StorageTreeMutations for StorageScanService {
         if gone.is_empty() {
             return Ok(0);
         }
-        let freed = gone.iter().map(|(_, size)| size).sum();
+        let freed = gone.iter().fold(0_i64, |sum, (_, size)| sum.saturating_add(*size));
         self.mutate(Rc::new(move |scan| gone.iter().fold(false, |changed, (path, _)| remove_from_scan(scan, path) || changed))).await?;
         Ok(freed)
     }
