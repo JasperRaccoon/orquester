@@ -28,16 +28,41 @@
 //! The fold, `state.json`, the log and the index are never touched: the omission is the snapshot's projection only.
 
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
-    ACTIVE_SUBAGENT_STATUSES, RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentKind, RuntimeSubagentStatus, ThreadItem,
-    ThreadSnapshotPayload,
+    ACTIVE_SUBAGENT_STATUSES, PendingRequests, RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentKind, RuntimeSubagentStatus,
+    ThreadActivityItem, ThreadItem, ThreadSnapshotPayload,
 };
-use orq_api_agent_chat_9::api_pkg::agent_chat::fold::ThreadFoldState;
+use orq_api_agent_chat_5::api_pkg::agent_chat::open_work::{CALL_CLOSER_KINDS, CALL_OPENER_KINDS};
+use orq_api_agent_chat_9::api_pkg::agent_chat::fold::{FoldSideTable, ThreadFoldState};
 use orq_api_agent_chat_11::api_pkg::agent_chat::wire::AgentRowsFrame;
-use std::collections::HashMap;
+use rt::{json, str16};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The activity kinds of an agent's own rows that its drill-in alone renders.
 pub const ON_DEMAND_AGENT_ACTIVITY_KINDS: &[&str] = &["tool.started", "tool.updated", "tool.completed", "tool.output", "tool.denied"];
+
+fn is_call_lifecycle_kind(activity_kind: &str) -> bool {
+    CALL_OPENER_KINDS.contains(&activity_kind) || CALL_CLOSER_KINDS.contains(&activity_kind)
+}
+
+/// A non-blank id, as written: views compare ids verbatim.
+fn non_blank(value: Option<&str>) -> Option<&str> {
+    value.filter(|id| !str16::trim(id).is_empty())
+}
+
+fn trimmed(value: Option<&str>) -> Option<&str> {
+    value.map(str16::trim).filter(|text| !text.is_empty())
+}
+
+fn payload_str<'a>(activity: &'a ThreadActivityItem, key: &str) -> Option<&'a str> {
+    json::get_str(&activity.payload, &[key])
+}
+
+fn sorted_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut sorted: Vec<String> = ids.into_iter().map(str::to_owned).collect();
+    sorted.sort_by(|a, b| str16::compare(a, b));
+    sorted
+}
 
 /// Whether the roster row of these kinds is an agent whose on-demand rows a snapshot may leave out at all
 /// ([`is_on_demand_agent`] adds that it is settled): an agent, not a background shell or monitor, and not a loop or a goal,
@@ -55,23 +80,89 @@ pub fn is_on_demand_agent(agent_kind: RuntimeSubagentAgentKind, kind: RuntimeSub
 
 /// `toolUseId` (trimmed) → the agent that owns the call, read off its lifecycle rows: the last owned lifecycle row of a call in
 /// list order names its owner, top-level `agent_id` first, then `payload.agentId`. Borrows from `items`; its order says nothing.
-pub fn agent_call_owners_of(_items: &[ThreadItem]) -> HashMap<&str, &str> {
-    todo!()
+pub fn agent_call_owners_of(items: &[ThreadItem]) -> HashMap<&str, &str> {
+    let mut owners = HashMap::new();
+    for activity in items.iter().filter_map(ThreadItem::as_activity) {
+        if !is_call_lifecycle_kind(&activity.activity_kind) {
+            continue;
+        }
+        let owner = non_blank(activity.agent_id.as_deref()).or_else(|| non_blank(payload_str(activity, "agentId")));
+        if let (Some(call_id), Some(owner)) = (trimmed(payload_str(activity, "toolUseId")), owner) {
+            owners.insert(call_id, owner);
+        }
+    }
+    owners
+}
+
+/// A `tool.output` row with no owner of its own.
+fn is_unstamped_chunk(activity: &ThreadActivityItem) -> bool {
+    activity.activity_kind == "tool.output"
+        && non_blank(activity.agent_id.as_deref()).is_none()
+        && non_blank(payload_str(activity, "agentId")).is_none()
 }
 
 /// The agent `item` is an on-demand row of, or `None` when it is no on-demand row: a message the agent wrote, one of its own
 /// call rows, or an unstamped chunk of one of its calls (`call_owners`: [`agent_call_owners_of`] over the same list). Ownership
 /// is the drill-in's own: the top-level `agent_id`, verbatim.
-pub fn on_demand_row_owner<'a>(_item: &'a ThreadItem, _call_owners: &HashMap<&'a str, &'a str>) -> Option<&'a str> {
-    todo!()
+pub fn on_demand_row_owner<'a>(item: &'a ThreadItem, call_owners: &HashMap<&'a str, &'a str>) -> Option<&'a str> {
+    let activity = match item {
+        ThreadItem::Message(message) => return non_blank(message.agent_id.as_deref()),
+        ThreadItem::Activity(activity) => activity,
+    };
+    if !ON_DEMAND_AGENT_ACTIVITY_KINDS.contains(&activity.activity_kind.as_str()) {
+        return None;
+    }
+    if let Some(owner) = non_blank(activity.agent_id.as_deref()) {
+        return Some(owner);
+    }
+    if !is_unstamped_chunk(activity) {
+        return None;
+    }
+    call_owners.get(trimmed(payload_str(activity, "toolUseId"))?).copied()
+}
+
+/// The calls a pending approval names: their rows stay, the card joins them.
+fn calls_pending_approval(pending: &PendingRequests) -> HashSet<&str> {
+    pending.approvals.iter().filter_map(|approval| trimmed(approval.tool_use_id.as_deref())).collect()
+}
+
+fn call_id_of(item: &ThreadItem) -> Option<&str> {
+    trimmed(payload_str(item.as_activity()?, "toolUseId"))
 }
 
 /// The snapshot an opted-in read sends: `snapshot` without the on-demand rows of every settled agent its own roster lists
 /// ([`is_on_demand_agent`]), and those agents in `omitted_agent_ids` (sorted; only the ones that had a row left out). `snapshot`
 /// itself, untouched, when nothing is left out. Applied to the snapshot as it goes on the wire, after slimming, as one step of
 /// the projection, so a full read stays byte-identical.
-pub fn omit_on_demand_agent_rows(_snapshot: ThreadSnapshotPayload) -> ThreadSnapshotPayload {
-    todo!()
+pub fn omit_on_demand_agent_rows(snapshot: ThreadSnapshotPayload) -> ThreadSnapshotPayload {
+    let settled: HashSet<&str> = snapshot
+        .roster
+        .iter()
+        .filter(|row| is_on_demand_agent(row.agent_kind, row.kind, row.status))
+        .map(|row| row.id.as_str())
+        .collect();
+    if settled.is_empty() {
+        return snapshot;
+    }
+    let call_owners = agent_call_owners_of(&snapshot.items);
+    let pending_calls = calls_pending_approval(&snapshot.pending);
+    let mut omitted = HashSet::new();
+    let mut items = Vec::new();
+    for item in &snapshot.items {
+        if let Some(owner) = on_demand_row_owner(item, &call_owners)
+            && settled.contains(owner)
+            && call_id_of(item).is_none_or(|call_id| !pending_calls.contains(call_id))
+        {
+            omitted.insert(owner);
+            continue;
+        }
+        items.push(item.clone());
+    }
+    if omitted.is_empty() {
+        return snapshot;
+    }
+    let omitted_agent_ids = Some(sorted_ids(omitted));
+    ThreadSnapshotPayload { items, omitted_agent_ids, ..snapshot }
 }
 
 /// What [`agent_rows_frame_of`] reads.
@@ -92,8 +183,60 @@ pub struct AgentRowsFrameInput<'a> {
 /// each with its placement: the nearest row before it that every opted-in client holds. A row no snapshot ever leaves out is
 /// one; an on-demand row of an agent a snapshot may leave out ([`may_omit_agent_rows`], whatever its status now) is not, since
 /// that client may not hold it.
-pub fn agent_rows_frame_of(_input: AgentRowsFrameInput<'_>) -> AgentRowsFrame {
-    todo!()
+pub fn agent_rows_frame_of(input: AgentRowsFrameInput<'_>) -> AgentRowsFrame {
+    let requested: HashSet<&str> = input.agent_ids.iter().map(String::as_str).collect();
+    let omittable: HashSet<&str> =
+        input.roster.iter().filter(|row| may_omit_agent_rows(row.agent_kind, row.kind)).map(|row| row.id.as_str()).collect();
+    let call_owners = agent_call_owners_of(input.items);
+    let (mut items, mut after) = (Vec::new(), Vec::new());
+    let mut anchor: Option<&str> = None;
+    for item in input.items {
+        let owner = on_demand_row_owner(item, &call_owners);
+        if owner.is_some_and(|owner| requested.contains(owner)) {
+            items.push(item.clone());
+            after.push(anchor.map(str::to_owned));
+        } else if owner.is_none_or(|owner| !omittable.contains(owner)) {
+            anchor = Some(item.id());
+        }
+    }
+    let frame = AgentRowsFrame { seq: input.seq, agent_ids: sorted_ids(requested), items, after, truncated: false };
+    match input.max_bytes {
+        None => frame,
+        Some(max_bytes) => within_bytes(frame, max_bytes),
+    }
+}
+
+/// `frame` under `max_bytes` as one JSON line: whole, or its newest rows that fit, `truncated`. The frame with no row at all
+/// always fits (its agents' rows are then on no client, and its drill-in says so).
+fn within_bytes(mut frame: AgentRowsFrame, max_bytes: usize) -> AgentRowsFrame {
+    if json::stringify(&frame).len() <= max_bytes {
+        return frame;
+    }
+    let (mut items, mut after) = (std::mem::take(&mut frame.items), std::mem::take(&mut frame.after));
+    frame.truncated = true;
+    let mut size = json::stringify(&frame).len();
+    let mut start = items.len();
+    // What each row adds to the line: its JSON, its placement's, two commas.
+    for (item, anchor) in items.iter().zip(&after).rev() {
+        size += json::stringify(item).len() + json::stringify(anchor).len() + 2;
+        if size > max_bytes {
+            break;
+        }
+        start -= 1;
+    }
+    frame.items = items.split_off(start);
+    frame.after = after.split_off(start);
+    frame
+}
+
+/// Whether `item` is a launch or an anchor row of one of `agent_ids` (a kept row, never on demand).
+fn is_launch_row_of(item: &ThreadItem, agent_ids: &HashSet<&str>) -> bool {
+    let Some(activity) = item.as_activity() else { return false };
+    if !matches!(activity.activity_kind.as_str(), "task.started" | "task.completed") {
+        return false;
+    }
+    trimmed(payload_str(activity, "taskId")).is_some_and(|task_id| agent_ids.contains(task_id))
+        || activity.agent_id.as_deref().is_some_and(|agent_id| agent_ids.contains(agent_id))
 }
 
 /// The client's fold once an [`AgentRowsFrame`] landed: the frame's agents' on-demand rows ([`on_demand_row_owner`], over the
@@ -113,6 +256,67 @@ pub fn agent_rows_frame_of(_input: AgentRowsFrameInput<'_>) -> AgentRowsFrame {
 /// Nothing else moves: turns, checkpoints, pending, the roster (no on-demand row feeds them) and `seq`. The fold's caches are
 /// rebuilt from the new lists on first use, and its retention runs on the next step as on any other. `state` comes back
 /// untouched when there is nothing to replace.
-pub fn apply_agent_rows(_state: ThreadFoldState, _frame: &AgentRowsFrame) -> ThreadFoldState {
-    todo!()
+pub fn apply_agent_rows(state: ThreadFoldState, frame: &AgentRowsFrame) -> ThreadFoldState {
+    let requested: HashSet<&str> = frame.agent_ids.iter().map(String::as_str).collect();
+    if requested.is_empty() {
+        return state;
+    }
+    let frame_ids: HashSet<&str> = frame.items.iter().map(ThreadItem::id).collect();
+    let call_owners = agent_call_owners_of(&state.items);
+    let replaced = |item: &&ThreadItem| {
+        frame_ids.contains(item.id()) || on_demand_row_owner(item, &call_owners).is_some_and(|owner| requested.contains(owner))
+    };
+    let kept: Vec<&ThreadItem> = state.items.iter().filter(|item| !replaced(item)).collect();
+    if kept.len() == state.items.len() && frame.items.is_empty() {
+        return state;
+    }
+    let positions: HashMap<&str, usize> = kept.iter().enumerate().map(|(index, item)| (item.id(), index)).collect();
+    // The frame's agents' launch and anchor rows (kept rows, never on demand), in list order.
+    let launches: Vec<usize> = (0..kept.len()).filter(|&index| is_launch_row_of(kept[index], &requested)).collect();
+    let launch_before =
+        |created_at: &str| launches.iter().rev().copied().find(|&at| str16::compare(kept[at].created_at(), created_at).is_le());
+    // Where each frame row goes: after `kept[slot]`, `None` for the head (which orders before every row).
+    let mut slots: Vec<Option<usize>> = Vec::with_capacity(frame.items.len());
+    let mut previous: Option<usize> = None;
+    for (index, item) in frame.items.iter().enumerate() {
+        // A placement not held here: after the agent's latest launch or ending created before it.
+        let placed = frame
+            .after
+            .get(index)
+            .and_then(Option::as_deref)
+            .and_then(|anchor| positions.get(anchor).copied().or_else(|| launch_before(item.created_at())));
+        let mut slot = placed.max(previous);
+        // The placement row is the nearest one EVERY client holds, so other agents' on-demand rows this client holds may follow
+        // it: the row goes after those created before it, as the log wrote them in arrival order.
+        loop {
+            let next = slot.map_or(0, |at| at + 1);
+            let Some(following) = kept.get(next) else { break };
+            if on_demand_row_owner(following, &call_owners).is_none()
+                || str16::compare(following.created_at(), item.created_at()).is_gt()
+            {
+                break;
+            }
+            slot = Some(next);
+        }
+        slots.push(slot);
+        previous = slot;
+    }
+    let mut items: Vec<ThreadItem> = Vec::with_capacity(kept.len() + frame.items.len());
+    let mut rows = frame.items.iter().zip(&slots).peekable();
+    while let Some((row, _)) = rows.next_if(|(_, slot)| slot.is_none()) {
+        items.push(row.clone());
+    }
+    for (at, item) in kept.iter().enumerate() {
+        items.push(ThreadItem::clone(item));
+        while let Some((row, _)) = rows.next_if(|(_, slot)| **slot == Some(at)) {
+            items.push(row.clone());
+        }
+    }
+    let activities = items.iter().filter_map(ThreadItem::as_activity).cloned().collect();
+    // A new state in TS: nothing the fold keeps beside the old one (its caches, what retention dropped to make it) is its own.
+    ThreadFoldState { items: Rc::new(items), activities: Rc::new(activities), side: FoldSideTable::default(), ..state }
 }
+
+#[cfg(test)]
+#[path = "agent_rows_test.rs"]
+mod agent_rows_test;
