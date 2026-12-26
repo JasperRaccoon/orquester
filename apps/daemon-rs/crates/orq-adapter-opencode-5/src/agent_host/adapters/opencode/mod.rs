@@ -872,11 +872,17 @@ impl OpenCodeAdapter {
             return cached.await;
         }
         let options = OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.auth_probe_ms);
-        let providers = server.client(cwd, None).get::<Option<ProviderListResponse>>(open_code_routes::PROVIDERS, options);
+        let providers = server.client(cwd, None).get::<Value>(open_code_routes::PROVIDERS, options);
+        // A read that failed at once is not cached either.
+        let failed = matches!(providers.peek(), Some(Err(_)));
         let (adapter, url) = (self.clone(), server.url.clone());
         let pending = rt::spawn(async move {
             match providers.await {
-                Ok(providers) => Rc::new(model_context_limits(&providers.unwrap_or_default())),
+                // An answer that is no catalogue names no window: it is no failure.
+                Ok(answer) => {
+                    let providers = Some(answer).filter(Value::is_object).and_then(|answer| rt::json::from_value::<ProviderListResponse>(answer).ok());
+                    Rc::new(model_context_limits(&providers.unwrap_or_default()))
+                }
                 Err(error) => {
                     let detail = json!({ "url": url, "error": error.message() });
                     adapter.ctx.logger.warn("opencode context-window catalogue read failed", Some(detail.into()));
@@ -886,8 +892,7 @@ impl OpenCodeAdapter {
                 }
             }
         });
-        // A read that failed at once is not cached either.
-        if !pending.is_settled() {
+        if !failed {
             self.context_limits.borrow_mut().insert(server.url.clone(), pending.clone());
         }
         pending.await
@@ -1207,6 +1212,9 @@ fn project_dir_for(cwd: &str, project_path: Option<&str>) -> String {
     resolve(&[project_path.filter(|path| !str16::trim(path).is_empty()).unwrap_or(cwd)])
 }
 
+#[cfg(test)]
+#[path = "context_windows_test.rs"]
+mod context_windows_test;
 #[cfg(test)]
 #[path = "project_key_test.rs"]
 mod project_key_test;
