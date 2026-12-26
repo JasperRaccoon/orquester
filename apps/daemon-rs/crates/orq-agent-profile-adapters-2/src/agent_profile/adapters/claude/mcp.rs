@@ -8,6 +8,7 @@
 //!
 //! Secret values (`env`, `headers`) leave here only as keys (`SecretEntryView`) or, for a copy between agents, in a
 //! [`PortableMcpServer`] that never reaches a client.
+use super::settings::is_inherited_key;
 use indexmap::IndexMap;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::PortableMcpServer;
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
@@ -51,8 +52,11 @@ pub fn mcp_transport_of(def: &Map<String, Value>) -> Option<McpTransport> {
     }
 }
 
+/// Assigning text to this key of a JS object does nothing: such an entry is never carried.
+const PROTO: &str = "__proto__";
+
 fn string_map(value: Option<&Value>) -> IndexMap<String, String> {
-    let entries = json::record(value).into_iter().flatten();
+    let entries = json::record(value).into_iter().flatten().filter(|(key, _)| *key != PROTO);
     entries.filter(|(_, v)| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_))).map(|(key, v)| (key.clone(), json::string(v))).collect()
 }
 
@@ -99,15 +103,20 @@ fn resolve_secret_entries(
             return Err(profile_errors::invalid_item(format!("Every {field} entry needs a key.")).into());
         }
         let value = match entry {
-            SecretEntryDraft::Keep { keep: true, .. } => existing
-                .get(key)
-                .ok_or_else(|| profile_errors::invalid_item(format!("{field} \"{key}\" has no saved value to keep; enter one.")))?,
+            SecretEntryDraft::Keep { keep: true, .. } => match existing.get(key) {
+                Some(saved) => saved,
+                // `key in existing` finds what every object inherits: a function, which JSON leaves out.
+                None if is_inherited_key(key) => continue,
+                None => return Err(profile_errors::invalid_item(format!("{field} \"{key}\" has no saved value to keep; enter one.")).into()),
+            },
             SecretEntryDraft::Value { value, .. } => value,
             SecretEntryDraft::Keep { keep: false, .. } => {
                 return Err(profile_errors::invalid_item(format!("{field} \"{key}\" needs a value.")).into());
             }
         };
-        out.insert(key.to_owned(), value.clone());
+        if key != PROTO {
+            out.insert(key.to_owned(), value.clone());
+        }
     }
     Ok(out)
 }
