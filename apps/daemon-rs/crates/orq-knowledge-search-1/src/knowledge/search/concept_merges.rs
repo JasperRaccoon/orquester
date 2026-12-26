@@ -1474,3 +1474,7 @@ impl ConceptCheckMerges for KnowledgeConceptMerges {
         KnowledgeConceptMerges::on_planned(self, listener)
     }
 }
+
+#[cfg(test)]
+#[path = "concept_merges_model_test.rs"]
+mod concept_merges_model_test;

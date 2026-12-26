@@ -652,3 +652,10 @@ impl KnowledgeConceptFamiliesPort for KnowledgeConceptFamilies {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "concept_families_model_test.rs"]
+mod concept_families_model_test;
+#[cfg(test)]
+#[path = "concept_families_test.rs"]
+mod concept_families_test;
