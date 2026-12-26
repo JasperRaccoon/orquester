@@ -3062,7 +3062,6 @@ impl WorkflowRuntimeEngine {
         let mut run = base_run(&workflow, &run_id, &spec, &now, &*redactor);
         run.queued_for = queued_for;
         run.skip_detail = skip_detail.filter(|_| queued_for.is_some()).map(|detail| redactor.text(&detail));
-        let skip_detail = run.skip_detail.clone();
         // Sub-workflows are frozen when the top-level run starts; a child run carries that map on.
         run.sub_workflows = match &spec.sub_workflows {
             Some(frozen) => Some(frozen.clone()),
@@ -3092,10 +3091,12 @@ impl WorkflowRuntimeEngine {
             let message = format!("Could not record the run: {}", error.message());
             return Err(refusal(503, WorkflowErrorCode::WorkflowsUnavailable, message));
         }
-        self.active.borrow_mut().insert(run_id.clone(), a);
+        self.active.borrow_mut().insert(run_id.clone(), a.clone());
         self.emit(WorkflowsEventType::WorkflowRunStarted, json!({ "run": json::to_value(&to_run_summary(&record)) }));
         self.emit_upserted(&workflow.id);
         self.pump();
+        // Read now: a run the pump has just started is held back by nothing.
+        let skip_detail = a.run.borrow().skip_detail.clone();
         Ok(RunWorkflowResponse { run_id: Some(run_id), skipped: None, skip_detail })
     }
 
