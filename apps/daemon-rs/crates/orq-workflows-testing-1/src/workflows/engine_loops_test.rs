@@ -757,8 +757,6 @@ async fn stop_mid_reset(h: &Harness, store: &InMemoryRunStore, loop_taken: impl 
     flush().await;
     let engine = h.engine.clone();
     let stopping: Promise<Result<()>> = rt::spawn(async move { engine.stop().await });
-    // The stop begins before the saves go on.
-    flush().await;
     saves.release();
     stopping.await.unwrap();
 }

@@ -179,6 +179,36 @@ async fn a_run_queued_behind_a_parked_one_carries_the_reason() {
     h.cancel(&queued).await;
 }
 
+/// Not in the TS suite: the run that held it back ends while its record is written, so it starts at once and the answer names no reason.
+#[rt::test]
+async fn a_run_that_starts_while_it_is_recorded_answers_no_reason() {
+    let h = boot(vec![gated("g1", json!({ "overlap": "queue" }))]).boot(execs![scripted(Code, [])]);
+    let first = h.begin("g1", json!({})).await;
+    flush().await;
+    let creates = Hold::default();
+    creates.hold();
+    let held = creates.clone();
+    h.run_store.on_create.set(move |_| {
+        let held = held.clone();
+        async move {
+            held.passed().await;
+            Ok(None)
+        }
+    });
+    let caller = h.clone();
+    let queued = rt::spawn(async move { caller.run("g1", json!({})).await });
+    flush().await;
+    assert!(queued.peek().is_none(), "its record is being written");
+    h.cancel(&first).await;
+    h.ended(&first).await;
+    creates.release();
+    let queued = js(&queued.await.unwrap());
+    assert_eq!(queued.get("skipDetail"), None);
+    let run_id = text(&queued["runId"]);
+    assert_eq!(h.seen(&run_id).await["status"], "running");
+    h.cancel(&run_id).await;
+}
+
 /// parallel runs: a parked run counts toward maxConcurrent
 #[rt::test]
 async fn a_parked_run_counts_toward_max_concurrent() {
