@@ -941,3 +941,7 @@ pub const DESTRUCTIVE: ToolAnnotations = ToolAnnotations { destructive_hint: Som
 pub const fn closed_world(annotations: ToolAnnotations) -> ToolAnnotations {
     ToolAnnotations { open_world_hint: Some(false), ..annotations }
 }
+
+#[cfg(test)]
+#[path = "contract_test.rs"]
+mod contract_test;
