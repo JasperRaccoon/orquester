@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
+indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 orq-api-1.workspace = true
