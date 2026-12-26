@@ -1623,6 +1623,8 @@ dependencies = [
  "orq-agent-host-session-tools-2",
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
+ "orq-mcp-catalog-1",
+ "orq-mcp-catalog-2",
  "orq-session-tools-1",
  "rt",
  "serde",
@@ -3329,6 +3331,8 @@ dependencies = [
 name = "orq-knowledge-search-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "orq-knowledge-linking-1",

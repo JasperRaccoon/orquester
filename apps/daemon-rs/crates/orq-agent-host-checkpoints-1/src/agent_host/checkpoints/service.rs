@@ -13,10 +13,18 @@ use orq_agent_host_1::agent_host::services::{
     CaptureBaselineInput, CaptureResult, CaptureTurnEndInput, CheckpointService, Clock, DeleteThreadRefsInput, PruneAboveInput, ReadTurnDiffInput,
     TurnDiffSummary,
 };
-use orq_agent_host_orchestration_1::agent_host::checkpoints::git::GitRunner;
-use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
-use rt::{Env, ErrorClass, LocalBoxFuture, Promise, Result};
-use serde_json::{Map, Value};
+use super::capture::{CaptureInput, capture_checkpoint, is_inside_work_tree, resolve_checkpoint_commit};
+use super::numstat::parse_turn_diff_files_from_numstat;
+use super::refs::{MAX_SAFE_INTEGER, checkpoint_ref_for_thread_turn, checkpoint_ref_namespace, turn_count_from_checkpoint_ref};
+use async_trait::async_trait;
+use orq_agent_host_orchestration_1::agent_host::checkpoints::git::{
+    GitOutputMode, GitRunInput, GitRunResult, GitRunner, GitRunnerFiles, GitRunnerOptions, create_git_runner,
+};
+use orq_agent_host_support_1::agent_host::support::stderr::{RedactOptions, redact_stderr};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, Checkpoint, CheckpointFile, CheckpointStatus};
+use rt::date::Date;
+use rt::{Env, Error, ErrorClass, LocalBoxFuture, Promise, Result, str16};
+use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -188,22 +196,440 @@ struct DiffCache {
     bytes: usize,
 }
 
+impl DiffCache {
+    /// Forget a thread's diffs.
+    fn drop_thread(&mut self, thread_id: &str) {
+        let prefix = format!("{thread_id}\0");
+        let bytes = &mut self.bytes;
+        self.entries.retain(|key, diff| {
+            let keep = !key.starts_with(&prefix);
+            if !keep {
+                *bytes -= diff.len();
+            }
+            keep
+        });
+    }
+    /// Insertion-ordered eviction against BOTH bounds. The byte budget is the one that matters: a single patch may be 10 MB, so an
+    /// entry-count-only cap would hold ~320 MB resident on a box documented to run with 2 GB.
+    fn insert(&mut self, key: String, diff: String) {
+        let size = diff.len();
+        if size > CHECKPOINT_DIFF_CACHE_MAX_BYTES {
+            return;
+        }
+        if let Some(existing) = self.entries.shift_remove(&key) {
+            self.bytes -= existing.len();
+        }
+        while self.entries.len() >= CHECKPOINT_DIFF_CACHE_LIMIT || self.bytes + size > CHECKPOINT_DIFF_CACHE_MAX_BYTES {
+            let Some((_, evicted)) = self.entries.shift_remove_index(0) else { break };
+            self.bytes -= evicted.len();
+        }
+        self.entries.insert(key, diff);
+        self.bytes += size;
+    }
+}
+
+/// The turn count a caller named, when a ref can carry it (`turn/<n>` takes a non-negative safe integer). Anything else counts as not named:
+/// the derived counter still produces a checkpoint, because a bad number from a caller must never cost the turn its checkpoint, nor fail it
+/// (§5.4).
+fn named_turn_count(value: Option<i64>, minimum: i64) -> Option<i64> {
+    value.filter(|count| (minimum..=MAX_SAFE_INTEGER).contains(count))
+}
+
+/// The highest turn count the thread has, counting both the refs on disk and the fold's rows (a placeholder has a turn count but no ref yet).
+/// Derived, never stored: a lost `meta.json` cannot desynchronise it (§5.4).
+///
+/// Only the fallback now: the host numbers checkpoints by turn ORDER and says so through `turn_count` (§5.5). This is what a caller that cannot
+/// name the turn gets.
+fn resolve_current_turn_count(ref_turn_counts: &[i64], checkpoints: &[Checkpoint]) -> i64 {
+    let rows = checkpoints.iter().map(|checkpoint| checkpoint.checkpoint_turn_count);
+    ref_turn_counts.iter().copied().chain(rows).fold(0, i64::max)
+}
+
+/// Add `turn_id` to the thread's window of [`COMPLETED_TURN_MEMORY`] ids.
+fn remember(store: &RefCell<HashMap<String, IndexSet<String>>>, thread_id: &str, turn_id: &str) {
+    let mut store = store.borrow_mut();
+    let seen = store.entry(thread_id.to_owned()).or_default();
+    seen.insert(turn_id.to_owned());
+    // Insertion-ordered: drop the oldest ids once the window is full.
+    while seen.len() > COMPLETED_TURN_MEMORY {
+        seen.shift_remove_index(0);
+    }
+}
+fn remembers(store: &RefCell<HashMap<String, IndexSet<String>>>, thread_id: &str, turn_id: &str) -> bool {
+    store.borrow().get(thread_id).is_some_and(|seen| seen.contains(turn_id))
+}
+
+fn args(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|part| (*part).to_owned()).collect()
+}
+
 impl Checkpoints {
+    /// Git errors reach timeline rows, so redact their paths and credentials.
+    fn describe_error(&self, error: &Error) -> String {
+        redact_stderr(error.message(), RedactOptions { home_dirs: &self.home_dirs, ..Default::default() })
+    }
+
+    fn drop_cache(&self, thread_id: &str) {
+        self.diff_cache.borrow_mut().drop_thread(thread_id);
+    }
+
+    /// Every ref under the thread's prefix, whatever its shape.
+    async fn list_ref_names(&self, thread_id: &str, cwd: &str) -> Result<Vec<String>> {
+        let result = self
+            .runner
+            .run(GitRunInput {
+                operation: "checkpoints.listRefs".to_owned(),
+                cwd: cwd.to_owned(),
+                args: args(&["for-each-ref", "--format=%(refname)", &checkpoint_ref_namespace(thread_id)?]),
+                max_output_bytes: Some(1_000_000),
+                // A truncated listing would silently leave refs behind during pruning.
+                output_mode: Some(GitOutputMode::Error),
+                ..Default::default()
+            })
+            .await?;
+        Ok(result.stdout.split('\n').map(str16::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect())
+    }
+
+    /// Every turn count this thread has a ref for, ascending.
+    async fn list_ref_turn_counts(&self, thread_id: &str, cwd: &str) -> Result<Vec<i64>> {
+        let mut counts = vec![];
+        for name in self.list_ref_names(thread_id, cwd).await? {
+            counts.extend(turn_count_from_checkpoint_ref(thread_id, &name)?);
+        }
+        counts.sort();
+        Ok(counts)
+    }
+
+    /// Delete refs and **prove it**. A swallowed failure here is not cosmetic: §5.5 would report a completed revert while `turn/<target+1…N>`
+    /// still exist, and the next `capture_turn_end` would then derive its turn count, and its baseline, from the branch the user just
+    /// discarded.
+    ///
+    /// Ref deletion is also the operation most exposed to `packed-refs.lock` contention with a user's own git, which is exactly what the
+    /// runner's transient retry exists for.
+    async fn delete_refs(&self, thread_id: &str, cwd: &str, refs: &[String]) -> Result<()> {
+        if refs.is_empty() {
+            return Ok(());
+        }
+        let command = |args: Vec<String>| GitRunInput {
+            operation: "checkpoints.deleteRefs".to_owned(),
+            cwd: cwd.to_owned(),
+            args,
+            retry_transient: true,
+            ..Default::default()
+        };
+        let stdin: String = refs.iter().map(|name| format!("delete {name}\0\0")).collect();
+        let batch = self.runner.run(GitRunInput { stdin: Some(stdin), ..command(args(&["update-ref", "-z", "--stdin"])) }).await;
+        let Err(batch_error) = batch else { return Ok(()) };
+        (self.log)(
+            "checkpoint batch ref delete failed; falling back to one at a time",
+            Some(&json!({ "detail": self.describe_error(&batch_error) })),
+        );
+        for name in refs {
+            let _ = self.runner.run(GitRunInput { allow_non_zero_exit: true, ..command(args(&["update-ref", "-d", name])) }).await;
+        }
+        // Only the fallback path pays for a re-listing: it is the only one whose per-ref failures were deliberately tolerated.
+        let remaining: IndexSet<String> = self.list_ref_names(thread_id, cwd).await?.into_iter().collect();
+        let survivors: Vec<String> = refs.iter().filter(|name| remaining.contains(*name)).cloned().collect();
+        if !survivors.is_empty() {
+            return Err(CheckpointRefDeleteError::new(survivors, self.describe_error(&batch_error)).into());
+        }
+        Ok(())
+    }
+
+    /// Keep the newest [`CHECKPOINT_REF_LIMIT`] refs; prune oldest-first.
+    async fn prune_to_cap(&self, thread_id: &str, cwd: &str) -> Result<()> {
+        let turn_counts = self.list_ref_turn_counts(thread_id, cwd).await?;
+        if turn_counts.len() <= CHECKPOINT_REF_LIMIT {
+            return Ok(());
+        }
+        let excess = turn_counts.len() - CHECKPOINT_REF_LIMIT;
+        let doomed = refs_of(thread_id, turn_counts.into_iter().take(excess))?;
+        self.delete_refs(thread_id, cwd, &doomed).await?;
+        self.drop_cache(thread_id);
+        Ok(())
+    }
+
     async fn capture_baseline(&self, input: CaptureBaselineInput) -> Result<Option<CaptureResult>> {
-        todo!()
+        let CaptureBaselineInput { thread_id, cwd, .. } = &input;
+        // Recorded before the early returns: knowing which turn started is useful even when the ref is already there (the second, idempotent
+        // call).
+        if let Some(turn_id) = input.turn_id.as_ref().filter(|turn_id| !turn_id.is_empty()) {
+            self.started_turns.borrow_mut().insert(thread_id.clone(), turn_id.clone());
+        }
+        if !is_inside_work_tree(&*self.runner, cwd).await {
+            return Ok(None);
+        }
+        let Ok(ref_turn_counts) = self.list_ref_turn_counts(thread_id, cwd).await else { return Ok(None) };
+        let turn_count = named_turn_count(input.turn_count, 0)
+            .unwrap_or_else(|| resolve_current_turn_count(&ref_turn_counts, input.checkpoints.as_ref().map_or(&[], |rows| rows.as_slice())));
+        let name = checkpoint_ref_for_thread_turn(thread_id, turn_count)?;
+        if ref_turn_counts.contains(&turn_count) {
+            // Idempotent: the baseline for this turn is already published. This answers `ready`, NOT `None`: `None` means "this project has no
+            // checkpoints at all", and a caller that conflates the two would mark every thread checkpoint-less from its second turn onwards,
+            // when the baseline is always already there.
+            return Ok(Some(CaptureResult { turn_count, r#ref: name, status: CheckpointStatus::Ready, detail: None }));
+        }
+        if let Err(error) = capture_checkpoint(&*self.runner, CaptureInput { cwd: cwd.clone(), r#ref: name.clone() }).await {
+            let detail = self.describe_error(&error);
+            (self.log)(
+                "checkpoint baseline capture failed",
+                Some(&json!({ "threadId": thread_id, "turnCount": turn_count, "detail": detail })),
+            );
+            return Ok(Some(CaptureResult { turn_count, r#ref: name, status: CheckpointStatus::Error, detail: Some(detail) }));
+        }
+        self.drop_cache(thread_id);
+        let _ = self.prune_to_cap(thread_id, cwd).await;
+        Ok(Some(CaptureResult { turn_count, r#ref: name, status: CheckpointStatus::Ready, detail: None }))
     }
+
     async fn capture_turn_end(&self, input: CaptureTurnEndInput) -> Result<Option<TurnDiffSummary>> {
-        todo!()
+        let CaptureTurnEndInput { thread_id, cwd, turn_id, active_turn_id, .. } = &input;
+        let checkpoints: &[Checkpoint] = input.checkpoints.as_ref().map_or(&[], |rows| rows.as_slice());
+        if let Some(turn_id) = turn_id {
+            // When a primary turn is active, only that turn may produce a completion checkpoint.
+            if active_turn_id.as_ref().is_some_and(|active| active != turn_id) {
+                return Ok(None);
+            }
+            // A late or replayed `turn.completed`/`turn.aborted` for a turn this service already captured must not mint a second checkpoint: it
+            // would consume a slot in the 200-ref cap and shift every later turn count. The fold's rows below say the same thing when the
+            // caller passes them; this memory holds even when it does not.
+            if remembers(&self.completed_turns, thread_id, turn_id) {
+                return Ok(None);
+            }
+            // A turn a revert truncated no longer exists; its late capture would land a checkpoint above the revert target and undo the rewind
+            // (E2E #E8).
+            if remembers(&self.truncated_turns, thread_id, turn_id) {
+                return Ok(None);
+            }
+            // A turn the host never recorded as started is not the session's turn either (T3: `CheckpointReactor.ts:981-987`). Only positive
+            // knowledge skips: with no record at all the capture proceeds, as before.
+            let started_turn_id = input.started_turn_id.clone().or_else(|| self.started_turns.borrow().get(thread_id).cloned());
+            if started_turn_id.is_some_and(|started| started != *turn_id) && active_turn_id.as_ref() != Some(turn_id) {
+                return Ok(None);
+            }
+            // Only skip for a real (non-placeholder) checkpoint: ingestion may insert a `missing` placeholder before this runs, and that must
+            // not prevent the real git capture.
+            if checkpoints.iter().any(|row| row.turn_id.as_ref() == Some(turn_id) && row.status != CheckpointStatus::Missing) {
+                return Ok(None);
+            }
+        }
+        if !is_inside_work_tree(&*self.runner, cwd).await {
+            return Ok(None);
+        }
+        let Ok(ref_turn_counts) = self.list_ref_turn_counts(thread_id, cwd).await else { return Ok(None) };
+
+        let placeholder = turn_id
+            .as_ref()
+            .and_then(|turn_id| checkpoints.iter().find(|row| row.turn_id.as_ref() == Some(turn_id) && row.status == CheckpointStatus::Missing));
+        // The turn's own ordinal when the host names it (§5.5): the numbers are the turns', not a counter over whatever happened to be captured.
+        // Else a placeholder is reused at its own turn count rather than incremented past, or the turn the user sees would point at a ref
+        // nothing captured.
+        let turn_count = named_turn_count(input.turn_count, 1).unwrap_or_else(|| match placeholder {
+            Some(placeholder) => placeholder.checkpoint_turn_count,
+            None => resolve_current_turn_count(&ref_turn_counts, checkpoints) + 1,
+        });
+        let name = checkpoint_ref_for_thread_turn(thread_id, turn_count)?;
+        let assistant_message_id =
+            input.assistant_message_id.clone().or_else(|| placeholder.and_then(|placeholder| placeholder.assistant_message_id.clone()));
+
+        let from_turn_count = (turn_count - 1).max(0);
+        let from_ref = checkpoint_ref_for_thread_turn(thread_id, from_turn_count)?;
+        // Git may have been initialised during this turn, leaving no baseline.
+        let baseline_commit = resolve_checkpoint_commit(&*self.runner, cwd, &from_ref).await.unwrap_or(None);
+
+        // Stamped when the turn end was OBSERVED, deliberately not when the diff finished: §5.4 is explicit that a late diff never extends the
+        // turn's recorded duration. (The turn itself is settled by the fold from session status; this event carries no turn timing at all.)
+        let completed_at = self.clock.now_iso();
+
+        let summary = |status: CheckpointStatus, files: Vec<CheckpointFile>, detail: Option<String>| TurnDiffSummary {
+            capture: CaptureResult { turn_count, r#ref: name.clone(), status, detail },
+            turn_id: turn_id.clone(),
+            files,
+            assistant_message_id: assistant_message_id.clone(),
+            completed_at: completed_at.clone(),
+        };
+
+        if let Err(error) = capture_checkpoint(&*self.runner, CaptureInput { cwd: cwd.clone(), r#ref: name.clone() }).await {
+            let detail = self.describe_error(&error);
+            (self.log)("checkpoint capture failed", Some(&json!({ "threadId": thread_id, "turnCount": turn_count, "detail": detail })));
+            return Ok(Some(summary(CheckpointStatus::Error, vec![], Some(detail))));
+        }
+        self.drop_cache(thread_id);
+        if let Some(turn_id) = turn_id {
+            remember(&self.completed_turns, thread_id, turn_id);
+        }
+
+        let mut files = vec![];
+        let mut detail = None;
+        if baseline_commit.is_some() {
+            let numstat = self
+                .runner
+                .run(GitRunInput {
+                    operation: "checkpoints.numstat".to_owned(),
+                    cwd: cwd.clone(),
+                    args: args(&[
+                        "diff",
+                        "--numstat",
+                        "-z",
+                        "--no-color",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        &format!("{from_ref}^{{commit}}"),
+                        &format!("{name}^{{commit}}"),
+                    ]),
+                    max_output_bytes: Some(CHECKPOINT_DIFF_MAX_OUTPUT_BYTES),
+                    // A half-read numstat would under-report the turn's changed files, which is worse than reporting none.
+                    output_mode: Some(GitOutputMode::Error),
+                    ..Default::default()
+                })
+                .await;
+            match numstat {
+                Ok(numstat) => files = parse_turn_diff_files_from_numstat(&numstat.stdout),
+                Err(error) => {
+                    let text = format!("Checkpoint captured, but the turn diff summary is unavailable: {}", self.describe_error(&error));
+                    (self.log)("checkpoint diff summary failed", Some(&json!({ "threadId": thread_id, "turnCount": turn_count, "detail": text })));
+                    detail = Some(text);
+                }
+            }
+        } else {
+            // Keep the completion checkpoint for future turns, but do not invent a baseline or diff against a ref that does not exist.
+            (self.log)("checkpoint capture has no pre-turn baseline", Some(&json!({ "threadId": thread_id, "fromTurnCount": from_turn_count })));
+        }
+
+        let _ = self.prune_to_cap(thread_id, cwd).await;
+
+        Ok(Some(summary(CheckpointStatus::Ready, files, detail)))
     }
+
+    /// What a diff uses when the `from` checkpoint has no ref: the current HEAD commit, or the empty tree when the repository has no commit at
+    /// all (the oid is computed, never hard-coded: it differs between sha1 and sha256 repositories, and `hash-object` without `-w` writes
+    /// nothing).
+    async fn baseline_fallback_revision(&self, cwd: &str) -> Result<String> {
+        let head = self
+            .runner
+            .run(GitRunInput {
+                operation: "checkpoints.resolveHeadCommit".to_owned(),
+                cwd: cwd.to_owned(),
+                args: args(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]),
+                allow_non_zero_exit: true,
+                max_output_bytes: Some(4_096),
+                ..Default::default()
+            })
+            .await?;
+        let commit = str16::trim(&head.stdout);
+        if head.exit_code == 0 && !commit.is_empty() {
+            return Ok(commit.to_owned());
+        }
+        let empty_tree = self
+            .runner
+            .run(GitRunInput {
+                operation: "checkpoints.emptyTree".to_owned(),
+                cwd: cwd.to_owned(),
+                args: args(&["hash-object", "-t", "tree", "/dev/null"]),
+                max_output_bytes: Some(4_096),
+                ..Default::default()
+            })
+            .await?;
+        Ok(str16::trim(&empty_tree.stdout).to_owned())
+    }
+
     async fn read_turn_diff(&self, input: ReadTurnDiffInput) -> Result<String> {
-        todo!()
+        let ReadTurnDiffInput { thread_id, cwd, from_turn_count, to_turn_count, ignore_whitespace } = &input;
+        let (from_turn_count, to_turn_count) = (*from_turn_count, *to_turn_count);
+        let ignore_whitespace = ignore_whitespace.unwrap_or(false);
+        // `from === to` short-circuits without touching git.
+        if from_turn_count == to_turn_count {
+            return Ok(String::new());
+        }
+        let cache_key = format!("{thread_id}\0{from_turn_count}\0{to_turn_count}\0{}", i32::from(ignore_whitespace));
+        let cached = self.diff_cache.borrow().entries.get(&cache_key).cloned();
+        if let Some(cached) = cached {
+            return Ok(cached);
+        }
+
+        let in_repo = is_inside_work_tree(&*self.runner, cwd).await;
+        let ref_turn_counts = if in_repo { self.list_ref_turn_counts(thread_id, cwd).await? } else { vec![] };
+        let available_turn_count = ref_turn_counts.iter().copied().fold(0, i64::max);
+        // A turn above the thread's highest checkpoint is a 404, not an empty diff.
+        if to_turn_count > available_turn_count {
+            return Err(CheckpointTurnRangeError::new(to_turn_count, available_turn_count).into());
+        }
+        if !ref_turn_counts.contains(&to_turn_count) {
+            return Err(CheckpointRefUnavailableError::new(to_turn_count, CheckpointDiffSide::To).into());
+        }
+
+        let to_ref = checkpoint_ref_for_thread_turn(thread_id, to_turn_count)?;
+        // 404 is reserved for a turn ABOVE the highest checkpoint. A turn at or below it whose baseline is simply gone (git was initialised
+        // during the turn, or the 200-ref cap pruned it) still has a real answer: diff it against HEAD, and against the empty tree when there is
+        // not even a HEAD. (T3 does the same through `diffCheckpoints({fallbackFromToHead})`.)
+        let from_revision = if ref_turn_counts.contains(&from_turn_count) {
+            format!("{}^{{commit}}", checkpoint_ref_for_thread_turn(thread_id, from_turn_count)?)
+        } else {
+            self.baseline_fallback_revision(cwd).await?
+        };
+        let mut args = args(&["diff", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]);
+        if ignore_whitespace {
+            args.push("--ignore-all-space".to_owned());
+        }
+        args.extend([from_revision, format!("{to_ref}^{{commit}}")]);
+        let result = self
+            .runner
+            .run(GitRunInput {
+                operation: "checkpoints.diff".to_owned(),
+                cwd: cwd.clone(),
+                args,
+                max_output_bytes: Some(CHECKPOINT_DIFF_MAX_OUTPUT_BYTES),
+                output_mode: Some(GitOutputMode::Truncate),
+                append_truncation_marker: true,
+                ..Default::default()
+            })
+            .await?;
+
+        self.diff_cache.borrow_mut().insert(cache_key, result.stdout.clone());
+        Ok(result.stdout)
     }
+
     async fn prune_above(&self, input: PruneAboveInput) -> Result<()> {
-        todo!()
+        let PruneAboveInput { thread_id, cwd, target_turn_count, dropped_turn_counts } = &input;
+        // A revert truncates the conversation, and a turn that was in flight when it happened is now a turn that no longer exists (E2E #E8: its
+        // late capture otherwise lands a `thread.turn-diff-completed` above the revert target and visibly undoes the rewind in the head).
+        // Remember exactly those ids, ids we positively know were started before the revert, and refuse their completion checkpoints. An id we
+        // never saw start is left alone, so no legitimate capture is lost.
+        let started = self.started_turns.borrow_mut().remove(thread_id);
+        if let Some(started) = started {
+            remember(&self.truncated_turns, thread_id, &started);
+        }
+        if !is_inside_work_tree(&*self.runner, cwd).await {
+            return Ok(());
+        }
+        let turn_counts = self.list_ref_turn_counts(thread_id, cwd).await?;
+        // Above the target, plus the dropped turns' own counts: a thread written before checkpoints were numbered by turn order carries dense
+        // counts, so the 28th turn of a resumed thread can own `turn/2`, well below any target that drops it.
+        let dropped = dropped_turn_counts.as_deref().unwrap_or_default();
+        let doomed = refs_of(thread_id, turn_counts.into_iter().filter(|count| count > target_turn_count || dropped.contains(count)))?;
+        self.delete_refs(thread_id, cwd, &doomed).await?;
+        self.drop_cache(thread_id);
+        Ok(())
     }
+
     async fn delete_thread_refs(&self, input: DeleteThreadRefsInput) -> Result<()> {
-        todo!()
+        let DeleteThreadRefsInput { thread_id, cwd } = &input;
+        // Per-thread memory goes whatever git says: the thread is being deleted, so nothing may keep growing on its behalf.
+        self.started_turns.borrow_mut().remove(thread_id);
+        self.completed_turns.borrow_mut().remove(thread_id);
+        self.truncated_turns.borrow_mut().remove(thread_id);
+        if !is_inside_work_tree(&*self.runner, cwd).await {
+            return Ok(());
+        }
+        let refs = self.list_ref_names(thread_id, cwd).await?;
+        self.delete_refs(thread_id, cwd, &refs).await?;
+        self.drop_cache(thread_id);
+        Ok(())
     }
+}
+
+fn refs_of(thread_id: &str, turn_counts: impl Iterator<Item = i64>) -> Result<Vec<String>> {
+    turn_counts.map(|turn_count| checkpoint_ref_for_thread_turn(thread_id, turn_count)).collect()
 }
 
 /// [`Checkpoints`] behind the seam: each call starts at once and runs to its end whoever awaits it.
@@ -237,7 +663,66 @@ impl CheckpointService for SharedCheckpoints {
     }
 }
 
+/// TS `defaultClock`.
+struct DefaultClock;
+impl Clock for DefaultClock {
+    fn now(&self) -> Date {
+        Date::now()
+    }
+    fn now_iso(&self) -> String {
+        rt::date::now_iso()
+    }
+}
+
+/// boxes (spec 2026-10-19 §8.5): a box project's git runs in its box, and its refs live in the box's repository. Picked per command by its
+/// `cwd`, so every step of the service is unchanged.
+struct PickingRunner {
+    local: Rc<dyn GitRunner>,
+    runner_for: Option<GitRunnerFor>,
+}
+impl PickingRunner {
+    /// The runner of a repository elsewhere; `None` is the local one.
+    async fn elsewhere(&self, cwd: &str) -> Option<Rc<dyn GitRunner>> {
+        match &self.runner_for {
+            Some(runner_for) => runner_for(cwd.to_owned()).await.unwrap_or(None),
+            None => None,
+        }
+    }
+}
+#[async_trait(?Send)]
+impl GitRunner for PickingRunner {
+    async fn run(&self, input: GitRunInput) -> Result<GitRunResult> {
+        let runner = self.elsewhere(&input.cwd).await.unwrap_or_else(|| self.local.clone());
+        runner.run(input).await
+    }
+    async fn files_for(&self, cwd: &str) -> Result<Option<Rc<dyn GitRunnerFiles>>> {
+        match self.elsewhere(cwd).await {
+            Some(runner) => runner.files_for(cwd).await,
+            None => Ok(None),
+        }
+    }
+}
+
 /// A checkpoint service with its own git permit pool: the host builds one.
 pub fn create_checkpoint_service(options: CheckpointServiceOptions) -> Rc<dyn CheckpointService> {
-    todo!()
+    let CheckpointServiceOptions { git_env, runner_for, clock, log } = options;
+    let home_dirs = ["HOME", "USERPROFILE"].iter().filter_map(|key| git_env.get(*key)).filter(|dir| str16::len(dir) > 1).cloned().collect();
+    let local = create_git_runner(GitRunnerOptions { git_env, ..Default::default() });
+    Rc::new(SharedCheckpoints(Rc::new(Checkpoints {
+        runner: Rc::new(PickingRunner { local, runner_for }),
+        clock: clock.unwrap_or_else(|| Rc::new(DefaultClock)),
+        log: log.unwrap_or_else(|| Rc::new(|_, _| {})),
+        home_dirs,
+        diff_cache: RefCell::default(),
+        started_turns: RefCell::default(),
+        completed_turns: RefCell::default(),
+        truncated_turns: RefCell::default(),
+    })))
 }
+
+#[cfg(test)]
+#[path = "box_runner_test.rs"]
+mod box_runner_test;
+#[cfg(test)]
+#[path = "service_test.rs"]
+mod service_test;
