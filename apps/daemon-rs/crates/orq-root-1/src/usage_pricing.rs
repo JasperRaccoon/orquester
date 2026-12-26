@@ -6,7 +6,9 @@
 //! [`usage_pricing_revision`] tells the scanners when to.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{UsageBuiltinPrice, UsageCostParts, UsageModelRates, UsageSpeed};
+use rt::{intl, num, sort, str16};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 struct BuiltinEntry {
@@ -102,13 +104,47 @@ static BUILTIN: LazyLock<IndexMap<&'static str, BuiltinEntry>> = LazyLock::new(|
 /// Picker slugs that name a family, not a model: which generation ran is unknown.
 const AMBIGUOUS: &[&str] = &["opus", "sonnet", "haiku", "fable", "default", "<synthetic>", "synthetic", "unknown"];
 
+fn without_context_tag(model: &str) -> String {
+    rt::re!(r"\[[^\]]*\]$").replace(model, "")
+}
+
+/// Whether what follows a key and its `-` still names the same model: dash-separated date and version stamps (`20260115`,
+/// `2025-09-29`, `0309`, a `05-20` month-day, a `09-2025` month-year) and release labels. A name part (`mini`, `pro`,
+/// `codex-mini`) or a short minor version (`claude-opus-5-6` is not `claude-opus-5`) is another model with other prices.
+fn is_version_suffix(suffix: &str) -> bool {
+    rt::re!(
+        r"^(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{4}|\d{2}-\d{2}|\d{4,}|preview|latest|exp|experimental|beta|reasoning|non-reasoning)(?:-(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{4}|\d{2}-\d{2}|\d{4,}|preview|latest|exp|experimental|beta|reasoning|non-reasoning))*$"
+    )
+    .test(suffix)
+}
+
+fn lookup_key(model: &str) -> Option<&'static str> {
+    if model.is_empty() || AMBIGUOUS.contains(&model) {
+        return None;
+    }
+    if let Some((key, _)) = BUILTIN.get_key_value(model) {
+        return Some(key);
+    }
+    let mut best: Option<&'static str> = None;
+    for key in BUILTIN.keys() {
+        if best.is_some_and(|best| key.len() <= best.len()) {
+            continue;
+        }
+        if model.strip_prefix(key).and_then(|rest| rest.strip_prefix('-')).is_some_and(is_version_suffix) {
+            best = Some(key);
+        }
+    }
+    best
+}
+
 /// The built-in table key a raw model id resolves to. Transcripts record versioned ids (`claude-opus-4-8-20260115`) that never
 /// equal the bare keys: after the exact key, the longest key the id starts with (followed by `-` and only version stamps) wins,
 /// which absorbs date and `-preview` suffixes but never prices `gpt-5-mini` as `gpt-5`. A trailing context tag
 /// (`claude-opus-4-8[1m]`) bills at the model's standard rates. A provider-qualified id (`anthropic/claude-sonnet-4-5`) falls
 /// back to its last segment.
 pub fn resolve_pricing_key(raw: &str) -> Option<&'static str> {
-    todo!()
+    let model = without_context_tag(str16::trim(raw)).to_lowercase();
+    lookup_key(&model).or_else(|| lookup_key(model.rsplit_once('/')?.1))
 }
 
 // --- the user's prices --------------------------------------------------------
@@ -144,17 +180,46 @@ pub fn usage_pricing_revision() -> i64 {
 /// The model a raw id is counted as after the user's "map to" aliases (chains followed); `None` for the installed ones. A
 /// chain that runs into a cycle is ignored as a whole: the id stays itself.
 pub fn canonical_model(model: &str, aliases: Option<&IndexMap<String, String>>) -> String {
-    todo!()
+    let follow = |aliases: &IndexMap<String, String>| {
+        let start = str16::trim(model);
+        let mut current = start;
+        let mut seen = HashSet::from([current]);
+        while let Some(next) = aliases.get(current) {
+            if !seen.insert(next) {
+                return start.to_owned();
+            }
+            current = next;
+        }
+        current.to_owned()
+    };
+    match aliases {
+        Some(aliases) => follow(aliases),
+        None => CONFIG.with_borrow(|config| follow(&config.aliases)),
+    }
 }
 
 /// True when the aliases (as a graph) contain a cycle.
 pub fn aliases_have_cycle(aliases: &IndexMap<String, String>) -> bool {
-    todo!()
+    aliases.iter().any(|(from, to)| {
+        let mut seen = HashSet::from([from]);
+        let mut current = Some(to);
+        while let Some(model) = current {
+            if !seen.insert(model) {
+                return true;
+            }
+            current = aliases.get(model);
+        }
+        false
+    })
 }
 
 /// The user's override for a model: exact trimmed id, then the id without a context tag or date suffix.
 pub fn override_for(model: &str) -> Option<UsageModelRates> {
-    todo!()
+    let id = str16::trim(model);
+    CONFIG.with_borrow(|config| {
+        let exact = config.overrides.get(id);
+        exact.or_else(|| config.overrides.get(&rt::re!(r"-\d{8}$").replace(&without_context_tag(id), ""))).cloned()
+    })
 }
 
 /// Fully resolved per-1M rates (no optional fields).
@@ -165,6 +230,18 @@ pub struct Rates {
     pub cache_read: f64,
     pub cache_write5m: f64,
     pub cache_write1h: f64,
+}
+
+/// Omitted cache rates: reads and writes at the input rate, 1h writes at the 5m rate.
+fn complete(rates: &UsageModelRates) -> Rates {
+    let cache_write5m = rates.cache_write5m.unwrap_or(rates.input);
+    Rates {
+        input: rates.input,
+        output: rates.output,
+        cache_read: rates.cache_read.unwrap_or(rates.input),
+        cache_write5m,
+        cache_write1h: rates.cache_write1h.unwrap_or(cache_write5m),
+    }
 }
 
 rt::string_enum! {
@@ -183,7 +260,24 @@ pub struct ModelRates {
 /// override's omitted cache rates inherit the built-in rate of the same model, else reads and writes bill at the input rate and
 /// 1h writes at the 5m rate; overrides have no speed tiers.
 pub fn rates_for(model: &str, speed: UsageSpeed) -> Option<ModelRates> {
-    todo!()
+    let builtin = resolve_pricing_key(model).and_then(|key| BUILTIN.get(key));
+    if let Some(own) = override_for(model) {
+        let inherited = builtin.map(|entry| &entry.rates);
+        let rates = complete(&UsageModelRates {
+            cache_read: own.cache_read.or_else(|| inherited?.cache_read),
+            cache_write5m: own.cache_write5m.or_else(|| inherited?.cache_write5m),
+            cache_write1h: own.cache_write1h.or_else(|| inherited?.cache_write1h),
+            ..own
+        });
+        return Some(ModelRates { rates, source: UsageRateSource::Override });
+    }
+    let builtin = builtin?;
+    let tier = match speed {
+        UsageSpeed::Standard => None,
+        UsageSpeed::Fast => builtin.fast.as_ref(),
+        UsageSpeed::Ultrafast => builtin.ultrafast.as_ref(),
+    };
+    Some(ModelRates { rates: complete(tier.unwrap_or(&builtin.rates)), source: UsageRateSource::Builtin })
 }
 
 /// Token sums to price.
@@ -210,7 +304,22 @@ pub struct PricedSlice {
 
 /// Price token sums of one model (after aliasing) at one speed tier; `None` when it has no price.
 pub fn price_slice(model: &str, speed: UsageSpeed, tokens: &SliceTokens) -> Option<PricedSlice> {
-    todo!()
+    let ModelRates { rates: r, source } = rates_for(model, speed)?;
+    let per = |n: i64, rate: f64| (n as f64 / 1_000_000.0) * rate;
+    let write1h = tokens.cache_write.min(tokens.cache_write1h);
+    let write5m = tokens.cache_write - write1h;
+    let parts = UsageCostParts {
+        input: per(tokens.input, r.input),
+        cache_read: per(tokens.cache_read, r.cache_read),
+        cache_write: per(write5m, r.cache_write5m) + per(write1h, r.cache_write1h),
+        output: per(tokens.output, r.output),
+    };
+    Some(PricedSlice {
+        cost_usd: parts.input + parts.cache_read + parts.cache_write + parts.output,
+        parts,
+        cache_savings_usd: per(tokens.cache_read, num::max(0.0, r.input - r.cache_read)),
+        rate_source: source,
+    })
 }
 
 /// What [`estimate_cost_parts`] answers, in USD.
@@ -225,10 +334,20 @@ pub struct EstimatedCostParts {
 /// The popover's and MCP's cost split for a raw model id (aliases and overrides applied), standard tier. `None` for a model
 /// with no price.
 pub fn estimate_cost_parts(model: &str, tok: &SliceTokens) -> Option<EstimatedCostParts> {
-    todo!()
+    let UsageCostParts { input, output, cache_read, cache_write } = price_slice(&canonical_model(model, None), UsageSpeed::Standard, tok)?.parts;
+    Some(EstimatedCostParts { input, output, cache: cache_read + cache_write })
 }
 
 /// The built-in table by model name, for the price editor's placeholders.
 pub fn pricing_table() -> Vec<UsageBuiltinPrice> {
-    todo!()
+    let mut rows: Vec<UsageBuiltinPrice> = BUILTIN
+        .iter()
+        .map(|(model, entry)| UsageBuiltinPrice { model: (*model).into(), rates: entry.rates.clone(), fast: entry.fast.clone(), ultrafast: entry.ultrafast.clone() })
+        .collect();
+    sort::sort_by(&mut rows, |a, b| intl::locale_compare(&a.model, &b.model));
+    rows
 }
+
+#[cfg(test)]
+#[path = "usage_pricing_test.rs"]
+mod usage_pricing_test;
