@@ -2273,6 +2273,7 @@ name = "orq-api-agent-chat-11"
 version = "0.0.0"
 dependencies = [
  "indexmap",
+ "orq-api-1",
  "orq-api-agent-chat-1",
  "orq-api-agent-chat-10",
  "orq-api-agent-chat-2",
