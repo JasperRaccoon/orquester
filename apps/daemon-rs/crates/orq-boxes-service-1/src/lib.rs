@@ -21,6 +21,14 @@ pub mod boxes {
         pub mod placement;
         pub mod projects;
         pub mod settings;
+        /// `toolchain.rs` itself is in `orq-root-4`.
+        #[cfg(test)]
+        mod toolchain_test;
+    }
+    /// Only a test over every provider's adapter: it needs this crate's `CONTAINER_PROVIDERS`.
+    #[cfg(test)]
+    mod providers {
+        mod bootstrap_size_test;
     }
     pub mod tailscale {
         pub mod keys;

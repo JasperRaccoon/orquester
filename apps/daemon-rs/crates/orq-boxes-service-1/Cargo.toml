@@ -23,6 +23,8 @@ orq-root-4.workspace = true
 orq-root-5.workspace = true
 
 [dev-dependencies]
+orq-boxes-temporary-1.workspace = true
+yaml-js.workspace = true
 
 [lints]
 workspace = true
