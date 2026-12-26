@@ -477,3 +477,17 @@ fn a_seed_with_no_stamps_stays_conservative() {
     );
     assert_eq!(pending.approvals, []);
 }
+
+/// An option whose warning is not text is malformed (null too, which is not absent), and an approval left with no option has
+/// no `options` at all, so the client shows its default buttons.
+#[test]
+fn an_option_with_a_malformed_warning_is_dropped() {
+    reset_activity_ids();
+    let approval = |options: Value| {
+        let row = activity("approval.requested", json!({ "requestId": "r1", "requestType": "permission_approval", "options": options }));
+        wire(&derive(&[row]).approvals[0]).get("options").cloned()
+    };
+    let kept = json!({ "decision": "accept", "label": "", "warning": "" });
+    assert_eq!(approval(json!([{ "decision": "accept", "label": "Yes", "warning": null }, kept])), Some(json!([kept])));
+    assert_eq!(approval(json!([{ "decision": "decline", "label": "No", "warning": 1 }, "accept"])), None);
+}
