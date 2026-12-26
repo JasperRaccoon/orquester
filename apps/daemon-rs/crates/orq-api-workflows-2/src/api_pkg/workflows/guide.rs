@@ -589,10 +589,31 @@ pub static WORKFLOW_RECIPES: LazyLock<Vec<WorkflowRecipe>> = LazyLock::new(|| {
 
 /// Sections as markdown bullets: `- Title — term: text …`.
 pub fn render_workflow_guide_sections(sections: &[WorkflowGuideSection]) -> String {
-    todo!()
+    sections
+        .iter()
+        .map(|section| {
+            let items: Vec<_> = section
+                .items
+                .iter()
+                .map(|item| match &item.term {
+                    Some(term) => format!("`{term}`: {}", item.text),
+                    None => item.text.clone(),
+                })
+                .collect();
+            format!("- {} — {}", section.title, items.join(" "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// One recipe: its notes (and a client's own, e.g. the MCP's tool hints; none: `&[]`), then its nodes and edges as one line of JSON.
 pub fn render_workflow_recipe(recipe: &WorkflowRecipe, extra_notes: &[&str]) -> String {
-    todo!()
+    #[derive(Serialize)]
+    struct Graph<'a> {
+        nodes: &'a [WorkflowPatchNodeInput],
+        edges: &'a [WorkflowEdgeInput],
+    }
+    let notes: Vec<_> = recipe.notes.iter().map(String::as_str).chain(extra_notes.iter().copied()).collect();
+    let graph = rt::json::stringify(&Graph { nodes: &recipe.nodes, edges: &recipe.edges });
+    format!("### {}\n\n{}\n\n{graph}\n", recipe.title, notes.join(" "))
 }
