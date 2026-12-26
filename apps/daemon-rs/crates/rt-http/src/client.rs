@@ -78,6 +78,8 @@ pub struct RequestOptions {
     /// `setDefaultHeaders: false`: no `Host`, `Connection`, `Content-Length` or `Transfer-Encoding` of its own.
     pub no_default_headers: bool,
     pub high_water_mark: Option<usize>,
+    /// `defaultPort`: the port left out of `Host`; the agent's when `None`.
+    pub default_port: Option<u16>,
     /// Makes the connection instead of an agent.
     pub create_connection: Option<CreateConnection>,
     /// `ca`, `servername`, `rejectUnauthorized`… for `https`.
@@ -250,7 +252,7 @@ impl ClientRequest {
         if protocol != expected {
             return Err(invalid_protocol(&protocol, expected));
         }
-        let default_port = agent.as_ref().map(|a| if a.is_https() { 443 } else { 80 });
+        let default_port = options.default_port.or_else(|| agent.as_ref().map(|a| if a.is_https() { 443 } else { 80 }));
         let port = options.port.filter(|p| *p != 0).or(default_port).unwrap_or(80);
         let full = |h: Option<String>| h.filter(|h| !h.is_empty());
         let host = full(options.hostname).or(full(options.host)).unwrap_or_else(|| "localhost".into());

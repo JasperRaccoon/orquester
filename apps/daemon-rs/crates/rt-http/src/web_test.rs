@@ -41,7 +41,7 @@ fn clean(text: &str) -> String {
     out + rest
 }
 fn shape(e: &Error) -> Value {
-    let mut out = json!({"name": e.name(), "message": clean(&e.message()), "code": e.code()});
+    let mut out = json!({"name": e.name(), "message": clean(e.message()), "code": e.code()});
     // A DOMException's number.
     if out["name"] == "AbortError" && out["code"] == "ABORT_ERR" {
         out["code"] = json!(20);
@@ -82,7 +82,7 @@ async fn play(s: net::Socket, reply: Vec<Value>) {
             }
             step => match step[0].as_str().unwrap() {
                 "repeat" => {
-                    s.write(repeated(&step));
+                    s.write(repeated(step));
                 }
                 "base64" => {
                     s.write(base64::decode(step[1].as_str().unwrap()));
@@ -572,7 +572,7 @@ fn every_agent_goes_through_the_override() {
         let refuse: Connect = Connect::with(|_, callback| callback(Err(Error::new("really asked"))));
         let agent = Agent::new(AgentOptions { connect: refuse, ..Default::default() });
         let e = undici::request("https://acme.com/", RequestOptions { dispatcher: Some(agent.into()), ..Default::default() }).await.unwrap_err();
-        assert_eq!((e.message().as_ref(), asked.borrow().len()), ("really asked", 2));
+        assert_eq!((e.message(), asked.borrow().len()), ("really asked", 2));
     });
 }
 

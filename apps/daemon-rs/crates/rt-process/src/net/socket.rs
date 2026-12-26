@@ -5,7 +5,7 @@ use crate::dns::LookupFunction;
 use crate::errors::{coded, io_exception};
 use rt_core::abort::AbortSignal;
 use rt_core::events::{Emitter, Subscription};
-use rt_core::promise::{Deferred, Promise};
+use rt_core::promise::{Deferred, Promise, after_microtasks};
 use rt_core::time::{Timer, set_timeout};
 use rt_core::{Error, Result, next_tick};
 use rt_fs::stream::{AnyStream, Bytes, Callback, Duplex, DuplexOptions, IntoChunk};
@@ -494,6 +494,7 @@ impl Inner {
     async fn read_loop(self: &Rc<Self>, this: &Duplex, stream: Weak<Stream>) {
         thread_local!(static SCRATCH: RefCell<Vec<u8>> = RefCell::new(vec![0; 65536]));
         let gone = self.gone();
+        let mut had_data = false;
         loop {
             // Only the socket owns the connection: a destroy closes it whatever is waiting on it.
             let ready = poll_fn(|cx| stream.upgrade().map_or(Poll::Ready(None), |s| s.poll_readable(cx).map(Some)));
@@ -508,6 +509,14 @@ impl Inner {
             };
             match got {
                 Ok(chunk) if chunk.is_empty() => {
+                    // The end is read a turn after the last data, whose `setImmediate`s ran by then.
+                    if had_data {
+                        tokio::select! {
+                            biased;
+                            _ = gone.clone() => return,
+                            () = after_microtasks(16) => {}
+                        }
+                    }
                     self.touch();
                     self.ended.set(true);
                     this.push_eof();
@@ -518,6 +527,7 @@ impl Inner {
                     self.touch();
                     self.bytes_read.set(self.bytes_read.get() + chunk.len() as u64);
                     self.asked.set(false);
+                    had_data = true;
                     if !this.push(chunk) && !self.asked.get() {
                         return;
                     }

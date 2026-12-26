@@ -123,11 +123,9 @@ async fn stream(p: Value) -> Value {
         });
     };
     flush(false);
-    let mut n = 0;
-    for o in list(&p["ops"]) {
+    for (n, o) in list(&p["ops"]).iter().enumerate() {
         let op = o[0].as_str().unwrap();
         let id = format!("{op} {n}");
-        n += 1;
         let reader = readers.get(o[1].as_u64().unwrap_or(0) as usize).cloned();
         match op {
             "turn" => {

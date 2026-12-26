@@ -286,6 +286,19 @@ impl Zlib {
     pub fn write(&mut self, chunk: impl AsRef<[u8]>) -> Result<Vec<Bytes>> {
         self.run(chunk.as_ref(), self.flush)
     }
+    /// `write(chunk)` for a `data` listener that may have had enough: `each` gets every chunk as it is made, and the
+    /// rest is never made once it returns false. False when it was stopped.
+    pub fn write_each(&mut self, chunk: impl AsRef<[u8]>, mut each: impl FnMut(Bytes) -> bool) -> Result<bool> {
+        let mut input = Input::new(chunk.as_ref(), self.flush);
+        while !input.done {
+            if let Some(out) = self.step(&mut input)?
+                && !each(out)
+            {
+                return Ok(false);
+            }
+        }
+        self.failed.clone().map_or(Ok(true), Err)
+    }
     /// `flush(kind)`; `None` is a full flush.
     pub fn flush(&mut self, kind: Option<i32>) -> Result<Vec<Bytes>> {
         let kind = ranged(kind, "kind", 0, self.flush_bound, self.full_flush)?;

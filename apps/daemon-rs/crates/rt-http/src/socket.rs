@@ -28,6 +28,8 @@ pub(crate) struct Inner {
     pub free: Emitter<()>,
     pub agent_remove: Emitter<()>,
     pub had_error: Cell<bool>,
+    /// A WebSocket took it (ws's mark on the socket).
+    pub websocket: Cell<bool>,
     /// What watches the connection while no request is on it.
     pub guards: RefCell<Vec<Subscription>>,
 }
@@ -101,6 +103,7 @@ impl Socket {
             free: Emitter::new(),
             agent_remove: Emitter::new(),
             had_error: Cell::new(false),
+            websocket: Cell::new(false),
             guards: RefCell::default(),
         }))
     }
@@ -111,6 +114,15 @@ impl Socket {
         let s: Self = Duplex::new(o).into();
         *s.0.remote.borrow_mut() = Some(remote_address.into());
         s
+    }
+    /// Whether a WebSocket is on it.
+    #[doc(hidden)]
+    pub fn has_websocket(&self) -> bool {
+        self.0.websocket.get()
+    }
+    #[doc(hidden)]
+    pub fn set_websocket(&self, on: bool) {
+        self.0.websocket.set(on);
     }
     /// `a === b`.
     pub fn is_same(&self, other: &Socket) -> bool {
