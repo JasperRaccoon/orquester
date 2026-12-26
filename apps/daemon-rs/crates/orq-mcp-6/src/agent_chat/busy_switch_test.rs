@@ -56,9 +56,7 @@ struct Harness {
 
 /// A chat of `ref_id` reading `fields`.
 fn harness(ref_id: &str, fields: AgentChatSessionSummaryFields) -> Harness {
-    let h = harness_of(chat_with(chat_input(ref_id, "acc1")), Some(fields));
-    h.log.borrow_mut().clear();
-    h
+    harness_of(chat_with(chat_input(ref_id, "acc1")), Some(fields))
 }
 
 fn harness_of(chat: Rc<ChatSessionManager>, fields: Option<AgentChatSessionSummaryFields>) -> Harness {

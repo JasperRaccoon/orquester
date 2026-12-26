@@ -282,7 +282,7 @@ async fn a_failed_page_read_is_never_an_error() {
 /// a page's rows without the fields the transcript reads are dropped, never read into a failed call; bounds that are not the host's read
 /// nothing
 ///
-/// Of the bounds, the one [`ThreadHistoryBounds`] can hold: an ordinal that is none.
+/// Not `indexed: "yes"` (NOT_PORTED.md).
 #[rt::test]
 async fn unreadable_rows_are_dropped() {
     let t = thread(10);
@@ -304,10 +304,14 @@ async fn unreadable_rows_are_dropped() {
     assert_eq!(ids_of(&whole.snapshot.items), ids_of(&t.rows_of(5, 10)), "the well-formed rows, in log order");
     assert_eq!((&whole.snapshot.checkpoints, whole.unavailable), (&vec![], None));
 
-    let quiet = host(vec![]);
-    let unplaced = t.holding(t.rows_of(8, 10), ThreadHistoryBounds { oldest_retained_ordinal: None, ..t.bounds(8) });
-    assert_eq!(left(&quiet, &unplaced, 1, 10, None).await, None);
-    assert_eq!(history_calls(&quiet), 0);
+    for over in [json!({ "hasOlder": 1 }), json!({ "oldestRetainedOrdinal": "8" })] {
+        let quiet = host(vec![]);
+        let mut bounds = json::to_value(&t.bounds(8));
+        json::spread(bounds.as_object_mut().unwrap(), &over);
+        let odd = t.holding(t.rows_of(8, 10), json::from_value(bounds).unwrap());
+        assert_eq!(left(&quiet, &odd, 1, 10, None).await, None, "{over}");
+        assert_eq!(history_calls(&quiet), 0, "{over}");
+    }
 }
 
 /// a host without a usable index: the range's turns with no row in the window are named, and nothing is read

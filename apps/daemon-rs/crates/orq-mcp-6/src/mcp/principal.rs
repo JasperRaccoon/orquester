@@ -111,9 +111,9 @@ pub fn register_remote_field_stripping(app: &Fastify) {
         [(turn, strip_remote_turn_fields), (merge_back, strip_remote_merge_back_fields), (interrupt, strip_remote_interrupt_fields)];
     app.pre_validation(move |request, _reply| {
         if request.method() == "POST"
-            && let Some(body @ Value::Object(_)) = request.body_value()
             && let Some(route) = request.route_options().url
             && let Some((_, strip)) = strips.iter().find(|(pattern, _)| *pattern == route)
+            && let Some(body @ Value::Object(_)) = request.body_value()
         {
             request.set_body(strip(body));
         }
