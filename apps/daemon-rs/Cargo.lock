@@ -2634,6 +2634,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "fastify",
+ "futures",
  "indexmap",
  "orq-agent-chat-2",
  "orq-api-5",
@@ -3247,6 +3248,8 @@ dependencies = [
 name = "orq-mcp-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
@@ -3254,6 +3257,7 @@ dependencies = [
  "orq-config-3",
  "orq-contracts-1",
  "orq-mcp-1",
+ "orq-mcp-2",
  "orq-root-1",
  "orq-workflows-1",
  "rt",
@@ -3579,6 +3583,10 @@ dependencies = [
 name = "orq-root-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "futures",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
@@ -3587,6 +3595,9 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "transcribe",
+ "ws",
+ "zod",
 ]
 
 [[package]]
