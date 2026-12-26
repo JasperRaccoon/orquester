@@ -2174,3 +2174,7 @@ impl BoxConfigSync for BoxConfigSyncService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "config_sync_test.rs"]
+mod config_sync_test;

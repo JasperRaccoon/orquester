@@ -1121,3 +1121,7 @@ impl BoxTranscriptSync for BoxTranscriptSyncService {
         self.queued(box_id, async move { me.pull_now(&id, &request, &signal).await }).await
     }
 }
+
+#[cfg(test)]
+#[path = "transcripts_test.rs"]
+mod transcripts_test;
