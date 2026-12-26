@@ -37,7 +37,7 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{
 };
 use orq_agent_host_server_1::agent_host::server::http_server::{AgentHostServer, AgentHostServerOptions, create_agent_host_server};
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, agent_host_auth_value};
-use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
 use orq_api_5::api_pkg::{CreateSessionProfileRequest, SESSION_PROFILE_AGENTS, SessionProfileAgentId, SessionSummary};
 use orq_config_3::config_pkg::{agent_host_socket_path, agent_host_token_path, parse_sessions_config};
 use orq_session_profiles_1::session_profiles::manifest::codex::CodexPreparedSection;
@@ -52,7 +52,7 @@ use rt::testing::fixture_path;
 use rt::{Env, fs};
 use std::cell::OnceCell;
 
-use SessionProfileAgentId::{Claude, Codex, Grok, Opencode};
+use orq_api_5::api_pkg::AgentProfileAgentId::{Claude, Codex, Grok, Opencode};
 
 const HOST_TOKEN: &str = "integration-token";
 /// A managed account per agent; OpenCode chats run on the System identity ("").
@@ -248,6 +248,11 @@ impl SummaryPush for Silent {
     async fn notify_structural(&self, _: &SessionSummary, _: ChatPushType) {}
 }
 
+impl ProfileLogger for Silent {
+    fn info(&self, _: &str) {}
+    fn warn(&self, _: &str) {}
+}
+
 /// The leases of the chat service, which is made after the lifecycle that asks for them.
 #[derive(Default)]
 struct ChatLeases(OnceCell<Rc<AgentChatService>>);
@@ -280,6 +285,7 @@ impl Daemon {
                 agent => Some(format!("/usr/bin/{}", agent.as_str())),
             })),
             leases: Some(leases.clone()),
+            logger: Some(Rc::new(Silent)),
             ..SessionProfileLifecycleOptions::new(
                 world.appdir.clone(),
                 store.clone(),
@@ -426,7 +432,7 @@ impl Host {
         Self { test, server }
     }
     async fn stop(&self) {
-        self.server.close().await.unwrap();
+        self.server.close().await;
         self.test.stop().await.unwrap();
     }
 }
@@ -471,7 +477,7 @@ impl Machine {
     }
     fn resume_cursor(&self, thread_id: &str) -> Value {
         let bindings = self.host.test.store.bindings.borrow();
-        bindings.get(thread_id).and_then(|binding| binding.resume_cursor.clone()).expect("the first turn learned a resume cursor")
+        bindings.get(thread_id).map(|binding| binding.resume_cursor.clone()).filter(rt::json::truthy).expect("the first turn learned a resume cursor")
     }
     /// Its `StartSessionInput`s, as JSON.
     fn starts(&self, thread_id: &str) -> Vec<Value> {

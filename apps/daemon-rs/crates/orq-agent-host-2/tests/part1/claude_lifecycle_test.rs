@@ -366,7 +366,7 @@ struct HarnessOptions {
     node_options: Option<&'static str>,
 }
 
-/// The injected clock: 2026-09-21, moved by [`Harness::advance`] alone.
+/// The injected clock: 2026-09-21, moved by the harness alone.
 struct TestClock(Cell<i64>);
 impl Clock for TestClock {
     fn now(&self) -> Date {
@@ -501,6 +501,11 @@ impl Harness {
         self.clock.0.set(self.clock.0.get() + ms);
         rt::time::advance(ms.unsigned_abs()).await;
     }
+    /// Lets the file operations under way finish: a paused clock moves only once nothing is running, so this returns a millisecond later.
+    async fn settle_files(&self) {
+        rt::time::sleep(1).await;
+        self.clock.0.set(self.clock.0.get() + 1);
+    }
     async fn initialized(&self) {
         let peer = self.first_peer.clone().await;
         peer.initialized.promise().await;
@@ -579,10 +584,6 @@ impl Harness {
 /// Lets what is under way settle.
 async fn drain() {
     after_microtasks(100).await;
-}
-/// Lets the file operations under way finish: a paused clock moves only once nothing is running, so this returns a millisecond of timers later.
-async fn settle_files() {
-    rt::time::sleep(1).await;
 }
 
 const THREAD: &str = "thread-1";
@@ -2559,7 +2560,7 @@ async fn a_background_shells_output_is_tailed_and_drained_before_its_completion(
     // The file grows between polls; each poll ships only what was appended.
     append(&output, "ok 1 - first\n");
     let seen = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
     let first = h.wait_for_after("content.delta", seen).await;
     assert_eq!(first["itemId"], SHELL_ITEM);
@@ -2569,7 +2570,7 @@ async fn a_background_shells_output_is_tailed_and_drained_before_its_completion(
 
     append(&output, "ok 2 - second\n");
     let seen = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
     let second = h.wait_for_after("content.delta", seen).await;
     assert_eq!(second["payload"]["delta"], "ok 2 - second\n", "only the appended bytes");
@@ -2593,9 +2594,9 @@ async fn a_background_shells_output_is_tailed_and_drained_before_its_completion(
     // The tail is over: a later poll adds nothing, even if the file grows.
     append(&output, "late\n");
     let after = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(h.events.borrow()[after..], [] as [Value; 0]);
     h.close().await;
 }
@@ -2627,7 +2628,7 @@ thread_local!(static GATES: RefCell<Vec<Rc<Gate>>> = const { RefCell::new(Vec::n
 
 /// Holds the `nth` opening from now on of a transcript: at its `stat`, which is what every reader of one does first with what it opened.
 fn hold_open(file: &str, nth: usize) -> Rc<Gate> {
-    hold(file, "stat", nth)
+    hold(file, "fstat", nth)
 }
 /// Holds the first read from now on of a file, whoever waits for its bytes still waiting.
 fn hold_read(file: &str) -> Rc<Gate> {
@@ -2699,16 +2700,16 @@ async fn an_unreadable_output_file_says_so_once_and_stops() {
     let missing = dir.join("never-created.output");
     let (h, _peer) = background_shell(&missing).await;
     let seen = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
     let notice = h.wait_for_after("content.delta", seen).await;
     let notice = str_of(&notice["payload"]["delta"]);
     assert!(notice.contains("ENOENT") && notice.contains(&missing), "{notice}");
 
     let after = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(h.events.borrow()[after..], [] as [Value; 0], "one notice, never a stream of them");
     h.close().await;
 }
@@ -2882,7 +2883,7 @@ fn goal_changes(h: &Harness, from: usize) -> Vec<String> {
     goal_rows(h, from).iter().map(|row| str_of(&row["payload"]["change"]).to_owned()).collect()
 }
 async fn settled_goal(h: &Harness, from: usize, change: &str) -> Value {
-    settle_files().await;
+    h.settle_files().await;
     drain().await;
     let goal = goal_rows(h, from).into_iter().next().unwrap_or_else(|| panic!("no goal row: {:?}", types(&h.events.borrow()[from..])));
     assert_eq!(goal["payload"]["change"], change);
@@ -2905,7 +2906,7 @@ async fn goal_turn(h: &Harness, start: StartSessionInput) -> (Rc<ScriptedQuery>,
     peer.emit(goal_output("Goal set: ship the release"));
     let set = h.wait_for_after("thread.goal.updated", before).await;
     assert_eq!(set["payload"]["change"], "set");
-    settle_files().await;
+    h.settle_files().await;
     (peer, turn)
 }
 
@@ -2962,7 +2963,7 @@ async fn a_row_of_the_goals_previous_run_never_ends_the_new_one() {
     let (peer, _) = goal_turn(&h, home.start()).await;
     home.append(&goal_sentinel());
     let before = end_goal_turn(&h, &peer).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "the old met row is behind the set point");
     h.close().await;
 }
@@ -2976,18 +2977,17 @@ async fn an_unmet_goal_waits_for_the_background_and_a_throttled_change_is_flushe
     peer.emit(goal_task_started());
     h.wait_for("task.started").await;
 
+    let emitted = h.clock.0.get();
     let before = end_goal_turn(&h, &peer).await;
     let waiting = settled_goal(&h, before, "progress").await;
     assert_eq!(waiting["payload"]["goal"]["phase"], "waiting-background");
     // The task finishes and its notification turn ends with nothing in the background, inside the 30 s window, so the phase change is deferred.
     h.turn("go on").await;
     peer.emit(with(task_ended("task-1", "completed"), json!({ "session_id": GOAL_SESSION })));
-    let deferred_at = monotonic_ms();
     let before = end_goal_turn(&h, &peer).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "throttled, not dropped");
-    // What settling the files took of the timers' time is part of the window.
-    h.advance(29_999 - (monotonic_ms() - deferred_at) as i64).await;
+    h.advance(emitted + 29_999 - h.clock.0.get()).await;
     drain().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "never before the throttle window ends");
     h.advance(1).await;
@@ -3059,7 +3059,7 @@ async fn a_verdict_written_after_the_result_is_found_by_the_re_read() {
     let h = harness().await;
     let (peer, turn) = goal_turn(&h, home.start()).await;
     let before = end_goal_turn(&h, &peer).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "the walk at the result finds no verdict yet");
     // An SDK session's transcript write queue drains ~100 ms after `result`.
     home.append(&goal_status(json!({ "met": true, "condition": "ship the release", "reason": "all green", "iterations": 2 })));
@@ -3076,10 +3076,10 @@ async fn an_impossible_verdict_found_by_the_second_re_read_is_failed() {
     let h = harness().await;
     let (peer, turn) = goal_turn(&h, home.start()).await;
     let before = end_goal_turn(&h, &peer).await;
-    settle_files().await;
+    h.settle_files().await;
 
     h.advance(300).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "not there at the first re-read either");
     let impossible = json!({ "met": false, "failed": true, "condition": "ship the release", "reason": "there is no repo", "iterations": 1 });
     home.append(&goal_status(impossible));
@@ -3097,11 +3097,11 @@ async fn a_new_turn_supersedes_a_pending_re_read() {
     let h = harness().await;
     let (peer, _) = goal_turn(&h, home.start()).await;
     let before = end_goal_turn(&h, &peer).await;
-    settle_files().await;
+    h.settle_files().await;
     let next = h.turn("keep going").await;
     home.append(&goal_met(2));
     h.advance(1_500).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "the old retry cannot complete the new turn's goal");
     peer.emit(success_result_of(GOAL_SESSION));
     let achieved = h.wait_for_after("thread.goal.updated", before).await;
@@ -3136,7 +3136,7 @@ async fn a_walk_whose_epoch_moved_ends_without_reading() {
     h.wait_for_after("thread.goal.updated", before).await;
     home.append(&goal_met(2));
     gate.release();
-    settle_files().await;
+    h.settle_files().await;
     assert!(!goal_changes(&h, before).iter().any(|change| change == "achieved"));
     let next = h.turn("keep going").await;
     let before = end_goal_turn(&h, &peer).await;
@@ -3164,7 +3164,7 @@ async fn a_read_that_fails_hands_off_to_the_next_waiting_walk() {
     second.parked().await;
     home.append(&goal_met(1));
     second.release();
-    settle_files().await;
+    h.settle_files().await;
     drain().await;
     let achieved = goal_rows(&h, before).into_iter().find(|row| row["payload"]["change"] == "achieved");
     let achieved = achieved.expect("the queued walk reads the next turn's verdict after the first read failed");
@@ -3270,7 +3270,7 @@ async fn a_slow_scan_never_resurrects_a_goal_cleared_meanwhile() {
     let cleared = h.wait_for_after("thread.goal.updated", before).await;
     assert_eq!(cleared["payload"]["change"], "cleared");
     gate.release();
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(goal_changes(&h, before), ["cleared"], "the scan still reads the goal as running, and is moot");
     h.close().await;
 }
@@ -3294,7 +3294,7 @@ async fn a_missing_transcript_leaves_the_threads_goal_alone() {
     let home = goal_home(None);
     let h = harness().await;
     h.start_with(knowing_ship(resuming_goal(&home))).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(goal_rows(&h, 0), [] as [Value; 0]);
     assert!(h.debug.0.borrow().iter().any(|line| line.contains("not there")), "{:?}", h.debug.0.borrow());
     h.close().await;
@@ -3316,7 +3316,7 @@ async fn a_lazy_recovery_compares_with_the_goal_last_reported() {
     let home = goal_home(Some(goal_sentinel()));
     let h = harness().await;
     let peer = h.start_with(knowing_ship(resuming_goal(&home))).await;
-    settle_files().await;
+    h.settle_files().await;
     h.turn("/goal fix every flaky test").await;
     peer.emit(system_init_of(GOAL_SESSION));
     peer.emit(goal_output("Goal set: fix every flaky test"));
@@ -3430,7 +3430,7 @@ async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
     ];
     append(&transcript, &rows.concat());
     let seen = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
     let call = h.wait_for_after("item.started", seen).await;
     assert_eq!(call["agentId"], WF_MEMBER);
@@ -3448,7 +3448,7 @@ async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
     let answered = json!([{ "type": "tool_result", "tool_use_id": "toolu_read", "content": "alpha" }]);
     append(&transcript, &agent_row(json!({ "type": "user", "uuid": "r3", "message": { "role": "user", "content": answered } })));
     let seen = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
     let result = h.wait_for_after("item.completed", seen).await;
     assert_eq!(result["itemId"], "toolu_read");
@@ -3470,9 +3470,9 @@ async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
     // A settled agent's transcript is not polled any more.
     append(&transcript, &agent_said("r4b", "m2b", json!({ "type": "text", "text": "after" })));
     let seen = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(h.events.borrow()[seen..], [] as [Value; 0]);
 
     peer.emit(json!({
@@ -3491,9 +3491,9 @@ async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
     // The run is over: its transcripts are not read any more.
     append(&transcript, &agent_said("r5", "m3", json!({ "type": "text", "text": "late" })));
     let after = h.seen();
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
-    settle_files().await;
+    h.settle_files().await;
     assert_eq!(h.events.borrow()[after..], [] as [Value; 0]);
     h.close().await;
 }
@@ -3520,9 +3520,9 @@ async fn a_path_outside_the_accounts_projects_is_never_tailed() {
     let member = h.wait_for("task.started").await;
     assert_eq!(member["payload"]["taskId"], WF_MEMBER);
     drain().await;
-    settle_files().await;
+    h.settle_files().await;
     h.advance(POLL_MS).await;
-    settle_files().await;
+    h.settle_files().await;
     drain().await;
     assert!(!h.events_of("item.started").iter().any(|event| event["itemId"] == "toolu_outside"));
     h.close().await;

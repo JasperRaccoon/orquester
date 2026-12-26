@@ -101,7 +101,9 @@ impl Harness {
         let (read, closed) = (state.clone(), Deferred::<()>::new());
         response.on_data(move |chunk| read.take(chunk));
         let done = closed.clone();
-        response.once_close(move || drop(done.resolve(())));
+        response.once_close(move || {
+            done.resolve(());
+        });
         Stream { request, state, closed: closed.promise() }
     }
     async fn thread(&self, thread_id: &str) -> Value {
@@ -1537,7 +1539,9 @@ async fn a_request_whose_client_goes_away_while_it_waits_at_the_threads_gate_is_
     let response = at_gate.take().unwrap();
     let gone = Deferred::<()>::new();
     let closes = gone.clone();
-    response.once_close(move || drop(closes.resolve(())));
+    response.once_close(move || {
+        closes.resolve(());
+    });
     waiting.destroy();
     gone.promise().await;
     finish_adoption();

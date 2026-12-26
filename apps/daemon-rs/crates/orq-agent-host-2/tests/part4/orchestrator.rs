@@ -2760,7 +2760,8 @@ async fn where_the_windows_boundary_lies_above_the_cut_its_cursor_stands() {
     assert_eq!(bounded["history"], full["history"], "the window's own bounds");
     let older = dropped(&full, &bounded);
     assert_eq!(row_keys(&older), [1, 2, 3, 4, 5].map(|n| format!("message:user:w-{n}")));
-    let paged: Vec<Value> = walk_history(host, &id, &bounded["history"]["beforeCursor"], None).await.iter().flat_map(|page| list(&page["items"]).to_vec()).collect();
+    let pages = walk_history(host, &id, &bounded["history"]["beforeCursor"], None).await;
+    let paged: Vec<Value> = pages.iter().flat_map(|page| list(&page["items"]).to_vec()).collect();
     for item in &older {
         assert!(paged.contains(item), "{} is a page away", item["id"]);
     }
