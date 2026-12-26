@@ -60,3 +60,7 @@ pub use self::utf8::*;
 // `user-input.requested` runtime event's has an alias.
 pub use orq_api_agent_chat_2::api_pkg::agent_chat::runtime_events::UserInputResponseMode as RuntimeUserInputResponseMode;
 pub use orq_api_agent_chat_4::api_pkg::agent_chat::thread::UserInputResponseMode;
+
+#[cfg(test)]
+#[path = "contracts_test.rs"]
+mod contracts_test;

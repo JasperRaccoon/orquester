@@ -2472,6 +2472,7 @@ dependencies = [
 name = "orq-api-workflows-4"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-api-workflows-1",
  "orq-api-workflows-2",
  "orq-api-workflows-3",
@@ -2479,12 +2480,15 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
 name = "orq-api-workflows-5"
 version = "0.0.0"
 dependencies = [
+ "dagre",
+ "indexmap",
  "orq-api-3",
  "orq-api-workflows-1",
  "orq-api-workflows-2",
