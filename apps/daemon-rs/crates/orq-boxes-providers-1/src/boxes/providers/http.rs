@@ -116,7 +116,7 @@ fn retry_delay_ms(attempt: u32, retry_after: Option<&str>) -> i64 {
             return (seconds * 1000.0).min(MAX_BACKOFF_MS as f64) as i64;
         }
         if let Some(date) = rt::date::parse_ms(retry_after) {
-            return (date - rt::time::now_ms()).max(0).min(MAX_BACKOFF_MS);
+            return (date - rt::time::now_ms()).clamp(0, MAX_BACKOFF_MS);
         }
     }
     500_i64.saturating_mul(2_i64.saturating_pow(attempt)).min(MAX_BACKOFF_MS)

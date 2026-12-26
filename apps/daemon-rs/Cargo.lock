@@ -3598,6 +3598,7 @@ name = "orq-root-3"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "fastify",
  "futures",
  "indexmap",
