@@ -35,36 +35,3 @@ fn each_model_carries_its_context_window_when_it_states_one() {
         ]
     );
 }
-#[rt::test]
-async fn tmp_smoke() {
-    use super::super::profile_launch::*;
-    use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
-    let dir = rt::testing::temp_dir("grok-smoke-");
-    let bin = dir.write("grok", format!(r##"#!{}
-const a=process.argv.slice(2);
-if(a[0]==="--version")console.log("grok 1.0.77 (abc) [stable]");
-else if(a[0]==="models")console.log("You are logged in with grok.com.\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n");
-else if(a[0]==="inspect")console.log(JSON.stringify({{plugins:[{{name:"p1"}},{{name:"own"}}],skills:[{{name:"b",source:{{path:"/b",type:"user"}}}},{{name:"a",userInvocable:false,description:" d ",source:{{path:"/a"}}}},{{name:"x"}}]}}));
-else{{let b="";process.stdin.on("data",c=>{{b+=c;for(const l of b.split("\n").slice(0,-1)){{const r=JSON.parse(l);console.error("Error: boom");process.stdout.write(JSON.stringify({{jsonrpc:"2.0",id:r.id,result:{{protocolVersion:1,_meta:{{seen:r,availableCommands:[{{name:"context"}},{{name:"goal",description:"g",input:{{hint:"h"}}}}],modelState:{{currentModelId:"m",availableModels:[{{modelId:"m",_meta:{{reasoningEffort:"low",reasoningEfforts:[{{value:"low",label:"Low",default:true}},{{id:"high"}}]}}}}]}}}}}}}})+"\n")}}b=""}})}}
-"##, rt::process::node_path()));
-    rt::fs::chmod(&bin, 0o755).await.unwrap();
-    let deps = ProbeDeps { command: Some(bin.clone()), env: Env::from([("PATH".into(), "/usr/bin:/bin".into())]), cwd: dir.path().into(),
-        client_info: AcpClientInfo { name: "t".into(), version: "1".into() }, home_dirs: vec![], logger: None };
-    println!("{:#?}", probe_grok(deps.clone()).await.unwrap());
-    println!("{:#?}", probe_grok(ProbeDeps { command: Some("/nonexistent/grok".into()), ..deps }).await.unwrap());
-    dir.write("prep/base.toml", "[ui]\npermission_mode = \"x\"\n[mcp_servers.s]\ncommand = \"c\"\n");
-    dir.write("prep/manifest.json", json!({"schema":1,"profileId":"p","revision":"4","agent":"grok","accountKey":"shared","preparedAt":"2026-10-18T00:00:00.000Z",
-        "agentSection":{"configBase":"base.toml","plugins":[{"name":"own","path":"pl/own","itemId":"i"}]}}).to_string());
-    let profile = HostThreadProfile { profile_id: "p".into(), revision: "4".into(), prepared_dir: dir.join("prep") };
-    let mut input = GrokProfileSpawnInput { profile: Some(profile), env: Env::from([("HOME".into(), dir.path().into()), ("GROK_AUTH_PATH".into(), "/a/auth.json".into())]), command: bin, inspect: None };
-    let (a, b) = (rt::spawn(prepare_grok_profile_spawn(input.clone())), rt::spawn(prepare_grok_profile_spawn(input.clone())));
-    println!("{:?} {:?}", a.await.unwrap(), b.await.is_ok());
-    println!("{}", rt::fs::read_file_to_string(&dir.join("prep/config.toml")).await.unwrap());
-    println!("{:?}", rt::fs::readdir(&dir.join("prep")).await.unwrap());
-    input.env.insert("GROK_AUTH_PATH".into(), dir.join("prep/auth.json"));
-    println!("{}", prepare_grok_profile_spawn(input.clone()).await.unwrap_err());
-    input.env.insert("GROK_AUTH_PATH".into(), "/a".into());
-    input.command = "/nonexistent".into();
-    println!("{}", prepare_grok_profile_spawn(input.clone()).await.unwrap_err());
-    println!("{:?}", with_agent_options(&["agent", "--always-approve", "stdio"], &["--no-leader".into()]));
-}
