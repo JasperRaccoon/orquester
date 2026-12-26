@@ -1763,14 +1763,27 @@ dependencies = [
 name = "orq-adapters-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "claude-sdk",
  "orq-adapter-antigravity-1",
+ "orq-adapter-claude-3",
+ "orq-adapter-claude-4",
  "orq-adapter-claude-6",
+ "orq-adapter-codex-3",
  "orq-adapter-codex-6",
+ "orq-adapter-opencode-1",
+ "orq-adapter-opencode-2",
  "orq-adapter-opencode-5",
+ "orq-adapters-1",
+ "orq-agent-host-1",
  "orq-agent-host-boxes-1",
+ "orq-agent-host-ingestion-2",
+ "orq-agent-host-orchestration-1",
+ "orq-agent-host-store-1",
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
  "orq-html-preview-1",
+ "orq-mcp-3",
  "rt",
  "serde",
  "serde_json",
@@ -1840,11 +1853,15 @@ dependencies = [
 name = "orq-agent-chat-4"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-agent-chat-2",
  "orq-agent-chat-3",
  "orq-agent-host-server-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
+ "orq-root-3",
+ "orq-root-5",
  "rt",
  "serde",
  "serde_json",
