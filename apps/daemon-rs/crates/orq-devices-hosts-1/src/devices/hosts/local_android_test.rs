@@ -144,7 +144,8 @@ fn lease(id: &str, device_id: &str) -> StoredDeviceLease {
 async fn fake_emulator(app_dir: &str, avd_home: &str) -> ChildProcess {
     let binary = join(&[app_dir, "bin", "qemu-system-x86_64"]);
     fs::mkdir(&dirname(&binary), MkdirOptions::RECURSIVE).await.unwrap();
-    let _ = fs::copy_file("/bin/sleep", &binary, 0).await;
+    // Copied by another process: a test forking beside this one would hold our own descriptor open, and the spawn fail with ETXTBSY.
+    let _ = rt::process::exec_file("cp", &["/bin/sleep", &binary], Default::default()).await;
     let env = Env::from([("ANDROID_AVD_HOME".to_owned(), avd_home.to_owned())]);
     let child = spawn(&binary, &["60"], SpawnOptions { env: Some(env), stdio: Stdio::Ignore.into(), detached: true, ..Default::default() }).unwrap();
     child.spawned().await.unwrap();
