@@ -41,6 +41,10 @@ pub trait SpawnedProcess {
     fn signal_code(&self) -> Option<Signal> {
         None
     }
+    /// Its pid, for one that has it: not in the SDK's interface, but a Node `ChildProcess` carries it.
+    fn pid(&self) -> Option<i64> {
+        None
+    }
     fn kill(&self, signal: Signal) -> bool;
     /// `on("exit", (code, signal) => …)`: once, when it ended. Output may still come.
     fn on_exit(&self, f: OnExit) -> Subscription;
@@ -62,6 +66,9 @@ impl SpawnedProcess for ChildProcess {
     }
     fn signal_code(&self) -> Option<Signal> {
         ChildProcess::signal_code(self)
+    }
+    fn pid(&self) -> Option<i64> {
+        self.pid
     }
     fn kill(&self, signal: Signal) -> bool {
         ChildProcess::kill(self, signal)
@@ -138,6 +145,9 @@ impl SpawnedProcess for LocalProcess {
     }
     fn signal_code(&self) -> Option<Signal> {
         self.child.signal_code()
+    }
+    fn pid(&self) -> Option<i64> {
+        self.child.pid
     }
     fn kill(&self, signal: Signal) -> bool {
         self.child.kill(signal)

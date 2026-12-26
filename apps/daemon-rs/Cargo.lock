@@ -1237,6 +1237,8 @@ dependencies = [
 name = "orq-adapter-claude-1"
 version = "0.0.0"
 dependencies = [
+ "claude-sdk",
+ "indexmap",
  "orq-agent-host-support-1",
  "orq-agent-isolation-1",
  "orq-api-agent-chat-13",
