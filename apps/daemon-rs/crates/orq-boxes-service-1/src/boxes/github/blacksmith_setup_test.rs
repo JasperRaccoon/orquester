@@ -157,7 +157,7 @@ async fn ensure_control_repo_is_idempotent() {
     let setup = BlacksmithAdapterSetup { token: TOKEN.into(), org: "Org".into(), repo: result.repo, workflow_file: result.workflow_file, tailscale: None };
     let credentials = w.driver.adapter_credentials(&setup);
     let validated = blacksmith_adapter().validate(&credentials, &ProviderCallOptions { signal: signal() }).await.unwrap();
-    assert_eq!(rt::json::to_value(&validated), json!({ "ok": true }));
+    assert_eq!(validated, Ok(()));
 }
 
 /// ensureControlRepo over the tailnet commits the workflow that joins it with the federated identity
