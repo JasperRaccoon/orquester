@@ -21,3 +21,7 @@ pub fn session_node_options(existing: Option<&str>) -> Option<String> {
         Some(path) => Some(append_node_require_option(existing, &path)),
     }
 }
+
+#[cfg(test)]
+#[path = "session_env_test.rs"]
+mod session_env_test;

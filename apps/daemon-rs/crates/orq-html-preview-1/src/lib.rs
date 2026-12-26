@@ -16,6 +16,12 @@ pub mod gpt_image {
     pub mod upstream;
 }
 pub mod html_preview;
+#[cfg(test)]
+mod knowledge {
+    mod install {
+        mod plugin_test;
+    }
+}
 pub mod plugins {
     pub mod plugins_service;
     pub mod routes;

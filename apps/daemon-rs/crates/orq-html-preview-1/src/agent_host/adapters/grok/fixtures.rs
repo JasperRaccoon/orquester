@@ -29,7 +29,12 @@ pub struct CaptureEntry {
 
 /// Every line of the capture `file`, in order.
 pub fn read_capture(file: &str) -> Vec<CaptureEntry> {
-    todo!()
+    let path = rt::path::join(&[&GROK_FIXTURES_DIR, file]);
+    let text = rt::fs::sync::read_file_to_string(&path).unwrap_or_else(|error| panic!("{path}: {}", error.message()));
+    text.split('\n')
+        .filter(|line| !rt::str16::trim(line).is_empty())
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{path}: {error}: {line}")))
+        .collect()
 }
 
 /// A JSON-RPC frame's `error`.
@@ -63,10 +68,20 @@ pub struct JsonRpcFrame {
 
 /// Every frame the AGENT sent us, in order.
 pub fn agent_frames(entries: &[CaptureEntry]) -> Vec<JsonRpcFrame> {
-    todo!()
+    entries
+        .iter()
+        .filter(|entry| entry.dir == CaptureDirection::Recv && entry.frame.is_object())
+        .map(|entry| JsonRpcFrame::deserialize(&entry.frame).unwrap_or_else(|error| panic!("{error}: {}", entry.frame)))
+        .collect()
 }
 
 /// The `session/prompt` results of a capture, in order.
 pub fn prompt_results(entries: &[CaptureEntry]) -> Vec<Map<String, Value>> {
-    todo!()
+    agent_frames(entries)
+        .into_iter()
+        .filter_map(|frame| match frame.result {
+            Some(Value::Object(result)) if result.get("stopReason").is_some_and(Value::is_string) => Some(result),
+            _ => None,
+        })
+        .collect()
 }

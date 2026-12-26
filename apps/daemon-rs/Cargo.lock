@@ -1899,8 +1899,12 @@ dependencies = [
 name = "orq-agent-chat-6"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-agent-chat-1",
  "orq-agent-chat-2",
+ "orq-agent-chat-3",
  "orq-agent-chat-4",
  "orq-api-5",
  "orq-api-agent-chat-13",
@@ -1908,6 +1912,7 @@ dependencies = [
  "orq-contracts-1",
  "orq-mcp-1",
  "orq-mcp-4",
+ "orq-root-6",
  "orq-workflows-1",
  "rt",
  "serde",
@@ -3336,7 +3341,9 @@ dependencies = [
  "orq-agent-host-checkpoints-1",
  "orq-agent-host-orchestration-1",
  "orq-agent-host-session-tools-2",
+ "orq-agent-host-support-1",
  "orq-agent-host-support-2",
+ "orq-agent-profile-infra-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
@@ -3347,6 +3354,7 @@ dependencies = [
  "orq-root-3",
  "orq-root-4",
  "orq-root-5",
+ "orq-session-profiles-3",
  "orq-workflows-1",
  "rt",
  "serde",

@@ -10,6 +10,7 @@ serde_json.workspace = true
 async-trait.workspace = true
 indexmap.workspace = true
 cdp.workspace = true
+tokio.workspace = true
 fastify.workspace = true
 orq-adapter-grok-1.workspace = true
 orq-adapter-grok-2.workspace = true
@@ -34,6 +35,9 @@ orq-root-5.workspace = true
 orq-workflows-1.workspace = true
 
 [dev-dependencies]
+orq-session-profiles-3.workspace = true
+orq-agent-profile-infra-1.workspace = true
+orq-agent-host-support-1.workspace = true
 
 [lints]
 workspace = true

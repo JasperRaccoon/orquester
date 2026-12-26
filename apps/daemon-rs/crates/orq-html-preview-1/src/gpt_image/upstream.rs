@@ -16,10 +16,11 @@ use super::tool_port::GptImageToolImage;
 use indexmap::IndexMap;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
-use rt::fetch::{FetchFn, Headers};
+use rt::fetch::{FetchFn, Headers, RequestInit, Response};
+use rt::http::HttpHeaders;
 use rt::stream::Bytes;
-use rt::{ErrorClass, LocalBoxFuture, Result};
-use serde_json::{Map, Value};
+use rt::{Error, ErrorClass, LocalBoxFuture, Result, base64, date, json, num, re, str16};
+use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -122,27 +123,144 @@ pub struct ImageRequest {
 
 /// The endpoint and JSON body for one request.
 pub fn build_image_request(input: &ImageRequestInput) -> ImageRequest {
-    todo!()
+    let mut body = Map::from_iter([
+        ("prompt".to_owned(), input.prompt.as_str().into()),
+        ("model".to_owned(), GPT_IMAGE_MODEL.into()),
+        ("background".to_owned(), if input.transparent { "transparent" } else { "opaque" }.into()),
+        ("quality".to_owned(), "auto".into()),
+        ("size".to_owned(), "auto".into()),
+    ]);
+    if input.images.is_empty() {
+        return ImageRequest { url: format!("{CHATGPT_IMAGES_URL}/generations"), body };
+    }
+    let data_url = |image: &GptImageToolImage| format!("data:{};base64,{}", image.mime_type.as_str(), base64::encode(&image.bytes));
+    body.insert("images".to_owned(), input.images.iter().map(|image| json!({ "image_url": data_url(image) })).collect());
+    ImageRequest { url: format!("{CHATGPT_IMAGES_URL}/edits"), body }
 }
 
 /// The request headers: the bearer, the workspace, Codex's originator.
 pub fn request_headers(credentials: &UpstreamCredentials) -> IndexMap<String, String> {
-    todo!()
+    let mut headers = IndexMap::from([("Authorization".to_owned(), format!("Bearer {}", credentials.access_token))]);
+    if let Some(id) = credentials.chatgpt_account_id.as_ref().filter(|id| !id.is_empty()) {
+        headers.insert("ChatGPT-Account-Id".to_owned(), id.clone());
+    }
+    headers.insert("originator".to_owned(), ORIGINATOR.to_owned());
+    headers.insert("Content-Type".to_owned(), "application/json".to_owned());
+    headers.insert("Accept".to_owned(), "application/json".to_owned());
+    headers
+}
+
+/// `None` when nothing is left.
+fn clip(text: &str) -> Option<String> {
+    let line = re!(r"[\u0000-\u001f\u007f\s]+", "g").replace(text, " ");
+    let line = str16::trim(&line);
+    if line.is_empty() {
+        return None;
+    }
+    if str16::len(line) > MAX_REFUSAL_CHARS {
+        return Some(format!("{}…", str16::slice(line, 0, MAX_REFUSAL_CHARS as i64 - 1)));
+    }
+    Some(line.to_owned())
 }
 
 /// The image an answer holds, or `None` when it is not the documented shape. `Value::Null` for a body that is not JSON.
 pub fn parse_image_response(json: &Value) -> Option<UpstreamImage> {
-    todo!()
+    let record = json.as_object()?;
+    let first = record.get("data")?.as_array()?.first()?.as_object()?;
+    let bytes = base64::decode(first.get("b64_json")?.as_str().filter(|data| !data.is_empty())?);
+    if bytes.is_empty() {
+        return None;
+    }
+    let text = |record: &Map<String, Value>, key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
+    let revised = text(first, "revised_prompt").or_else(|| text(record, "revised_prompt"));
+    Some(UpstreamImage {
+        bytes: bytes.into(),
+        revised_prompt: revised.map(|prompt| str16::trim(&prompt).to_owned()).filter(|prompt| !prompt.is_empty()),
+        background: text(record, "background"),
+        output_format: text(record, "output_format"),
+    })
+}
+
+/// The header's text, `None` for one that is absent or blank.
+fn header_text<'h>(headers: &'h Headers, name: &str) -> Option<&'h str> {
+    headers.get(name).filter(|raw| !str16::trim(raw).is_empty())
+}
+
+fn header_number(headers: &Headers, name: &str) -> Option<f64> {
+    Some(num::number(header_text(headers, name)?)).filter(|value| value.is_finite())
 }
 
 /// `Retry-After` in ms (seconds or an HTTP date), or `None`. `now` is unix ms.
 pub fn retry_after_ms(headers: &Headers, now: i64) -> Option<i64> {
-    todo!()
+    let raw = header_text(headers, "retry-after")?;
+    let seconds = num::number(raw);
+    if seconds.is_finite() {
+        return Some((seconds * 1000.0).max(0.0) as i64);
+    }
+    date::parse_ms(raw).map(|at| (at - now).max(0))
+}
+
+/// When an exhausted limit resets, in unix ms: the body's `resets_at` (seconds) or `resets_in_seconds`, else the latest
+/// `x-codex-{primary,secondary}-reset-at` among the windows at 100% (`codex-rs/codex-api/src/api_bridge.rs`, `ext/image-generation/src/tool.rs`).
+fn quota_resets_at(error: Option<&Map<String, Value>>, headers: &Headers, now: i64) -> Option<i64> {
+    let number = |key: &str| error.and_then(|error| error.get(key)).and_then(Value::as_f64);
+    if let Some(at) = number("resets_at") {
+        return Some((at * 1000.0) as i64);
+    }
+    if let Some(seconds) = number("resets_in_seconds") {
+        return Some((now as f64 + seconds * 1000.0) as i64);
+    }
+    let mut latest: Option<f64> = None;
+    for window in ["primary", "secondary"] {
+        let used = header_number(headers, &format!("x-codex-{window}-used-percent"));
+        let at = header_number(headers, &format!("x-codex-{window}-reset-at"));
+        if let (Some(used), Some(at)) = (used, at)
+            && used >= 100.0
+            && at > 0.0
+        {
+            latest = Some(latest.unwrap_or(0.0).max(at * 1000.0));
+        }
+    }
+    latest.map(|at| at as i64)
 }
 
 /// What a non-2xx answer means.
 pub fn classify_failure(status: i64, headers: &Headers, body_text: &str, now: i64) -> UpstreamFailure {
-    todo!()
+    let json = json::parse(body_text).unwrap_or_default();
+    let error = json::record(json.as_object().and_then(|body| body.get("error")));
+    let text = |key: &str| error.and_then(|error| error.get(key)).and_then(Value::as_str);
+    let (kind, code, message) = (text("type").unwrap_or(""), text("code").unwrap_or(""), text("message").unwrap_or(""));
+    if status == 401 {
+        return UpstreamFailure::Auth;
+    }
+    if kind == "usage_not_included" || code == "usage_not_included" {
+        return UpstreamFailure::FreePlan;
+    }
+    if kind == "usage_limit_reached" {
+        if text("plan_type").is_some_and(|plan| plan.to_lowercase() == "free") {
+            return UpstreamFailure::FreePlan;
+        }
+        return UpstreamFailure::Quota { resets_at: quota_resets_at(error, headers, now) };
+    }
+    let exhausted = re!(r"^(insufficient_quota|credit_balance_exhausted|.*_usage_limit_exceeded|.*_spend_limit_exceeded)$");
+    if status == 429 && (kind == "insufficient_quota" || exhausted.test(code)) {
+        return UpstreamFailure::Quota { resets_at: quota_resets_at(error, headers, now) };
+    }
+    if status == 400 || status == 403 {
+        // Codes and types the image endpoint and the Responses API use for a policy refusal.
+        let safety = re!(r"moderation|safety|content_policy|policy_violation|invalid_prompt|cyber_policy|bio_policy", "i");
+        if safety.test(code) || safety.test(kind) || re!(r"safety system", "i").test(message) {
+            let message = clip(message).unwrap_or_else(|| "The request was refused by the safety system.".to_owned());
+            return UpstreamFailure::Safety { message };
+        }
+        if status == 400 {
+            return UpstreamFailure::Invalid { message: clip(message).unwrap_or_else(|| "ChatGPT refused the request as invalid.".to_owned()) };
+        }
+    }
+    if status == 429 || status >= 500 {
+        return UpstreamFailure::Transient { status: Some(status), retry_after_ms: retry_after_ms(headers, now) };
+    }
+    UpstreamFailure::Unexpected { status }
 }
 
 /// `(ms, signal)`: waits `ms`; fails with the signal's reason when it aborts.
@@ -159,8 +277,105 @@ pub struct UpstreamDeps {
     pub logger: Option<Rc<dyn Logger>>,
 }
 
+fn abort_reason(signal: &AbortSignal) -> Error {
+    signal.reason().unwrap_or_else(|| Error::named("AbortError", "The operation was aborted."))
+}
+
+/// An answer's body, or its first bytes when it was `over` the limit.
+#[derive(Default)]
+struct Body {
+    bytes: Vec<u8>,
+    over: bool,
+}
+
+/// An answer's body, read while it streams and never past `max` bytes: `over` when it had more (the rest is not read). Fails when the body breaks off.
+async fn read_body(res: &Response, max: usize) -> Result<Body> {
+    let Some(stream) = res.body() else { return Ok(Body::default()) };
+    let reader = stream.get_reader()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = reader.read().await? {
+        if bytes.len() + chunk.len() > max {
+            _ = reader.cancel(None).await;
+            bytes.extend_from_slice(&chunk[..max - bytes.len()]);
+            return Ok(Body { bytes, over: true });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(Body { bytes, over: false })
+}
+
+/// One attempt: the image, or a failure that may be retried. An [`UpstreamError`] is final.
+async fn attempt(deps: &UpstreamDeps, url: &str, init: RequestInit, signal: &AbortSignal) -> Result<std::result::Result<UpstreamImage, UpstreamFailure>> {
+    let warn = |line: &str| {
+        if let Some(logger) = &deps.logger {
+            logger.warn(line);
+        }
+    };
+    let res = (deps.fetch)(url.to_owned(), init).await?;
+    let status = i64::from(res.status());
+    if !res.ok() {
+        // A refusal's body is only classified: what of it arrives, at most its head.
+        let head = read_body(&res, MAX_ERROR_BODY_BYTES).await.unwrap_or_default();
+        return Ok(Err(classify_failure(status, res.headers(), &String::from_utf8_lossy(&head.bytes), (deps.now)())));
+    }
+    let Ok(body) = read_body(&res, MAX_RESPONSE_BYTES).await else {
+        if signal.aborted() {
+            return Err(abort_reason(signal));
+        }
+        // The image was made (and counted against the plan) but did not arrive whole: never asked for again here.
+        warn(&format!("gpt-image: the image endpoint's answer broke off (HTTP {status}); not retried"));
+        return Err(UpstreamError::new(UpstreamFailure::Transient { status: None, retry_after_ms: None }).into());
+    };
+    let json = if body.over { Value::Null } else { json::parse(&String::from_utf8_lossy(&body.bytes)).unwrap_or_default() };
+    if let Some(image) = parse_image_response(&json) {
+        return Ok(Ok(image));
+    }
+    let keys = json.as_object().map(|record| json::keys(record).into_iter().take(12).collect::<Vec<_>>().join(",")).filter(|keys| !keys.is_empty());
+    let size = if body.over { format!("over {MAX_RESPONSE_BYTES}") } else { body.bytes.len().to_string() };
+    let keys = keys.as_deref().unwrap_or("none");
+    warn(&format!("gpt-image: unexpected answer from the image endpoint (HTTP {status}, {size} bytes, keys: {keys})"));
+    Err(UpstreamError::new(UpstreamFailure::Unexpected { status }).into())
+}
+
 /// One image request, retried per the module rules. Answers the image or fails with an [`UpstreamError`]; with the signal's reason once `signal`
 /// aborts.
 pub async fn post_image_request(deps: &UpstreamDeps, credentials: &UpstreamCredentials, input: &ImageRequestInput, signal: &AbortSignal) -> Result<UpstreamImage> {
-    todo!()
+    let ImageRequest { url, body } = build_image_request(input);
+    let payload: Bytes = json::stringify(&body).into();
+    let mut last = UpstreamFailure::Transient { status: None, retry_after_ms: None };
+    for number in 1..=MAX_ATTEMPTS {
+        if signal.aborted() {
+            return Err(abort_reason(signal));
+        }
+        let init = RequestInit {
+            method: Some("POST".to_owned()),
+            headers: request_headers(credentials).into_iter().collect::<HttpHeaders>().into(),
+            body: payload.clone().into(),
+            signal: Some(signal.clone()),
+            ..Default::default()
+        };
+        last = match attempt(deps, &url, init, signal).await {
+            Ok(Ok(image)) => return Ok(image),
+            Ok(Err(failure)) => failure,
+            Err(error) if error.is::<UpstreamError>() => return Err(error),
+            Err(_) if signal.aborted() => return Err(abort_reason(signal)),
+            // A network failure (DNS, reset, TLS): retried like a 5xx.
+            Err(_) => UpstreamFailure::Transient { status: None, retry_after_ms: None },
+        };
+        let UpstreamFailure::Transient { status, retry_after_ms } = last else { break };
+        if number == MAX_ATTEMPTS {
+            break;
+        }
+        let wait = retry_after_ms.unwrap_or(BASE_BACKOFF_MS << (number - 1));
+        if wait > MAX_RETRY_AFTER_MS {
+            break;
+        }
+        if let Some(logger) = &deps.logger {
+            let status = status.map_or_else(|| "a network error".to_owned(), |status| status.to_string());
+            let seconds = num::to_string(num::round(wait as f64 / 100.0) / 10.0);
+            logger.warn(&format!("gpt-image: the image endpoint answered {status}; retrying in {seconds} s"));
+        }
+        (deps.sleep)(wait, signal.clone()).await?;
+    }
+    Err(UpstreamError::new(last).into())
 }
