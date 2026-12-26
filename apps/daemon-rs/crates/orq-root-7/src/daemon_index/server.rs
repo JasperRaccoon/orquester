@@ -1,8 +1,14 @@
 //! One transport's app over the shared services.
-use super::auth_gate::AuthGate;
-use super::services::Services;
-use fastify::{Fastify, LogStream};
+use super::auth_gate::{self, AuthGate};
+use super::routes;
+use super::services::{Services, present};
+use fastify::{Fastify, FastifyOptions, Level, LogStream, LoggerOptions};
+use orq_config_3::config_pkg::fs::assert_inside_fs_root;
 use orq_config_3::config_pkg::{ClientConfig, ConfigVars, DaemonConfig};
+use orq_root_2::devtools::redact_url_tokens;
+use rt::path::resolve;
+use rt::{Result, fs, json};
+use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -99,7 +105,6 @@ impl CreateServerOptions {
 }
 
 /// What every route file of one app works with.
-#[allow(dead_code)] // until the route bodies land
 pub(super) struct ServerContext {
     pub app: Fastify,
     /// The live config, shared with the other transport: a save replaces it in place.
@@ -111,27 +116,51 @@ pub(super) struct ServerContext {
     pub auth: Rc<AuthGate>,
 }
 
-#[allow(dead_code)] // until the route bodies land
 impl ServerContext {
     /// Record one interaction with a project path. Best-effort and silent: a path outside the fs sandbox, or one that is no project, is not
     /// recorded. The entry keeps the caller's spelling, so it matches `ProjectSummary.path`.
     pub(super) async fn mark_recent_project(&self, path: Option<&str>) {
-        let _ = path;
-        todo!()
+        let Some(path) = json::non_empty(path) else { return };
+        // Outside the sandbox, or unreadable: nothing to record.
+        if assert_inside_fs_root(&self.resolved.fs_root(), path).await.is_ok()
+            && let Some(recent_projects) = &self.services.recent_projects
+        {
+            recent_projects.mark_interacted(&resolve(&[path])).await;
+        }
+    }
+
+    /// The plugins and the boxes re-check the workspaces root their preloads bake in. Only a root move changes anything.
+    pub(super) fn workspaces_changed(&self) {
+        if let Some(plugins) = &self.services.plugins {
+            plugins.workspaces_changed().detach();
+        }
+        if let Some(boxes) = &self.services.box_wiring {
+            boxes.workspaces_changed();
+        }
     }
 
     /// A directory created, renamed or deleted directly under the workspaces root is a workspace change: the plugins and the boxes re-check
     /// the root their preloads bake in. `parent_dir` is a realpath.
     pub(super) async fn notify_workspaces_changed(&self, parent_dir: &str) {
-        let _ = parent_dir;
-        todo!()
+        let workspaces_dir = self.resolved.workspaces_dir();
+        let root = match fs::realpath(&workspaces_dir).await {
+            Ok(root) => root,
+            Err(_) => resolve(&[&self.resolved.workspaces_dir()]),
+        };
+        if parent_dir == root {
+            self.workspaces_changed();
+        }
     }
 
     /// Before a tree is deleted, close the sessions, browser tabs and desktops rooted in it. Sessions store the raw client path, so both
     /// the canonical and the raw form are matched.
-    pub(super) async fn close_tree_users(&self, canonical_path: &str, raw_path: &str) -> rt::Result<()> {
-        let _ = (canonical_path, raw_path);
-        todo!()
+    pub(super) async fn close_tree_users(&self, canonical_path: &str, raw_path: &str) -> Result<()> {
+        let sessions = present(&self.services.sessions, "closeByProjectPrefix")?;
+        sessions.close_by_project_prefix(canonical_path);
+        sessions.close_by_project_prefix(raw_path);
+        present(&self.services.browsers, "closeForProject")?.close_for_project(&[canonical_path, raw_path]).await?;
+        present(&self.services.desktops, "closeForProject")?.close_for_project(canonical_path).await;
+        Ok(())
     }
 }
 
@@ -146,8 +175,45 @@ pub fn create_server(
     services: Rc<Services>,
     options: CreateServerOptions,
 ) -> Fastify {
-    let _ = (config, resolved, client_config, log_stream, services, options);
-    // The app and the websocket plugin first (before any child context exists), then, in this order:
-    // auth_gate, routes::{config, projects, git_accounts, files, git, system, agent_accounts, sessions, browsers, library, streams, web}.
-    todo!()
+    let app = Fastify::new(FastifyOptions {
+        // Remote requests arrive via Caddy on loopback, so trust ONLY the loopback hop: `request.ip()` is then the closest untrusted
+        // address, the real client IP Caddy appended to X-Forwarded-For, which the per-IP login throttle keys on. The unix-socket
+        // transport has no proxy.
+        trust_proxy: if options.mode == ServerMode::Remote { "127.0.0.1".into() } else { false.into() },
+        // The router's default (100) is shorter than an agent profile item id in its URL (`command%3A<64>%2F<64>`,
+        // `plugin%3A<name>%40<marketplace>`): such a route would 404. Every handler bounds and validates its own parameters.
+        max_param_length: 2048,
+        logger: Some(LoggerOptions {
+            level: Level::Info,
+            stream: Some(log_stream),
+            // Strip credentials from request logs: the WS/download ?token= and its percent-encoded form inside the DevTools iframe's
+            // ?wss= value.
+            req: Some(Rc::new(|request| json!({ "method": request.method(), "url": redact_url_tokens(&request.url()) }))),
+            res: None,
+        }),
+        ..FastifyOptions::default()
+    });
+    // The websocket plugin first, before any child context exists: a hook added later is copied onto every existing child, so its
+    // preClose hook would run once per child.
+    let _ = app.register_websocket();
+
+    let auth = Rc::new(AuthGate::new(options.auth_required, &services));
+    let ctx = Rc::new(ServerContext { app: app.clone(), config, resolved, client_config, services, options, auth });
+    auth_gate::register(&ctx);
+    routes::config::register(&ctx);
+    routes::projects::register(&ctx);
+    routes::config::register_app_config(&ctx);
+    routes::git_accounts::register(&ctx);
+    routes::files::register(&ctx);
+    routes::git::register(&ctx);
+    routes::system::register(&ctx);
+    routes::agent_accounts::register(&ctx);
+    routes::system::register_registry_actions(&ctx);
+    routes::sessions::register(&ctx);
+    routes::browsers::register(&ctx);
+    routes::sessions::register_io(&ctx);
+    routes::library::register(&ctx);
+    routes::streams::register(&ctx);
+    routes::web::register(&ctx);
+    app
 }

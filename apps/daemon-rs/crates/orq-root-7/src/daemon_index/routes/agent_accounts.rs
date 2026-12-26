@@ -1,9 +1,181 @@
 //! Managed agent accounts and their sign-in links (`/api/agent-accounts`).
-use crate::daemon_index::server::ServerContext;
+use super::{answer, body, given, on, text};
+use crate::daemon_index::server::{ServerContext, ServerMode};
+use crate::daemon_index::services::{AgentAccountHomes, Services, present};
+use fastify::{Payload, Reply, Request};
+use orq_api_5::api_pkg::SetAgentAccountDefaultsRequest;
+use orq_api_agent_chat_13::api_pkg::agent_chat::AccountCommandBody;
+use orq_root_4::agent_account_paths::AgentAccountError;
+use orq_root_4::agent_accounts::ImportAccountInput;
+use orq_root_4::claude_oauth_link::{ClaudeLinkErrorCode, ClaudeOAuthLinkService};
+use orq_root_4::device_link::{DeviceLinkErrorCode, DeviceLinkService};
+use orq_root_5::agent_account_removal::{AccountReleaseDeps, AccountReleaseOutcome, release_account_for_removal};
+use rt::json::Value;
+use rt::path::join;
+use rt::{Error, Result, crypto, env, json, str16};
+use serde::Serialize;
+use serde_json::json;
 use std::rc::Rc;
 
-/// Declare the agent account routes.
+/// The managed homes (Claude/Codex/Grok credentials): import, list, remove, defaults, and their sign-in links.
 pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
-    let _ = ctx;
-    todo!()
+    let app = &ctx.app;
+    app.get("/api/agent-accounts", on(ctx, |ctx, _, _| async move {
+        let accounts = accounts(&ctx, "refreshLoginStatuses")?;
+        accounts.refresh_login_statuses().await;
+        answer(&accounts.list()?)
+    }));
+    app.post("/api/agent-accounts", on(ctx, import));
+    app.delete("/api/agent-accounts/:id", on(ctx, remove));
+    register_device_link(ctx, "grok", |services| present(&services.grok_device_link, "status"));
+    register_device_link(ctx, "codex", |services| present(&services.codex_device_link, "status"));
+    // The Claude account's sign-in link. Start answers the Claude.ai authorize URL; the code its callback page shows comes back on `/code`,
+    // and the daemon exchanges it for a managed account. State moves on `claude-link.changed`.
+    app.get("/api/agent-accounts/claude/link", on(ctx, |ctx, _, _| async move { answer(&claude_link(&ctx)?.status()) }));
+    app.post("/api/agent-accounts/claude/link", on(ctx, |ctx, _, reply| async move {
+        match claude_link(&ctx)?.start() {
+            Ok(link) => answer(&link),
+            Err(refusal) => refuse(&reply, 409, &refusal.error),
+        }
+    }));
+    app.post("/api/agent-accounts/claude/link/code", on(ctx, submit_claude_code));
+    app.delete("/api/agent-accounts/claude/link", on(ctx, |ctx, _, _| async move { answer(&claude_link(&ctx)?.cancel()) }));
+    app.put("/api/agent-accounts/defaults", on(ctx, set_defaults));
+}
+
+fn accounts(ctx: &ServerContext, method: &str) -> Result<Rc<dyn AgentAccountHomes>> {
+    present(&ctx.services.agent_accounts, method)
+}
+
+fn claude_link(ctx: &ServerContext) -> Result<Rc<ClaudeOAuthLinkService>> {
+    present(&ctx.services.claude_oauth_link, "status")
+}
+
+/// `reply.code(status).send({ error })`: these routes answer no code.
+fn refuse(reply: &Reply, status: i64, error: &str) -> Result<Payload> {
+    reply.code(status).send(json!({ "error": error }))
+}
+
+/// The result, or 400 with an `AgentAccountError`'s message; any other error is thrown.
+fn settle<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
+    match result {
+        Ok(value) => answer(&value),
+        Err(error) if error.is::<AgentAccountError>() => refuse(reply, 400, error.message()),
+        Err(error) => Err(error),
+    }
+}
+
+/// `body[name]`, `None` when it is missing or null; an error for anything but a string.
+fn words(body: &Value, name: &str) -> Result<Option<String>> {
+    match given(body, name) {
+        None => Ok(None),
+        Some(value) => value.as_str().map(|text| Some(text.to_owned())).ok_or_else(|| Error::type_error(format!("input.{name}.trim is not a function"))),
+    }
+}
+
+async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
+    let body = body(&request);
+    let from = words(&body, "from")?;
+    // Reading an arbitrary host path bypasses the file API's sandbox, so it is allowed only over the local unix socket; remote clients must
+    // upload `content`.
+    if ctx.options.mode == ServerMode::Remote && from.as_deref().is_some_and(|from| !str16::trim(from).is_empty()) {
+        return refuse(
+            &reply,
+            403,
+            "Importing from a host path is only allowed locally over the unix socket; upload the file content instead.",
+        );
+    }
+    let label = words(&body, "label")?;
+    // `fromSystem: "grok"` adopts the host's own terminal `grok login`: a FIXED server-side path (no traversal surface), so it stays allowed
+    // on the remote transport.
+    if text(&body, "fromSystem") == Some("grok") {
+        let home = env::get("GROK_HOME").filter(|home| !home.is_empty()).unwrap_or_else(|| join(&[&ctx.resolved.vars.userhome, ".grok"]));
+        let from = Some(join(&[&home, "auth.json"]));
+        let imported = accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { from, label, content: None }).await;
+        if imported.as_ref().is_err_and(|error| error.code() == Some("ENOENT")) {
+            return refuse(&reply, 400, "No grok login found on the server — run `grok login` in a terminal first.");
+        }
+        return settle(&reply, imported);
+    }
+    let input = ImportAccountInput { content: words(&body, "content")?, from, label };
+    settle(&reply, accounts(&ctx, "importAccount")?.import_account(input).await)
+}
+
+async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
+    let id = request.param("id");
+    let sessions = present(&ctx.services.sessions, "list")?;
+    let accounts = accounts(&ctx, "list")?;
+    // Idle chats on the account move to another one first; a working session refuses the removal.
+    if let Some(agent_chat) = ctx.services.agent_chat.clone() {
+        let deps = AccountReleaseDeps {
+            sessions: sessions.list(None),
+            accounts: accounts.list()?,
+            switch_account: Rc::new(move |session_id, input| {
+                let agent_chat = agent_chat.clone();
+                Box::pin(async move {
+                    let input = AccountCommandBody { command_id: input.command_id, account_id: input.account_id, while_busy: false };
+                    agent_chat.switch_account(&session_id, input).await.map(drop)
+                })
+            }),
+            new_command_id: Rc::new(crypto::random_uuid),
+        };
+        if let AccountReleaseOutcome::Refused { error } = release_account_for_removal(id, &deps).await {
+            return refuse(&reply, 409, &error);
+        }
+    }
+    // A session still running under the account would write its next line into the deleted home and re-create it as an orphan, so it goes
+    // first.
+    if sessions.live_account_ids().contains(id) {
+        let users = sessions.list(None).into_iter().filter(|session| session.account_id.as_deref() == Some(id));
+        let titles: Vec<String> = users.map(|session| format!("\"{}\"", session.title)).collect();
+        let used_by = if titles.is_empty() { "an open tab".to_owned() } else { titles.join(", ") };
+        let which = if titles.len() == 1 { "that tab" } else { "those tabs" };
+        return refuse(&reply, 409, &format!("This account is still in use by {used_by}. Close {which} first, then remove it."));
+    }
+    settle(&reply, accounts.remove_account(id).await.map(|()| json!({ "ok": true })))
+}
+
+/// One agent's device-code link. Start answers the prompt to show the user and polls the provider in the background; the state moves on the
+/// agent-accounts channel (`<agent>-link.changed`), and a granted link becomes a managed account (`agent-accounts.changed`).
+fn register_device_link<H: 'static, T: 'static>(
+    ctx: &Rc<ServerContext>,
+    agent: &str,
+    link: fn(&Services) -> Result<Rc<DeviceLinkService<H, T>>>,
+) {
+    let app = &ctx.app;
+    let path = format!("/api/agent-accounts/{agent}/link");
+    app.get(&path, on(ctx, move |ctx, _, _| async move { answer(&link(&ctx.services)?.status()) }));
+    app.post(&path, on(ctx, move |ctx, _, reply| async move {
+        match link(&ctx.services)?.start().await? {
+            Ok(link) => answer(&link),
+            Err(refusal) => refuse(&reply, if refusal.code == DeviceLinkErrorCode::Conflict { 409 } else { 502 }, &refusal.error),
+        }
+    }));
+    app.delete(&path, on(ctx, move |ctx, _, _| async move { answer(&link(&ctx.services)?.cancel()) }));
+}
+
+async fn submit_claude_code(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
+    let body = body(&request);
+    let Some(code) = text(&body, "code").filter(|code| !str16::trim(code).is_empty()) else {
+        return refuse(&reply, 400, "Paste the code from the Claude sign-in page.");
+    };
+    match claude_link(&ctx)?.submit(code).await? {
+        Ok(account) => answer(&account),
+        Err(refusal) => {
+            let status = match refusal.code {
+                ClaudeLinkErrorCode::Idle | ClaudeLinkErrorCode::Conflict => 409,
+                ClaudeLinkErrorCode::Invalid => 400,
+                ClaudeLinkErrorCode::Upstream => 502,
+            };
+            refuse(&reply, status, &refusal.error)
+        }
+    }
+}
+
+async fn set_defaults(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
+    let body = body(&request);
+    // A null clears the default; an absent agent keeps it. Anything that is no string names no account.
+    let patched = |agent: &str| body.get(agent).map(|id| if id.is_null() { None } else { Some(json::string(id)) });
+    let patch = SetAgentAccountDefaultsRequest { claude: patched("claude"), codex: patched("codex"), grok: patched("grok") };
+    settle(&reply, accounts(&ctx, "setDefaults")?.set_defaults(patch).await)
 }
