@@ -928,10 +928,7 @@ async fn the_attachment_block_rides_the_leading_text_of_a_skill_dispatch() {
     h.turn_with(SendTurnInput { attachments: spreadsheet(), ..turn("please $review") }).await;
     assert_eq!(
         peer.content(0),
-        [
-            json!({ "type": "text", "text": "please\n\nAttached files:\n- q3.xlsx: /attachments/att-2" }),
-            json!({ "type": "text", "text": "/review" })
-        ]
+        [json!({ "type": "text", "text": "please\n\nAttached files:\n- q3.xlsx: /attachments/att-2" }), json!({ "type": "text", "text": "/review" })]
     );
     peer.emit(system_init());
     peer.emit(success_result());
@@ -1169,10 +1166,7 @@ async fn the_card_says_why_claude_asked_and_offers_no_forbidden_grant() {
     let decision = peer.ask("Bash", json!({ "command": "rm -rf build" }), options);
     let opened = h.wait_for("request.opened").await;
     assert_eq!(opened["payload"]["reason"], "Permission rule Bash(rm:*) requires approval");
-    assert_eq!(
-        opened["payload"]["options"],
-        json!([{ "decision": "decline", "label": "Decline" }, { "decision": "accept", "label": "Approve" }])
-    );
+    assert_eq!(opened["payload"]["options"], json!([{ "decision": "decline", "label": "Decline" }, { "decision": "accept", "label": "Approve" }]));
     h.approve(str_of(&opened["requestId"]), ApprovalDecision::Accept, Default::default()).await;
     assert_eq!(decision.behavior().await, "allow");
     h.close().await;
@@ -1185,11 +1179,8 @@ async fn the_card_omits_a_missing_reason_or_one_that_repeats_the_detail() {
         let h = harness().await;
         let peer = h.start().await;
         h.turn("remove the file").await;
-        let options = CanUseToolOptions {
-            description: Some("Remove x".to_owned()),
-            decision_reason: reason.map(str::to_owned),
-            ..asked("toolu_1", "req-1")
-        };
+        let options =
+            CanUseToolOptions { description: Some("Remove x".to_owned()), decision_reason: reason.map(str::to_owned), ..asked("toolu_1", "req-1") };
         let _asking = peer.ask("Bash", json!({ "command": "rm -f x" }), options);
         let opened = h.wait_for("request.opened").await;
         assert_eq!(opened["payload"].get("reason"), None, "reason {reason:?}");
@@ -1322,7 +1313,11 @@ async fn stopping_a_task_sends_its_control_alone() {
     h.turn("go").await;
     let before = peer.calls.borrow().len();
     h.adapter.stop_task(THREAD, "wvg2ao9ra").await.unwrap();
-    assert_eq!(peer.calls.borrow()[before..], [("stopTask", json!("wvg2ao9ra"))], "no interrupt, no close: the turn and the other tasks keep running");
+    assert_eq!(
+        peer.calls.borrow()[before..],
+        [("stopTask", json!("wvg2ao9ra"))],
+        "no interrupt, no close: the turn and the other tasks keep running"
+    );
     assert!(h.has_session());
     h.close().await;
 }
@@ -1814,11 +1809,7 @@ async fn snapshot_turn_ids(h: &Harness) -> Vec<String> {
 }
 fn rewind_to(first_removed: &str, dropped: &[&str], retained: &[&str]) -> Option<RollbackTarget> {
     let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
-    Some(RollbackTarget {
-        first_removed_turn_id: first_removed.to_owned(),
-        dropped_turn_ids: owned(dropped),
-        retained_turn_ids: owned(retained),
-    })
+    Some(RollbackTarget { first_removed_turn_id: first_removed.to_owned(), dropped_turn_ids: owned(dropped), retained_turn_ids: owned(retained) })
 }
 /// The session the last query resumes.
 fn last_resume(h: &Harness) -> Option<String> {
@@ -1898,7 +1889,8 @@ async fn a_stopped_chat_opens_on_the_verified_fork_in_a_single_launch() {
     let cursor = json!({ "resume": "source", "turnBoundaries": [{ "turnId": "t1", "uuid": "x1" }, { "turnId": "t2", "uuid": "x2" }] });
     let input = StartSessionInput { resume_cursor: Some(cursor), ..start() };
     let result = h.adapter.start_rewound_session(input, rewind_to("t2", &["t2"], &["t1"]).unwrap()).await.unwrap();
-    let launches = h.query_options.borrow().iter().filter(|options| options.persist_session != Some(false)).map(|o| o.resume.clone()).collect::<Vec<_>>();
+    let launches =
+        h.query_options.borrow().iter().filter(|options| options.persist_session != Some(false)).map(|o| o.resume.clone()).collect::<Vec<_>>();
     assert_eq!(launches, [Some(FORK_SESSION.to_owned())]);
     assert_eq!(result.resume_cursor.unwrap()["turnBoundaries"], json!([{ "turnId": "t1", "uuid": "fork-x1" }]));
     h.close().await;
@@ -2395,12 +2387,7 @@ async fn a_supervised_start_launches_supervised() {
 // claude adapter — a resumed thread has a timeline (E6)
 
 fn capitals() -> Vec<Value> {
-    vec![
-        user_row("turn-a", "what is the capital of France?"),
-        assistant_row("asst-a"),
-        user_row("turn-b", "and of Spain?"),
-        assistant_row("asst-b"),
-    ]
+    vec![user_row("turn-a", "what is the capital of France?"), assistant_row("asst-a"), user_row("turn-b", "and of Spain?"), assistant_row("asst-b")]
 }
 
 /// "reads the native transcript and projects it"
@@ -3022,11 +3009,7 @@ async fn a_dying_session_finishes_its_teardown_before_its_recovery_starts() {
     let events = h.events.borrow()[before..].to_vec();
     let at = |kind: &str| types(&events).iter().position(|seen| *seen == kind).unwrap_or_else(|| panic!("no {kind}: {:?}", types(&events)));
     assert!(at("session.exited") < at("session.started"), "old exit first");
-    assert_eq!(
-        last_resume(&h).as_deref(),
-        Some(GOAL_SESSION),
-        "the recovery resumes the cursor the dead session last held: its onClosed ran first"
-    );
+    assert_eq!(last_resume(&h).as_deref(), Some(GOAL_SESSION), "the recovery resumes the cursor the dead session last held: its onClosed ran first");
     h.close().await;
 }
 

@@ -137,13 +137,17 @@ impl FileHandle {
     }
     /// The same read into a new buffer, cut to what there was: empty at the end of the file.
     pub async fn read_up_to(&self, length: usize, position: Option<i64>) -> Result<Vec<u8>> {
-        self.call("read", move |fd| {
-            let mut buffer = vec![0; length];
-            let n = sync::read(fd, &mut buffer, position)?;
-            buffer.truncate(n);
-            Ok(buffer)
-        })
-        .await
+        let fd = self.fd();
+        let read = self
+            .call("read", move |fd| {
+                let mut buffer = vec![0; length];
+                let n = sync::read(fd, &mut buffer, position)?;
+                buffer.truncate(n);
+                Ok(buffer)
+            })
+            .await?;
+        crate::testing::handle_read(fd, read.len());
+        Ok(read)
     }
     /// `(await handle.write(data, 0, data.length, position)).bytesWritten`, which may be fewer than given.
     pub async fn write(&self, data: impl AsRef<[u8]>, position: Option<i64>) -> Result<usize> {

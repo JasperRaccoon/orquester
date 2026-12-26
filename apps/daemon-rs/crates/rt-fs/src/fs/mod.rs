@@ -62,16 +62,23 @@ pub async fn read_file(path: &str) -> Result<Vec<u8>> {
 }
 /// `readFile(path, "utf8")`: invalid bytes read as U+FFFD, a BOM stays.
 pub async fn read_file_to_string(path: &str) -> Result<String> {
-    on(path, sync::read_file_to_string).await
+    read_decoded(path, sync::into_text).await
 }
 /// `readFile(path, encoding)`.
 pub async fn read_file_encoded(path: &str, encoding: Encoding) -> Result<String> {
-    on(path, move |p| sync::read_file_encoded(p, encoding)).await
+    read_decoded(path, move |bytes| encoding.decode(&bytes)).await
+}
+async fn read_decoded(path: &str, decode: impl FnOnce(Vec<u8>) -> String + Send + 'static) -> Result<String> {
+    let (text, read) = on(path, |p| sync::read_file(p).map(|bytes| { let read = bytes.len(); (decode(bytes), read) })).await?;
+    crate::testing::file_read(path, read);
+    Ok(text)
 }
 /// `readFile(path, { flag, signal })`.
 pub async fn read_file_with(path: &str, o: ReadFileOptions) -> Result<Vec<u8>> {
-    let path = path.to_owned();
-    abortable(o.signal, move |check| sync::read_path(&path, o.flag.unwrap_or("r"), check)).await
+    let file = path.to_owned();
+    let bytes = abortable(o.signal, move |check| sync::read_path(&file, o.flag.unwrap_or("r"), check)).await?;
+    crate::testing::file_read(path, bytes.len());
+    Ok(bytes)
 }
 /// `writeFile(path, data)`.
 pub async fn write_file(path: &str, data: impl AsRef<[u8]>) -> Result<()> {

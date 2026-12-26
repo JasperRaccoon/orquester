@@ -185,12 +185,9 @@ async fn setup(logged_in: bool) -> Setup {
                 tmp_dir: home.clone(),
                 home_dir: home.clone(),
                 account_home_dir: None,
-                extra_env: [
-                    ("GEMINI_API_KEY".to_owned(), Some("ambient".to_owned())),
-                    ("NO_LOGIN".to_owned(), (!logged_in).then(|| "1".to_owned())),
-                ]
-                .into_iter()
-                .collect(),
+                extra_env: [("GEMINI_API_KEY".to_owned(), Some("ambient".to_owned())), ("NO_LOGIN".to_owned(), (!logged_in).then(|| "1".to_owned()))]
+                    .into_iter()
+                    .collect(),
                 session_id: "t".to_owned(),
                 launch_id: random_uuid(),
                 node_preload_path: None,

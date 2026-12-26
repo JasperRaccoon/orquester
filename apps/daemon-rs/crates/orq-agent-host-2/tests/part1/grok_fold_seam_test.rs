@@ -417,9 +417,7 @@ async fn a_resume_keeps_each_runs_words_and_thinking_apart() {
         json::spread(update.as_object_mut().unwrap(), &extra);
         update
     };
-    let finished = |id: &str, output: &str| {
-        json!({ "sessionUpdate": "subagent_finished", "subagent_id": id, "child_session_id": id, "status": "completed", "output": output })
-    };
+    let finished = |id: &str, output: &str| json!({ "sessionUpdate": "subagent_finished", "subagent_id": id, "child_session_id": id, "status": "completed", "output": output });
     let turn_end = json!({ "sessionUpdate": "turn_completed", "prompt_id": "child", "stop_reason": "end_turn" });
 
     s.start_turn("turn-1").await;

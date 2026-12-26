@@ -157,6 +157,37 @@ pub(crate) async fn file_call_held(call: &str, fd: RawFd) -> Result<()> {
     }
 }
 
+type FileReadObserver = Rc<dyn Fn(&str, usize)>;
+thread_local!(static ON_FILE_READ: RefCell<Option<FileReadObserver>> = const { RefCell::new(None) });
+/// Ends what [`on_file_read`] started, once dropped.
+#[must_use = "the observer ends when this is dropped"]
+pub struct FileReadGuard(());
+impl Drop for FileReadGuard {
+    fn drop(&mut self) {
+        let _ = ON_FILE_READ.try_with(RefCell::take);
+    }
+}
+/// `t.mock.method(fs.promises, "readFile" | "open", …)` around the originals, counting: on this thread `f` is given the path and the bytes read of
+/// every `fs::read_file*(path)` and every `FileHandle::read` and `read_up_to` that succeeds, until the guard is dropped. A handle's path is the one
+/// the system knows its file by.
+pub fn on_file_read(f: impl Fn(&str, usize) + 'static) -> FileReadGuard {
+    ON_FILE_READ.set(Some(Rc::new(f)));
+    FileReadGuard(())
+}
+pub(crate) fn file_read(path: &str, bytes: usize) {
+    if let Some(f) = ON_FILE_READ.with_borrow(Clone::clone) {
+        f(path, bytes);
+    }
+}
+/// [`file_read`] of an open file.
+pub(crate) fn handle_read(fd: RawFd, bytes: usize) {
+    if ON_FILE_READ.with_borrow(Option::is_some)
+        && let Ok(path) = std::fs::read_link(format!("/proc/self/fd/{fd}"))
+    {
+        file_read(&path.to_string_lossy(), bytes);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +260,26 @@ mod tests {
             handle.sync().await.unwrap();
             assert_eq!(*seen.borrow(), [handle.fd()]);
             handle.close().await.unwrap();
+        });
+    }
+    #[test]
+    fn reads_are_observed_with_their_path_while_the_guard_lives() {
+        rt_core::runtime::run_test(false, async {
+            let dir = temp_dir("rt-fs-read-");
+            let path = dir.write("a", "ñandú");
+            let seen = Rc::new(RefCell::new(vec![]));
+            let log = seen.clone();
+            let guard = on_file_read(move |path, bytes| log.borrow_mut().push((path.to_owned(), bytes)));
+            crate::fs::read_file_to_string(&path).await.unwrap();
+            crate::fs::read_file(&path).await.unwrap();
+            crate::fs::read_file(&dir.join("absent")).await.unwrap_err();
+            let handle = crate::fs::open(&path, "r").await.unwrap();
+            handle.read_up_to(3, Some(0)).await.unwrap();
+            handle.read(&mut [0; 10], Some(3)).await.unwrap();
+            drop(guard);
+            handle.read_up_to(3, Some(0)).await.unwrap();
+            handle.close().await.unwrap();
+            assert_eq!(*seen.borrow(), [7, 7, 3, 4].map(|bytes| (path.clone(), bytes)));
         });
     }
 }

@@ -176,15 +176,8 @@ fn options_with(session_tools: Option<ClaudeSessionToolsLaunch>) -> Options {
     let models = to_provider_models(&json!([{ "value": "default", "displayName": "Default" }]));
     let env = [("PATH".to_owned(), "/usr/bin".to_owned())].into_iter().collect();
     let allow = can_use_tool(|_, _, _| async { Ok(Some(PermissionResult::allow(json!({})))) });
-    let base = BuildClaudeQueryOptionsInput::new(
-        "/work",
-        "/usr/local/bin/claude",
-        env,
-        RuntimeMode::ApprovalRequired,
-        models,
-        "/work/.attachments",
-        allow,
-    );
+    let base =
+        BuildClaudeQueryOptionsInput::new("/work", "/usr/local/bin/claude", env, RuntimeMode::ApprovalRequired, models, "/work/.attachments", allow);
     build_claude_query_options(BuildClaudeQueryOptionsInput { session_tools, ..base }).options
 }
 
