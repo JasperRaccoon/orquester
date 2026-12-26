@@ -159,6 +159,15 @@ impl State {
         });
     }
 }
+/// A stream dropped before it closed (nobody read it, or `no_auto_close`) gives its hold on the handle back, or
+/// `handle.close()` would wait for it for ever. In Node the handle's `close` listener keeps the stream, and destroys it.
+impl Drop for State {
+    fn drop(&mut self) {
+        if let Some(h) = self.handle.as_ref().filter(|_| self.fd.get().is_some()) {
+            h.unref();
+        }
+    }
+}
 macro_rules! file_stream {
     ($T:ident over $Base:ident) => {
         impl Deref for $T {

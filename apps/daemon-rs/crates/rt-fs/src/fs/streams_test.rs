@@ -223,3 +223,24 @@ fn scenarios_tell_what_node_does() {
     let shown = wrong[..wrong.len().min(12)].join("\n");
     assert!(wrong.is_empty(), "{} of {} differ\n{shown}", wrong.len(), cases.len());
 }
+
+#[test]
+fn a_dropped_stream_never_keeps_its_handle_from_closing() {
+    let base = root("streams-dropped");
+    let path = format!("{base}/a.txt");
+    sync::write_file(&path, "12345").unwrap();
+    run_test(true, async {
+        for read in [false, true] {
+            let handle = open(&path, "r").await.unwrap();
+            let stream = handle.create_read_stream(ReadStreamOptions { no_auto_close: true, ..Default::default() });
+            if read {
+                assert_eq!(stream.collect_bytes().await.unwrap(), b"12345");
+            }
+            drop(stream);
+            assert!(handle.fd() >= 0, "the handle is not the stream's to close");
+            handle.close().await.unwrap();
+            assert_eq!(handle.fd(), -1);
+        }
+    });
+    sync::rm(&base, RmOptions::RECURSIVE_FORCE).unwrap();
+}
