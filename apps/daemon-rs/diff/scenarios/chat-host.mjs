@@ -1,6 +1,6 @@
 // The agent host's life beside the daemon's: a daemon restart in the middle of a turn, a host that is
 // told to hand over, and the recorded provider captures played through each adapter.
-import { Chat, atGate, bare, forChats, openGate, providerReady } from "../lib/chat.mjs";
+import { Chat, atGate, bare, forChats, openGate, providerReady, timeless } from "../lib/chat.mjs";
 import { seedProject } from "../lib/seed.mjs";
 import { until } from "../lib/side.mjs";
 import { open } from "./chat-routes.mjs";
@@ -11,7 +11,9 @@ async function restart(d, refId) {
   await chat.send("do: say Half way; gate restart; say The other half");
   await atGate(d, "restart");
   await until("the turn has its id", async () => (await d.get(`${chat.at}/head`, { quiet: true })).json?.head.session?.activeTurnId);
-  await d.get(`${chat.at}/head`, { step: "the running chat" });
+  await until("the chat shows what was said so far", async () => /Half way/.test(JSON.stringify((await d.get(`${chat.at}/thread`, { quiet: true })).json?.thread.items.filter((item) => item.role === "assistant"))));
+  // Where the CLI's session can be resumed is written when the CLI's first message has come.
+  await d.get(`${chat.at}/head`, { step: "the running chat", pick: ({ head: { session: { resumeCursor, ...session }, ...head }, ...rest }) => timeless({ ...rest, head: { ...head, session } }) });
   await d.restart();
   await d.events();
   chat.from = 0;

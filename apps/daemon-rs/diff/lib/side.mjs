@@ -38,7 +38,7 @@ export async function until(what, check, { timeoutMs = 30_000, everyMs = 60 } = 
 export const pathName = (path, root) =>
   path.replaceAll(encodeURIComponent(root), "<ROOT>").replaceAll(root, "<ROOT>")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")
-    .replace(/(?<=\/boxes\/)[0-9a-f]{12}/g, "<id>")
+    .replace(/(?<=\/boxes\/(?:byo\/)?)[0-9a-f]{12}/g, "<id>")
     .replace(/\borq_[\w-]{43}/g, "<token>")
     .replace(/\b[a-z]{2,4}_[A-Za-z0-9_-]{10,}/g, "<id>");
 
@@ -291,7 +291,10 @@ export class Side {
       content,
       skip: (path) => /^daemon\/logs\//.test(path) || /\.sock(\.lock)?$/.test(path) || /\.(sqlite|db)-(wal|shm)$/.test(path) || /\.lock$/.test(path) ||
         // Written when the agent host has looked at every CLI: before or after the daemon stops. `providers` records it.
-        path === "daemon/agent/provider-snapshots.json" || skip(path)
+        path === "daemon/agent/provider-snapshots.json" ||
+        // The result of a background scan of every transcript under HOME, done or not when the daemon stops.
+        // The usage ledger is fed by that scan; the chat scenarios ask for it and then record the file.
+        path === "daemon/usage-tokens.json" || path === "daemon/usage-history.json" || this.skipFile?.(path) || skip(path)
     });
   }
 
@@ -305,7 +308,8 @@ export class Side {
         try {
           const { reqId, responseTime, hostname, time, pid, ...rest } = JSON.parse(line);
           if (typeof rest.err?.stack === "string") rest.err.stack = rest.err.stack.split("\n")[0];
-          lines.push({ ...(this.logLine ?? ((entry) => entry))(rest), has: { reqId: typeof reqId, responseTime: typeof responseTime, hostname: typeof hostname, time: typeof time, pid: typeof pid } });
+          const kept = (this.logLine ?? ((entry) => entry))(rest);
+          if (kept) lines.push({ ...kept, has: { reqId: typeof reqId, responseTime: typeof responseTime, hostname: typeof hostname, time: typeof time, pid: typeof pid } });
         } catch { lines.push(line); }
       }
     }
@@ -313,6 +317,8 @@ export class Side {
       // A JavaScript stack and Node's own warnings are the runtime's, not the daemon's.
       .filter((line) => line.trim() !== "" && !/^\s+at |^\(node:\d+\)|^\(Use `node|^Node\.js v|^\s*[{}\]],?$/.test(line))
       .map((line) => line.replace(/\b\d+(\.\d+)?\s?(ms|s)\b/g, "<time>"))
+      // The phases of a start run side by side and are listed as they end.
+      .map((line) => line.replace(/^(\[boot\] ready in \S+ )\((.*)\)$/, (_, head, phases) => `${head}(${phases.split(", ").sort().join(", ")})`))
       .filter((line) => ![...drop, ...BACKGROUND_LINES].some((pattern) => pattern.test(line)));
     drop = [...drop, ...BACKGROUND_LINES];
     this.record(step, { requests: distinct(lines.filter((line) => !drop.some((pattern) => pattern.test(JSON.stringify(line))))), journal: distinct(journal) });

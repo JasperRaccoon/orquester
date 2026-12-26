@@ -1,4 +1,5 @@
 // The knowledge base without a linking model: graphs, collections, entries, search, transfer, settings.
+import { until } from "../lib/side.mjs";
 import { seedProject } from "../lib/seed.mjs";
 
 const K = "/api/knowledge";
@@ -9,6 +10,9 @@ async function knowledge(d) {
   await d.events();
   await d.all([["GET", `${K}/graphs`], ["GET", `${K}/collections`], ["GET", `${K}/status`], ["GET", `${K}/settings`]]);
   await d.put("/api/plugins/knowledge-graph", { enabled: true });
+  // A graph that is being opened is "idle" until the linking has looked at it.
+  const opened = (what) => until(what, async () => (await d.get(`${K}/graphs`, { quiet: true })).json?.graphs.every((graph) => graph.linking.state !== "idle"));
+  await opened("the graph is open");
   await d.all([["GET", `${K}/graphs`], ["GET", `${K}/collections`], ["GET", `${K}/status`], ["GET", `${K}/settings`], ["GET", `${K}/entries`], ["GET", `${K}/insights`], ["GET", `${K}/similarity-graph`], ["GET", `${K}/graph`]]);
   const collection = (await d.post(`${K}/collections`, { name: "Cooking", description: "Recipes and tricks", color: "chart-3" })).json;
   const cooking = collection?.collection?.id ?? collection?.id;
@@ -59,6 +63,7 @@ async function knowledge(d) {
   await d.all([["DELETE", `${K}/graphs/${first?.id}/update/${preview}`], ["DELETE", `${K}/graphs/${first?.id}/update/none`], ["GET", `${K}/graphs`], ["DELETE", `${K}/graphs/${secondId}`], ["DELETE", `${K}/graphs/none`], ["DELETE", `${K}/collections/${cooking}`], ["GET", `${K}/collections`], ["GET", `${K}/entries`]]);
   d.recordEvents("events", { collapse: ["knowledge.changed", "knowledge.updated", "knowledge.status"] });
   await d.restart();
+  await opened("the graphs are open again");
   await d.all([["GET", `${K}/graphs`], ["GET", `${K}/entries`], ["POST", `${K}/search`, { query: "dough" }]]);
   await d.put("/api/plugins/knowledge-graph", { enabled: false });
   await d.get(`${K}/graphs`, { step: "graphs with the plugin off" });

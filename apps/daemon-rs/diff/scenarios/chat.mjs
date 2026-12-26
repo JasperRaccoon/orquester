@@ -1,6 +1,9 @@
 // Agent chats with fake CLIs: what a person does in a chat, from the first message to a rewind.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Chat, fakeLog, forChats, providerReady } from "../lib/chat.mjs";
 import { seedProject } from "../lib/seed.mjs";
+import { unordered, until } from "../lib/side.mjs";
 
 async function open(d, refId, options) {
   const dir = seedProject(d, { repo: true });
@@ -18,7 +21,13 @@ async function close(d, refId, chat) {
   await d.get("/api/sessions");
   d.recordEvents("bus events");
   d.record("what the CLI was asked", fakeLog(d, refId));
+  await d.get("/api/usage/history?range=24h&refresh=1", { step: "the usage history" });
   await d.stop();
+  // Codex's use is read from its own session files, which the fake does not write: no ledger.
+  const file = join(d.daemonDir, "usage-history.json");
+  const { buckets = [], sessions = [], ...ledger } = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  // Rows of [hour, …]: numbers and names, compared without the turns' own durations.
+  d.record("the usage ledger", { ...ledger, sessions: unordered(sessions), buckets: buckets.map((row) => row.map((cell) => typeof cell)) });
   d.recordTree("the project", chat.dir, { skip: (path) => path.startsWith(".git/") });
   d.recordAppdir();
   d.recordLogs();
@@ -45,6 +54,7 @@ async function conversation(d, refId) {
   });
   await chat.act("todo; plan Do it well; say All planned");
   await chat.send("do: wait");
+  await until("the CLI works on it", async () => /Working on it/.test((await d.get(`${chat.at}/thread`, { quiet: true })).body.toString()));
   await chat.command("interrupt", {});
   await chat.turnEnds();
   await chat.record("interrupted");

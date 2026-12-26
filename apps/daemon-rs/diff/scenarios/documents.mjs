@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { until } from "../lib/side.mjs";
 import { git, q, seedProject, writeFiles } from "../lib/seed.mjs";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
@@ -185,7 +186,7 @@ export default [
       await d.event("daemon.stopping");
       await remote.wait(() => false).catch(() => undefined);
       // The TypeScript daemon destroys the sockets in the tick that wrote the event: a remote client never gets it.
-      d.record("what a remote event stream got of the transport's restart", remote.items.filter((item) => item.channel === "daemon").map((item) => item.type));
+      d.record("what a remote event stream got of the transport's restart", remote.items.filter((item) => item.channel === "daemon" && item.type !== "daemon.heartbeat").map((item) => item.type));
       await d.daemon.printed(/http transport on[\s\S]*http transport on/);
       await d.get("/api/info", { step: "info with a token from before the new password" });
       await d.post("/api/auth/login", { username: "mapacho", password: "a-new-password" }, { auth: null });
@@ -211,12 +212,13 @@ export default [
       const shape = (value) => (Array.isArray(value) ? (value.length ? [shape(value[0])] : []) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shape(item)])) : value === null ? null : typeof value);
       await d.get("/api/system/resources", { pick: shape });
       await d.get("/api/system/ports", { pick: (json) => ({ keys: Object.keys(json), port: shape((json.ports ?? []).filter((port) => port.port === d.port)) }) });
+      // Rates come from two samples; a client that asks before the second one gets nulls.
+      await until("the daemon has rates", async () => typeof (await d.get("/api/system/processes", { quiet: true })).json.processes.find((item) => item.pid === d.daemon.pid)?.cpuPercent === "number");
       await d.get("/api/system/processes", { pick: (json) => ({ keys: Object.keys(json), daemon: shape((json.processes ?? []).find((item) => item.pid === d.daemon.pid)) }) });
       await d.get("/api/system/processes?scope=host", { pick: (json) => ({ keys: Object.keys(json), some: (json.processes ?? []).length > 5 }) });
       await d.get(`/api/system/processes/${d.daemon.pid}`, { step: "the daemon's own process", pick: shape });
       for (const pid of ["0", "-1", "x", "999999999"]) await d.get(`/api/system/processes/${pid}`);
       const session = (await d.post("/api/sessions", { kind: "shell", refId: "bash", projectPath: join(d.workspaces, "acme/demo"), initialCommand: "sleep 4242" })).json;
-      const { until } = await import("../lib/side.mjs");
       const victim = await until("the sleep runs", async () => (await d.get("/api/system/processes", { quiet: true })).json.processes.find((item) => JSON.stringify(item).includes("sleep 4242") && !JSON.stringify(item).includes("bash")));
       const kill = (body, step) => d.post("/api/system/processes/kill", body, { step: `kill ${step}` });
       await kill({}, "nothing");

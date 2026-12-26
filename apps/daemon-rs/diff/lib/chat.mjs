@@ -1,7 +1,7 @@
 // Driving an agent chat whose CLI is one of `fakes/`.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { distinct, unordered, until } from "./side.mjs";
+import { distinct, until } from "./side.mjs";
 
 export const MODELS = { claude: "sonnet", codex: "gpt-5.5", opencode: "fake/one", grok: "grok-4.6" };
 
@@ -24,9 +24,17 @@ function aside(rows) {
  * the clock, so those rows and the numbers that count events (`seq`) go; `recordLog` checks that the
  * numbers run without a gap, and the head still carries the last value.
  */
+const CURSOR = /^(before|after|cursor|nextCursor)$/;
+function cursorTimeless(text) {
+  try {
+    const cursor = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
+    return typeof cursor?.s === "number" ? { cursor: { ...cursor, s: "<seq>" } } : text;
+  } catch { return text; }
+}
+
 export function timeless(value) {
   if (Array.isArray(value)) return aside(value).filter((item) => (item?.payload?.activity?.activityKind ?? item?.activityKind ?? item?.item?.activityKind) !== "context-window.updated").map(timeless);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, /^(seq|sequence|lastSeq|streamVersion|lastEventId|logBytes)$/i.test(key) && item !== null ? `<${key}>` : timeless(item)]));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, /^(seq|sequence|lastSeq|streamVersion|lastEventId|logBytes)$/i.test(key) && item !== null ? `<${key}>` : CURSOR.test(key) && typeof item === "string" ? cursorTimeless(item) : timeless(item)]));
   return value;
 }
 
@@ -34,14 +42,20 @@ export function timeless(value) {
 export function forChats(d) {
   d.pick = timeless;
   // The daemon follows a chat from the event it last saw.
-  d.logLine = (line) => { if (line.req?.url) line.req.url = line.req.url.replace(/([?&]after=)\d+/, "$1<seq>"); return line; };
+  d.logLine = (line) => {
+    // The request log says so when the daemon was still answering a stream the client had left.
+    if (line.msg === "stream closed prematurely") return null;
+    if (line.req?.url) line.req.url = line.req.url.replace(/([?&]after=)\d+/, "$1<seq>");
+    return line;
+  };
   // The bus publishes a chat's state as often as it gets to look at it: only the ends are certain.
   d.dropEvent = (item) => ["session.activity", "session.updated", "push.notification"].includes(item?.type) || (item?.type === "agentChat.turn" && ["pending", "running"].includes(item.payload.state));
+  // The push keys are made at the first notification, and whether one was due before the chat went on is timing.
+  d.skipFile = (path) => path === "daemon/push.json";
   d.pickFile = (path, entry) => {
     if (/threads\/[^/]+\/raw\.ndjson$/.test(path)) return { raw: "the provider's frames, for diagnosis" };
     if (/threads\/[^/]+\/events\.ndjson$/.test(path)) return { log: "compared by recordLog" };
     if (/agent\/index\.sqlite$/.test(path)) { const { rows, ...rest } = entry.sqlite; return { sqlite: { ...rest, filled: Object.fromEntries(Object.entries(rows).map(([name, count]) => [name, count > 0])) } }; }
-    if (/usage-history\.json$/.test(path)) return timeless({ ...entry, json: { ...entry.json, sessions: unordered(entry.json.sessions) } });
     return timeless(entry);
   };
 }
@@ -54,6 +68,9 @@ export const providerReady = (d, refId) => until(`the ${refId} probe is done`, a
 
 /** A new chat's tab without its live summary: that is in the answer only when the first read of the thread was quicker. */
 export const bare = ({ hasPendingApprovals, hasPendingUserInput, hasActionableProposedPlan, backgroundLiveness, latestTurn, chatSessionStatus, goal, activity, ...session }) => session;
+
+/** The tool a `tool.updated` line is about. */
+const updated = (line) => (line?.payload?.activity?.activityKind === "tool.updated" ? line.payload.activity.payload?.toolUseId : undefined);
 
 export class Chat {
   constructor(d, session, refId) { Object.assign(this, { d, id: session?.id, refId, count: 0, seen: 0 }); this.at = `/api/sessions/${this.id}`; }
@@ -152,14 +169,15 @@ export class Chat {
     await this.record(`${what}, answered`);
   }
 
-  /** The pieces of one streamed message are cut by the clock: joined, they are what was said. */
+  /** The pieces of one streamed message are cut by the clock, and so are a tool's updates: joined, they are what was said. */
   joined(lines) {
     const out = [];
     for (const line of lines) {
       const last = out.at(-1);
       if (line.type === "thread.message-sent" && last?.type === line.type && last.payload.messageId === line.payload.messageId && typeof line.payload.text === "string") {
         out[out.length - 1] = { ...line, payload: { ...last.payload, ...line.payload, text: last.payload.text + line.payload.text } };
-      } else out.push(line);
+      } else if (updated(line) && updated(line) === updated(last)) out[out.length - 1] = line;
+      else out.push(line);
     }
     // What made the daemon write a message down (its timer or the next event) is timing.
     for (const line of out) if (line.type === "thread.message-sent") delete line.causationEventId;
@@ -176,7 +194,7 @@ export class Chat {
       // The session's state is written both when a command is answered and when the CLI reports it, in
       // either order: its own sequence, without repeats, apart from what the conversation holds.
       sessions: lines.filter((line) => line.type === "thread.session-set").map((line) => line.payload.session.status).filter((status) => !["starting", "stopped"].includes(status)).filter((status, index, all) => status !== all[index - 1]),
-      lines: timeless(this.joined(aside(lines.filter((line) => line.type !== "thread.session-set"))))
+      lines: this.joined(timeless(lines.filter((line) => line.type !== "thread.session-set")))
     });
   }
 }
@@ -193,9 +211,28 @@ export function fakeLog(d, name) {
   for (const line of text.split("\n").filter(Boolean)) {
     const { pid, launch, ...entry } = JSON.parse(line);
     if (launch) launches.set(pid, { launch, asked: [] });
-    else if (!/get_context_usage/.test(line)) launches.get(pid).asked.push(entry);
+    // OpenCode is asked whether it has a prompt only while its event stream has not said so.
+    else if (!/get_context_usage/.test(line) && !/^GET \/session\/(status|[^/]+\/message\/[^/]+)$/.test(entry.call ?? "")) launches.get(pid).asked.push(entry);
   }
   // A probe asks several things at once and ends when it knows enough; a chat's own process is asked in turn.
-  for (const entry of launches.values()) if (!entry.launch.cwd.startsWith(d.workspaces)) delete entry.asked;
+  for (const entry of launches.values()) {
+    if (entry.launch.cwd.startsWith(d.workspaces)) { entry.asked = abreast(entry.asked); continue; }
+    delete entry.asked;
+    // The agent profile runs a CLI in its own folder when that exists already.
+    entry.launch.cwd = "<not a project>";
+  }
   return distinct([...launches.values()]);
+}
+
+/** GETs that follow each other were sent at once, each on a connection of its own: in the order of their names. */
+function abreast(asked) {
+  const isGet = (entry) => entry?.call?.startsWith("GET ");
+  const out = [];
+  for (let i = 0; i < asked.length;) {
+    let end = i + 1;
+    while (isGet(asked[i]) && isGet(asked[end])) end++;
+    out.push(...asked.slice(i, end).sort((a, b) => (isGet(a) ? a.call.localeCompare(b.call) : 0)));
+    i = end;
+  }
+  return out;
 }

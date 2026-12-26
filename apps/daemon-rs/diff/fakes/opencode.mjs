@@ -102,7 +102,11 @@ function serve() {
       save(copy);
       return copy.info;
     }
-    if (third === "summarize") { await run(session, { messageID: id("msg"), model: { providerID: body.providerID, modelID: body.modelID }, compact: true }); return true; }
+    if (third === "summarize") { await run(session, { messageID: id("msg"), model: { providerID: body.providerID, modelID: body.modelID }, compact: true });
+      // The answer leaves on another connection than the events: they are read first, as with the real server's slower answer.
+      await new Promise((done) => setTimeout(done, 200));
+      return true;
+    }
     if (third === "prompt_async") { void run(session, body); return { status: 204 }; }
     if (third === "command") { await run(session, { ...body, model: { providerID: "fake", modelID: "one" }, parts: [{ type: "text", text: `Command /${body.command} ${body.arguments}`.trim() }] }); return session.messages.at(-1); }
     return notFound(path);

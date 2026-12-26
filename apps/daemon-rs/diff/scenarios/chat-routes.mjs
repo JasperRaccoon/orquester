@@ -85,6 +85,8 @@ async function family(d) {
   await chat.act("say Two");
   const fork = await d.post(`${at}/fork`, { commandId: "f1", title: "A side quest" }, { pick: (json) => ({ ...json, ...(json.session ? { session: bare(json.session) } : {}) }) });
   const child = new Chat(d, fork.json.session ?? fork.json, "claude");
+  // The TypeScript daemon answers before the parent's rows are in the fork: a turn sent now may come before them.
+  await until("the fork has the parent's rows", async () => /say Two/.test((await d.get(`${child.at}/thread`, { quiet: true })).body.toString()));
   await child.act("say From the fork");
   await d.all([["GET", `${at}/lineage`], ["GET", `${child.at}/lineage`], ["GET", "/api/sessions"], ["POST", `${at}/merge-back`, { text: "nowhere to go" }], ["POST", `/api/sessions/${NOBODY}/fork`, {}], ["POST", `${at}/fork`, { refId: "nobody" }]]);
   chat.from = d.bus.items.length;

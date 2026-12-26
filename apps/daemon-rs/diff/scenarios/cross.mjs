@@ -36,6 +36,7 @@ async function write(d) {
 
 /** Everything a client reads when it opens the app. */
 async function read(d, { dir, chat, workflow, runId, profileId }, { live }) {
+  await until("the plugin jobs are over", async () => (await d.get("/api/plugins", { quiet: true })).json?.plugins.every((plugin) => plugin.job === "idle"));
   await d.all([
     ["GET", "/api/info"], ["GET", "/api/config/daemon"], ["GET", "/api/workspaces"], ["GET", "/api/workspaces/acme/projects"], ["GET", `/api/todos?scope=project&refKey=${q(dir)}`], ["GET", "/api/saved-prompts"], ["GET", "/api/plugins"], ["GET", "/api/agent-accounts"],
     ["GET", "/api/workflows"], ["GET", `/api/workflows/${workflow.id}`], ["GET", `/api/workflow-runs/${runId}`], ["GET", "/api/workflow-secrets"],

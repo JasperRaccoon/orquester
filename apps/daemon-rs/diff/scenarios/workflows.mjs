@@ -180,8 +180,17 @@ async function runs(d) {
 
 const GATE = { question: "Ship {{ input.who }}?", details: "It is **ready**", choices: [{ id: "yes", label: "Yes", color: "success" }, { id: "no", label: "No", comment: "required" }] };
 
+/** An agent block's activity line is updated at most every two seconds: which line was the last is timing. */
+function anyActivity(value) {
+  if (Array.isArray(value)) return value.map(anyActivity);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "activity" && value.nodeId && typeof item === "string" ? "<activity>" : anyActivity(item)]));
+  return value;
+}
+
 async function gates(d) {
   const dir = seedProject(d);
+  d.pick = anyActivity;
+  d.pickFile = (path, entry) => anyActivity(entry);
   await d.start();
   await d.events();
   await providerReady(d, "claude");

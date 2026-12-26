@@ -109,6 +109,7 @@ async function terminals(d, { tmux }) {
   send({ t: "input", id: two.id, data: "exit 3\r" });
   await until("the end frame arrives", () => frames().some((frame) => frame.t === "end" && frame.id === two.id));
   await until("sh is gone or exited", async () => !(await d.get(list, { quiet: true })).json.some((session) => session.id === two.id && session.status === "running"));
+  await until("the other shells are quiet", async () => (await d.get(list, { quiet: true })).json.every((session) => session.activity?.state !== "working"));
   await d.get(list, { step: "sessions after an exit" });
   await d.delete(`${list}/${two.id}`, { step: "closing the exited session" });
   await d.delete(`${list}/nobody`);

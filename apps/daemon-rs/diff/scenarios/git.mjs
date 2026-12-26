@@ -36,7 +36,7 @@ export default {
     writeFiles(dir, { "README.md": "# Demo\n\nChanged ñ.\n", "new file ñ.txt": "new\n", "bin.dat": Buffer.from([0, 1, 2, 3]), "sub/deep.txt": "x\n" });
     git(d, dir, "rm", "-q", "--cached", "data.bin");
     git(d, dir, "mv", "src/main.ts", "src/moved.ts");
-    await d.event("project.git.changed", (payload) => JSON.stringify(payload).includes("moved.ts"), { from: seen, timeoutMs: 20_000 });
+    await d.event("project.git.changed", (payload) => JSON.stringify(payload).includes("renamed"), { from: seen, timeoutMs: 20_000 });
     d.record("the watcher's last status", d.bus.items.filter((item) => item.type === "project.git.changed").at(-1).payload);
     d.bus.stop();
     await read("status");

@@ -14,12 +14,13 @@ const TOKEN = new RegExp(
   [
     `(?<uuid>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`,
     `(?<iso>\\d{4}-\\d\\d-\\d\\d[T ]\\d\\d[:-]\\d\\d[:-]\\d\\d(?:[.-]\\d{1,9})?(?:Z|[+-]\\d\\d:?\\d\\d)?)`,
-    `(?<stamp>(?<![0-9])\\d{8}T\\d{9}Z)`,
+    `(?<stamp>(?<![0-9])(?:\\d{8}T\\d{9}Z|\\d{4}-\\d\\d-\\d\\dT\\d\\d-\\d\\d-\\d\\d-\\d{3}Z))`,
     `(?<httpdate>${HTTP_DATE})`,
     // The folder of a prepared Agent Profile: its content's hash, the time in base 36, a random part.
     `(?<version>(?<![A-Za-z0-9])v-[0-9a-f]{12}-[0-9a-z]{8}-[0-9a-f]{8})`,
     `(?<bcrypt>\\$2[aby]\\$\\d\\d\\$[./A-Za-z0-9]{53})`,
     `(?<bearer>orq_[A-Za-z0-9_-]{43})`,
+    `(?<pairing>(?<=/pair/)[A-Za-z0-9_-]{24})`,
     `(?<secret>(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-]))`,
     `(?<host>host-[a-z0-9]{8}-[a-z0-9]{1,8}(?![a-z0-9]))`,
     `(?<took>(?<=\\bafter )\\d+(?= ms))`,
@@ -29,21 +30,21 @@ const TOKEN = new RegExp(
     // Prefixed random ids (`ke_`, `kg_`, `prt_`…): a digit or a capital after the prefix, so words_like_this stay text.
     `(?<id>(?<![A-Za-z0-9_])k[a-z]_[a-z0-9]{8,}|(?<![A-Za-z0-9_])[a-z]{1,12}[_-](?![0-9a-f]{8}-[0-9a-f]{4}-)(?=[A-Za-z0-9]*[0-9A-Z])[A-Za-z0-9]{8,})`,
     // `v1.<base64url>`-like and bare random tokens: 20 characters or more with a digit and both cases.
-    `(?<token>(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{16,})`,
-    `(?<ms>(?<![0-9.])1[6-9]\\d{11}(?![0-9]))`,
-    `(?<sec>(?<![0-9.])1[6-9]\\d{8}(?![0-9]))`,
+    `(?<token>(?<![A-Za-z0-9_-])(?!corrupt-)(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{16,})`,
+    `(?<ms>(?<![0-9a-f.])1[6-9]\\d{11}(?![0-9a-f]))`,
+    `(?<sec>(?<![0-9a-f.])1[6-9]\\d{8}(?![0-9a-f]))`,
     // The eight digits before an uploaded file's name.
     `(?<short>(?<=^|/)[0-9a-f]{8}(?=-))`,
-    `(?<hex>(?<=[0-9a-f]\\.\\.)[0-9a-f]{7,40}(?![A-Za-z0-9])|(?<![A-Za-z0-9])[0-9a-f]{7,40}(?=\\.\\.[0-9a-f])|(?<![A-Za-z0-9])(?:(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}|[0-9]{16})(?![A-Za-z0-9]))`
+    `(?<hex>(?<=[0-9a-f]\\.\\.)[0-9a-f]{7,40}(?![A-Za-z0-9])|(?<![A-Za-z0-9])[0-9a-f]{7,40}(?=\\.\\.[0-9a-f])|(?<![A-Za-z0-9])(?:(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}|[0-9]{16})(?![A-Za-z0-9])|(?<=^|\\n|\\[main )[0-9]{7}(?=$|\\]| ))`
   ].join("|"),
   "g"
 );
-const ONE_TO_ONE = new Set(["uuid", "bcrypt", "bearer", "secret", "host", "id", "b64id", "token", "hex", "short", "version", "pid", "port"]);
+const ONE_TO_ONE = new Set(["uuid", "bcrypt", "bearer", "secret", "host", "id", "b64id", "token", "pairing", "hex", "short", "version", "pid", "port"]);
 
 const VARIABLE_LENGTH = new Set(["id", "host", "pid", "took"]);
 
 /** Number fields whose value is a measurement: only that both are numbers of the same kind is compared. */
-const MEASURED = /^(?:durationMs|elapsedMs|responseTime|uptime\w*|tookMs|latencyMs|ageMs|loadMs|parkedMs|starttime|dev|ino|mtimeMs|pid|port)$/;
+const MEASURED = /^(?:durationMs|elapsedMs|responseTime|uptime\w*|tookMs|latencyMs|ageMs|loadMs|parkedMs|lastUsedStep|starttime|dev|ino|mtimeMs|pid|port)$/;
 
 /** Marks for recordings: a list whose order carries no promise, and a list compared as a set of shapes. */
 export const unordered = (items) => ({ $unordered: items });
@@ -96,6 +97,7 @@ export function substitute(value, pairs) {
 /** The value with every volatile part replaced by its kind: what two unordered items are matched on. */
 function shape(value, key = "") {
   if (typeof value === "string") {
+    if (RANDOM_LENGTHS.has(value.length) && RANDOM.test(value) && !/^[a-z]{1,12}_/.test(value)) return "<token>";
     const { literals, tokens } = cut(value);
     return literals.map((literal, i) => literal + (tokens[i] ? `<${tokens[i].kind}>` : "")).join("");
   }
@@ -171,6 +173,8 @@ export class Comparer {
   }
 
   arrays(left, right, path, key) {
+    const aligned = align(left, right);
+    if (aligned) return this.moved(left, right, aligned, path, key);
     let same = true;
     for (let i = 0; i < Math.max(left.length, right.length); i++) {
       if (i >= left.length) same = this.report(`${path}[${i}]`, "only right", undefined, right[i]);
@@ -178,6 +182,29 @@ export class Comparer {
       else same = this.values(left[i], right[i], `${path}[${i}]`, key) && same;
     }
     return same;
+  }
+
+  /** Rows in another order, or a row too many: said once, and the rest is compared row by row. */
+  moved(left, right, { pairs, onlyLeft, onlyRight }, path, key) {
+    for (const [i, j] of pairs) this.values(left[i], right[j], `${path}[${i}]`, key);
+    for (const i of onlyLeft) {
+      const at = onlyRight.findIndex((j) => rowKind(left[i]) === rowKind(right[j]));
+      if (at < 0) { this.report(`${path}[${i}]`, "only left", left[i], undefined); continue; }
+      const [j] = onlyRight.splice(at, 1);
+      this.report(`${path}[${i}]`, "row order", `${rowKind(left[i])} at ${i}`, `at ${j}`);
+      this.values(left[i], right[j], `${path}[${i}]`, key);
+    }
+    for (const j of onlyRight) this.report(`${path}[${j}]`, "only right", undefined, right[j]);
+    return false;
+  }
+
+  /** Two objects that are equal but for the order of their keys, somewhere inside. */
+  keyOrder(left, right, path) {
+    if (Array.isArray(left)) return left.every((item, i) => this.keyOrder(item, right[i], `${path}[${i}]`));
+    if (!isObject(left) || !isObject(right)) return true;
+    const names = [Object.keys(left), Object.keys(right)];
+    if (names[0].map((name) => shape(name)).join() !== names[1].map((name) => shape(name)).join()) return this.report(path, "key order", names[0].join(","), names[1].join(","));
+    return names[0].every((name, i) => this.keyOrder(left[name], right[names[1][i]], `${path}.${name}`));
   }
 
   objects(left, right, path, ordered = true) {
@@ -218,7 +245,7 @@ export class Comparer {
   unordered(left, right, path) {
     const groups = new Map();
     const add = (side) => (item) => {
-      const key = JSON.stringify(shape(item));
+      const key = JSON.stringify(sorted(shape(item)));
       if (!groups.has(key)) groups.set(key, { left: [], right: [] });
       groups.get(key)[side].push(item);
     };
@@ -246,14 +273,51 @@ export class Comparer {
   }
 
   distinct(left, right, path) {
-    const shapes = (items) => new Map(items.map((item) => [JSON.stringify(shape(item)), item]));
+    const shapes = (items) => new Map(items.map((item) => [JSON.stringify(sorted(shape(item))), item]));
     const l = shapes(left);
     const r = shapes(right);
     let same = true;
-    for (const [key, item] of l) if (!r.has(key)) same = this.report(`${path}{}`, "only left", item, undefined);
-    for (const [key, item] of r) if (!l.has(key)) same = this.report(`${path}{}`, "only right", undefined, item);
+    for (const [key, item] of l) if (r.has(key)) same = this.keyOrder(item, r.get(key), `${path}{}`) && same;
+    const strays = [[...l].filter(([key]) => !r.has(key)), [...r].filter(([key]) => !l.has(key))].map((list) => list.map(([, item]) => item));
+    for (let i = 0; i < Math.max(strays[0].length, strays[1].length); i++) {
+      if (i >= strays[0].length) same = this.report(`${path}{}`, "only right", undefined, strays[1][i]);
+      else if (i >= strays[1].length) same = this.report(`${path}{}`, "only left", strays[0][i], undefined);
+      else if (this.values(strays[0][i], strays[1][i], `${path}{${i}}`)) this.report(`${path}{}`, "value", strays[0][i], strays[1][i]);
+      else same = false;
+    }
     return same;
   }
+}
+
+/** A value with the keys of its objects in alphabetical order. */
+function sorted(value) {
+  if (Array.isArray(value)) return value.map(sorted);
+  return isObject(value) ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value;
+}
+
+/** What a row of a list is about: two rows of one kind are worth comparing with each other. */
+const KIND_KEYS = ["type", "kind", "activityKind", "role", "event", "nodeId", "method", "name", "step"];
+const rowKind = (row) => [row, row?.payload, row?.payload?.activity].map((part) => (isObject(part) ? KIND_KEYS.map((key) => (typeof part[key] === "string" ? shape(part[key]) : "")).join(" ") : "")).join(" ").replace(/\s+/g, " ").trim();
+
+/** The longest common sequence of row kinds, or null when the lists line up as they are. */
+function align(left, right) {
+  if (left.length === 0 || right.length === 0 || left.length * right.length > 4_000_000 || !left.every(isObject) || !right.every(isObject)) return null;
+  const l = left.map(rowKind);
+  const r = right.map(rowKind);
+  if (l.length === r.length && l.every((kind, i) => kind === r[i])) return null;
+  const best = Array.from({ length: l.length + 1 }, () => new Uint32Array(r.length + 1));
+  for (let i = l.length - 1; i >= 0; i--) for (let j = r.length - 1; j >= 0; j--) best[i][j] = l[i] === r[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+  const out = { pairs: [], onlyLeft: [], onlyRight: [] };
+  let i = 0;
+  let j = 0;
+  while (i < l.length && j < r.length) {
+    if (l[i] === r[j]) out.pairs.push([i++, j++]);
+    else if (best[i + 1][j] >= best[i][j + 1]) out.onlyLeft.push(i++);
+    else out.onlyRight.push(j++);
+  }
+  while (i < l.length) out.onlyLeft.push(i++);
+  while (j < r.length) out.onlyRight.push(j++);
+  return out;
 }
 
 /** The differences of two recordings (`[{ step, value }]`), step by step. */
@@ -265,11 +329,11 @@ export function compareRecordings(left, right) {
     const l = left[i];
     const r = right[i];
     comparer.diffs = [];
-    if (!l || !r) comparer.report("", l ? "step only left" : "step only right", l?.step, r?.step);
+    if (!l || !r) comparer.report("", `${steps - i} steps only on the ${l ? "left" : "right"}`, l?.step, r?.step);
     else if (l.step !== r.step) comparer.report("", "different step", l.step, r.step);
     else comparer.values(l.value, r.value);
     if (comparer.diffs.length > 0) failed.push({ index: i, step: (l ?? r).step, diffs: comparer.diffs });
-    if (l && r && l.step !== r.step) break;
+    if (l?.step !== r?.step) break;
   }
   return failed;
 }

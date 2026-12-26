@@ -112,6 +112,8 @@ async function mcp(d) {
   await tool("get_agent_profile", { agent: "claude" });
   await tool("edit_agent_profile", { agent: "claude", changes: [{ action: "create", command: { name: "hello", body: "Say hello" } }, { action: "create", mcp: { name: "one", transport: "stdio", command: "true" } }] });
   await tool("get_agent_profile", { agent: "claude", kind: "command" });
+  // What the list says of a chat follows the chat with a delay.
+  await until("the fork's turn is listed", async () => (await d.get("/api/sessions", { quiet: true })).json.every((session) => session.kind !== "agent-chat" || session.latestTurn));
   await tool("list_sessions", { project });
   await d.get(`/api/todos?projectPath=${q(dir)}`, { step: "the todos MCP wrote" });
   await d.stop();

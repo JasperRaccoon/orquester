@@ -83,5 +83,6 @@ to do; the verbs are listed in `fakes/lib.mjs`. `do: replay 04` plays a recorded
 
 ## FINDINGS.md
 
-The differences of the last full `ts` against `rs` run, by owning crate. `node findings.mjs` writes it from
-`last-ts-rs.json`; the notes per step come from `findings-notes.mjs`.
+The differences of `ts` against `rs`, by owning crate. `node findings.mjs [<result>.json …]` writes it, from
+`last-ts-rs.json` or from several kept copies of it, whose findings it joins; the cause of each comes from the rules in
+`findings-notes.mjs`, and a difference no rule fits is listed as unexplained.
