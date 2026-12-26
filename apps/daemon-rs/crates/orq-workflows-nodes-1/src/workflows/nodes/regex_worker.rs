@@ -157,11 +157,13 @@ impl RegexMatcher {
     }
 
     async fn run_one(self: Rc<Self>, job: RuleMatchJob) -> RuleMatchAnswer {
-        let online = match self.ensure_worker() {
-            Ok(worker) => worker.online.promise(),
+        // Held until it runs or is gone: `online` settles through it, also when `close` lets go of it meanwhile.
+        let booting = match self.ensure_worker() {
+            Ok(worker) => worker,
             Err(error) => return unevaluated(error.message()),
         };
-        online.await;
+        booting.online.promise().await;
+        drop(booting);
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let answer = Deferred::new();

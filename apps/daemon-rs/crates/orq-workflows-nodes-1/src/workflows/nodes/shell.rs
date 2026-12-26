@@ -25,7 +25,7 @@ const TAIL_BYTES: usize = {
 };
 
 async fn file_size(path: &str) -> i64 {
-    rt::fs::stat(path).await.map_or(0, |stat| stat.size as i64)
+    rt::fs::stat(path).await.map_or(0, |stat| stat.size)
 }
 
 #[derive(Clone)]

@@ -48,3 +48,19 @@ async fn line_separators_reach_the_worker() {
     assert_eq!(odd, RuleMatchAnswer { result: false, warning: Some(warning.into()) });
     matcher.close().await;
 }
+
+/// Not in TS: a search asked for before a close still answers, on a fresh worker, even when nobody waits for the close to end.
+#[rt::test]
+async fn a_search_outlives_a_close_nobody_waits_for() {
+    let matcher = shared_regex_matcher();
+    let search = matcher.r#match(job("b$", "", "ab"));
+    let mut closing = Box::pin(matcher.close());
+    std::future::poll_fn(|cx| {
+        assert!(closing.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(closing);
+    assert_eq!(search.await, plain(true));
+    matcher.close().await;
+}
