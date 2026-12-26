@@ -732,3 +732,23 @@ async fn a_windows_box_has_a_host_path_in_and_out() {
     h.host_stub_is_empty().await;
     h.app.close().await.unwrap();
 }
+
+/// A parameter given several times is a list. The path that says which machine holds the file is read as text, so this fails before any
+/// handler runs; only a missing or an empty one is the handler's "path required".
+#[rt::test]
+async fn a_path_given_several_times_is_no_missing_path() {
+    let h = harness(Options::default()).await;
+    let text = "The \"paths[0]\" argument must be of type string. Received an instance of Array";
+    for (method, url, message) in [
+        ("GET", "/api/fs?path=a&path=b", text),
+        ("GET", "/api/fs/search?path=a&path=b&q=x", text),
+        ("DELETE", "/api/fs?path=a&path=b", text),
+        ("POST", "/api/fs/upload?destDir=a&relativePath=b&relativePath=c", "relativePath.split is not a function"),
+        ("POST", "/api/fs/upload?destDir=a&destDir=b&relativePath=c", "The \"path\" argument must be of type string. Received an instance of Array"),
+    ] {
+        let refused = call(&h.app, method, url).await;
+        assert_eq!((refused.status_code, json_of(&refused)["message"].as_str()), (500, Some(message)), "{method} {url}");
+    }
+    assert_eq!(call(&h.app, "GET", "/api/fs?path=").await.status_code, 400);
+    h.app.close().await.unwrap();
+}

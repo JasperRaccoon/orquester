@@ -1,6 +1,6 @@
 //! A project's repo as a GitHub-Desktop-style tab. Stateless: every route resolves and sandboxes `path` (the project dir) to the fs root as
 //! the file routes do, then shells out via `GitService`. Allowed on both transports (no secret is returned).
-use super::{body, git_error, given, no_method, on, path_argument, refuse, words};
+use super::{body, git_error, given, no_method, on, path_argument, query, refuse, words};
 use crate::daemon_index::server::ServerContext;
 use crate::daemon_index::services::present;
 use fastify::{Payload, Reply, Request};
@@ -109,9 +109,11 @@ async fn read<T: Serialize, F: Future<Output = Result<T>>>(
     reply: &Reply,
     run: impl FnOnce(Rc<GitService>, String) -> F,
 ) -> Result<Payload> {
-    let query = request.query();
-    let Some(path) = json::non_empty(query.get("path")) else { return path_required(reply) };
-    in_repo(ctx, reply, Ok(path.to_owned()), run).await
+    let query = query(request);
+    if !truthy_opt(query.get("path")) {
+        return path_required(reply);
+    }
+    in_repo(ctx, reply, path_argument(query.get("path")), run).await
 }
 
 /// A POST over the body's `path`.
@@ -150,12 +152,13 @@ fn discarded(body: &Value) -> Result<Vec<String>> {
 
 /// Unified diff for one file (working tree, index, or a commit).
 async fn diff(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
-    let query = request.query();
-    let Some(file) = json::non_empty(query.get("file")).filter(|_| json::non_empty(query.get("path")).is_some()) else {
+    let query = query(&request);
+    let Some(file) = query.get("file").filter(|file| truthy(file) && truthy_opt(query.get("path"))).map(json::string) else {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and file required.");
     };
-    let options = GitDiffOptions { staged: query.get("staged") == Some("true"), commit: query.get("commit").map(str::to_owned) };
-    read(&ctx, &request, &reply, |git, cwd| async move { git.diff(&cwd, file, options).await }).await
+    let staged = query.get("staged").and_then(Value::as_str) == Some("true");
+    let options = GitDiffOptions { staged, commit: query.get("commit").map(json::string) };
+    read(&ctx, &request, &reply, |git, cwd| async move { git.diff(&cwd, &file, options).await }).await
 }
 
 /// Commit log (newest first), paged by skip/limit.
@@ -169,11 +172,14 @@ async fn log(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<P
 
 /// Full detail (metadata + per-file stats) for a single commit.
 async fn commit_detail(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
-    let query = request.query();
-    let Some(sha) = json::non_empty(query.get("sha")).filter(|_| json::non_empty(query.get("path")).is_some()) else {
+    let query = query(&request);
+    let Some(sha) = query.get("sha").filter(|sha| truthy(sha) && truthy_opt(query.get("path"))) else {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and sha required.");
     };
-    read(&ctx, &request, &reply, |git, cwd| async move { git.commit_detail(&cwd, sha).await }).await
+    read(&ctx, &request, &reply, |git, cwd| async move {
+        git.commit_detail(&cwd, sha.as_str().ok_or_else(|| no_method("sha.trim", Some(sha)))?).await
+    })
+    .await
 }
 
 type StashOperation = fn(Rc<GitService>, String, i64, String) -> LocalBoxFuture<'static, Result<GitOpResult>>;

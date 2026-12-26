@@ -39,6 +39,7 @@ use orq_root_5::upload_stream::{
 };
 use parquet_js::{AsyncBuffer, cached_async_buffer};
 use rt::abort::{AbortController, AbortSignal};
+use rt::http::HeaderValue;
 use rt::events::Subscription;
 use rt::path::posix;
 use rt::stream::Bytes;
@@ -184,29 +185,30 @@ impl BoxRoute {
     }
 
     /// The path that decides where the request goes; `None` = let the host handler answer (its 400).
-    fn target(self, request: &Request) -> Option<Value> {
+    fn target(self, request: &Request) -> Result<Option<Value>> {
         let query = request.query();
-        let given = |name: &str| query.get(name).filter(|value| !value.is_empty());
+        let given = |name: &str| query.to_value().get(name).filter(|value| json::truthy(value)).cloned();
         let body_path = || request.body_value()?.get("path").filter(|path| json::truthy(path)).cloned();
-        match self {
-            Self::Search => given("q").and_then(|_| query_path(request)).map(Value::from),
+        Ok(match self {
+            Self::Search => given("q").and_then(|_| target_path(request)),
             Self::Write => body_path().filter(|_| body_str(request, "content").is_some()),
             Self::Create => body_path().filter(|_| matches!(body_str(request, "kind").as_deref(), Some("file" | "dir"))),
             Self::Rename => body_path().filter(|_| body_str(request, "newName").is_some_and(|name| !str16::trim(&name).is_empty())),
             // Routed on where the file lands, not on `destDir` alone: `destDir=<workspace>` with `relativePath=<box project>/a.txt`
             // writes into the box project, never its host stub.
             Self::Upload => {
-                let (dest_dir, relative_path) = (given("destDir")?, given("relativePath")?);
-                let segments = path_segments(relative_path);
+                let (Some(dest_dir), Some(relative_path)) = (given("destDir"), given("relativePath")) else { return Ok(None) };
+                let segments = path_segments(relative_path.as_str().ok_or_else(|| Error::type_error("relativePath.split is not a function"))?);
                 // An invalid relativePath is refused by whichever handler answers (both refuse `..`).
                 if segments.iter().any(|segment| is_dots(segment)) {
-                    return Some(dest_dir.into());
+                    return Ok(Some(dest_dir));
                 }
+                let dest_dir = dest_dir.as_str().ok_or_else(|| json::not_a_string("path", Some(&dest_dir)))?;
                 Some(posix::join(&[&[dest_dir], segments.as_slice()].concat()).into())
             }
-            Self::Delete => given("path").map(Value::from),
-            _ => query_path(request).map(Value::from),
-        }
+            Self::Delete => given("path"),
+            _ => target_path(request),
+        })
     }
 
     async fn serve(self, cx: &RouteContext) -> Result<Payload> {
@@ -232,6 +234,14 @@ impl BoxRoute {
     }
 }
 
+/// [`query_path`]; a `path` given several times is a list, which no path is made of.
+fn target_path(request: &Request) -> Option<Value> {
+    let query = request.query();
+    match query.value("path") {
+        Some(HeaderValue::Many(paths)) if !query.has("p") => Some(paths.clone().into()),
+        _ => fs_path_from_query(&query).map(Value::from),
+    }
+}
 fn query_path(request: &Request) -> Option<String> {
     fs_path_from_query(&request.query())
 }
@@ -733,7 +743,7 @@ async fn route_request(deps: BoxFsRoutingDeps, request: Request, reply: Reply) -
     let method = request.method();
     let method = if method == "HEAD" { "GET" } else { &method };
     let Some(route) = request.route_options().url.and_then(|url| BoxRoute::of(method, &url)) else { return Ok(Payload::Undefined) };
-    let Some(target) = route.target(&request) else { return Ok(Payload::Undefined) };
+    let Some(target) = route.target(&request)? else { return Ok(Payload::Undefined) };
     let Some(registry) = (deps.boxes)() else { return Ok(Payload::Undefined) };
     let refuse = |status: i64, code: &str, message: &str| match route {
         BoxRoute::Upload => refuse_upload(&reply, status, code, message),

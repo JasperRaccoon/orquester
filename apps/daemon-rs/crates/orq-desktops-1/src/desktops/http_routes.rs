@@ -18,6 +18,7 @@ use orq_desktops_automation_1::desktops::errors::DesktopError;
 use orq_desktops_automation_1::desktops::screenshots::DesktopScreenshotImage;
 use orq_desktops_x11_1::desktops::suggestions::{HostSuggestionsFs, desktop_entry_dirs, find_project_executables, scan_desktop_entries};
 use rt::abort::{AbortController, AbortSignal};
+use rt::http::HeaderValue;
 use rt::path::{is_absolute, posix, resolve};
 use rt::process::Env;
 use rt::{Error, Result, str16};
@@ -366,9 +367,12 @@ fn no_content(reply: &Reply) -> Result<Payload> {
 fn body_of(request: &Request) -> Value {
     request.body_value().filter(|body| !body.is_null()).unwrap_or_else(|| json!({}))
 }
-/// `request.query.projectPath`, when not empty.
-fn project_path_of(request: &Request) -> Option<String> {
-    request.query_str("projectPath").filter(|path| !path.is_empty())
+/// `request.query.projectPath`, when not empty. Given several times it is a list: the error of the `argument` it is read as.
+fn project_path_of(request: &Request, argument: &str) -> Result<Option<String>> {
+    match request.query().value("projectPath") {
+        Some(HeaderValue::Many(paths)) => Err(rt::json::not_a_string(argument, Some(&paths.clone().into()))),
+        path => Ok(path.map(ToString::to_string).filter(|path| !path.is_empty())),
+    }
 }
 
 /// The desktop REST routes (desktop spec §7.1), on both transports like the browser routes. `projectPath` and every `cwd` pass
@@ -484,7 +488,7 @@ pub fn register_desktop_http_routes(app: &Fastify, deps: DesktopRoutesDeps) {
 }
 
 async fn host_status(deps: &DesktopRoutesDeps, request: &Request) -> Result<Payload> {
-    let Some(project_path) = project_path_of(request) else { return Ok(Payload::json(&deps.desktops.host_status().await?)) };
+    let Some(project_path) = project_path_of(request, "paths[0]")? else { return Ok(Payload::json(&deps.desktops.host_status().await?)) };
     assert_inside_fs_root(&(deps.fs_root)(), &project_path).await?;
     let DesktopPlace::Box { box_id, fs, .. } = place_of(deps, &project_path).await? else {
         return Ok(Payload::json(&deps.desktops.host_status().await?));
@@ -496,13 +500,15 @@ async fn host_status(deps: &DesktopRoutesDeps, request: &Request) -> Result<Payl
 }
 
 async fn list(deps: &DesktopRoutesDeps, request: &Request) -> Result<Payload> {
-    let Some(project_path) = project_path_of(request) else { return Ok(Payload::json(&deps.desktops.list(None, None))) };
+    let Some(project_path) = project_path_of(request, "paths[0]")? else { return Ok(Payload::json(&deps.desktops.list(None, None))) };
     let real = assert_inside_fs_root(&(deps.fs_root)(), &project_path).await?;
     Ok(Payload::json(&deps.desktops.list(Some(&project_path), Some(&real))))
 }
 
 async fn suggestions(deps: &DesktopRoutesDeps, request: &Request) -> Result<Payload> {
-    let Some(requested) = project_path_of(request) else { return Err(invalid_request("projectPath is required.")) };
+    // Where projects may live in a box, `isAbsolute` reads it first.
+    let argument = if deps.boxes.as_ref().and_then(|boxes| boxes()).is_some() { "path" } else { "paths[0]" };
+    let Some(requested) = project_path_of(request, argument)? else { return Err(invalid_request("projectPath is required.")) };
     let place = place_of(deps, &requested).await?;
     require_desktop_place(&place)?;
     let project_path = sandboxed_dir_in(&place, &(deps.fs_root)(), &requested, "projectPath").await?;

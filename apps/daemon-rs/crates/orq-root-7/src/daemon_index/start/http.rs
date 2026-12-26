@@ -92,6 +92,6 @@ pub(super) fn publish_daemon_stopping(broadcaster: &Broadcaster, reason: DaemonS
 /// The port as the socket takes it, or what Node throws for one out of range.
 fn listen_port(port: i64) -> Result<u16> {
     u16::try_from(port).map_err(|_| {
-        Error::range_error(format!("options.port should be >= 0 and < 65536. Received type number ({port}).")).with_code("ERR_SOCKET_BAD_PORT")
+        Error::node("RangeError", "ERR_SOCKET_BAD_PORT", format!("options.port should be >= 0 and < 65536. Received type number ({port})."))
     })
 }

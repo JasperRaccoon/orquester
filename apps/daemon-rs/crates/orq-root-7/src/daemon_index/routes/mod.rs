@@ -68,6 +68,11 @@ fn body(request: &Request) -> Value {
     request.body_value().filter(|body| !body.is_null()).unwrap_or_else(|| json!({}))
 }
 
+/// `request.query`: a parameter given several times is a list, which passes for a value until something reads it as a string.
+fn query(request: &Request) -> Value {
+    request.query().to_value()
+}
+
 /// `body[name]`, `None` when it is missing or null (`??`).
 fn given<'a>(body: &'a Value, name: &str) -> Option<&'a Value> {
     body.get(name).filter(|value| !value.is_null())

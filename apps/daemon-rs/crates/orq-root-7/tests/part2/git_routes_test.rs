@@ -117,6 +117,21 @@ async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
         send(&app, "POST", "/api/git/stage", json!({ "path": root.path(), "files": files })).await;
         assert_eq!(asked.borrow_mut().pop().unwrap(), expected);
     }
+    // A parameter given several times is a list: no string, but neither missing nor empty.
+    let path = root.path();
+    let text = "The \"paths[0]\" argument must be of type string. Received an instance of Array";
+    for (url, status, expected) in [
+        (format!("/api/git/status?path={path}&path="), 500, text),
+        (format!("/api/git/commit?path={path}&sha=a&sha=b"), 500, "sha.trim is not a function"),
+        (format!("/api/git/log?path={path}&path=b"), 500, text),
+        ("/api/git/log?path=".to_owned(), 400, "path required."),
+    ] {
+        let refused = call(&app, "GET", &url).await;
+        assert_eq!((refused.status_code, body(&refused)["message"].as_str()), (status, Some(expected)), "{url}");
+    }
+    asked.borrow_mut().clear();
+    call(&app, "GET", &format!("/api/git/diff?path={path}&file=x&file=y")).await;
+    assert_eq!(asked.borrow()[0], "-- x,y");
     assert_eq!(send(&app, "PUT", "/api/sessions/none", json!({ "title": 5 })).await.status_code, 404);
     let refused = send(&app, "PUT", "/api/agent-accounts/defaults", json!(5)).await;
     assert_eq!(body(&refused)["message"], "Cannot use 'in' operator to search for 'claude' in 5");

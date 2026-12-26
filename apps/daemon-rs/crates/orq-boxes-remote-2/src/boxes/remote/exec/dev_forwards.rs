@@ -296,7 +296,7 @@ impl BoxDevForwards {
     /// when the box is not connected.
     pub async fn host_port_for(self: &Rc<Self>, project_path: &str, box_port: u16) -> Result<u16> {
         let Some((box_id, connection)) = self.connection_for(project_path) else {
-            return Err(Error::new("The project's box is not connected.").with_code("BOX_NOT_READY").with_prop("status", 409));
+            return Err(Error::new("The project's box is not connected.").with_prop("status", 409).with_code("BOX_NOT_READY"));
         };
         self.ensure(&box_id, &connection, project_path, box_port, HostPort::Any).await
     }

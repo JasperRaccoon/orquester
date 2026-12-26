@@ -244,6 +244,8 @@ async fn create_409_desktop_unavailable_carries_the_install_hint() {
 #[rt::test]
 async fn host_install_apt_gets_failure_reaches_the_client() {
     let h = harness().await;
+    // (A path given several times is no path: not the status of the host.)
+    assert_eq!(call(&h.app, "GET", "/api/desktops/host?projectPath=a&projectPath=b").await.status_code, 500);
     let res = call(&h.app, "POST", "/api/desktops/host/install").await;
     assert_eq!(res.status_code, 500);
     let body = res.json().unwrap();

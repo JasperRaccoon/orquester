@@ -48,7 +48,7 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     }
 
     app.get("/api/sessions", on(ctx, |ctx, request, _| async move {
-        answer(&sessions(&ctx, "list")?.list(request.query().get("projectPath")))
+        answer(&sessions(&ctx, "list")?.list(super::query(&request).get("projectPath").map(json::string).as_deref()))
     }));
     app.post("/api/sessions", on(ctx, create));
     app.delete("/api/sessions/:id", on(ctx, |ctx, request, reply| async move {

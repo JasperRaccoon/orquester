@@ -16,7 +16,7 @@ use std::rc::Rc;
 pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     let app = &ctx.app;
     app.get("/api/browsers", on(ctx, |ctx, request, _| async move {
-        answer(&browsers(&ctx, "list")?.list(request.query().get("projectPath")))
+        answer(&browsers(&ctx, "list")?.list(super::query(&request).get("projectPath").map(json::string).as_deref()))
     }));
     app.get("/api/browsers/suggestions", on(ctx, suggestions));
     app.post("/api/browsers", on(ctx, create));

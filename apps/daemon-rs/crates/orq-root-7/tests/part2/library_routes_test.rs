@@ -84,6 +84,8 @@ async fn a_push_subscription_needs_its_keys_and_a_public_endpoint_and_goes_by_th
     assert!(!private.is_empty() && !info.body().contains(&private));
 
     assert_refused(&call(&app, "DELETE", SUBSCRIPTIONS).await, 400, "INVALID_REQUEST", "endpoint required.");
+    assert_eq!(send(&app, "DELETE", SUBSCRIPTIONS, json!({ "endpoint": 5 })).await.status_code, 204);
+    assert_eq!(stored().len(), 1);
     assert_eq!(send(&app, "DELETE", SUBSCRIPTIONS, json!({ "endpoint": endpoint })).await.status_code, 204);
     assert_eq!(stored(), []);
     app.close().await.unwrap();

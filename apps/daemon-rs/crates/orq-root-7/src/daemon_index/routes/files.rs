@@ -18,6 +18,7 @@ use orq_root_5::upload_stream::{
     UploadTooLargeError, accept_raw_body, declared_length_exceeds_cap, discard_upload, receive_upload, refuse_upload, upload_temp_path,
 };
 use rt::abort::{AbortController, AbortSignal};
+use rt::http::HeaderValue;
 use rt::fs::{MkdirOptions, ReadStreamOptions, RmOptions, WriteFileOptions, create_read_stream};
 use rt::json::{Value, truthy_opt};
 use rt::path::{basename, dirname, join, resolve};
@@ -126,23 +127,26 @@ async fn list_tree(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Re
 
 async fn search(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let query = request.query();
-    let q = json::non_empty(query.get("q")).map(str::to_owned);
+    let q = query.value("q").map(ToString::to_string).filter(|q| !q.is_empty());
     let (Some(path), Some(q)) = (fs_path_from_query(&query), q) else {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and q required.");
     };
     abortable(&reply, |signal| async move {
         let safe = checked(&ctx, &path).await?;
         let on = |name: &str| query.get(name) == Some("1");
-        let given = |name: &str| query.get(name).map(str::to_owned);
+        let given = |name: &str| match query.value(name) {
+            Some(HeaderValue::Many(_)) => Err(Error::type_error(format!("{name}?.trim is not a function"))),
+            value => Ok(value.map(ToString::to_string)),
+        };
         // The search engine is deliberately NOT read from the query: picking it is an internal/test seam, never client-controlled.
         let options = SearchProjectFilesOptions {
             query: q,
             case_sensitive: on("caseSensitive"),
             whole_word: on("wholeWord"),
             regex: on("regex"),
-            include: given("include"),
-            exclude: given("exclude"),
-            max_results: given("maxResults").map(Value::from),
+            include: given("include")?,
+            exclude: given("exclude")?,
+            max_results: query.get("maxResults").map(Value::from),
             include_ignored: on("includeIgnored"),
             signal: Some(signal),
         };
@@ -210,9 +214,9 @@ async fn parquet(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resu
             return refuse(&reply, 400, "FS_ERROR", "Not a file.");
         }
         let options = ParquetWindowOptions {
-            offset: query.get("offset").map(num::number),
-            limit: query.get("limit").map(num::number),
-            order_by: query.get("orderBy").map(str::to_owned),
+            offset: query.value("offset").map(|offset| num::number(&offset.to_string())),
+            limit: query.value("limit").map(|limit| num::number(&limit.to_string())),
+            order_by: query.value("orderBy").map(ToString::to_string),
             desc: query.get("desc") == Some("1"),
         };
         answer(&read_parquet_window(&safe, options, None).await?)

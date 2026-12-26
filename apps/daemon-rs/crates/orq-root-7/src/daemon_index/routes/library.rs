@@ -333,14 +333,15 @@ fn register_push(ctx: &Rc<ServerContext>) {
         on(ctx, |ctx, request, reply| async move {
             let body = body(&request);
             let keys = body.get("keys").unwrap_or(&Value::Null);
-            let (Some(endpoint), Some(p256dh), Some(auth)) = (filled(&body, "endpoint"), filled(keys, "p256dh"), filled(keys, "auth")) else {
+            let endpoint = body.get("endpoint").filter(|endpoint| json::truthy(endpoint)).map(json::string);
+            let (Some(endpoint), Some(p256dh), Some(auth)) = (endpoint, filled(keys, "p256dh"), filled(keys, "auth")) else {
                 return refuse(&reply, 400, "INVALID_REQUEST", "endpoint and keys required.");
             };
-            if !is_valid_push_endpoint(endpoint) {
+            if !is_valid_push_endpoint(&endpoint) {
                 return refuse(&reply, 400, "INVALID_REQUEST", "endpoint must be a public https URL.");
             }
             let subscription = PushSubscribeRequest {
-                endpoint: endpoint.to_owned(),
+                endpoint,
                 keys: PushSubscriptionKeys { p256dh: p256dh.to_owned(), auth: auth.to_owned() },
                 user_agent: text(&body, "userAgent").map(str::to_owned),
             };
@@ -354,10 +355,11 @@ fn register_push(ctx: &Rc<ServerContext>) {
         "/api/push/subscriptions",
         on(ctx, |ctx, request, reply| async move {
             let body = body(&request);
-            let Some(endpoint) = filled(&body, "endpoint") else {
+            if !json::truthy_opt(body.get("endpoint")) {
                 return refuse(&reply, 400, "INVALID_REQUEST", "endpoint required.");
-            };
-            present(&ctx.services.push, "unsubscribe")?.unsubscribe(endpoint).await?;
+            }
+            // Anything but a string is no subscription's.
+            present(&ctx.services.push, "unsubscribe")?.unsubscribe(text(&body, "endpoint").unwrap_or("")).await?;
             end(&reply, 204)
         }),
     );
