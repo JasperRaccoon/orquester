@@ -229,7 +229,7 @@ impl FakeDaemon {
     /// The paths asked for, without the platform.
     fn paths(&self) -> Vec<String> {
         let platform = re!(r"linux-(x64|arm64)(-musl)?$");
-        self.requests.borrow().iter().map(|(path, _)| platform.replace(path, "linux").into()).collect()
+        self.requests.borrow().iter().map(|(path, _)| platform.replace(path, "linux")).collect()
     }
 }
 

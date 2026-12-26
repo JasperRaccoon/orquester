@@ -252,7 +252,7 @@ impl MachineRoutesDeps {
         if error.is::<MachineStoreReadOnlyError>() {
             return reply.code(409).send_json(&json!({ "code": MachineErrorCode::MachineInvalidRequest, "message": error.message() }));
         }
-        if error.code().as_deref() == Some("BOX_IN_USE") {
+        if error.code() == Some("BOX_IN_USE") {
             return reply.code(409).send_json(&json!({ "code": MachineErrorCode::MachineInUse, "message": error.message() }));
         }
         let message = format!("[machines] a route failed {}", error.message());

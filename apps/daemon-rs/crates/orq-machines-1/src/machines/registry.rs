@@ -506,7 +506,7 @@ impl MachineRegistry {
                 let mut candidates = peers.iter().filter(|peer| {
                     !taken_peers.contains(&peer_machine_id(peer))
                         && os_compatible(peer.os, link.os)
-                        && !(link.connected && !peer.online)
+                        && (!link.connected || peer.online)
                         && peer_has_key(peer, &key)
                 });
                 let (Some(peer), None) = (candidates.next(), candidates.next()) else { continue };
