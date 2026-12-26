@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/mcp/addressing.test.ts
-use super::{FixedRoots, ProjectRef, resolve_project};
+use super::{CanonicalProject, FixedRoots, PathClass, ProjectRef, caller_host_path, canonical_project, classify_path, resolve_project};
 use orq_api_5::api_pkg::{BoxOs, box_path_map_for, host_to_box_path};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_config_3::config_pkg::AgentAdapterId;
@@ -44,6 +44,31 @@ async fn refusal(api: &FixedRoots, input: &str, caller: Option<&ThreadCaller>) -
     error.downcast_ref::<ToolError>().unwrap_or_else(|| panic!("{input}: {error:?}")).clone()
 }
 
+/// A chat in `project` whose CLI runs on the host.
+fn host_caller(project: &str) -> ThreadCaller {
+    ThreadCaller {
+        thread_id: "me".into(),
+        title: "Me".into(),
+        project_path: project.into(),
+        workspace: "acme".into(),
+        cwd: project.into(),
+        box_paths: None,
+        project_box_id: None,
+        agent_id: AgentAdapterId::Claude,
+        call_id: "c1".into(),
+        runtime_mode: RuntimeMode::Auto,
+        planning: false,
+        workflow_owned: false,
+        exchange: None,
+        delivered: None,
+    }
+}
+
+/// The same chat in a Windows box.
+fn windows_caller(project: &str) -> ThreadCaller {
+    ThreadCaller { box_paths: Some(box_path_map_for(BoxOs::Win32)), ..host_caller(project) }
+}
+
 /// "workspace/name resolves to the joined path"
 #[rt::test]
 async fn workspace_name_resolves_to_the_joined_path() {
@@ -64,23 +89,8 @@ async fn an_absolute_path_inside_the_sandbox_resolves_and_is_normalised() {
 async fn a_windows_box_chats_project_path_resolves_as_its_host_path() {
     let s = sandbox();
     let project = s.project();
-    let host = ThreadCaller {
-        thread_id: "me".into(),
-        title: "Me".into(),
-        project_path: project.path.clone(),
-        workspace: "acme".into(),
-        cwd: project.path.clone(),
-        box_paths: None,
-        project_box_id: None,
-        agent_id: AgentAdapterId::Claude,
-        call_id: "c1".into(),
-        runtime_mode: RuntimeMode::Auto,
-        planning: false,
-        workflow_owned: false,
-        exchange: None,
-        delivered: None,
-    };
-    let windows = ThreadCaller { box_paths: Some(box_path_map_for(BoxOs::Win32)), ..host.clone() };
+    let host = host_caller(&project.path);
+    let windows = windows_caller(&project.path);
     let boxed = host_to_box_path(&box_path_map_for(BoxOs::Win32), &project.path).unwrap();
     let respelled = format!("c:{}\\", str16::slice_from(&boxed, 2).replace('\\', "/"));
     for input in [boxed.as_str(), &respelled, "acme/api", &project.path] {
@@ -126,4 +136,105 @@ async fn directories_above_or_outside_a_project_are_refused() {
     }
     let wider = FixedRoots { fs_root: s.root.path().to_owned(), workspaces_dir: root };
     assert_eq!(refusal(&wider, &s.root.join("outside"), None).await.code, "PROJECT_NOT_FOUND");
+}
+
+/// Beyond the TS suite: every spelling a Windows box's path argument may have, each with what `callerHostPath` answers in Node.
+#[test]
+fn a_windows_box_chats_path_spellings_are_mapped_or_refused() {
+    let base = "/w/acme/api";
+    let windows = windows_caller(base);
+    for (path, host) in [
+        ("C:\\orq\\w\\a", "/w/a"),
+        ("c:/ORQ/w//a/../b/", "/w/b"),
+        ("build\\out.zip", "/w/acme/api/build/out.zip"),
+        ("build/out.zip", "/w/acme/api/build/out.zip"),
+        ("..\\..\\x", "/w/x"),
+        ("\\orq\\w\\a", "/w/a"),
+        ("C:x", "/w/acme/api/x"),
+        ("", "/w/acme/api"),
+        ("/c/orq/w/a", "/w/a"),
+        ("/cygdrive/C/orq/w", "/w"),
+        ("/c/orq", "/"),
+        // No drive: a host path, as given.
+        ("/cc/x", "/cc/x"),
+        ("/etc/x/../y", "/etc/x/../y"),
+        ("/c/orq/a\nb", "/c/orq/a\nb"),
+    ] {
+        assert_eq!(caller_host_path(Some(&windows), path, base).unwrap(), host, "{path}");
+    }
+    let long = format!("\\\\srv\\{}", "é".repeat(150));
+    let clipped = format!("\\\\srv\\{}…", "é".repeat(93));
+    for (path, shown) in [
+        ("/c", "/c"),
+        ("\\w\\a", "\\w\\a"),
+        ("D:x", "D:x"),
+        ("D:\\acme", "D:\\acme"),
+        ("C:\\orq\\..\\x", "C:\\orq\\..\\x"),
+        ("\\\\srv\\share\\x", "\\\\srv\\share\\x"),
+        (&long, &clipped),
+    ] {
+        let error = caller_host_path(Some(&windows), path, base).expect_err(path);
+        let error = error.downcast_ref::<ToolError>().unwrap();
+        let message = format!("\"{shown}\" is outside C:\\orq, where this box sees the host's files: paths must lie inside a project.");
+        assert_eq!((error.code.as_str(), &error.message), ("PERMISSION_DENIED", &message));
+    }
+    for caller in [None, Some(&host_caller(base))] {
+        assert_eq!(caller_host_path(caller, "a\\b", base).unwrap(), "/w/acme/api/a\\b");
+        assert_eq!(caller_host_path(caller, "/x/../y", base).unwrap(), "/x/../y");
+    }
+}
+
+/// Beyond the TS suite: the workspaces root reached through a symlink, and each kind of place that is no project, with what
+/// `classifyPath`, `canonicalProject` and `resolveProject` answer in Node.
+#[rt::test]
+async fn paths_are_classified_by_their_real_place() {
+    let root = temp_dir("mcp-addr-");
+    let real = rt::fs::sync::realpath(root.path()).unwrap();
+    let at = |relative: &str| join(&[&real, relative]);
+    for dir in ["real/acme/api/src", "real/.hid/p", "real/..odd/p", "out"] {
+        mkdir(&at(dir), MkdirOptions::RECURSIVE).unwrap();
+    }
+    rt::fs::sync::write_file(&at("real/acme/notes.txt"), "").unwrap();
+    symlink(&at("out"), &at("real/acme/escape")).unwrap();
+    symlink(&at("real/acme/api"), &at("real/acme/alias")).unwrap();
+    symlink(&at("real"), &at("ws")).unwrap();
+    let project = CanonicalProject { canonical: at("real/acme/api"), workspace: "acme".into(), name: "api".into() };
+    let ws = at("ws");
+    let narrow = FixedRoots { fs_root: ws.clone(), workspaces_dir: ws.clone() };
+
+    for (path, place) in [("acme/api/", ""), ("acme/api/src/new.txt", "/src/new.txt"), ("acme/alias/f", "/f"), (&at("real/acme/api"), "")] {
+        let expected = PathClass::Project { project: project.clone(), path: format!("{}{place}", project.canonical) };
+        assert_eq!(classify_path(&narrow, path, &ws).await, expected, "{path}");
+    }
+    for (path, place) in [
+        ("", "real"),
+        ("acme", "real/acme"),
+        ("acme/notes.txt", "real/acme/notes.txt"),
+        ("acme/gone/x", "real/acme/gone/x"),
+        (".hid/p", "real/.hid/p"),
+        ("..odd/p", "real/..odd/p"),
+        // Outside the sandbox nothing is followed: the path as resolved.
+        ("acme/escape/f", "ws/acme/escape/f"),
+    ] {
+        assert_eq!(classify_path(&narrow, path, &ws).await, PathClass::Outside { path: at(place) }, "{path}");
+    }
+    let wide = FixedRoots { fs_root: real.clone(), workspaces_dir: ws.clone() };
+    assert_eq!(classify_path(&wide, "acme/escape/f", &ws).await, PathClass::Outside { path: at("out/f") });
+    assert_eq!(classify_path(&narrow, "etc", "").await, PathClass::Outside { path: "/etc".into() });
+
+    for path in ["ws/acme/api", "ws/acme/alias", "real/acme/api"] {
+        assert_eq!(canonical_project(&wide, &at(path)).await.as_ref(), Some(&project), "{path}");
+    }
+    for path in ["ws", "ws/acme", "ws/acme/api/src", "ws/acme/notes.txt", "ws/acme/escape", "ws/acme/gone", "ws/.hid/p", "ws/..odd/p"] {
+        assert_eq!(canonical_project(&wide, &at(path)).await, None, "{path}");
+    }
+
+    for (path, why) in [
+        ("ws", "is the workspaces root, not a project. Pass \"<workspace>/<project>\" (list_projects names them)."),
+        ("ws/acme", "is a workspace, not a project. Pass \"<workspace>/<project>\" (list_projects names them)."),
+        ("out", "is not inside a workspace. Pass \"<workspace>/<project>\" (list_projects names them)."),
+        ("ws/acme/api/src", "is inside project acme/api; pass the project itself."),
+    ] {
+        assert_eq!(refusal(&wide, &at(path), None).await.message, format!("\"{}\" {why}", at(path)));
+    }
 }

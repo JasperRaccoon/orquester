@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/attachments.ts
 use super::addressing::caller_host_path;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AttachmentRef, MAX_TURN_ATTACHMENTS, MAX_TURN_FILE_BYTES, MAX_TURN_IMAGE_BYTES, SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES, UnknownAttachmentRef,
+    AttachmentRef, MAX_TURN_ATTACHMENTS, MAX_TURN_FILE_BYTES, MAX_TURN_IMAGE_BYTES, SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES,
 };
 use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonResponse, UploadAttachmentMeta};
@@ -177,20 +177,11 @@ fn at_index(index: usize, error: &ToolError) -> rt::Error {
     ToolError { code: error.code.clone(), message: format!("attachments[{index}]: {}", error.message), detail: error.detail.clone() }.into()
 }
 
-/// The host's answer as a reference; `None` when it is no object with an `id`. TS checks nothing more and only casts the rest, so an
-/// odd or missing field elsewhere still yields a reference.
+/// The host's answer as a reference; `None` when it is no object with an `id`. TS checks nothing more and only casts the rest: an
+/// odd or missing field elsewhere reads as [`AttachmentRef::Unknown`], never as a failure.
 fn attachment_ref(value: Value) -> Option<AttachmentRef> {
-    let id = value.as_object()?.get("id")?.as_str()?.to_owned();
-    Some(json::from_value(value.clone()).unwrap_or_else(|_| {
-        let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-        AttachmentRef::Unknown(UnknownAttachmentRef {
-            r#type: text("type").unwrap_or_else(|| "unknown".to_owned()),
-            id,
-            name: text("name").unwrap_or_default(),
-            mime_type: text("mimeType"),
-            size_bytes: value.get("sizeBytes").and_then(Value::as_i64),
-        })
-    }))
+    value.as_object()?.get("id")?.as_str()?;
+    json::from_value(value).ok()
 }
 
 /// [`upload_inline_attachments`]'s options.
@@ -263,3 +254,7 @@ async fn prepare_and_send(
     }
     Ok(refs)
 }
+
+#[cfg(test)]
+#[path = "attachments_test.rs"]
+mod attachments_test;
