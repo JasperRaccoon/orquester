@@ -10,10 +10,12 @@
 //! (no row, no settled turn), so the block sees a turn that never ends. `maxMinutes` interrupts it and the block fails `timeout`.
 use orq_api_5::api_pkg::SessionSummary;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ActivityFailureReason, LatestTurnSummary, SETTLED_TURN_STATES, ThreadItem, ThreadSnapshotPayload, TurnState,
+    ActivityFailureReason, LatestTurnSummary, SETTLED_TURN_STATES, ThreadItem, ThreadMessageRole, ThreadSessionStatus, ThreadSnapshotPayload,
+    TurnState, failure_reason_of_activity,
 };
-use orq_chat_client_1::chat_client::TurnBaseline;
-use rt::date::Date;
+use orq_chat_client_1::chat_client::{TurnBaseline, turn_baseline};
+use rt::date::{self, Date};
+use rt::{json, str16};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
@@ -51,23 +53,59 @@ fn serialize_turn<S: Serializer>(turn: &TurnBaseline, serializer: S) -> Result<S
 
 /// The baseline of a session as its summary and thread read at `now`. The snapshot is AHEAD of the summary, so its latest turn wins.
 pub fn take_baseline(summary: Option<&SessionSummary>, snap: Option<&ThreadSnapshotPayload>, now: Date) -> AgentBaseline {
-    todo!()
+    let mut turn = summary.map(turn_baseline).unwrap_or_default();
+    // The snapshot is AHEAD of the summary (the summary rides a host poll): a summary still showing a settled turn as running would
+    // otherwise make that turn's settling look like a new turn of ours.
+    if let Some((snap, last)) = snap.and_then(|snap| Some((snap, snap.turns.last()?))) {
+        turn = TurnBaseline {
+            turn_id: last.turn_id.clone(),
+            completed_at: last.completed_at.clone(),
+            running: matches!(last.state, TurnState::Running | TurnState::Pending)
+                || matches!(snap.head.session.status, ThreadSessionStatus::Running | ThreadSessionStatus::Starting),
+            errored: false,
+        };
+    }
+    let session_status = snap.map(|snap| snap.head.session.status).or_else(|| summary?.chat_session_status);
+    AgentBaseline {
+        turn,
+        last_item_id: snap.and_then(|snap| snap.items.last()).map(|item| item.id().to_owned()),
+        at: now.to_iso_string().unwrap_or_default(),
+        session_status: session_status.map(|status| status.as_str().to_owned()),
+    }
 }
 
 /// Parses a persisted baseline; `None` when it does not read.
 pub fn parse_baseline(value: &Value) -> Option<AgentBaseline> {
-    todo!()
+    let turn = value.get("turn").filter(|turn| turn.is_object() || turn.is_array())?;
+    let text = |value: &Value, key: &str| json::get_str(value, &[key]).map(str::to_owned);
+    Some(AgentBaseline {
+        at: text(value, "at")?,
+        turn: TurnBaseline {
+            turn_id: text(turn, "turnId"),
+            completed_at: text(turn, "completedAt"),
+            running: json::get_bool(turn, &["running"]) == Some(true),
+            errored: false,
+        },
+        last_item_id: text(value, "lastItemId"),
+        session_status: text(value, "sessionStatus"),
+    })
 }
 
 /// The thread's rows written after the baseline: everything after `last_item_id` in list (log) order; when that row left the retained
 /// window, the rows created after the baseline's time. The rows are shared, not copied.
 pub fn items_after_baseline(items: &[ThreadItem], baseline: &AgentBaseline) -> Vec<ThreadItem> {
-    todo!()
+    let Some(last_item_id) = &baseline.last_item_id else { return items.to_vec() };
+    if let Some(at) = items.iter().position(|item| item.id() == last_item_id) {
+        return items[at + 1..].to_vec();
+    }
+    let cut = date::parse(&baseline.at);
+    // An unreadable time (NaN) on either side is not after.
+    items.iter().filter(|item| date::parse(item.created_at()) > cut).cloned().collect()
 }
 
 /// The newest account failure (usage limit / auth) the thread reports after the baseline.
 pub fn failure_after_baseline(snap: &ThreadSnapshotPayload, baseline: &AgentBaseline) -> Option<ActivityFailureReason> {
-    todo!()
+    items_after_baseline(&snap.items, baseline).iter().rev().find_map(|item| failure_reason_of_activity(item.as_activity()?))
 }
 
 /// The latest turn is not the one the baseline saw: another turn, or (when the baseline saw a turn running) that same turn, now
@@ -83,11 +121,79 @@ pub fn is_settled(latest: Option<TurnState>) -> bool {
 
 /// The host's own words for a failed turn / errored session: `lastError`, the turn's error, the newest error row.
 pub fn agent_error_message(snap: Option<&ThreadSnapshotPayload>, baseline: &AgentBaseline) -> String {
-    todo!()
+    if let Some(error) = snap.and_then(|snap| trimmed(snap.head.session.last_error.as_deref())) {
+        return error.to_owned();
+    }
+    let turn = snap.and_then(|snap| snap.turns.last());
+    if let Some(error) = turn.and_then(|turn| trimmed(turn.error_message.as_deref())) {
+        return error.to_owned();
+    }
+    if let Some(snap) = snap {
+        for item in items_after_baseline(&snap.items, baseline).iter().rev() {
+            if let ThreadItem::Activity(item) = item
+                && item.activity_kind == "runtime.error"
+            {
+                return trimmed(json::get_str(&item.payload, &["message"])).unwrap_or(&item.summary).to_owned();
+            }
+        }
+    }
+    if turn.is_some_and(|turn| turn.state == TurnState::Interrupted) {
+        return "The agent's turn was interrupted.".into();
+    }
+    "The agent's turn failed.".into()
 }
+
+/// The activity rows that say what the agent DOES: its tool calls, the subagents it launches, the cards it raises, a compaction, a
+/// proposed plan. Never `runtime.warning` / `runtime.error` (a provider's stderr, such as Codex's "Linux sandbox uses bubblewrap…", or
+/// its own notices), a tool's raw `tool.output` chunk, or any other bookkeeping row.
+const ACTIVITY_LINE_KINDS: &[&str] = &[
+    "tool.started",
+    "tool.updated",
+    "tool.completed",
+    "tool.denied",
+    "task.started",
+    "task.completed",
+    "approval.requested",
+    "user-input.requested",
+    "context-compaction",
+    "turn.proposed.completed",
+];
 
 /// A one-line description of what the parent is doing now, for the run view (`activity`): its newest assistant text or meaningful
 /// activity row, else its turn's state.
 pub fn activity_line(snap: &ThreadSnapshotPayload) -> Option<String> {
-    todo!()
+    for item in snap.items.iter().rev() {
+        if json::non_empty(item.agent_id()).is_some() {
+            continue;
+        }
+        match item {
+            ThreadItem::Message(message) => {
+                if message.role != ThreadMessageRole::Assistant {
+                    continue;
+                }
+                if let Some(line) = message.text.split('\n').find_map(|line| trimmed(Some(line))) {
+                    return Some(clip_line(line));
+                }
+            }
+            ThreadItem::Activity(activity) => {
+                if !ACTIVITY_LINE_KINDS.contains(&activity.activity_kind.as_str()) {
+                    continue;
+                }
+                if let Some(summary) = trimmed(Some(&activity.summary)) {
+                    return Some(clip_line(summary));
+                }
+            }
+        }
+    }
+    let working = snap.turns.last().is_some_and(|turn| matches!(turn.state, TurnState::Running | TurnState::Pending));
+    working.then(|| "Working".into())
+}
+
+/// The text trimmed, unless absent or blank.
+fn trimmed(text: Option<&str>) -> Option<&str> {
+    json::non_empty(text.map(str16::trim))
+}
+
+fn clip_line(line: &str) -> String {
+    if str16::len(line) > 160 { format!("{}…", str16::slice(line, 0, 157)) } else { line.to_owned() }
 }
