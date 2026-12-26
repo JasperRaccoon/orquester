@@ -1,6 +1,6 @@
 //! A project's repo as a GitHub-Desktop-style tab. Stateless: every route resolves and sandboxes `path` (the project dir) to the fs root as
 //! the file routes do, then shells out via `GitService`. Allowed on both transports (no secret is returned).
-use super::{body, git_error, given, on, path_argument, refuse};
+use super::{body, git_error, given, no_method, on, path_argument, refuse, words};
 use crate::daemon_index::server::ServerContext;
 use crate::daemon_index::services::present;
 use fastify::{Payload, Reply, Request};
@@ -8,7 +8,7 @@ use orq_api_5::api_pkg::GitOpResult;
 use orq_config_3::config_pkg::fs::assert_inside_fs_root;
 use orq_root_3::git::{GitDiffOptions, GitLogOptions, GitService, GitStashCreateOptions, working_diff_max_bytes};
 use rt::json::{Value, truthy, truthy_opt};
-use rt::{Error, LocalBoxFuture, Result, json, num};
+use rt::{LocalBoxFuture, Result, json, num, str16};
 use serde::Serialize;
 use std::future::Future;
 use std::rc::Rc;
@@ -33,21 +33,25 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     }));
     // Stage or unstage the files (everything when `files` is empty).
     app.post("/api/git/stage", on(ctx, |ctx, request, reply| async move {
-        change(&ctx, &request, &reply, |git, cwd, body| async move { git.stage(&cwd, &files(&body)?).await }).await
+        change(&ctx, &request, &reply, |git, cwd, body| async move { git.stage(&cwd, &pathspecs(&body)).await }).await
     }));
     app.post("/api/git/unstage", on(ctx, |ctx, request, reply| async move {
-        change(&ctx, &request, &reply, |git, cwd, body| async move { git.unstage(&cwd, &files(&body)?).await }).await
+        change(&ctx, &request, &reply, |git, cwd, body| async move { git.unstage(&cwd, &pathspecs(&body)).await }).await
     }));
     // Commit the staged changes (the identity comes from ambient/includeIf config).
     app.post("/api/git/commit", on(ctx, |ctx, request, reply| async move {
         change(&ctx, &request, &reply, |git, cwd, body| async move {
-            git.commit(&cwd, words(&body, "summary")?.unwrap_or(""), words(&body, "description")?).await
+            let summary = words(&body, "summary", "summary?.trim")?.unwrap_or("");
+            // Read once there is a summary, and only when it is truthy.
+            let described = !str16::trim(summary).is_empty() && truthy_opt(body.get("description"));
+            let description = if described { words(&body, "description", "description.trim")? } else { None };
+            git.commit(&cwd, summary, description).await
         })
         .await
     }));
     // Discard the files' working-tree changes (destructive; client-gated).
     app.post("/api/git/discard", on(ctx, |ctx, request, reply| async move {
-        change(&ctx, &request, &reply, |git, cwd, body| async move { git.discard(&cwd, &files(&body)?).await }).await
+        change(&ctx, &request, &reply, |git, cwd, body| async move { git.discard(&cwd, &discarded(&body)?).await }).await
     }));
     app.post("/api/git/fetch", on(ctx, |ctx, request, reply| async move {
         change(&ctx, &request, &reply, |git, cwd, _| async move { git.fetch(&cwd).await }).await
@@ -59,14 +63,14 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
         change(&ctx, &request, &reply, |git, cwd, _| async move { git.push(&cwd).await }).await
     }));
     app.post("/api/git/checkout", on(ctx, |ctx, request, reply| async move {
-        change(&ctx, &request, &reply, |git, cwd, body| async move { git.checkout(&cwd, words(&body, "branch")?.unwrap_or("")).await }).await
+        change(&ctx, &request, &reply, |git, cwd, body| async move { git.checkout(&cwd, words(&body, "branch", "branch?.trim")?.unwrap_or("")).await }).await
     }));
     app.get("/api/git/stashes", on(ctx, |ctx, request, reply| async move {
         read(&ctx, &request, &reply, |git, cwd| async move { git.stash_list(&cwd).await }).await
     }));
     app.post("/api/git/stash", on(ctx, |ctx, request, reply| async move {
         change(&ctx, &request, &reply, |git, cwd, body| async move {
-            let message = words(&body, "message")?.map(str::to_owned);
+            let message = words(&body, "message", "opts.message?.trim")?.map(str::to_owned);
             let include_untracked = truthy_opt(body.get("includeUntracked"));
             git.stash_create(&cwd, GitStashCreateOptions { message, include_untracked }).await
         })
@@ -124,20 +128,23 @@ async fn change<F: Future<Output = Result<GitOpResult>>>(
     in_repo(ctx, reply, path_argument(body.get("path")), |git, cwd| run(git, cwd, body)).await
 }
 
-/// `body.files ?? []`. Anything but a list of strings is an error, never "no files": an empty list means everything to some routes.
-fn files(body: &Value) -> Result<Vec<String>> {
-    let Some(files) = given(body, "files") else { return Ok(Vec::new()) };
-    let files = files.as_array().ok_or_else(|| Error::type_error("files is not iterable"))?;
-    files.iter().enumerate().map(|(index, file)| {
-        file.as_str().map(str::to_owned).ok_or_else(|| super::not_a_string(&format!("args[{index}]"), Some(file)))
-    }).collect()
+/// `files.length > 0 ? [...files] : []` over `body.files ?? []`: what a git command is given, each as the text a process gets of it. What
+/// has no length is no file: the command is then for everything. A text is its characters.
+fn pathspecs(body: &Value) -> Vec<String> {
+    match given(body, "files") {
+        Some(Value::Array(files)) => files.iter().map(json::string).collect(),
+        Some(Value::String(text)) => text.chars().map(String::from).collect(),
+        _ => Vec::new(),
+    }
 }
 
-/// `body[name]`, `None` when it is missing or null. Anything but a string is an error.
-fn words<'a>(body: &'a Value, name: &str) -> Result<Option<&'a str>> {
-    match given(body, name) {
-        None => Ok(None),
-        Some(value) => value.as_str().map(Some).ok_or_else(|| Error::type_error(format!("{name}.trim is not a function"))),
+/// `body.files ?? []` of a discard, which maps each file.
+fn discarded(body: &Value) -> Result<Vec<String>> {
+    match given(body, "files") {
+        None => Ok(Vec::new()),
+        Some(Value::String(text)) if text.is_empty() => Ok(Vec::new()),
+        Some(Value::Array(files)) => files.iter().map(|file| file.as_str().map(str::to_owned).ok_or_else(|| no_method("file.replace", Some(file)))).collect(),
+        files => Err(no_method("files.map", files)),
     }
 }
 

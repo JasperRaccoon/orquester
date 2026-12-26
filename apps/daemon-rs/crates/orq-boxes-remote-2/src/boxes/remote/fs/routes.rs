@@ -42,6 +42,7 @@ use rt::abort::{AbortController, AbortSignal};
 use rt::events::Subscription;
 use rt::path::posix;
 use rt::stream::Bytes;
+use rt::json::{self, Value};
 use rt::{Error, LocalBoxFuture, Regex, Result, buffer, num, regex, str16};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -183,12 +184,12 @@ impl BoxRoute {
     }
 
     /// The path that decides where the request goes; `None` = let the host handler answer (its 400).
-    fn target(self, request: &Request) -> Option<String> {
+    fn target(self, request: &Request) -> Option<Value> {
         let query = request.query();
         let given = |name: &str| query.get(name).filter(|value| !value.is_empty());
-        let body_path = || body_str(request, "path").filter(|path| !path.is_empty());
+        let body_path = || request.body_value()?.get("path").filter(|path| json::truthy(path)).cloned();
         match self {
-            Self::Search => given("q").and_then(|_| query_path(request)),
+            Self::Search => given("q").and_then(|_| query_path(request)).map(Value::from),
             Self::Write => body_path().filter(|_| body_str(request, "content").is_some()),
             Self::Create => body_path().filter(|_| matches!(body_str(request, "kind").as_deref(), Some("file" | "dir"))),
             Self::Rename => body_path().filter(|_| body_str(request, "newName").is_some_and(|name| !str16::trim(&name).is_empty())),
@@ -199,12 +200,12 @@ impl BoxRoute {
                 let segments = path_segments(relative_path);
                 // An invalid relativePath is refused by whichever handler answers (both refuse `..`).
                 if segments.iter().any(|segment| is_dots(segment)) {
-                    return Some(dest_dir.to_owned());
+                    return Some(dest_dir.into());
                 }
-                Some(posix::join(&[&[dest_dir], segments.as_slice()].concat()))
+                Some(posix::join(&[&[dest_dir], segments.as_slice()].concat()).into())
             }
-            Self::Delete => given("path").map(str::to_owned),
-            _ => query_path(request),
+            Self::Delete => given("path").map(Value::from),
+            _ => query_path(request).map(Value::from),
         }
     }
 
@@ -738,7 +739,7 @@ async fn route_request(deps: BoxFsRoutingDeps, request: Request, reply: Reply) -
         BoxRoute::Upload => refuse_upload(&reply, status, code, message),
         _ => reply.code(status).send(json!({ "code": code, "message": message })),
     };
-    let resolved = posix::resolve(&[&target]);
+    let resolved = posix::resolve(&[target.as_str().ok_or_else(|| json::not_a_string("paths[0]", Some(&target)))?]);
     // `None`: a host path that leads into a box project.
     let located = async {
         let location = locate_project_fs(Some(&*registry), &resolved)?;

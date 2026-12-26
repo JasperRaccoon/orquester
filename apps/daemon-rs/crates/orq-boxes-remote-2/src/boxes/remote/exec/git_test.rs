@@ -105,7 +105,7 @@ async fn status_diff_stage_commit_log_and_push_run_in_the_box() {
 
     f.git.stage(&f.project, &[]).await.unwrap();
     assert!(f.git.commit(&f.project, "box commit", Some("made in the box")).await.unwrap().ok);
-    let log = f.git.log(&f.project, GitLogOptions { limit: Some(5), ..Default::default() }).await.unwrap();
+    let log = f.git.log(&f.project, GitLogOptions { limit: Some(5.0), ..Default::default() }).await.unwrap();
     assert_eq!(log[0].subject, "box commit");
     assert_eq!(log[0].author_name, "Box User");
     assert_eq!(log.len(), 2);

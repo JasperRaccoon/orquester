@@ -32,6 +32,12 @@ async fn the_to_do_routes_answer_the_services_status_under_one_code() {
     assert_refused(&send(&app, "PUT", "/api/todos/nope", json!({ "name": "x" })).await, 404, "TODO_ERROR", "todo not found");
     assert_refused(&call(&app, "DELETE", "/api/todos/nope").await, 404, "TODO_ERROR", "todo not found");
 
+    // A name that is no text is read only once there is something to name.
+    let odd = |scope: &str| json!({ "scope": scope, "refKey": "w", "name": 5 });
+    assert_refused(&send(&app, "POST", TODOS, odd("x")).await, 400, "TODO_ERROR", "invalid scope");
+    assert_refused(&send(&app, "POST", TODOS, odd("project")).await, 500, "TODO_ERROR", "name?.trim is not a function");
+    assert_refused(&send(&app, "PUT", "/api/todos/nope", json!({ "name": 5 })).await, 404, "TODO_ERROR", "todo not found");
+
     let made = send(&app, "POST", TODOS, json!({ "scope": "workspace", "refKey": "w", "name": null })).await;
     assert_eq!(made.status_code, 201, "{}", made.body());
     let made = body(&made);

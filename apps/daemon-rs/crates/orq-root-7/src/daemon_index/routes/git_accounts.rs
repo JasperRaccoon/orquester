@@ -1,6 +1,6 @@
 //! Connected git accounts. Allowed over remote HTTP, unlike the daemon config: no response ever returns a private key or a token, so an
 //! authenticated client can create and bind accounts but cannot exfiltrate key material.
-use super::{body, end, given, on, refuse, text};
+use super::{body, end, given, on, refuse, text, words};
 use crate::daemon_index::server::ServerContext;
 use crate::daemon_index::services::{GitAccounts, present};
 use crate::daemon_index::workspaces_meta::read_workspaces_meta;
@@ -86,7 +86,7 @@ async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
 async fn set_token(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
     let set = async {
-        accounts(&ctx, "setToken")?.set_token(request.param("id"), text(&body, "token").unwrap_or(""), text(&body, "tokenExpiresAt")).await
+        accounts(&ctx, "setToken")?.set_token(request.param("id"), words(&body, "token", "token?.trim")?.unwrap_or(""), text(&body, "tokenExpiresAt")).await
     };
     match set.await {
         Ok(()) => end(&reply, 204),

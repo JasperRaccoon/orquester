@@ -1,5 +1,5 @@
 //! The routes other modules own over the shared services (to-dos, saved prompts, identities, plugins, workflows, profiles, …) and Web Push.
-use super::{answer, body, end, filled, given, on, refuse, text};
+use super::{answer, body, end, filled, no_method, on, refuse, text, words};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::present;
 use fastify::{Payload, Reply};
@@ -55,8 +55,7 @@ fn todo_text(body: &Value, name: &str) -> Result<Option<String>> {
     match body.get(name) {
         None => Ok(None),
         Some(Value::String(value)) => Ok(Some(value.clone())),
-        Some(Value::Null) => Err(Error::type_error("Cannot read properties of null (reading 'trim')")),
-        Some(_) => Err(Error::type_error(format!("patch.{name}.trim is not a function"))),
+        value => Err(no_method(&format!("patch.{name}.trim"), value)),
     }
 }
 
@@ -80,10 +79,13 @@ fn register_todos(ctx: &Rc<ServerContext>) {
         on(ctx, |ctx, request, reply| async move {
             let body = body(&request);
             let create = async {
-                let name = given(&body, "name").map(|_| todo_text(&body, "name")).transpose()?.flatten();
-                let todos = present(&ctx.services.todos, "create")?;
-                // A missing scope or project is the service's own refusal.
-                todos.create(text(&body, "scope").unwrap_or(""), text(&body, "refKey").unwrap_or(""), name.as_deref()).await
+                let (scope, ref_key) = (text(&body, "scope").unwrap_or(""), text(&body, "refKey").unwrap_or(""));
+                // A missing scope or project is the service's own refusal, before the name is read.
+                let name = match words(&body, "name", "name?.trim") {
+                    Err(error) if matches!(scope, "workspace" | "project") && !ref_key.is_empty() => return Err(error),
+                    name => name.ok().flatten(),
+                };
+                present(&ctx.services.todos, "create")?.create(scope, ref_key, name).await
             };
             match create.await {
                 Ok(record) => reply.code(201).send(Payload::json(&record)),
@@ -97,8 +99,11 @@ fn register_todos(ctx: &Rc<ServerContext>) {
         on(ctx, |ctx, request, reply| async move {
             let body = body(&request);
             let update = async {
-                let patch = TodoPatch { name: todo_text(&body, "name")?, body: todo_text(&body, "body")? };
-                present(&ctx.services.todos, "update")?.update(request.param("id"), patch).await
+                let (id, todos) = (request.param("id"), present(&ctx.services.todos, "update")?);
+                // An unknown to-do is refused before its patch is read.
+                let unknown = todos.clone().manager().is_some_and(|todos| todos.get(id).is_none());
+                let patch = if unknown { TodoPatch::default() } else { TodoPatch { name: todo_text(&body, "name")?, body: todo_text(&body, "body")? } };
+                todos.update(id, patch).await
             };
             match update.await {
                 Ok(record) => answer(&record),

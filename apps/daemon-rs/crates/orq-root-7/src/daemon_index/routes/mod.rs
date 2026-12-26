@@ -3,7 +3,7 @@ use super::server::ServerContext;
 use fastify::{Payload, Reply, Request};
 use orq_config_3::config_pkg::fs::FsSandboxError;
 use orq_root_3::git::GitError;
-use rt::json::{Value, type_of};
+use rt::json::{Value, not_a_string};
 use rt::{Error, Result, json};
 use serde_json::json;
 use std::future::Future;
@@ -83,16 +83,19 @@ fn filled<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
     json::non_empty(text(body, name))
 }
 
-/// What Node says of `value` where it wants a string.
-fn not_a_string(argument: &str, value: Option<&Value>) -> Error {
-    let received = match value {
-        None => "undefined".to_owned(),
-        Some(Value::Null) => "null".to_owned(),
-        Some(Value::Array(_)) => "an instance of Array".to_owned(),
-        Some(Value::Object(_)) => "an instance of Object".to_owned(),
-        Some(value) => format!("type {} ({})", type_of(value), json::string(value)),
-    };
-    Error::node("TypeError", "ERR_INVALID_ARG_TYPE", format!("The \"{argument}\" argument must be of type string. Received {received}"))
+/// V8's error for a method called on `value`, which has none: `call` is the text up to the parentheses (`ids.forEach`).
+fn no_method(call: &str, value: Option<&Value>) -> Error {
+    let method = call.rsplit('.').next().unwrap_or(call);
+    Error::type_error(match value {
+        None => format!("Cannot read properties of undefined (reading '{method}')"),
+        Some(Value::Null) => format!("Cannot read properties of null (reading '{method}')"),
+        Some(_) => format!("{call} is not a function"),
+    })
+}
+
+/// `body[name]`, `None` when it is missing or null; for anything but a string the error of `call`, the `.trim` on it.
+fn words<'a>(body: &'a Value, name: &str, call: &str) -> Result<Option<&'a str>> {
+    given(body, name).map(|value| value.as_str().ok_or_else(|| no_method(call, Some(value)))).transpose()
 }
 
 /// A path a file route is given: `resolve(value)`, which throws for anything but a string.

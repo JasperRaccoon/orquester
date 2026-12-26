@@ -97,6 +97,9 @@ impl ErrorClass for BoxRunError {
         props.insert("stderr".into(), self.stderr.clone().into());
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "signal", "killed", "stdout", "stderr", "name"]
+    }
 }
 
 /// Returns once a box process is running; fails with its spawn error (or an exit before it ran). Await it before anything else

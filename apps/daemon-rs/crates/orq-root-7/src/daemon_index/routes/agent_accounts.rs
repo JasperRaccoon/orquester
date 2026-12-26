@@ -1,5 +1,5 @@
 //! Managed agent accounts and their sign-in links (`/api/agent-accounts`).
-use super::{answer, body, given, on, text};
+use super::{answer, body, no_method, on, text, words};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::{AgentAccountHomes, ClaudeSignIn, Services, present};
 use fastify::{Payload, Reply, Request};
@@ -65,17 +65,9 @@ fn settle<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
     }
 }
 
-/// `body[name]`, `None` when it is missing or null; an error for anything but a string.
-fn words(body: &Value, name: &str) -> Result<Option<String>> {
-    match given(body, name) {
-        None => Ok(None),
-        Some(value) => value.as_str().map(|text| Some(text.to_owned())).ok_or_else(|| Error::type_error(format!("input.{name}.trim is not a function"))),
-    }
-}
-
 async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
-    let from = words(&body, "from")?;
+    let from = words(&body, "from", if ctx.options.mode == ServerMode::Remote { "body.from?.trim" } else { "input.from?.trim" })?.map(str::to_owned);
     // Reading an arbitrary host path bypasses the file API's sandbox, so it is allowed only over the local unix socket; remote clients must
     // upload `content`.
     if ctx.options.mode == ServerMode::Remote && from.as_deref().is_some_and(|from| !str16::trim(from).is_empty()) {
@@ -85,19 +77,29 @@ async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
             "Importing from a host path is only allowed locally over the unix socket; upload the file content instead.",
         );
     }
-    let label = words(&body, "label")?;
+    let label = words(&body, "label", "input.label?.trim").map(|label| label.map(str::to_owned));
     // `fromSystem: "grok"` adopts the host's own terminal `grok login`: a FIXED server-side path (no traversal surface), so it stays allowed
     // on the remote transport.
     if text(&body, "fromSystem") == Some("grok") {
         let home = env::get("GROK_HOME").filter(|home| !home.is_empty()).unwrap_or_else(|| join(&[&ctx.resolved.vars.userhome, ".grok"]));
         let from = Some(join(&[&home, "auth.json"]));
-        let imported = accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { from, label, content: None }).await;
+        let imported = accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { from, label: label?, content: None }).await;
         if imported.as_ref().is_err_and(|error| error.code() == Some("ENOENT")) {
             return refuse(&reply, 400, "No grok login found on the server — run `grok login` in a terminal first.");
         }
         return settle(&reply, imported);
     }
-    let input = ImportAccountInput { content: words(&body, "content")?, from, label };
+    // `content` is read only once there is no host path beside it.
+    let content = match body.get("content") {
+        None => None,
+        Some(Value::String(content)) => Some(content.clone()),
+        Some(_) if from.as_deref().is_some_and(|from| !str16::trim(from).is_empty()) => Some(String::new()),
+        content => return Err(no_method("input.content.trim", content)),
+    };
+    // The label is read only once there is a credential file to name.
+    let given = |text: &Option<String>| text.as_deref().is_some_and(|text| !str16::trim(text).is_empty());
+    let label = if given(&content) || given(&from) { label? } else { None };
+    let input = ImportAccountInput { content, from, label };
     settle(&reply, accounts(&ctx, "importAccount")?.import_account(input).await)
 }
 
@@ -174,6 +176,9 @@ async fn submit_claude_code(ctx: Rc<ServerContext>, request: Request, reply: Rep
 
 async fn set_defaults(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
+    if !body.is_object() && !body.is_array() {
+        return Err(Error::type_error(format!("Cannot use 'in' operator to search for 'claude' in {}", json::string(&body))));
+    }
     // A null clears the default; an absent agent keeps it. Anything that is no string names no account.
     let patched = |agent: &str| body.get(agent).map(|id| if id.is_null() { None } else { Some(json::string(id)) });
     let patch = SetAgentAccountDefaultsRequest { claude: patched("claude"), codex: patched("codex"), grok: patched("grok") };

@@ -1,5 +1,5 @@
 //! Agent chats, sessions (`/api/sessions`), their uploads, output streams and, on the socket, the agents' hook events.
-use super::{answer, body, end, given, on, refuse, text};
+use super::{answer, body, end, given, no_method, on, refuse, text, words};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::{Services, present};
 use crate::daemon_index::uploads::{relayed_upload_closes_connection, session_uploads_dir, upload_file_name};
@@ -59,8 +59,8 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     app.post("/api/sessions/reorder", on(ctx, reorder));
     app.post("/api/sessions/:id/input", on(ctx, |ctx, request, reply| async move {
         let body = body(&request);
-        let data = words(&body, "data")?;
-        sessions(&ctx, "input")?.input(request.param("id"), data);
+        // A terminal takes text; that it refused anything else is not told.
+        sessions(&ctx, "input")?.input(request.param("id"), text(&body, "data").unwrap_or(""));
         end(&reply, 204)
     }));
 }
@@ -91,14 +91,6 @@ pub(in crate::daemon_index) fn register_io(ctx: &Rc<ServerContext>) {
 
 fn sessions(ctx: &ServerContext, method: &str) -> Result<Rc<dyn ISessionManager>> {
     present(&ctx.services.sessions, method)
-}
-
-/// `body[name] ?? ""`; an error for anything but a string.
-fn words<'a>(body: &'a Value, name: &str) -> Result<&'a str> {
-    match given(body, name) {
-        None => Ok(""),
-        Some(value) => value.as_str().ok_or_else(|| super::not_a_string(name, Some(value))),
-    }
 }
 
 /// A new tab opens after every tab of its project.
@@ -267,7 +259,12 @@ fn launch_request(body: &Value) -> CreateSessionRequest {
 async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
     let options = RenameSessionOptions { seed: body.get("seed") == Some(&Value::Bool(true)) };
-    match sessions(&ctx, "rename")?.rename(request.param("id"), words(&body, "title")?, options) {
+    let (sessions, id) = (sessions(&ctx, "rename")?, request.param("id"));
+    let title = words(&body, "title", "title.trim");
+    if title.is_err() && sessions.get(id).is_none() {
+        return end(&reply, 404);
+    }
+    match sessions.rename(id, title?.unwrap_or(""), options) {
         Some(summary) => answer(&summary),
         None => end(&reply, 404),
     }
@@ -275,7 +272,8 @@ async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
 
 async fn reorder(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = request.body_value().filter(|body| !body.is_null()).unwrap_or_else(|| json!({ "projectPath": "", "ids": [] }));
-    let ids = body.get("ids").and_then(Value::as_array).ok_or_else(|| Error::type_error("ids.forEach is not a function"))?;
+    let ids = body.get("ids");
+    let ids = ids.and_then(Value::as_array).ok_or_else(|| no_method("ids.forEach", ids))?;
     // An id's place is its position, whatever its neighbours are.
     let ids: Vec<String> = ids.iter().map(|id| id.as_str().unwrap_or("").to_owned()).collect();
     if let Some(project_path) = text(&body, "projectPath") {

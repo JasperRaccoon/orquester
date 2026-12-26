@@ -1,5 +1,5 @@
 //! What the git and git-account routes make of odd input: cases of `src/index.ts` that its own tests leave out.
-use crate::support::{LOCAL, body, call, send, server};
+use crate::support::{InertSessions, LOCAL, body, call, send, server, session};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest, GitProviderId, RepoSummary, RepoVisibility};
 use orq_providers_1::providers::types::CreateRepoOpts;
@@ -77,6 +77,49 @@ async fn an_odd_log_skip_or_limit_goes_to_git_as_the_number_it_parses_to() {
         assert_eq!(page[0]["sha"], "sha", "{query}");
         assert_eq!(asked.borrow_mut().pop().unwrap(), expected, "{query}");
     }
+    app.close().await.unwrap();
+}
+
+/// V8 has other words for a property that is missing than for one of the wrong type. To `git add`, what has no length is no
+/// file, and a file is what a process gets of it.
+#[rt::test]
+async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
+    let root = temp_dir("orquester-odd-fields-");
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = asked.clone();
+    let git = GitService::with_options(GitServiceOptions {
+        runner: Some(Rc::new(move |_, args: Vec<String>, _| {
+            seen.borrow_mut().push(args[args.len() - 2..].join(" "));
+            Box::pin(async { Ok(ExecOutput::default()) })
+        })),
+        ..Default::default()
+    });
+    let sessions = InertSessions::listing(vec![session(json!({ "id": "s1" }))]);
+    let accounts = Some(Rc::new(Accounts::default()) as Rc<dyn GitAccounts>);
+    let app = server(&root, Services { git: Some(git), sessions: Some(sessions), accounts, ..Services::default() }, LOCAL);
+    let cases = [
+        ("POST", "/api/sessions/reorder", json!({}), "Cannot read properties of undefined (reading 'forEach')"),
+        ("POST", "/api/sessions/reorder", json!({ "ids": null }), "Cannot read properties of null (reading 'forEach')"),
+        ("POST", "/api/sessions/reorder", json!({ "ids": "s1" }), "ids.forEach is not a function"),
+        ("PUT", "/api/sessions/s1", json!({ "title": 5 }), "title.trim is not a function"),
+        ("POST", "/api/accounts/a/token", json!({ "token": 5 }), "token?.trim is not a function"),
+        ("POST", "/api/git/checkout", json!({ "branch": 5 }), "branch?.trim is not a function"),
+        ("POST", "/api/git/discard", json!({ "files": 5 }), "files.map is not a function"),
+        ("POST", "/api/git/discard", json!({ "files": [null] }), "Cannot read properties of null (reading 'replace')"),
+    ];
+    for (method, path, mut given, expected) in cases {
+        given["path"] = root.path().into();
+        let refused = send(&app, method, path, given.clone()).await;
+        assert_eq!((refused.status_code, body(&refused)["message"].as_str()), (500, Some(expected)), "{path} {given}");
+    }
+    assert!(asked.borrow().is_empty());
+    for (files, expected) in [(json!(5), "add -A"), (json!("x"), "-- x"), (json!(["a", 5]), "a 5")] {
+        send(&app, "POST", "/api/git/stage", json!({ "path": root.path(), "files": files })).await;
+        assert_eq!(asked.borrow_mut().pop().unwrap(), expected);
+    }
+    assert_eq!(send(&app, "PUT", "/api/sessions/none", json!({ "title": 5 })).await.status_code, 404);
+    let refused = send(&app, "PUT", "/api/agent-accounts/defaults", json!(5)).await;
+    assert_eq!(body(&refused)["message"], "Cannot use 'in' operator to search for 'claude' in 5");
     app.close().await.unwrap();
 }
 
