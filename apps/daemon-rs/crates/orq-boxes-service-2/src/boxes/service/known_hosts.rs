@@ -37,7 +37,7 @@ pub struct KnownHostsForBoxOptions {
 /// The lines, each once, ending with a line break; "" for none. Never fails: a file that does not read has none.
 pub async fn known_hosts_for_box(options: KnownHostsForBoxOptions) -> String {
     let mut lines = IndexSet::new();
-    if let Ok(daemon_file) = ensure_known_hosts(&options.keys_dir, EnsureKnownHostsOptions { refresh: Some(false), ..Default::default() }).await {
+    if let Ok(daemon_file) = ensure_known_hosts(&options.keys_dir, EnsureKnownHostsOptions { refresh: Some(false) }).await {
         add_entries(&mut lines, &rt::fs::read_file_to_string(&daemon_file).await.unwrap_or_default());
     }
     // `ssh-keygen -F` matches hashed entries too, and prints only the matching lines.

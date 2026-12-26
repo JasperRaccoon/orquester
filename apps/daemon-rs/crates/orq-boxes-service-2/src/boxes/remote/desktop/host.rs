@@ -396,13 +396,15 @@ impl DesktopHost for BoxDesktopHost {
     fn parallelism(&self) -> i64 {
         (self.options.connection)().map_or(1, |connection| connection.sys().cpus.max(1))
     }
-    /// The box's home is read from the connection object, up or not; TypeScript throws while the link is down, which this trait cannot say (the calls
-    /// that then use the path do).
+    /// The box's home is read from the connection object, up or not: TypeScript throws while the link is down, which this trait cannot say, so
+    /// `socket_fallback` does (the manager asks it right after, before it writes a record or touches the box).
     fn desktop_dir(&self, desktop_id: &str) -> String {
         let home = (self.options.connection)().map(|connection| connection.sys().home.clone()).unwrap_or_default();
         path::posix::join(&[&home, ".orquester", "desktops", desktop_id])
     }
     async fn socket_fallback(&self, dir: &str, desktop_id: &str) -> Result<Option<String>> {
+        // The refusal of a dropped link that TypeScript's `desktopDir` makes (see `desktop_dir`).
+        self.link()?;
         // The uid is only asked for when the dir is too long (the fallback is then named after it).
         if fallback_socket_dir(dir, desktop_id, &FallbackSocketHost { tmp_dir: "/tmp".into(), uid: 0 }).is_none() {
             return Ok(None);

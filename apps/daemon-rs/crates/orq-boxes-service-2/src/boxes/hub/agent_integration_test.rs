@@ -557,7 +557,15 @@ async fn fs_watch_emits_changes() {
     let target = at("sub/f.txt");
     let (arrived, seen) = changes_of(&*world.connection, "w1", &target);
     let watch = BoxFsWatchParams { watch_id: "w1".into(), path: dir.clone(), recursive: true, ignore: Some(vec!["node_modules".into()]) };
+    let probe = at("sub/probe");
+    let (watching, _) = changes_of(&*world.connection, "w1", &probe);
     world.connection.request(box_methods::FsWatch, watch, defaults()).await.unwrap();
+    // orq-agent answers before its native watch is in place, and a file written until then is never reported:
+    // the probe is written again until the watch reports it. Slower than the agent's debounce, which each change restarts.
+    while !watching.is_settled() {
+        rt::fs::write_file(&probe, "probe").await.unwrap();
+        rt::time::sleep(200).await;
+    }
     rt::fs::write_file(&at("node_modules/x.js"), "ignored").await.unwrap();
     rt::fs::write_file(&target, "hello").await.unwrap();
     arrived.await;

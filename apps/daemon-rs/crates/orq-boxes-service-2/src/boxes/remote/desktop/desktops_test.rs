@@ -363,6 +363,18 @@ async fn box_host_files() {
     assert!(host.exists(&at("log")).await.is_err());
 }
 
+/// Rust only: `desktop_dir` cannot fail, so a dropped link is refused by the call the manager makes next, before any record exists
+#[rt::test]
+async fn a_dropped_link_refuses_a_new_desktops_dir() {
+    let connection = box_at("/home/me");
+    let host = host_over(&connection);
+    let dir = host.desktop_dir("abc");
+    assert_eq!(host.socket_fallback(&dir, "abc").await.unwrap(), None);
+    connection.set_connected(false);
+    let error = host.socket_fallback(&dir, "abc").await.unwrap_err();
+    assert_eq!((error.code(), error.message()), (Some("BOX_NOT_CONNECTED"), "The VM is not connected right now."));
+}
+
 /// box host watch: changes by name, a fresh watch after every reconnect, and unwatch on close
 #[rt::test]
 async fn box_host_watch() {
