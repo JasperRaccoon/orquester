@@ -2240,6 +2240,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "indexmap",
+ "orq-adapter-codex-3",
  "orq-agent-profile-adapters-1",
  "orq-agent-profile-adapters-2",
  "orq-agent-profile-adapters-3",
