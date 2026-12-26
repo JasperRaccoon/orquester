@@ -11,3 +11,11 @@ pub mod knowledge {
     pub mod test_fakes;
     pub mod visibility;
 }
+
+/// `registry.test.ts` alone: the catalog itself is in `orq-mcp-catalog-{1,2}`.
+#[cfg(test)]
+mod mcp {
+    mod catalog {
+        mod registry_test;
+    }
+}

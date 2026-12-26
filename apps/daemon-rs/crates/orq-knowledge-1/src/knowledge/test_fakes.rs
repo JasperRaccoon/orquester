@@ -5,10 +5,11 @@ use super::service::KnowledgeEmbedderSourceFactory;
 use super::settings::KnowledgeSettingsPlugins;
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{PluginId, PluginInfo, PluginsResponse};
+use orq_api_5::api_pkg::{PluginId, PluginInfo, PluginJobState, PluginPlatformSupport, PluginScope, PluginSource, PluginsResponse};
 use orq_knowledge_linking_1::knowledge::install::runtime::KnowledgeRuntimePlugins;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRuntime, KnowledgeRuntimePort};
-use orq_knowledge_search_3::knowledge::search::test_fakes::FakeEmbedder;
+use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeEmbedder, FakeEmbedderOptions, FakeEmbedderSource};
+use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedder, KnowledgeEmbedderSource};
 use rt::Result;
 use rt::events::{Emitter, Subscription};
 use rt::json::{Map, Value};
@@ -34,7 +35,31 @@ impl FakeKnowledgePlugins {
         self.emit();
     }
     fn emit(&self) {
-        todo!()
+        self.events.emit(&PluginsResponse { plugins: vec![self.info()] });
+    }
+    /// The plugin as the plugins service lists it: only its id, its switch and its (absent) version are read.
+    fn info(&self) -> PluginInfo {
+        PluginInfo {
+            id: PluginId::KnowledgeGraph,
+            name: String::new(),
+            description: String::new(),
+            source: PluginSource::default(),
+            provider: String::new(),
+            scope: PluginScope::Global,
+            updates: true,
+            platform: PluginPlatformSupport::Supported,
+            enabled: self.enabled.get(),
+            enabled_workspaces: Vec::new(),
+            current: None,
+            previous: None,
+            skipped_version: None,
+            last_check_at: None,
+            last_error: None,
+            job: PluginJobState::Idle,
+            engine: None,
+            engines: None,
+            boxes: None,
+        }
     }
 }
 #[async_trait(?Send)]
@@ -45,9 +70,19 @@ impl KnowledgeSettingsPlugins for FakeKnowledgePlugins {
     fn plugin_settings(&self, _id: PluginId) -> Option<Value> {
         Some(Value::Object(self.settings.borrow().clone()))
     }
-    async fn update_plugin_settings(&self, id: PluginId, patch: IndexMap<String, Option<Value>>) -> Result<Value> {
-        let _ = (id, patch);
-        todo!()
+    /// A key set to `None` is removed.
+    async fn update_plugin_settings(&self, _id: PluginId, patch: IndexMap<String, Option<Value>>) -> Result<Value> {
+        {
+            let mut settings = self.settings.borrow_mut();
+            for (key, value) in patch {
+                match value {
+                    Some(value) => settings.insert(key, value),
+                    None => settings.shift_remove(&key),
+                };
+            }
+        }
+        self.emit();
+        Ok(Value::Object(self.settings.borrow().clone()))
     }
     fn on_changed(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.events.on(move |_| listener())
@@ -55,9 +90,8 @@ impl KnowledgeSettingsPlugins for FakeKnowledgePlugins {
 }
 #[async_trait(?Send)]
 impl KnowledgeRuntimePlugins for FakeKnowledgePlugins {
-    async fn get(&self, id: PluginId) -> Result<PluginInfo> {
-        let _ = id;
-        todo!()
+    async fn get(&self, _id: PluginId) -> Result<PluginInfo> {
+        Ok(self.info())
     }
     fn on_changed(&self, listener: Rc<dyn Fn(&PluginsResponse)>) -> Subscription {
         self.events.on(move |response| listener(response))
@@ -102,7 +136,37 @@ pub struct FakeEmbedders {
 impl FakeEmbedders {
     /// `KnowledgeServiceOptions::embedders`, counting into `self`.
     pub fn factory(self: &Rc<Self>) -> KnowledgeEmbedderSourceFactory {
-        todo!()
+        let state = self.clone();
+        Rc::new(move |runtime| {
+            let embedder = FakeEmbedder::new(FakeEmbedderOptions::default());
+            state.made.borrow_mut().push(embedder.clone());
+            let source = FakeEmbedderSource::new(Some(embedder));
+            Rc::new(GatedEmbedders { state: state.clone(), runtime, source, live: Cell::new(true) })
+        })
+    }
+}
+
+/// One source of [`FakeEmbedders::factory`].
+struct GatedEmbedders {
+    state: Rc<FakeEmbedders>,
+    runtime: Rc<dyn KnowledgeRuntimePort>,
+    source: Rc<FakeEmbedderSource>,
+    live: Cell<bool>,
+}
+#[async_trait(?Send)]
+impl KnowledgeEmbedderSource for GatedEmbedders {
+    fn current(&self) -> Option<Rc<dyn KnowledgeEmbedder>> {
+        let now = self.runtime.current().is_some();
+        if self.live.replace(now) && !now {
+            self.state.released.set(self.state.released.get() + 1);
+        }
+        if now { self.source.current() } else { None }
+    }
+    fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
+        self.runtime.on_change(Rc::new(move |_| listener()))
+    }
+    async fn dispose(&self) {
+        self.state.disposed.set(self.state.disposed.get() + 1);
     }
 }
 

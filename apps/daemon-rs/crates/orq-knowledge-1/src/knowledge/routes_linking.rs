@@ -14,12 +14,17 @@
 //!   goes away ends the wait. `workerNext` with a body `taskId` (`KnowledgeWorkerNextRequest`) answers the task the chat holds at once, for a later part of it,
 //!   or 400 `KNOWLEDGE_INVALID`.
 use async_trait::async_trait;
-use fastify::Fastify;
-use orq_api_5::api_pkg::{KnowledgeRebuildEstimate, KnowledgeStatus, KnowledgeWorkerNextResponse, KnowledgeWorkerSubmitResponse, SessionOwner};
-use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
+use fastify::{Fastify, Payload, Reply, Request};
+use orq_api_5::api_pkg::{
+    KnowledgeErrorCode, KnowledgeRebuildEstimate, KnowledgeStatus, KnowledgeWorkerNextResponse, KnowledgeWorkerSubmitResponse, SessionOwner, knowledge_routes,
+};
+use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
+use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
 use orq_knowledge_linking_2::knowledge::linking::service::{KnowledgeLinkingService, KnowledgeLinkingSnapshot, KnowledgeRebuildRequested};
-use rt::Result;
-use rt::abort::AbortSignal;
+use rt::abort::{AbortController, AbortSignal};
+use rt::json::Value;
+use rt::{Error, LocalBoxFuture, Result, str16};
+use serde_json::json;
 use std::rc::Rc;
 
 /// Largest worker answer accepted, in UTF-16 code units (myKG's own cap is `max_tokens` = 32k).
@@ -146,8 +151,149 @@ pub fn build_knowledge_status(snapshot: KnowledgeLinkingSnapshot, counts: Knowle
     }
 }
 
+fn not_a_worker() -> Error {
+    KnowledgeError::new(KnowledgeErrorCode::NotAWorker, "Only the Knowledge Graph indexer's worker chats of the run in flight may call this.").into()
+}
+
+fn invalid(message: &str) -> Error {
+    KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
+}
+
+/// The calling chat: the agent principal's thread (server-stamped), never a body field.
+fn caller_session(request: &Request) -> Result<String> {
+    match request.get::<CallerPrincipal>("principal") {
+        Some(CallerPrincipal::Agent(agent)) if !agent.thread_id.is_empty() => Ok(agent.thread_id),
+        _ => Err(not_a_worker()),
+    }
+}
+
+/// A field of the request's JSON object body; `None` for a body that is no object.
+fn body_field(request: &Request, name: &str) -> Option<Value> {
+    request.body_value()?.as_object()?.get(name).cloned()
+}
+
+/// `value` as a task id, or `None`.
+fn task_id_of(value: Option<&Value>) -> Option<&str> {
+    value?.as_str().filter(|id| !str16::trim(id).is_empty() && str16::len(id) <= 200)
+}
+
+/// Aborts when the client goes away before the answer is sent.
+fn client_gone(reply: &Reply) -> AbortSignal {
+    let controller = AbortController::new();
+    let signal = controller.signal();
+    let raw = reply.raw().downgrade();
+    reply.raw().once_close(move || {
+        if raw.upgrade().is_some_and(|raw| !raw.writable_finished()) {
+            controller.abort();
+        }
+    });
+    signal
+}
+
+/// `?graph=`: the graph a status or rebuild request is for.
+fn graph_of(request: &Request) -> Result<Option<String>> {
+    match request.query().to_value().get("graph") {
+        None => Ok(None),
+        Some(Value::String(graph)) if !graph.is_empty() && str16::len(graph) <= 200 => Ok(Some(graph.clone())),
+        Some(_) => Err(invalid("graph must be a graph id or name.")),
+    }
+}
+
+impl KnowledgeLinkingRoutesDeps {
+    fn fail(&self, reply: &Reply, error: &Error) -> Result<Payload> {
+        if let Some(refused) = error.downcast_ref::<KnowledgeError>() {
+            return reply.code(refused.status.into()).send(json!({ "code": refused.code, "message": refused.message }));
+        }
+        if let Some(logger) = &self.logger {
+            logger.error(&format!("knowledge: a linking request failed ({})", error.name()));
+        }
+        reply.code(500).send(json!({ "code": KnowledgeErrorCode::Error, "message": "The request failed." }))
+    }
+    fn status_of(&self, graph: Option<&str>) -> Result<KnowledgeStatus> {
+        match &self.status {
+            Some(status) => status(graph),
+            None => Ok(build_knowledge_status(self.linking.snapshot(graph)?, (self.counts)(graph)?)),
+        }
+    }
+    fn require_worker(&self, session_id: &str) -> Result<()> {
+        if self.linking.is_active_worker((self.session_owner)(session_id).as_ref()) { Ok(()) } else { Err(not_a_worker()) }
+    }
+    /// A route's handler, its errors answered.
+    fn handle<F: Future<Output = Result<Payload>> + 'static>(
+        &self,
+        run: impl Fn(Self, Request, Reply) -> F + 'static,
+    ) -> impl Fn(Request, Reply) -> LocalBoxFuture<'static, Result<Payload>> + 'static {
+        let (deps, run) = (self.clone(), Rc::new(run));
+        move |request, reply| {
+            let (deps, run) = (deps.clone(), run.clone());
+            Box::pin(async move { run(deps.clone(), request, reply.clone()).await.or_else(|error| deps.fail(&reply, &error)) })
+        }
+    }
+}
+
 /// Declares the linking routes on `app` itself.
 pub fn register_knowledge_linking_routes(app: &Fastify, deps: KnowledgeLinkingRoutesDeps) {
-    let _ = (app, deps);
-    todo!()
+    app.get(
+        knowledge_routes::STATUS,
+        deps.handle(|deps, request, _reply| async move { Ok(Payload::json(&deps.status_of(graph_of(&request)?.as_deref())?)) }),
+    );
+
+    app.post(
+        knowledge_routes::REBUILD,
+        deps.handle(|deps, request, _reply| async move {
+            let graph = graph_of(&request)?;
+            let graph = graph.as_deref();
+            let counts = (deps.counts)(graph)?;
+            if !counts.enabled {
+                return Err(KnowledgeError::new(KnowledgeErrorCode::Disabled, "The Knowledge Graph plugin is off.").into());
+            }
+            if !counts.installed {
+                return Err(KnowledgeError::new(KnowledgeErrorCode::NotInstalled, "myKG is not installed yet.").into());
+            }
+            deps.linking.rebuild(graph).await?;
+            Ok(Payload::json(&deps.status_of(graph)?))
+        }),
+    );
+
+    app.get(
+        knowledge_routes::REBUILD_ESTIMATE,
+        deps.handle(|deps, request, _reply| async move { Ok(Payload::json(&deps.linking.rebuild_estimate(graph_of(&request)?.as_deref()).await?)) }),
+    );
+
+    if !deps.worker_routes {
+        return;
+    }
+
+    app.post(
+        knowledge_routes::WORKER_NEXT,
+        deps.handle(|deps, request, reply| async move {
+            let task_id = body_field(&request, "taskId");
+            let session_id = caller_session(&request)?;
+            deps.require_worker(&session_id)?;
+            if task_id.is_none() {
+                return Ok(Payload::json(&deps.linking.worker_next(&session_id, Some(client_gone(&reply)), None).await?));
+            }
+            let task_id = task_id_of(task_id.as_ref()).ok_or_else(|| invalid("taskId must be the id of the task you hold."))?;
+            Ok(Payload::json(&deps.linking.worker_next(&session_id, Some(client_gone(&reply)), Some(str16::trim(task_id))).await?))
+        }),
+    );
+
+    app.post(
+        knowledge_routes::WORKER_SUBMIT,
+        deps.handle(|deps, request, reply| async move {
+            let session_id = caller_session(&request)?;
+            deps.require_worker(&session_id)?;
+            let (task_id, answer) = (body_field(&request, "taskId"), body_field(&request, "answer"));
+            let task_id = task_id_of(task_id.as_ref()).ok_or_else(|| invalid("taskId must be the id of the task you answer."))?;
+            let Some(Value::String(answer)) = answer else { return Err(invalid("answer must be the JSON text the task asks for.")) };
+            if str16::len(&answer) > KNOWLEDGE_WORKER_ANSWER_MAX {
+                return Err(KnowledgeError::new(KnowledgeErrorCode::TooLarge, "The answer is too large.").into());
+            }
+            Ok(Payload::json(&deps.linking.worker_submit(&session_id, task_id, &answer, Some(client_gone(&reply))).await?))
+        }),
+    );
 }
+
+#[cfg(test)]
+#[path = "routes_linking_test.rs"]
+mod routes_linking_test;
