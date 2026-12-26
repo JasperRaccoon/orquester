@@ -46,6 +46,19 @@ fn a_speech_worker_without_its_pipe_exits_1() {
     assert_ne!(ended.stderr_text(), "");
 }
 
+/// what `deploy/build-daemon.sh` asks a new binary: it names the files and the node it found, and starts and writes nothing
+#[test]
+fn self_check_names_what_it_found_and_starts_nothing() {
+    let home = temp_dir("orq-cli-");
+    let ended = run(&home, &["self-check"], vec![Stdio::Ignore, Stdio::Pipe, Stdio::Pipe]);
+    assert_eq!(ended.status, Some(0), "{ended:?}");
+    let told = ended.stdout_text();
+    let assets = told.strip_prefix("self-check: ok, assets ").and_then(|rest| rest.split_once(", node v")).expect(&told).0;
+    let shipped = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets");
+    assert_eq!(std::fs::canonicalize(assets).unwrap(), std::fs::canonicalize(shipped).unwrap());
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
 /// `main().catch(…)`: a daemon that cannot start says why on stderr and exits 1, whichever way its appdir was given
 #[test]
 fn a_daemon_that_cannot_start_exits_1() {

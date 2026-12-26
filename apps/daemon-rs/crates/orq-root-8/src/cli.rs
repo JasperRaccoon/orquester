@@ -14,6 +14,25 @@ use std::cell::Cell;
 use std::future::Future;
 use std::rc::Rc;
 
+/// Not in TS: `deploy/build-daemon.sh` runs a built binary with it before a release may use it.
+pub const SELF_CHECK_COMMAND: &str = "self-check";
+
+/// Starts nothing and writes nothing: whether this binary finds the files it ships with and a node. One line on stdout, or why not on stderr.
+fn self_check() -> i32 {
+    let assets = rt::assets::root().join(".orquester-daemon-assets");
+    if !assets.is_file() {
+        console::error(&format!("self-check: {} is missing", assets.display()));
+        return 1;
+    }
+    let version = process::node_version();
+    if version.is_empty() {
+        console::error(&format!("self-check: no node at {}", process::node_path()));
+        return 1;
+    }
+    console::log(&format!("self-check: ok, assets {}, node {version} at {}", rt::assets::path(""), process::node_path()));
+    0
+}
+
 /// The binary's entry. `args` are those after the program name: a subcommand and its arguments, else the daemon's own (`--appdir <dir>`).
 /// Resolves to the code the process must exit with at once; the daemon's resolves on SIGINT or SIGTERM (0; a stop that hangs is cut off
 /// after 3 s) or when it failed to start (1, the error on stderr).
@@ -24,6 +43,7 @@ pub async fn run_cli(args: &[String]) -> i32 {
             CLAUDE_HISTORY_WORKER_COMMAND => return run_claude_history_worker(rest).await,
             SSH_PROXY_HELPER_COMMAND => return run_ssh_proxy_helper(rest).await,
             SPEECH_WORKER_COMMAND => return exit_code_of(run_speech_worker().await.map(|()| 0)),
+            SELF_CHECK_COMMAND => return self_check(),
             _ => {}
         }
     }
