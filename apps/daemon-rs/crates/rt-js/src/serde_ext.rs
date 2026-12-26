@@ -73,6 +73,11 @@ pub fn lenient_vec<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Resu
 pub fn required_nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
     Option::<T>::deserialize(d)
 }
+/// `x?: unknown` (or any `T` that reads `null`) as `Option<T>`: absent is `None`, a present `null` is `Some(Value::Null)`, where serde
+/// alone reads it as `None`. `#[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]`.
+pub fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
 /// `skip_serializing_if` for a boolean TS only writes when true.
 pub fn is_false(v: &bool) -> bool {
     !*v

@@ -50,6 +50,19 @@ fn typed_records_read_and_write_as_the_ts_ones() {
 }
 
 #[test]
+fn a_present_null_is_not_an_absent_key() {
+    #[derive(Serialize, Deserialize)]
+    struct A {
+        #[serde(default, deserialize_with = "serde_ext::present", skip_serializing_if = "Option::is_none")]
+        detail: Option<Value>,
+    }
+    for (text, detail) in [("{}", None), (r#"{"detail":null}"#, Some(Value::Null)), (r#"{"detail":[1]}"#, Some(json!([1])))] {
+        let a: A = parse_as(text).unwrap();
+        assert_eq!((stringify(&a).as_str(), &a.detail), (text, &detail));
+    }
+}
+
+#[test]
 fn a_repeated_key_keeps_its_last_value() {
     #[derive(Deserialize)]
     struct A {
