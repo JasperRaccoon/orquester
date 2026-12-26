@@ -277,7 +277,8 @@ impl OutputTail {
         if chunk.is_empty() {
             return;
         }
-        self.total += chunk.len() as i64;
+        // The box names the offset a job is followed from.
+        self.total = self.total.saturating_add(chunk.len() as i64);
         self.chunks.push(chunk.clone());
         self.held += chunk.len();
         // Compact once the held bytes reach twice the cap: amortised, and never more than 2 × cap in memory.
@@ -676,7 +677,8 @@ struct LeftStaging {
 /// A box's port → its forward, made or being made (`Promise::ptr_eq` is what TS's `===` compares). A later call may find its map
 /// replaced, so calls hold the map they put a forward in.
 type PortForwards<T> = Rc<RefCell<IndexMap<i64, Promise<Result<Rc<T>>>>>>;
-/// A failed forward is not remembered.
+/// A failed forward is not remembered, even when nobody awaits it any more. Who awaits one may see it fail first: it calls
+/// [`forget_forward`] itself, so its answer finds the port free, as in TS.
 fn forget_failed<T: ?Sized + 'static>(ports: &PortForwards<T>, port: i64, forward: &Promise<Result<Rc<T>>>) {
     let (ports, forward) = (ports.clone(), forward.clone());
     rt::spawn(async move {
@@ -1005,7 +1007,7 @@ impl TemporaryBoxTools {
         if request.background {
             return self.start_job(box_id, &connection, shell, argv, cwd).await;
         }
-        self.run_foreground(&connection, shell, argv, cwd, request.timeout_seconds * 1000, options.signal).await
+        self.run_foreground(&connection, shell, argv, cwd, request.timeout_seconds.saturating_mul(1000), options.signal).await
     }
 
     /// A background job's state and output tail. `wait_ms` > 0 waits (event-driven) until it exits, the wait ends or the call is
@@ -1081,6 +1083,10 @@ impl TemporaryBoxTools {
                 let source = fs::create_read_stream(&local, ReadStreamOptions::default());
                 let reading = source.clone();
                 abort_with(signal, move || reading.destroy_with(Error::new("cancelled")));
+                // `pipe` passes no error on, and TS had no listener for one: a cancel or a read error ended the daemon. Here it fails
+                // the write, which would otherwise never end.
+                let sending = counter.stream.clone();
+                source.on_error(move |error| sending.destroy_with(error.clone()));
                 source.pipe(&counter.stream);
                 let write = BoxWriteFileOptions { mkdirs: Some(true), mode: Some(stats.mode & 0o777) };
                 connection.write_file(&remote, counter.output().into(), write).await?;
@@ -1323,14 +1329,17 @@ impl TemporaryBoxTools {
                 "This chat's project runs in a box of its own, and forwarding into it is not available here: a host URL would not be reachable from it.",
             );
         };
-        let known = self.project_forwards.borrow().get(box_id).and_then(|ports| ports.borrow().get(&port).cloned());
+        let known = self.project_forwards.borrow().get(box_id).and_then(|ports| Some((ports.clone(), ports.borrow().get(&port)?.clone())));
         // One that ended with its project box (destroyed, another box now, or refused on a reconnect) is made again.
         let mut settled = None;
-        if let Some(known) = known
-            && let Ok(forward) = known.clone().await
-        {
-            let alive = forward.alive().await;
-            settled = Some((known, forward, alive));
+        if let Some((ports, known)) = known {
+            match known.clone().await {
+                Ok(forward) => {
+                    let alive = forward.alive().await;
+                    settled = Some((known, forward, alive));
+                }
+                Err(_) => forget_forward(&ports, port, &known),
+            }
         }
         self.still_forwardable(principal, box_id)?;
         if let Some((known, forward, alive)) = settled
@@ -1369,9 +1378,10 @@ impl TemporaryBoxTools {
                 forward
             }
         };
-        match forward.await {
+        match forward.clone().await {
             Ok(opened) => self.still_forwardable(principal, box_id).map(|()| opened),
             Err(error) => {
+                forget_forward(&ports, port, &forward);
                 if let Some(unavailable) = error.downcast_ref::<BoxFsUnavailableError>() {
                     return Err(project_box_refusal(unavailable));
                 }
@@ -1414,9 +1424,12 @@ impl TemporaryBoxTools {
                 forward
             }
         };
-        match forward.await {
+        match forward.clone().await {
             Ok(opened) => self.still_forwardable(principal, box_id).map(|()| opened),
-            Err(error) => refuse(502, "BOX_FORWARD_FAILED", format!("The port could not be forwarded: {}", clip(error.message(), 300))),
+            Err(error) => {
+                forget_forward(&ports, port, &forward);
+                refuse(502, "BOX_FORWARD_FAILED", format!("The port could not be forwarded: {}", clip(error.message(), 300)))
+            }
         }
     }
 
@@ -1919,7 +1932,7 @@ impl TemporaryBoxTools {
         let on_data = |stream: Readable| {
             let job = job.clone();
             stream.on_data(move |chunk| {
-                job.received.set(job.received.get() + chunk.len() as i64);
+                job.received.set(job.received.get().saturating_add(chunk.len() as i64));
                 job.tail.borrow_mut().push(chunk);
                 job.wake();
             })
@@ -2015,7 +2028,7 @@ impl TemporaryBoxTools {
             Err(error) => return refuse(502, "BOX_EXEC_FAILED", format!("The box could not list its jobs: {}", clip(error.message(), 300))),
         };
         let info = procs.into_iter().find(|proc| proc.proc_id == job_id).ok_or_else(unknown)?;
-        let from = info.buffer_start.max(info.output_bytes - JOB_OUTPUT_TAIL_BYTES as i64);
+        let from = info.buffer_start.max(info.output_bytes.saturating_sub(JOB_OUTPUT_TAIL_BYTES as i64));
         let job = Rc::new(Job::new(job_id.to_owned(), box_id, None));
         job.received.set(from);
         job.running.set(info.running);
@@ -2533,3 +2546,7 @@ fn not_started(command: &str, error: &Error) -> BoxRefusal {
 fn loopback_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/")
 }
+
+#[cfg(test)]
+#[path = "tools_test.rs"]
+mod tools_test;
