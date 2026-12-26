@@ -15,6 +15,7 @@
 use indexmap::IndexMap;
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::XaiAskUserQuestionParams;
 pub use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::XaiAskUserQuestionResponseAcceptedAnnotations as XaiAnswerAnnotation;
+use rt::{json, str16};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -37,6 +38,16 @@ pub struct XaiAnswerEnvelope {
     pub annotations: Option<IndexMap<String, XaiAnswerAnnotation>>,
 }
 
+/// A string, or an array of strings, trimmed, blanks dropped.
+fn answer_values(value: Option<&Value>) -> Vec<&str> {
+    let raw = match value {
+        Some(Value::Array(entries)) => entries.as_slice(),
+        Some(value) => std::slice::from_ref(value),
+        None => &[],
+    };
+    raw.iter().filter_map(|entry| json::non_empty(entry.as_str().map(str16::trim))).collect()
+}
+
 /// Build the reply. Answers are looked up by the question's `id` (which the adapter sets to the question text when the provider gives none)
 /// and then by the question text itself, so a client that echoes either one works.
 ///
@@ -44,5 +55,37 @@ pub struct XaiAnswerEnvelope {
 /// "Other" escape hatch. `"Other"` appears only when **nothing** matched: a mix of one known label and one free-text answer reports the known
 /// label plus notes.
 pub fn answers_to_xai_response(params: &XaiAskUserQuestionParams, answers: &Map<String, Value>) -> XaiAnswerEnvelope {
-    todo!()
+    let mut out = IndexMap::new();
+    let mut annotations = IndexMap::new();
+
+    for question in &params.questions {
+        let answer = |key: &str| answers.get(key).filter(|answer| !answer.is_null());
+        let values = answer_values(question.id.as_deref().and_then(answer).or_else(|| answer(&question.question)));
+        if values.is_empty() {
+            continue;
+        }
+        // The last of two options with one label wins.
+        let resolved: Vec<_> = values.iter().map(|value| (*value, question.options.iter().rfind(|option| option.label == *value))).collect();
+
+        let selected: Vec<String> = resolved.iter().filter_map(|(_, option)| Some(option.as_ref()?.label.clone())).collect();
+        let notes: Vec<&str> = resolved.iter().filter(|(_, option)| option.is_none()).map(|(value, _)| *value).collect();
+        let preview = if question.multi_select == Some(Some(true)) {
+            None
+        } else {
+            resolved.iter().find_map(|(_, option)| json::non_empty(option.as_ref()?.preview.as_deref().map(str16::trim)))
+        };
+
+        out.insert(question.question.clone(), if selected.is_empty() { vec![OTHER_LABEL.to_owned()] } else { selected });
+        if preview.is_some() || !notes.is_empty() {
+            let annotation =
+                XaiAnswerAnnotation { preview: preview.map(str::to_owned), notes: (!notes.is_empty()).then(|| notes.join("\n")) };
+            annotations.insert(question.question.clone(), annotation);
+        }
+    }
+
+    XaiAnswerEnvelope { outcome: XaiAnswerOutcome::Accepted, answers: out, annotations: (!annotations.is_empty()).then_some(annotations) }
 }
+
+#[cfg(test)]
+#[path = "questions_test.rs"]
+mod questions_test;

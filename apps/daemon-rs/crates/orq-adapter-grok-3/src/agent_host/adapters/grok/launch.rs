@@ -5,7 +5,11 @@
 //!
 //! Everything that decides *how the child is started*: argv per runtime mode, the extra environment, the minimum-version gate, the model /
 //! reasoning-effort payload for `session/set_model`, and the one piece of on-disk configuration the host owns.
+use indexmap::IndexMap;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ModelSelection, RuntimeMode};
+use rt::fs::{MkdirOptions, WriteFileOptions};
+use rt::{fs, json, num, path, str16};
+use std::cmp::Ordering;
 
 /// Argv per runtime mode. **The flag position moves**: `--permission-mode` is a *global* option and must precede the `agent` subcommand,
 /// while `--always-approve` is an option *of* `agent` and must follow it. It is `grok agent stdio`, never `grok --acp`.
@@ -62,7 +66,8 @@ const GROK_MAX_AUTO_COMPACT_PERCENT: i64 = 95;
 
 /// `tokens` of a `context_window` as the CLI's whole percentage.
 pub fn grok_auto_compact_percent(tokens: i64, context_window: i64) -> i64 {
-    todo!()
+    let percent = num::round(tokens as f64 * 100.0 / context_window as f64);
+    num::min(GROK_MAX_AUTO_COMPACT_PERCENT as f64, num::max(1.0, percent)) as i64
 }
 
 /// [`grok_auto_compact_range`]'s answer.
@@ -74,7 +79,8 @@ pub struct GrokAutoCompactRange {
 
 /// What Settings offers for a model of this window.
 pub fn grok_auto_compact_range(context_window: i64) -> GrokAutoCompactRange {
-    todo!()
+    let share = |percent: i64| (context_window as f64 * percent as f64 / 100.0).floor() as i64;
+    GrokAutoCompactRange { max_tokens: share(GROK_MAX_AUTO_COMPACT_PERCENT), default_tokens: share(GROK_DEFAULT_AUTO_COMPACT_PERCENT) }
 }
 
 /// The lowest CLI this adapter will start a session against (§3.2, §10). A CLI below it is **refused with the required version in the
@@ -85,13 +91,21 @@ pub const VALIDATED_GROK_VERSION: &str = "1.0.34";
 
 /// `grok 1.0.34 (3736acbc8658) [stable]` → `1.0.34`.
 pub fn parse_grok_version(output: &str) -> Option<String> {
-    todo!()
+    Some(rt::re!(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)").exec(output)?.str(1).to_owned())
+}
+
+/// Numeric-segment compare; a non-numeric suffix is ignored.
+fn compare_versions(a: &str, b: &str) -> Ordering {
+    let parts = |version: &str| -> Vec<f64> { rt::re!(r"[.+-]").split(version).into_iter().map(|part| num::parse_int(part, 10)).collect() };
+    let (left, right) = (parts(a), parts(b));
+    let at = |parts: &[f64], index: usize| parts.get(index).copied().filter(|part| part.is_finite()).unwrap_or(0.0);
+    (0..left.len().max(right.len())).map(|index| at(&left, index).total_cmp(&at(&right, index))).find(|order| order.is_ne()).unwrap_or(Ordering::Equal)
 }
 
 /// Whether a session may start against this CLI. An unreadable version passes: it is read from the handshake itself, so `None` means the
 /// handshake told us nothing, a protocol surprise rather than an old binary.
 pub fn meets_minimum_grok_version(version: Option<&str>) -> bool {
-    todo!()
+    version.is_none_or(|version| compare_versions(version, MINIMUM_GROK_VERSION).is_ge())
 }
 
 /// The refusal of a CLI below the minimum, naming the version it needs.
@@ -140,7 +154,32 @@ pub struct GrokModelState {
 /// - an **invalid** effort is dropped rather than forwarded, so a stale client value cannot make the RPC fail; and
 /// - an **absent** preference is never sent as an explicit clear: `_meta` is omitted, not sent empty.
 pub fn resolve_grok_model_update(selection: Option<&ModelSelection>, state: &GrokModelState) -> Option<GrokModelRequest> {
-    todo!()
+    let requested = selection.map(|selection| str16::trim(&selection.model)).filter(|model| !model.is_empty() && *model != GROK_PRODUCT_SLUG);
+    let current = state.current_model_id.as_deref();
+
+    let provided = has_reasoning_effort_preference(selection);
+    let effort = grok_reasoning_effort(selection);
+
+    let model_changed = requested.is_some() && requested != current;
+    // An explicitly sent INVALID effort still counts as a change, and then goes out as a bare `{modelId}`: the invalid value is dropped rather
+    // than echoed.
+    let effort_changed = provided && effort != state.current_reasoning_effort.as_deref();
+
+    let target = requested.or(current).filter(|_| model_changed || effort_changed)?;
+    let meta = effort.filter(|_| provided).map(|effort| GrokModelRequestMeta { reasoning_effort: effort.to_owned() });
+    Some(GrokModelRequest { model_id: target.to_owned(), meta })
+}
+
+/// Whether the selection names a reasoning effort at all, valid or not.
+fn has_reasoning_effort_preference(selection: Option<&ModelSelection>) -> bool {
+    selection.and_then(|selection| selection.options.as_ref()).is_some_and(|options| options.iter().any(|entry| entry.id == GROK_EFFORT_OPTION_ID))
+}
+
+/// The validated `reasoningEffort` of a selection. T3's validation: `GrokAcpSupport.ts:101-122`.
+fn grok_reasoning_effort(selection: Option<&ModelSelection>) -> Option<&str> {
+    let option = selection?.options.as_ref()?.iter().find(|entry| entry.id == GROK_EFFORT_OPTION_ID)?;
+    let value = str16::trim(option.value.as_str()?);
+    rt::re!(r"^[a-z0-9][a-z0-9._-]{0,31}$", "i").test(value).then_some(value)
 }
 
 // The one piece of on-disk configuration the host owns
@@ -180,6 +219,14 @@ pub const GROK_CONFIG_PATH_ENV: &str = "GROK_CONFIG_PATH";
 /// The command runs through `sh -c` / `cmd /C`.
 pub const GROK_AUTH_PROVIDER_COMMAND_ENV: &str = "GROK_AUTH_PROVIDER_COMMAND";
 
+/// A TOML literal string (single quotes): a Windows path's backslashes survive it.
+fn toml_literal(value: &str) -> String {
+    if !value.contains('\'') && !value.contains('\n') {
+        return format!("'{value}'");
+    }
+    json::quote(value)
+}
+
 /// [`render_grok_overlay_config`]'s options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GrokOverlayOptions<'a> {
@@ -189,7 +236,24 @@ pub struct GrokOverlayOptions<'a> {
 
 /// The overlay's contents. Fully host-owned, so it is rendered, not patched.
 pub fn render_grok_overlay_config(options: GrokOverlayOptions<'_>) -> String {
-    todo!()
+    let mut by_section: IndexMap<&str, Vec<String>> = IndexMap::new();
+    for ManagedKey { section, key, value } in &GROK_MANAGED_CONFIG {
+        by_section.entry(section).or_default().push(format!("{key} = {value}"));
+    }
+    if let Some(command) = options.auth_provider_command {
+        by_section.insert("auth", vec![format!("auth_provider_command = {}", toml_literal(command))]);
+    }
+    let mut blocks = vec![
+        "# Written by Orquester for one agent-chat thread. Not the user's config:".to_owned(),
+        "# it reaches the CLI through GROK_CONFIG_PATH as an overlay layer.".to_owned(),
+        String::new(),
+    ];
+    for (section, lines) in by_section {
+        blocks.push(format!("[{section}]"));
+        blocks.extend(lines);
+        blocks.push(String::new());
+    }
+    blocks.join("\n")
 }
 
 /// What to tell the user when the overlay could not be written. Returned rather than thrown: a missing setting degrades the approvals
@@ -203,5 +267,19 @@ pub fn grok_config_advisory() -> &'static str {
 /// **Refuses to follow a symlink**: a path inside an account home turned out to be a link into the user's global config, and the guard makes
 /// that class of mistake impossible even though the directory is now the host's own.
 pub async fn write_grok_overlay_config(dir: &str) -> Option<String> {
-    todo!()
+    let path = path::join(&[dir, "orquester-grok.toml"]);
+    fs::mkdir(dir, MkdirOptions::RECURSIVE.mode(0o700)).await.ok()?;
+    match fs::lstat(&path).await {
+        // Never write through a link: the target belongs to somebody else.
+        Ok(existing) if existing.is_symbolic_link() || !existing.is_file() => return None,
+        Err(error) if error.code() != Some("ENOENT") => return None,
+        _ => {}
+    }
+    let text = render_grok_overlay_config(GrokOverlayOptions::default());
+    fs::write_file_with(&path, text, WriteFileOptions::new().mode(0o600)).await.ok()?;
+    Some(path)
 }
+
+#[cfg(test)]
+#[path = "launch_test.rs"]
+mod launch_test;
