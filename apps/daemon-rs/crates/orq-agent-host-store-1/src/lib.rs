@@ -11,3 +11,8 @@ pub mod agent_host {
     }
     pub mod store;
 }
+
+/// The one test file here of a module of another crate (`orq-mcp-tools-3`): it reads the tool over this store's windows.
+#[cfg(test)]
+#[path = "mcp/tools/output_test.rs"]
+mod output_test;

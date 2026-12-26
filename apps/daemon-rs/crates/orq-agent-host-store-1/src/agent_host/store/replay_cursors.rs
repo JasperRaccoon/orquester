@@ -10,13 +10,19 @@
 //! and the store drops a thread's cursors once it has seen no append for [`REPLAY_CURSOR_IDLE_MS`], and on `close`. A fresh host (a restart,
 //! a handover) starts with none.
 use orq_agent_host_1::agent_host::services::EventPosition;
+use orq_api_agent_chat_13::api_pkg::agent_chat::AGENT_CHAT_REPLAY_MAX_EVENTS;
+
+/// How many of a thread's newest sequences the cursors remember: the replay's own row cap (a reconnect further back answers a snapshot).
+const REPLAY_CURSOR_CAPACITY: usize = AGENT_CHAT_REPLAY_MAX_EVENTS as usize;
+
+/// Front trims happen in batches of this many, so a full ring does not shift on every append.
+const TRIM_SLACK: usize = 256;
 
 /// A thread with no append for this long loses its cursors.
 pub const REPLAY_CURSOR_IDLE_MS: i64 = 10 * 60_000;
 
 /// One thread's newest line offsets.
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct ReplayCursorRing {
     /// Byte offsets of consecutive sequences, starting at `first_seq`.
     offsets: Vec<i64>,
@@ -32,13 +38,26 @@ impl ReplayCursorRing {
     }
     /// Remember where each appended line starts. A gap in the sequences starts over from it.
     pub fn note(&mut self, positions: &[EventPosition], now_ms: i64) {
-        let _ = (positions, now_ms);
-        todo!()
+        for position in positions {
+            if self.offsets.is_empty() || position.seq != self.first_seq + self.offsets.len() as i64 {
+                self.offsets.clear();
+                self.first_seq = position.seq;
+            }
+            self.offsets.push(position.byte_offset);
+        }
+        let excess = self.offsets.len().saturating_sub(REPLAY_CURSOR_CAPACITY);
+        if excess >= TRIM_SLACK {
+            self.offsets.drain(..excess);
+            self.first_seq += excess as i64;
+        }
+        self.last_noted_at_ms = now_ms;
     }
     /// The byte offset of `seq`'s line, or `None` when it does not (or no longer) hold it.
     pub fn offset_of(&self, seq: i64) -> Option<i64> {
-        let _ = seq;
-        todo!()
+        let index = usize::try_from(seq.checked_sub(self.first_seq)?).ok()?;
+        let offset = *self.offsets.get(index)?;
+        // Beyond the newest `capacity` (a trim not due yet) it is not offered either.
+        (self.offsets.len() - index <= REPLAY_CURSOR_CAPACITY).then_some(offset)
     }
     /// Forget every position: the log was rewritten under them.
     pub fn clear(&mut self) {

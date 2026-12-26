@@ -17,21 +17,39 @@
 //! Requests in flight are counted per thread ([`ThreadOwnership::enter`], [`ThreadOwnership::track`]): a thread with one is never released,
 //! and its end is a moment the retiring host looks at the thread again ([`ThreadOwnership::on_settled`]).
 use crate::agent_host::store::AgentThreadStore;
+use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::ForkHandoffStore;
-use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::LaunchConfigStore;
-use orq_api_agent_chat_13::api_pkg::agent_chat::AgentChatErrorCode;
-use rt::{Deferred, Promise, Result};
-use serde_json::json;
-use std::cell::RefCell;
+use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::{LaunchConfigStore, ThreadLaunchConfig};
+use orq_agent_host_1::agent_host::services::{
+    AppendInput, AppendResult, AttachmentFilter, AttachmentPutInput, CopyPagesOptions, EventByteRange, EventCursor, EventRangeResult,
+    EventsFromResult, ForeignThreadRead, LoadHeadOptions, PruneAttachmentsInput, SaveFoldSnapshotInput, ThreadStore, ThreadTail,
+    UpsertSessionBindingInput,
+};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    AgentChatErrorCode, AttachmentRef, CommandReceipt, FoldSnapshotFile, ProviderSessionBinding, ThreadHead, ThreadItem, ThreadItemOutputResponse,
+    ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse,
+};
+use orq_config_3::config_pkg::ForkHandoffRecord;
+use rt::{Deferred, Error, Promise, Result};
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// A thread id the host's routes accept (`server/http_server.rs`): a directory name, never a path.
+fn is_thread_id(id: &str) -> bool {
+    rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").test(id)
+}
 
 /// P2.3 R15: the foreign-threads file, `{ "threadIds": string[] }`. Anything else fails: a host that cannot tell which threads another host
 /// serves must not boot and guess.
 pub fn parse_foreign_threads_file(raw: &str) -> Result<Vec<String>> {
-    let _ = raw;
-    todo!()
+    let parsed = rt::json::parse(raw)?;
+    let thread_ids = parsed.as_object().and_then(|file| file.get("threadIds")).and_then(Value::as_array);
+    thread_ids
+        .and_then(|ids| ids.iter().map(|id| id.as_str().filter(|id| is_thread_id(id)).map(str::to_owned)).collect())
+        .ok_or_else(|| Error::new(r#"The foreign-threads file must be { "threadIds": [<thread id>, …] }."#))
 }
 
 /// The 409 every route answers for a thread another host owns (P2.3 R16, R19).
@@ -69,7 +87,6 @@ pub struct ThreadOwnershipInput {
 }
 
 /// Which threads this host owns, and what is in flight for each. Shared as `Rc<ThreadOwnership>`.
-#[allow(dead_code)]
 pub struct ThreadOwnership {
     /// Boot-foreign threads not adopted yet.
     foreign: RefCell<IndexSet<String>>,
@@ -108,18 +125,39 @@ impl ThreadOwnership {
     }
     /// While retiring: the threads this host still owns, releasing ones included, sorted. Else `None`.
     pub fn owned_thread_ids(&self) -> Option<Vec<String>> {
-        todo!()
+        let mut ids: Vec<String> = self.owned.borrow().as_ref()?.iter().cloned().collect();
+        ids.sort_unstable();
+        Some(ids)
     }
     /// R17: take a foreign thread in, owned at once (the adoption's own reconcile writes it), while requests for it wait for the returned
     /// finisher. `None` when it was not foreign (nothing to do). Fails with [`host_retiring`] on a retiring host: only the primary adopts.
     pub fn adopt(self: &Rc<Self>, thread_id: &str) -> Result<Option<FinishAdoption>> {
-        let _ = thread_id;
-        todo!()
+        if self.retiring() {
+            return Err(host_retiring().into());
+        }
+        if !self.foreign.borrow_mut().shift_remove(thread_id) {
+            return Ok(None);
+        }
+        Ok(Some(self.gate(thread_id)))
+    }
+    /// A release or an adoption of the thread is under way: requests wait for its finisher.
+    fn gate(self: &Rc<Self>, thread_id: &str) -> FinishAdoption {
+        let gate = Deferred::new();
+        self.releases.borrow_mut().insert(thread_id.to_owned(), gate.clone());
+        let (ownership, thread_id) = (self.clone(), thread_id.to_owned());
+        Box::new(move || {
+            ownership.releases.borrow_mut().shift_remove(&thread_id);
+            gate.resolve(());
+        })
     }
     /// R18: retire, keeping `owned`, and answer the owned set, sorted. Repeatable: a second call keeps the current owned set.
     pub fn retire(&self, owned: impl IntoIterator<Item = String>) -> Vec<String> {
-        let _ = owned.into_iter();
-        todo!()
+        if !self.retiring() {
+            let foreign = self.foreign.borrow();
+            let kept = owned.into_iter().filter(|thread_id| !foreign.contains(thread_id)).collect();
+            *self.owned.borrow_mut() = Some(kept);
+        }
+        self.owned_thread_ids().unwrap_or_default()
     }
     /// R21: stop retiring; every released thread is owned again (the boot-foreign ones stay foreign).
     pub fn unretire(&self) {
@@ -128,8 +166,18 @@ impl ThreadOwnership {
     /// R19: start releasing an owned thread, when nothing is in flight for it. `None` when the thread cannot be released now (not retiring,
     /// not owned, already releasing, a request in flight). Requests arriving meanwhile wait for the finisher.
     pub fn begin_release(self: &Rc<Self>, thread_id: &str) -> Option<FinishRelease> {
-        let _ = thread_id;
-        todo!()
+        let owns = self.owned.borrow().as_ref().is_some_and(|owned| owned.contains(thread_id));
+        if !owns || self.releasing(thread_id) || self.counts.borrow().contains_key(thread_id) {
+            return None;
+        }
+        let finish = self.gate(thread_id);
+        let (ownership, thread_id) = (self.clone(), thread_id.to_owned());
+        Some(Box::new(move |released| {
+            if released && let Some(owned) = ownership.owned.borrow_mut().as_mut() {
+                owned.shift_remove(&thread_id);
+            }
+            finish();
+        }))
     }
     /// True while the finisher of [`Self::begin_release`] (or of [`Self::adopt`]) has not run for the thread.
     pub fn releasing(&self, thread_id: &str) -> bool {
@@ -139,13 +187,58 @@ impl ThreadOwnership {
     /// thread, else counts the request in flight until the returned exit runs. With nothing to wait for, the request is already counted when
     /// this returns.
     pub fn enter(self: &Rc<Self>, thread_id: &str, options: EnterThreadOptions) -> Promise<Result<ThreadExit>> {
-        let _ = (thread_id, options);
-        todo!()
+        let (ownership, thread_id) = (self.clone(), thread_id.to_owned());
+        rt::spawn(async move {
+            loop {
+                let release = ownership.releases.borrow().get(&thread_id).map(Deferred::promise);
+                let Some(release) = release else { break };
+                release.await;
+            }
+            if ownership.is_foreign(&thread_id) {
+                if options.reads_foreign {
+                    return Ok(Rc::new(|| {}) as ThreadExit);
+                }
+                return Err(thread_not_owned(&thread_id).into());
+            }
+            Ok(ownership.count(&thread_id))
+        })
+    }
+    fn count(self: &Rc<Self>, thread_id: &str) -> ThreadExit {
+        *self.counts.borrow_mut().entry(thread_id.to_owned()).or_insert(0) += 1;
+        let (ownership, thread_id, done) = (self.clone(), thread_id.to_owned(), Cell::new(false));
+        Rc::new(move || {
+            if !done.replace(true) {
+                ownership.settle_one(&thread_id);
+            }
+        })
+    }
+    fn settle_one(&self, thread_id: &str) {
+        {
+            let mut counts = self.counts.borrow_mut();
+            let left = counts.get(thread_id).copied().unwrap_or(1) - 1;
+            if left > 0 {
+                counts.insert(thread_id.to_owned(), left);
+                return;
+            }
+            counts.shift_remove(thread_id);
+        }
+        // By index: a listener may add another while they are told.
+        let mut index = 0;
+        loop {
+            let listener = self.listeners.borrow().get(index).cloned();
+            let Some(listener) = listener else { break };
+            listener(thread_id);
+            index += 1;
+        }
     }
     /// Count internal work (an effect) for an owned thread while `work` runs; answers what it answers.
     pub fn track<T: Clone + 'static>(self: &Rc<Self>, thread_id: &str, work: Promise<T>) -> Promise<T> {
-        let _ = (thread_id, work);
-        todo!()
+        let exit = self.count(thread_id);
+        rt::spawn(async move {
+            let answer = work.await;
+            exit();
+            answer
+        })
     }
     /// Requests and tracked work in flight for the thread.
     pub fn in_flight(&self, thread_id: &str) -> i64 {
@@ -175,20 +268,181 @@ pub trait GuardThreadWrites {
 }
 impl GuardThreadWrites for dyn AgentThreadStore {
     fn guarded(self: Rc<Self>, ownership: Rc<ThreadOwnership>) -> Rc<Self> {
-        let _ = ownership;
-        todo!()
+        Rc::new(Guarded { store: self, ownership })
     }
 }
 impl GuardThreadWrites for dyn LaunchConfigStore {
     fn guarded(self: Rc<Self>, ownership: Rc<ThreadOwnership>) -> Rc<Self> {
-        let _ = ownership;
-        todo!()
+        Rc::new(Guarded { store: self, ownership })
     }
 }
 impl GuardThreadWrites for dyn ForkHandoffStore {
     fn guarded(self: Rc<Self>, ownership: Rc<ThreadOwnership>) -> Rc<Self> {
-        let _ = ownership;
-        todo!()
+        Rc::new(Guarded { store: self, ownership })
+    }
+}
+
+/// A store behind the guard.
+struct Guarded<S: ?Sized> {
+    store: Rc<S>,
+    ownership: Rc<ThreadOwnership>,
+}
+impl<S: ?Sized> Guarded<S> {
+    /// `write`, unless another host owns the thread.
+    fn write<T: Clone>(&self, thread_id: &str, write: impl FnOnce(&S) -> Promise<Result<T>>) -> Promise<Result<T>> {
+        match self.check(thread_id) {
+            Ok(()) => write(&self.store),
+            Err(error) => Promise::resolved(Err(error)),
+        }
+    }
+    fn check(&self, thread_id: &str) -> Result<()> {
+        if self.ownership.is_foreign(thread_id) { Err(thread_not_owned(thread_id).into()) } else { Ok(()) }
+    }
+}
+
+impl ThreadStore for Guarded<dyn AgentThreadStore> {
+    fn append(&self, input: AppendInput) -> Promise<Result<AppendResult>> {
+        self.write(&input.thread_id.clone(), |store| store.append(input))
+    }
+    fn read_tail(&self, thread_id: &str, after_seq: i64) -> Promise<Result<Option<ThreadTail>>> {
+        self.store.read_tail(thread_id, after_seq)
+    }
+    fn read_all(&self, thread_id: &str) -> Promise<Result<ThreadTail>> {
+        self.store.read_all(thread_id)
+    }
+    fn read_events_from(&self, thread_id: &str, input: EventCursor) -> Promise<Result<EventsFromResult>> {
+        self.store.read_events_from(thread_id, input)
+    }
+    fn read_event_range(&self, thread_id: &str, input: EventByteRange) -> Promise<Result<EventRangeResult>> {
+        self.store.read_event_range(thread_id, input)
+    }
+    fn last_seq(&self, thread_id: &str) -> Promise<Result<i64>> {
+        self.store.last_seq(thread_id)
+    }
+    fn log_length(&self, thread_id: &str) -> Promise<Result<i64>> {
+        self.store.log_length(thread_id)
+    }
+    fn load_fold_snapshot(&self, thread_id: &str) -> Promise<Result<Option<FoldSnapshotFile>>> {
+        self.store.load_fold_snapshot(thread_id)
+    }
+    fn save_fold_snapshot(&self, input: SaveFoldSnapshotInput<'_>) -> Promise<Result<()>> {
+        self.write(input.thread_id, |store| store.save_fold_snapshot(input.clone()))
+    }
+    fn load_head(&self, thread_id: &str, options: LoadHeadOptions) -> Promise<Result<Option<ThreadHead>>> {
+        self.store.load_head(thread_id, options)
+    }
+    fn save_head(&self, head: &ThreadHead) -> Promise<Result<()>> {
+        self.write(&head.id, |store| store.save_head(head))
+    }
+    fn load_binding(&self, thread_id: &str) -> Promise<Result<Option<ProviderSessionBinding>>> {
+        self.store.load_binding(thread_id)
+    }
+    fn upsert_session_binding(&self, input: UpsertSessionBindingInput) -> Promise<Result<ProviderSessionBinding>> {
+        self.write(&input.thread_id.clone(), |store| store.upsert_session_binding(input))
+    }
+    fn list_threads(&self) -> Promise<Result<Vec<String>>> {
+        self.store.list_threads()
+    }
+    fn delete_thread(&self, thread_id: &str) -> Promise<Result<()>> {
+        self.write(thread_id, |store| store.delete_thread(thread_id))
+    }
+    fn get_receipt(&self, command_id: &str) -> Promise<Result<Option<CommandReceipt>>> {
+        self.store.get_receipt(command_id)
+    }
+    fn put_receipt(&self, receipt: CommandReceipt) -> Promise<Result<()>> {
+        self.write(&receipt.thread_id.clone(), |store| store.put_receipt(receipt))
+    }
+    fn put_attachment(&self, input: AttachmentPutInput) -> Promise<Result<AttachmentRef>> {
+        self.write(&input.thread_id.clone(), |store| store.put_attachment(input))
+    }
+    fn resolve_attachment(&self, thread_id: &str, attachment_id: &str) -> Promise<Result<String>> {
+        self.store.resolve_attachment(thread_id, attachment_id)
+    }
+    fn copy_pages(
+        &self,
+        from_thread_id: &str,
+        to_thread_id: &str,
+        keep: AttachmentFilter,
+        options: CopyPagesOptions,
+    ) -> Option<Promise<Result<Vec<String>>>> {
+        match self.check(to_thread_id) {
+            Ok(()) => self.store.copy_pages(from_thread_id, to_thread_id, keep, options),
+            Err(error) => Some(Promise::resolved(Err(error))),
+        }
+    }
+    fn prune_attachments(&self, input: PruneAttachmentsInput) -> Promise<Result<()>> {
+        match input.thread_id.clone() {
+            Some(thread_id) => self.write(&thread_id, |store| store.prune_attachments(input)),
+            None => self.store.prune_attachments(input),
+        }
+    }
+    fn log_raw_frame(&self, thread_id: &str, frame: &Value) {
+        if !self.ownership.is_foreign(thread_id) {
+            self.store.log_raw_frame(thread_id, frame);
+        }
+    }
+    fn drain(&self) -> Promise<Result<()>> {
+        self.store.drain()
+    }
+}
+
+impl AgentThreadStore for Guarded<dyn AgentThreadStore> {
+    fn thread_error(&self, thread_id: &str) -> Option<String> {
+        self.store.thread_error(thread_id)
+    }
+    fn pending_attachments_dir(&self) -> Option<String> {
+        self.store.pending_attachments_dir()
+    }
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItem>>>> {
+        self.store.read_item(thread_id, item_id)
+    }
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItemOutputResponse>>>> {
+        self.store.read_tool_output(thread_id, item_id)
+    }
+    fn read_tool_output_window(
+        &self,
+        thread_id: &str,
+        item_id: &str,
+        window: ThreadItemOutputWindowQuery,
+    ) -> Option<Promise<Result<Option<ThreadItemOutputWindowResponse>>>> {
+        self.store.read_tool_output_window(thread_id, item_id, window)
+    }
+    fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
+        self.store.read_thread_read_only(thread_id)
+    }
+    fn refresh_receipts(&self) -> Promise<Result<()>> {
+        self.store.refresh_receipts()
+    }
+    fn sweep_startup(&self) -> Promise<Result<()>> {
+        self.store.sweep_startup()
+    }
+    fn drop_idle_replay_cursors(&self, now_ms: Option<i64>) -> i64 {
+        self.store.drop_idle_replay_cursors(now_ms)
+    }
+    fn close(&self) {
+        self.store.close();
+    }
+}
+
+#[async_trait(?Send)]
+impl LaunchConfigStore for Guarded<dyn LaunchConfigStore> {
+    async fn load(&self, thread_id: &str) -> Result<Option<ThreadLaunchConfig>> {
+        self.store.load(thread_id).await
+    }
+    async fn save(&self, thread_id: &str, config: &ThreadLaunchConfig) -> Result<()> {
+        self.check(thread_id)?;
+        self.store.save(thread_id, config).await
+    }
+}
+
+#[async_trait(?Send)]
+impl ForkHandoffStore for Guarded<dyn ForkHandoffStore> {
+    async fn load(&self, thread_id: &str) -> Result<Option<ForkHandoffRecord>> {
+        self.store.load(thread_id).await
+    }
+    async fn save(&self, thread_id: &str, record: &ForkHandoffRecord) -> Result<()> {
+        self.check(thread_id)?;
+        self.store.save(thread_id, record).await
     }
 }
 

@@ -1,6 +1,7 @@
 //! For ported tests: the fixtures of `apps/daemon`, read where they are, and temporary directories.
 use crate::fs::{MkdirOptions, RmOptions, sync};
 use crate::{os, path};
+use rt_core::{Error, Result};
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::os::fd::RawFd;
@@ -108,6 +109,28 @@ pub(crate) fn file_syncing(fd: RawFd) {
     }
 }
 
+type FileFault = Rc<dyn Fn(&str, RawFd) -> Option<Error>>;
+thread_local!(static FILE_FAULT: RefCell<Option<FileFault>> = const { RefCell::new(None) });
+/// Ends what [`fail_file_calls`] started, once dropped.
+#[must_use = "the faults end when this is dropped"]
+pub struct FileFaultGuard(());
+impl Drop for FileFaultGuard {
+    fn drop(&mut self) {
+        let _ = FILE_FAULT.try_with(RefCell::take);
+    }
+}
+/// `FileHandle.prototype.sync = () => { throw … }` and the like: on this thread every call on a `FileHandle` is first put to `f`,
+/// with its name (`"read"`, `"readFile"`, `"write"`, `"writeFile"`, `"fsync"`, …) and descriptor, and fails with the error `f`
+/// answers, until the guard is dropped.
+pub fn fail_file_calls(f: impl Fn(&str, RawFd) -> Option<Error> + 'static) -> FileFaultGuard {
+    FILE_FAULT.set(Some(Rc::new(f)));
+    FileFaultGuard(())
+}
+pub(crate) fn file_call_fault(call: &str, fd: RawFd) -> Result<()> {
+    let fault = FILE_FAULT.with_borrow(Clone::clone).and_then(|f| f(call, fd));
+    fault.map_or(Ok(()), Err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +152,19 @@ mod tests {
         drop(dir);
         assert!(!sync::exists(&path));
         assert!(sync::exists(&fixture_path("claude")), "a link in it is not followed");
+    }
+    #[test]
+    fn file_calls_fail_while_the_guard_lives() {
+        rt_core::runtime::run_test(false, async {
+            let dir = temp_dir("rt-fs-fault-");
+            let handle = crate::fs::open(&dir.join("a"), "w").await.unwrap();
+            let guard = fail_file_calls(|call, _| (call == "fsync").then(|| Error::new("EIO: fsync failed").with_code("EIO")));
+            handle.write_file("x").await.unwrap();
+            assert_eq!(handle.sync().await.unwrap_err().code(), Some("EIO"));
+            drop(guard);
+            handle.sync().await.unwrap();
+            handle.close().await.unwrap();
+        });
     }
     #[test]
     fn file_syncs_are_observed_while_the_guard_lives() {

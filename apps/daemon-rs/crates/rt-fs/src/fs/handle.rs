@@ -72,6 +72,7 @@ impl FileHandle {
         self.0.fd.get()
     }
     fn begin(&self, call: &str) -> Result<Operation> {
+        crate::testing::file_call_fault(call, self.fd())?;
         let Some(file) = self.0.file.borrow().clone() else {
             return Err(Error::new("file closed").with_code("EBADF").with_prop("syscall", call));
         };
