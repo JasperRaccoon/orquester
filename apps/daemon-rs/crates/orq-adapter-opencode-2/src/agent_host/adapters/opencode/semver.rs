@@ -8,6 +8,8 @@
 //!
 //! The gate matters more than it looks: `1.18.5` vs `1.18.31` is exactly the case a lexicographic compare gets wrong.
 
+use rt::{num, str16};
+
 /// An `x.y.z` version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Semver {
@@ -18,7 +20,9 @@ pub struct Semver {
 
 /// The first `x.y.z` in `value`. `None` when none can be read, which the gate treats as unsupported.
 pub fn parse_semver(value: Option<&str>) -> Option<Semver> {
-    todo!()
+    let found = rt::re!(r"(\d+)\.(\d+)\.(\d+)").exec(str16::trim(value?))?;
+    let part = |index| num::number(found.str(index)) as i64;
+    Some(Semver { major: part(1), minor: part(2), patch: part(3) })
 }
 
 /// The minimum this adapter was validated against (§4.1). An out-of-range CLI is **refused with the required version in the message**,
@@ -27,7 +31,10 @@ pub const MINIMUM_OPENCODE_VERSION: &str = "1.14.19";
 
 /// Whether `version` can be read and is at least [`MINIMUM_OPENCODE_VERSION`].
 pub fn meets_minimum_open_code_version(version: Option<&str>) -> bool {
-    todo!()
+    match (parse_semver(version), parse_semver(Some(MINIMUM_OPENCODE_VERSION))) {
+        (Some(version), Some(minimum)) => version >= minimum,
+        _ => false,
+    }
 }
 
 /// What the user reads when the gate refuses `version`; `None` is a version that could not be read.

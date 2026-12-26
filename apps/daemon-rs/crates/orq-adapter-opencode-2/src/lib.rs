@@ -3,6 +3,8 @@
 pub mod agent_host {
     pub mod adapters {
         pub mod opencode {
+            #[cfg(test)]
+            mod ruleset_test;
             pub mod semver;
             pub mod snapshot;
             pub mod testing {
