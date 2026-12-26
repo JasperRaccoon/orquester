@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 /// A summary off the wire. TS only casts it, so a field that does not read is left out rather than losing the row, and a goal's
 /// `continuing` counts only when it is really `true`.
-fn read_session(row: Value) -> Result<SessionSummary> {
+pub fn read_session(row: Value) -> Result<SessionSummary> {
     let error = match json::from_ref(&row) {
         Ok(session) => return Ok(session),
         Err(error) => error,
