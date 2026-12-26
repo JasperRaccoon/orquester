@@ -9,11 +9,16 @@ use super::service::{
 };
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::SecretFilesChangedPayload;
-use orq_secret_files_1::secret_files::files::{CloneFileRead, CloneFileRefusal, WriteCloneFileOptions};
-use orq_secret_files_1::secret_files::vault_store::{VaultMutate, VaultRecord};
-use rt::abort::AbortSignal;
-use rt::{Promise, crypto};
+use orq_api_5::api_pkg::{SECRET_FILE_HISTORY_MAX, SecretFileUpdatedBy, SecretFilesChangedPayload, is_conventional_secret_file_name};
+use orq_secret_files_1::secret_files::files::{CloneFileError, CloneFileRead, CloneFileRefusal, WriteCloneFileOptions};
+use orq_secret_files_1::secret_files::vault_store::{
+    SecretVaultStoreError, SecretVaultStoreErrorCode, VaultFileVersion, VaultMutate, VaultRecord, VaultTransaction, copy_updated_by,
+};
+use rt::abort::{AbortSignal, node_abort_error};
+use rt::console::Logger;
+use rt::date::{self, Date};
+use rt::events::Subscription;
+use rt::{Promise, crypto, json, path, sort, spawn};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -59,6 +64,57 @@ impl FakeVaultStore {
             clock: Cell::new(0),
         })
     }
+
+    fn stamp(&self) -> String {
+        self.clock.set(self.clock.get() + 1);
+        date::iso(date::utc(2026, 9, 19, 12, 0, self.clock.get(), 0))
+    }
+
+    async fn update_now(self: Rc<Self>, workspace: String, repo_key: String, mutate: VaultMutate) -> rt::Result<Option<VaultRecord>> {
+        if !self.writable.get() {
+            return Err(SecretVaultStoreError::new(SecretVaultStoreErrorCode::SecretFilesUnavailable, "read-only").into());
+        }
+        let key = format!("{workspace}\0{repo_key}");
+        let current = self.records.borrow().get(&key).cloned();
+        let Some(mut record) = mutate(current.clone(), Rc::new(FakeTransaction(self.clone()))).await? else {
+            if current.is_some() {
+                self.records.borrow_mut().shift_remove(&key);
+                self.updates.set(self.updates.get() + 1);
+            }
+            return Ok(None);
+        };
+        for file in record.files.iter_mut().chain(record.retired.iter_mut().flatten()) {
+            file.versions.truncate(SECRET_FILE_HISTORY_MAX);
+        }
+        let unstamped = |record: &VaultRecord| json::stringify(&VaultRecord { updated_at: String::new(), ..record.clone() });
+        if current.as_ref().is_some_and(|current| unstamped(current) == unstamped(&record)) {
+            return Ok(current);
+        }
+        record.created_at = current.map_or_else(|| self.stamp(), |current| current.created_at);
+        record.updated_at = self.stamp();
+        self.records.borrow_mut().insert(key, record.clone());
+        self.updates.set(self.updates.get() + 1);
+        Ok(Some(record))
+    }
+}
+
+/// The transaction of one [`FakeVaultStore`] update.
+struct FakeTransaction(Rc<FakeVaultStore>);
+#[async_trait(?Send)]
+impl VaultTransaction for FakeTransaction {
+    async fn put_content(&self, content: &[u8], updated_by: &SecretFileUpdatedBy) -> rt::Result<VaultFileVersion> {
+        let store = &self.0;
+        let sha256 = sha(content);
+        store.blobs.borrow_mut().insert(sha256.clone(), content.to_vec());
+        store.counter.set(store.counter.get() + 1);
+        Ok(VaultFileVersion {
+            id: format!("v_{:08}", store.counter.get()),
+            sha256,
+            updated_at: store.stamp(),
+            updated_by: copy_updated_by(updated_by),
+            extra: json::Map::new(),
+        })
+    }
 }
 #[async_trait(?Send)]
 impl SecretVaultStoreLike for FakeVaultStore {
@@ -72,10 +128,11 @@ impl SecretVaultStoreLike for FakeVaultStore {
         self.records.borrow().get(&format!("{workspace}\0{repo_key}")).cloned()
     }
     fn update(self: Rc<Self>, workspace: &str, repo_key: &str, mutate: VaultMutate) -> Promise<rt::Result<Option<VaultRecord>>> {
-        todo!()
+        spawn(self.update_now(workspace.into(), repo_key.into(), mutate))
     }
     async fn read_content(&self, sha256: &str) -> rt::Result<Vec<u8>> {
-        todo!()
+        let blob = self.blobs.borrow().get(sha256).cloned();
+        blob.ok_or_else(|| SecretVaultStoreError::new(SecretVaultStoreErrorCode::SecretFilesError, "gone").into())
     }
 }
 
@@ -176,27 +233,75 @@ impl FakeFs {
 
     /// Make a directory and every parent it lacks.
     pub fn mkdir(&self, path: &str) {
-        todo!()
+        let mut dir = path.to_string();
+        while dir != "/" && dir != "." {
+            self.dirs.borrow_mut().insert(dir.clone());
+            self.dir_ids.borrow_mut().entry(dir.clone()).or_insert_with(|| self.next_dir_id.replace(self.next_dir_id.get() + 1));
+            dir = path::dirname(&dir);
+        }
     }
 
     /// Remove a directory and everything under it (with `notify`, its parent's watches see it).
     pub fn rmdir(&self, path: &str, options: FakeRemoveOptions) {
-        todo!()
+        let below = format!("{path}/");
+        let gone = |dir: &str| dir == path || dir.starts_with(&below);
+        self.dirs.borrow_mut().retain(|dir| !gone(dir));
+        self.dir_ids.borrow_mut().retain(|dir, _| !gone(dir));
+        self.files.borrow_mut().retain(|file, _| !file.starts_with(&below));
+        if options.notify {
+            self.emit(path);
+        }
     }
 
     /// TS's `dirIdentity`, for the service's options.
     pub fn dir_identity(self: &Rc<Self>) -> SecretFilesDirIdentityFn {
-        todo!()
+        let fs = self.clone();
+        Rc::new(move |dir| {
+            let fs = fs.clone();
+            Box::pin(async move {
+                let id = fs.dir_ids.borrow().get(&dir).copied();
+                id.filter(|_| fs.dirs.borrow().contains(&dir)).map(|id| format!("dir-{id}"))
+            })
+        })
+    }
+
+    async fn git(&self, clone_root: &str, signal: Option<AbortSignal>) -> rt::Result<()> {
+        self.git_calls.set(self.git_calls.get() + 1);
+        if let Some(signal) = &signal {
+            self.git_signals.borrow_mut().push(signal.clone());
+        }
+        if self.git_hangs.get() {
+            signal.unwrap_or_else(AbortSignal::never).wait().await;
+            return Err(node_abort_error(None));
+        }
+        if self.git_fails.borrow().contains(clone_root) {
+            return Err(rt::Error::new("fatal: failed").with_code("EGIT"));
+        }
+        Ok(())
+    }
+
+    fn next_mtime(&self) -> f64 {
+        self.mtime.set(self.mtime.get() + 1000.0);
+        self.mtime.get()
     }
 
     /// Put a file (as a user would): no watcher event unless `notify`.
     pub fn put(&self, path: &str, content: &str, options: FakePutOptions) {
-        todo!()
+        self.mkdir(&path::dirname(path));
+        let mtime_ms = self.next_mtime();
+        let file = FakeFile { content: bytes(content), mode: options.mode.unwrap_or(0o644), mtime_ms: options.mtime_ms.unwrap_or(mtime_ms) };
+        self.files.borrow_mut().insert(path.into(), file);
+        if options.notify {
+            self.emit(path);
+        }
     }
 
     /// Remove a file: no watcher event unless `notify`.
     pub fn remove(&self, path: &str, options: FakeRemoveOptions) {
-        todo!()
+        self.files.borrow_mut().shift_remove(path);
+        if options.notify {
+            self.emit(path);
+        }
     }
 
     /// A file's text.
@@ -211,7 +316,13 @@ impl FakeFs {
 
     /// Fire every open watch on `path`'s directory with its name.
     pub fn emit(&self, path: &str) {
-        todo!()
+        let (dir, name) = (path::dirname(path), path::basename(path));
+        let watches = self.watches.borrow().clone();
+        for watch in watches {
+            if !watch.closed.get() && watch.dir == dir {
+                (watch.on_change)(Some(&name));
+            }
+        }
     }
 
     /// The watches not closed yet.
@@ -221,7 +332,15 @@ impl FakeFs {
 
     /// TS's `watch`, for the service's options: ENOENT for a directory that isn't there.
     pub fn watch(self: &Rc<Self>) -> SecretFilesWatchFn {
-        todo!()
+        let fs = self.clone();
+        Rc::new(move |dir, on_change, on_error| {
+            if !fs.dirs.borrow().contains(dir) {
+                return Err(rt::Error::new("ENOENT").with_code("ENOENT"));
+            }
+            let entry = Rc::new(FakeWatch { dir: dir.into(), on_change, on_error, closed: Cell::new(false) });
+            fs.watches.borrow_mut().push(entry.clone());
+            Ok(entry)
+        })
     }
 
     /// TS's `ops`, for the service's options.
@@ -232,16 +351,58 @@ impl FakeFs {
 #[async_trait(?Send)]
 impl SecretFilesFileOps for FakeFs {
     async fn read_clone_file(&self, clone_root: &str, rel_path: &str) -> rt::Result<CloneFileRead> {
-        todo!()
+        let abs = path::join(&[clone_root, rel_path]);
+        let on_read = self.on_read.borrow().clone();
+        if let Some(on_read) = on_read {
+            on_read(&abs);
+        }
+        if let Some(refusal) = self.refusals.borrow().get(&abs).copied() {
+            return Ok(CloneFileRead::Refused { refusal });
+        }
+        let Some(file) = self.files.borrow().get(&abs).cloned() else {
+            return Ok(CloneFileRead::Missing { parent_exists: self.dirs.borrow().contains(&path::dirname(&abs)) });
+        };
+        Ok(CloneFileRead::File { content: file.content, mode: file.mode, mtime_ms: file.mtime_ms })
     }
     async fn write_clone_file(&self, clone_root: &str, rel_path: &str, content: &[u8], mode: Option<u32>, options: WriteCloneFileOptions) -> rt::Result<()> {
-        todo!()
+        let abs = path::join(&[clone_root, rel_path]);
+        if let Some(refusal) = self.refusals.borrow().get(&abs).copied() {
+            return Err(CloneFileError::refused("refused", refusal).into());
+        }
+        if !self.dirs.borrow().contains(&path::dirname(&abs)) {
+            return Err(CloneFileError::parent_missing("no parent").into());
+        }
+        let on_before_write = self.on_before_write.borrow().clone();
+        if let Some(on_before_write) = on_before_write {
+            on_before_write(&abs);
+        }
+        if options.create_only && self.files.borrow().contains_key(&abs) {
+            return Err(CloneFileError::exists("exists").into());
+        }
+        let file = FakeFile { content: content.to_vec(), mode: mode.unwrap_or(0o600), mtime_ms: self.next_mtime() };
+        self.files.borrow_mut().insert(abs.clone(), file);
+        self.writes.borrow_mut().push(FakeWrite { path: abs.clone(), mode, options });
+        // The atomic rename shows up on the directory watch, like the real one.
+        self.emit(&abs);
+        Ok(())
     }
     async fn scan_candidates(&self, clone_root: &str, signal: Option<AbortSignal>) -> rt::Result<Vec<String>> {
-        todo!()
+        self.git(clone_root, signal).await?;
+        let tracked = self.tracked.borrow().get(clone_root).cloned().unwrap_or_default();
+        let files = self.files.borrow();
+        let below = files.keys().filter_map(|path| path.strip_prefix(clone_root)?.strip_prefix('/'));
+        let found = below.filter(|rel| is_conventional_secret_file_name(&path::basename(rel)) && !tracked.contains(*rel));
+        let mut found: Vec<String> = found.map(str::to_string).collect();
+        sort::sort(&mut found);
+        Ok(found)
     }
     async fn tracked_paths(&self, clone_root: &str, rel_paths: &[String], signal: Option<AbortSignal>) -> rt::Result<IndexSet<String>> {
-        todo!()
+        if rel_paths.is_empty() {
+            return Ok(IndexSet::new());
+        }
+        self.git(clone_root, signal).await?;
+        let tracked = self.tracked.borrow().get(clone_root).cloned().unwrap_or_default();
+        Ok(rel_paths.iter().filter(|path| tracked.contains(*path)).cloned().collect())
     }
 }
 
@@ -346,6 +507,16 @@ pub struct FakePlugin {
     next_listener: Cell<u64>,
 }
 impl FakePlugin {
+    /// Call `listener` at each [`Self::set`], until the subscription is off.
+    fn on_change(self: &Rc<Self>, listener: Rc<dyn Fn(bool)>) -> Subscription {
+        let id = self.next_listener.replace(self.next_listener.get() + 1);
+        self.listeners.borrow_mut().insert(id, listener);
+        let plugin = self.clone();
+        Subscription::new(move || {
+            plugin.listeners.borrow_mut().shift_remove(&id);
+        })
+    }
+
     /// Switch it and tell the service.
     pub fn set(&self, enabled: bool) {
         self.enabled.set(enabled);
@@ -380,7 +551,17 @@ pub struct Harness {
 impl Harness {
     /// Add a clone of [`REPO`] (its root dir exists). Its path.
     pub fn clone(&self, name: &str, options: HarnessCloneOptions) -> String {
-        todo!()
+        let workspace = options.workspace.unwrap_or_else(|| WS.into());
+        let path = root_in(name, &workspace);
+        self.fs.mkdir(&path);
+        self.projects.borrow_mut().push(SecretFilesProject {
+            workspace,
+            name: name.into(),
+            path: path.clone(),
+            repo_key: Some(options.repo_key.unwrap_or_else(|| REPO.into())).filter(|key| !key.is_empty()),
+            is_archived: options.is_archived.then_some(true),
+        });
+        path
     }
     /// Wait until the service is idle.
     pub async fn settle(&self) {
@@ -399,5 +580,63 @@ pub struct HarnessOptions {
 
 /// Build the fakes and start the service over them.
 pub async fn make_harness(options: HarnessOptions) -> Harness {
-    todo!()
+    let (store, fs, timers) = (FakeVaultStore::new(), FakeFs::new(), FakeTimers::new());
+    let projects = Rc::new(RefCell::new(Vec::<SecretFilesProject>::new()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let logs = Rc::new(RefCell::new(Vec::new()));
+    let plugin = Rc::new(FakePlugin::default());
+    plugin.enabled.set(options.enabled.unwrap_or(true));
+    let mut service_options = SecretFilesServiceOptions::new(
+        store.clone(),
+        {
+            let projects = projects.clone();
+            Rc::new(move || {
+                let projects = projects.borrow().clone();
+                Box::pin(async move { Ok(projects) })
+            })
+        },
+        {
+            let plugin = plugin.clone();
+            Rc::new(move || {
+                let enabled = plugin.enabled.get();
+                Box::pin(async move { Ok(enabled) })
+            })
+        },
+        {
+            let plugin = plugin.clone();
+            Rc::new(move |listener| plugin.on_change(listener))
+        },
+        {
+            let events = events.clone();
+            Rc::new(move |payload| {
+                events.borrow_mut().push(payload);
+                Ok(())
+            })
+        },
+    );
+    service_options.files = Some(fs.ops());
+    service_options.watch = Some(fs.watch());
+    service_options.dir_identity = Some(fs.dir_identity());
+    service_options.timers = Some(timers.clone());
+    service_options.realpath = Some(Rc::new(|path| Box::pin(async move { Ok(path.trim_end_matches('/').replacen("/alias/", "/ws/", 1)) })));
+    service_options.now = Some(Rc::new(|| Date::from_ms(date::utc(2026, 9, 19, 12, 0, 0, 0))));
+    service_options.logger = Some(Rc::new(FakeLogger(logs.clone())));
+    if let Some(overrides) = options.overrides {
+        overrides(&mut service_options);
+    }
+    let service = SecretFilesService::new(service_options);
+    service.start().await;
+    service.idle().await;
+    Harness { service, store, fs, timers, projects, events, logs, plugin }
+}
+
+/// Every warning and error, in [`Harness::logs`].
+struct FakeLogger(Rc<RefCell<Vec<String>>>);
+impl Logger for FakeLogger {
+    fn warn(&self, line: &str) {
+        self.0.borrow_mut().push(line.into());
+    }
+    fn error(&self, line: &str) {
+        self.0.borrow_mut().push(line.into());
+    }
 }

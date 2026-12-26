@@ -2025,6 +2025,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "sqlite",
 ]
 
 [[package]]
