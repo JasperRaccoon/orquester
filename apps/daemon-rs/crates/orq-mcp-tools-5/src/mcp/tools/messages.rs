@@ -14,7 +14,7 @@ use super::{object_of, row, set, set_text, spread};
 use indexmap::IndexMap;
 use orq_agent_chat_2::agent_chat::waits::as_waiter;
 use orq_api_5::api_pkg::{
-    AgentConversationHome, AgentConversationsResponse, ApprovalPreviewFieldRow, ApprovalPreviewSection, CreateSessionRequest, RegistryKind, SessionStatus,
+    AgentConversationHome, ApprovalPreviewFieldRow, ApprovalPreviewSection, CreateSessionRequest, RegistryKind, SessionStatus,
     SessionSummary, ToolsetId,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -1386,17 +1386,20 @@ async fn resume_row_for(api: &dyn DaemonApi, project_path: &str, resume: Option<
     let Some(ResumeArg { conversation_id }) = resume else { return Ok(None) };
     let query = [("path".to_owned(), project_path.to_owned())].into();
     let opts = DaemonRequestOptions { query: Some(query), ..Default::default() };
-    let res: AgentConversationsResponse = expect_ok(api.request(DaemonMethod::Get, "/api/agents/conversations", opts).await?)?;
-    let Some(row) = res.conversations.into_iter().find(|c| c.id == *conversation_id) else {
+    // Rows of every CLI's own history, only cast in TS: an odd field, of this row or another, must not cost the resume.
+    let res: Value = expect_ok(api.request(DaemonMethod::Get, "/api/agents/conversations", opts).await?)?;
+    let mut rows = json::get_array(&res, &["conversations"]).into_iter().flatten();
+    let Some(row) = rows.find(|row| json::get_str(row, &["id"]) == Some(conversation_id)) else {
         let id = clip_text(conversation_id, MAX_ECHO_CHARS);
         return Err(invalid(format!("No conversation \"{id}\" in this project; pick one from list_conversations.")));
     };
+    let text = |key: &str| json::get_str(row, &[key]).unwrap_or_default().to_owned();
     Ok(Some(ResumeRow {
-        id: row.id,
-        agent: row.agent_ref_id,
-        title: row.title,
-        home: row.home.unwrap_or(AgentConversationHome::System),
-        account_id: row.account_id.filter(|id| !id.is_empty()),
+        id: conversation_id.clone(),
+        agent: text("agentRefId"),
+        title: text("title"),
+        home: json::get_str(row, &["home"]).and_then(AgentConversationHome::from_name).unwrap_or(AgentConversationHome::System),
+        account_id: Some(text("accountId")).filter(|id| !id.is_empty()),
     }))
 }
 

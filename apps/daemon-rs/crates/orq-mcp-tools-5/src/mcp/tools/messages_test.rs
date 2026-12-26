@@ -801,10 +801,10 @@ async fn the_list_catching_up_is_not_this_messages_outcome() {
 /// read_transcript includes its truncation hint within the byte budget when only the roster is trimmed
 #[rt::test]
 async fn read_transcript_hint_within_the_budget() {
-    // TS casts (`as never`) a row without the contract's required fields; a snapshot that lacks them does not read here.
+    // Rows without most of the contract's fields, as an older host's may be.
     let row = |i: i64| {
-        let title = format!("Survey package {i}: list its exports, callers and test coverage");
-        with(fixtures::roster_agent(&format!("task-{i}")), json!({ "title": title, "firstSeenAt": stamp(i) }))
+        json!({ "id": format!("task-{i}"), "kind": "subagent", "agentKind": "agent",
+            "title": format!("Survey package {i}: list its exports, callers and test coverage"), "status": "completed", "firstSeenAt": stamp(i) })
     };
     let items = json!([user("Survey the packages.", json!({})), assistant("Every package is surveyed.", json!({}))]);
     let h = harness(vec![chat(json!({}))], snapshot(json!({ "items": items, "roster": (0..40).map(row).collect::<Vec<_>>() }))).await;
@@ -1398,6 +1398,23 @@ async fn an_external_create_opens_an_unattended_chat() {
     assert_eq!((&body["chat"]["unattended"], &body["chat"]["modelSelection"]["model"]), (&json!(true), &json!("default")));
     assert_eq!(keys(&r), ["sessionId", "accountId", "accountSource", "profile", "session"]);
     assert_eq!((&r["sessionId"], &r["accountId"], &r["accountSource"], &r["profile"]), (&json!("new"), &json!("system"), &json!("family-default"), &json!(null)));
+}
+
+/// A resume opens the row the list names, in the account that holds it, whatever is odd about that row or another.
+#[rt::test]
+async fn a_resume_survives_odd_conversation_rows() {
+    let h = creating(vec![chat(json!({}))]).await;
+    let rows = json!([null, { "id": "old", "agentRefId": "claude", "title": null, "home": 7 },
+        { "id": "conv", "agentRefId": "claude", "title": "Past work", "updatedAt": 5, "home": "account", "accountId": "acc-1" }]);
+    h.api.on(DaemonMethod::Get, "/api/agents/conversations", ok(json!({ "conversations": rows })));
+    let resume = |id: &str| create(h.ctx.external(), json!({ "project": h.project_path, "resume": { "conversationId": id } }));
+    let r = resume("conv").await.unwrap();
+    let body = posted(&h, SESSIONS);
+    assert_eq!((&body["refId"], &body["title"], &body["accountId"]), (&json!("claude"), &json!("Past work"), &json!("acc-1")));
+    assert_eq!(body["chat"]["resume"], json!({ "home": "account", "conversationId": "conv" }));
+    assert_eq!((&r["accountSource"], &r["accountNote"]), (&json!("inherited"), &json!("The conversation is stored in this account's home, so it resumes under it.")));
+    let e = refusal(resume("gone")).await;
+    assert_eq!(e.message, "No conversation \"gone\" in this project; pick one from list_conversations.");
 }
 
 /// A create that may have happened tells the agent to look before retrying; a first message that fails names the tab it opened.
