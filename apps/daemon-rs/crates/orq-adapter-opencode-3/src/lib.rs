@@ -9,3 +9,10 @@ pub mod agent_host {
         }
     }
 }
+// The preparer's own crate cannot name the server pool.
+#[cfg(test)]
+mod session_profiles {
+    mod preparers {
+        mod opencode_test;
+    }
+}
