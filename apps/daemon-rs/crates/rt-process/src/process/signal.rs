@@ -134,6 +134,10 @@ pub fn on_signal(signal: Signal, f: impl Fn(Signal) + 'static) -> Result<Subscri
     });
     Ok(subscription)
 }
+/// `process.listenerCount("SIG…")`.
+pub fn signal_listener_count(signal: Signal) -> usize {
+    LISTENERS.with_borrow(|l| l.get(&signal.0).map_or(0, Emitter::listener_count))
+}
 /// The listeners end with the event loop that called them.
 struct Forget(i32);
 impl Drop for Forget {

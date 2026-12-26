@@ -466,10 +466,12 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 name = "fastify"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "indexmap",
  "rt",
  "serde",
  "serde_json",
+ "ws",
 ]
 
 [[package]]
@@ -1032,7 +1034,6 @@ version = "0.0.0"
 dependencies = [
  "indexmap",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -1046,10 +1047,14 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "mcp-sdk"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
  "indexmap",
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
