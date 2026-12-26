@@ -5,7 +5,7 @@
 //! every tool family's.
 use super::contract::{ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery, WorkflowInGrant};
 use async_trait::async_trait;
-use orq_config_3::config_pkg::agent_tools::{AgentToolsFile, create_default_agent_tools_file};
+use orq_config_3::config_pkg::agent_tools::{AgentToolsFile, create_default_agent_tools_file, find_grant};
 use rt::abort::AbortSignal;
 use rt::{LocalBoxFuture, Result};
 use std::cell::{Cell, RefCell};
@@ -84,22 +84,48 @@ impl FakeApprovalPort {
 
     /// Add a grant record (config shape) the port will honour where the rules allow. An empty `id` or `created_at` (TS: left
     /// out) gets `g_<n>` and `2026-10-15T00:00:00.000Z`.
-    pub fn grant(self: &Rc<Self>, grant: Grant) -> Rc<Self> {
-        todo!()
+    pub fn grant(self: &Rc<Self>, mut grant: Grant) -> Rc<Self> {
+        let mut file = self.file.borrow_mut();
+        if grant.id.is_empty() {
+            grant.id = format!("g_{}", file.grants.len() + 1);
+        }
+        if grant.created_at.is_empty() {
+            grant.created_at = "2026-10-15T00:00:00.000Z".to_owned();
+        }
+        file.grants.push(grant);
+        drop(file);
+        self.clone()
     }
 }
 
 #[async_trait(?Send)]
 impl ApprovalPort for FakeApprovalPort {
     async fn find_grant(&self, query: &GrantQuery) -> Result<Option<Grant>> {
-        todo!()
+        self.grant_queries.borrow_mut().push(query.clone());
+        Ok(find_grant(&self.file.borrow(), query).cloned())
     }
 
     async fn request(&self, card: ApprovalRequest, signal: AbortSignal) -> Result<ApprovalOutcome> {
-        todo!()
+        self.cards.borrow_mut().push(card.clone());
+        self.next_id.set(self.next_id.get() + 1);
+        let approval_id = format!("a_{}", self.next_id.get());
+        if signal.aborted() {
+            return Ok(ApprovalOutcome::Cancelled { approval_id, reason: None });
+        }
+        let answer = self.answer.borrow().clone();
+        let outcome = match answer {
+            CardAnswer::Answer(answer) => answer(card, signal).await?,
+            CardAnswer::Outcome(outcome) => outcome,
+        };
+        Ok(if outcome.approval_id().is_empty() { outcome.with_approval_id(approval_id) } else { outcome })
     }
 
     async fn record_workflow_in_grant(&self, input: WorkflowInGrant) -> Result<()> {
-        todo!()
+        self.recorded.borrow_mut().push(input);
+        Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "approval_double_test.rs"]
+mod approval_double_test;
