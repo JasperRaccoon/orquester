@@ -190,12 +190,13 @@ fn header_number(headers: &Headers, name: &str) -> Option<f64> {
     Some(num::number(header_text(headers, name)?)).filter(|value| value.is_finite())
 }
 
-/// `Retry-After` in ms (seconds or an HTTP date), or `None`. `now` is unix ms.
+/// `Retry-After` in ms (seconds or an HTTP date), or `None`. `now` is unix ms. A part of a millisecond counts as one, so a wait just past the longest one
+/// allowed is still past it.
 pub fn retry_after_ms(headers: &Headers, now: i64) -> Option<i64> {
     let raw = header_text(headers, "retry-after")?;
     let seconds = num::number(raw);
     if seconds.is_finite() {
-        return Some((seconds * 1000.0).max(0.0) as i64);
+        return Some((seconds * 1000.0).max(0.0).ceil() as i64);
     }
     date::parse_ms(raw).map(|at| (at - now).max(0))
 }

@@ -177,7 +177,8 @@ pub async fn credentials_for(port: &dyn GptImageAccountsPort, account: &CodexAcc
         return Err(needs_sign_in(port, account).await);
     };
     let mut refreshed = false;
-    let expiring = login.expires_at.is_some_and(|at| at - now < TOKEN_REFRESH_MARGIN_MS);
+    // A token's claim may name any time at all: the subtraction must not overflow.
+    let expiring = login.expires_at.is_some_and(|at| at.saturating_sub(now) < TOKEN_REFRESH_MARGIN_MS);
     if options.force || expiring {
         let outcome = port.refresh_now(ManagedAgent::Codex, &account.id, RefreshNowOptions { allow_held: true }).await?;
         if outcome == AccountRefreshOutcome::Refreshed {
@@ -194,7 +195,7 @@ pub async fn credentials_for(port: &dyn GptImageAccountsPort, account: &CodexAcc
             // account and renews it; an `allow_held` caller can get it from a refresh another caller started) or `Unavailable` (no refresh token to read
             // just now). The current token while it still works, as the box broker does; else a passing refusal, never a flag that signs the account out
             // everywhere.
-            let usable = !options.force && login.expires_at.is_none_or(|at| at - now > STALE_TOKEN_FLOOR_MS);
+            let usable = !options.force && login.expires_at.is_none_or(|at| at.saturating_sub(now) > STALE_TOKEN_FLOOR_MS);
             if !usable {
                 let held = outcome == AccountRefreshOutcome::Held;
                 let why = if held { "is being renewed by a running Codex chat" } else { "could not be renewed just now" };

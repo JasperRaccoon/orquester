@@ -61,6 +61,10 @@ impl AccountSpec {
     fn life(self, life: i64) -> Self {
         Self { life, ..self }
     }
+    /// A token whose claim names the time `at`, however odd.
+    fn expires_at(self, at: i64) -> Self {
+        self.life(at.wrapping_sub(start_of_tests()))
+    }
 }
 
 struct Port {
@@ -81,7 +85,7 @@ impl GptImageAccountsPort for Port {
         Ok(self.records.borrow().get(id).map(|(record, version)| CodexLogin {
             access_token: format!("token-{id}-v{version}"),
             chatgpt_account_id: Some(format!("workspace-{id}")),
-            expires_at: Some(start_of_tests() + record.life),
+            expires_at: Some(start_of_tests().wrapping_add(record.life)),
             plan: Some(record.plan.to_owned()),
         }))
     }
@@ -299,6 +303,18 @@ async fn a_token_near_expiry_is_renewed_through_refresh_now_only() {
     }
 }
 
+/// a token that names a time before any date is due for renewal, and is not used when nothing renews it
+#[rt::test]
+async fn a_token_with_an_absurd_expiry_is_due_for_renewal() {
+    let h = harness([account("a").expires_at(i64::MIN)]).await;
+    h.generate(input()).await.unwrap();
+    assert_eq!(h.authorizations(), ["Bearer token-a-v2"]);
+
+    let held = harness_with([account("a").expires_at(i64::MIN)], Options { refresh: AccountRefreshOutcome::Held, ..Default::default() }).await;
+    held.refused_as(GptImageErrorCode::GptImageUnavailable).await;
+    assert!(held.requests.borrow().is_empty());
+}
+
 /// a refused token is renewed once; refused again, the account is flagged as needing sign-in (spike 401 fixture)
 #[rt::test]
 async fn a_refused_token_is_renewed_once_and_refused_again_the_account_is_flagged() {
@@ -389,6 +405,11 @@ async fn upstream_refusals_map_to_plain_errors_and_only_passing_failures_are_ret
     busy.refused_as(GptImageErrorCode::GptImageUnavailable).await;
     assert_eq!(busy.requests.borrow().len() as i64, MAX_ATTEMPTS);
     assert_eq!(busy.sleeps.borrow()[0], 2_000, "Retry-After is honored");
+
+    let far = harness([account("a")]).await;
+    far.answer(|_, _| respond(&json!({ "status": 503, "headers": { "retry-after": "30.0005" }, "body": {} })));
+    far.refused_as(GptImageErrorCode::GptImageUnavailable).await;
+    assert_eq!(far.requests.borrow().len(), 1, "a wait past the longest one allowed, however little, is not waited for");
 
     let odd = harness([account("a")]).await;
     odd.answer(|_, _| respond(&json!({ "status": 200, "body": { "data": [] } })));
