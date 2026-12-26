@@ -8,6 +8,7 @@ pub mod npm;
 pub mod promise;
 pub mod runtime;
 pub mod tick;
+pub mod string_enum;
 pub mod time;
 
 pub use env::Env;

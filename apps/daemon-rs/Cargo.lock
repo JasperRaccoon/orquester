@@ -2745,9 +2745,11 @@ dependencies = [
 name = "orq-config-1"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
