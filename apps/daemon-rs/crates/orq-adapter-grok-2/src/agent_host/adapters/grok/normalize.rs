@@ -308,7 +308,7 @@ impl GrokNormalizer {
             max_tokens: window,
             auto_compact_at_tokens: window
                 .zip(self.auto_compact_percent.get())
-                .map(|(window, percent)| rt::num::round_i64((window * percent) as f64 / 100.0)),
+                .map(|(window, percent)| rt::num::round_i64(window as f64 * percent as f64 / 100.0)),
             compacts_automatically: Some(true),
             ..Default::default()
         }
@@ -447,13 +447,15 @@ impl GrokNormalizer {
                 let raw = raw_frame(ACP_RAW_SOURCE, "session/update", params.clone());
                 vec![self.event(RuntimeEventBody::TurnPlanUpdated(payload), None, Some(&raw))]
             }
-            SessionUpdate::AvailableCommandsUpdate(update) => {
+            SessionUpdate::AvailableCommandsUpdate(_) => {
                 // The catalog GROWS as plugins load and arrives 2–4 times per session, so the LAST one wins rather than the first
-                // (observation 20).
-                let commands = update.available_commands.into_iter().map(|command| SlashCommand {
-                    name: command.name,
-                    description: Some(command.description).filter(|description| !str16::trim(description).is_empty()),
-                    input: command.input.flatten().map(|input| SlashCommandInput { hint: input.hint }),
+                // (observation 20). Read off the frame: an input that names no hint is no input, which the typed one would blank.
+                let text = |command: &Value, path: &[&str]| json::get_str(command, path).unwrap_or_default().to_owned();
+                let listed = json::get(body, &["availableCommands"]).and_then(Value::as_array).into_iter().flatten();
+                let commands = listed.filter(|command| command.is_object()).map(|command| SlashCommand {
+                    name: text(command, &["name"]),
+                    description: Some(text(command, &["description"])).filter(|description| !str16::trim(description).is_empty()),
+                    input: json::get(command, &["input", "hint"]).map(|_| SlashCommandInput { hint: text(command, &["input", "hint"]) }),
                 });
                 *self.commands.borrow_mut() = commands.collect();
                 Vec::new()
@@ -1056,3 +1058,7 @@ fn turn_state_from_outcome(outcome: &GrokTurnOutcome, error_message: Option<&str
 #[cfg(test)]
 #[path = "goal_test.rs"]
 mod goal_test;
+
+#[cfg(test)]
+#[path = "normalize_frames_test.rs"]
+mod normalize_frames_test;
