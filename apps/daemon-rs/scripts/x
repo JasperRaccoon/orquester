@@ -24,6 +24,8 @@ while :; do
         [ "$free" -lt 25000 ] && { echo "scripts/x: under 25 GB free on disk, refusing to build" >&2; exit 90; }
       fi
       extra=(); case "$sub" in check|clippy|build|test) extra=(--message-format short);; esac
+      # This crate's tests start a binary of a crate that depends on it, from the same target dir.
+      if [ "$sub" = test ] && [[ " $* " == *" orq-agent-host-support-1 "* ]]; then nice -n 12 cargo build -q -p orq-agent-host-2 --bin two_hosts_fixture 9>&-; fi
       # A test never sees this host's real home or the environment of the agent that runs it.
       if [ "$sub" = test ]; then
         export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
