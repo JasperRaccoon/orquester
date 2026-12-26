@@ -19,5 +19,8 @@ pub mod boxes {
         pub mod gh_api;
         pub mod git_auth;
         pub mod mcp_bridge;
+
+        #[cfg(test)]
+        mod handler_hub_test;
     }
 }
