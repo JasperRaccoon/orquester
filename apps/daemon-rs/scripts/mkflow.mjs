@@ -1,0 +1,6 @@
+// Builds the port workflow script from plan/units.json and plan/status (done stages are not rerun).
+import fs from 'fs';
+const units=JSON.parse(fs.readFileSync('plan/units.json','utf8'));const st=f=>fs.existsSync('plan/status/'+f);
+const data=units.map(u=>({n:u.name,l:u.loc,t:u.testLoc,d:u.deps,s:st(u.name+'.surface'),b:st(u.name+'.body'),v:st(u.name+'.review'),p:fs.existsSync(`plan/status/${u.name}.parts.json`)?JSON.parse(fs.readFileSync(`plan/status/${u.name}.parts.json`,'utf8')):null}));
+const tpl=fs.readFileSync('scripts/flow.template.js','utf8').replace('__UNITS__',()=>JSON.stringify(data)).replace('__TESTS__',()=>JSON.stringify(Object.fromEntries(units.filter(u=>u.testLoc>7000).map(u=>[u.name,u.tests.map(t=>[t,fs.readFileSync('../../'+t,'utf8').split('\n').length])]))));
+const [,,heavy='11',rev='5',last='review']=process.argv;const out=tpl.replace('__HEAVY__',heavy).replace('__REVIEW__',rev).replace('__LAST__',last);new Function('agent','return async()=>{'+out.replace(/export const meta/,'const meta')+'}');fs.writeFileSync('/tmp/plan/flow.js',out);console.log('surface left',data.filter(d=>!d.s).length,'body left',data.filter(d=>!d.b).length,'review left',data.filter(d=>!d.v).length,'bytes',tpl.length);

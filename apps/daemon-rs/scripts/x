@@ -2,7 +2,7 @@
 # Runs cargo in one of N shared target dirs, so parallel workers do not serialise on cargo's build lock.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-lanes="${ORQ_RS_LANES:-7}"; base="${ORQ_RS_TARGET:-/var/lib/orquester/tmp/daemon-rs-target}"
+lanes="${ORQ_RS_LANES:-8}"; base="${ORQ_RS_TARGET:-/var/lib/orquester/tmp/daemon-rs-target}"
 mkdir -p "$base"; cd "$root"
 export CARGO_TERM_COLOR=never CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" RUST_BACKTRACE="${RUST_BACKTRACE:-1}"
 export CARGO_INCREMENTAL=1
@@ -15,6 +15,14 @@ while :; do
     i=$(( (start+k) % lanes )); exec 9>"$base/lane-$i.lock"
     if flock -n 9; then
       export CARGO_TARGET_DIR="$base/lane-$i"
+      # Disk guard (this host runs the live daemon): a lane drops cargo's own incremental cache past 8 GB,
+      # and the whole lane past 14 GB or when the disk has under 45 GB left.
+      if [ -d "$CARGO_TARGET_DIR/debug" ]; then
+        size=$(du -sm "$CARGO_TARGET_DIR/debug" | cut -f1); free=$(df -m --output=avail "$base" | tail -1)
+        if [ "$size" -gt 14000 ] || { [ "$free" -lt 45000 ] && [ "$size" -gt 5000 ]; }; then rm -rf "${CARGO_TARGET_DIR:?}/debug"
+        elif [ "$size" -gt 8000 ]; then rm -rf "${CARGO_TARGET_DIR:?}/debug/incremental"; fi
+        [ "$free" -lt 25000 ] && { echo "scripts/x: under 25 GB free on disk, refusing to build" >&2; exit 90; }
+      fi
       extra=(); case "$sub" in check|clippy|build|test) extra=(--message-format short);; esac
       set +e; nice -n 12 cargo "$sub" "${extra[@]}" "$@" 9>&-; exit $?
     fi

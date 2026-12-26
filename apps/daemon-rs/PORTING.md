@@ -16,6 +16,7 @@ the TypeScript source is the spec: read it, never guess from a name. An odd beha
 - `crates/rt*`: Node/JS semantics. `crates/{zod,fastify,mcp-sdk,claude-sdk,toml-patch,jsonc,yaml-js,croner-js,…}`: ports
   of the npm libraries. Use them; do not reach for another crate that behaves "about the same", and do not
   re-implement a helper that is there. Missing something? Add it there, additively, with a test.
+- `plan/LIBRARIES.md`: what each runtime/library crate exports and what its users must know. Read the sections of the crates you use.
 - `assets/`: non-code files the daemon ships (scripts, prompts, locks), at the same relative path as under
   `apps/daemon/src`. Resolve with `rt::assets::path("desktops/assets/app-run.sh")`; TS `readFileSync(new URL(...))` → `rt::assets`.
   Files that are JavaScript because Node runs them ON ANOTHER MACHINE or run USER JavaScript stay JavaScript assets
@@ -81,6 +82,8 @@ Keep comments that state an invariant, a reason or a protocol fact, shortened wh
 - Tests never touch the live daemon, its appdir (`/var/lib/orquester/daemon`, `~/.claude`, …), its tmux socket, ports or the network: temp dirs only.
 
 ## Rules of work
+- For daemon crates the ported TS tests are the check: do not write fuzzers, oracle generators or golden corpora. Spend the effort on reading the TS closely.
+- Commands: keep each under a couple of minutes. Run independent test groups at the same time (`scripts/x` gives each its own lane), and filter while iterating.
 - Edit only your own crate, plus additive changes to `rt*`/library crates or a dependency's missing `pub`. Those must compile before you leave them: others are building against them right now.
 - Build ONLY through `scripts/x` (a pool of shared target dirs): `scripts/x check -p <crate>`, `scripts/x test -p <crate> [filter]`. Never bare `cargo`, never a full-workspace build.
 - Commit your crate with `scripts/commit <crate> "<message>"` (add extra crate names you touched after `--`). Never `git add`, `git commit`, `git stash`, `git checkout` or `git restore` yourself: the working tree is shared.

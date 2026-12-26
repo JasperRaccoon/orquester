@@ -20,7 +20,7 @@ unused = "allow"
 async_fn_in_trait = "allow"
 
 [profile.dev]
-debug = "line-tables-only"
+debug = false
 split-debuginfo = "off"
 
 [profile.dev.package."*"]

@@ -114,7 +114,7 @@ fn set(a: &[Value]) -> Value {
     told(done.map(|()| Value::Null))
 }
 
-#[rt::test]
+#[rt::test(paused)]
 async fn requests_are_those_of_the_package() {
     time::mock_now(NOW);
     let golden: Value = serde_json::from_str(include_str!("../tests/golden/details.json")).unwrap();
