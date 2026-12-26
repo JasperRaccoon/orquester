@@ -6,4 +6,39 @@ pub mod workflows {
         pub mod harness;
         pub mod manual_trigger_clock;
     }
+
+    #[cfg(test)]
+    mod test_kit;
+    #[cfg(test)]
+    mod engine_fixes_test;
+    #[cfg(test)]
+    mod engine_gates_test;
+    #[cfg(test)]
+    mod engine_inputs_test;
+    #[cfg(test)]
+    mod engine_loops_test;
+    #[cfg(test)]
+    mod engine_outcomes_test;
+    #[cfg(test)]
+    mod engine_parked_test;
+    #[cfg(test)]
+    mod engine_resume_test;
+    #[cfg(test)]
+    mod engine_test;
+    #[cfg(test)]
+    mod expression_preview_test;
+    #[cfg(test)]
+    mod notifier_test;
+    #[cfg(test)]
+    mod nodes {
+        mod nodes_test;
+    }
+    #[cfg(test)]
+    mod services_test;
+    #[cfg(test)]
+    mod summary_test;
+    #[cfg(test)]
+    mod loops {
+        mod state_test;
+    }
 }

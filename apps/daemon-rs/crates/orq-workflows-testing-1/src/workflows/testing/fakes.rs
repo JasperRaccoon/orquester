@@ -714,6 +714,15 @@ pub struct ControlledExecutor {
     pub calls: RefCell<Vec<Rc<PendingCall>>>,
 }
 impl ControlledExecutor {
+    /// `calls.length`.
+    pub fn count(&self) -> usize {
+        self.calls.borrow().len()
+    }
+    /// The first call of the block `id`. Panics when there was none.
+    #[track_caller]
+    pub fn call_of(&self, id: &str) -> Rc<PendingCall> {
+        self.calls.borrow().iter().find(|call| call.ctx.node.id == id).cloned().unwrap_or_else(|| panic!("{id} was not called"))
+    }
     /// `calls[index]!`. Panics when there was no such call.
     #[track_caller]
     pub fn call(&self, index: usize) -> Rc<PendingCall> {

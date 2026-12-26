@@ -225,9 +225,9 @@ impl WorkflowNotifier for Notified {
 /// An engine over the given fakes, and new ones for the rest.
 pub fn create_harness(options: HarnessOptions) -> Harness {
     let clock = options.clock.unwrap_or_else(ManualClock::new);
-    let run_store = options.run_store.unwrap_or_else(InMemoryRunStore::new);
+    let run_store = options.run_store.unwrap_or_default();
     let store = options.store.unwrap_or_else(|| InMemoryWorkflowStore::new(options.workflows));
-    let secrets = options.secrets.unwrap_or_else(InMemorySecretStore::new);
+    let secrets = options.secrets.unwrap_or_default();
     let projects = options.projects.unwrap_or_else(FakeProjects::new);
     let sandbox = options.sandbox.unwrap_or_else(FakeSandbox::new);
     let logger = silent_logger();
