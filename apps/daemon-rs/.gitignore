@@ -1,1 +1,3 @@
 /target/
+# The deployed binary (deploy/build-daemon.sh).
+/bin/

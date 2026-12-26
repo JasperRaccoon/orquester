@@ -612,6 +612,19 @@ test("pruning's extra rollback target is the last healthy release, never a faile
   assert.ok(existsSync(dirOf(b)), "B, the last release that ran healthy, stays as the extra rollback target");
 });
 
+test("a release that never ran healthy does not push an older healthy one out of the kept releases", () => {
+  const b = release("ok", "2.0.0");
+  assert.equal(deploy().code, 0);
+  assert.equal(deploy({ RESET_REF: good }).code, 0);
+  const failed = release("fail", "3.0.0");
+  assert.equal(deploy().code, 3);
+  release("ok", "4.0.0");
+  const result = deploy();
+  assert.equal(result.code, 0, result.out + result.err);
+  assert.ok(existsSync(dirOf(b)));
+  assert.ok(!existsSync(dirOf(failed)));
+});
+
 test("a conversion interrupted at any step is finished by the next update", async (t) => {
   // Each case leaves the host as a run killed at that point would; the next deploy must end with
   // the same layout as an uninterrupted one.
@@ -796,4 +809,85 @@ test("a release without install-voxl.sh or install-gdu.sh skips them", () => {
   assert.equal(result.code, 0, result.err);
   assert.match(result.out, /voxl=skipped$/m);
   assert.match(result.out, /gdu=skipped$/m);
+});
+
+const DAEMON = "apps/daemon-rs/bin/orquester-daemon";
+/** A release with a Rust daemon, whose toolchain and build are stubs: the build puts a binary in the release it is given. */
+const rustRelease = {
+  "apps/daemon-rs/Cargo.toml": "[workspace]\n",
+  "apps/daemon-rs/.gitignore": "/bin/\n",
+  "deploy/install-rust.sh": 'echo "install-rust" >> "$STUB_DIR/calls"\n[ ! -f "$STUB_DIR/fail-toolchain" ]\n',
+  "deploy/build-daemon.sh": [
+    'echo "build-daemon $1 cwd=$PWD live=$(readlink -f "$REPO_DIR")" >> "$STUB_DIR/calls"',
+    '[ ! -f "$STUB_DIR/fail-daemon" ] || exit 1',
+    `mkdir -p "$1/apps/daemon-rs/bin" && printf '#!/bin/sh\\n' > "$1/${DAEMON}" && chmod +x "$1/${DAEMON}"`,
+    ""
+  ].join("\n"),
+  "deploy/lib/warm-release.sh": 'echo "warm $1" >> "$STUB_DIR/calls"\n'
+};
+const daemonBuilds = () => calls().filter((line) => line.startsWith("build-daemon"));
+const warmUps = () => calls().filter((line) => line.startsWith("warm "));
+
+test("the Rust daemon is built in the new release before the switch, needs no warm-up, and comes along when its release is deployed again", () => {
+  const sudo = { SUDO: join(stubs, "bin", "fake-sudo") };
+  const next = release("ok", "1.1.0", rustRelease);
+  const first = deploy(sudo);
+  assert.equal(first.code, 0, first.out + first.err);
+  assert.deepEqual(daemonBuilds(), [`build-daemon ${dirOf(next)} cwd=${dirOf(next)} live=${repo}`]);
+  assert.ok(calls().indexOf("install-rust") < calls().indexOf(daemonBuilds()[0]));
+  assert.ok(existsSync(join(repo, DAEMON)));
+  assert.deepEqual(warmUps(), []);
+  assert.match(first.out, /^\[remote-update\] daemon=rust$/m);
+  assert.match(first.out, /^\[remote-update\] daemon-build=ok$/m);
+
+  // Back to the TypeScript-only release, then forward again: no rebuild either way.
+  const back = deploy({ ...sudo, RESET_REF: good });
+  assert.equal(back.code, 0, back.out + back.err);
+  assert.match(back.out, /^\[remote-update\] daemon=node$/m);
+  const again = deploy({ ...sudo, RESET_REF: next });
+  assert.equal(again.code, 0, again.out + again.err);
+  assert.match(again.out, /^\[remote-update\] daemon=rust$/m);
+  assert.match(again.out, /^\[remote-update\] daemon-build=reused$/m);
+  assert.equal(daemonBuilds().length, 1);
+});
+
+test("a Rust daemon that cannot be built fails the update with nothing switched", () => {
+  const broken = release("ok", "1.1.0", rustRelease);
+  for (const failure of ["fail-toolchain", "fail-daemon"]) {
+    writeFileSync(join(stubs, failure), "");
+    const result = deploy();
+    assert.equal(result.code, 1, result.out + result.err);
+    assert.match(result.err, /ORQUESTER_DAEMON_RUNTIME=node/);
+    assert.equal(head(), good);
+    assert.ok(!existsSync(dirOf(broken)));
+    assert.deepEqual(restarts(), []);
+    rmSync(join(stubs, failure));
+  }
+});
+
+test("a host set to the TypeScript daemon is warmed up and updated without the Rust one, which is built once the host wants it", () => {
+  writeFileSync(join(root, "daemon.env"), 'ORQUESTER_DAEMON_RUNTIME=rust\nORQUESTER_DAEMON_RUNTIME="node"\n');
+  writeFileSync(join(stubs, "fail-daemon"), "");
+  const next = release("ok", "1.1.0", rustRelease);
+  const updated = deploy();
+  assert.equal(updated.code, 0, updated.out + updated.err);
+  assert.equal(head(), next);
+  assert.deepEqual(warmUps(), [`warm ${dirOf(next)}`]);
+  assert.match(updated.err, /WARNING: the Rust daemon was not built/);
+  assert.match(updated.out, /^\[remote-update\] daemon=node$/m);
+  assert.match(updated.out, /^\[remote-update\] daemon-build=FAILED: deploy\/build-daemon\.sh$/m);
+
+  // The same, complete release without the setting: it lacks the binary, and still cannot get it.
+  writeFileSync(join(root, "daemon.env"), "# ORQUESTER_DAEMON_RUNTIME=node\n");
+  const refused = deploy();
+  assert.equal(refused.code, 1, refused.out + refused.err);
+  assert.deepEqual(restarts(), [next]);
+  assertRelease(dirOf(next), next);
+
+  rmSync(join(stubs, "fail-daemon"));
+  const built = deploy();
+  assert.equal(built.code, 0, built.out + built.err);
+  assert.equal(installs().length, 1, "only the daemon was built");
+  assert.ok(existsSync(join(repo, DAEMON)));
+  assert.match(built.out, /^\[remote-update\] daemon=rust$/m);
 });

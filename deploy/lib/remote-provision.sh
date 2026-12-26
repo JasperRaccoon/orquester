@@ -83,7 +83,7 @@ if ! command -v caddy >/dev/null 2>&1; then
   apt-get install -y caddy
 fi
 
-log "3/7 release: clone + install + build (SPA, Go toolchain, orq-agent)"
+log "3/7 release: clone + install + build (SPA, Rust toolchain, the daemon, Go toolchain, orq-agent)"
 RELEASES=/opt/orquester-releases
 REPO_GIT="$RELEASES/repo.git"
 LIVE=/opt/orquester
@@ -182,6 +182,17 @@ if [ "$need_build" -eq 1 ]; then
     echo "[provision] WARNING: $BOX_AGENT_WARNING (see above) — continuing; deploy again to retry." >&2
   fi
 fi
+# The daemon's binary (apps/daemon-rs), what orquester.service starts. Also for a complete release
+# that lacks it. A failure stops here: the unit would start the TypeScript daemon instead. Refs from
+# before the Rust daemon skip this.
+DAEMON_STATUS="node"
+if [ -f apps/daemon-rs/Cargo.toml ] && [ -f deploy/build-daemon.sh ]; then
+  if [ "$need_build" -eq 1 ] || [ ! -x apps/daemon-rs/bin/orquester-daemon ]; then
+    bash deploy/install-rust.sh </dev/null
+    bash deploy/build-daemon.sh "$release_dir" </dev/null
+  fi
+  DAEMON_STATUS="rust"
+fi
 # voxl, the optional H.264 desktop streamer (best-effort: desktops fall back to RFB without it).
 VOXL_STATUS="skipped"
 if [ -f deploy/install-voxl.sh ]; then
@@ -204,9 +215,8 @@ if [ -f deploy/install-gdu.sh ]; then
     echo "[provision] WARNING: gdu not installed — continuing; the Storage view shows an install hint. Deploy again to retry." >&2
   fi
 fi
-# The daemon loads better-sqlite3 and node-pty under /usr/bin/node (the unit's
-# ExecStart interpreter): prove they load there, rebuilding any that don't,
-# before the service is started below.
+# The TypeScript daemon (ORQUESTER_DAEMON_RUNTIME=node) loads better-sqlite3 and node-pty under
+# /usr/bin/node: prove they load there, rebuilding any that don't, before the service is started below.
 if ! CI=1 /usr/bin/node scripts/ensure-node-native.mjs </dev/null; then
   echo "[provision] native modules do not load under /usr/bin/node $(/usr/bin/node -v) — not starting the daemon." >&2
   exit 1
@@ -292,6 +302,7 @@ ufw allow 443/tcp
 ufw --force enable
 
 log "DONE — https://$DOMAIN"
+echo "[provision] daemon=$DAEMON_STATUS"
 echo "[provision] voxl=$VOXL_STATUS"
 echo "[provision] gdu=$GDU_STATUS"
 if [ -n "$BOX_AGENT_WARNING" ]; then

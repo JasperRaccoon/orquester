@@ -166,6 +166,7 @@ flowchart LR
 | Package | Role |
 |---|---|
 | `apps/daemon` | The core: Fastify HTTP/WS + Unix-socket server owning sessions, registry, accounts, files, browsers, push, MCP |
+| `apps/daemon-rs` | The Rust port of `apps/daemon`, which deployed hosts run |
 | `apps/desktop` | Electron shell embedding the daemon in-process |
 | `apps/web` | Vite SPA — thin remote client + PWA |
 | `packages/ui` | Shared React UI (zustand, xterm.js, CodeMirror) used by both clients |
@@ -173,7 +174,7 @@ flowchart LR
 | `packages/config` | Appdir layout, defaults, zod schemas |
 | `packages/registry` | Static catalog of launchable shells/agents/IDEs/explorers/browsers |
 
-Packages import each other's TypeScript **source** directly — the daemon runs via `tsx` in dev *and* production. There is no daemon build step.
+Packages import each other's TypeScript **source** directly, and `apps/daemon` runs via `tsx` without a build step. Deployed hosts run its Rust port, [`apps/daemon-rs`](apps/daemon-rs/README.md), which each deploy compiles on the host.
 
 ---
 
@@ -221,11 +222,12 @@ cp deploy/targets.conf.example deploy/targets.conf   # define your host(s)
 
 What you get on the box:
 
+- **The Rust daemon**, compiled for each release before the switch. One line in `daemon.env` runs the TypeScript daemon instead, on the same data.
 - **systemd-hardened daemon** (`ProtectSystem=strict`, unprivileged user, read-only code in `/opt`) with `KillMode=process` — restarts and redeploys leave the tmux server and all your agent sessions running.
 - **Caddy** as the only public face: automatic Let's Encrypt TLS, HSTS, strict CSP, WebSocket upgrades; the daemon itself stays on loopback and `ufw` allows only 22 + 443.
 - **Post-deploy browser smoke test** that loads the deployed SPA headlessly — with clean *and* legacy localStorage fixtures — and fails the deploy on any page error.
 - **One-click self-update**: the daemon checks hourly whether it is behind its repository's `main` on GitHub; the UI says so and updates the server from Settings → General (same cycle as `./deploy.sh deploy`, run by a root systemd unit), then reloads.
-- **Automatic revert**: a release that does not report healthy within 10 minutes after its restart is rolled back to the last successful deploy (rebuilt, restarted, health-checked), and the deploy still fails loudly. The running version and commit are in the deploy output and the authenticated `GET /api/info`.
+- **Automatic revert**: a release that does not report healthy within 10 minutes after its restart is switched back to the previous one (restarted, health-checked), and the deploy still fails loudly. The running version and commit are in the deploy output and the authenticated `GET /api/info`.
 
 See [`deploy/`](deploy/) and `AGENTS.md` for the full reference.
 

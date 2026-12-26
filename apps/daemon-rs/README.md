@@ -37,17 +37,10 @@ It needs, beside itself:
   daemon and the agent host themselves do not.
 - **`node_modules/onnxruntime-node`** (from `pnpm install`), for the shared library the embeddings and dictation run on.
 
-## In place of the TypeScript daemon
+`orquester-daemon self-check` starts nothing: it prints whether the binary finds its assets and a node.
 
-`deploy/` does not know this daemon yet. On a host whose `/opt/orquester` holds a release with the binary built in it,
-the change is one line of a drop-in for `orquester.service`:
+## Deployment
 
-```ini
-[Service]
-ExecStart=
-ExecStart=/opt/orquester/apps/daemon-rs/target/release/orquester-daemon --appdir /var/lib/orquester
-```
-
-Removing the drop-in goes back. Shell and agent sessions live in tmux and outlive the change in both directions, like any
-restart of the daemon; `diff/scenarios/cross.mjs` covers both. A self-update builds the next release with
-`deploy/lib/remote-update.sh`, which does not build this binary: until it does, a self-update would leave the unit without one.
+`deploy/` builds this daemon for every release and `orquester.service` starts it; see "The daemon binary" in
+[deploy/README.md](../../deploy/README.md), also for going back to the TypeScript daemon. Shell and agent sessions live in
+tmux and outlive the change in both directions, like any restart of the daemon; `diff/scenarios/cross.mjs` covers both.

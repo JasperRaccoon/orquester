@@ -24,7 +24,7 @@ commands:
                              a release that fails its health check is rolled back
   provision <target>         first-time setup of a fresh Ubuntu VPS
   verify [target|all]        read-only: HEAD, live/previous/kept releases, version stamp, health,
-                             service, bundle hash, orq-agent, Go
+                             service, which daemon runs, bundle hash, orq-agent, Go, Rust
   rollback <target> <sha>    switch the target to <sha> (a kept release without a rebuild,
                              otherwise built beside the live one first), restart, verify
   logs <target> [-n N]       tail the daemon journal (default 50 lines)
@@ -318,10 +318,13 @@ echo \"releases=\${kept:-none}\"
 echo \"stamp=\$(cat /opt/orquester/.orquester-version.json 2>/dev/null || echo 'none')\"
 curl -fsS http://127.0.0.1:47831/health; echo
 echo \"service=\$(systemctl is-active orquester)\"
+exe=\$(${s:+$s }readlink \"/proc/\$(systemctl show -p MainPID --value orquester)/exe\" || true)
+case \"\$exe\" in */orquester-daemon*) echo \"daemon=rust (\$exe)\" ;; */node*) echo 'daemon=node (TypeScript)' ;; *) echo 'daemon=unknown' ;; esac
 echo \"update-path=\$(systemctl is-active orquester-update.path || true)\"
 echo \"bundle=\$(curl -s http://127.0.0.1:47831/ | grep -o 'index-[^.]*\.js' | head -n1)\"
 echo \"box-agent=\$(node -p \"require('/opt/orquester/apps/box-agent/dist/manifest.json').version\" 2>/dev/null || echo 'not prebuilt')\"
-echo \"go=\$(/usr/local/go/bin/go version 2>/dev/null || echo missing)\""
+echo \"go=\$(/usr/local/go/bin/go version 2>/dev/null || echo missing)\"
+echo \"rust=\$(ls /opt/orquester-tools/rust 2>/dev/null | paste -sd ' ' | grep . || echo missing)\""
 }
 
 cmd_logs() {

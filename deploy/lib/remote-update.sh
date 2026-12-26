@@ -9,15 +9,16 @@
 #   $RELEASES_DIR/repo.git    the shared git dir; the update lock (orq-deploy.lock) and the last
 #                             successful deploy (orq-last-deployed-head) live here
 #   $RELEASES_DIR/<sha12>/    one release: a linked worktree of repo.git at that commit, complete once
-#                             it has .orq-release-complete (written last, holding the full sha)
+#                             it has .orq-release-complete (written last, holding the full sha). Its
+#                             daemon is apps/daemon-rs/bin/orquester-daemon
 #   $REPO_DIR                 a symlink to the live release
 #   $PREVIOUS_LINK            a symlink to the release that was live before it (may be absent)
 # Update cycle: lock -> fetch -> the target release: a complete one is reused as is; otherwise it is
-# built in a fresh worktree beside the live one (pnpm install -> SPA build -> Go + orq-agent
-# (best-effort) -> voxl + gdu (best-effort) -> native-module guard -> chown -> completion marker)
-# -> warm-up (best-effort) -> version stamp -> host setup (public URL, web fallback, missing update
-# tooling, units) -> sync the Caddy site -> switch the link(s) -> restart -> health. A failed
-# build changes nothing. If the new release never turns healthy, Caddy is restored and the link
+# built in a fresh worktree beside the live one (pnpm install -> SPA build -> Rust + the daemon ->
+# Go + orq-agent (best-effort) -> voxl + gdu (best-effort) -> native-module guard -> chown ->
+# completion marker) -> warm-up of the TypeScript daemon, when that is what will run (best-effort)
+# -> version stamp -> host setup (public URL, web fallback, missing update tooling, units) -> sync
+# the Caddy site -> switch the link(s) -> restart -> health. A failed build changes nothing. If the new release never turns healthy, Caddy is restored and the link
 # flips back to the previous release (no rebuild), which is restarted and
 # health-checked, and the deploy still fails. After a healthy deploy of a layout-aware release, its
 # update scripts go to $RELEASES_DIR/tooling (what self-update runs), and releases no longer needed
@@ -64,8 +65,9 @@ ENV_FILE="${ENV_FILE:-/etc/orquester/daemon.env}"
 CADDY_FILE="${CADDY_FILE:-/etc/caddy/Caddyfile}"
 NODE_BIN="${NODE_BIN:-/usr/bin/node}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:47831/health}"
-# A loaded host can take minutes to bring the daemon up — the first start after a large update
-# compiles every new module (tsx's cache is cold); 3 min was seen on a busy host.
+# A loaded host can take minutes to bring the TypeScript daemon up — the first start after a large
+# update compiles every new module (tsx's cache is cold); 3 min was seen on a busy host. The Rust one
+# starts in seconds, but a revert may go back to the other.
 HEALTH_WAIT="${HEALTH_WAIT:-600}"
 # Automatic restarts of a crashed daemon after which a release counts as unhealthy (restart_healthy).
 CRASH_RESTARTS="${CRASH_RESTARTS:-2}"
@@ -395,6 +397,46 @@ if [ -z "$handed_over" ] && [ -f "$target_dir/deploy/lib/remote-update.sh" ] \
   say "${new_head:0:7}'s remote-update.sh predates releases — this script deploys it."
 fi
 
+# Which daemon orquester.service starts: `node` when the operator's daemon.env asks for the TypeScript
+# one (ORQUESTER_DAEMON_RUNTIME=node, the way out if the Rust one misbehaves on a host), else `rust`.
+# systemd takes the last assignment and strips its quotes, so this does too.
+wanted_runtime() {
+  local value
+  value="$($SUDO sed -n 's/^[[:space:]]*ORQUESTER_DAEMON_RUNTIME=//p' "$ENV_FILE" 2>/dev/null | tail -n1 | tr -d "\"'[:space:]" || true)"
+  if [ "$value" = node ]; then echo node; else echo rust; fi
+}
+has_rust_sources() { [ -f "$1/apps/daemon-rs/Cargo.toml" ] && [ -f "$1/deploy/build-daemon.sh" ]; }
+DAEMON_BIN=apps/daemon-rs/bin/orquester-daemon
+# What the unit will run from a release: its binary, or the TypeScript daemon (see ExecStart).
+runtime_of() { # <release dir>
+  if [ "$(wanted_runtime)" = rust ] && [ -x "$1/$DAEMON_BIN" ]; then echo rust; else echo node; fi
+}
+
+# The daemon's binary. A failure fails the update before anything is switched: going on would start the
+# TypeScript daemon without anyone having asked for it. With ORQUESTER_DAEMON_RUNTIME=node it only
+# warns, so a host whose Rust build is broken can still be updated. Refs from before the Rust daemon
+# (old rollbacks) skip this.
+daemon_build="reused"
+build_daemon() { # <release dir>
+  has_rust_sources "$1" || { daemon_build="skipped"; return 0; }
+  if ! (cd "$1" && $SUDO bash deploy/install-rust.sh </dev/null 9<&- 8<&-); then
+    daemon_build="FAILED: Rust toolchain install (deploy/install-rust.sh)"
+  elif ! (cd "$1" && $SUDO bash deploy/build-daemon.sh "$1" </dev/null 9<&- 8<&-); then
+    daemon_build="FAILED: deploy/build-daemon.sh"
+  else
+    daemon_build="ok"
+    return 0
+  fi
+  if [ "$(wanted_runtime)" = node ]; then
+    warn "WARNING: the Rust daemon was not built — $daemon_build (see output above)."
+    warn "         Continuing: this host runs the TypeScript daemon (ORQUESTER_DAEMON_RUNTIME=node)."
+    return 0
+  fi
+  warn "the Rust daemon was not built — $daemon_build (see output above)."
+  warn "To update with the TypeScript daemon meanwhile, add ORQUESTER_DAEMON_RUNTIME=node to $ENV_FILE and deploy again."
+  return 1
+}
+
 # Install, build and guard the release in the current directory. Every step checks its own
 # status (the caller runs this from an `if`-like context, where `set -e` does not apply).
 box_agent="reused"
@@ -405,6 +447,7 @@ build_tree() { # <release dir>
   # </dev/null: pnpm must never read stdin.
   $SUDO env CI=1 ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --frozen-lockfile </dev/null || return 1
   $SUDO env ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm --filter @orquester/web build </dev/null || return 1
+  build_daemon "$1" || return 1
   # orq-agent (apps/box-agent, Go): install the pinned toolchain and prebuild
   # apps/box-agent/dist. Best-effort — a failure warns and the deploy continues: the
   # daemon still starts and builds on demand into the appdir, or reports orq-agent
@@ -459,9 +502,9 @@ build_tree() { # <release dir>
     fi
     rm -f "$gdu_log"
   fi
-  # The daemon loads better-sqlite3 and node-pty under /usr/bin/node (the unit's
-  # ExecStart interpreter): prove they load there, rebuilding any that don't,
-  # BEFORE the switch, so a deploy never restarts into a daemon that cannot start.
+  # The TypeScript daemon loads better-sqlite3 and node-pty under /usr/bin/node (what the unit starts
+  # it with): prove they load there, rebuilding any that don't, BEFORE the switch, so a deploy never
+  # restarts into a daemon that cannot start and ORQUESTER_DAEMON_RUNTIME=node always has one to run.
   if ! $SUDO env CI=1 "$NODE_BIN" scripts/ensure-node-native.mjs </dev/null; then
     echo "[remote-update] native modules do not load under $NODE_BIN $("$NODE_BIN" -v 2>/dev/null || echo '(unknown)')." >&2
     return 2
@@ -485,16 +528,24 @@ if [ "$reused" -eq 0 ]; then
     exit 1
   fi
   mark_complete "$target_dir" "$new_head"
+  # Not live yet: until it proves healthy, it is no rollback target (see went_live_healthy).
+  $SUDO touch -d @0 -- "$target_dir/$COMPLETE_FILE" || true
+elif [ ! -x "$target_dir/$DAEMON_BIN" ] && ! build_daemon "$target_dir"; then
+  # A complete release can lack the binary: built while the host ran the TypeScript daemon and could
+  # not build this one, or converted from a plain checkout.
+  warn "NOT switching or restarting; the running daemon and $REPO_DIR are untouched."
+  exit 1
 fi
 
-# Fill the daemon's transpile cache for the release before the switch, so the restart doesn't
-# start cold (the script drops to the daemon user itself). Best-effort, bounded by the script's own
-# timeout (it exits 124 when that stops it): WARM_TIMEOUT, passed on explicitly because sudo resets
-# the environment; unset, warm-release.sh's default — the one place it is set.
+# Fill the TypeScript daemon's transpile cache for the release before the switch, so the restart doesn't
+# start cold (the script drops to the daemon user itself); the Rust daemon has nothing to warm.
+# Best-effort, bounded by the script's own timeout (it exits 124 when that stops it): WARM_TIMEOUT,
+# passed on explicitly because sudo resets the environment; unset, warm-release.sh's default — the one place it is set.
 warm="skipped"
 warm_release() { # <release dir>
   local rc=0 pass=()
   [ -f "$1/deploy/lib/warm-release.sh" ] || return 0
+  [ "$(runtime_of "$1")" = node ] || return 0
   [ -z "$WARM_TIMEOUT" ] || pass=("WARM_TIMEOUT=$WARM_TIMEOUT")
   (cd "$1" && $SUDO env "${pass[@]}" bash deploy/lib/warm-release.sh "$1" </dev/null 9<&- 8<&-) || rc=$?
   if [ "$rc" -eq 0 ]; then
@@ -784,6 +835,8 @@ prune_releases
 echo "[remote-update] service=$(systemctl is-active orquester)"
 echo "[remote-update] version=$(tree_version "$target_dir") commit=$new_head"
 echo "[remote-update] bundle=$(curl -s "${HEALTH_URL%/health}/" | grep -o 'index-[^.]*\.js' | head -n1)"
+echo "[remote-update] daemon=$(runtime_of "$target_dir")"
+echo "[remote-update] daemon-build=$daemon_build"
 echo "[remote-update] box-agent=$box_agent"
 echo "[remote-update] voxl=$voxl"
 echo "[remote-update] gdu=$gdu"

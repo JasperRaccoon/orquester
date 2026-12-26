@@ -30,6 +30,7 @@
 ## Repository map
 
 - `apps/daemon` owns the HTTP and Unix-socket server, sessions, files, git, workflows, MCP, and the agent host supervisor.
+- `apps/daemon-rs` owns the Rust port of the daemon; read its `README.md` and `PORTING.md` before changing it.
 - `apps/desktop` owns the Electron shell and its bridge to the daemon.
 - `apps/web` owns the remote Vite client and PWA assets.
 - `packages/ui` owns the shared React UI and client state used by both frontends.
@@ -49,7 +50,8 @@
 
 ## Runtime boundaries
 
-- The daemon runs TypeScript through `tsx`; do not expect a daemon `dist` artifact.
+- `apps/daemon` runs TypeScript through `tsx`; do not expect a daemon `dist` artifact.
+- Deployed hosts run `apps/daemon-rs`, the Rust port of `apps/daemon`: a change of daemon behaviour goes into both.
 - If explicitly asked to drive a daemon, use a separate checkout and appdir.
 - Verify daemon-side changes with typechecks, tests, and code review without disturbing the live daemon.
 - The desktop and web clients share `packages/ui`; check both entry points for shared UI changes.
