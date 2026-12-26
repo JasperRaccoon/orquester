@@ -185,6 +185,57 @@ async fn an_unreadable_persisted_state() {
     assert_eq!(error_kind(&execute(&sc, &fc).await.unwrap()), WorkflowBlockErrorKind::Interrupted);
 }
 
+/// a persisted state another build wrote odd fields into still resumes: TS only casts it, so each costs only itself
+#[rt::test]
+async fn odd_fields_of_a_persisted_state_cost_only_themselves() {
+    let Setup { sc, wf, .. } = setup(Kind::Handoff);
+    let first = sc.context(&wf, "n1", RunOptions { crash_at: Some(CrashAt::phase("watching")), ..Default::default() });
+    assert!(execute(&sc, &first).await.is_err());
+    let mut wait = json::to_value(first.persisted.borrow().last().unwrap());
+    let state = &mut wait["state"];
+    // Refused whole by the typed entry: it is read field by field and keeps its place, so the next entry is still the second.
+    state["chain"][0]["accounts"]["strategy"] = json!("round-robin");
+    state["chain"][0]["note"] = json!("kept");
+    state["warnings"] = json!([1, "kept"]);
+    state["hops"][0]["via"] = json!("teleported");
+    state["memory"] = json!([]);
+    state["selection"] = json!("none");
+    for key in ["hopVia", "interruptFor", "loopMode", "idleSince", "reminderSent", "template"] {
+        state[key] = json!({ "odd": true });
+    }
+    let resume_from: WaitingOn = json::from_value(wait).unwrap();
+    let state = parse_state(&resume_from).unwrap();
+    let agents: Vec<(&str, &str)> = state.chain.iter().map(|entry| (entry.agent.as_str(), entry.model.as_str())).collect();
+    assert_eq!(agents, [("claude", "opus"), ("codex", "gpt-5")]);
+    assert_eq!(state.chain[0].extra["note"], "kept");
+    assert_eq!(state.warnings, ["kept"]);
+
+    let resumed = sc.context(&wf, "n1", RunOptions { resume_from: Some(resume_from), ..Default::default() });
+    let out = output_of(&execute(&sc, &resumed).await.unwrap());
+    assert_eq!(out.text, "codex done");
+    assert_eq!(out.hops.iter().map(|hop| hop.agent.as_str()).collect::<Vec<_>>(), ["claude", "codex"]);
+}
+
+/// a persisted state whose session had no turn keeps saying so on a rewrite: its `sessionStartTurnId` stays null
+#[test]
+fn a_null_session_start_turn_stays_null() {
+    let mut state = json!({
+        "v": 1, "phase": "watching", "startedAt": "2026-09-28T12:00:00.000Z", "deadlineAt": "2026-09-28T16:00:00.000Z", "chain": [],
+        "sessionStartTurnId": null,
+    });
+    let read = |state: &Value| json::from_ref::<AgentBlockState>(state);
+    assert_eq!(json::to_value(&read(&state).unwrap())["sessionStartTurnId"], Value::Null);
+    assert_eq!(read(&state).unwrap().session_start_turn_id, Some(None));
+    state["sessionStartTurnId"] = json!("t1");
+    assert_eq!(read(&state).unwrap().session_start_turn_id, Some(Some("t1".into())));
+    // What TS checks is still refused.
+    for (key, odd) in [("startedAt", json!(5)), ("deadlineAt", Value::Null), ("chain", json!({})), ("baseline", Value::Null)] {
+        let mut refused = state.clone();
+        refused[key] = odd;
+        assert!(read(&refused).is_err(), "{key}");
+    }
+}
+
 /// the deadline is wall-clock: a resumed block does not get its maxMinutes again
 #[rt::test]
 async fn the_deadline_is_wall_clock() {

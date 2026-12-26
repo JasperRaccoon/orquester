@@ -34,10 +34,10 @@ async fn nothing_is_known_before_the_client_is_attached() {
     assert_eq!(read.agents.iter().find(|agent| agent.id == "codex"), Some(&codex));
 }
 
-/// An API whose every request is counted, answering from `host` (or failing).
+/// An API whose every request is counted, answering from `host`, or with `{}` of the status `at_once` names, within the call.
 struct CountingApi {
     requests: Cell<usize>,
-    failing: Cell<bool>,
+    at_once: Cell<Option<i64>>,
     host: Rc<FakeChatHost>,
 }
 
@@ -45,8 +45,8 @@ struct CountingApi {
 impl DaemonApi for CountingApi {
     async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse> {
         self.requests.set(self.requests.get() + 1);
-        if self.failing.get() {
-            return Ok(DaemonResponse { status: 500, body: json!({}) });
+        if let Some(status) = self.at_once.get() {
+            return Ok(DaemonResponse { status, body: json!({}) });
         }
         self.host.request(method, path, opts).await
     }
@@ -71,9 +71,9 @@ impl DaemonApi for CountingApi {
 }
 
 /// A catalogue over a counting API, at the time 1,000,000.
-fn counting(failing: bool) -> (Rc<CountingApi>, Rc<dyn ValidationCatalog>) {
+fn counting(at_once: Option<i64>) -> (Rc<CountingApi>, Rc<dyn ValidationCatalog>) {
     time::mock_now(1_000_000);
-    let api = Rc::new(CountingApi { requests: Cell::new(0), failing: Cell::new(failing), host: host() });
+    let api = Rc::new(CountingApi { requests: Cell::new(0), at_once: Cell::new(at_once), host: host() });
     let read = api.clone();
     (api, catalog(move || Some(read.clone())))
 }
@@ -81,7 +81,7 @@ fn counting(failing: bool) -> (Rc<CountingApi>, Rc<dyn ValidationCatalog>) {
 /// a failed read is not retried on every request, only once the refresh window has passed
 #[rt::test(paused)]
 async fn a_failed_read_backs_off() {
-    let (api, catalog) = counting(true);
+    let (api, catalog) = counting(Some(500));
     catalog.ready().await;
     let after_first = api.requests.get();
     assert!(after_first > 0);
@@ -101,7 +101,7 @@ async fn a_failed_read_backs_off() {
 /// expire() reads again at once — even inside a failure's backoff — and keeps the last reading until then
 #[rt::test(paused)]
 async fn expire_reads_again_at_once() {
-    let (api, catalog) = counting(false);
+    let (api, catalog) = counting(None);
     catalog.ready().await;
     let first = catalog.current();
     assert!(first.is_some());
@@ -110,7 +110,7 @@ async fn expire_reads_again_at_once() {
     catalog.ready().await;
     assert_eq!(api.requests.get(), reads);
     // A failing read after expire keeps the last reading, then backs off.
-    api.failing.set(true);
+    api.at_once.set(Some(500));
     catalog.expire();
     assert_eq!(catalog.current(), first, "the last reading answers while the new one is read");
     catalog.ready().await;
@@ -119,9 +119,17 @@ async fn expire_reads_again_at_once() {
     catalog.ready().await;
     assert_eq!(api.requests.get(), failed, "backing off");
     // A change: read again at once.
-    api.failing.set(false);
+    api.at_once.set(None);
     catalog.expire();
     catalog.ready().await;
     assert!(api.requests.get() > failed);
     assert_eq!(catalog.current(), first);
+}
+
+/// current() answers what was known before the refresh it starts, even over an API that answers within the call
+#[rt::test]
+async fn current_answers_what_was_known_before_its_refresh() {
+    let (_, catalog) = counting(Some(200));
+    assert_eq!(catalog.current(), None);
+    assert!(catalog.current().is_some());
 }

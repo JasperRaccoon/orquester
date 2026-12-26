@@ -25,7 +25,7 @@ use orq_chat_client_1::chat_client::{
 };
 use orq_config_3::config_pkg::{
     AccountCooldownReason, AccountPolicy, AgentBlockConfig, AgentChainEntry, AgentModelOption, AgentModelOptionValue, AgentSessionMode,
-    AgentWhenAllBurnt,
+    AgentWhenAllBurnt, workflows::read_account_policy,
 };
 use orq_mcp_7::workflows::agent::create::{
     AgentCatalog, CreateBodyInput, build_create_body, create_session, find_owned_session, profile_refusal_message, render_session_title,
@@ -51,6 +51,7 @@ use orq_workflows_agent_2::workflows::agent::watch::{
     IdleWaitResult, WaitForIdleInput, WatchInput, WatchOutcome, autonomous_answers, autonomous_decision, observe, wait_for_idle, watch_agent,
 };
 use rt::date::{self, Date};
+use rt::serde_ext::{lenient, lenient_vec};
 use rt::{Deferred, Error, ErrorClass, Result, crypto, intl, json, num, sort, str16};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -145,8 +146,9 @@ pub struct AgentExecutorDeps {
     pub logger: Rc<dyn WorkflowLogger>,
 }
 
-/// Everything the block persists in `WaitingOn.state` (§5.8). One that does not deserialize (another `v`, an unknown phase, no chain, an
-/// unreadable baseline) is not one this version wrote; every other field may be missing.
+/// Everything the block persists in `WaitingOn.state` (§5.8). One that does not deserialize (another `v`, an unknown phase, no start or
+/// deadline, no chain, an unreadable baseline) is not one this version wrote; TS only casts the rest, so any other field may be missing, and an odd
+/// one costs only itself.
 ///
 /// One execution owns its state (`&mut`); only `memory` is a cell, because the failover functions share it across their awaits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,73 +163,74 @@ pub struct AgentBlockState {
     pub deadline_at: String,
     /// The prompt after `{{…}}` (before `{variables}`). Like `prompt`, `pending_input` and `command_body.input`, it never holds a secret's value:
     /// each is kept with the secret's marker (`protect_secrets`) and revealed only in the body POSTed (§5.7: this state lands in `run.json`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
     /// The original rendered prompt, without the autonomy note (secrets as markers).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub warnings: Vec<String>,
     /// The chain failover walks: the block's own, or, continuing a session, the creating block's.
+    #[serde(deserialize_with = "chain")]
     pub chain: Vec<AgentChainEntry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub current: Option<AgentCandidate>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub next: Option<AgentCandidate>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub hop_via: Option<AgentHopVia>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     /// The latest turn of the session when this block first sent into it (the output never reads before it); `Some(None)`: it had none.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "start_turn", skip_serializing_if = "Option::is_none")]
     pub session_start_turn_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub known_session_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub creating_since: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pending_input: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub command: Option<AgentWaitCommand>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub command_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub command_body: Option<Map<String, Value>>,
     #[serde(default, deserialize_with = "baseline", skip_serializing_if = "Option::is_none")]
     pub baseline: Option<AgentBaseline>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub answered: Vec<String>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub plans_implemented: i64,
     #[serde(default = "empty_memory", deserialize_with = "memory")]
     pub memory: RefCell<FailoverMemory>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub hops: Vec<AgentHop>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub selection: Option<AccountSelectionDecision>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub interrupt_for: Option<AgentInterruptReason>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub idle_since: Option<String>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub idle_attempts: i64,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub switch_retries: i64,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub switch_refused: bool,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub after_reset: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub first_wait_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub wait_started_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub wait_until: Option<String>,
     /// The one reminder to call `report_step_result` was sent (spec 2026-11-10 §5.3). Absent = false.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub reminder_sent: Option<bool>,
     /// A later loop pass (spec 2026-11-10 §7.3, `ctx.loop`): how it talks to its agent, chosen once before anything is sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub loop_mode: Option<LoopTurnMode>,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
@@ -252,9 +255,38 @@ fn empty_memory() -> RefCell<FailoverMemory> {
     RefCell::new(orq_workflows_agent_1::workflows::agent::failover::empty_memory())
 }
 
-/// `null` is a new memory.
+/// `null`, or anything that is no memory, is a new one.
 fn memory<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<RefCell<FailoverMemory>, D::Error> {
-    Ok(Option::deserialize(deserializer)?.map_or_else(empty_memory, RefCell::new))
+    let memory: Option<FailoverMemory> = lenient(deserializer)?;
+    Ok(memory.map_or_else(empty_memory, RefCell::new))
+}
+
+/// A `null` is there: the session had no turn.
+fn start_turn<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error> {
+    lenient(deserializer).map(Some)
+}
+
+/// Every entry keeps its place (candidates name their entry by index), whatever another build wrote in it.
+fn chain<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Vec<AgentChainEntry>, D::Error> {
+    Ok(Vec::<Value>::deserialize(deserializer)?.into_iter().map(chain_entry).collect())
+}
+
+fn chain_entry(entry: Value) -> AgentChainEntry {
+    json::from_ref(&entry).unwrap_or_else(|_| {
+        let text = |key: &str| json::get_str(&entry, &[key]).unwrap_or_default().to_owned();
+        let options = entry.get("options").and_then(Value::as_array);
+        let known = ["agent", "model", "options", "accounts"];
+        AgentChainEntry {
+            agent: text("agent"),
+            model: text("model"),
+            options: options.map(|options| options.iter().filter_map(|option| json::from_ref(option).ok()).collect()),
+            accounts: read_account_policy(entry.get("accounts")).unwrap_or_default(),
+            extra: match entry {
+                Value::Object(fields) => fields.into_iter().filter(|(key, _)| !known.contains(&key.as_str())).collect(),
+                _ => Map::new(),
+            },
+        }
+    })
 }
 
 /// The executor of the `agent` blocks.

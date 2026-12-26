@@ -116,10 +116,12 @@ impl CachedCatalog {
 #[async_trait(?Send)]
 impl ValidationCatalog for CachedCatalog {
     fn current(&self) -> Option<Rc<WorkflowAgentCatalog>> {
+        // What was known before the refresh, even one that ends at once: a JS read never answers within the call that starts it.
+        let known = self.value.borrow().clone();
         if self.stale() {
             self.refresh().detach();
         }
-        self.value.borrow().clone()
+        known
     }
     async fn ready(&self) {
         if self.stale() {
