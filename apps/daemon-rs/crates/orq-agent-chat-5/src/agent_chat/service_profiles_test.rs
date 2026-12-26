@@ -50,6 +50,8 @@ struct HostState {
     refuse_identity: RefCell<Option<(i64, Value)>>,
     /// Drop the next fork's answer after the host took it (a lost answer), once.
     drop_fork_answer: Cell<bool>,
+    /// Set: the `lineage` a fork is answered with.
+    fork_lineage: RefCell<Option<Value>>,
     leases_answer: RefCell<(i64, Value)>,
     /// Set: the identity answer's `profileId` (what the host's thread names, e.g. a replayed receipt's).
     identity_profile_id: RefCell<Option<Value>>,
@@ -74,11 +76,13 @@ impl HostState {
                 if self.drop_fork_answer.take() {
                     return Answer::Destroy;
                 }
-                let lineage = json!({
-                    "parentThreadId": parent_id,
-                    "relation": "fork",
-                    "forkedFrom": { "turnId": "t1" },
-                    "createdAt": "2026-10-18T00:00:00.000Z"
+                let lineage = self.fork_lineage.borrow().clone().unwrap_or_else(|| {
+                    json!({
+                        "parentThreadId": parent_id,
+                        "relation": "fork",
+                        "forkedFrom": { "turnId": "t1" },
+                        "createdAt": "2026-10-18T00:00:00.000Z"
+                    })
                 });
                 Answer::Json(200, json!({ "head": { "id": child_id, "lineage": lineage }, "strategy": "native", "lineage": lineage }))
             }
@@ -134,6 +138,7 @@ impl Fixture {
             identities: RefCell::default(),
             refuse_identity: RefCell::default(),
             drop_fork_answer: Cell::default(),
+            fork_lineage: RefCell::default(),
             leases_answer: RefCell::new((200, json!({ "preparedDirs": ["/prepared/p1/v3"] }))),
             identity_profile_id: RefCell::default(),
             host_instance_id: Cell::new("host-1"),
@@ -523,6 +528,46 @@ async fn a_profile_switch_is_idempotent_by_command_id_a_reused_id_with_another_p
     assert_refused(f.switch_profile(id, "c3", json!("p3")).await, "PROFILE_NOT_READY");
     assert_refused(f.switch_profile(id, "c4", json!(5)).await, "INVALID_COMMAND");
     assert_refused(f.switch_profile("nope", "c5", json!("p1")).await, "THREAD_NOT_FOUND");
+    f.cleanup().await;
+}
+
+/// A refusal frees its command id before whoever awaited it runs on, as TS's `answer.catch(..)`, registered before any caller's, does.
+#[rt::test]
+async fn a_refused_command_id_is_free_the_moment_its_caller_sees_the_refusal() {
+    let f = Rc::new(Fixture::new().await);
+    let id = f.create(json!({})).await.unwrap().id;
+    let refusal = json!({ "error": { "code": "COMMAND_REJECTED", "message": "Wait for the turn to finish." } });
+    f.state.refuse_identity.replace(Some((409, refusal)));
+    let (caller, tab) = (f.clone(), id.clone());
+    let (refused, retried) = rt::spawn(async move {
+        // A task of its own from here on, as a route's handler is.
+        rt::promise::tick().await;
+        let refused = caller.switch_profile(&tab, "c1", json!("p2")).await;
+        caller.state.refuse_identity.take();
+        (refused, caller.switch_profile(&tab, "c1", json!("p2")).await)
+    })
+    .await;
+    assert_refused(refused, "COMMAND_REJECTED");
+    retried.expect("the retry asks the host again");
+    assert_eq!(f.tab(&id).profile_id, named("p2"));
+    Rc::into_inner(f).unwrap().cleanup().await;
+}
+
+/// A host's fork answer is only cast in TS: an odd `lineage` keeps what the tab recorded, a missing one is the destructuring's `TypeError`. The
+/// host holds the child either way, so the tab stays.
+#[rt::test]
+async fn an_odd_lineage_in_the_hosts_fork_answer_does_not_lose_the_fork() {
+    let f = Fixture::new().await;
+    let parent = f.create(json!({})).await.unwrap();
+    f.state.fork_lineage.replace(Some(json!({ "relation": "grafted" })));
+    let forked = f.service.fork_session(&parent.id, json!({}), 1).await.unwrap();
+    assert_eq!(forked.lineage.parent_thread_id, parent.id);
+    assert_eq!(forked.session.lineage, Some(forked.lineage));
+
+    f.state.fork_lineage.replace(Some(Value::Null));
+    let error = f.service.fork_session(&parent.id, json!({ "commandId": "k1" }), 2).await.err().unwrap();
+    assert_eq!(error.message(), "Cannot destructure property 'delegationDepth' of 'lineage' as it is null.");
+    assert_eq!(f.service.chat.list(None).len(), 3);
     f.cleanup().await;
 }
 

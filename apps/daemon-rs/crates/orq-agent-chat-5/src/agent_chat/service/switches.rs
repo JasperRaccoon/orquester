@@ -17,7 +17,7 @@ use orq_root_3::session_profiles::errors::SessionProfileError;
 use orq_root_6::sessions::SessionExtraEnvContext;
 use orq_session_profiles_3::session_profiles::launch::{ChatLaunchFields, ProfileLaunchRequest, deleted_profile_notice};
 use rt::json::{self, Value};
-use rt::{Promise, Result, str16};
+use rt::{Deferred, Promise, Result, str16};
 use std::rc::Rc;
 
 /// How many profile switches [`AgentChatService::switch_profile`] remembers by commandId.
@@ -205,26 +205,27 @@ impl AgentChatService {
             let message = "That commandId switched to another profile: send a new commandId.";
             return Err(ChatSessionError::with_code(message, "COMMAND_ID_CONFLICT").into());
         }
-        let answer = {
-            let (service, id, profile_id) = (self.clone(), id.to_owned(), profile_id.clone());
-            rt::spawn(async move { service.switch_profile_now(&id, command_id, profile_id).await })
-        };
+        let settling = Deferred::new();
+        let answer = settling.promise();
         {
             let mut switches = self.profile_switches.borrow_mut();
-            switches.insert(key.clone(), ProfileSwitch { profile_id, answer: answer.clone() });
+            switches.insert(key.clone(), ProfileSwitch { profile_id: profile_id.clone(), answer: answer.clone() });
             if switches.len() > PROFILE_SWITCH_RECORDS {
                 switches.shift_remove_index(0);
             }
         }
-        // A refusal is not remembered: the same commandId may be retried once the reason is gone.
-        let (service, settled) = (self.clone(), answer.clone());
+        let (service, id) = (self.clone(), id.to_owned());
         rt::spawn(async move {
-            if settled.clone().await.is_err() {
+            let outcome = service.switch_profile_now(&id, command_id, profile_id).await;
+            // A refusal is not remembered: the same commandId may be retried once the reason is gone. Forgotten before the answer settles, so
+            // whoever awaited it finds the id free.
+            if outcome.is_err() {
                 let mut switches = service.profile_switches.borrow_mut();
-                if switches.get(&key).is_some_and(|switch| switch.answer.ptr_eq(&settled)) {
+                if switches.get(&key).is_some_and(|switch| switch.answer.ptr_eq(&settling.promise())) {
                     switches.shift_remove(&key);
                 }
             }
+            settling.resolve(outcome);
         })
         .detach();
         Ok(answer)

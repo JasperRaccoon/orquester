@@ -462,9 +462,13 @@ impl AgentChatService {
             }
         };
         // The host resolves the fork point; the depth is the daemon's, from the parent's record.
-        let Some(resolved) = result.get("lineage").and_then(parse_thread_lineage) else {
-            return Err(rt::Error::type_error("The agent host answered the fork without its lineage."));
-        };
+        // TS only casts the answer: without a lineage its destructuring throws, and one that cannot be read leaves what the tab recorded.
+        let answered = result.get("lineage").filter(|lineage| !lineage.is_null()).ok_or_else(|| {
+            let what = if result.get("lineage").is_some() { "null" } else { "undefined" };
+            rt::Error::type_error(format!("Cannot destructure property 'delegationDepth' of 'lineage' as it is {what}."))
+        })?;
+        let provisional = || summary.lineage.clone().unwrap_or_else(|| ThreadLineage::new(parent_id, ThreadLineageRelation::Fork, rt::date::now_iso()));
+        let resolved = parse_thread_lineage(answered).unwrap_or_else(provisional);
         let lineage = with_lineage_stamps(resolved, depth(), agent_created, workflow_owned());
         Ok(ForkSessionResponse {
             session: self.chat.set_lineage(id, &lineage).unwrap_or(summary),
