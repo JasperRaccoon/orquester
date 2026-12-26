@@ -7,12 +7,16 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ProcessOutputSt
 #[serde(rename_all = "camelCase", default)]
 pub struct ProcessOutputDeltaNotification {
     /// Client-supplied, connection-scoped `processHandle` from `process/spawn`.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub process_handle: String,
     /// Output stream this chunk belongs to.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub stream: ProcessOutputStream,
     /// Base64-encoded output bytes.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub delta_base64: String,
     /// True on the final streamed chunk for this stream when output was
     /// truncated by `outputBytesCap`.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub cap_reached: bool,
 }

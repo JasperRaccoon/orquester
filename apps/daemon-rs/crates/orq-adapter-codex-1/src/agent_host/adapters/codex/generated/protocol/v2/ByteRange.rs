@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ByteRange {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub start: i64,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub end: i64,
 }

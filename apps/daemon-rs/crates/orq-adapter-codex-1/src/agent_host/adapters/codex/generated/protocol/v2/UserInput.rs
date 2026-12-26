@@ -9,48 +9,48 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::TextElement;
 pub enum UserInput {
     #[serde(rename = "text")]
     Text {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text: String,
         /// UI-defined spans within `text` used to render or persist special elements.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text_elements: Vec<TextElement>,
     },
     #[serde(rename = "image")]
     Image {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
         detail: Option<ImageDetail>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         url: String,
     },
     #[serde(rename = "localImage")]
     LocalImage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
         detail: Option<ImageDetail>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: String,
     },
     #[serde(rename = "audio")]
     Audio {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         url: String,
     },
     #[serde(rename = "localAudio")]
     LocalAudio {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: String,
     },
     #[serde(rename = "skill")]
     Skill {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         name: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: String,
     },
     #[serde(rename = "mention")]
     Mention {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         name: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

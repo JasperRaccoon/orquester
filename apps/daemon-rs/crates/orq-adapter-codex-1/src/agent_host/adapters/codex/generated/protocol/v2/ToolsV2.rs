@@ -5,5 +5,6 @@ use crate::agent_host::adapters::codex::generated::protocol::WebSearchToolConfig
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolsV2 {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub web_search: Option<WebSearchToolConfig>,
 }

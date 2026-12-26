@@ -7,7 +7,9 @@ use ::serde_json::Value;
 pub enum WebSearchAction {
     #[serde(rename = "search")]
     Search {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         query: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         queries: Option<Vec<String>>,
         /// What this build does not know, as it came.
         #[serde(flatten)]
@@ -15,6 +17,7 @@ pub enum WebSearchAction {
     },
     #[serde(rename = "openPage")]
     OpenPage {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         url: Option<String>,
         /// What this build does not know, as it came.
         #[serde(flatten)]
@@ -22,7 +25,9 @@ pub enum WebSearchAction {
     },
     #[serde(rename = "findInPage")]
     FindInPage {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         url: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         pattern: Option<String>,
         /// What this build does not know, as it came.
         #[serde(flatten)]

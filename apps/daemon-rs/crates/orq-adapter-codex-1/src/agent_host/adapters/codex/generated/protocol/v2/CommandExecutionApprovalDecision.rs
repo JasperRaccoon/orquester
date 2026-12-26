@@ -11,12 +11,11 @@ pub enum CommandExecutionApprovalDecision {
     AcceptForSession,
     #[serde(rename = "acceptWithExecpolicyAmendment")]
     AcceptWithExecpolicyAmendment {
-        #[serde(default)]
         execpolicy_amendment: ExecPolicyAmendment,
     },
     #[serde(rename = "applyNetworkPolicyAmendment")]
     ApplyNetworkPolicyAmendment {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         network_policy_amendment: NetworkPolicyAmendment,
     },
     #[serde(rename = "decline")]

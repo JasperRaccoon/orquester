@@ -6,12 +6,14 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::MergeStrategy;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ConfigValueWriteParams {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub key_path: String,
     pub value: JsonValue,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub merge_strategy: MergeStrategy,
     /// Path to the config file to write; defaults to the user's `config.toml` when omitted.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub file_path: Option<Option<String>>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub expected_version: Option<Option<String>>,
 }

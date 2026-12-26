@@ -6,7 +6,9 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ExternalAgentCo
 #[serde(rename_all = "camelCase", default)]
 pub struct ExternalAgentConfigImportHistoryRecordParams {
     /// Opaque provider identifier for the externally completed import.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub provider_id: String,
     /// Completed results grouped by imported item type.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub item_type_results: Vec<ExternalAgentConfigImportHistoryRecordTypeResultParams>,
 }

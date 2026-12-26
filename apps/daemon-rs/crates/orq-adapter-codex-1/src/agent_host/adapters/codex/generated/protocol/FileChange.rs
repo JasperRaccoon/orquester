@@ -7,18 +7,19 @@ use ::serde_json::Value;
 pub enum FileChange {
     #[serde(rename = "add")]
     Add {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         content: String,
     },
     #[serde(rename = "delete")]
     Delete {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         content: String,
     },
     #[serde(rename = "update")]
     Update {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         unified_diff: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         move_path: Option<String>,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

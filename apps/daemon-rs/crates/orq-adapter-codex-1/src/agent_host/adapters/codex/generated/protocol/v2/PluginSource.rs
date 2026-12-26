@@ -8,24 +8,29 @@ use crate::agent_host::adapters::codex::generated::protocol::AbsolutePathBuf;
 pub enum PluginSource {
     #[serde(rename = "local")]
     Local {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: AbsolutePathBuf,
     },
     #[serde(rename = "git")]
     Git {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         url: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         ref_name: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         sha: Option<String>,
     },
     #[serde(rename = "npm")]
     Npm {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         package: String,
         /// Optional npm version or version range.
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         version: Option<String>,
         /// Optional HTTPS registry URL. Authentication stays in the user's npm config.
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         registry: Option<String>,
     },
     #[serde(rename = "remote")]

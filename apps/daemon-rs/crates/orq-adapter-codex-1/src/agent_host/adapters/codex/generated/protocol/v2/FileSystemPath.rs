@@ -9,17 +9,17 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::FileSystemSpeci
 pub enum FileSystemPath {
     #[serde(rename = "path")]
     Path {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: LegacyAppPathString,
     },
     #[serde(rename = "glob_pattern")]
     GlobPattern {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         pattern: String,
     },
     #[serde(rename = "special")]
     Special {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         value: FileSystemSpecialPath,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

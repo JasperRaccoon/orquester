@@ -5,7 +5,10 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ExternalAgentDe
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExternalAgentDetectedConnectorCandidate {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub session_count: i64,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub source: ExternalAgentDetectedConnectorSource,
 }

@@ -7,8 +7,9 @@ use ::serde_json::Value;
 pub enum ImageGenerationFailure {
     #[serde(rename = "usageLimitExceeded")]
     UsageLimitExceeded {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         limit_id: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         resets_at: Option<i64>,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

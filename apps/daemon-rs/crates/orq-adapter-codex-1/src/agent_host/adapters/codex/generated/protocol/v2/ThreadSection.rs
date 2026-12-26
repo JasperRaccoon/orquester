@@ -7,9 +7,12 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ThreadSectionAp
 #[serde(default)]
 pub struct ThreadSection {
     /// Opaque UUIDv7 identity that remains stable when the section is renamed.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub id: String,
     /// The current user-visible section name.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: String,
     /// Optional appearance synchronized across clients.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub appearance: Option<ThreadSectionAppearance>,
 }

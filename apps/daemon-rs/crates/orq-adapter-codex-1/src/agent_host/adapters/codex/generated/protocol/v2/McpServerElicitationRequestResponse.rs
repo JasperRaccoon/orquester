@@ -6,6 +6,7 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::McpServerElicit
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpServerElicitationRequestResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub action: McpServerElicitationAction,
     /// Structured user input for accepted elicitations, mirroring RMCP `CreateElicitationResult`.
     ///

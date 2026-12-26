@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{BedrockAwsProf
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BedrockDiscoverResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub profiles: Vec<BedrockAwsProfile>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub environment_credentials: Vec<BedrockEnvironmentCredential>,
 }

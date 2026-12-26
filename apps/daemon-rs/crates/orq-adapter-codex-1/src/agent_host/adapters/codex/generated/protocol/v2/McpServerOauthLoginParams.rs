@@ -5,14 +5,15 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::McpServerOauthC
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpServerOauthLoginParams {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: String,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<Option<String>>,
     /// Registration strategy for this login only; omission selects automatic discovery.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub client_registration: Option<Option<McpServerOauthClientRegistration>>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub scopes: Option<Option<Vec<String>>>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<Option<i64>>,
 }

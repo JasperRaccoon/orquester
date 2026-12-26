@@ -6,6 +6,7 @@ use crate::agent_host::adapters::codex::generated::protocol::serde_json::JsonVal
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ResponseUsageMetadata {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub amount: Option<String>,
     pub metadata: Option<JsonValue>,
 }

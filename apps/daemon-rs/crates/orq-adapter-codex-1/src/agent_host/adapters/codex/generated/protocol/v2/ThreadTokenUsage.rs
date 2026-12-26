@@ -5,7 +5,10 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::TokenUsageBreak
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadTokenUsage {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub total: TokenUsageBreakdown,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub last: TokenUsageBreakdown,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub model_context_window: Option<i64>,
 }

@@ -26,10 +26,12 @@ pub enum CodexErrorInfo {
     MisalignmentPolicyViolation,
     #[serde(rename = "httpConnectionFailed")]
     HttpConnectionFailed {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         http_status_code: Option<i64>,
     },
     #[serde(rename = "responseStreamConnectionFailed")]
     ResponseStreamConnectionFailed {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         http_status_code: Option<i64>,
     },
     #[serde(rename = "internalServerError")]
@@ -44,15 +46,17 @@ pub enum CodexErrorInfo {
     SandboxError,
     #[serde(rename = "responseStreamDisconnected")]
     ResponseStreamDisconnected {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         http_status_code: Option<i64>,
     },
     #[serde(rename = "responseTooManyFailedAttempts")]
     ResponseTooManyFailedAttempts {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         http_status_code: Option<i64>,
     },
     #[serde(rename = "activeTurnNotSteerable")]
     ActiveTurnNotSteerable {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         turn_kind: NonSteerableTurnKind,
     },
     #[serde(rename = "other")]

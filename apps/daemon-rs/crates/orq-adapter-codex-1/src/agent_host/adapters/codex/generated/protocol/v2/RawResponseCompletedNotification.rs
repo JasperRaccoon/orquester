@@ -7,9 +7,14 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{ResponseUsageM
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RawResponseCompletedNotification {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub thread_id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub turn_id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub response_id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub usage: Option<TokenUsageBreakdown>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub usage_metadata: Option<ResponseUsageMetadata>,
 }

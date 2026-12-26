@@ -11,23 +11,23 @@ pub enum SandboxPolicy {
     DangerFullAccess,
     #[serde(rename = "readOnly")]
     ReadOnly {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         network_access: bool,
     },
     #[serde(rename = "externalSandbox")]
     ExternalSandbox {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         network_access: NetworkAccess,
     },
     #[serde(rename = "workspaceWrite")]
     WorkspaceWrite {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         writable_roots: Vec<AbsolutePathBuf>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         network_access: bool,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         exclude_tmpdir_env_var: bool,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         exclude_slash_tmp: bool,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

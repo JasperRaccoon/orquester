@@ -5,5 +5,6 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ThreadUnsubscri
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThreadUnsubscribeResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub status: ThreadUnsubscribeStatus,
 }

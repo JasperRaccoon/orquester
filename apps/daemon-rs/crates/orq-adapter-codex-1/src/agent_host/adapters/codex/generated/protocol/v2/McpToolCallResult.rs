@@ -6,6 +6,7 @@ use crate::agent_host::adapters::codex::generated::protocol::serde_json::JsonVal
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpToolCallResult {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub content: Vec<JsonValue>,
     pub structured_content: Option<JsonValue>,
     #[serde(rename = "_meta")]

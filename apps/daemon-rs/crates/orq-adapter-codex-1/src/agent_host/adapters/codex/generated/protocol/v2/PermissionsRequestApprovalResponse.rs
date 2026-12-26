@@ -5,9 +5,11 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{GrantedPermiss
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PermissionsRequestApprovalResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub permissions: GrantedPermissionProfile,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub scope: PermissionGrantScope,
     /// Review every subsequent command in this turn before normal sandboxed execution.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub strict_auto_review: Option<bool>,
 }

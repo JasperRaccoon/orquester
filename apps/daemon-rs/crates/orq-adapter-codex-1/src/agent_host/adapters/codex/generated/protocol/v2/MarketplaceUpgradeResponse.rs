@@ -6,7 +6,10 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::MarketplaceUpgr
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MarketplaceUpgradeResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub selected_marketplaces: Vec<String>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub upgraded_roots: Vec<AbsolutePathBuf>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub errors: Vec<MarketplaceUpgradeErrorInfo>,
 }

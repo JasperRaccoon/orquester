@@ -5,8 +5,12 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::AllowDenyRequir
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrowserUseOriginPolicyConfig {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub access: Option<AllowDenyRequirement>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub downloads: Option<AllowDenyRequirement>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub uploads: Option<AllowDenyRequirement>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub full_cdp_access: Option<AllowDenyRequirement>,
 }

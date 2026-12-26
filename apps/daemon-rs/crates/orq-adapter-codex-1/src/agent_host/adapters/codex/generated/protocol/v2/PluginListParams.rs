@@ -8,13 +8,13 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::PluginListMarke
 pub struct PluginListParams {
     /// Optional working directories used to discover repo marketplaces. When omitted,
     /// only home-scoped marketplaces and the official curated marketplace are considered.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub cwds: Option<Option<Vec<AbsolutePathBuf>>>,
     /// Optional marketplace kind filter. When omitted, only local marketplaces are queried, plus
     /// the default remote catalog when enabled by feature flag.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub marketplace_kinds: Option<Option<Vec<PluginListMarketplaceKind>>>,
     /// Whether the client requests a fresh remote plugin catalog fetch.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub force_refetch: Option<bool>,
 }

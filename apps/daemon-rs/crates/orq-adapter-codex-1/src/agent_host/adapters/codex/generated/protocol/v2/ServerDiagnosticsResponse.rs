@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{ServerDiagnost
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerDiagnosticsResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub process: ServerDiagnosticsProcess,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub gauges: Vec<ServerDiagnosticsGauge>,
 }

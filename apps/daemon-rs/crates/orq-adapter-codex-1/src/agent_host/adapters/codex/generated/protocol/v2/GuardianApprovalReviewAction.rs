@@ -9,67 +9,71 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{GuardianComman
 pub enum GuardianApprovalReviewAction {
     #[serde(rename = "command")]
     Command {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         source: GuardianCommandSource,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         command: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         cwd: LegacyAppPathString,
     },
     #[serde(rename = "execve")]
     Execve {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         source: GuardianCommandSource,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         program: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         argv: Vec<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         cwd: AbsolutePathBuf,
     },
     #[serde(rename = "writeStdin")]
     WriteStdin {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         approval_id: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         process_id: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         stdin: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         cwd: LegacyAppPathString,
     },
     #[serde(rename = "applyPatch")]
     ApplyPatch {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         cwd: LegacyAppPathString,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         files: Vec<LegacyAppPathString>,
     },
     #[serde(rename = "networkAccess")]
     NetworkAccess {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         target: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         host: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         protocol: NetworkApprovalProtocol,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         port: i64,
     },
     #[serde(rename = "mcpToolCall")]
     McpToolCall {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         server: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         tool_name: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         connector_id: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         connector_name: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         tool_title: Option<String>,
     },
     #[serde(rename = "requestPermissions")]
     RequestPermissions {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         reason: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         permissions: RequestPermissionProfile,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

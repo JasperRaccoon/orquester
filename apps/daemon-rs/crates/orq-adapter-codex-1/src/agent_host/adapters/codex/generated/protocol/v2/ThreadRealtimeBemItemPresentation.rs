@@ -12,7 +12,7 @@ pub enum ThreadRealtimeBemItemPresentation {
     InlineMarkdown,
     #[serde(rename = "inlineVisualization")]
     InlineVisualization {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         index: i64,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

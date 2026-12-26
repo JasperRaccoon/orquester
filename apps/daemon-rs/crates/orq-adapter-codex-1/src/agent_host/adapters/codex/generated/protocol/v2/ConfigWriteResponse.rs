@@ -6,9 +6,13 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{OverriddenMeta
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ConfigWriteResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub status: WriteStatus,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub version: String,
     /// Canonical path to the config file that was written.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub file_path: AbsolutePathBuf,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub overridden_metadata: Option<OverriddenMetadata>,
 }

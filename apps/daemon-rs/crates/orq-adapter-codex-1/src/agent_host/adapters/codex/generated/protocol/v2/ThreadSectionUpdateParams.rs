@@ -7,10 +7,12 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ThreadSectionAp
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadSectionUpdateParams {
     /// The stable, server-generated identity of the section to update.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub section_id: String,
     /// The updated user-visible name of the section.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: String,
     /// Omit to preserve appearance, use `null` to clear it, or provide a replacement.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub appearance: Option<Option<ThreadSectionAppearance>>,
 }

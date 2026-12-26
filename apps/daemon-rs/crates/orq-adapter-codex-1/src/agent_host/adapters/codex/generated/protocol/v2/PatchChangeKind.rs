@@ -19,6 +19,7 @@ pub enum PatchChangeKind {
     },
     #[serde(rename = "update")]
     Update {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         move_path: Option<String>,
         /// What this build does not know, as it came.
         #[serde(flatten)]

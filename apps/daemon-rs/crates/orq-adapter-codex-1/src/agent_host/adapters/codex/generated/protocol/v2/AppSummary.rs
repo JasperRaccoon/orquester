@@ -5,9 +5,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSummary {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub description: Option<String>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub install_url: Option<String>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub category: Option<String>,
 }

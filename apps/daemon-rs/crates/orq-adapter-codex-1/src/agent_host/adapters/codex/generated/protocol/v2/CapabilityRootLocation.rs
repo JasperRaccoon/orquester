@@ -8,10 +8,10 @@ use ::serde_json::Value;
 pub enum CapabilityRootLocation {
     #[serde(rename = "environment")]
     Environment {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         environment_id: String,
         /// Absolute path for the root in the selected environment.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

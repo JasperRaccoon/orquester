@@ -11,23 +11,23 @@ pub enum ThreadRealtimeItemType {
     RealtimeSessionStarted,
     #[serde(rename = "transcriptSegment")]
     TranscriptSegment {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         role: ThreadRealtimeTranscriptRole,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text: String,
     },
     #[serde(rename = "bemItemPromoted")]
     BemItemPromoted {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         turn_id: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         item_id: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         presentation: ThreadRealtimeBemItemPresentation,
     },
     #[serde(rename = "realtimeSessionClosed")]
     RealtimeSessionClosed {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         outcome: ThreadRealtimeSessionOutcome,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.
@@ -44,7 +44,9 @@ impl Default for ThreadRealtimeItemType {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadRealtimeItem {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub realtime_session_id: String,
     #[serde(flatten)]
     pub r#type: ThreadRealtimeItemType,

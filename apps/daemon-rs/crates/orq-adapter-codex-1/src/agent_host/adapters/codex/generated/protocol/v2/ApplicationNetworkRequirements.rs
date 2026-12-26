@@ -7,6 +7,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::NetworkDomainPe
 #[serde(default)]
 pub struct ApplicationNetworkRequirements {
     /// When enabled, only explicitly allowed exact domains may be contacted.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub enabled: bool,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub domains: IndexMap<String, NetworkDomainPermission>,
 }

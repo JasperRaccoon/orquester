@@ -9,10 +9,15 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct PluginReconcileChangedPlugin {
     /// Local plugin ID (`name@marketplace`), matching `PluginSummary.id`.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub has_mcps: bool,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub has_apps: bool,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub has_hooks: bool,
     /// Whether either bundle declares skill roots; not a validated inventory of enabled skills.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub has_skills: bool,
 }

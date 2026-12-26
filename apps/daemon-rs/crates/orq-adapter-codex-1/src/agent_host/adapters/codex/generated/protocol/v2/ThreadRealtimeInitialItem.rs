@@ -6,6 +6,8 @@ use crate::agent_host::adapters::codex::generated::protocol::ConversationTextRol
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThreadRealtimeInitialItem {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub role: ConversationTextRole,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub text: String,
 }

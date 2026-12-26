@@ -4,7 +4,8 @@
 //! with its barrels); those crates need `indexmap.workspace = true` and a `pub mod` chain like the one below.
 //!
 //! How they read a frame. The daemon never validates one (TS only casts), so these types are lenient:
-//! - an absent field is its type's default, and `T | null` cannot tell an absent key from `null`;
+//! - an absent field, and one that does not read as its type, is the type's default (`lenient.rs`); `T | null` cannot tell
+//!   an absent key from `null`;
 //! - a string union keeps a value it does not know in `Unrecognized(String)`, an object union in `Unrecognized(Value)`;
 //! - a key this build does not know is dropped, except in the types that are passed on as they came (`extra`).
 //!
@@ -14,6 +15,8 @@
 mod string_enum;
 #[doc(hidden)]
 pub use string_enum::__serde;
+#[doc(hidden)]
+pub mod lenient;
 
 pub mod agent_host {
     pub mod adapters {

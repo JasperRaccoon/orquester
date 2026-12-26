@@ -7,13 +7,18 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{AutoReviewDeci
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ItemGuardianApprovalReviewCompletedNotification {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub thread_id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub turn_id: String,
     /// Unix timestamp (in milliseconds) when this review started.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub started_at_ms: i64,
     /// Unix timestamp (in milliseconds) when this review completed.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub completed_at_ms: i64,
     /// Stable identifier for this review.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub review_id: String,
     /// Identifier for the reviewed item or tool call when one exists.
     ///
@@ -28,8 +33,12 @@ pub struct ItemGuardianApprovalReviewCompletedNotification {
     /// target_item_id set to the CommandExecution item would be misleading
     /// because the review is about the network call, not the command execution.
     /// Therefore, target_item_id is set to None for network policy reviews.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub target_item_id: Option<String>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub decision_source: AutoReviewDecisionSource,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub review: GuardianApprovalReview,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub action: GuardianApprovalReviewAction,
 }

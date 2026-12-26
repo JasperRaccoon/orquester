@@ -5,5 +5,6 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::AddCreditsNudge
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SendAddCreditsNudgeEmailParams {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub credit_type: AddCreditsNudgeCreditType,
 }

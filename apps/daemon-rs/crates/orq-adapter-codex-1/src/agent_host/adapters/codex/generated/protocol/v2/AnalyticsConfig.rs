@@ -6,6 +6,7 @@ use indexmap::IndexMap;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnalyticsConfig {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub enabled: Option<bool>,
     /// Every other key.
     #[serde(flatten)]

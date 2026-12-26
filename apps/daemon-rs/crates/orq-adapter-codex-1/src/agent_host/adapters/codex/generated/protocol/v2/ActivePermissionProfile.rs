@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 pub struct ActivePermissionProfile {
     /// Identifier from `default_permissions` or the implicit built-in default,
     /// such as `:workspace` or a user-defined `[permissions.<id>]` profile.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub id: String,
     /// Parent profile identifier from the selected permissions profile's
     /// `extends` setting, when present.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub extends: Option<String>,
 }

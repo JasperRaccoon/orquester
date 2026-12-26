@@ -10,16 +10,16 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{HookEventName,
 pub enum HookMetadataHandlerType {
     #[serde(rename = "command")]
     Command {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         command: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         r#async: bool,
     },
     #[serde(rename = "mcpTool")]
     McpTool {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         server: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         tool: String,
     },
     #[serde(rename = "prompt")]
@@ -39,21 +39,35 @@ impl Default for HookMetadataHandlerType {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HookMetadata {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub key: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub event_name: HookEventName,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub matcher: Option<String>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub timeout_sec: i64,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub status_message: Option<String>,
     /// Configured `additionalContext` spill threshold.
     /// `null` uses 2,500 tokens; `0` disables spilling.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub additional_context_limit: Option<i64>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub source_path: AbsolutePathBuf,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub source: HookSource,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub plugin_id: Option<String>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub display_order: i64,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub enabled: bool,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub is_managed: bool,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub current_hash: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub trust_status: HookTrustStatus,
     #[serde(flatten)]
     pub handler_type: HookMetadataHandlerType,

@@ -12,6 +12,7 @@ pub enum FileSystemSpecialPath {
     Minimal,
     #[serde(rename = "project_roots")]
     ProjectRoots {
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         subpath: Option<LegacyAppPathString>,
     },
     #[serde(rename = "tmpdir")]
@@ -20,8 +21,9 @@ pub enum FileSystemSpecialPath {
     SlashTmp,
     #[serde(rename = "unknown")]
     Unknown {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         subpath: Option<LegacyAppPathString>,
     },
     /// A `kind` this build does not know, or a member that does not read as its own: the object as it came.

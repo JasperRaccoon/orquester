@@ -6,6 +6,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{AllowDenyRequi
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ComputerUseWindowsConfig {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub aumids: Option<IndexMap<String, AllowDenyRequirement>>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub exes: Option<Vec<ComputerUseWindowsExeConfig>>,
 }

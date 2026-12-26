@@ -11,12 +11,15 @@ pub enum SubAgentSource {
     Compact,
     #[serde(rename = "thread_spawn")]
     ThreadSpawn {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         parent_thread_id: ThreadId,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         depth: i64,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         agent_path: Option<AgentPath>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         agent_nickname: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         agent_role: Option<String>,
     },
     #[serde(rename = "memory_consolidation")]

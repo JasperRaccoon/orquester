@@ -7,8 +7,9 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::EnvironmentStat
 #[serde(default)]
 pub struct EnvironmentStatusResponse {
     /// Current status observed without starting or recovering the environment.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub status: EnvironmentStatusKind,
     /// Human-readable detail for `disconnected` and `unknown`; omitted for other statuses.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

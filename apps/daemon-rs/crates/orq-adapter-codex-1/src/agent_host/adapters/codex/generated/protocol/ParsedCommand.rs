@@ -7,33 +7,36 @@ use ::serde_json::Value;
 pub enum ParsedCommand {
     #[serde(rename = "read")]
     Read {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         cmd: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         name: String,
         /// (Best effort) Path to the file being read by the command. When
         /// possible, this is an absolute path, though when relative, it should
         /// be resolved against the `cwd`` that will be used to run the command
         /// to derive the absolute path.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: String,
     },
     #[serde(rename = "list_files")]
     ListFiles {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         cmd: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: Option<String>,
     },
     #[serde(rename = "search")]
     Search {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         cmd: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         query: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: Option<String>,
     },
     #[serde(rename = "unknown")]
     Unknown {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         cmd: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

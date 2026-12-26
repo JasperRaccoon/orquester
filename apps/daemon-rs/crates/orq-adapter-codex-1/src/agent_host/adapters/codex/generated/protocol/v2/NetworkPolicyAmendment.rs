@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::NetworkPolicyRu
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NetworkPolicyAmendment {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub host: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub action: NetworkPolicyRuleAction,
 }

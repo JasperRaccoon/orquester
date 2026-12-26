@@ -8,24 +8,24 @@ use crate::agent_host::adapters::codex::generated::protocol::ImageDetail;
 pub enum ContentItem {
     #[serde(rename = "input_text")]
     InputText {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text: String,
     },
     #[serde(rename = "input_image")]
     InputImage {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         image_url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
         detail: Option<ImageDetail>,
     },
     #[serde(rename = "input_audio")]
     InputAudio {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         audio_url: String,
     },
     #[serde(rename = "output_text")]
     OutputText {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

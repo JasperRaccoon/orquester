@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct ThreadSearchTextRange {
     /// Inclusive UTF-16 code-unit offset.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub start: i64,
     /// Exclusive UTF-16 code-unit offset.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub end: i64,
 }

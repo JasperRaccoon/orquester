@@ -6,15 +6,15 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::McpServerStatus
 #[serde(rename_all = "camelCase", default)]
 pub struct ListMcpServerStatusParams {
     /// Opaque pagination cursor returned by a previous call.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Option<String>>,
     /// Optional page size; defaults to a server-defined value.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub limit: Option<Option<i64>>,
     /// Controls how much MCP inventory data to fetch for each server.
     /// Defaults to `Full` when omitted.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub detail: Option<Option<McpServerStatusDetail>>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<Option<String>>,
 }

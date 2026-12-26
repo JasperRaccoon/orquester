@@ -6,7 +6,10 @@ use crate::agent_host::adapters::codex::generated::protocol::ReasoningEffort;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub model: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub reasoning_effort: Option<ReasoningEffort>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub developer_instructions: Option<String>,
 }

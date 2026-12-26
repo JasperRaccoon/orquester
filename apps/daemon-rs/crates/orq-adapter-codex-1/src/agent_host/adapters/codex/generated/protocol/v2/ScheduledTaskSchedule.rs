@@ -8,25 +8,26 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ScheduledTaskWe
 pub enum ScheduledTaskSchedule {
     #[serde(rename = "hourly")]
     Hourly {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         interval_hours: i64,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         days: Option<Vec<ScheduledTaskWeekday>>,
     },
     #[serde(rename = "daily")]
     Daily {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         time: String,
     },
     #[serde(rename = "weekdays")]
     Weekdays {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         time: String,
     },
     #[serde(rename = "weekly")]
     Weekly {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         days: Vec<ScheduledTaskWeekday>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         time: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::RemoteControlCl
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RemoteControlClientsListResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub data: Vec<RemoteControlClient>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub next_cursor: Option<String>,
 }

@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelServiceTier {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub description: String,
 }

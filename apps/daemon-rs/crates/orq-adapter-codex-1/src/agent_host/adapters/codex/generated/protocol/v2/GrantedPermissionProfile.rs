@@ -5,8 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{AdditionalFile
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GrantedPermissionProfile {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub network: Option<AdditionalNetworkPermissions>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub file_system: Option<AdditionalFileSystemPermissions>,
 }

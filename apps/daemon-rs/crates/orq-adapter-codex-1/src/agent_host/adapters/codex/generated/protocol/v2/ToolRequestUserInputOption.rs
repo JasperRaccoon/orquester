@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolRequestUserInputOption {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub label: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub description: String,
 }

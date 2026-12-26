@@ -7,7 +7,9 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::CapabilityRootL
 #[serde(default)]
 pub struct SelectedCapabilityRoot {
     /// Stable identifier supplied by the capability selection platform.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub id: String,
     /// Where the selected root can be resolved.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub location: CapabilityRootLocation,
 }

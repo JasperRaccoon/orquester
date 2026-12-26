@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ConfigLayerSour
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConfigLayerMetadata {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: ConfigLayerSource,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub version: String,
 }

@@ -9,22 +9,22 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{UserVerificati
 pub enum UserVerificationErrorDetails {
     #[serde(rename = "invalidRequest")]
     InvalidRequest {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         reason: UserVerificationInvalidRequestReason,
     },
     #[serde(rename = "unavailable")]
     Unavailable {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         reason: UserVerificationUnavailableReason,
     },
     #[serde(rename = "cancelled")]
     Cancelled {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         reason: UserVerificationCancellationReason,
     },
     #[serde(rename = "failed")]
     Failed {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         reason: UserVerificationFailureReason,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::HookOutputEntry
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HookOutputEntry {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub kind: HookOutputEntryKind,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub text: String,
 }

@@ -7,17 +7,17 @@ use ::serde_json::Value;
 pub enum DynamicToolCallOutputContentItem {
     #[serde(rename = "inputText")]
     InputText {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text: String,
     },
     #[serde(rename = "inputImage")]
     InputImage {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         image_url: String,
     },
     #[serde(rename = "inputAudio")]
     InputAudio {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         audio_url: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

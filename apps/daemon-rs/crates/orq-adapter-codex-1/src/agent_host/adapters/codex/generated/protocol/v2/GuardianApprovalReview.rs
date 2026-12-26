@@ -8,8 +8,12 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::{GuardianApprov
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GuardianApprovalReview {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub status: GuardianApprovalReviewStatus,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub risk_level: Option<GuardianRiskLevel>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub user_authorization: Option<GuardianUserAuthorization>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub rationale: Option<String>,
 }

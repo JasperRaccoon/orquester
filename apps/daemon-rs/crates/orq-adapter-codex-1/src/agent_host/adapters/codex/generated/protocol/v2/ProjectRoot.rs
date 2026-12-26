@@ -5,5 +5,6 @@ use crate::agent_host::adapters::codex::generated::protocol::AbsolutePathBuf;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectRoot {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub path: AbsolutePathBuf,
 }

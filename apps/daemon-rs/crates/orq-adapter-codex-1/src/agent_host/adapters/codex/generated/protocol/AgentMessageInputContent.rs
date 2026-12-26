@@ -7,12 +7,12 @@ use ::serde_json::Value;
 pub enum AgentMessageInputContent {
     #[serde(rename = "input_text")]
     InputText {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text: String,
     },
     #[serde(rename = "encrypted_content")]
     EncryptedContent {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         encrypted_content: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

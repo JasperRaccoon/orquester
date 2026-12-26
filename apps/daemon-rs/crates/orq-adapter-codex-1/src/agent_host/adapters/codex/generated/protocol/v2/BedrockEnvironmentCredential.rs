@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::AwsCredentialTy
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BedrockEnvironmentCredential {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub r#type: AwsCredentialType,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub region: Option<String>,
 }

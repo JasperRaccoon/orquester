@@ -6,7 +6,10 @@ use crate::agent_host::adapters::codex::generated::protocol::LegacyAppPathString
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadEnvironment {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub environment_id: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub cwd: LegacyAppPathString,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub runtime_workspace_roots: Vec<LegacyAppPathString>,
 }

@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::MemoryCitationE
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MemoryCitation {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub entries: Vec<MemoryCitationEntry>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub thread_ids: Vec<String>,
 }

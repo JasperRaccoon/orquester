@@ -5,5 +5,6 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ConsumeAccountR
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConsumeAccountRateLimitResetCreditResponse {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub outcome: ConsumeAccountRateLimitResetCreditOutcome,
 }

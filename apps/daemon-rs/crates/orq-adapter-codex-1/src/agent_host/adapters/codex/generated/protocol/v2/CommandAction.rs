@@ -8,11 +8,11 @@ use crate::agent_host::adapters::codex::generated::protocol::LegacyAppPathString
 pub enum CommandAction {
     #[serde(rename = "read")]
     Read {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         command: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         name: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: LegacyAppPathString,
         /// What this build does not know, as it came.
         #[serde(flatten)]
@@ -20,8 +20,9 @@ pub enum CommandAction {
     },
     #[serde(rename = "listFiles")]
     ListFiles {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         command: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: Option<String>,
         /// What this build does not know, as it came.
         #[serde(flatten)]
@@ -29,9 +30,11 @@ pub enum CommandAction {
     },
     #[serde(rename = "search")]
     Search {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         command: String,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         query: Option<String>,
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         path: Option<String>,
         /// What this build does not know, as it came.
         #[serde(flatten)]
@@ -39,7 +42,7 @@ pub enum CommandAction {
     },
     #[serde(rename = "unknown")]
     Unknown {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         command: String,
         /// What this build does not know, as it came.
         #[serde(flatten)]

@@ -5,8 +5,12 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ScheduledTaskSc
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScheduledTaskSummary {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub key: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub prompt: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub schedule: ScheduledTaskSchedule,
 }

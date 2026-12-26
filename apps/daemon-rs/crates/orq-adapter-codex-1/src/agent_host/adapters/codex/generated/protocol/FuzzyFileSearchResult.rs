@@ -6,10 +6,16 @@ use crate::agent_host::adapters::codex::generated::protocol::FuzzyFileSearchMatc
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FuzzyFileSearchResult {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub root: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub path: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub match_type: FuzzyFileSearchMatchType,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub file_name: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub score: i64,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub indices: Option<Vec<i64>>,
 }

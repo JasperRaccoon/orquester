@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::{ClientInfo, Initia
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct InitializeParams {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub client_info: ClientInfo,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub capabilities: Option<InitializeCapabilities>,
 }

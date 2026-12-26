@@ -6,6 +6,8 @@ use crate::agent_host::adapters::codex::generated::protocol::{ModeKind, Settings
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CollaborationMode {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub mode: ModeKind,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub settings: Settings,
 }

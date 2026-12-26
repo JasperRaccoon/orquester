@@ -5,6 +5,7 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ChatgptAuthToke
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatgptAuthTokensRefreshParams {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub reason: ChatgptAuthTokensRefreshReason,
     /// Workspace/account identifier that Codex was previously using.
     ///
@@ -13,6 +14,6 @@ pub struct ChatgptAuthTokensRefreshParams {
     ///
     /// This may be `null` when the prior auth state did not include a workspace
     /// identifier (`chatgpt_account_id`).
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub previous_account_id: Option<Option<String>>,
 }

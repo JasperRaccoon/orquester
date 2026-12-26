@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::TurnPlanStepSta
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TurnPlanStep {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub step: String,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub status: TurnPlanStepStatus,
 }

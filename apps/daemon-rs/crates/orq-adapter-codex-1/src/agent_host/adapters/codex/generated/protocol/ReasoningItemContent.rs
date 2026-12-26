@@ -7,12 +7,12 @@ use ::serde_json::Value;
 pub enum ReasoningItemContent {
     #[serde(rename = "reasoning_text")]
     ReasoningText {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text: String,
     },
     #[serde(rename = "text")]
     Text {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         text: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

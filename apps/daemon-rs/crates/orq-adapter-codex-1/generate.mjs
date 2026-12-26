@@ -32,6 +32,9 @@ const EXTRA = new Set(["v2/FileUpdateChange", "v2/PatchChangeKind", "v2/CommandA
 // Unions whose members the adapter hands around by themselves (`Extract<ThreadItem, {type: …}>`): a struct per member.
 const MEMBER_STRUCTS = new Set(["v2/ThreadItem"]);
 
+// A permission grant is read whole or not at all: a command prefix that lost a word allows more than what was proposed.
+const GRANTS = new Set(["ExecPolicyAmendment"]);
+
 const K = ts.SyntaxKind;
 const unparen = n => ts.isParenthesizedTypeNode(n) ? unparen(n.type) : n;
 const literal = n => ts.isLiteralTypeNode(n) && ts.isStringLiteral(n.literal) ? n.literal.text : null;
@@ -92,7 +95,8 @@ function generate(rel) {
     return `Option<${rest.length === 1 ? typeOf(rest[0], owner, field, name) : typeOf(ts.factory.createUnionTypeNode(rest), owner, field, name)}>`;
   }
   // The fields of an object type. `defaults`: they carry their own `#[serde(default)]` (an enum has no container-wide one).
-  function fields(members, owner, { pad, vis, defaults, camel, base, extra }) {
+  // `exact`: a field that does not read fails its object, which is then tried as another member of its union.
+  function fields(members, owner, { pad, vis, defaults, camel, base, extra, exact = false }) {
     let o = "";
     for (const m of members) {
       if (m.type.kind === K.UndefinedKeyword) continue; // the key is never there
@@ -100,10 +104,14 @@ function generate(rel) {
       const maybe = undef && undef.length < m.type.types.length, optional = !!m.questionToken || maybe;
       let t = nullable(maybe ? (undef.length === 1 ? undef[0] : ts.factory.createUnionTypeNode(undef)) : m.type, owner, k, base + pascal(k));
       if ((camel ? serdeCamel(snake(k)) : snake(k)) !== k) attrs.push(`rename = "${k}"`);
-      if (optional) {
-        if (t.startsWith("Option<")) attrs.push("default", `with = "rt::serde_ext::double_option"`); else if (defaults) attrs.push("default");
-        attrs.push(`skip_serializing_if = "Option::is_none"`); t = `Option<${t}>`;
-      } else if (defaults && !t.startsWith("Option<")) attrs.push("default");
+      const double = optional && t.startsWith("Option<"), any = /^(Option<)?(Json)?Value>?$/.test(t); // `any`: always reads
+      if (exact && double) throw new Error(`${rel}: ${owner}.${k}: a union member told apart by shape has a \`?: T | null\``);
+      const grant = GRANTS.has(t.replace(/^Option<|>$/g, "")); // in a union's arm: read as `exact`, so an odd arm is kept as it came
+      if (grant && !double && !defaults) throw new Error(`${rel}: ${owner}.${k}: a grant that is neither an arm's nor nullable`);
+      if (defaults && !grant) attrs.push("default");
+      if (grant && double) attrs.push(`deserialize_with = "crate::lenient::nullable_whole"`);
+      else if (!exact && !grant && (double || !any)) attrs.push(`deserialize_with = "crate::lenient::${double ? "nullable" : "field"}"`);
+      if (optional) { attrs.push(`skip_serializing_if = "Option::is_none"`); t = `Option<${t}>`; }
       o += docs(m, pad) + (attrs.length ? `${pad}#[serde(${attrs.join(", ")})]\n` : "") + `${pad}${vis}${id}: ${t},\n`;
     }
     if (extra) { usesValue = true; o += `${pad}/// What this build does not know, as it came.\n${pad}#[serde(flatten)]\n${pad}${vis}extra: ::serde_json::Map<String, Value>,\n`; }
@@ -116,7 +124,7 @@ function generate(rel) {
   function struct(name, list, doc, flat = "", extra = false, byShape = false) {
     const camel = isCamel(list);
     const serde = [...(camel ? [`rename_all = "camelCase"`] : []), ...(byShape ? [] : strict(name) ? ["deny_unknown_fields"] : ["default"])];
-    const body = fields(list, name, { pad: "    ", vis: "pub ", defaults: false, camel, base: name, extra });
+    const body = fields(list, name, { pad: "    ", vis: "pub ", defaults: false, camel, base: name, extra, exact: byShape || strict(name) });
     push(`${doc}#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]\n${serde.length ? `#[serde(${serde.join(", ")})]\n` : ""}pub struct ${name} {\n${body}${flat}}\n`);
   }
   function tagged(name, parts, doc) { // [{ key, value, members, inner }]
@@ -207,7 +215,7 @@ function generate(rel) {
   const from = new Map();
   for (const [t, f] of used) { const c = map.get(f)?.crate; if (!c) throw new Error(`${rel}: ${f} is not in PORTMAP`); const at = `${c === crate ? "crate" : c.replaceAll("-", "_")}::${RUST}`, d = path.dirname(f) === "." ? "" : "::" + path.dirname(f); from.set(at + d, [...(from.get(at + d) ?? []), t]); }
   for (const [p, names] of [...from].sort()) head += names.length === 1 ? `use ${p}::${names[0]};\n` : `use ${p}::{${names.sort().join(", ")}};\n`;
-  if (crate !== "orq-adapter-codex-1") body = body.replace(/^crate::(string_enum|literal_enum)!/gm, "orq_adapter_codex_1::$1!");
+  if (crate !== "orq-adapter-codex-1") body = body.replace(/^crate::(string_enum|literal_enum)!/gm, "orq_adapter_codex_1::$1!").replaceAll(`"crate::lenient::`, `"orq_adapter_codex_1::lenient::`);
   return `${head}\n${body}`;
 }
 

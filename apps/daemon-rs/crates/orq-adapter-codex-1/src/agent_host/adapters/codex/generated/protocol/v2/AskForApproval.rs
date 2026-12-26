@@ -10,15 +10,15 @@ pub enum AskForApproval {
     OnRequest,
     #[serde(rename = "granular")]
     Granular {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         sandbox_approval: bool,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         rules: bool,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         skill_approval: bool,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         request_permissions: bool,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         mcp_elicitations: bool,
     },
     #[serde(rename = "never")]

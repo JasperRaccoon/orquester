@@ -9,54 +9,55 @@ pub enum ConfigLayerSource {
     #[serde(rename = "packagedDefaults")]
     PackagedDefaults {
         /// Path to the packaged default configuration file.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         file: AbsolutePathBuf,
     },
     #[serde(rename = "mdm")]
     Mdm {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         domain: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         key: String,
     },
     #[serde(rename = "system")]
     System {
         /// This is the path to the system config.toml file, though it is not
         /// guaranteed to exist.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         file: AbsolutePathBuf,
     },
     #[serde(rename = "enterpriseManaged")]
     EnterpriseManaged {
         /// Stable identifier for the delivered layer.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         id: String,
         /// Admin-facing name for the delivered layer. This is surfaced in
         /// diagnostics so users know which cloud layer needs administrator
         /// attention.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         name: String,
     },
     #[serde(rename = "user")]
     User {
         /// This is the path to the user's config.toml file, though it is not
         /// guaranteed to exist.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         file: AbsolutePathBuf,
         /// Name of the selected profile-v2 config layered on top of the base
         /// user config, when this layer represents one.
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         profile: Option<String>,
     },
     #[serde(rename = "project")]
     Project {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         dot_codex_folder: AbsolutePathBuf,
     },
     #[serde(rename = "sessionFlags")]
     SessionFlags,
     #[serde(rename = "legacyManagedConfigTomlFromFile")]
     LegacyManagedConfigTomlFromFile {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         file: AbsolutePathBuf,
     },
     #[serde(rename = "legacyManagedConfigTomlFromMdm")]

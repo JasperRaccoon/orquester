@@ -14,7 +14,7 @@ pub enum ThreadStatus {
     SystemError,
     #[serde(rename = "active")]
     Active {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         active_flags: Vec<ThreadActiveFlag>,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

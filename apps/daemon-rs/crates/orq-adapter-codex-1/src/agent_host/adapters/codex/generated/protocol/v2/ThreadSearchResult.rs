@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::Thread;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThreadSearchResult {
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub thread: Thread,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub snippet: String,
 }

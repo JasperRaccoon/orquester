@@ -11,10 +11,13 @@ pub struct PluginReconcileResponse {
     /// Plugins affected by bundle changes, enablement changes, or removals.
     /// Installed-state changes compare against the previous cached snapshot, including
     /// cached reinstalls. Removal hints survive cache cleanup failures; unchanged plugins are omitted.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub changed_plugins: Vec<PluginReconcileChangedPlugin>,
     /// Backend remote plugin IDs whose bundle or identity update failed.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub failed_remote_plugin_ids: Vec<String>,
     /// Subset of failures for which the requested bundle could not be materialized.
     /// A previously cached version may still be available.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub failed_materialization_remote_plugin_ids: Vec<String>,
 }

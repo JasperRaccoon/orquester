@@ -9,19 +9,20 @@ pub enum ReviewTarget {
     UncommittedChanges,
     #[serde(rename = "baseBranch")]
     BaseBranch {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         branch: String,
     },
     #[serde(rename = "commit")]
     Commit {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         sha: String,
         /// Optional human-readable label (e.g., commit subject) for UIs.
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         title: Option<String>,
     },
     #[serde(rename = "custom")]
     Custom {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::lenient::field")]
         instructions: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

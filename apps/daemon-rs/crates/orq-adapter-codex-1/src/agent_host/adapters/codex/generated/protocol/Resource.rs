@@ -8,17 +8,19 @@ use crate::agent_host::adapters::codex::generated::protocol::serde_json::JsonVal
 pub struct Resource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotations: Option<JsonValue>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub size: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub uri: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::lenient::field", skip_serializing_if = "Option::is_none")]
     pub icons: Option<Vec<JsonValue>>,
     #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
     pub _meta: Option<JsonValue>,

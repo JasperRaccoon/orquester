@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct CommandExecTerminalSize {
     /// Terminal height in character cells.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub rows: i64,
     /// Terminal width in character cells.
+    #[serde(deserialize_with = "crate::lenient::field")]
     pub cols: i64,
 }
