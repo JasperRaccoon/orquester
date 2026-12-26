@@ -2912,6 +2912,9 @@ dependencies = [
 name = "orq-desktops-automation-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "orq-desktops-x11-1",
@@ -2919,6 +2922,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
@@ -3946,6 +3950,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "fastify",
+ "futures",
  "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
