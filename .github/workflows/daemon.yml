@@ -79,7 +79,14 @@ jobs:
           export RUST_ROOT=/opt/rust DAEMON_BUILD_DIR="$WORK/daemon"
           bash "$repo/deploy/install-rust.sh"
           bash "$repo/deploy/build-daemon.sh" "$repo"
-          node "$repo/deploy/lib/prebuilt-daemon.mjs" pack "$repo/apps/daemon-rs/bin/orquester-daemon" "${{ matrix.name }}" /tmp/out
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/orquester-build
+          key: daemon-${{ matrix.arch }}-${{ github.run_id }}
+      - name: Compress
+        run: |
+          mkdir /tmp/out
+          zstd -q -19 -T0 "$WORK/repo/apps/daemon-rs/bin/orquester-daemon" -o "/tmp/out/${{ matrix.name }}.zst"
           ls -l /tmp/out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -87,10 +94,6 @@ jobs:
           path: /tmp/out
           compression-level: 0
           retention-days: 1
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /opt/orquester-build
-          key: daemon-${{ matrix.arch }}-${{ github.run_id }}
 
   # Apart from the build, so no crate's build script runs where the signing key and the write token are.
   publish:

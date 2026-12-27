@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
+import { zstdCompressSync } from "node:zlib";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "prebuilt-daemon.mjs");
 const BIN = "apps/daemon-rs/bin";
@@ -59,9 +60,7 @@ const name = async () => (await run(["name", release])).out.trim();
 
 /** Publishes `daemon` under `as`, as the workflow does. */
 async function publish(daemon = DAEMON, as = undefined, key = KEYS) {
-  write(join(root, "built"), daemon);
-  const packed = await run(["pack", join(root, "built"), as ?? (await name()), files]);
-  assert.equal(packed.code, 0, packed.out);
+  write(join(files, `${as ?? (await name())}.zst`), zstdCompressSync(daemon));
   const signed = await run(["sign", files], { DAEMON_SIGNING_KEY: key.privateKey, PREBUILT_PUBLIC_KEY: key.publicKey });
   assert.equal(signed.code, 0, signed.out);
 }

@@ -6,8 +6,7 @@
 //       still building that commit, waits for it. Exit 0: installed. 1: there is none to use (the
 //       reason is printed), and the caller compiles it (deploy/build-daemon.sh). Never leaves half a file.
 //   node deploy/lib/prebuilt-daemon.mjs name <checkout> [arch]    the build's name (CI)
-//   node deploy/lib/prebuilt-daemon.mjs pack <binary> <name> <out dir>    compress it (CI)
-//   node deploy/lib/prebuilt-daemon.mjs sign <dir>    sign every packed build in it (CI);
+//   node deploy/lib/prebuilt-daemon.mjs sign <dir>    sign every <name>.zst in it (CI);
 //       DAEMON_SIGNING_KEY holds the Ed25519 private key (PEM) of PUBLIC_KEY
 //
 // A build is named after what is compiled, not after the commit, so commits that leave the daemon as
@@ -22,11 +21,11 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, sign, verify } from "node:crypto";
-import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { constants, createZstdCompress, createZstdDecompress } from "node:zlib";
+import { createZstdDecompress } from "node:zlib";
 
 /** Of the key in the repository's `daemon-builds` environment, which only a workflow on `main` can read. */
 const PUBLIC_KEY =
@@ -185,12 +184,6 @@ async function install(release) {
   log(`installed ${binary}`);
 }
 
-async function pack(binary, name, out) {
-  mkdirSync(out, { recursive: true });
-  const params = { [constants.ZSTD_c_compressionLevel]: 19, [constants.ZSTD_c_nbWorkers]: 4, [constants.ZSTD_c_checksumFlag]: 1 };
-  await pipeline(createReadStream(binary), createZstdCompress({ params }), createWriteStream(join(out, `${name}.zst`)));
-}
-
 function signAll(dir) {
   const key = process.env.DAEMON_SIGNING_KEY;
   if (!key) throw new Error("DAEMON_SIGNING_KEY is not set");
@@ -204,7 +197,7 @@ function signAll(dir) {
   }
 }
 
-const [command, first, ...rest] = process.argv.slice(2);
+const [command, first, arch] = process.argv.slice(2);
 if (command === "install" && first && existsSync(first)) {
   try {
     await install(resolve(first));
@@ -214,12 +207,10 @@ if (command === "install" && first && existsSync(first)) {
     process.exitCode = 1;
   }
 } else if (command === "name" && first) {
-  console.log(buildName(resolve(first), rest[0]));
-} else if (command === "pack" && first && rest.length === 2) {
-  await pack(first, rest[0], rest[1]);
+  console.log(buildName(resolve(first), arch));
 } else if (command === "sign" && first) {
   signAll(first);
 } else {
-  console.error("usage: prebuilt-daemon.mjs install <release-dir> | name <checkout> [arch] | pack <binary> <name> <out dir> | sign <dir>");
+  console.error("usage: prebuilt-daemon.mjs install <release-dir> | name <checkout> [arch] | sign <dir>");
   process.exitCode = 2;
 }
