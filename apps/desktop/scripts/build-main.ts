@@ -15,9 +15,7 @@ const options: BuildOptions = {
   target: "node24",
   format: "cjs",
   sourcemap: true,
-  // Native modules ship as dependencies (electron-builder unpacks their `.node` binaries);
-  // onnxruntime-node backs the Knowledge Graph plugin's local embeddings.
-  external: ["electron", "node-pty", "better-sqlite3", "onnxruntime-node"],
+  external: ["electron"],
   logLevel: "info",
   plugins: [
     {
@@ -37,22 +35,11 @@ const options: BuildOptions = {
   ]
 };
 
-const speechWorker: BuildOptions = {
-  entryPoints: [path.join(root, "../daemon/src/speech/worker.ts")],
-  outfile: path.join(root, "dist-electron", "speech-worker.mjs"),
-  bundle: true,
-  platform: "node",
-  target: "node24",
-  format: "esm",
-  external: ["transcribe-cpp"]
-};
-
 if (watch) {
   await rm(outfile, { force: true });
   const ctx = await context(options);
   await ctx.watch();
-  await (await context(speechWorker)).watch();
   console.log("Watching Electron main process...");
 } else {
-  await Promise.all([build(options), build(speechWorker)]);
+  await build(options);
 }

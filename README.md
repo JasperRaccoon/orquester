@@ -157,7 +157,7 @@ flowchart LR
 ```
 
 - **Two transports, one server**: an always-on Unix socket (desktop, trusted) and an opt-in, hot-reloadable HTTP transport (remote web, bearer-auth) — flip remote access on/off without touching running sessions.
-- **tmux-backed persistence**: commands live in a dedicated tmux server, so a daemon restart or redeploy reattaches to every running agent. Falls back to direct node-pty where tmux < 3.2 (Windows, stock macOS) — sessions then don't survive restarts.
+- **tmux-backed persistence**: commands live in a dedicated tmux server, so a daemon restart or redeploy reattaches to every running agent. Falls back to direct node-pty where tmux < 3.2 (stock macOS) — sessions then don't survive restarts.
 - **State is plain JSON** under one appdir (`~/.orquester` by default); the one SQLite file, the agent host's thread index, is a disposable cache rebuilt from the chat logs.
 - **External agents over MCP**: `POST /mcp` (remote transport only) drives chat sessions as an in-process client of the daemon's own REST API — the same routes and gates the GUI uses, no terminal keystrokes. One tool catalog (`apps/daemon/src/mcp/catalog/`) serves it and the in-chat `orquester` server the agent host gives every chat (`apps/daemon/src/session-tools/`), with tiers and approval cards on the chat side (every chat gets every tool; there are no per-chat tool switches). See [`docs/orquester-mcp.md`](docs/orquester-mcp.md).
 
@@ -166,15 +166,15 @@ flowchart LR
 | Package | Role |
 |---|---|
 | `apps/daemon` | The core: Fastify HTTP/WS + Unix-socket server owning sessions, registry, accounts, files, browsers, push, MCP |
-| `apps/daemon-rs` | The Rust port of `apps/daemon`, which deployed hosts run |
-| `apps/desktop` | Electron shell embedding the daemon in-process |
+| `apps/daemon-rs` | The Rust port of `apps/daemon`, which deployed hosts and the packaged desktop app run |
+| `apps/desktop` | Electron shell that runs its own daemon |
 | `apps/web` | Vite SPA — thin remote client + PWA |
 | `packages/ui` | Shared React UI (zustand, xterm.js, CodeMirror) used by both clients |
 | `packages/api` | Pure TypeScript wire contracts + reference HTTP client |
 | `packages/config` | Appdir layout, defaults, zod schemas |
 | `packages/registry` | Static catalog of launchable shells/agents/IDEs/explorers/browsers |
 
-Packages import each other's TypeScript **source** directly, and `apps/daemon` runs via `tsx` without a build step. Deployed hosts run its Rust port, [`apps/daemon-rs`](apps/daemon-rs/README.md), which each deploy compiles on the host.
+Packages import each other's TypeScript **source** directly, and `apps/daemon` runs via `tsx` without a build step. Deployed hosts and the packaged desktop app run its Rust port, [`apps/daemon-rs`](apps/daemon-rs/README.md), compiled by each deploy and by the desktop build.
 
 ---
 
@@ -187,7 +187,7 @@ git clone git@github.com:JasperRaccoon/orquester.git
 cd orquester
 pnpm install          # postinstall fixes node-pty's exec bit
 
-# Option A — desktop app (Electron + embedded daemon), sandboxed in ./.stage
+# Option A — desktop app (Electron + its own daemon), sandboxed in ./.stage
 pnpm dev
 
 # Option B — daemon + web client
@@ -199,10 +199,10 @@ The `dev` scripts run against `./.stage`, a committed sandbox appdir, so experim
 
 | Script | What it does |
 |---|---|
-| `pnpm dev` | Desktop app (Electron + in-process daemon), staged |
+| `pnpm dev` | Desktop app with the TypeScript daemon (or a built Rust one: `ORQUESTER_DAEMON_BIN=<path>`), staged |
 | `pnpm dev:daemon` | Daemon only, `tsx watch`, staged |
 | `pnpm dev:web` | Web SPA pointed at the local daemon |
-| `pnpm build` | Builds the web SPA + desktop bundles; electron-builder rebuilds `better-sqlite3`/`node-pty` for Electron in place, so `scripts/ensure-node-native.mjs` then rebuilds them back for the daemon's Node (run it by hand if a desktop build fails midway) |
+| `pnpm build` | Builds the web SPA and packages the desktop app for this machine (Linux AppImage or macOS dmg), with the Rust daemon inside: needs [Rust](https://rustup.rs) and a C compiler |
 | `pnpm check` | Typecheck across the monorepo — **the pre-commit gate** |
 
 ---

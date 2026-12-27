@@ -2,9 +2,9 @@
 /**
  * Ensure the daemon's native modules load under the Node running this script.
  *
- * The daemon runs under plain Node (tsx), but the desktop build's
- * electron-builder rebuilds the same pnpm-installed better-sqlite3 and
- * node-pty IN PLACE for Electron's ABI. Afterwards the daemon cannot load them
+ * The TypeScript daemon runs under plain Node (tsx). Its pnpm-installed
+ * better-sqlite3 and node-pty may have been built for another one (a Node
+ * update, another ABI), and then it cannot load them
  * ("NODE_MODULE_VERSION ..." / "Module did not self-register").
  *
  * This probes each module in a child `node` (a bad binary cannot crash this
@@ -13,18 +13,9 @@
  * module is still broken. Nothing is rebuilt (and nothing touches the network)
  * when every probe passes.
  *
- * `--detach` only gives each module's build/ files their own inode, so the
- * Electron rebuild that follows cannot write through pnpm's store hard links
- * into other checkouts (see detachBuildFiles). apps/desktop's build:electron
- * runs `--detach`, then electron-builder, then the guard. The packaged app
- * keeps its Electron binaries: electron-builder copies node_modules into
- * release/ before the guard rebuilds them here.
- *
- * Usage: node scripts/ensure-node-native.mjs [--detach]
+ * Usage: node scripts/ensure-node-native.mjs
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, readdirSync, renameSync } from "node:fs";
-import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -40,39 +31,6 @@ const NATIVE_MODULES = [
   // node-pty loads its binding when the module is required.
   { name: "node-pty", probe: "require('node-pty');" }
 ];
-
-/** The installed package directory the daemon resolves for `name`. */
-function packageDir(name) {
-  return dirname(createRequire(join(daemonDir, "package.json")).resolve(`${name}/package.json`));
-}
-
-/**
- * Replace every hard-linked file under `<dir>/build` with a private copy.
- *
- * pnpm hard-links installed files to its global content-addressed store, and
- * prebuild-install (better-sqlite3's installer, which electron-builder's
- * rebuild runs) overwrites build/Release/*.node in place, through the link.
- * Without this, a desktop build would write Electron's binary into the store
- * and into every checkout linked to it. Returns the number of files copied.
- */
-export function detachBuildFiles(dir) {
-  let detached = 0;
-  const walk = (current) => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const path = join(current, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile() && lstatSync(path).nlink > 1) {
-        const temp = `${path}.detach-${process.pid}`;
-        copyFileSync(path, temp); // keeps the mode bits
-        renameSync(temp, path);
-        detached++;
-      }
-    }
-  };
-  const build = join(dir, "build");
-  if (existsSync(build)) walk(build);
-  return detached;
-}
 
 /** Load-and-exercise one module in a child node. Returns null or an error line. */
 export function probeInChild(mod) {
@@ -155,12 +113,5 @@ export function main(options) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.includes("--detach")) {
-    for (const mod of NATIVE_MODULES) {
-      const count = detachBuildFiles(packageDir(mod.name));
-      if (count > 0) console.log(`${TAG} ${mod.name}: gave ${count} hard-linked build file(s) their own copy`);
-    }
-  } else {
-    process.exitCode = main();
-  }
+  process.exitCode = main();
 }

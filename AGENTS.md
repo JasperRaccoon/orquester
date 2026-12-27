@@ -51,7 +51,7 @@
 ## Runtime boundaries
 
 - `apps/daemon` runs TypeScript through `tsx`; do not expect a daemon `dist` artifact.
-- Deployed hosts run `apps/daemon-rs`, the Rust port of `apps/daemon`: a change of daemon behaviour goes into both.
+- Deployed hosts and the packaged desktop app run `apps/daemon-rs`, the Rust port of `apps/daemon`: a change of daemon behaviour goes into both.
 - If explicitly asked to drive a daemon, use a separate checkout and appdir.
 - Verify daemon-side changes with typechecks, tests, and code review without disturbing the live daemon.
 - The desktop and web clients share `packages/ui`; check both entry points for shared UI changes.
@@ -92,7 +92,7 @@
 - Treat `.stage` as a development appdir; do not commit its runtime sockets, logs, or workspace data.
 - Do not commit credentials, private keys, local deployment targets, or machine-specific notes.
 - Keep credentials out of process arguments and generated shell commands.
-- Do not edit build outputs such as `dist`, `dist-electron`, or `release` as source.
+- Do not edit build outputs such as `dist`, `dist-electron`, `daemon-dist`, or `release` as source.
 
 ## Writing tests
 
@@ -113,7 +113,7 @@
 - `pnpm check` typechecks every workspace and `pnpm test` runs every package's tests; they are the full gate, run rarely and before merging to `main`.
 - Package test scripts set `TSX_DISABLE_CACHE=1`, so test runs never grow the shared tsx transpile cache; do the same for ad hoc `tsx` runs.
 - Test scripts run one package at a time and at most 4 test files at once; set `ORQUESTER_TEST_CONCURRENCY` to change the per-package cap.
-- Test scripts fail any single test after 10 minutes; set `ORQUESTER_TEST_TIMEOUT_MS` to change it. The daemon's test script first runs `scripts/ensure-node-native.mjs`, which rebuilds native modules a desktop build left compiled for Electron; run it yourself before focused daemon test runs if a native module fails to load.
+- Test scripts fail any single test after 10 minutes; set `ORQUESTER_TEST_TIMEOUT_MS` to change it. The daemon's test script first runs `scripts/ensure-node-native.mjs`, which rebuilds native modules that do not load under the running Node; run it yourself before focused daemon test runs if a native module fails to load.
 - Keep one test run going per worktree, run long ones in the background, and wait for their completion instead of polling or sleeping.
 - Run `pnpm build` when a change affects emitted web, desktop, or public assets.
 - Run a targeted manual or browser check only when it can use an existing safe surface.

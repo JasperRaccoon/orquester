@@ -48,7 +48,7 @@ handling. Terminal tabs are listed and can be closed, nothing more.
 
 - **It is NOT served on the local unix socket** (the socket is unauthenticated; full session drive
   must require the bearer). A request to `/mcp` over the socket 404s.
-- **The HTTP transport must be enabled.** The Electron desktop app embeds the daemon with HTTP
+- **The HTTP transport must be enabled.** The Electron desktop app runs its daemon with HTTP
   **off** by default, so `/mcp` targets:
   - a **VPS deployment** (the daemon behind Caddy on `https://<your-domain>/mcp`), or
   - any daemon started with `ORQUESTER_HTTP_ENABLED=true` (then `http://127.0.0.1:47831/mcp`).
