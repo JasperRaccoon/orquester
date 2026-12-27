@@ -327,6 +327,7 @@ async fn status_run_reads_the_status_file() {
         started_at: "2026-11-13T10:00:00Z".into(),
         finished_at: Some("2026-11-13T10:05:00Z".into()),
         exit_code: Some(3),
+        waiting_for_build: false,
     };
     assert_eq!(s.status().await.run, Some(run));
 

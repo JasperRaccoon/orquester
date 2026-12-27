@@ -188,8 +188,12 @@ fi
 DAEMON_STATUS="node"
 if [ -f apps/daemon-rs/Cargo.toml ] && [ -f deploy/build-daemon.sh ]; then
   if [ "$need_build" -eq 1 ] || [ ! -x apps/daemon-rs/bin/orquester-daemon ]; then
-    bash deploy/install-rust.sh </dev/null
-    bash deploy/build-daemon.sh "$release_dir" </dev/null
+    # The one GitHub built from this commit's sources, else compiled here.
+    if [ ! -f deploy/lib/prebuilt-daemon.mjs ] \
+       || ! NODE_USE_ENV_PROXY=1 /usr/bin/node deploy/lib/prebuilt-daemon.mjs install "$release_dir" </dev/null; then
+      bash deploy/install-rust.sh </dev/null
+      bash deploy/build-daemon.sh "$release_dir" </dev/null
+    fi
   fi
   DAEMON_STATUS="rust"
 fi

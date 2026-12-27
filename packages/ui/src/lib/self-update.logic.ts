@@ -4,7 +4,7 @@ import type { SelfUpdateRun, SelfUpdateStatusResponse } from "@orquester/api";
  * The client's side of a self-update (spec 2026-11-13-self-update-design.md): what to show while
  * the host updater runs, and which out-of-date toast the user has already dismissed.
  */
-export type UpdatePhase = "idle" | "updating" | "done" | "failed" | "reverted" | "stalled";
+export type UpdatePhase = "idle" | "updating" | "waiting" | "done" | "failed" | "reverted" | "stalled";
 
 /** An update this client follows: the commit the server ran and when the update was requested. */
 export interface FollowedRequest {
@@ -32,7 +32,8 @@ function startedSince(run: SelfUpdateRun, requestedAt: string): boolean {
  * running another commit, or this update's run succeeding, is "done"; this update's run failing or
  * reverting is that. A run counts as this update's by its start time, not its commit: the status
  * file holds the previous run until the updater writes "running", and the checkout's commit can
- * differ from the one the daemon runs. A request the host updater never took is "stalled".
+ * differ from the one the daemon runs. A request the host updater never took is "stalled"; one whose
+ * updater waits for GitHub to finish building the new version is "waiting".
  */
 export function nextUpdatePhase(update: FollowedRequest, status: SelfUpdateStatusResponse | null): UpdatePhase {
   if (!status) return "updating";
@@ -41,6 +42,7 @@ export function nextUpdatePhase(update: FollowedRequest, status: SelfUpdateStatu
   if (run && run.state !== "running" && startedSince(run, update.requestedAt)) {
     return run.state === "succeeded" ? "done" : run.state;
   }
+  if (run?.waitingForBuild && startedSince(run, update.requestedAt)) return "waiting";
   if (status.requestStalled) return "stalled";
   return "updating";
 }

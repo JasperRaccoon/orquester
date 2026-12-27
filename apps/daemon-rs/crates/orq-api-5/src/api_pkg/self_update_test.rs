@@ -16,6 +16,9 @@ fn reads_the_updaters_status_record_and_keeps_only_valid_fields() {
         read(json!({ "state": "running", "from": "", "startedAt": "s", "exitCode": "3" })),
         json!({ "state": "running", "from": null, "startedAt": "s" })
     );
+    let waiting = |state: &str| read(json!({ "state": state, "startedAt": "s", "waitingForBuild": true }));
+    assert_eq!(waiting("running"), json!({ "state": "running", "from": null, "startedAt": "s", "waitingForBuild": true }));
+    assert_eq!(waiting("failed"), json!({ "state": "failed", "from": null, "startedAt": "s" }));
 }
 
 /// parseSelfUpdateRun rejects what is not a run
