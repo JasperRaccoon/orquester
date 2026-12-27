@@ -120,11 +120,9 @@ impl Stream {
                 #[cfg(target_os = "macos")]
                 set(libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, seconds);
                 #[cfg(not(target_os = "macos"))]
-                {
-                    set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, seconds);
-                    set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 1);
-                    set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 10);
-                }
+                set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, seconds);
+                set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 1);
+                set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 10);
             }
         }
     }
@@ -195,7 +193,16 @@ impl Stream {
             message.msg_iov = data.as_ptr().cast_mut().cast();
             message.msg_iovlen = data.len().min(1024) as _;
             let n = unsafe { libc::sendmsg(self.as_raw_fd(), &raw const message, SEND_FLAGS) };
-            if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n as usize) }
+            if n >= 0 {
+                return Ok(n as usize);
+            }
+            let e = io::Error::last_os_error();
+            // macOS says so when the peer closes at that moment.
+            #[cfg(target_os = "macos")]
+            if e.raw_os_error() == Some(libc::EPROTOTYPE) {
+                return Err(io::Error::from_raw_os_error(libc::ECONNRESET));
+            }
+            Err(e)
         };
         loop {
             match send() {

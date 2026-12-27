@@ -77,7 +77,11 @@ pub fn cwd() -> Result<String> {
 pub fn exec_path() -> String {
     static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let read = || {
-        let path = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let path = std::env::current_exe();
+        // macOS tells it as it was started, through any link.
+        #[cfg(target_os = "macos")]
+        let path = path.map(|p| std::fs::canonicalize(&p).unwrap_or(p));
+        let path = path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         // What Linux says of a binary whose file is gone.
         match path.strip_suffix(" (deleted)") {
             Some(own) if !std::path::Path::new(&path).exists() => own.to_string(),
@@ -120,17 +124,36 @@ pub fn umask(mask: u32) -> u32 {
     unsafe { libc::umask(mask as libc::mode_t) as u32 }
 }
 
+/// What macOS knows of this process.
+#[cfg(target_os = "macos")]
+fn task() -> Option<libc::proc_taskallinfo> {
+    let size = size_of::<libc::proc_taskallinfo>() as i32;
+    // SAFETY: plain data, which the kernel fills up to the size given.
+    unsafe {
+        let mut info: libc::proc_taskallinfo = std::mem::zeroed();
+        (libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTASKALLINFO, 0, (&raw mut info).cast(), size) == size).then_some(info)
+    }
+}
+/// Seconds since this process started.
+#[cfg(target_os = "macos")]
+fn age() -> Option<f64> {
+    let info = task()?.pbsd;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();
+    Some(now - info.pbi_start_tvsec as f64 - info.pbi_start_tvusec as f64 / 1e6)
+}
+#[cfg(not(target_os = "macos"))]
+fn age() -> Option<f64> {
+    let s = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let ticks: f64 = s.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+    let up: f64 = std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
+    Some(up - ticks / unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64)
+}
 fn started() -> Instant {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     *START.get_or_init(|| {
         // Since the process started, not since the first call.
-        let age = std::fs::read_to_string("/proc/self/stat").ok().and_then(|s| {
-            let ticks: f64 = s.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
-            let up: f64 = std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
-            Some(up - ticks / unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64)
-        });
         let now = Instant::now();
-        now.checked_sub(std::time::Duration::from_secs_f64(age.unwrap_or(0.0).max(0.0))).unwrap_or(now)
+        now.checked_sub(std::time::Duration::from_secs_f64(age().unwrap_or(0.0).max(0.0))).unwrap_or(now)
     })
 }
 /// `process.uptime()`, in seconds.
@@ -150,12 +173,15 @@ pub struct MemoryUsage {
 }
 /// `process.memoryUsage()`.
 pub fn memory_usage() -> MemoryUsage {
-    let rss = std::fs::read_to_string("/proc/self/statm")
+    #[cfg(target_os = "macos")]
+    let resident = task().map(|t| t.ptinfo.pti_resident_size as i64);
+    #[cfg(not(target_os = "macos"))]
+    let resident = std::fs::read_to_string("/proc/self/statm")
         .ok()
         .and_then(|s| s.split_whitespace().nth(1)?.parse::<i64>().ok())
-        .map(|pages| pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as i64)
-        // Without /proc: the peak is the closest the platform gives cheaply.
-        .unwrap_or_else(|| resource_usage().max_rss * 1024);
+        .map(|pages| pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as i64);
+    // Without it the peak is the closest the platform gives cheaply.
+    let rss = resident.unwrap_or_else(|| resource_usage().max_rss * 1024);
     MemoryUsage { rss, heap_total: rss, heap_used: rss, external: 0, array_buffers: 0 }
 }
 
