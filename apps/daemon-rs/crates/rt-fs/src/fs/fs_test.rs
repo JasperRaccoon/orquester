@@ -286,6 +286,10 @@ fn programs_answer_and_leave_what_node_does() {
         eprintln!("skipped: root is never refused anything");
         return;
     }
+    if cfg!(target_os = "macos") && std::env::var_os("RT_FS_PROGRAMS").is_none() {
+        eprintln!("skipped: recorded on Linux, whose error numbers and refusals are others; record one here with tests/oracle/fs-programs.mjs");
+        return;
+    }
     let golden = std::env::var("RT_FS_PROGRAMS").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/fs-programs.json").into());
     let text = std::fs::read_to_string(golden).unwrap();
     let text = text.replace("@Z", &"z".repeat(70000)).replace("@H", &"7a".repeat(70000)).replace("@B", &"enp6".repeat(23333)).replace("@N", &"n".repeat(300));

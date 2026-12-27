@@ -39,3 +39,11 @@ pub(crate) fn node_system_error(key: &str, prefix: &str, c: Context) -> Error {
 pub(crate) fn last_errno() -> i32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)
 }
+/// Where this thread's `errno` is: for the calls whose failure only it tells.
+pub(crate) fn errno_at() -> *mut i32 {
+    // SAFETY: always valid, for the calling thread.
+    #[cfg(target_os = "linux")]
+    return unsafe { libc::__errno_location() };
+    #[cfg(target_os = "macos")]
+    return unsafe { libc::__error() };
+}

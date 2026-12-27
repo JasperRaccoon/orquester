@@ -1,4 +1,4 @@
-//! Runs the scenarios of `tests/oracle/fs-watch.mjs`.
+//! Runs the scenarios of `tests/oracle/fs-watch.mjs`, recorded on Linux; macOS tells other events and later, so it has a test of its own.
 use super::fs_test::root;
 use super::*;
 use rt_core::abort::AbortController;
@@ -79,6 +79,7 @@ async fn run(root: &str, ops: &Value) -> Value {
     log.take().into()
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn watchers_tell_what_node_does() {
     // SAFETY: the mask the golden scenarios ran under; every test here sets the same.
@@ -101,6 +102,7 @@ fn watchers_tell_what_node_does() {
     assert!(wrong.is_empty(), "{} of {} differ\n{shown}", wrong.len(), cases.len());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn watching_ends_with_its_signal() {
     let base = root("watching");
@@ -129,6 +131,52 @@ fn watching_ends_with_its_signal() {
         sync::write_file(&format!("{base}/b"), "").unwrap();
         settle().await;
         assert_eq!(*told.borrow(), ["closed"]);
+    });
+    sync::rm(&base, RmOptions::RECURSIVE_FORCE).unwrap();
+}
+
+/// Real files and the real clock: FSEvents comes from another process, about 50 ms later.
+#[cfg(target_os = "macos")]
+#[test]
+fn directories_trees_and_files_are_watched() {
+    async fn until(events: &mut WatchEvents, event_type: &str, filename: &str) {
+        loop {
+            let e = events.next().await.unwrap().unwrap();
+            if (e.event_type, e.filename.as_str()) == (event_type, filename) {
+                return;
+            }
+            // Never from below a directory watched without `recursive`.
+            assert!(!e.filename.contains('/') || filename.contains('/'), "{e:?}");
+        }
+    }
+    let base = root("watched");
+    run_test(false, async {
+        sync::mkdir(&format!("{base}/d"), MkdirOptions::new()).unwrap();
+        sync::write_file(&format!("{base}/d/f"), "f").unwrap();
+        let abort = AbortController::new();
+        let options = |recursive| WatchOptions { signal: Some(abort.signal()), recursive };
+        let mut plain = watch_events(&base, options(false));
+        let mut tree = watch_events(&base, options(true));
+        let mut file = watch_events(&format!("{base}/d/f"), options(false));
+        let write = async {
+            // Past what the stream still tells of the files made before it.
+            sleep(500).await;
+            sync::write_file(&format!("{base}/d/new"), "x").unwrap();
+            sync::append_file(&format!("{base}/d/f"), "more").unwrap();
+            sync::write_file(&format!("{base}/a"), "x").unwrap();
+        };
+        tokio::join!(until(&mut plain, "rename", "a"), until(&mut tree, "rename", "d/new"), until(&mut file, "change", "f"), write);
+        let gone = async { sync::unlink(&format!("{base}/d/f")).unwrap() };
+        tokio::join!(until(&mut file, "rename", "f"), until(&mut tree, "rename", "d/f"), gone);
+        abort.abort();
+        for events in [&mut plain, &mut tree, &mut file] {
+            while let Some(e) = events.next().await {
+                assert!(e.is_ok() || e.unwrap_err().code() == Some("ABORT_ERR"));
+            }
+        }
+        let mut none = watch_events(&format!("{base}/none"), WatchOptions::default());
+        let e = none.next().await.unwrap().unwrap_err();
+        assert_eq!(e.message(), format!("ENOENT: no such file or directory, watch '{base}/none'"));
     });
     sync::rm(&base, RmOptions::RECURSIVE_FORCE).unwrap();
 }

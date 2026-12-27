@@ -61,11 +61,23 @@ pub fn write(fd: RawFd, buf: &[u8], position: Option<i64>) -> Sys<usize> {
         }
     })
 }
+#[cfg(not(target_os = "macos"))]
 pub fn fsync(fd: RawFd) -> Sys<()> {
     check(unsafe { libc::fsync(fd) }).map(drop)
 }
+#[cfg(not(target_os = "macos"))]
 pub fn fdatasync(fd: RawFd) -> Sys<()> {
     check(unsafe { libc::fdatasync(fd) }).map(drop)
+}
+/// macOS's own `fsync` leaves the data in the drive's cache.
+#[cfg(target_os = "macos")]
+pub fn fsync(fd: RawFd) -> Sys<()> {
+    let full = |how| check(unsafe { libc::fcntl(fd, how) });
+    full(libc::F_FULLFSYNC).or_else(|_| full(libc::F_BARRIERFSYNC)).or_else(|_| check(unsafe { libc::fsync(fd) })).map(drop)
+}
+#[cfg(target_os = "macos")]
+pub fn fdatasync(fd: RawFd) -> Sys<()> {
+    fsync(fd)
 }
 pub fn ftruncate(fd: RawFd, len: i64) -> Sys<()> {
     check(unsafe { libc::ftruncate(fd, len) }).map(drop)
@@ -77,6 +89,7 @@ pub fn fchown(fd: RawFd, uid: i64, gid: i64) -> Sys<()> {
     check(unsafe { libc::fchown(fd, uid as libc::uid_t, gid as libc::gid_t) }).map(drop)
 }
 
+#[cfg(target_os = "linux")]
 fn statx(dir: RawFd, path: &std::ffi::CStr, flags: i32) -> Sys<Stats> {
     let mut out = MaybeUninit::<libc::statx>::zeroed();
     let mask = libc::STATX_BASIC_STATS | libc::STATX_BTIME;
@@ -100,23 +113,65 @@ fn statx(dir: RawFd, path: &std::ffi::CStr, flags: i32) -> Sys<Stats> {
         birthtime: ns(s.stx_btime).into(),
     })
 }
+#[cfg(target_os = "linux")]
 pub fn stat(path: &OsStr) -> Sys<Stats> {
     statx(libc::AT_FDCWD, &c(path)?, 0)
 }
+#[cfg(target_os = "linux")]
 pub fn lstat(path: &OsStr) -> Sys<Stats> {
     statx(libc::AT_FDCWD, &c(path)?, libc::AT_SYMLINK_NOFOLLOW)
 }
+#[cfg(target_os = "linux")]
 pub fn fstat(fd: RawFd) -> Sys<Stats> {
     statx(fd, c"", libc::AT_EMPTY_PATH)
+}
+#[cfg(target_os = "macos")]
+fn stat_with(call: impl FnOnce(*mut libc::stat) -> libc::c_int) -> Sys<Stats> {
+    let mut out = MaybeUninit::<libc::stat>::zeroed();
+    check(call(out.as_mut_ptr()))?;
+    let s = unsafe { out.assume_init() };
+    Ok(Stats {
+        dev: s.st_dev.into(),
+        ino: s.st_ino as i64,
+        mode: s.st_mode.into(),
+        nlink: s.st_nlink.into(),
+        uid: s.st_uid.into(),
+        gid: s.st_gid.into(),
+        rdev: s.st_rdev.into(),
+        size: s.st_size,
+        blksize: s.st_blksize.into(),
+        blocks: s.st_blocks,
+        atime: (s.st_atime, s.st_atime_nsec).into(),
+        mtime: (s.st_mtime, s.st_mtime_nsec).into(),
+        ctime: (s.st_ctime, s.st_ctime_nsec).into(),
+        birthtime: (s.st_birthtime, s.st_birthtime_nsec).into(),
+    })
+}
+#[cfg(target_os = "macos")]
+pub fn stat(path: &OsStr) -> Sys<Stats> {
+    let path = c(path)?;
+    stat_with(|out| unsafe { libc::stat(path.as_ptr(), out) })
+}
+#[cfg(target_os = "macos")]
+pub fn lstat(path: &OsStr) -> Sys<Stats> {
+    let path = c(path)?;
+    stat_with(|out| unsafe { libc::lstat(path.as_ptr(), out) })
+}
+#[cfg(target_os = "macos")]
+pub fn fstat(fd: RawFd) -> Sys<Stats> {
+    stat_with(|out| unsafe { libc::fstat(fd, out) })
 }
 pub fn statfs(path: &OsStr) -> Sys<StatFs> {
     let mut out = MaybeUninit::<libc::statfs>::zeroed();
     check(unsafe { libc::statfs(c(path)?.as_ptr(), out.as_mut_ptr()) })?;
     let s = unsafe { out.assume_init() };
     Ok(StatFs {
-        type_: s.f_type,
-        bsize: s.f_bsize,
+        type_: s.f_type.into(),
+        bsize: s.f_bsize.into(),
+        #[cfg(target_os = "linux")]
         frsize: s.f_frsize,
+        #[cfg(target_os = "macos")]
+        frsize: s.f_bsize.into(),
         blocks: s.f_blocks as i64,
         bfree: s.f_bfree as i64,
         bavail: s.f_bavail as i64,
@@ -230,7 +285,7 @@ impl OpenDir {
     }
     fn next(&mut self) -> Sys<Option<CString>> {
         loop {
-            unsafe { *libc::__errno_location() = 0 };
+            unsafe { *crate::errors::errno_at() = 0 };
             let entry = unsafe { libc::readdir(self.0) };
             if entry.is_null() {
                 return if errno() == 0 { Ok(None) } else { Err(errno()) };
@@ -302,8 +357,22 @@ pub fn copy_file(src: &OsStr, dest: &OsStr, flags: i64) -> Sys<()> {
                 _ => {}
             }
         }
+        // The times stay only on an empty file: writing the bytes sets them again.
+        #[cfg(target_os = "macos")]
+        {
+            let time = |t: super::types::StatTime| libc::timespec { tv_sec: t.ns().div_euclid(1_000_000_000), tv_nsec: t.ns().rem_euclid(1_000_000_000) };
+            check(unsafe { libc::futimens(to.0, [time(stats.atime), time(stats.mtime)].as_ptr()) })?;
+            let _ = fchown(to.0, stats.uid, stats.gid);
+        }
         fchmod(to.0, stats.mode)?;
+        // libuv knows no clone on macOS.
+        #[cfg(target_os = "macos")]
+        if flags & super::constants::COPYFILE_FICLONE_FORCE != 0 {
+            return Err(libc::ENOSYS);
+        }
+        #[cfg(target_os = "linux")]
         let clone = super::constants::COPYFILE_FICLONE | super::constants::COPYFILE_FICLONE_FORCE;
+        #[cfg(target_os = "linux")]
         if flags & clone != 0 {
             match check(unsafe { libc::ioctl(to.0, libc::FICLONE, from.0) }) {
                 Ok(_) => return Ok(()),
@@ -319,13 +388,22 @@ pub fn copy_file(src: &OsStr, dest: &OsStr, flags: i64) -> Sys<()> {
     }
     result
 }
+#[cfg(target_os = "linux")]
+fn send_in_kernel(from: RawFd, to: RawFd, len: usize) -> Sys<usize> {
+    retry(|| unsafe { libc::sendfile(to, from, std::ptr::null_mut(), len) })
+}
+/// macOS's `sendfile` writes to sockets only.
+#[cfg(target_os = "macos")]
+fn send_in_kernel(_: RawFd, _: RawFd, _: usize) -> Sys<usize> {
+    Err(libc::ENOTSOCK)
+}
 /// Copies `len` bytes; the end of a file that shrank ends it too.
 fn send(from: RawFd, to: RawFd, len: i64) -> Sys<()> {
     let mut left = len as usize;
     let mut buffer = Vec::new();
     while left > 0 {
         let sent = if buffer.is_empty() {
-            retry(|| unsafe { libc::sendfile(to, from, std::ptr::null_mut(), left) })
+            send_in_kernel(from, to, left)
         } else {
             let want = left.min(buffer.len());
             read(from, &mut buffer[..want], None).and_then(|n| {
