@@ -5,7 +5,7 @@ name: daemon
 
 on:
   push:
-    branches: [main, feat/prebuilt-daemon]
+    branches: [main]
   workflow_dispatch:
 
 # One at a time, in order: a build starts from what the one before it compiled.
