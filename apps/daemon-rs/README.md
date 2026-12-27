@@ -37,6 +37,7 @@ It needs, beside itself:
   daemon and the agent host themselves do not.
 - **`node_modules/onnxruntime-node`** (from `pnpm install`), for the shared library the embeddings and dictation run on.
 
+`--exit-with-stdin` (in both daemons) stops it, as SIGTERM does, once its stdin ends: the desktop app runs it so.
 `orquester-daemon self-check` starts nothing: it prints whether the binary finds its assets and a node.
 
 ## Deployment

@@ -86,14 +86,17 @@ pub fn exec_path() -> String {
     };
     PATH.get_or_init(read).clone()
 }
-/// The `node` that runs the JavaScript assets: `ORQUESTER_NODE`, else the first executable `node` on
-/// `PATH` (symlinks resolved, as `process.execPath` is), else the usual install places, else `"node"`.
+/// The `node` that runs the JavaScript assets: `ORQUESTER_NODE`, else the one shipped beside this binary
+/// (the desktop app), else the first executable `node` on `PATH` (symlinks resolved, as `process.execPath` is),
+/// else the usual install places, else `"node"`.
 pub fn node_path() -> String {
     if let Some(p) = env::truthy("ORQUESTER_NODE") {
         return p;
     }
+    let own = exec_path();
+    let own = std::path::Path::new(&own).parent().and_then(|dir| dir.to_str()).unwrap_or_default();
     let path = env::get("PATH").unwrap_or_default();
-    let found = path.split(':').filter(|d| !d.is_empty()).chain(["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"]).find_map(|dir| {
+    let found = std::iter::once(own).chain(path.split(':')).filter(|d| !d.is_empty()).chain(["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"]).find_map(|dir| {
         let file = std::path::Path::new(dir).join("node");
         let ok = file.is_file() && nix::unistd::access(&file, nix::unistd::AccessFlags::X_OK).is_ok();
         ok.then(|| std::fs::canonicalize(&file).unwrap_or(file))

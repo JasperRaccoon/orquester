@@ -14,6 +14,17 @@ use std::cell::Cell;
 use std::future::Future;
 use std::rc::Rc;
 
+/// The daemon stops, as on SIGTERM, once its stdin ends: the desktop app holds the other end, so its daemon never outlives it.
+pub const EXIT_WITH_STDIN: &str = "--exit-with-stdin";
+
+/// On a thread of its own, from the start: while the daemon boots, SIGTERM ends the process at once.
+fn exit_with_stdin() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        let _ = process::kill(process::pid(), SIGTERM);
+    });
+}
+
 /// Not in TS: `deploy/build-daemon.sh` runs a built binary with it before a release may use it.
 pub const SELF_CHECK_COMMAND: &str = "self-check";
 
@@ -46,6 +57,9 @@ pub async fn run_cli(args: &[String]) -> i32 {
             SELF_CHECK_COMMAND => return self_check(),
             _ => {}
         }
+    }
+    if args.iter().any(|arg| arg == EXIT_WITH_STDIN) {
+        exit_with_stdin();
     }
     let appdir = parse_appdir(args);
     let started = async move { start_daemon(StartDaemonOptions { appdir, cwd: Some(process::cwd()?), env: Some(process::env()), ..Default::default() }).await };

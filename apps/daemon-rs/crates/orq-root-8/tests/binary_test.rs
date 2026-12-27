@@ -1,6 +1,6 @@
 //! The built binary: each subcommand reaches its own process entry, anything else is the daemon. Every child here fails before it serves
 //! anything, in a temp home and appdir.
-use rt::process::{SIGKILL, SIGPIPE, SIGUSR1, SIGXFSZ, SpawnOptions, SpawnSyncOptions, SpawnSyncReturns, Stdio, spawn, spawn_sync};
+use rt::process::{SIGKILL, SIGPIPE, SIGTERM, SIGUSR1, SIGXFSZ, SpawnOptions, SpawnSyncOptions, SpawnSyncReturns, Stdio, spawn, spawn_sync};
 use rt::testing::{TempDir, temp_dir};
 
 fn run(home: &TempDir, args: &[&str], stdio: Vec<Stdio>) -> SpawnSyncReturns {
@@ -72,6 +72,24 @@ fn a_daemon_that_cannot_start_exits_1() {
         assert!(ended.stderr_text().contains("daemon.json is unreadable ("), "{args:?}: {ended:?}");
         assert!(ended.stderr_text().contains(&format!("{appdir}/daemon/")), "{args:?}: {ended:?}");
     }
+}
+
+/// `--exit-with-stdin`: the daemon of a desktop app that is gone ends by itself (here before it is up, so by the signal)
+#[test]
+fn the_daemon_ends_with_its_stdin() {
+    let home = temp_dir("orq-cli-");
+    let env = [("PATH", "/usr/bin:/bin".to_owned()), ("HOME", home.path().to_owned()), ("ORQUESTER_HTTP_ENABLED", "false".to_owned())];
+    let options = SpawnSyncOptions {
+        cwd: Some(home.path().to_owned()),
+        env: Some(env.map(|(name, value)| (name.to_owned(), value)).into_iter().collect()),
+        stdio: vec![Stdio::Ignore, Stdio::Pipe, Stdio::Pipe].into(),
+        timeout: 60_000,
+        kill_signal: Some(SIGKILL),
+        ..Default::default()
+    };
+    let appdir = home.join("appdir");
+    let ended = spawn_sync(env!("CARGO_BIN_EXE_orquester-daemon"), &["--appdir", &appdir, "--exit-with-stdin"], options).unwrap();
+    assert!(ended.status == Some(0) || ended.signal == Some(SIGTERM), "{ended:?}");
 }
 
 /// as under node: a parent's low soft limit of open files (systemd's 1024) and its ignored signals do not reach the daemon
