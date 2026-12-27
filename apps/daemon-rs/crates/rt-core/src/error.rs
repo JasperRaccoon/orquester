@@ -392,6 +392,7 @@ pub fn errno_code(errno: i32) -> Option<&'static str> {
         libc::ENOTSUP => "ENOTSUP",
         libc::EAFNOSUPPORT => "EAFNOSUPPORT",
         libc::ECANCELED => "ECANCELED",
+        #[cfg(target_os = "linux")]
         libc::ENONET => "ENONET",
         libc::ENOPROTOOPT => "ENOPROTOOPT",
         libc::EOVERFLOW => "EOVERFLOW",
@@ -399,12 +400,16 @@ pub fn errno_code(errno: i32) -> Option<&'static str> {
         libc::EPROTOTYPE => "EPROTOTYPE",
         libc::ERANGE => "ERANGE",
         libc::ESHUTDOWN => "ESHUTDOWN",
+        #[cfg(target_os = "linux")]
         libc::EREMOTEIO => "EREMOTEIO",
         libc::EILSEQ => "EILSEQ",
         libc::ESOCKTNOSUPPORT => "ESOCKTNOSUPPORT",
         libc::ENODATA => "ENODATA",
+        #[cfg(target_os = "linux")]
         libc::EUNATCH => "EUNATCH",
         libc::ENOEXEC => "ENOEXEC",
+        #[cfg(target_os = "macos")]
+        libc::EFTYPE => "EFTYPE",
         _ => return None,
     })
 }

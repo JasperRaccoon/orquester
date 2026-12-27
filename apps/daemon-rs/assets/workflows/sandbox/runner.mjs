@@ -156,6 +156,7 @@ const err = createSink("stderr.log", "stderr");
 
 let command;
 let args;
+let env = process.env;
 if (spec.kind === "code") {
   command = process.execPath;
   args = [];
@@ -172,13 +173,18 @@ if (spec.kind === "code") {
     note(`could not read script.sh: ${error instanceof Error ? error.message : String(error)}`);
   }
   args = ["-c", script];
+  // In the desktop app this node is the app's Electron; an Electron program the script starts must not become one too.
+  if (process.versions.electron) {
+    env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+  }
 }
 
 let child;
 try {
   child = spawn(command, args, {
     cwd: spec.cwd || attemptDir,
-    env: process.env,
+    env,
     stdio: ["ignore", "pipe", "pipe"],
     // A group of its own: the runner kills the work's group without killing itself.
     detached: true
