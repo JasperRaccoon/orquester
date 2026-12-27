@@ -57,7 +57,7 @@ fn system_error(syscall: &str, errno: i32) -> Error {
     node_system_error("ERR_SYSTEM_ERROR", "A system error occurred", context)
 }
 fn text(c: &[c_char]) -> String {
-    let bytes: Vec<u8> = c.iter().take_while(|c| **c != 0).map(|c| c.cast_unsigned()).collect();
+    let bytes: Vec<u8> = c.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
