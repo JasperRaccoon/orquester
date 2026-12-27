@@ -1,0 +1,98 @@
+{
+ "keep alive": [
+  "{\"status\":200,\"headers\":{\"x-path\":\"/0\",\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":false}",
+  "{\"status\":200,\"headers\":{\"x-path\":\"/1\",\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":true}",
+  "{\"status\":200,\"headers\":{\"x-path\":\"/2\",\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":true}",
+  "[{\"status\":200,\"headers\":{\"x-path\":\"/p1\",\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":true},{\"status\":200,\"headers\":{\"x-path\":\"/p2\",\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":false},{\"status\":200,\"headers\":{\"x-path\":\"/p3\",\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":false}]",
+  "1",
+  "[{\"status\":200,\"headers\":{\"x-path\":\"/\",\"connection\":\"close\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":false},{\"status\":200,\"headers\":{\"x-path\":\"/\",\"connection\":\"close\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":false}]",
+  "3",
+  "[{\"status\":200,\"headers\":{\"x-path\":\"/\",\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":false},{\"status\":200,\"headers\":{\"x-path\":\"/\",\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"body\",\"reused\":true}]",
+  "4",
+  "closed"
+ ],
+ "the server hints how long it waits": [
+  "{\"status\":200,\"headers\":{\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=1\",\"content-length\":\"1\"},\"text\":\"x\",\"reused\":false}",
+  "{\"status\":200,\"headers\":{\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=1\",\"content-length\":\"1\"},\"text\":\"x\",\"reused\":false}",
+  "2"
+ ],
+ "idle connections close": [
+  "HTTP/1.1 200 OK\r\nDate: D\r\nConnection: keep-alive\r\nKeep-Alive: timeout=0\r\nContent-Length: 1\r\n\r\nx"
+ ],
+ "unix socket": [
+  "\"$DIR/a.sock\"",
+  "/v1/x {\"host\":\"localhost\",\"connection\":\"close\"} undefined",
+  "{\"status\":200,\"headers\":{\"connection\":\"close\",\"content-length\":\"9\"},\"text\":\"over unix\",\"reused\":false}",
+  "/v1/y {\"host\":\"docker\",\"connection\":\"close\"} undefined",
+  "{\"status\":200,\"headers\":{\"connection\":\"close\",\"content-length\":\"9\"},\"text\":\"over unix\",\"reused\":false}",
+  "{\"error\":\"Error/ENOENT/connect ENOENT $DIR/a.sock\",\"reused\":false}",
+  "{\"error\":\"Error/ENOENT/connect ENOENT $DIR/none.sock\",\"reused\":false}"
+ ],
+ "refused and hung up": [
+  "{\"error\":\"Error/ECONNRESET/socket hang up\",\"reused\":false}",
+  "{\"error\":\"Error/ECONNREFUSED/connect ECONNREFUSED 127.0.0.1:PORT\",\"reused\":false}",
+  "data half",
+  "aborted",
+  "request closed",
+  "error Error/ECONNRESET/aborted false"
+ ],
+ "a socket kept alive that the server closed": [
+  "{\"status\":200,\"headers\":{\"content-length\":\"1\"},\"text\":\"x\",\"reused\":false}",
+  "{\"error\":\"Error/ECONNRESET/socket hang up\",\"reused\":true}"
+ ],
+ "client timeouts": [
+  "timeout destroyed=false",
+  "error Error/-/request timed out",
+  "close",
+  "timeout destroyed=false",
+  "callback",
+  "error Error/-/request timed out",
+  "close",
+  "response 200",
+  "timeout destroyed=false",
+  "response timeout",
+  "error Error/-/request timed out",
+  "close",
+  "body Error/ECONNRESET/aborted",
+  "error AbortError/ABORT_ERR/The operation was aborted",
+  "close",
+  "error AbortError/ABORT_ERR/The operation was aborted",
+  "close",
+  "error AbortError/ABORT_ERR/The operation was aborted",
+  "close"
+ ],
+ "server timeouts": [
+  "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n",
+  "request /slow",
+  "Error/ECONNRESET/aborted",
+  "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n",
+  "\"\"",
+  "response timeout",
+  "server timeout",
+  "HTTP/1.1 200 OK\r\nDate: D\r\nConnection: close\r\nContent-Length: 4\r\n\r\nlate"
+ ],
+ "closing a server": [
+  "{\"status\":200,\"headers\":{\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"1\"},\"text\":\"x\",\"reused\":false}",
+  "listening false",
+  "{\"status\":200,\"headers\":{\"connection\":\"keep-alive\",\"keep-alive\":\"timeout=5\",\"content-length\":\"4\"},\"text\":\"done\",\"reused\":true}",
+  "left 1",
+  "closed ok",
+  "again Error/ERR_SERVER_NOT_RUNNING/Server is not running.",
+  "Error/EADDRINUSE/listen EADDRINUSE: address already in use 127.0.0.1:PORT"
+ ],
+ "upgrade": [
+  "upgrade / echo head=",
+  "upgraded 101 {\"upgrade\":\"echo\",\"connection\":\"Upgrade\"} head=first",
+  "request close",
+  "data echo hi",
+  "server end",
+  "closed false",
+  "upgrade /no echo head=",
+  "response 401"
+ ],
+ "piped bodies": [
+  "200 3000000 3000000",
+  "200 200000 200000",
+  "200 0 0"
+ ]
+}

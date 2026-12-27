@@ -1,6 +1,7 @@
 node_modules
 dist/
 dist-electron/
+daemon-dist/
 .turbo/
 .serena/
 .DS_Store

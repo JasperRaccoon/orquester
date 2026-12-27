@@ -1,0 +1,25 @@
+[package]
+name = "orq-github-links-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+fastify.workspace = true
+futures.workspace = true
+indexmap.workspace = true
+orq-adapter-opencode-1.workspace = true
+orq-adapter-opencode-2.workspace = true
+orq-agent-host-boxes-1.workspace = true
+orq-agent-host-session-tools-1.workspace = true
+orq-agent-host-support-2.workspace = true
+orq-api-5.workspace = true
+orq-providers-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

@@ -4,7 +4,7 @@ Server-config templates for running the orquester daemon on a VPS behind Caddy.
 Use the repository-root `./deploy.sh` for provisioning and deployment commands.
 
 - `orquester.service` → `/etc/systemd/system/orquester.service`
-  - Runs the daemon via `node --import tsx` (the repo is `noEmit`; no dist build).
+  - Starts the live release's Rust daemon, or the TypeScript one (see [The daemon binary](#the-daemon-binary-rust-toolchain)).
 - `orquester-update.service`, `orquester-update.path` → `/etc/systemd/system/`: self-update from
   the UI (see "Self-update" below); installed by `install-unit.sh`.
 - `daemon.env.example` → copy to `/etc/orquester/daemon.env` (chmod 600), fill the password.
@@ -23,6 +23,8 @@ Use the repository-root `./deploy.sh` for provisioning and deployment commands.
   First-time provisioning runs it, so any **new** VPS gets session dev tooling + scoped sudo out of
   the box. Idempotent — re-run to catch up an **existing** VPS, then `systemctl daemon-reload && systemctl restart orquester`.
 - `install-go.sh` → installs the pinned Go toolchain that builds `orq-agent` (see below); run as root.
+- `install-rust.sh`, `build-daemon.sh` → install the pinned Rust toolchain and build a release's daemon
+  with it (see [The daemon binary](#the-daemon-binary-rust-toolchain)); run as root.
 - `install-voxl.sh` → installs the pinned voxl H.264 desktop streamer (see below); run as root.
 - `install-gdu.sh` → installs the pinned gdu disk scanner for the Storage view (see below); run as root.
 - `install-unit.sh` → installs `orquester.service` (with `systemctl daemon-reload` when it changed)
@@ -83,10 +85,11 @@ touches the running daemon or the pages it serves:
 ```
 
 An update (`./deploy.sh deploy`, `rollback` or self-update) fetches into `repo.git`, creates
-`<sha12>/` and builds it there (install, SPA, orq-agent, voxl and gdu, native-module guard, chown,
-then the completion marker). A failed build deletes the directory it created and leaves the live
-release as it was. Then, in this order: the warm-up of the daemon's tsx cache (best-effort, bounded by
-`WARM_TIMEOUT`, default 600 s in `warm-release.sh`), the version stamp, the new release's host setup
+`<sha12>/` and builds it there (install, SPA, the daemon, orq-agent, voxl and gdu, native-module
+guard, chown, then the completion marker). A failed build deletes the directory it created and leaves
+the live release as it was. Then, in this order: on a host that runs the TypeScript daemon, the
+warm-up of its tsx cache (best-effort, bounded by `WARM_TIMEOUT`, default 600 s in
+`warm-release.sh`), the version stamp, the new release's host setup
 (`ensure-public-url.sh`, `ensure-web-fallback.sh`, the update tooling when `tooling/` has none, and
 `install-unit.sh`), the [Caddy site update](#caddy-site-updates), the swap of `/opt/orquester` to the new release, then of
 `/opt/orquester-previous` to the one that was live (each symlink replaced atomically), and the
@@ -94,8 +97,7 @@ restart: the only interruption is the restart's "Reconnecting…". A release tha
 check is flipped back to the previous one and restarted, without a rebuild. A complete release
 still on disk (a re-deploy, or a rollback to a kept sha) is switched to without building; an
 incomplete one that is live or previous is reset to its commit and rebuilt in place. A running
-daemon keeps loading from the release it started in (systemd and node resolve the symlink at
-start).
+daemon keeps loading from the release it started in (the symlink is resolved at start).
 
 Pages opened before the switch keep lazily loading chunks of the old build: the daemon serves a
 hashed asset the live `ORQUESTER_WEB_DIR` lacks from `ORQUESTER_WEB_FALLBACK_DIR`
@@ -192,12 +194,54 @@ the release it builds (read as `/opt/orquester/.orquester-version.json`) before 
 from this stamp when `.git` is missing, and reports them in the authenticated `GET /api/info`
 (Settings → General → About shows them); the deploy output prints `version=… commit=…`.
 
-Native modules: the daemon loads `better-sqlite3` and `node-pty` under the host's Node. After the
-install and SPA build, `remote-update.sh` and `remote-provision.sh` run
+Native modules: the TypeScript daemon loads `better-sqlite3` and `node-pty` under the host's Node, and
+every release must be able to run it. After the install and the builds, `remote-update.sh` and `remote-provision.sh` run
 `scripts/ensure-node-native.mjs`, which loads each one in a child `node`, runs `pnpm rebuild` for
 any that fail (a Node upgrade, or binaries rebuilt for Electron), and fails the deploy *before* the
 service (re)starts if they still do not load. Run it by hand from the repo root the same way:
 `node scripts/ensure-node-native.mjs`.
+
+### The daemon binary (Rust toolchain)
+
+The daemon is `apps/daemon-rs`, a Rust port of `apps/daemon` that reads and writes the same data. Each
+release carries its own binary, `apps/daemon-rs/bin/orquester-daemon` (~250 MB), so switching or
+reverting a release switches the daemon with it. `apps/daemon` (TypeScript) stays in the release:
+
+| `orquester.service` starts | when |
+| --- | --- |
+| the release's Rust binary | it has one (every deploy builds it) |
+| the TypeScript daemon | the release has none (a rollback to one from before the binary) |
+| the TypeScript daemon | `/etc/orquester/daemon.env` has `ORQUESTER_DAEMON_RUNTIME=node` |
+
+To go back to the TypeScript daemon on a host, add that line and `systemctl restart orquester`; remove
+it and restart to return. No deploy is needed, and terminals and agent sessions survive as in any
+restart. `./deploy.sh verify` prints which one runs (`daemon=rust (…)` or `daemon=node`), and a deploy
+prints `daemon=` and `daemon-build=`.
+
+Provision and every deploy run, as root:
+
+- `install-rust.sh`: a **pinned** Rust — currently **1.96.0** — in `/opt/orquester-tools/rust/<version>`,
+  from static.rust-lang.org with its sha256 verified (~120 MB to download, ~600 MB installed), plus `gcc` and
+  `xz-utils` from apt when missing. A no-op when it is there. Nothing goes on PATH, and other Rust
+  installs on the host are not used or changed.
+- `build-daemon.sh <release>`: compiles outside the release, in `/opt/orquester-tools/daemon-build`, which is
+  kept between deploys so that an update compiles only the crates it changed and those that use them. Then
+  it runs the new binary's `self-check` (it finds the release's files and a node) and puts it in the
+  release. `daemon-build` holds about 3 GB; it can be deleted at any time, at the price of a full build.
+
+The first build compiles everything: about 50 minutes of CPU time, so 7 to 8 minutes with 7 fast cores
+and about half an hour with 2 (self-update allows 2 h). Later builds take from half a minute to nearly as
+long, by how many crates use what changed. It runs at low priority, with one compiler per CPU and at most
+one per 1.5 GB of free memory (each takes about 0.75 GB at its peak). It needs 5 GB of free disk the first
+time, 2 GB afterwards. A host too small for that can stay on the TypeScript daemon: set
+`ORQUESTER_DAEMON_RUNTIME=node`.
+
+A failed toolchain install or build fails the deploy before anything is switched. With
+`ORQUESTER_DAEMON_RUNTIME=node` it only warns, so such a host can still be updated; a later deploy of the
+same release without that line builds the missing binary first.
+
+To bump Rust: set `RUST_VERSION` and the six sha256 values in `install-rust.sh`; the next deploy installs
+it, removes the old one and builds everything once.
 
 ### orq-agent (boxes) — Go toolchain
 

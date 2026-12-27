@@ -1,0 +1,25 @@
+[package]
+name = "rt-http"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt-core.workspace = true
+rt-js.workspace = true
+rt-fs.workspace = true
+rt-process.workspace = true
+rt-zlib.workspace = true
+tokio.workspace = true
+futures.workspace = true
+bytes.workspace = true
+rustls.workspace = true
+webpki-roots.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+
+[dev-dependencies]
+tokio-rustls.workspace = true
+
+[lints]
+workspace = true

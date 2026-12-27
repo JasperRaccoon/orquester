@@ -1,0 +1,87 @@
+[package]
+name = "orq-adapter-codex-7"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+indexmap.workspace = true
+fastify.workspace = true
+mcp-sdk.workspace = true
+orq-adapter-codex-6.workspace = true
+orq-agent-chat-1.workspace = true
+orq-agent-chat-5.workspace = true
+orq-agent-chat-6.workspace = true
+orq-agent-host-1.workspace = true
+orq-agent-host-2.workspace = true
+orq-agent-host-boxes-1.workspace = true
+orq-agent-host-ingestion-2.workspace = true
+orq-agent-host-orchestration-2.workspace = true
+orq-agent-host-orchestration-4.workspace = true
+orq-agent-host-support-1.workspace = true
+orq-agent-profile-1.workspace = true
+orq-agent-profile-2.workspace = true
+orq-agent-profile-adapters-2.workspace = true
+orq-agent-profile-infra-1.workspace = true
+orq-agent-profile-infra-2.workspace = true
+orq-api-5.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-auth-1.workspace = true
+orq-config-3.workspace = true
+orq-mcp-6.workspace = true
+orq-mcp-7.workspace = true
+orq-mcp-catalog-1.workspace = true
+orq-mcp-catalog-2.workspace = true
+orq-providers-1.workspace = true
+orq-root-2.workspace = true
+orq-root-3.workspace = true
+orq-root-6.workspace = true
+orq-session-profiles-1.workspace = true
+orq-session-profiles-3.workspace = true
+orq-workflows-1.workspace = true
+orq-workflows-2.workspace = true
+orq-workflows-4.workspace = true
+orq-workflows-agent-3.workspace = true
+orq-workflows-testing-1.workspace = true
+orq-workflows-triggers-1.workspace = true
+
+[dev-dependencies]
+libc.workspace = true
+tokio.workspace = true
+orq-html-preview-1.workspace = true
+orq-mcp-1.workspace = true
+orq-mcp-3.workspace = true
+orq-workflows-3.workspace = true
+orq-workflows-agent-1.workspace = true
+orq-adapter-codex-4.workspace = true
+orq-adapter-codex-5.workspace = true
+orq-agent-chat-2.workspace = true
+orq-agent-chat-3.workspace = true
+orq-agent-host-session-tools-2.workspace = true
+orq-agent-host-support-2.workspace = true
+orq-contracts-1.workspace = true
+orq-adapter-codex-3.workspace = true
+orq-boxes-1.workspace = true
+orq-boxes-client-1.workspace = true
+orq-boxes-github-1.workspace = true
+orq-agent-host-index-1.workspace = true
+orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-session-tools-1.workspace = true
+orq-agent-isolation-1.workspace = true
+orq-adapter-claude-5.workspace = true
+orq-adapter-opencode-1.workspace = true
+orq-adapter-opencode-2.workspace = true
+orq-adapter-opencode-3.workspace = true
+orq-adapter-grok-3.workspace = true
+orq-agent-profile-adapters-1.workspace = true
+orq-agent-profile-adapters-3.workspace = true
+futures.workspace = true
+orq-adapter-claude-2.workspace = true
+orq-adapter-grok-2.workspace = true
+orq-api-workflows-2.workspace = true
+
+[lints]
+workspace = true

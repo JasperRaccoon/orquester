@@ -1,0 +1,23 @@
+[package]
+name = "orq-workflows-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+indexmap.workspace = true
+orq-api-5.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-api-workflows-2.workspace = true
+orq-config-3.workspace = true
+orq-contracts-1.workspace = true
+orq-mcp-1.workspace = true
+orq-mcp-2.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

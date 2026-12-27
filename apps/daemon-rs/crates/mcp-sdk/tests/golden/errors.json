@@ -1,0 +1,112 @@
+{
+ "parse": {
+  "name": "ZodError",
+  "string": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"result\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"error\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]",
+  "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"result\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"error\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+ },
+ "parseOne": {
+  "name": "ZodError",
+  "string": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [],\n    \"message\": \"Invalid input: expected string, received number\"\n  }\n]",
+  "message": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [],\n    \"message\": \"Invalid input: expected string, received number\"\n  }\n]"
+ },
+ "mcp": {
+  "name": "McpError",
+  "string": "McpError: MCP error -32602: no",
+  "message": "MCP error -32602: no",
+  "code": -32602,
+  "data": {
+   "a": 1
+  }
+ },
+ "bare": {
+  "name": "McpError",
+  "string": "McpError: MCP error -32000: ",
+  "message": "MCP error -32000: ",
+  "code": -32000
+ },
+ "from": {
+  "name": "McpError",
+  "string": "McpError: MCP error -32042: go",
+  "message": "MCP error -32042: go",
+  "code": -32042,
+  "data": {
+   "elicitations": [
+    {
+     "mode": "url"
+    }
+   ]
+  }
+ },
+ "fromEmpty": {
+  "name": "McpError",
+  "string": "McpError: MCP error -32042: go",
+  "message": "MCP error -32042: go",
+  "code": -32042,
+  "data": {
+   "other": 1
+  }
+ },
+ "url": {
+  "name": "McpError",
+  "string": "McpError: MCP error -32042: URL elicitations required",
+  "message": "MCP error -32042: URL elicitations required",
+  "code": -32042,
+  "data": {
+   "elicitations": [
+    {
+     "mode": "url"
+    },
+    {
+     "mode": "url"
+    }
+   ]
+  }
+ },
+ "codes": [
+  [
+   "ConnectionClosed",
+   -32000
+  ],
+  [
+   "RequestTimeout",
+   -32001
+  ],
+  [
+   "ParseError",
+   -32700
+  ],
+  [
+   "InvalidRequest",
+   -32600
+  ],
+  [
+   "MethodNotFound",
+   -32601
+  ],
+  [
+   "InvalidParams",
+   -32602
+  ],
+  [
+   "InternalError",
+   -32603
+  ],
+  [
+   "UrlElicitationRequired",
+   -32042
+  ]
+ ],
+ "versions": [
+  "2025-11-25",
+  "2025-03-26",
+  [
+   "2025-11-25",
+   "2025-06-18",
+   "2025-03-26",
+   "2024-11-05",
+   "2024-10-07"
+  ],
+  "io.modelcontextprotocol/related-task",
+  "2.0"
+ ]
+}

@@ -1,0 +1,35 @@
+[package]
+name = "orq-adapters-2"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-adapter-antigravity-1.workspace = true
+orq-adapter-claude-6.workspace = true
+orq-adapter-codex-6.workspace = true
+orq-adapter-opencode-5.workspace = true
+orq-agent-host-boxes-1.workspace = true
+orq-agent-host-support-2.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-html-preview-1.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+claude-sdk.workspace = true
+orq-adapter-claude-3.workspace = true
+orq-adapter-claude-4.workspace = true
+orq-adapter-codex-3.workspace = true
+orq-adapter-opencode-1.workspace = true
+orq-adapter-opencode-2.workspace = true
+orq-adapters-1.workspace = true
+orq-agent-host-1.workspace = true
+orq-agent-host-ingestion-2.workspace = true
+orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-store-1.workspace = true
+orq-mcp-3.workspace = true
+
+[lints]
+workspace = true

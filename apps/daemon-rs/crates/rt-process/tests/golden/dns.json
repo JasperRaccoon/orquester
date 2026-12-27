@@ -1,0 +1,667 @@
+{
+ "replies": {
+  "a.test/1": {
+   "udp": "81800001000200000000016104746573740000010001c00c000100010000003c000401020304c00c000100010000003c000405060708"
+  },
+  "alias.test/1": {
+   "udp": "8180000100020000000005616c69617304746573740000010001c00c000500010000003c000801610474657374000161047465737400000100010000003c000401020304"
+  },
+  "none.test/1": {
+   "udp": "81830001000000000000046e6f6e6504746573740000010001"
+  },
+  "empty.test/1": {
+   "udp": "8180000100000000000005656d70747904746573740000010001"
+  },
+  "only-alias.test/1": {
+   "udp": "818000010001000000000a6f6e6c792d616c69617304746573740000010001c00c000500010000003c00080161047465737400"
+  },
+  "form.test/1": {
+   "udp": "8181000100000000000004666f726d04746573740000010001"
+  },
+  "fail.test/1": {
+   "udp": "81820001000000000000046661696c04746573740000010001"
+  },
+  "notimp.test/1": {
+   "udp": "81840001000000000000066e6f74696d7004746573740000010001"
+  },
+  "refused.test/1": {
+   "udp": "81850001000000000000077265667573656404746573740000010001"
+  },
+  "yx.test/1": {
+   "udp": "8186000100000000000002797804746573740000010001"
+  },
+  "short.test/1": {
+   "udp": "818000010001000000000573686f727404746573740000010001c00c000100010000003c00020102"
+  },
+  "cut.test/1": {
+   "udp": "818000010003000000000363757404746573740000010001c00c000100010000003c000401020304"
+  },
+  "big.test/1": {
+   "udp": "838000010000000000000362696704746573740000010001",
+   "tcp": "818000010001000000000362696704746573740000010001c00c000100010000003c000407070707"
+  },
+  "silent.test/1": null,
+  "xn--nxasmm1c.test/1": {
+   "udp": "818000010001000000000c786e2d2d6e7861736d6d316304746573740000010001c00c000100010000003c000409090909"
+  },
+  "1.2.3.4/1": {
+   "udp": "8183000100000000000001310132013301340000010001"
+  },
+  "a.test/28": {
+   "udp": "818000010002000000000161047465737400001c0001c00c001c00010000003c001020010db8000000000000000000000001c00c001c00010000003c001000000000000000000000ffff01020304"
+  },
+  "none.test/28": {
+   "udp": "81830001000000000000046e6f6e65047465737400001c0001"
+  },
+  "alias.test/5": {
+   "udp": "8180000100010000000005616c69617304746573740000050001c00c000500010000003c00080161047465737400"
+  },
+  "a.test/5": {
+   "udp": "81830001000000000000016104746573740000050001"
+  },
+  "a.test/15": {
+   "udp": "818000010002000000000161047465737400000f0001c00c000f00010000003c000d000a026d780161047465737400c00c000f00010000003c000a00050162047465737400"
+  },
+  "a.test/2": {
+   "udp": "81800001000100000000016104746573740000020001c00c000200010000003c0006036e7331c00c"
+  },
+  "a.test/16": {
+   "udp": "81800001000200000000016104746573740000100001c00c001000010000003c000b036f6e650674776f20c3bcc00c001000010000003c000100"
+  },
+  "_x._tcp.a.test/33": {
+   "udp": "81800001000100000000025f78045f746370016104746573740000210001c00c002100010000003c0013000100021f9004686f73740161047465737400"
+  },
+  "4.3.2.1.in-addr.arpa/12": {
+   "udp": "81800001000200000000013401330132013107696e2d61646472046172706100000c0001c00c000c00010000003c000a036f6e65047465737400c00c000c00010000003c000a0374776f047465737400"
+  },
+  "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa/12": {
+   "udp": "818000010001000000000131013001300130013001300130013001300130013001300130013001300130013001300130013001300130013001300138016201640130013101300130013203697036046172706100000c0001c00c000c00010000003c000a03736978047465737400"
+  },
+  "9.9.9.9.in-addr.arpa/12": {
+   "udp": "81830001000000000000013901390139013907696e2d61646472046172706100000c0001"
+  }
+ },
+ "results": [
+  [
+   "resolve4",
+   "a.test",
+   {
+    "ok": [
+     "1.2.3.4",
+     "5.6.7.8"
+    ]
+   }
+  ],
+  [
+   "resolve4",
+   "A.Test",
+   {
+    "ok": [
+     "1.2.3.4",
+     "5.6.7.8"
+    ]
+   }
+  ],
+  [
+   "resolve4",
+   "a.test.",
+   {
+    "ok": [
+     "1.2.3.4",
+     "5.6.7.8"
+    ]
+   }
+  ],
+  [
+   "resolve4",
+   "alias.test",
+   {
+    "ok": [
+     "1.2.3.4"
+    ]
+   }
+  ],
+  [
+   "resolve4",
+   "none.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA ENOTFOUND none.test",
+     "code": "ENOTFOUND",
+     "syscall": "queryA",
+     "hostname": "none.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "empty.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA ENODATA empty.test",
+     "code": "ENODATA",
+     "syscall": "queryA",
+     "hostname": "empty.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "only-alias.test",
+   {
+    "ok": []
+   }
+  ],
+  [
+   "resolve4",
+   "form.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA EFORMERR form.test",
+     "code": "EFORMERR",
+     "syscall": "queryA",
+     "hostname": "form.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "fail.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA ESERVFAIL fail.test",
+     "code": "ESERVFAIL",
+     "syscall": "queryA",
+     "hostname": "fail.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "notimp.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA ENOTIMP notimp.test",
+     "code": "ENOTIMP",
+     "syscall": "queryA",
+     "hostname": "notimp.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "refused.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA EREFUSED refused.test",
+     "code": "EREFUSED",
+     "syscall": "queryA",
+     "hostname": "refused.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "yx.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA ENODATA yx.test",
+     "code": "ENODATA",
+     "syscall": "queryA",
+     "hostname": "yx.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "short.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA EBADRESP short.test",
+     "code": "EBADRESP",
+     "syscall": "queryA",
+     "hostname": "short.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "cut.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA EBADRESP cut.test",
+     "code": "EBADRESP",
+     "syscall": "queryA",
+     "hostname": "cut.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "big.test",
+   {
+    "ok": [
+     "7.7.7.7"
+    ]
+   }
+  ],
+  [
+   "resolve4",
+   "silent.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA ETIMEOUT silent.test",
+     "code": "ETIMEOUT",
+     "syscall": "queryA",
+     "hostname": "silent.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "βόλος.test",
+   {
+    "ok": [
+     "9.9.9.9"
+    ]
+   }
+  ],
+  [
+   "resolve4",
+   "a..test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA EBADNAME a..test",
+     "code": "EBADNAME",
+     "syscall": "queryA",
+     "hostname": "a..test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA EBADNAME xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.test",
+     "code": "EBADNAME",
+     "syscall": "queryA",
+     "hostname": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.test"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "1.2.3.4",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA ENOTFOUND 1.2.3.4",
+     "code": "ENOTFOUND",
+     "syscall": "queryA",
+     "hostname": "1.2.3.4"
+    }
+   }
+  ],
+  [
+   "resolve4",
+   "has space.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryA EBADNAME has space.test",
+     "code": "EBADNAME",
+     "syscall": "queryA",
+     "hostname": "has space.test"
+    }
+   }
+  ],
+  [
+   "resolve6",
+   "a.test",
+   {
+    "ok": [
+     "2001:db8::1",
+     "::ffff:1.2.3.4"
+    ]
+   }
+  ],
+  [
+   "resolve6",
+   "none.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryAaaa ENOTFOUND none.test",
+     "code": "ENOTFOUND",
+     "syscall": "queryAaaa",
+     "hostname": "none.test"
+    }
+   }
+  ],
+  [
+   "resolveCname",
+   "alias.test",
+   {
+    "ok": [
+     "a.test"
+    ]
+   }
+  ],
+  [
+   "resolveCname",
+   "a.test",
+   {
+    "error": {
+     "name": "Error",
+     "message": "queryCname ENOTFOUND a.test",
+     "code": "ENOTFOUND",
+     "syscall": "queryCname",
+     "hostname": "a.test"
+    }
+   }
+  ],
+  [
+   "resolveMx",
+   "a.test",
+   {
+    "ok": [
+     {
+      "exchange": "mx.a.test",
+      "priority": 10,
+      "type": "MX"
+     },
+     {
+      "exchange": "b.test",
+      "priority": 5,
+      "type": "MX"
+     }
+    ]
+   }
+  ],
+  [
+   "resolveNs",
+   "a.test",
+   {
+    "ok": [
+     "ns1.a.test"
+    ]
+   }
+  ],
+  [
+   "resolveTxt",
+   "a.test",
+   {
+    "ok": [
+     [
+      "one",
+      "two Ã¼"
+     ],
+     [
+      ""
+     ]
+    ]
+   }
+  ],
+  [
+   "resolveSrv",
+   "_x._tcp.a.test",
+   {
+    "ok": [
+     {
+      "name": "host.a.test",
+      "port": 8080,
+      "priority": 1,
+      "weight": 2,
+      "type": "SRV"
+     }
+    ]
+   }
+  ],
+  [
+   "resolvePtr",
+   "4.3.2.1.in-addr.arpa",
+   {
+    "ok": [
+     "one.test",
+     "two.test"
+    ]
+   }
+  ],
+  [
+   "reverse",
+   "1.2.3.4",
+   {
+    "ok": [
+     "one.test",
+     "two.test"
+    ]
+   }
+  ],
+  [
+   "reverse",
+   "2001:db8::1",
+   {
+    "ok": [
+     "six.test"
+    ]
+   }
+  ],
+  [
+   "reverse",
+   "9.9.9.9",
+   {
+    "error": {
+     "name": "Error",
+     "message": "getHostByAddr ENOTFOUND 9.9.9.9",
+     "code": "ENOTFOUND",
+     "syscall": "getHostByAddr",
+     "hostname": "9.9.9.9"
+    }
+   }
+  ],
+  [
+   "reverse",
+   "nope",
+   {
+    "error": {
+     "name": "Error",
+     "message": "getHostByAddr EINVAL nope",
+     "code": "EINVAL",
+     "syscall": "getHostByAddr",
+     "hostname": "nope"
+    }
+   }
+  ]
+ ],
+ "setServers": [
+  [
+   [
+    "1.1.1.1"
+   ],
+   {
+    "ok": [
+     "1.1.1.1"
+    ]
+   }
+  ],
+  [
+   [
+    "1.1.1.1:53",
+    "8.8.8.8:5353"
+   ],
+   {
+    "ok": [
+     "1.1.1.1",
+     "8.8.8.8:5353"
+    ]
+   }
+  ],
+  [
+   [
+    "::1"
+   ],
+   {
+    "ok": [
+     "::1"
+    ]
+   }
+  ],
+  [
+   [
+    "[::1]"
+   ],
+   {
+    "ok": [
+     "::1"
+    ]
+   }
+  ],
+  [
+   [
+    "[::1]:53"
+   ],
+   {
+    "ok": [
+     "::1"
+    ]
+   }
+  ],
+  [
+   [
+    "[::1]:5353"
+   ],
+   {
+    "ok": [
+     "[::1]:5353"
+    ]
+   }
+  ],
+  [
+   [
+    "2001:DB8:0::1"
+   ],
+   {
+    "ok": [
+     "2001:db8::1"
+    ]
+   }
+  ],
+  [
+   [],
+   {
+    "ok": []
+   }
+  ],
+  [
+   [
+    "nope"
+   ],
+   {
+    "error": {
+     "name": "TypeError",
+     "message": "Invalid IP address: nope",
+     "code": "ERR_INVALID_IP_ADDRESS"
+    }
+   }
+  ],
+  [
+   [
+    "1.1.1.1:x"
+   ],
+   {
+    "error": {
+     "name": "TypeError",
+     "message": "Invalid IP address: 1.1.1.1:x",
+     "code": "ERR_INVALID_IP_ADDRESS"
+    }
+   }
+  ],
+  [
+   [
+    "[1.1.1.1]:53"
+   ],
+   {
+    "ok": [
+     "1.1.1.1"
+    ]
+   }
+  ],
+  [
+   [
+    "1.1.1.1:99999"
+   ],
+   {
+    "error": {
+     "name": "RangeError",
+     "message": "Port should be >= 0 and < 65536. Received type number (99999).",
+     "code": "ERR_SOCKET_BAD_PORT"
+    }
+   }
+  ],
+  [
+   [
+    ""
+   ],
+   {
+    "error": {
+     "name": "TypeError",
+     "message": "Invalid IP address: ",
+     "code": "ERR_INVALID_IP_ADDRESS"
+    }
+   }
+  ],
+  [
+   [
+    "localhost:53"
+   ],
+   {
+    "error": {
+     "name": "TypeError",
+     "message": "Invalid IP address: localhost:53",
+     "code": "ERR_INVALID_IP_ADDRESS"
+    }
+   }
+  ]
+ ],
+ "cancelled": {
+  "name": "Error",
+  "message": "queryA ECANCELLED silent.test",
+  "code": "ECANCELLED",
+  "syscall": "queryA",
+  "hostname": "silent.test"
+ },
+ "lookups": {
+  "127.0.0.1": [
+   {
+    "address": "127.0.0.1",
+    "family": 4
+   }
+  ],
+  "::1": [
+   {
+    "address": "::1",
+    "family": 6
+   }
+  ],
+  "::ffff:1.2.3.4": [
+   {
+    "address": "::ffff:1.2.3.4",
+    "family": 6
+   }
+  ],
+  "": []
+ }
+}

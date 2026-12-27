@@ -1,0 +1,24 @@
+[package]
+name = "parquet-js"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt-core.workspace = true
+rt-js.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+futures.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+base64.workspace = true
+tempfile.workspace = true
+hex.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

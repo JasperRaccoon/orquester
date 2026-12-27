@@ -1,0 +1,89 @@
+{
+ "iterate": [
+  "got a",
+  "got bc",
+  "got def",
+  "end",
+  "close",
+  "true ok 0"
+ ],
+ "iterate_break": [
+  "got a",
+  "true AbortError/ABORT_ERR/The operation was aborted 0",
+  "error AbortError/ABORT_ERR/The operation was aborted",
+  "close"
+ ],
+ "iterate_keep": [
+  "got one",
+  "false ok 0",
+  "got two",
+  "end",
+  "close",
+  "true ok 0"
+ ],
+ "iterate_error": [
+  "got one",
+  "error Error/-/boom",
+  "close",
+  "threw Error/-/boom"
+ ],
+ "iterate_closed": [
+  "close",
+  "threw Error/ERR_STREAM_PREMATURE_CLOSE/Premature close"
+ ],
+ "iterate_after_end": [
+  "end",
+  "close",
+  "over"
+ ],
+ "from_failing": [
+  "got a",
+  "error Error/-/source",
+  "close",
+  "threw Error/-/source"
+ ],
+ "pipeline_abort": [
+  "error AbortError/ABORT_ERR/The operation was aborted",
+  "close",
+  "b AbortError/ABORT_ERR/The operation was aborted",
+  "threw AbortError/ABORT_ERR/The operation was aborted Error/-/stop"
+ ],
+ "pipeline_aborted_before": [
+  "error AbortError/ABORT_ERR/The operation was aborted",
+  "close",
+  "b AbortError/ABORT_ERR/The operation was aborted",
+  "threw AbortError/ABORT_ERR/The operation was aborted Error/-/stop"
+ ],
+ "finished_abort": [
+  "threw AbortError/ABORT_ERR/The operation was aborted Error/-/stop",
+  "false ok 0"
+ ],
+ "option_signal": [
+  "error AbortError/ABORT_ERR/The operation was aborted",
+  "close",
+  "true AbortError/ABORT_ERR/The operation was aborted 0 Error/-/stop"
+ ],
+ "encoding": [
+  "€a 2",
+  "😀 2",
+  "� 1"
+ ],
+ "collect_failing": [
+  "threw Error/ECONNRESET/reset"
+ ],
+ "pair": [
+  "b hi",
+  "b bye",
+  "a yo",
+  "b end",
+  "a end",
+  "a close",
+  "b close"
+ ],
+ "transform_lines": [
+  "\"a\\n\"",
+  "\"bc\\n\"",
+  "\"de.\"",
+  "done"
+ ]
+}

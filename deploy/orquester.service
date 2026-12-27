@@ -7,12 +7,12 @@ Wants=network-online.target
 User=orquester
 Group=orquester
 # /opt/orquester is a symlink to the live release (/opt/orquester-releases/<sha12>, see
-# deploy/README.md). systemd's chdir and node's entry-point resolution follow it when the daemon
-# starts, so a running daemon keeps loading from its own release after a deploy moves the link.
+# deploy/README.md). systemd's chdir and the kernel's exec follow it when the daemon starts, so a
+# running daemon keeps using the files of its own release after a deploy moves the link.
 WorkingDirectory=/opt/orquester
 EnvironmentFile=/etc/orquester/daemon.env
-# tsx writes its transpile cache to TMPDIR; ProtectSystem=strict makes /tmp
-# unavailable, so point it at a writable, persistent dir under the appdir.
+# The daemon's temporary files, in a persistent dir under the appdir (the TypeScript daemon's tsx keeps
+# its transpile cache there too).
 Environment=TMPDIR=/var/lib/orquester/tmp
 ExecStartPre=/usr/bin/mkdir -p /var/lib/orquester/tmp
 # Agent installs ("npm install -g ...") must land somewhere writable. The default
@@ -35,12 +35,18 @@ Environment=GO=/usr/local/go/bin/go
 # Self-update: the status file root's orquester-update.service writes (deploy/lib/self-update.sh);
 # the daemon only reads it, and offers the update only when this is set.
 Environment=ORQUESTER_SELF_UPDATE_STATUS=/var/lib/orquester-update/status.json
-# This monorepo is noEmit (TS is run via tsx, same as `pnpm dev:daemon`); there is
-# no standalone dist build, so run the daemon through tsx as a single node process.
-ExecStart=/usr/bin/node --import tsx /opt/orquester/apps/daemon/src/cli.ts --appdir /var/lib/orquester
+# The node the daemon runs its JavaScript helpers with (workflow code blocks, device tools), whatever
+# an agent install puts first on PATH.
+Environment=ORQUESTER_NODE=/usr/bin/node
+# The live release's own daemon binary (apps/daemon-rs, built by deploy/build-daemon.sh before the
+# release goes live). Two cases run the TypeScript daemon (apps/daemon, through tsx) on the same appdir
+# instead: a release from before the binary, which this unit must still start after a rollback, and
+# ORQUESTER_DAEMON_RUNTIME=node in /etc/orquester/daemon.env. `exec`: the daemon is the unit's main
+# process, the one KillMode=process signals. ($$ is systemd's escape for $.)
+ExecStart=/bin/sh -c 'daemon=/opt/orquester/apps/daemon-rs/bin/orquester-daemon; if [ "$$ORQUESTER_DAEMON_RUNTIME" != node ] && [ -x "$$daemon" ]; then exec "$$daemon" --appdir /var/lib/orquester; fi; exec /usr/bin/node --import tsx /opt/orquester/apps/daemon/src/cli.ts --appdir /var/lib/orquester'
 Restart=always
 RestartSec=2
-# CRITICAL (Phase 2): only signal the main node process on stop/restart, so the
+# CRITICAL (Phase 2): only signal the main process on stop/restart, so the
 # daemonized tmux server (and its panes) survive a daemon restart.
 KillMode=process
 # The tmux server, the agent host and every agent process live in this unit's cgroup. With the

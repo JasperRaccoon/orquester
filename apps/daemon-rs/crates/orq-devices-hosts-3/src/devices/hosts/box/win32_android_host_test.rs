@@ -1,0 +1,156 @@
+//! Port of apps/daemon/src/devices/hosts/box/win32-android-host.test.ts.
+use super::*;
+use orq_api_5::api_pkg::{BoxChannelSpec, BoxDetachedProcInfo, BoxPathMap, BoxSysInfo, DEFAULT_DEVICES_SETTINGS, DeviceHostAccel, MachineProblemCode};
+use orq_boxes_1::boxes::contracts::{BoxExecOptions, BoxProcess, BoxReadFileOptions, BoxReadTarOptions, BoxRequestOptions, BoxWriteTarOptions};
+use orq_devices_hosts_2::devices::hosts::r#box::testing::FakeProcess;
+use rt::abort::AbortController;
+use rt::console::silent;
+use rt::stream::Duplex;
+use serde_json::json;
+
+/// The mini PC's link: the probe answers `probe`; the device root is empty.
+struct MiniPcLink {
+    probe: String,
+    scripts: RefCell<Vec<String>>,
+}
+#[async_trait(?Send)]
+impl BoxConnection for MiniPcLink {
+    fn box_id(&self) -> &str {
+        "minipc"
+    }
+    fn sys(&self) -> Rc<BoxSysInfo> {
+        unreachable!()
+    }
+    fn paths(&self) -> BoxPathMap {
+        unreachable!()
+    }
+    fn connected(&self) -> bool {
+        true
+    }
+    fn agent_version(&self) -> String {
+        unreachable!()
+    }
+    fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
+        unreachable!()
+    }
+    async fn request_raw(&self, _: &str, _: Value, _: BoxRequestOptions) -> rt::Result<Value> {
+        Ok(Value::Null)
+    }
+    fn exec(&self, options: BoxExecOptions) -> rt::Result<Rc<dyn BoxProcess>> {
+        let script = match options.args.last() {
+            Some(encoded) if options.command == "powershell.exe" => rt::buffer::to_utf16le(&rt::base64::decode(encoded)),
+            _ => options.command,
+        };
+        let stdout = if script.contains("Win32_OptionalFeature") { self.probe.clone() } else { "{}".to_owned() };
+        self.scripts.borrow_mut().push(script);
+        let process = FakeProcess::new(1, None, None);
+        process.finish(0, stdout, "");
+        Ok(process)
+    }
+    fn attach(&self, _: &str, _: i64) -> rt::Result<Rc<dyn BoxProcess>> {
+        unreachable!()
+    }
+    async fn open_tcp(&self, _: u16, _: Option<&str>) -> rt::Result<Duplex> {
+        unreachable!()
+    }
+    async fn forward_to_host(&self, _: u16, _: BoxForwardToHostOptions) -> rt::Result<Rc<dyn BoxHostForward>> {
+        unreachable!()
+    }
+    async fn open_channel(&self, _: BoxChannelSpec) -> rt::Result<Duplex> {
+        unreachable!()
+    }
+    async fn read_file(&self, _: &str, _: BoxReadFileOptions) -> rt::Result<Readable> {
+        Err(Error::new("ENOENT"))
+    }
+    async fn write_file(&self, _: &str, _: BoxFileData, _: BoxWriteFileOptions) -> rt::Result<()> {
+        Ok(())
+    }
+    async fn read_tar(&self, _: &str, _: BoxReadTarOptions) -> rt::Result<Readable> {
+        unreachable!()
+    }
+    async fn write_tar(&self, _: &str, _: Readable, _: BoxWriteTarOptions) -> rt::Result<()> {
+        unreachable!()
+    }
+    fn on_event(&self, _: &str, _: Rc<dyn Fn(&Value)>) -> Subscription {
+        unreachable!()
+    }
+    fn on_status(&self, _: Rc<dyn Fn(bool)>) -> Subscription {
+        unreachable!()
+    }
+}
+
+/// The mini PC (the probe fixture with `overrides`) and its host.
+fn mini_pc(overrides: Value) -> (Rc<BoxWindowsAndroidHost>, Rc<MiniPcLink>) {
+    let mut probe: Value = json::parse(&rt::testing::fixture("devices/fixtures/win32/probe-minipc.txt")).unwrap();
+    for (key, value) in overrides.as_object().unwrap() {
+        probe[key] = value.clone();
+    }
+    let link = Rc::new(MiniPcLink { probe: json::stringify(&probe), scripts: RefCell::default() });
+    let record: StoredBox = json::from_value(json!({
+        "id": "minipc",
+        "provider": "byo",
+        "purpose": "machine",
+        "kind": "windows",
+        "os": "win32",
+        "state": "ready",
+        "machineName": "minipc",
+        "createdAt": "2026-11-22T00:00:00.000Z",
+        "region": "",
+        "size": "",
+        "name": ""
+    }))
+    .unwrap();
+    let (record, connected) = (Rc::new(record), link.clone());
+    let host = BoxWindowsAndroidHost::new(BoxWindowsAndroidHostDeps {
+        box_id: "minipc".to_owned(),
+        label: "minipc (your Windows machine)".to_owned(),
+        app_dir: "/nonexistent-appdir".to_owned(),
+        toolchain: None,
+        record: Rc::new(move || Some(record.clone())),
+        connection: Rc::new(move || Some(connected.clone())),
+        settings: Rc::new(|| {
+            let mut settings = DEFAULT_DEVICES_SETTINGS.clone();
+            settings.android.enabled = true;
+            settings
+        }),
+        active_leases: Rc::new(Vec::new),
+        logger: silent(),
+    });
+    (host, link)
+}
+
+/// stops at WHPX turned off, names the exact fix and installs nothing
+#[rt::test]
+async fn stops_at_whpx_turned_off() {
+    let (host, link) = mini_pc(json!({ "hypervisorPlatform": 2, "hypervisorPresent": false }));
+    let error = host.prepare(link.clone(), &AbortController::new().signal(), None).await.unwrap_err();
+    let fix = "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All, then restart minipc";
+    assert!(is_device_error(&error) && error.message().contains(fix), "{error:?}");
+    assert_eq!(link.scripts.borrow().len(), 1);
+    assert_eq!(host.state().status, DeviceHostStatus::NeedsSetup);
+    // No desktop-session helper on this box either: named too.
+    let problems: Vec<MachineProblemCode> = host.problems().into_iter().map(|problem| problem.code).collect();
+    assert_eq!(problems, [MachineProblemCode::WhpxOff, MachineProblemCode::NoDesktopSession]);
+    let capacity = host.capacity();
+    assert_eq!((capacity.total, capacity.basis.unwrap().accel), (0, None));
+    let readiness = host.readiness();
+    assert_eq!(readiness.checks.iter().find(|check| check.id == "whpx").unwrap().state, DeviceReadinessState::Error);
+    host.dispose().await.unwrap();
+}
+
+/// asks for disk room before downloading the toolchain; capacity reads the probe
+#[rt::test]
+async fn asks_for_disk_room_first() {
+    let disk = 3 * 1024 * 1024 * 1024_i64;
+    let (host, link) = mini_pc(json!({ "diskFreeBytes": disk }));
+    let error = host.prepare(link.clone(), &AbortController::new().signal(), None).await.unwrap_err();
+    assert!(is_device_error(&error) && error.message().contains("needs about 12.0 GB free"), "{error:?}");
+    assert!(!link.scripts.borrow().iter().any(|script| script.contains("ORQ_SHA256")), "no archive was fetched");
+    assert_eq!(host.state().status, DeviceHostStatus::NeedsSetup);
+    let capacity = host.capacity();
+    // 4.4 GB free would fit one emulator; 3 GB of disk fits none.
+    assert_eq!(capacity.total, 0);
+    let basis = capacity.basis.unwrap();
+    assert_eq!((basis.cpus, basis.accel, basis.free_disk_bytes), (16, Some(DeviceHostAccel::Whpx), Some(disk)));
+    host.dispose().await.unwrap();
+}

@@ -1,0 +1,28 @@
+[package]
+name = "orq-boxes-sync-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+fastify.workspace = true
+futures.workspace = true
+indexmap.workspace = true
+jsonc.workspace = true
+orq-agent-chat-2.workspace = true
+orq-agent-profile-adapters-4.workspace = true
+orq-api-5.workspace = true
+orq-boxes-1.workspace = true
+orq-boxes-client-1.workspace = true
+orq-config-3.workspace = true
+orq-mcp-tools-1.workspace = true
+orq-root-1.workspace = true
+orq-root-3.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

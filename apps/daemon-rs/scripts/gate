@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# scripts/gate <out dir> [jobs]: every crate's tests, each crate on its own; one line per crate in <out>/summary.
+cd "$(dirname "${BASH_SOURCE[0]}")/.."; out="${1:?out dir}"; jobs="${2:-6}"; mkdir -p "$out"; : > "$out/summary"; export out
+one(){ scripts/x test -p "$1" --no-fail-fast > "$out/$1.log" 2>&1; c=$?
+  awk -v n="$1" -v c=$c '/^test result/{p+=$4;f+=$6;i+=$8} END{printf "%s exit=%d pass=%d fail=%d ignored=%d\n",n,c,p,f,i}' "$out/$1.log" >> "$out/summary"; }
+export -f one
+ls crates | xargs -P "$jobs" -I{} bash -c 'one {}'
+echo "crates $(wc -l < "$out/summary") pass $(awk '{split($3,a,"=");s+=a[2]} END{print s}' "$out/summary") fail $(awk '{split($4,a,"=");s+=a[2]} END{print s}' "$out/summary") ignored $(awk '{split($5,a,"=");s+=a[2]} END{print s}' "$out/summary")"
+grep -vE "exit=0 " "$out/summary"; true

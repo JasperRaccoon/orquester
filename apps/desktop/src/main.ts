@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -11,7 +12,6 @@ import {
   Tray,
   type IpcMainEvent
 } from "electron";
-import { startDaemon as startOrquesterDaemon, type RunningDaemon } from "@orquester/daemon";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -24,8 +24,10 @@ import {
   VISUAL_SCHEME,
   type NavigationAction
 } from "./navigation";
+import { daemonCommand } from "./daemon-command";
 import { startDeviceRelay, type DeviceRelay } from "./device-relay";
 import { pipeHttpStream } from "./http-stream";
+import { daemonAnswers, startLocalDaemon, type LocalDaemon } from "./local-daemon";
 import { applicationMenuTemplate, contextMenuTemplate } from "./menus";
 import {
   badgeDescription,
@@ -141,7 +143,7 @@ function registerVisualProtocol(): void {
   });
 }
 
-let daemon: RunningDaemon | undefined;
+let daemon: LocalDaemon | undefined;
 let mainWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let daemonSocketPath: string | undefined;
@@ -165,21 +167,9 @@ if (!hasInstanceLock) {
   });
 }
 
-function checkExistingDaemon(socketPath: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (process.platform !== "win32" && !fs.existsSync(socketPath)) {
-      resolve(false);
-      return;
-    }
-    const req = http.request(
-      { socketPath, path: "/api/config/daemon", method: "GET" },
-      (res) => {
-        resolve(res.statusCode !== undefined && res.statusCode >= 200 && res.statusCode < 300);
-      }
-    );
-    req.on("error", () => resolve(false));
-    req.end();
-  });
+async function checkExistingDaemon(socketPath: string): Promise<boolean> {
+  if (process.platform !== "win32" && !fs.existsSync(socketPath)) return false;
+  return daemonAnswers(socketPath);
 }
 
 function listenForDaemonShutdown(): void {
@@ -424,25 +414,62 @@ function ensureAppFiles(): void {
   fs.appendFileSync(dailyLogFile(logsDir), `${new Date().toISOString()} app: started\n`);
 }
 
+/** A daemon that ends sooner than this after its start is not started again. */
+const DAEMON_RESTART_AFTER_MS = 30_000;
+
 async function startIntegratedDaemon(): Promise<void> {
   const socketPath = socketPathFor();
-  const webDir = path.join(repoRoot, "apps", "web", "dist");
-  const env = {
-    ...process.env,
-    ORQUESTER_UNIX_SOCKET: socketPath,
-    ORQUESTER_WEB_DIR: webDir,
-    ...(process.env.ORQUESTER_HTTP_ENABLED ? {} : { ORQUESTER_HTTP_ENABLED: "false" })
-  };
-
-  daemon = await startOrquesterDaemon({
-    cwd: repoRoot,
-    env,
-    appdir: process.env.ORQUESTER_APPDIR ? baseDir() : undefined,
-    webDir
+  // Left by a daemon that did not stop cleanly.
+  if (process.platform !== "win32") fs.rmSync(socketPath, { force: true });
+  const { command, args } = daemonCommand({
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    repoRoot,
+    installDir: path.join(appDir(), "daemon-builds"),
+    electron: process.execPath,
+    env: process.env
   });
+  const startedAt = Date.now();
+  daemon = await startLocalDaemon({
+    command,
+    args: [...args, "--appdir", baseDir(), "--exit-with-stdin"],
+    // Not the app's own directory, which an AppImage takes with it when it quits.
+    cwd: app.isPackaged ? app.getPath("home") : repoRoot,
+    env: {
+      ...process.env,
+      ORQUESTER_UNIX_SOCKET: socketPath,
+      ORQUESTER_WEB_DIR: path.join(repoRoot, "apps", "web", "dist"),
+      ...(process.env.ORQUESTER_HTTP_ENABLED ? {} : { ORQUESTER_HTTP_ENABLED: "false" })
+    },
+    socketPath,
+    onExit: (reason) => {
+      daemon = undefined;
+      if (quitting) return;
+      console.error(`The Orquester daemon stopped: ${reason}`);
+      if (Date.now() - startedAt < DAEMON_RESTART_AFTER_MS) {
+        failWithoutDaemon(`The Orquester daemon keeps stopping: ${reason}`);
+        return;
+      }
+      startIntegratedDaemon().then(listenForDaemonShutdown, (error: unknown) => {
+        failWithoutDaemon(error instanceof Error ? error.message : String(error));
+      });
+    }
+  });
+  // Quit was asked for while it started.
+  if (quitting) {
+    await stopIntegratedDaemon();
+    return;
+  }
+  process.env.ORQUESTER_UNIX_SOCKET = socketPath;
+  daemonSocketPath = socketPath;
+}
 
-  process.env.ORQUESTER_UNIX_SOCKET = daemon.socketPath;
-  daemonSocketPath = daemon.socketPath;
+/** Nothing works without the daemon: say why, and quit. */
+function failWithoutDaemon(message: string): void {
+  if (quitting) return;
+  console.error(message);
+  dialog.showErrorBox("Orquester", message);
+  app.quit();
 }
 
 async function stopIntegratedDaemon(): Promise<void> {
@@ -1098,9 +1125,6 @@ app.whenReady().then(async () => {
     process.env.ORQUESTER_UNIX_SOCKET = socketPath;
     isDaemonOwner = false;
   } else {
-    if (process.platform !== "win32" && fs.existsSync(socketPath)) {
-      fs.unlinkSync(socketPath);
-    }
     await startIntegratedDaemon();
     isDaemonOwner = true;
   }
@@ -1126,6 +1150,7 @@ app.whenReady().then(async () => {
   });
 }).catch((error) => {
   console.error("Failed to start Orquester desktop", error);
+  if (!quitting) dialog.showErrorBox("Orquester", error instanceof Error ? error.message : String(error));
   app.quit();
 });
 

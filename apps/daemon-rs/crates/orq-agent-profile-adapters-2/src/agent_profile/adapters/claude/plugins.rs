@@ -1,0 +1,292 @@
+//! Port of apps/daemon/src/agent-profile/adapters/claude/plugins.ts
+//!
+//! Claude's plugin bookkeeping, read-only: `plugins/installed_plugins.json` (v2), `plugins/known_marketplaces.json`, each plugin's
+//! manifest and what it ships. Installing, uninstalling and marketplace changes go through the `claude plugin` CLI (the adapter), never
+//! through these files.
+use super::settings::parse_json_text;
+use indexmap::IndexMap;
+use orq_agent_profile_infra_1::agent_profile::adapters::types::{PluginFetchSource, PluginSource};
+use orq_agent_profile_infra_2::agent_profile::infra::read_text_if_exists;
+use orq_api_5::api_pkg::{MarketplaceSource, PluginProvidesKind};
+use rt::intl::locale_compare;
+use rt::json::{self, Map, Value};
+use rt::sort::sort_by;
+use rt::{fs, path};
+use serde::{Deserialize, Serialize};
+
+/// The field when it is text.
+fn text_of(record: &Map<String, Value>, field: &str) -> Option<String> {
+    record.get(field)?.as_str().map(str::to_owned)
+}
+
+fn no_plugins_list() -> rt::Error {
+    rt::Error::new("marketplace.json has no plugins list")
+}
+
+/// A plugin's JSON file; `None` when it is missing, unreadable or does not parse.
+async fn read_json(file: &str) -> Option<Value> {
+    json::parse(&read_text_if_exists(file).await.ok()??).ok()
+}
+
+/// One user-scope record of `installed_plugins.json`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledPlugin {
+    /// `name@marketplace`.
+    pub id: String,
+    pub name: String,
+    /// Empty when the id names none.
+    pub marketplace: String,
+    pub install_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The raw record (display and revision).
+    pub record: Map<String, Value>,
+}
+
+/// The user-scope plugins of an `installed_plugins.json` text, sorted by id (global only: project/local records are another scope).
+/// Fails when the file does not parse or is not the v2 shape.
+pub fn parse_installed_plugins(text: &str) -> rt::Result<Vec<InstalledPlugin>> {
+    let doc = parse_json_text(text)?;
+    let Some(plugins) = json::get_object(&doc, &["plugins"]) else {
+        return Err(rt::Error::new("expected {\"version\": 2, \"plugins\": {…}}"));
+    };
+    let mut out = Vec::new();
+    for (id, records) in plugins {
+        let is_user = |record: &&Value| json::get_str(record, &["scope"]) == Some("user") && json::get_str(record, &["installPath"]).is_some();
+        let Some(Value::Object(record)) = records.as_array().and_then(|records| records.iter().find(is_user)) else { continue };
+        let Some(install_path) = text_of(record, "installPath") else { continue };
+        let (name, marketplace) = id.rsplit_once('@').filter(|(name, _)| !name.is_empty()).unwrap_or((id, ""));
+        out.push(InstalledPlugin {
+            id: id.clone(),
+            name: name.to_owned(),
+            marketplace: marketplace.to_owned(),
+            install_path,
+            version: text_of(record, "version"),
+            record: record.clone(),
+        });
+    }
+    sort_by(&mut out, |a, b| locale_compare(&a.id, &b.id));
+    Ok(out)
+}
+
+/// One `known_marketplaces.json` entry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownMarketplace {
+    pub name: String,
+    /// Claude's own source object (`{source: "github", repo}`, …).
+    pub source: Map<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_location: Option<String>,
+}
+
+/// The marketplaces, sorted by name. Fails when the text does not parse or is not an object.
+pub fn parse_known_marketplaces(text: &str) -> rt::Result<Vec<KnownMarketplace>> {
+    let Value::Object(doc) = parse_json_text(text)? else {
+        return Err(rt::Error::new("the top level is not a JSON object"));
+    };
+    let mut out = Vec::new();
+    for (name, entry) in &doc {
+        let Value::Object(entry) = entry else { continue };
+        out.push(KnownMarketplace {
+            name: name.clone(),
+            source: json::record(entry.get("source")).cloned().unwrap_or_default(),
+            install_location: text_of(entry, "installLocation"),
+        });
+    }
+    sort_by(&mut out, |a, b| locale_compare(&a.name, &b.name));
+    Ok(out)
+}
+
+/// Claude's marketplace source object as the wire's `MarketplaceSource`.
+pub fn to_marketplace_source(source: &Map<String, Value>) -> MarketplaceSource {
+    let ref_ = text_of(source, "ref");
+    let field = |name: &str| source.get(name).filter(|value| !value.is_null()).map(json::string).unwrap_or_default();
+    match source.get("source").and_then(Value::as_str) {
+        Some("github") => MarketplaceSource::Github { repo: field("repo"), ref_ },
+        Some("directory" | "file") => MarketplaceSource::Path { path: field("path") },
+        // "git" and "url" (a hosted marketplace.json) both name a URL.
+        _ => MarketplaceSource::Git { url: field("url"), ref_ },
+    }
+}
+
+/// The source argument `claude plugin marketplace add` parses (2.1.280): `owner/repo[#ref]`, a git URL `[#ref]`, or an absolute path.
+pub fn marketplace_source_arg(source: &MarketplaceSource) -> String {
+    let with_ref = |place: &str, ref_: &Option<String>| match json::non_empty(ref_.as_deref()) {
+        Some(ref_) => format!("{place}#{ref_}"),
+        None => place.to_owned(),
+    };
+    match source {
+        MarketplaceSource::Github { repo, ref_ } => with_ref(repo, ref_),
+        MarketplaceSource::Git { url, ref_ } => with_ref(url, ref_),
+        MarketplaceSource::Path { path } => path.clone(),
+    }
+}
+
+/// One plugin of a marketplace's catalogue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceCatalogEntry {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// A marketplace's catalogue: `<install_location>/.claude-plugin/marketplace.json` `plugins[]`.
+pub async fn read_marketplace_catalog(install_location: &str) -> rt::Result<Vec<MarketplaceCatalogEntry>> {
+    let text = fs::read_file_to_string(&path::join(&[install_location, CATALOG_FILES[0]])).await?;
+    let doc = json::parse(&text)?;
+    let plugins = json::get_array(&doc, &["plugins"]).ok_or_else(no_plugins_list)?;
+    let entry_of = |entry: &Value| {
+        let entry = entry.as_object()?;
+        Some(MarketplaceCatalogEntry { name: text_of(entry, "name")?, description: text_of(entry, "description"), version: text_of(entry, "version") })
+    };
+    Ok(plugins.iter().filter_map(entry_of).collect())
+}
+
+/// `<install_path>/.claude-plugin/plugin.json`; `None` when missing or unreadable.
+pub async fn read_plugin_manifest(install_path: &str) -> Option<Map<String, Value>> {
+    match read_json(&path::join(&[install_path, ".claude-plugin", "plugin.json"])).await {
+        Some(Value::Object(doc)) => Some(doc),
+        _ => None,
+    }
+}
+
+/// The MCP servers a plugin ships: `<install_path>/.mcp.json` (either `{mcpServers: {…}}` or the servers map itself) plus an inline
+/// `mcpServers` object in the manifest. Unreadable files contribute nothing.
+pub async fn read_plugin_mcp_servers(install_path: &str, manifest: Option<&Map<String, Value>>) -> IndexMap<String, Map<String, Value>> {
+    let mut servers = IndexMap::new();
+    let mut add = |map: Option<&Value>| {
+        for (name, def) in json::record(map).into_iter().flatten() {
+            let Value::Object(def) = def else { continue };
+            if text_of(def, "command").is_some() || text_of(def, "url").is_some() {
+                servers.insert(name.clone(), def.clone());
+            }
+        }
+    };
+    // A plugin's broken file is the plugin's problem; nothing to list.
+    if let Some(doc) = read_json(&path::join(&[install_path, ".mcp.json"])).await {
+        add(doc.get("mcpServers").filter(|servers| servers.is_object()).or(Some(&doc)));
+    }
+    add(manifest.and_then(|manifest| manifest.get("mcpServers")));
+    servers
+}
+
+async fn count_markdown(dir: &str) -> i64 {
+    fs::readdir(dir).await.unwrap_or_default().iter().filter(|name| name.ends_with(".md")).count() as i64
+}
+
+async fn count_hook_handlers(install_path: &str) -> i64 {
+    let doc = read_json(&path::join(&[install_path, "hooks", "hooks.json"])).await.unwrap_or_default();
+    let events = json::get_object(&doc, &["hooks"]).into_iter().flat_map(Map::values);
+    let groups = events.filter_map(Value::as_array).flatten();
+    groups.filter_map(|group| json::record(Some(group))?.get("hooks")?.as_array()).map(|handlers| handlers.len() as i64).sum()
+}
+
+/// How many of each kind a plugin ships: `PluginView.provides`.
+pub type PluginProvides = IndexMap<PluginProvidesKind, i64>;
+
+/// The counts [`plugin_provides`]'s caller already scanned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ScannedPluginCounts {
+    pub skills: i64,
+    pub commands: i64,
+    pub mcp_servers: i64,
+}
+
+/// What a plugin ships: the counts the caller already scanned, plus its agents and hook handlers counted from its directory. Zero counts
+/// are left out.
+pub async fn plugin_provides(install_path: &str, scanned: ScannedPluginCounts) -> PluginProvides {
+    let agents = count_markdown(&path::join(&[install_path, "agents"])).await;
+    let hooks = count_hook_handlers(install_path).await;
+    let counts = [
+        (PluginProvidesKind::Skills, scanned.skills),
+        (PluginProvidesKind::Commands, scanned.commands),
+        (PluginProvidesKind::McpServers, scanned.mcp_servers),
+        (PluginProvidesKind::Agents, agents),
+        (PluginProvidesKind::Hooks, hooks),
+    ];
+    counts.into_iter().filter(|(_, count)| *count != 0).collect()
+}
+
+/// [`claude_plugin_source`]'s answer: a `PluginSourceLocation` without the marketplace's checkout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaudePluginSource {
+    pub version: Option<String>,
+    pub source: PluginSource,
+}
+
+/// Where `plugin` of a known marketplace lives before it is installed (approval-card previews): the catalogue entry's `source`, a path
+/// inside the checkout (`./plugins/x`, or a bare name under `metadata.pluginRoot`), else a source the CLI fetches at install (`github`,
+/// `url`, `git-subdir`, …). `catalog_file` defaults to `.claude-plugin/marketplace.json`. Fails when the catalogue cannot be read or does
+/// not list it, or when a path leaves the checkout.
+pub async fn claude_plugin_source(install_location: &str, plugin: &str, catalog_file: Option<&str>) -> rt::Result<ClaudePluginSource> {
+    let doc = json::parse(&fs::read_file_to_string(&path::join(&[install_location, catalog_file.unwrap_or(CATALOG_FILES[0])])).await?)?;
+    let plugins = json::get_array(&doc, &["plugins"]).ok_or_else(no_plugins_list)?;
+    let entry = plugins.iter().find(|candidate| json::get_str(candidate, &["name"]) == Some(plugin)).and_then(Value::as_object);
+    let entry = entry.ok_or_else(|| rt::Error::new(format!("the marketplace does not list {plugin}")))?;
+    let version = text_of(entry, "version");
+    match entry.get("source") {
+        Some(Value::String(source)) => {
+            let plugin_root = json::get_str(&doc, &["metadata", "pluginRoot"]).unwrap_or_default();
+            let relative = if source.starts_with("./") || source.starts_with("../") || plugin_root.is_empty() {
+                source.clone()
+            } else {
+                path::join(&[plugin_root, source])
+            };
+            let root = path::resolve(&[install_location]);
+            let dir = path::resolve(&[&root, &relative]);
+            if dir != root && !dir.starts_with(&format!("{root}{}", path::SEP)) {
+                return Err(rt::Error::new("the plugin's source lies outside the marketplace"));
+            }
+            Ok(ClaudePluginSource { version, source: PluginSource::Local { dir } })
+        }
+        Some(Value::Object(source)) => {
+            let kind = text_of(source, "source").unwrap_or_else(|| "unknown".to_owned());
+            let place: Vec<String> = ["repo", "url", "path", "ref"].iter().filter_map(|field| text_of(source, field)).collect();
+            let place = place.join(" ");
+            let description = if place.is_empty() { kind } else { format!("{kind} {place}") };
+            Ok(ClaudePluginSource { version, source: PluginSource::Remote { description, fetch: claude_plugin_fetch(source) } })
+        }
+        _ => Err(rt::Error::new("the plugin has no source")),
+    }
+}
+
+/// A catalogue entry's object `source` as something a git clone fetches: `github` (`repo`), `url` / `git` (a repository URL), `git-subdir`
+/// (`url` + `path`), each with an optional `ref`. Anything else (`npm`, `pip`, …) is not a repository: `None`. The URL is checked by the
+/// clone's own URL rules, not here.
+pub fn claude_plugin_fetch(source: &Map<String, Value>) -> Option<PluginFetchSource> {
+    let ref_ = text_of(source, "ref").filter(|ref_| !ref_.is_empty());
+    let url = text_of(source, "url");
+    match source.get("source")?.as_str()? {
+        "github" => {
+            let repo = text_of(source, "repo")?;
+            let named = rt::re!(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*$").test(&repo);
+            named.then(|| PluginFetchSource { url: format!("https://github.com/{repo}.git"), ref_, ..Default::default() })
+        }
+        "url" | "git" => Some(PluginFetchSource { url: url?, ref_, ..Default::default() }),
+        "git-subdir" => {
+            let path = text_of(source, "path").filter(|path| !path.is_empty());
+            let path = path.map(|path| rt::re!(r"\/+$").replace(&rt::re!(r"^\.\/+").replace(&path, ""), ""));
+            Some(PluginFetchSource { url: url?, ref_, path, ..Default::default() })
+        }
+        _ => None,
+    }
+}
+
+/// The catalogue files a marketplace checkout may carry, in the order they are tried (Claude's, then Grok's).
+const CATALOG_FILES: [&str; 2] = [".claude-plugin/marketplace.json", ".grok-plugin/marketplace.json"];
+
+/// [`claude_plugin_source`] over whichever catalogue the checkout carries ([`CATALOG_FILES`], same format). Fails when there is none or
+/// it does not list the plugin.
+pub async fn catalog_plugin_source(root: &str, plugin: &str) -> rt::Result<ClaudePluginSource> {
+    for file in CATALOG_FILES {
+        if let Ok(Some(_)) = read_text_if_exists(&path::join(&[root, file])).await {
+            return claude_plugin_source(root, plugin, Some(file)).await;
+        }
+    }
+    Err(rt::Error::new("the marketplace has no catalogue (.claude-plugin/marketplace.json)"))
+}

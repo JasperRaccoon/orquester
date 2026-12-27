@@ -1,6 +1,10 @@
 import { parseAppdir, startDaemon } from "./index";
 
 async function main(): Promise<void> {
+  // The desktop app holds the other end of stdin: its daemon stops, as on SIGTERM, when it ends.
+  if (process.argv.includes("--exit-with-stdin")) {
+    process.stdin.on("end", () => process.kill(process.pid, "SIGTERM")).resume();
+  }
   const daemon = await startDaemon({
     appdir: parseAppdir(process.argv.slice(2)),
     cwd: process.cwd(),

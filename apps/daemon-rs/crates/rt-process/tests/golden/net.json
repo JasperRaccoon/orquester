@@ -1,0 +1,252 @@
+{
+ "listenMissingDir": {
+  "name": "Error",
+  "message": "listen EACCES: permission denied <dir>/no/a.sock",
+  "code": "EACCES",
+  "errno": -13,
+  "syscall": "listen",
+  "address": "<dir>/no/a.sock",
+  "port": -1
+ },
+ "listenTaken": {
+  "name": "Error",
+  "message": "listen EADDRINUSE: address already in use <dir>/file",
+  "code": "EADDRINUSE",
+  "errno": -98,
+  "syscall": "listen",
+  "address": "<dir>/file",
+  "port": -1
+ },
+ "listenLong": {
+  "name": "Error",
+  "message": "listen EINVAL: invalid argument /tmp/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "code": "EINVAL",
+  "errno": -22,
+  "syscall": "listen",
+  "address": "/tmp/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "port": -1
+ },
+ "listenForeign": {
+  "name": "Error",
+  "message": "listen EADDRNOTAVAIL: address not available 8.8.8.8",
+  "code": "EADDRNOTAVAIL",
+  "errno": -99,
+  "syscall": "listen",
+  "address": "8.8.8.8"
+ },
+ "connectMissing": [
+  {
+   "name": "Error",
+   "message": "connect ENOENT <dir>/nope.sock",
+   "code": "ENOENT",
+   "errno": -2,
+   "syscall": "connect",
+   "address": "<dir>/nope.sock"
+  },
+  [
+   "close",
+   true
+  ]
+ ],
+ "connectNotASocket": [
+  {
+   "name": "Error",
+   "message": "connect ECONNREFUSED <dir>/file",
+   "code": "ECONNREFUSED",
+   "errno": -111,
+   "syscall": "connect",
+   "address": "<dir>/file"
+  },
+  [
+   "close",
+   true
+  ]
+ ],
+ "connectLong": [
+  {
+   "name": "Error",
+   "message": "connect EINVAL /tmp/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx - Local (undefined:undefined)",
+   "code": "EINVAL",
+   "errno": -22,
+   "syscall": "connect",
+   "address": "/tmp/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  [
+   "close",
+   true
+  ]
+ ],
+ "connectPortZero": [
+  {
+   "name": "Error",
+   "message": "connect ECONNREFUSED 127.0.0.1",
+   "code": "ECONNREFUSED",
+   "errno": -111,
+   "syscall": "connect",
+   "address": "127.0.0.1"
+  },
+  [
+   "close",
+   true
+  ]
+ ],
+ "listenInUse": {
+  "name": "Error",
+  "message": "listen EADDRINUSE: address already in use 127.0.0.1:<port>",
+  "code": "EADDRINUSE",
+  "errno": -98,
+  "syscall": "listen",
+  "address": "127.0.0.1",
+  "port": "<port>"
+ },
+ "address": {
+  "address": "127.0.0.1",
+  "family": "IPv4",
+  "port": "<port>",
+  "listening": true
+ },
+ "afterClose": [
+  null,
+  false
+ ],
+ "closeTwice": {
+  "name": "Error",
+  "message": "Server is not running.",
+  "code": "ERR_SERVER_NOT_RUNNING"
+ },
+ "connectRefused": [
+  {
+   "name": "Error",
+   "message": "connect ECONNREFUSED 127.0.0.1:<port>",
+   "code": "ECONNREFUSED",
+   "errno": -111,
+   "syscall": "connect",
+   "address": "127.0.0.1",
+   "port": "<port>"
+  },
+  [
+   "close",
+   true
+  ]
+ ],
+ "connectRefusedBoth": [
+  {
+   "name": "AggregateError",
+   "message": "",
+   "code": "ECONNREFUSED",
+   "errors": [
+    "connect ECONNREFUSED ::1:<port>",
+    "connect ECONNREFUSED 127.0.0.1:<port>"
+   ]
+  },
+  [
+   "close",
+   true
+  ]
+ ],
+ "unixServer": [
+  [
+   384,
+   "<dir>/m.sock",
+   false
+  ],
+  [
+   493,
+   "<dir>/m.sock",
+   false
+  ]
+ ],
+ "serverEnds": [
+  [
+   "open",
+   true,
+   true,
+   false
+  ],
+  [
+   "client close false",
+   "client end bye",
+   "client finish",
+   "server close false",
+   "server end ",
+   "server finish"
+  ],
+  [
+   "closed",
+   false,
+   false,
+   true
+  ],
+  3,
+  3
+ ],
+ "halfOpen": [
+  [
+   [
+    "readOnly",
+    true,
+    false,
+    false
+   ],
+   [
+    "writeOnly",
+    false,
+    true,
+    false
+   ]
+  ],
+  [
+   "client close false",
+   "client end answer",
+   "client finish",
+   "server close false",
+   "server end question",
+   "server finish"
+  ]
+ ],
+ "writeAfterEnd": [
+  "callback EPIPE",
+  "client close true",
+  "client end ",
+  "client error write EPIPE",
+  "server close false",
+  "wrote false"
+ ],
+ "closeWaits": [
+  [
+   false,
+   [
+    {
+     "name": "Error",
+     "message": "connect ENOENT <dir>/p.sock",
+     "code": "ENOENT",
+     "errno": -2,
+     "syscall": "connect",
+     "address": "<dir>/p.sock"
+    },
+    [
+     "close",
+     true
+    ]
+   ]
+  ],
+  true
+ ],
+ "timeout": [
+  "client close false",
+  "server close false",
+  "server end ",
+  "server finish",
+  "timeout false"
+ ],
+ "abort": {
+  "name": "AbortError",
+  "message": "The operation was aborted",
+  "code": "ABORT_ERR"
+ },
+ "badPort": {
+  "name": "RangeError",
+  "message": "Port should be >= 0 and < 65536. Received type number (99999).",
+  "code": "ERR_SOCKET_BAD_PORT"
+ }
+}

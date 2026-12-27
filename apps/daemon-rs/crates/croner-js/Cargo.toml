@@ -1,0 +1,16 @@
+[package]
+name = "croner-js"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt-core.workspace = true
+node-tz.workspace = true
+rt-js.workspace = true
+ryu-js.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

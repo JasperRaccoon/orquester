@@ -1,0 +1,19 @@
+[package]
+name = "mcp-sdk"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+zod.workspace = true
+bytes.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

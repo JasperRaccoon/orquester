@@ -1,0 +1,16 @@
+[package]
+name = "orq-api-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+
+[dev-dependencies]
+nix.workspace = true
+
+[lints]
+workspace = true

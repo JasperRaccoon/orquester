@@ -1,0 +1,23 @@
+[package]
+name = "rt-zlib"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt-core.workspace = true
+bytes.workspace = true
+futures.workspace = true
+tokio.workspace = true
+libc.workspace = true
+libz-sys.workspace = true
+brotli.workspace = true
+brotli-decompressor.workspace = true
+zstd-sys.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+hex.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

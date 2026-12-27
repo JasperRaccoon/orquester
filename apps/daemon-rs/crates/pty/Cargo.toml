@@ -1,0 +1,16 @@
+[package]
+name = "pty"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt-core.workspace = true
+rt-fs.workspace = true
+libc.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

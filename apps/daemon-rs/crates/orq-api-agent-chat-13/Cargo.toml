@@ -1,0 +1,29 @@
+[package]
+name = "orq-api-agent-chat-13"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-api-1.workspace = true
+orq-api-4.workspace = true
+orq-api-agent-chat-1.workspace = true
+orq-api-agent-chat-10.workspace = true
+orq-api-agent-chat-11.workspace = true
+orq-api-agent-chat-12.workspace = true
+orq-api-agent-chat-2.workspace = true
+orq-api-agent-chat-3.workspace = true
+orq-api-agent-chat-4.workspace = true
+orq-api-agent-chat-5.workspace = true
+orq-api-agent-chat-6.workspace = true
+orq-api-agent-chat-7.workspace = true
+orq-api-agent-chat-8.workspace = true
+orq-api-agent-chat-9.workspace = true
+
+[dev-dependencies]
+orq-api-3.workspace = true
+
+[lints]
+workspace = true

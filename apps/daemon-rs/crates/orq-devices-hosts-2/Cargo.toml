@@ -1,0 +1,28 @@
+[package]
+name = "orq-devices-hosts-2"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+fastify.workspace = true
+indexmap.workspace = true
+orq-api-5.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-boxes-1.workspace = true
+orq-boxes-client-1.workspace = true
+orq-boxes-github-1.workspace = true
+orq-boxes-service-1.workspace = true
+orq-config-3.workspace = true
+orq-devices-1.workspace = true
+orq-devices-2.workspace = true
+orq-devices-hosts-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,262 @@
+{
+ "plugins load in turn": [
+  "declared",
+  "registering /one /one",
+  "one starts",
+  "one ends",
+  "registering /deep /one/deep",
+  "deep /one/deep",
+  "route GET /one/deep/x /x /one/deep",
+  "route HEAD /one/deep/x /x /one/deep",
+  "after deep fine",
+  "shared true",
+  "after shared",
+  "registering - /",
+  "two /",
+  "route GET / / -",
+  "route HEAD / / -",
+  "fine",
+  "fine",
+  "true",
+  "false"
+ ],
+ "an awaited plugin loads now": [
+  "zero",
+  "one",
+  "inner",
+  "here",
+  "two",
+  "a"
+ ],
+ "a plugin that fails": [
+  "Error E_DB no database",
+  "Error E_DB no database",
+  "fine",
+  "Error E_DB no database",
+  "onClose",
+  "fine"
+ ],
+ "a plugin that fails, forgiven": [
+  "after Error - no database",
+  "goes on",
+  "fine",
+  "404"
+ ],
+ "an awaited plugin that fails": [
+  "Error - no database",
+  "Error - no database"
+ ],
+ "a plugin that never ends": [
+  "FST_ERR_PLUGIN_TIMEOUT fastify-plugin: Plugin did not start in time: 'stuck'. You may have forgotten to call 'done' function or to resolve a Promise"
+ ],
+ "a hook that never ends": [
+  "FastifyError FST_ERR_HOOK_TIMEOUT A callback for 'onReady' hook timed out. You may have forgotten to call 'done' function or to resolve a Promise"
+ ],
+ "a ready hook that fails": [
+  "one",
+  "Error - not ready",
+  "fine"
+ ],
+ "declared wrong": [
+  "0 FastifyError FST_ERR_DUPLICATED_ROUTE Method 'GET' already declared for route '/a'",
+  "1 fine",
+  "2 FastifyError FST_ERR_DUPLICATED_ROUTE Method 'GET' already declared for route '/a/:y'",
+  "3 AssertionError ERR_ASSERTION The first character of a path should be `/` or `*`",
+  "4 Error - Wildcard must be the last character in the route",
+  "5 FastifyError FST_ERR_ROUTE_METHOD_NOT_SUPPORTED BREW method is not supported.",
+  "6 FastifyError FST_ERR_ROUTE_METHOD_NOT_SUPPORTED BREW method is not supported.",
+  "7 FastifyError FST_ERR_ROUTE_MISSING_HANDLER Missing handler function for \"GET:/a\" route.",
+  "8 FastifyError FST_ERR_ROUTE_BODY_LIMIT_OPTION_NOT_INT 'bodyLimit' option must be an integer > 0. Got '-1'",
+  "9 Error - Not found handler already set for Fastify instance with prefix: '/'",
+  "10 FastifyError FST_ERR_DEC_ALREADY_PRESENT The decorator 'a' has already been added!",
+  "11 FastifyError FST_ERR_CTP_ALREADY_PRESENT Content type parser 'text/x' already present.",
+  "12 FastifyError FST_ERR_CTP_EMPTY_TYPE The content type cannot be an empty string",
+  "13 fine",
+  "14 Error - Not found handler already set for Fastify instance with prefix: '/a'",
+  "15 fine",
+  "16 Error - Not found handler already set for Fastify instance with prefix: '/'"
+ ],
+ "too late": [
+  "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot add route!",
+  "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"addHook\"!",
+  "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"addHook\"!",
+  "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"setErrorHandler\"!",
+  "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"setNotFoundHandler\"!",
+  "FastifyError FST_ERR_INSTANCE_ALREADY_LISTENING Fastify instance is already listening. Cannot call \"setReplySerializer\"!",
+  "FastifyError FST_ERR_DEC_AFTER_START The decorator 'late' has been added after start!",
+  "FastifyError FST_ERR_CTP_INSTANCE_ALREADY_STARTED Cannot call \"addContentTypeParser\" when fastify instance is already started!",
+  "FastifyError FST_ERR_CTP_INSTANCE_ALREADY_STARTED Cannot call \"removeContentTypeParser\" when fastify instance is already started!",
+  "FastifyError FST_ERR_CTP_INSTANCE_ALREADY_STARTED Cannot call \"removeAllContentTypeParsers\" when fastify instance is already started!",
+  "FastifyError AVV_ERR_ROOT_PLG_BOOTED Root plugin has already booted"
+ ],
+ "every hook of a life": [
+  "root onReady",
+  "shared onReady",
+  "a onReady",
+  "b onReady",
+  "listening",
+  "root onListen",
+  "shared onListen",
+  "a onListen",
+  "b onListen",
+  "listen answered",
+  "root preClose",
+  "shared preClose",
+  "a preClose",
+  "shared preClose",
+  "b preClose",
+  "shared preClose",
+  "closed",
+  "shared onClose true",
+  "b onClose true",
+  "a onClose true",
+  "root onClose true",
+  "fine",
+  "fine"
+ ],
+ "a listen hook that fails": [
+  "one",
+  "log 50 listened badly {}",
+  "two"
+ ],
+ "close hooks that fail": [
+  "third",
+  "second",
+  "first",
+  "Error - first fails"
+ ],
+ "closed before it started": [
+  "plugin",
+  "root preClose",
+  "root onClose true",
+  "fine",
+  "fine",
+  "FastifyError FST_ERR_REOPENED_CLOSE_SERVER Fastify has already been closed and cannot be reopened",
+  "root onListen",
+  "fine"
+ ],
+ "listening twice": [
+  "true",
+  "FastifyError FST_ERR_REOPENED_SERVER Fastify is already listening",
+  "Error EADDRINUSE listen listen EADDRINUSE: address already in use 127.0.0.1:port",
+  "fine",
+  "FastifyError FST_ERR_REOPENED_CLOSE_SERVER Fastify has already been closed and cannot be reopened",
+  "FastifyError FST_ERR_REOPENED_CLOSE_SERVER Fastify has already been closed and cannot be reopened"
+ ],
+ "a unix socket": [
+  "log 30 Server listening at /s {}",
+  "/s",
+  "/s",
+  "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 22\r\nDate: now\r\nConnection: close\r\n\r\n{\"ip\":null,\"host\":\"a\"}",
+  "false"
+ ],
+ "closing waits for the answers": [
+  "preClose",
+  "the idle one is gone",
+  "onClose",
+  "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 7\r\nDate: now\r\nConnection: keep-alive\r\nKeep-Alive: timeout=72\r\n\r\nat lastHTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\nquick",
+  "fine"
+ ],
+ "asked while closing": [
+  "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 80\r\nDate: now\r\n\r\n{\"error\":\"Service Unavailable\",\"message\":\"Service Unavailable\",\"statusCode\":503}",
+  "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 80\r\nDate: now\r\n\r\n{\"error\":\"Service Unavailable\",\"message\":\"Service Unavailable\",\"statusCode\":503}"
+ ],
+ "inject takes its turn": [
+  "asked",
+  "handler 2",
+  "handler 1",
+  "2",
+  "1",
+  "too"
+ ],
+ "inject says who asks": [
+  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":null}",
+  "{\"method\":\"GET\",\"url\":\"/x?a=1&b=2+3&c=%C3%B1%26\",\"query\":{\"a\":\"1\",\"b\":\"2 3\",\"c\":\"ñ&\"},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":null}",
+  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"cookie\":\"z=0; a=1; b=a%20b%3B\",\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":null}",
+  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\",\"cookie\":\"a=1\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":null}",
+  "{\"method\":\"GET\",\"url\":\"/x?q=1\",\"query\":{\"q\":\"1\"},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"example.com:8080\"},\"ip\":\"127.0.0.1\",\"host\":\"example.com:8080\",\"body\":null}",
+  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"example.com:80\"},\"ip\":\"127.0.0.1\",\"host\":\"example.com:80\",\"body\":null}",
+  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"me.example\"},\"ip\":\"10.1.2.3\",\"host\":\"me.example\",\"body\":null}",
+  "{\"method\":\"GET\",\"url\":\"/x\",\"query\":{},\"headers\":{\"host\":\"mine\",\"user-agent\":\"test\",\"x-number\":\"3\"},\"ip\":\"127.0.0.1\",\"host\":\"mine\",\"body\":null}",
+  "{\"method\":\"POST\",\"url\":\"/x\",\"query\":{},\"headers\":{\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\",\"content-type\":\"application/json\",\"content-length\":\"10\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":{\"a\":\"ñ\"}}",
+  "{\"method\":\"POST\",\"url\":\"/x\",\"query\":{},\"headers\":{\"content-type\":\"text/x\",\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\",\"content-length\":\"5\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":\"plain\"}",
+  "{\"method\":\"POST\",\"url\":\"/x\",\"query\":{},\"headers\":{\"content-type\":\"a/b\",\"content-length\":\"5\",\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":\"bytes\"}",
+  "{\"method\":\"POST\",\"url\":\"/x\",\"query\":{},\"headers\":{\"content-type\":\"a/b\",\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\",\"content-length\":\"7\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":\"one two\"}",
+  "{\"method\":\"PUT\",\"url\":\"/x\",\"query\":{},\"headers\":{\"content-type\":\"a/b\",\"user-agent\":\"lightMyRequest\",\"host\":\"localhost:80\"},\"ip\":\"127.0.0.1\",\"host\":\"localhost:80\",\"body\":\"\"}"
+ ],
+ "a client that leaves": [
+  "request /up",
+  "aborted /up"
+ ],
+ "a connection that stays silent": [
+  "timeout /never",
+  ""
+ ],
+ "a reply taken over": [
+  "sent true",
+  "onResponse true",
+  "HTTP/1.1 202 Accepted\r\nX-Raw: 1\r\nConnection: close\r\nDate: now\r\nTransfer-Encoding: chunked\r\n\r\n7\r\nby hand\r\n0\r\n\r\n",
+  "onResponse true",
+  "HTTP/1.1 200 OK\r\nConnection: close\r\nDate: now\r\nContent-Length: 5\r\n\r\nearly",
+  "onResponse true",
+  "HTTP/1.1 200 OK\r\nConnection: close\r\nDate: now\r\nContent-Length: 6\r\n\r\nbefore"
+ ],
+ "websocket handshakes": [
+  "onRequest /echo ws=false",
+  "onResponse /echo 404 ws=false",
+  "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nDate: now\r\nConnection: close\r\n\r\n",
+  "onRequest /echo ws=false",
+  "log 50 socket.on is not a function {\"reqId\":\"req-2\"}",
+  "onResponse /echo 500 ws=false",
+  "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 90\r\nDate: now\r\nConnection: close\r\n\r\n",
+  "onRequest /both ws=false",
+  "onResponse /both 200 ws=false",
+  "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 4\r\nDate: now\r\nConnection: close\r\n\r\nboth",
+  "onRequest /plain ws=false",
+  "onResponse /plain 200 ws=false",
+  "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 5\r\nDate: now\r\nConnection: close\r\n\r\nplain",
+  "onRequest /denied ws=true",
+  "onResponse /denied 401 ws=true",
+  "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 15\r\nDate: now\r\nConnection: keep-alive\r\n\r\n{\"error\":\"who\"}",
+  "onRequest /refused ws=true",
+  "log 30 refused {\"reqId\":\"req-6\"}",
+  "onResponse /refused 403 ws=true",
+  "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 58\r\nDate: now\r\nConnection: keep-alive\r\n\r\n{\"statusCode\":403,\"error\":\"Forbidden\",\"message\":\"refused\"}",
+  "onRequest /missing ws=true",
+  "onResponse /missing 404 ws=true",
+  "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 79\r\nDate: now\r\nConnection: keep-alive\r\n\r\n{\"message\":\"Route GET:/missing not found\",\"error\":\"Not Found\",\"statusCode\":404}",
+  "onRequest /echo ws=true",
+  "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 47\r\nSec-WebSocket-Version: 13, 8\r\n\r\nMissing or invalid Sec-WebSocket-Version header",
+  "onRequest /echo ws=true",
+  "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 43\r\n\r\nMissing or invalid Sec-WebSocket-Key header",
+  "onRequest /echo ws=true",
+  "open ; text you said hi; close 4001 enough",
+  "onRequest /plain ws=true",
+  "log 30 closed incoming websocket connection for path with no websocket handler {\"path\":\"/plain\"}",
+  "open ; close 1005 ",
+  "onRequest /both ws=true",
+  "open ; close 4002 socket"
+ ],
+ "websocket conversations": [
+  "open ; text me in one q=1 true; text hi; binary raw; text ñ; close 4001 enough",
+  "log 50 Max payload size exceeded {}",
+  "open ; text nobody in ñ q=undefined true; close 1009 ",
+  "open ; close 1008 go",
+  "log 50 broken {\"reqId\":\"req-4\"}",
+  "open ; close 1006 ",
+  "log 30 closed incoming websocket connection for path with no websocket handler {\"path\":\"/s/plain\"}",
+  "open ; close 1005 ",
+  "error Unexpected server response: 404; close 1006 ",
+  "clients 1",
+  "client close 1005",
+  "fine",
+  "server close 4001 enough",
+  "server close 1006 ",
+  "server close 1005 "
+ ],
+ "websocket routes declared wrong": [
+  "Error - websocket handler can only be declared in GET method",
+  "Error - websocket handler can only be declared in GET method",
+  "FastifyError FST_ERR_ROUTE_MISSING_HANDLER Missing handler function for \"GET:/a\" route."
+ ]
+}

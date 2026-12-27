@@ -1,0 +1,23 @@
+[package]
+name = "orq-agent-host-session-tools-2"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+mcp-sdk.workspace = true
+zod.workspace = true
+orq-agent-host-session-tools-1.workspace = true
+orq-agent-host-support-1.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-mcp-catalog-1.workspace = true
+orq-mcp-catalog-2.workspace = true
+orq-session-tools-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

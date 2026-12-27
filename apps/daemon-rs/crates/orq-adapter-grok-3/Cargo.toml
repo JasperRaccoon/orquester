@@ -1,0 +1,31 @@
+[package]
+name = "orq-adapter-grok-3"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+toml-patch.workspace = true
+orq-adapter-codex-3.workspace = true
+orq-adapter-grok-1.workspace = true
+orq-adapter-grok-2.workspace = true
+orq-adapters-1.workspace = true
+orq-agent-host-boxes-1.workspace = true
+orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-session-tools-1.workspace = true
+orq-agent-host-support-1.workspace = true
+orq-agent-host-support-2.workspace = true
+orq-api-5.workspace = true
+orq-api-1.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-boxes-1.workspace = true
+orq-session-profiles-1.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+
+[lints]
+workspace = true

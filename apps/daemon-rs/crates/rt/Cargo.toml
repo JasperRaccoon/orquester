@@ -1,0 +1,22 @@
+[package]
+name = "rt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt-core.workspace = true
+rt-macros.workspace = true
+rt-js.workspace = true
+rt-fs.workspace = true
+rt-process.workspace = true
+rt-http.workspace = true
+rt-zlib.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

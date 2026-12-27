@@ -1,0 +1,1 @@
+[{"title":"secret requests, the thread head and the approval cards, with the thread head tests","modules":["src/api_pkg/agent_chat/secret_requests.rs","src/api_pkg/agent_chat/thread_head.rs","src/api_pkg/agent_chat/tool_approvals.rs"]}]

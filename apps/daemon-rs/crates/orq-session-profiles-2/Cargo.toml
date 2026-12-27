@@ -1,0 +1,24 @@
+[package]
+name = "orq-session-profiles-2"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+indexmap.workspace = true
+orq-agent-profile-1.workspace = true
+orq-agent-profile-adapters-2.workspace = true
+orq-agent-profile-import-1.workspace = true
+orq-agent-profile-infra-1.workspace = true
+orq-api-5.workspace = true
+orq-config-3.workspace = true
+orq-root-3.workspace = true
+orq-session-profiles-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

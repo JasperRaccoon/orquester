@@ -1,0 +1,19 @@
+[package]
+name = "orq-api-workflows-2"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+croner-js.workspace = true
+orq-api-3.workspace = true
+orq-api-workflows-1.workspace = true
+orq-config-3.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

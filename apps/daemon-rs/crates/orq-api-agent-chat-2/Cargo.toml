@@ -1,0 +1,15 @@
+[package]
+name = "orq-api-agent-chat-2"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-api-agent-chat-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

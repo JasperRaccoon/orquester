@@ -1,0 +1,30 @@
+[package]
+name = "orq-boxes-service-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+indexmap.workspace = true
+ws.workspace = true
+orq-api-5.workspace = true
+orq-boxes-1.workspace = true
+orq-boxes-client-1.workspace = true
+orq-boxes-github-1.workspace = true
+orq-boxes-providers-1.workspace = true
+orq-boxes-providers-2.workspace = true
+orq-boxes-remote-2.workspace = true
+orq-config-3.workspace = true
+orq-root-3.workspace = true
+orq-root-4.workspace = true
+orq-root-5.workspace = true
+
+[dev-dependencies]
+orq-boxes-temporary-1.workspace = true
+yaml-js.workspace = true
+
+[lints]
+workspace = true

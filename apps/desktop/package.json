@@ -8,25 +8,21 @@
     "dev": "concurrently -k \"vite --host 127.0.0.1 --port 5174\" \"pnpm build:main --watch\" \"wait-on http://127.0.0.1:5174 dist-electron/main.cjs && cross-env ORQUESTER_DESKTOP_DEV_URL=http://127.0.0.1:5174 electron .\"",
     "build:main": "tsx scripts/build-main.ts",
     "build:ui": "vite build",
-    "build:electron": "node ../../scripts/ensure-node-native.mjs --detach && electron-builder && node ../../scripts/ensure-node-native.mjs",
-    "build": "pnpm build:main && pnpm build:ui && pnpm build:electron",
+    "build:daemon": "TSX_DISABLE_CACHE=1 tsx scripts/stage-daemon.ts",
+    "build:electron": "electron-builder",
+    "build": "pnpm build:main && pnpm build:ui && pnpm build:daemon && pnpm build:electron",
     "typecheck": "tsc -p tsconfig.json",
     "test": "TSX_DISABLE_CACHE=1 node --import tsx --test $(find src -name '*.test.ts')"
   },
   "dependencies": {
     "@orquester/api": "workspace:*",
-    "@orquester/daemon": "workspace:*",
     "@orquester/ui": "workspace:*",
     "@vitejs/plugin-react": "^4.5.2",
     "autoprefixer": "^10.4.21",
-    "better-sqlite3": "^12.0.0",
-    "node-pty": "^1.1.0",
-    "onnxruntime-node": "^1.30.0",
     "postcss": "^8.5.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tailwindcss": "^3.4.17",
-    "transcribe-cpp": "0.6.0",
     "vite": "^6.4.6",
     "ws": "^8.21.0"
   },
@@ -54,36 +50,21 @@
       "dist/**/*",
       "dist-electron/**/*"
     ],
-    "asarUnpack": ["**/node_modules/@transcribe-cpp/**/*", "**/node_modules/@koromix/**/*"],
+    "extraResources": [
+      { "from": "daemon-dist", "to": "daemon" },
+      { "from": "daemon-dist/node_modules", "to": "daemon/node_modules" }
+    ],
     "mac": {
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Dictate prompts in agent chat."
       },
       "target": "dmg",
-      "executableName": "orquester",
-      "files": [
-        "!**/node_modules/onnxruntime-node/bin/napi-v*/{linux,win32}/**"
-      ]
-    },
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": ["x64"]
-        }
-      ],
-      "executableName": "orquester",
-      "files": [
-        "!**/node_modules/onnxruntime-node/bin/napi-v*/{linux,darwin}/**"
-      ]
+      "executableName": "orquester"
     },
     "linux": {
       "target": ["AppImage"],
       "executableName": "orquester",
-      "category": "Utility",
-      "files": [
-        "!**/node_modules/onnxruntime-node/bin/napi-v*/{darwin,win32}/**"
-      ]
+      "category": "Utility"
     }
   }
 }
