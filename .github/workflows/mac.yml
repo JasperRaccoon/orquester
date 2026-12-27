@@ -5,6 +5,11 @@ name: mac
 
 on:
   workflow_dispatch:
+    inputs:
+      tests-on:
+        description: Machine for the tests. GitHub often has a free Intel one when no Apple silicon one is.
+        type: choice
+        options: [macos-26, macos-26-intel]
   push:
     branches: [feat/prebuilt-daemon]
 
@@ -24,8 +29,8 @@ jobs:
       fail-fast: false
       matrix:
         part: [0, 1, 2, 3]
-    runs-on: macos-26
-    timeout-minutes: 180
+    runs-on: ${{ inputs.tests-on || 'macos-26-intel' }}
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
