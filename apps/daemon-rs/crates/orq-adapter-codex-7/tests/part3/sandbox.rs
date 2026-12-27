@@ -17,6 +17,8 @@ use rt::path::dirname;
 use rt::process::SIGKILL;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, env};
+#[cfg(target_os = "macos")]
+use std::os::fd::AsRawFd;
 use std::os::fd::{FromRawFd, OwnedFd};
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
@@ -72,15 +74,34 @@ fn wait_opts(signal: AbortSignal, deadline_ms: i64) -> SandboxWaitOptions {
     SandboxWaitOptions { deadline_at: Date::from_ms(rt::time::now_ms() + deadline_ms), signal, on_logs: None }
 }
 
-/// Waits until that runner's process ended.
-async fn runner_exited(handle: &SandboxHandle) {
+/// A descriptor that is readable once that process ended; none for one that is gone.
+#[cfg(target_os = "linux")]
+fn exit_of(pid: i64) -> Option<OwnedFd> {
     // SAFETY: the call only takes numbers, and the descriptor it answers is ours alone.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, handle.pid as libc::pid_t, 0) };
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
     if fd < 0 {
         assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
-        return;
+        return None;
     }
-    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    Some(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+}
+#[cfg(target_os = "macos")]
+fn exit_of(pid: i64) -> Option<OwnedFd> {
+    // SAFETY: the queue is ours alone, and the one event lives through the call.
+    unsafe {
+        let queue = OwnedFd::from_raw_fd(libc::kqueue());
+        let flags = libc::EV_ADD | libc::EV_ONESHOT;
+        let end = libc::kevent { ident: pid as usize, filter: libc::EVFILT_PROC, flags, fflags: libc::NOTE_EXIT, data: 0, udata: std::ptr::null_mut() };
+        if libc::kevent(queue.as_raw_fd(), &raw const end, 1, std::ptr::null_mut(), 0, std::ptr::null()) < 0 {
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+            return None;
+        }
+        Some(queue)
+    }
+}
+/// Waits until that runner's process ended.
+async fn runner_exited(handle: &SandboxHandle) {
+    let Some(fd) = exit_of(handle.pid) else { return };
     // Another process may have the pid by now.
     if read_starttime(handle.pid) == handle.starttime {
         // SAFETY: the descriptor lives in the `AsyncFd` until both are dropped.
