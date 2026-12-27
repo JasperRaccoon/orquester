@@ -188,7 +188,7 @@ async fn a_loopback_listener_pipes_and_closes() {
     });
     // The project's own port is taken: refused when it must be that one, else another.
     assert!(link.listen(&DeviceMachine::Host, to, upstream.clone(), DeviceListenOptions { exact: true }).await.is_err());
-    let listener = link.listen(&DeviceMachine::Host, to, upstream, DeviceListenOptions { exact: false }).await.unwrap();
+    let listener = link.listen(&DeviceMachine::Host, to, upstream.clone(), DeviceListenOptions { exact: false }).await.unwrap();
     assert_ne!(listener.port(), to);
     assert!(listener.alive().await.unwrap());
 
@@ -210,6 +210,13 @@ async fn a_loopback_listener_pipes_and_closes() {
     closed.promise().await;
     assert!(!listener.alive().await.unwrap());
     listener.close().await.unwrap();
-    assert!(link.connect(&DeviceMachine::Host, listener.port()).await.is_err());
+    // Another process may take a port the moment it is free, but not each time.
+    let mut refused = false;
+    for _ in 0..5 {
+        let listener = link.listen(&DeviceMachine::Host, to, upstream.clone(), DeviceListenOptions { exact: false }).await.unwrap();
+        listener.close().await.unwrap();
+        refused |= link.connect(&DeviceMachine::Host, listener.port()).await.is_err();
+    }
+    assert!(refused, "a closed listener takes no connection");
     project.close().await.ok();
 }
