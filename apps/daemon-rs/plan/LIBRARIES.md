@@ -47,6 +47,11 @@ Written by the crate authors. Read the section of a crate before you use it.
 - `lines()` on an already closed interface ends instead of hanging.
 - 2 of 40,000 random stream programs differ, only in listener bookkeeping of destroyed streams.
 
+**macOS:** type-checked only (aarch64 and x86_64, tests included), never run on a Mac.
+- `watch` is FSEvents for directories and kqueue for single files, as in libuv (`watch_fsevents.rs`; Linux: `watch_inotify.rs`). Only its pure event translation (`Watched::hears`) has run, on Linux.
+- `os` facts come from sysctl and mach (`os_macos.rs`), `sync`/`datasync` are `F_FULLFSYNC`, `copy_file` always copies (`FICLONE_FORCE` fails with ENOSYS).
+- The fs goldens were recorded on Linux, so their tests skip on macOS. Record them there with `tests/oracle/fs-programs.mjs` and name the file in `RT_FS_PROGRAMS`.
+
 **Not provided, unused by the daemon:** `matchesGlob`, `os.constants`, cp `filter`, bigint stats, `FileHandle` readv/writev/readLines/webstreams, readline terminal mode and `question`. `sync::cp` follows the promises algorithm. No `BLOCKED.md`.
 
 ## rt-process
@@ -74,7 +79,8 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 **Not covered**
 - `node:tls`: the daemon never imports it; HTTPS belongs to rt-http.
 - `fork`/IPC: per PORTING.md, use a subcommand or a duplex `Stdio::Pipe` at fd 3.
-- macOS code paths are written but neither compiled nor tested here.
+- macOS code paths are type-checked (aarch64 and x86_64, tests included) but have never run on a Mac.
+- macOS, unlike Node there: `Resolver` reads `/etc/resolv.conf`, not the system configuration, and `spawn_sync` looks for the child's end every 5 ms (no pidfd).
 
 ## toml-patch
 `crates/toml-patch` is complete: every checked-in case and about 128,000 extra generated ones match the npm package exactly. It is committed (f348341b, dbcc7022).
@@ -199,7 +205,7 @@ Not covered:
 - **sqlite, unused by the daemon:** `function`, `aggregate`, `table`, `loadExtension`, `serialize`, opening from a Buffer, `verbose`, `unsafeMode`.
 - **pty, unused by the daemon:** `uid`/`gid`, `handleFlowControl`, `open`.
 - **`DELETE`/`UPDATE … LIMIT`:** the bundled SQLite parser lacks it; no index query uses it.
-- **macOS pty:** type-checked only (aarch64), never run. I added that rustup target to the host toolchain.
+- **macOS pty:** type-checked only (aarch64 and x86_64), never run on a Mac. I added the aarch64 rustup target to the host toolchain.
 
 ## zip-js
 **zip-js, parquet-js and rt-zlib are finished and committed; `rt` compiles.** Commits: rt-zlib f5a0cbbd, zip-js 0468e745, parquet-js f18b0e4e. No stubs.
