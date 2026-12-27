@@ -128,6 +128,8 @@ pub(crate) fn fork(file: &str, args: &[String], env: &[String], cwd: &str, cols:
     let (argv, envp, cwd) = (pointers(&argv), pointers(&envp), c_string(cwd));
     let failed = || Error::new(FORK_FAILED);
     let (master, slave, pts_name) = open_pair(&discipline(utf8), &window(cols, rows)).ok_or_else(failed)?;
+    #[cfg(target_os = "macos")]
+    let mut open = open_files();
     // SAFETY: between the fork and the exec the child only calls async-signal-safe functions on memory prepared above.
     let pid = unsafe {
         // No handler of the daemon's may run in the child before it is reset.
@@ -136,6 +138,8 @@ pub(crate) fn fork(file: &str, args: &[String], env: &[String], cwd: &str, cols:
         libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut old);
         let pid = libc::fork();
         if pid == 0 {
+            #[cfg(target_os = "macos")]
+            close_inherited(&mut open, slave.as_raw_fd());
             child(slave.as_raw_fd(), &old, &cwd, &argv, &envp);
         }
         libc::pthread_sigmask(libc::SIG_SETMASK, &old, ptr::null_mut());
@@ -156,6 +160,38 @@ pub(crate) fn fork(file: &str, args: &[String], env: &[String], cwd: &str, cols:
     Ok(Forked { master, pid, pts_name })
 }
 
+/// Room for the descriptors this process has open, and as many again.
+#[cfg(target_os = "macos")]
+fn open_files() -> Vec<libc::proc_fdinfo> {
+    // SAFETY: without a buffer it tells how many bytes it would fill.
+    let bytes = unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, ptr::null_mut(), 0) };
+    let count = usize::try_from(bytes).unwrap_or(0) / size_of::<libc::proc_fdinfo>();
+    vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; count * 2 + 64]
+}
+/// node-pty spawns with POSIX_SPAWN_CLOEXEC_DEFAULT: nothing but the terminal reaches the child. The kernel lists what is
+/// open, for the limit is far too high to try every number.
+///
+/// # Safety
+/// As [`child`].
+#[cfg(target_os = "macos")]
+unsafe fn close_inherited(open: &mut [libc::proc_fdinfo], slave: RawFd) {
+    // SAFETY: the caller's contract; the buffer is passed with its size.
+    unsafe {
+        let size = size_of_val(open);
+        let filled = libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, open.as_mut_ptr().cast(), size as c_int);
+        let filled = usize::try_from(filled).unwrap_or(0);
+        if filled == 0 || filled >= size {
+            for fd in (3..libc::getdtablesize()).filter(|fd| *fd != slave) {
+                libc::close(fd);
+            }
+            return;
+        }
+        for file in open.iter().take(filled / size_of::<libc::proc_fdinfo>()).filter(|file| file.proc_fd > 2 && file.proc_fd != slave) {
+            libc::close(file.proc_fd);
+        }
+    }
+}
+
 /// The forked child: never returns.
 ///
 /// # Safety
@@ -173,11 +209,6 @@ unsafe fn child(slave: RawFd, mask: &libc::sigset_t, cwd: &CStr, argv: &[*const 
             libc::sigaction(signal, &action, ptr::null_mut());
         }
         libc::pthread_sigmask(libc::SIG_SETMASK, mask, ptr::null_mut());
-        // node-pty spawns with POSIX_SPAWN_CLOEXEC_DEFAULT there.
-        #[cfg(target_os = "macos")]
-        for fd in 3..libc::getdtablesize() {
-            libc::close(fd);
-        }
         if !cwd.is_empty() && libc::chdir(cwd.as_ptr()) == -1 {
             fail(b"chdir(2) failed.");
         }
@@ -256,21 +287,27 @@ pub(crate) fn process(fd: RawFd) -> Option<String> {
     let name = cmdline.split(|b| *b == 0).next().filter(|name| !name.is_empty())?;
     Some(String::from_utf8_lossy(name).into_owned())
 }
-/// `pty.process(fd)`: the command name of the terminal's foreground process.
+/// `pty.process(fd)`: the command name of the terminal's foreground process, whoever it runs as.
 #[cfg(target_os = "macos")]
 pub(crate) fn process(fd: RawFd) -> Option<String> {
-    let mut name = [0u8; 64];
-    // SAFETY: a bad descriptor is an error like any other, and the length passed is the buffer's.
-    let len = unsafe {
+    // `struct kinfo_proc`, which the libc crate leaves out, and `kp_proc.p_comm` in it.
+    const SIZE: usize = 648;
+    const COMMAND: std::ops::Range<usize> = 243..243 + 17;
+    // As aligned as the kernel's.
+    let mut info = [0u64; SIZE / 8];
+    let mut size = SIZE;
+    // SAFETY: a bad descriptor is an error like any other, and the kernel writes at most `size` bytes.
+    let told = unsafe {
         let group = libc::tcgetpgrp(fd);
-        if group == -1 {
-            return None;
-        }
-        libc::proc_name(group, name.as_mut_ptr().cast(), name.len() as u32)
+        let mut of = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, group];
+        group != -1 && libc::sysctl(of.as_mut_ptr(), of.len() as u32, info.as_mut_ptr().cast(), &mut size, ptr::null_mut(), 0) == 0
     };
-    let name = name.get(..usize::try_from(len).ok()?)?;
-    // `kp_proc.p_comm` holds MAXCOMLEN bytes.
-    let name = String::from_utf8_lossy(&name[..name.len().min(16)]).into_owned();
+    if !told || size != SIZE {
+        return None;
+    }
+    let bytes: Vec<u8> = info.iter().flat_map(|word| word.to_ne_bytes()).collect();
+    let name = bytes[COMMAND].split(|b| *b == 0).next().unwrap_or_default();
+    let name = String::from_utf8_lossy(name).into_owned();
     (!name.is_empty() && name != "kernel_task").then_some(name)
 }
 
