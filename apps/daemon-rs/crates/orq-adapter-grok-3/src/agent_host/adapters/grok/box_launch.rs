@@ -120,13 +120,21 @@ async fn discover_plugin_names(launch: Rc<BoxLaunch>, options: GrokDiscoveredPlu
     parse_plugin_names(&result.stdout)
 }
 
-/// A config file's text: the host's copy when it has one (the source of truth), else the box's, up to 1 MiB; `None` when neither can be read.
+/// [`read_config_source`]'s answer.
+#[derive(Debug, PartialEq)]
+pub struct ConfigSource {
+    pub text: String,
+    /// The host's copy, not the box's.
+    pub on_host: bool,
+}
+
+/// A config file: the host's copy when it has one (the source of truth), else the box's, up to 1 MiB; `None` when neither can be read.
 /// `paths` and `connection` are the `BoxLaunch`'s.
-pub async fn read_config_source(paths: &BoxPathMap, connection: &Rc<dyn BoxConnection>, box_path: &str) -> Option<String> {
+pub async fn read_config_source(paths: &BoxPathMap, connection: &Rc<dyn BoxConnection>, box_path: &str) -> Option<ConfigSource> {
     if let Some(host_path) = box_to_host_path(paths, box_path)
         && let Ok(text) = fs::read_file_to_string(&host_path).await
     {
-        return Some(text);
+        return Some(ConfigSource { text, on_host: true });
     }
     // Not on the host: a project's own file, which lives in the box.
     let params = BoxFsStatParams { path: box_path.to_owned(), follow_symlinks: None };
@@ -147,7 +155,7 @@ pub async fn read_config_source(paths: &BoxPathMap, connection: &Rc<dyn BoxConne
         }
         bytes.extend_from_slice(&chunk);
     }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some(ConfigSource { text: String::from_utf8_lossy(&bytes).into_owned(), on_host: false })
 }
 
 /// What a TOML value is to a reader of strings, numbers, booleans and lists: a date and a bigint are none of them, so they are left out.
@@ -160,15 +168,17 @@ fn plain(value: &TomlValue) -> Option<Value> {
     })
 }
 
-/// One server's definition out of the file `grok inspect` named as its source.
+/// One server's definition out of the file `grok inspect` named as its source, its variable references expanded from `env`.
 fn definition_in(text: &str, path: &str, name: &str, cwd: &str, env: &Env) -> Option<McpServerSpec> {
-    if path.ends_with(".toml") {
+    let spec = if path.ends_with(".toml") {
         let doc = toml_patch::parse(text).ok()?;
-        return toml_mcp_spec(name, &plain(doc.get("mcp_servers")?.as_table()?.get(name)?)?, env);
-    }
-    let doc = json::parse(text).ok()?;
-    let server = json::get(&doc, &["mcpServers", name]).or_else(|| json::get(&doc, &["projects", cwd, "mcpServers", name]))?;
-    claude_mcp_spec(name, server)
+        toml_mcp_spec(name, &plain(doc.get("mcp_servers")?.as_table()?.get(name)?)?, env)
+    } else {
+        let doc = json::parse(text).ok()?;
+        let server = json::get(&doc, &["mcpServers", name]).or_else(|| json::get(&doc, &["projects", cwd, "mcpServers", name]))?;
+        claude_mcp_spec(name, server)
+    };
+    Some(expand_mcp_spec(spec?, env))
 }
 
 /// [`grok_box_mcp_servers`]' input.
@@ -177,6 +187,8 @@ pub struct GrokBoxMcpServersInput {
     pub launch: Rc<BoxLaunch>,
     /// The box env.
     pub env: Env,
+    /// The env a host launch would get: a server that runs on the host is resolved from it.
+    pub host_env: Env,
     pub env_unset: Vec<String>,
     /// Host cwd.
     pub cwd: String,
@@ -212,7 +224,8 @@ pub async fn grok_box_mcp_servers(input: GrokBoxMcpServersInput) -> Result<Vec<M
         }
     };
     let mut specs = Vec::new();
-    let mut texts: IndexMap<&str, Option<String>> = IndexMap::new();
+    let mut in_box_specs: IndexMap<String, McpServerSpec> = IndexMap::new();
+    let mut files: IndexMap<&str, Option<ConfigSource>> = IndexMap::new();
     for entry in json::get_array(&listed, &["mcpServers"]).into_iter().flatten() {
         let Some(name) = json::get_str(entry, &["name"]) else { continue };
         // A plugin's servers live with the plugin (synced into the box); they run there.
@@ -220,18 +233,22 @@ pub async fn grok_box_mcp_servers(input: GrokBoxMcpServersInput) -> Result<Vec<M
             continue;
         }
         let Some(path) = json::get_str(entry, &["source", "path"]) else { continue };
-        if !texts.contains_key(path) {
-            texts.insert(path, read_config_source(launch.paths(), &launch.connection, path).await);
+        if !files.contains_key(path) {
+            files.insert(path, read_config_source(launch.paths(), &launch.connection, path).await);
         }
-        let Some(Some(text)) = texts.get(path) else { continue };
-        specs.extend(definition_in(text, path, name, &input.cwd, &input.env).map(|spec| expand_mcp_spec(spec, &input.env)));
+        let Some(Some(file)) = files.get(path) else { continue };
+        let Some(in_box) = definition_in(&file.text, path, name, &input.cwd, &input.env) else { continue };
+        in_box_specs.insert(name.to_owned(), in_box.clone());
+        // A box file never names a variable the box env leaves out (the host's credentials).
+        specs.extend(if file.on_host { definition_in(&file.text, path, name, &input.cwd, &input.host_env) } else { Some(in_box) });
     }
     let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
     let bridged = plan.bridged.iter().map(|server| {
         let (name, command, args) = (server.name.clone(), server.command.clone(), server.args.clone());
         McpServer::Stdio(McpServerStdio { name, command, args, ..Default::default() })
     });
-    Ok(bridged.chain(plan.in_box.iter().cloned().map(in_box_acp_server)).collect())
+    let in_box = plan.in_box.iter().map(|server| in_box_acp_server(in_box_specs.get(&server.name).unwrap_or(server).clone()));
+    Ok(bridged.chain(in_box).collect())
 }
 
 /// A "Run in box" server as a same-named ACP entry that replaces the config's: the box's copy of the file has its env and header values blanked,

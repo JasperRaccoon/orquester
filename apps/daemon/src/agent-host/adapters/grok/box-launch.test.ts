@@ -28,8 +28,8 @@ function windowsBox(content: string, size = Buffer.byteLength(content)) {
 
 test("a box config file is read with the stat's size as its length", async () => {
   const { launch, reads } = windowsBox('[mcp_servers.x]\ncommand = "x"\n');
-  const text = await readConfigSource(launch, "C:\\Users\\box\\.grok\\config.toml");
-  assert.equal(text, '[mcp_servers.x]\ncommand = "x"\n');
+  const file = await readConfigSource(launch, "C:\\Users\\box\\.grok\\config.toml");
+  assert.deepEqual(file, { text: '[mcp_servers.x]\ncommand = "x"\n', onHost: false });
   assert.deepEqual(reads, [{ path: "C:\\Users\\box\\.grok\\config.toml", length: 30 }]);
 });
 

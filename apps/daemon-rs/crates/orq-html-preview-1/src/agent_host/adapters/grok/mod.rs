@@ -371,10 +371,12 @@ impl GrokAdapter {
         let mut box_ = None;
         if let Some(launch) = &box_launch {
             let bridged = async {
-                let box_env = launch.env(&merged_env(&env, profile_spawn.as_ref()));
+                let host_env = merged_env(&env, profile_spawn.as_ref());
+                let box_env = launch.env(&host_env);
                 let bridged = grok_box_mcp_servers(GrokBoxMcpServersInput {
                     launch: launch.clone(),
                     env: box_env.env.clone(),
+                    host_env,
                     env_unset: box_env.unset.clone(),
                     cwd: input.cwd.clone(),
                     logger: self.context.logger.clone(),

@@ -85,7 +85,7 @@ impl BoxConnection for WindowsBox {
 
 const CONFIG: &str = r"C:\Users\box\.grok\config.toml";
 
-async fn read(machine: &Rc<WindowsBox>) -> Option<String> {
+async fn read(machine: &Rc<WindowsBox>) -> Option<ConfigSource> {
     let connection: Rc<dyn BoxConnection> = machine.clone();
     read_config_source(&machine.paths(), &connection, CONFIG).await
 }
@@ -94,7 +94,8 @@ async fn read(machine: &Rc<WindowsBox>) -> Option<String> {
 #[rt::test]
 async fn a_box_config_file_is_read_with_the_stats_size() {
     let machine = windows_box("[mcp_servers.x]\ncommand = \"x\"\n", None);
-    assert_eq!(read(&machine).await.as_deref(), Some("[mcp_servers.x]\ncommand = \"x\"\n"));
+    let text = "[mcp_servers.x]\ncommand = \"x\"\n".to_owned();
+    assert_eq!(read(&machine).await, Some(ConfigSource { text, on_host: false }));
     assert_eq!(*machine.reads.borrow(), [(CONFIG.to_owned(), Some(30))]);
 }
 

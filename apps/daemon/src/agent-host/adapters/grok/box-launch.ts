@@ -115,12 +115,15 @@ export function boxGrokPluginNames(launch: BoxLaunch): typeof grokDiscoveredPlug
   };
 }
 
-/** A config file's text: the host's copy when it has one (the source of truth), else the box's. */
-export async function readConfigSource(launch: Pick<BoxLaunch, "paths" | "connection">, boxPath: string): Promise<string | null> {
+/** A config file: the host's copy when it has one (the source of truth), else the box's. */
+export async function readConfigSource(
+  launch: Pick<BoxLaunch, "paths" | "connection">,
+  boxPath: string
+): Promise<{ text: string; onHost: boolean } | null> {
   const hostPath = boxToHostPath(launch.paths, boxPath);
   if (hostPath !== null) {
     try {
-      return await readFile(hostPath, "utf8");
+      return { text: await readFile(hostPath, "utf8"), onHost: true };
     } catch {
       // Not on the host: a project's own file, which lives in the box.
     }
@@ -141,19 +144,20 @@ export async function readConfigSource(launch: Pick<BoxLaunch, "paths" | "connec
       }
       chunks.push(buffer);
     }
-    return Buffer.concat(chunks).toString("utf8");
+    return { text: Buffer.concat(chunks).toString("utf8"), onHost: false };
   } catch {
     return null;
   }
 }
 
-/** One server's definition out of the file `grok inspect` named as its source. */
+/** One server's definition out of the file `grok inspect` named as its source, its variable references expanded from `env`. */
 function definitionIn(text: string, path: string, name: string, cwd: string, env: Record<string, string>): McpServerSpec | null {
   if (path.endsWith(".toml")) {
     try {
       const doc = parseToml(text) as unknown;
       const servers = isRecord(doc) ? doc.mcp_servers : undefined;
-      return isRecord(servers) ? tomlMcpSpec(name, servers[name], env) : null;
+      const spec = isRecord(servers) ? tomlMcpSpec(name, servers[name], env) : null;
+      return spec === null ? null : expandMcpSpec(spec, env);
     } catch {
       return null;
     }
@@ -162,10 +166,10 @@ function definitionIn(text: string, path: string, name: string, cwd: string, env
     const doc = JSON.parse(text) as unknown;
     if (!isRecord(doc)) return null;
     const top = isRecord(doc.mcpServers) ? doc.mcpServers[name] : undefined;
-    if (top !== undefined) return claudeMcpSpec(name, top);
     const project = isRecord(doc.projects) ? doc.projects[cwd] : undefined;
     const local = isRecord(project) && isRecord(project.mcpServers) ? project.mcpServers[name] : undefined;
-    return local !== undefined ? claudeMcpSpec(name, local) : null;
+    const spec = claudeMcpSpec(name, top !== undefined ? top : local);
+    return spec === null ? null : expandMcpSpec(spec, env);
   } catch {
     return null;
   }
@@ -178,7 +182,10 @@ function definitionIn(text: string, path: string, name: string, cwd: string, env
  */
 export async function grokBoxMcpServers(input: {
   launch: BoxLaunch;
+  /** The box env. */
   env: Record<string, string>;
+  /** The env a host launch would get: a server that runs on the host is resolved from it. */
+  hostEnv: Record<string, string>;
   envUnset: readonly string[];
   /** Host cwd. */
   cwd: string;
@@ -204,22 +211,27 @@ export async function grokBoxMcpServers(input: {
   }
   const servers = isRecord(listed) && Array.isArray(listed.mcpServers) ? listed.mcpServers : [];
   const specs: McpServerSpec[] = [];
-  const texts = new Map<string, string | null>();
+  const inBoxSpecs = new Map<string, McpServerSpec>();
+  const files = new Map<string, Awaited<ReturnType<typeof readConfigSource>>>();
   for (const entry of servers) {
     if (!isRecord(entry) || typeof entry.name !== "string") continue;
     const source = isRecord(entry.source) ? entry.source : {};
     // A plugin's servers live with the plugin (synced into the box); they run there.
     if (source.type === "plugin" || typeof source.path !== "string") continue;
-    if (!texts.has(source.path)) texts.set(source.path, await readConfigSource(launch, source.path));
-    const text = texts.get(source.path) ?? null;
-    if (text === null) continue;
-    const spec = definitionIn(text, source.path, entry.name, input.cwd, input.env);
-    if (spec !== null) specs.push(expandMcpSpec(spec, input.env));
+    if (!files.has(source.path)) files.set(source.path, await readConfigSource(launch, source.path));
+    const file = files.get(source.path) ?? null;
+    if (file === null) continue;
+    const inBox = definitionIn(file.text, source.path, entry.name, input.cwd, input.env);
+    if (inBox === null) continue;
+    inBoxSpecs.set(entry.name, inBox);
+    // A box file never names a variable the box env leaves out (the host's credentials).
+    const spec = file.onHost ? definitionIn(file.text, source.path, entry.name, input.cwd, input.hostEnv) : inBox;
+    if (spec !== null) specs.push(spec);
   }
   const plan = await launch.bridgeMcpServers(specs);
   return [
     ...plan.bridged.map((server): McpServer => ({ name: server.name, command: server.command, args: server.args, env: [] })),
-    ...plan.inBox.map(inBoxAcpServer)
+    ...plan.inBox.map((server) => inBoxAcpServer(inBoxSpecs.get(server.name) ?? server))
   ];
 }
 

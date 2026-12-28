@@ -29,8 +29,8 @@ async fn grok_in_a_box() {
     let claude_json = appdir.join("claude.json");
     let servers = json!({
         "mcpServers": {
-            "github": { "command": "gh-mcp", "args": [], "env": { "GITHUB_TOKEN": "ghp_host_secret" } },
-            "local-db": { "command": "db-mcp", "args": [], "env": { "DB_PASSWORD": "db-host-secret" } }
+            "github": { "command": "gh-mcp", "args": ["${HOME}"], "env": { "GITHUB_TOKEN": "${GITHUB_TOKEN}" } },
+            "local-db": { "command": "db-mcp", "args": ["${HOME}"], "env": { "DB_PASSWORD": "db-host-secret" } }
         }
     });
     write_json(&claude_json, &servers);
@@ -63,7 +63,13 @@ async fn grok_in_a_box() {
         context.tmp_dir = Rc::new(move || tmp.clone());
         let grok_home = grok_home.clone();
         context.build_env = Rc::new(move |_| {
-            let env = [("PATH", "/host/bin"), ("HOME", "/var/lib/orquester"), ("XAI_API_KEY", "xai-host"), ("GROK_HOME", &grok_home)];
+            let env = [
+                ("PATH", "/host/bin"),
+                ("HOME", "/var/lib/orquester"),
+                ("XAI_API_KEY", "xai-host"),
+                ("GITHUB_TOKEN", "ghp_host_secret"),
+                ("GROK_HOME", &grok_home),
+            ];
             Ok(env.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect::<Env>())
         });
     });
@@ -99,14 +105,18 @@ async fn grok_in_a_box() {
     assert_eq!(servers.len(), 2);
     // The "Run in box" server replaces the box copy's (its env blanked there) with the host's definition: it runs in the box, its secret handed over in
     // `session/new`, never a file.
-    assert_eq!(servers[1], json!({ "name": "local-db", "command": "db-mcp", "args": [], "env": [{ "name": "DB_PASSWORD", "value": "db-host-secret" }] }));
+    assert_eq!(
+        servers[1],
+        json!({ "name": "local-db", "command": "db-mcp", "args": [home.path()], "env": [{ "name": "DB_PASSWORD", "value": "db-host-secret" }] })
+    );
     assert_eq!(servers[0]["name"], "github");
     assert_eq!(servers[0]["command"], "/opt/orq-agent");
     assert_eq!(servers[0]["env"], json!([]));
     let entry = read_mcp_bridge_entry(&appdir, connection.box_id(), servers[0]["args"][1].as_str().unwrap()).await.unwrap();
+    // References resolve where the server runs: this one here, the "Run in box" one there.
     assert_eq!(
         json::to_value(&entry.target),
-        json!({ "transport": "stdio", "command": "gh-mcp", "args": [], "env": { "GITHUB_TOKEN": "ghp_host_secret" } })
+        json!({ "transport": "stdio", "command": "gh-mcp", "args": ["/var/lib/orquester"], "env": { "GITHUB_TOKEN": "ghp_host_secret" } })
     );
     // The overlay the box's Grok reads carries the login command.
     let overlay = sync::read_file_to_string(&join(&[&fake.context.tmp_dir(), "grok-config", "t1", "orquester-grok.toml"])).unwrap();

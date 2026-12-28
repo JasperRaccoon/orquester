@@ -339,10 +339,12 @@ class GrokAdapter implements AgentAdapter {
     let sessionEnv = env;
     if (boxLaunch !== undefined) {
       try {
-        const boxEnv = boxLaunch.env({ ...env, ...profileSpawn?.env });
+        const hostEnv = { ...env, ...profileSpawn?.env };
+        const boxEnv = boxLaunch.env(hostEnv);
         const bridged = await grokBoxMcpServers({
           launch: boxLaunch,
           env: boxEnv.env,
+          hostEnv,
           envUnset: boxEnv.unset,
           cwd: input.cwd,
           logger: this.context.logger

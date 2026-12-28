@@ -36,8 +36,8 @@ test("Grok in a box: signed in through grok.com's auth provider, its config over
     claudeJson,
     JSON.stringify({
       mcpServers: {
-        github: { command: "gh-mcp", args: [], env: { GITHUB_TOKEN: "ghp_host_secret" } },
-        "local-db": { command: "db-mcp", args: [], env: { DB_PASSWORD: "db-host-secret" } }
+        github: { command: "gh-mcp", args: ["${HOME}"], env: { GITHUB_TOKEN: "${GITHUB_TOKEN}" } },
+        "local-db": { command: "db-mcp", args: ["${HOME}"], env: { DB_PASSWORD: "db-host-secret" } }
       }
     }),
     "utf8"
@@ -67,7 +67,7 @@ test("Grok in a box: signed in through grok.com's auth provider, its config over
   const fake = createFakeContext({
     boxes,
     tmpDir: () => join(appdir, "tmp"),
-    buildEnv: () => ({ PATH: "/host/bin", HOME: "/var/lib/orquester", XAI_API_KEY: "xai-host", GROK_HOME: join(appdir, "grok-home") })
+    buildEnv: () => ({ PATH: "/host/bin", HOME: "/var/lib/orquester", XAI_API_KEY: "xai-host", GITHUB_TOKEN: "ghp_host_secret", GROK_HOME: join(appdir, "grok-home") })
   });
   const adapter = await createGrokAdapter(fake.context);
   const events = new EventCollector(adapter.events);
@@ -105,12 +105,13 @@ test("Grok in a box: signed in through grok.com's auth provider, its config over
     assert.equal(servers.length, 2);
     // The "Run in box" server replaces the box copy's (its env blanked there) with the host's
     // definition: it runs in the box, its secret handed over in `session/new`, never a file.
-    assert.deepEqual(servers[1], { name: "local-db", command: "db-mcp", args: [], env: [{ name: "DB_PASSWORD", value: "db-host-secret" }] });
+    assert.deepEqual(servers[1], { name: "local-db", command: "db-mcp", args: [home], env: [{ name: "DB_PASSWORD", value: "db-host-secret" }] });
     assert.equal(servers[0]?.name, "github");
     assert.equal(servers[0]?.command, "/opt/orq-agent");
     assert.deepEqual(servers[0]?.env, []);
     const entry = await readMcpBridgeEntry(appdir, connection.boxId, servers[0]!.args[1]!);
-    assert.deepEqual(entry?.target, { transport: "stdio", command: "gh-mcp", args: [], env: { GITHUB_TOKEN: "ghp_host_secret" } });
+    // References resolve where the server runs: this one here, the "Run in box" one there.
+    assert.deepEqual(entry?.target, { transport: "stdio", command: "gh-mcp", args: ["/var/lib/orquester"], env: { GITHUB_TOKEN: "ghp_host_secret" } });
     // The overlay the box's Grok reads carries the login command.
     const overlay = await readFile(join(fake.context.tmpDir(), "grok-config", "t1", "orquester-grok.toml"), "utf8");
     assert.match(overlay, /\[auth\]\nauth_provider_command = '\/opt\/orq-agent' token grok --account acct-7|auth_provider_command = "'\/opt\/orq-agent' token grok --account acct-7"/);
