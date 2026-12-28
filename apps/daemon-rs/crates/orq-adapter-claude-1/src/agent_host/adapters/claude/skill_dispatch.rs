@@ -35,7 +35,6 @@ pub struct ClaudeSkillDispatch {
     pub leading_text: Option<String>,
     /// `/name` plus the trailing text, ready to be the message's last text block.
     pub command_text: String,
-    pub skill_name: String,
 }
 
 /// Split `prompt` around the last `$skill` mention that names a known skill. Returns `None` when there is nothing to dispatch, in
@@ -68,6 +67,5 @@ pub fn plan_claude_skill_dispatch(prompt: &str, skill_names: &IndexSet<String>) 
     Some(ClaudeSkillDispatch {
         leading_text: (!leading.is_empty()).then(|| leading.to_owned()),
         command_text: str16::trim_end(&format!("/{}{}", last.name, &prompt[last.end..])).to_owned(),
-        skill_name: last.name.to_owned(),
     })
 }

@@ -46,13 +46,7 @@ export async function clearSubagentStopMarkers(input: {
   sessionId: string;
 }): Promise<SubagentMarkerClear> {
   const result: SubagentMarkerClear = { cleared: [], problems: [] };
-  let transcript: string | undefined;
-  try {
-    transcript = await locateClaudeTranscript(input);
-  } catch (error) {
-    result.problems.push({ path: nodePath.join(input.configDir, "projects"), reason: reasonOf(error) });
-    return result;
-  }
+  const transcript = await locateClaudeTranscript(input);
   if (transcript === undefined) return result;
   const dir = nodePath.join(nodePath.dirname(transcript), nodePath.basename(transcript, ".jsonl"), "subagents");
   let names: string[];

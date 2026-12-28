@@ -35,7 +35,6 @@ interface ClaudeSkillDispatch {
   readonly leadingText: string | undefined;
   /** `/name` plus the trailing text, ready to be the message's last text block. */
   readonly commandText: string;
-  readonly skillName: string;
 }
 
 /**
@@ -80,7 +79,6 @@ export function planClaudeSkillDispatch(
 
   return {
     leadingText: leadingWithInlineSlashes.length > 0 ? leadingWithInlineSlashes : undefined,
-    commandText: `/${last.name}${trailing}`.trimEnd(),
-    skillName: last.name
+    commandText: `/${last.name}${trailing}`.trimEnd()
   };
 }
