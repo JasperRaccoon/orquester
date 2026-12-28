@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { duplexPair, type Duplex } from "node:stream";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
-import type { DeviceForwardLink, DeviceListener, DeviceMachine } from "./forwards.ts";
+import { createDeviceForwardLink, type DeviceForwardLink, type DeviceListener, type DeviceMachine } from "./forwards.ts";
 import { FakeDeviceHost, FakeHostFactory, startTestDeviceService } from "./testing.ts";
 
 const signal = () => new AbortController().signal;
@@ -108,4 +110,28 @@ test("a device on its project's machine needs no forward; one whose host goes lo
   } finally {
     await u.cleanup();
   }
+});
+
+test("a connection behind a loopback listener that closed while it was opening is closed too", async () => {
+  const link = createDeviceForwardLink({ boxes: () => null, threadProject: () => "/p" });
+  let open!: (stream: Duplex) => void;
+  const opened = new Promise<Duplex>((resolve) => { open = resolve; });
+  let ask!: () => void;
+  const asked = new Promise<void>((resolve) => { ask = resolve; });
+  const listener = await link.listen({ kind: "host" }, 0, () => {
+    ask();
+    return opened;
+  }, { exact: false });
+  const client = await link.connect({ kind: "host" }, listener.port);
+  client.on("error", () => undefined).resume();
+  await asked;
+  await listener.close();
+  const [stream] = duplexPair();
+  const closed = once(stream, "close");
+  open(stream);
+  await opened;
+  await setImmediate();
+  assert.ok(stream.destroyed, "nobody else would close it");
+  await closed;
+  client.destroy();
 });

@@ -276,18 +276,17 @@ fn a_group_dies_with_its_negative_pid() {
 #[test]
 fn a_child_dropped_by_everyone_is_still_reaped() {
     run_test(false, async {
-        let ended = Rc::new(RefCell::new(None));
+        let ended = rt_core::promise::Deferred::new();
         let pid = {
             let child = spawn("/bin/sh", &["-c", "exit 9"], SpawnOptions { stdio: Stdio::Ignore.into(), ..Default::default() }).unwrap();
             let e = ended.clone();
-            child.on_exit(move |code, _| *e.borrow_mut() = code);
+            child.on_exit(move |code, _| {
+                e.resolve(code);
+            });
             child.pid.unwrap()
         };
-        while kill(pid, 0).is_ok() {
-            rt_core::time::sleep(1).await;
-        }
-        rt_core::promise::tick().await;
-        assert_eq!(*ended.borrow(), Some(9));
+        assert_eq!(ended.promise().await, Some(9));
+        assert!(kill(pid, 0).is_err(), "reaped");
     });
 }
 
