@@ -67,7 +67,7 @@ const ResourceRow: React.FC<{
 /**
  * CPU / memory / workspaces-disk readings for the top-bar chip's popover, each
  * with the history the chip has collected. Settings → Host status has its own
- * wider cards ({@link HostResourceCards}); both read the same payload.
+ * wider cards ({@link HostResources}); both read the same payload.
  */
 export const SystemResourcePanel: React.FC<{
   resources: SystemResourcesResponse;
