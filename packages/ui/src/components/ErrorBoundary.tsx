@@ -1,6 +1,7 @@
 import React from "react";
 import { Check, ChevronRight, Copy, RotateCw } from "lucide-react";
 import { copyText } from "../lib/clipboard";
+import { resetLocalData } from "../lib/reset-local-data";
 import { Mascot } from "./ui/mascot";
 
 interface ErrorBoundaryState {
@@ -10,7 +11,7 @@ interface ErrorBoundaryState {
 
 // Self-contained on purpose: this renders when the tree around it is broken,
 // so it leans on nothing beyond plain markup, an icon set, the mascot (a bare
-// drawing) and the clipboard.
+// drawing), the clipboard and the browser's storage.
 const BUTTON =
   "inline-flex h-8 items-center justify-center gap-2 rounded-md px-3 text-ui font-medium transition-colors duration-150 " +
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 " +
@@ -21,7 +22,8 @@ const BUTTON =
  * the entire React tree and the app dies to a blank page with the only clue
  * buried in the console (a stale-localStorage crash shipped exactly that way).
  * Instead: show the actual error and offer a recovery path — clearing local
- * data fixes the "poisoned persisted state" class outright.
+ * data fixes the "poisoned persisted state" class outright, and keeps what the
+ * user wrote and has not sent.
  */
 export class ErrorBoundary extends React.Component<React.PropsWithChildren, ErrorBoundaryState> {
   state: ErrorBoundaryState = { error: null, copied: false };
@@ -37,12 +39,7 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Erro
   }
 
   private resetAndReload = (): void => {
-    try {
-      localStorage.clear();
-      sessionStorage.clear();
-    } catch {
-      /* storage unavailable — reload alone may still recover */
-    }
+    resetLocalData();
     window.location.reload();
   };
 
@@ -146,7 +143,7 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Erro
             </button>
           </div>
           <p className="max-w-md text-balance text-center text-xs text-neutral-500">
-            If it keeps happening, reset: this browser forgets its layout, preferences and sign-in, nothing else.
+            If it keeps happening, reset: this browser forgets its layout, preferences and sign-in. Drafts and queued messages are kept.
           </p>
         </div>
       </div>

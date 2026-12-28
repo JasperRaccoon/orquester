@@ -86,7 +86,8 @@ function normalisePersistedAttachment(ref: AttachmentRef): AttachmentRef {
   return rest;
 }
 
-const DRAFTS_KEY = "orquester:agent-chat-drafts";
+/** Where every thread's draft is stored (`localStorage`). */
+export const DRAFTS_KEY = "orquester:agent-chat-drafts";
 const MAX_PERSISTED_DRAFTS = 50;
 
 function isAttachmentRef(value: unknown): value is AttachmentRef {
