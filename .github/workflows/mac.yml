@@ -102,6 +102,9 @@ jobs:
           npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
           pnpm install --frozen-lockfile
       - name: Build
+        env:
+          # The interface takes more than Node allows itself on a machine this small.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: pnpm --filter @orquester/desktop build
       # An app that does not open, or whose daemon does not start, is not worth downloading.
       - name: Start it
