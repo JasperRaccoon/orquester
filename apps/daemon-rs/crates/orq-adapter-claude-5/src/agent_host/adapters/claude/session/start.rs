@@ -254,9 +254,8 @@ impl ClaudeSession {
         self.current_cursor();
         self.emit(self.normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started")));
         self.reconcile_goal_on_start();
-        // The meter's denominator used to arrive only with the FIRST `result` (`modelUsage[*].contextWindow`), so the opening turn of every
-        // session showed a bare token count and no percentage. Asking the CLI once the handshake is done fixes that, and it is never awaited:
-        // readiness must not wait on a display refresh.
+        // The stream names the window size only with the first `result` (`modelUsage[*].contextWindow`); asked for here, the opening turn shows a
+        // percentage too. Never awaited: readiness must not wait on a display refresh.
         self.refresh_context_usage(None);
         Ok(self.session())
     }

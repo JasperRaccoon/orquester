@@ -128,9 +128,8 @@ impl ClaudeSession {
         });
     }
 
-    /// Walks run ONE at a time, in the order they were asked for. A walk queues its next chunk only once its current one has landed, so two turn
-    /// ends close together used to interleave on the goal chain (the first walk's next chunk behind the second walk's first), and a row one walk
-    /// read was stamped with the OTHER turn's id, and the older walk's final phase could land after the newer one's.
+    /// Walks run ONE at a time, in the order they were asked for: interleaved chunks on the goal chain would stamp a row with another turn's id
+    /// and let an older walk's final phase land after a newer one's.
     fn queue_transcript_walk(self: &Rc<Self>, walk: TranscriptWalk) {
         let walk = Rc::new(walk);
         if self.transcript_walking.replace(true) {
