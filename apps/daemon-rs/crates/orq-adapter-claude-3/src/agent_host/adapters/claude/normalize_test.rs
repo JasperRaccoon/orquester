@@ -493,38 +493,12 @@ fn records_the_uuids_a_compaction_preserved() {
     }
 }
 
-/// a text block streamed behind a thinking block is not duplicated: matches the CLI's per-block assistant frame to its streamed block by
-/// order, not array index
-#[test]
-fn matches_the_clis_per_block_frame_to_its_streamed_block_by_order() {
-    let normalizer = new_normalizer();
-    begin(&normalizer, "turn-1");
-    // The CLI emits ONE complete `assistant` frame PER block, sharing message.id, each with `content: [thatBlock]`: the text block sits at array
-    // index 0 although it streamed at index 1.
-    let text = "Voy a arreglar la cabecera.";
-    let all = feed_all(&normalizer, &[
-        message_start("msg_1"),
-        block_start(0, json!({ "type": "thinking", "thinking": "" })),
-        block_delta(0, json!({ "type": "thinking_delta", "thinking": "hmm" })),
-        block_stop(0),
-        block_start(1, json!({ "type": "text", "text": "" })),
-        block_delta(1, json!({ "type": "text_delta", "text": text })),
-        block_stop(1),
-        assistant("msg_1", "u", json!({ "type": "thinking", "thinking": "hmm" })),
-        assistant("msg_1", "u", json!({ "type": "text", "text": text })),
-    ]);
-    assert_eq!(item_ids(&all, is_started_message).len(), 1, "one assistant text item, not one per frame");
-    assert_eq!(
-        deltas(&all, RuntimeContentStreamKind::AssistantText).len(),
-        1,
-        "the streamed text is not re-emitted from the snapshot"
-    );
-}
-
 mod every_message_keeps_its_own_text_item {
     use super::*;
 
     /// One API message: optional thinking at index 0, then text at the next index, then the per-block frames.
+    /// The CLI emits ONE complete `assistant` frame PER block, sharing message.id, each with `content: [thatBlock]`: the text block sits at array
+    /// index 0 although it streamed at index 1.
     fn message(message_id: &str, text: &str, thinking: bool) -> Vec<Value> {
         let mut frames = vec![message_start(message_id)];
         let index = usize::from(thinking);
@@ -551,8 +525,7 @@ mod every_message_keeps_its_own_text_item {
     /// a second message whose text streams behind a thinking block again is a NEW item, not an append
     #[test]
     fn a_second_message_behind_a_thinking_block_is_a_new_item() {
-        // Text block state was keyed by content index for the whole turn and every API message restarts its indexes at 0, so a long turn's final
-        // summary was appended to the turn's FIRST bubble.
+        // Content indexes restart at 0 in every API message: keyed by index alone, a later message's text is appended to the turn's first item.
         let normalizer = new_normalizer();
         begin(&normalizer, "turn-1");
         let mut all = feed_all(&normalizer, &message("msg_1", "Voy a mirarlo.", true));
@@ -835,7 +808,7 @@ mod a_turn_the_cli_starts_itself {
         // Workflows: the first block of a woken reply can stream for many seconds (a long thinking block) before the frame that opens its
         // turn; the thread must not read idle then.
         let normalizer = new_normalizer();
-        normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"), None);
+        normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"));
         let frames = opening_turn(vec![Block::Thinking("Round 5 is clean."), Block::Text("All checks are now clean.")]);
         let first = feed_all(&normalizer, &frames[..1]);
         assert_eq!(
@@ -857,7 +830,7 @@ mod a_turn_the_cli_starts_itself {
     #[test]
     fn a_woken_message_that_stops_with_no_turn_opening_goes_back_to_ready() {
         let normalizer = new_normalizer();
-        normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"), None);
+        normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"));
         let events = feed_all(&normalizer, &[message_start("msg_gone"), stream(json!({ "type": "message_stop" }))]);
         let states: Vec<_> = session_states(&events).into_iter().map(|(state, _, _)| state).collect();
         assert_eq!(states, [RuntimeSessionState::Running, RuntimeSessionState::Ready]);
