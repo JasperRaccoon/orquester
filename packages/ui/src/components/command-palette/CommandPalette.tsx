@@ -59,9 +59,9 @@ const NO_SEARCH_ROWS: ConversationSearchRow[] = [];
 const INDEX_LOADING_NOTICE: SearchNotice = { kind: "loading", text: "Loading…" };
 
 /**
- * Mounted palettes, so a shortcut or a button can drive the open state from
+ * The mounted palette, so a shortcut or a button can drive the open state from
  * outside React without routing it through the store hub. Both openers report
- * whether a palette actually took the request, which is what lets the global
+ * whether the palette actually took the request, which is what lets the global
  * shortcut leave the key alone when it didn't.
  */
 interface PaletteController {
@@ -69,36 +69,21 @@ interface PaletteController {
   toggle: () => boolean;
   isOpen: () => boolean;
 }
-const controllers = new Set<PaletteController>();
+let mounted: PaletteController | null = null;
 
-/** Whether a palette is currently up — other global shortcuts stand down while it is. */
+/** Whether the palette is currently up — other global shortcuts stand down while it is. */
 export function isCommandPaletteOpen(): boolean {
-  for (const controller of controllers) {
-    if (controller.isOpen()) {
-      return true;
-    }
-  }
-  return false;
+  return mounted?.isOpen() ?? false;
 }
 
 /** Open the palette (no-op when it is open, or when opening is not allowed). */
 export function openCommandPalette(): boolean {
-  for (const controller of controllers) {
-    if (controller.open()) {
-      return true;
-    }
-  }
-  return false;
+  return mounted?.open() ?? false;
 }
 
 /** Open/close the palette — the `Ctrl/Cmd+K` behaviour. */
 export function toggleCommandPalette(): boolean {
-  for (const controller of controllers) {
-    if (controller.toggle()) {
-      return true;
-    }
-  }
-  return false;
+  return mounted?.toggle() ?? false;
 }
 
 /** `text` with each query word emphasised where it matched (`matchRanges`). */
@@ -218,7 +203,7 @@ export const CommandPalette: React.FC = () => {
   // The open shortcut itself lives in GlobalShortcutListener (one listener, one
   // bail zone); this only publishes the handle it calls.
   useEffect(() => {
-    const controller: PaletteController = {
+    mounted = {
       open: requestOpen,
       isOpen: () => openRef.current,
       toggle: () => {
@@ -229,9 +214,8 @@ export const CommandPalette: React.FC = () => {
         return requestOpen();
       }
     };
-    controllers.add(controller);
     return () => {
-      controllers.delete(controller);
+      mounted = null;
     };
   }, [requestOpen, close]);
 
@@ -246,7 +230,8 @@ export const CommandPalette: React.FC = () => {
       return;
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
+      // An Escape that dismisses an IME candidate list is not the palette's.
+      if (event.key !== "Escape" || event.isComposing) {
         return;
       }
       event.preventDefault();
@@ -320,8 +305,6 @@ export const CommandPalette: React.FC = () => {
     );
   }, [sessions, projectsByPath]);
 
-  const sessionRowById = useMemo(() => new Map(sessionRows.map((row) => [row.session.id, row])), [sessionRows]);
-
   const results = useMemo(() => {
     const projects = [...projectsByPath.values()].sort(
       (a, b) => a.workspace.localeCompare(b.workspace) || a.name.localeCompare(b.name)
@@ -337,13 +320,11 @@ export const CommandPalette: React.FC = () => {
       projectRecency: (project) => recency.get(`project:${project.path}`, () => interactedAt.get(project.path) ?? 0)
     });
     return {
-      sessions: ranked.sessions.map((row) => sessionRowById.get(row.session.id)!),
-      projects: ranked.projects.map<ProjectRow>((project) => ({ key: `project:${project.path}`, kind: "project", project })),
-      projectsLabel: ranked.projectsLabel,
-      projectsFirst: ranked.projectsFirst
+      ...ranked,
+      projects: ranked.projects.map<ProjectRow>((project) => ({ key: `project:${project.path}`, kind: "project", project }))
     };
     // `open` is a dependency because a reopening brings a fresh recency snapshot.
-  }, [open, query, projectsByPath, sessionRows, sessionRowById, threadVisits, recentProjects]);
+  }, [open, query, projectsByPath, sessionRows, threadVisits, recentProjects]);
 
   // Keyboard order is display order: the group with the best match leads.
   const flat = useMemo<PaletteItem[]>(
@@ -491,6 +472,8 @@ export const CommandPalette: React.FC = () => {
   };
 
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // An input method's own keys (picking or confirming a candidate) are not the list's.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       navSourceRef.current = "keyboard";

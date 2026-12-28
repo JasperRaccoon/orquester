@@ -13,12 +13,12 @@ import { searchHitKindLabel, snippetSegments, type SearchNotice } from "./conver
 export interface ConversationSearchRow {
   key: string;
   hit: ThreadSearchHit;
-  /** The tab's current title where this client knows the tab, else the index's. */
+  /** The tab's current title, else the index's. */
   title: string;
   /** Where the hit lives — also what a pick navigates to. */
   project: ProjectSummary;
-  /** The tab's registry identity for its icon; null where the tab is unknown. */
-  icon: { kind: RegistryKind; refId: string } | null;
+  /** The tab's registry identity for its icon. */
+  icon: { kind: RegistryKind; refId: string };
 }
 
 export interface ConversationSearchResultsProps {
@@ -108,11 +108,7 @@ export function ConversationSearchResults({
                 className="relative flex w-full min-w-0 items-start gap-3 rounded-md px-2.5 py-2 text-left text-ui text-neutral-100 active:bg-neutral-800 coarse:py-3 coarse:text-read"
               >
                 <span className="flex h-5 w-4 shrink-0 items-center justify-center text-neutral-400">
-                  {row.icon ? (
-                    <RegistryIcon kind={row.icon.kind} refId={row.icon.refId} size={16} />
-                  ) : (
-                    <MessageSquareText size={14} aria-hidden />
-                  )}
+                  <RegistryIcon kind={row.icon.kind} refId={row.icon.refId} size={16} />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 items-baseline gap-2">
