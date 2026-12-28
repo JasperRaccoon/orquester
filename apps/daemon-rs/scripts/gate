@@ -1,9 +1,155 @@
-#!/usr/bin/env bash
-# scripts/gate <out dir> [jobs]: every crate's tests, each crate on its own; one line per crate in <out>/summary.
-cd "$(dirname "${BASH_SOURCE[0]}")/.."; out="${1:?out dir}"; jobs="${2:-6}"; mkdir -p "$out"; : > "$out/summary"; export out
-one(){ scripts/x test -p "$1" --no-fail-fast > "$out/$1.log" 2>&1; c=$?
-  awk -v n="$1" -v c=$c '/^test result/{p+=$4;f+=$6;i+=$8} END{printf "%s exit=%d pass=%d fail=%d ignored=%d\n",n,c,p,f,i}' "$out/$1.log" >> "$out/summary"; }
-export -f one
-ls crates | xargs -P "$jobs" -I{} bash -c 'one {}'
-echo "crates $(wc -l < "$out/summary") pass $(awk '{split($3,a,"=");s+=a[2]} END{print s}' "$out/summary") fail $(awk '{split($4,a,"=");s+=a[2]} END{print s}' "$out/summary") ignored $(awk '{split($5,a,"=");s+=a[2]} END{print s}' "$out/summary")"
-grep -vE "exit=0 " "$out/summary"; true
+#!/usr/bin/env node
+// scripts/gate <out dir> [jobs] [--part i/n] [--no-run] [crate…]: the tests of every crate (or of these, or of the i-th of n parts).
+// --no-run only builds them, with the same cargo calls, so a cache made after it is one the real run can use.
+// One cargo call builds all their test programs, then `jobs` of them run at a time, each in its own home.
+// <out>/<crate>.log has a crate's output, <out>/summary one line per crate. Exits 1 when a test failed.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const LIMIT_MS = 15 * 60_000;
+
+const args = process.argv.slice(2);
+let part = [0, 1];
+const at = args.indexOf("--part");
+if (at !== -1) part = args.splice(at, 2)[1].split("/").map(Number);
+const buildOnly = args.includes("--no-run");
+if (buildOnly) args.splice(args.indexOf("--no-run"), 1);
+const out = args.shift();
+if (!out || part.some(Number.isNaN)) {
+  console.error("usage: scripts/gate <out dir> [jobs] [--part i/n] [--no-run] [crate…]");
+  process.exit(2);
+}
+const jobs = /^\d+$/.test(args[0] ?? "") ? Number(args.shift()) : 4;
+const crates = (args.length > 0 ? args : readdirSync(join(ROOT, "crates")).sort()).filter((_, i) => i % part[1] === part[0]);
+const logs = resolve(out);
+mkdirSync(logs, { recursive: true });
+writeFileSync(join(logs, "summary"), "");
+
+// Holds one of `scripts/x`'s target dirs from the build to the last test, with its environment for tests. It needs
+// flock, which macOS has not.
+if (process.platform === "linux" && !process.env.ORQ_RS_GATE) {
+  const { status } = spawnSync(join(ROOT, "scripts/x"), ["exec", process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: "inherit", env: { ...process.env, ORQ_RS_GATE: "1" } });
+  process.exit(status ?? 1);
+}
+
+/** Cargo's standard output; its messages go to ours. */
+function cargo(...rest) {
+  return new Promise((done, fail) => {
+    const child = spawn("cargo", rest, { cwd: ROOT, stdio: ["ignore", "pipe", "inherit"] });
+    const chunks = [];
+    child.stdout.on("data", (chunk) => chunks.push(chunk));
+    child.on("error", fail);
+    child.on("close", (code) => (code === 0 ? done(Buffer.concat(chunks).toString()) : fail(new Error(`cargo ${rest[0]}: exit ${code}`))));
+  });
+}
+
+/** One test program, as `cargo test` starts it, into `log` (no pipe: what a test leaves running would hold it open). */
+function run(program, env, log) {
+  return new Promise((done) => {
+    const fd = openSync(log, "w");
+    const child = spawn(program.path, [], { cwd: program.dir, env: { ...env, CARGO_MANIFEST_DIR: program.dir }, detached: true, stdio: ["ignore", fd, fd] });
+    const timer = setTimeout(() => {
+      writeSync(fd, `\ngate: killed after ${LIMIT_MS / 60_000} minutes\n`);
+      process.kill(-child.pid, "SIGKILL");
+    }, LIMIT_MS);
+    const end = (code) => {
+      clearTimeout(timer);
+      closeSync(fd);
+      done(code);
+    };
+    child.on("error", (error) => {
+      writeSync(fd, String(error));
+      end(-1);
+    });
+    child.on("exit", end);
+  });
+}
+
+const started = Date.now();
+// Its tests start a program of a crate that depends on it, from the same target dir.
+if (crates.includes("orq-agent-host-support-1")) await cargo("build", "-q", "--locked", "-p", "orq-agent-host-2", "--bin", "two_hosts_fixture");
+const built = await cargo("test", "--locked", "--no-run", "--message-format", "json", ...crates.flatMap((name) => ["-p", name]));
+const programs = new Map();
+for (const line of built.split("\n")) {
+  if (!line.startsWith("{")) continue;
+  const message = JSON.parse(line);
+  if (message.reason !== "compiler-artifact" || !message.profile.test || !message.executable) continue;
+  const dir = dirname(message.manifest_path);
+  programs.set(message.executable, { path: message.executable, dir, crate: basename(dir) });
+}
+console.log(`built ${programs.size} test programs in ${Math.round((Date.now() - started) / 1000)}s`);
+
+if (buildOnly) process.exit(0);
+
+// Where cargo has a procedural macro crate's tests find the standard library.
+const libraries = execFileSync("rustc", ["--print", "target-libdir"], { cwd: ROOT, encoding: "utf8" }).trim();
+const env = { RUST_BACKTRACE: "1", ...process.env, [process.platform === "darwin" ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH"]: libraries };
+delete env.ORQ_RS_GATE;
+const byCrate = new Map(crates.map((name) => [name, { left: 0, seconds: 0, pass: 0, fail: 0, ignored: 0, bad: false, output: "" }]));
+for (const { crate } of programs.values()) byCrate.get(crate).left += 1;
+const queue = [...programs.values()];
+const failed = [];
+const testing = Date.now();
+
+function finish(name, crate) {
+  writeFileSync(join(logs, `${name}.log`), crate.output);
+  const line = `${name} exit=${crate.bad ? 1 : 0} pass=${crate.pass} fail=${crate.fail} ignored=${crate.ignored} seconds=${crate.seconds.toFixed(1)}`;
+  appendFileSync(join(logs, "summary"), `${line}\n`);
+  console.log(line);
+  if (crate.bad) failed.push(name);
+}
+
+async function worker() {
+  for (let program = queue.shift(); program; program = queue.shift()) {
+    const crate = byCrate.get(program.crate);
+    const home = mkdtempSync(join(tmpdir(), "h")); // Short, for the sockets the tests make in it.
+    const begun = Date.now();
+    const code = await run(program, { ...env, HOME: home }, join(home, "log"));
+    const output = readFileSync(join(home, "log"), "utf8");
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+    crate.seconds += (Date.now() - begun) / 1000;
+    crate.output += output;
+    if (code !== 0) crate.bad = true;
+    for (const [, pass, fail, ignored] of output.matchAll(/^test result: \S+ (\d+) passed; (\d+) failed; (\d+) ignored/gm)) {
+      crate.pass += Number(pass);
+      crate.fail += Number(fail);
+      crate.ignored += Number(ignored);
+    }
+    if (--crate.left === 0) finish(program.crate, crate);
+  }
+}
+await Promise.all(Array.from({ length: jobs }, worker));
+
+// `cargo test` also runs the examples in a crate's documentation. Few crates have any, and looking costs a rustdoc run each.
+const documented = crates.filter((name) => {
+  let open = false;
+  return readFileSync(join(ROOT, "crates", name, "src/lib.rs"), "utf8").split("\n").some((line) => {
+    const fence = /^\s*\/\/[/!]\s?```(\w*)/.exec(line);
+    if (!fence) return false;
+    open = !open;
+    return open && ["", "rust", "no_run", "should_panic", "compile_fail"].includes(fence[1]);
+  });
+});
+if (documented.length > 0) {
+  try {
+    const output = await cargo("test", "--locked", "--doc", ...documented.flatMap((name) => ["-p", name]));
+    const passed = [...output.matchAll(/^test result: ok\. (\d+) passed/gm)].reduce((total, [, pass]) => total + Number(pass), 0);
+    console.log(`documentation examples of ${documented.length} crates pass=${passed}`);
+  } catch (error) {
+    console.log(`documentation examples: ${error.message}`);
+    failed.push("documentation");
+    byCrate.set("documentation", { pass: 0, fail: 0, ignored: 0, output: String(error.message) });
+  }
+}
+
+const sum = (key) => [...byCrate.values()].reduce((total, crate) => total + crate[key], 0);
+console.log(`crates ${crates.length} pass ${sum("pass")} fail ${sum("fail")} ignored ${sum("ignored")}, tests ran ${Math.round((Date.now() - testing) / 1000)}s`);
+for (const name of failed) console.log(`::group::${name} failed\n${byCrate.get(name).output.split("\n").slice(-150).join("\n")}\n::endgroup::`);
+if (failed.length > 0) {
+  console.log(`failed: ${failed.join(" ")}`);
+  process.exit(1);
+}

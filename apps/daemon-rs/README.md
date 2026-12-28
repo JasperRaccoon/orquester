@@ -14,7 +14,7 @@ the other way round. `apps/daemon` stays the specification.
 
 ```sh
 scripts/x test -p <crate>        # one crate, isolated from this host's home and environment
-scripts/gate <out dir> [jobs]    # every crate
+scripts/gate <out dir> [jobs]    # every crate: one build, then `jobs` crates' tests at a time; also --part i/n, --no-run, or crate names
 cargo build --release --locked -p orq-root-8    # target/release/orquester-daemon
 ```
 

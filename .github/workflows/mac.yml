@@ -74,20 +74,8 @@ jobs:
           sudo diskutil enableOwnership /Volumes/o
           sudo install -d -o "$(id -u)" /Volumes/o/t /Volumes/o/t/home
           export HOME=/Volumes/o/t/home TMPDIR=/Volumes/o/t
-          index=0 failed=()
-          for crate in ${CRATES:-$(ls crates)}; do
-            index=$((index + 1))
-            [ $((index % 4)) -eq ${{ matrix.part }} ] || continue
-            log="$RUNNER_TEMP/logs/$crate.log"
-            # Its tests start a program of a crate that depends on it.
-            if [ "$crate" = orq-agent-host-support-1 ]; then cargo build -q --locked -p orq-agent-host-2 --bin two_hosts_fixture; fi
-            if ! { cargo test -q --locked -p "$crate" --no-run && perl -e 'alarm shift; exec @ARGV' 900 cargo test --locked -p "$crate" --no-fail-fast; } > "$log" 2>&1; then failed+=("$crate"); fi
-            awk -v n="$crate" -v t="$SECONDS" '/^test result/{p+=$4;f+=$6;i+=$8} END{printf "%5ds %s pass=%d fail=%d ignored=%d\n",t,n,p,f,i}' "$log"
-          done
-          for crate in ${failed[@]+"${failed[@]}"}; do
-            echo "::group::$crate failed"; tail -n 150 "$RUNNER_TEMP/logs/$crate.log"; echo "::endgroup::"
-          done
-          [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+          # Everything is built first, then four crates' tests run at a time.
+          scripts/gate "$RUNNER_TEMP/logs" 4 --part ${{ matrix.part }}/4 $CRATES
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
