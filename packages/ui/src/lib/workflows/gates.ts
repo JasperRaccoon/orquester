@@ -298,17 +298,62 @@ export function choiceLabel(gate: Pick<WorkflowGateState, "choices">, id: string
   return gate.choices.find((choice) => choice.id === id)?.label ?? id;
 }
 
-/** "Approve" → "approved", "Reject" → "rejected", "Deny" → "denied"; several words stay quoted. */
+/** One-word labels read as a verb in a gate's record. A label is free text, so any other word is quoted. */
+const PAST_TENSES: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    abort: "aborted",
+    accept: "accepted",
+    allow: "allowed",
+    apply: "applied",
+    approve: "approved",
+    archive: "archived",
+    block: "blocked",
+    cancel: "cancelled",
+    close: "closed",
+    commit: "committed",
+    confirm: "confirmed",
+    continue: "continued",
+    decline: "declined",
+    delete: "deleted",
+    deny: "denied",
+    deploy: "deployed",
+    discard: "discarded",
+    dismiss: "dismissed",
+    edit: "edited",
+    escalate: "escalated",
+    fix: "fixed",
+    ignore: "ignored",
+    keep: "kept",
+    merge: "merged",
+    pause: "paused",
+    postpone: "postponed",
+    publish: "published",
+    reject: "rejected",
+    release: "released",
+    rerun: "rerun",
+    restart: "restarted",
+    resume: "resumed",
+    retry: "retried",
+    revert: "reverted",
+    revise: "revised",
+    rework: "reworked",
+    send: "sent",
+    ship: "shipped",
+    skip: "skipped",
+    start: "started",
+    stop: "stopped",
+    submit: "submitted",
+    undo: "undone",
+    update: "updated"
+  })
+);
+const PAST_WORDS: ReadonlySet<string> = new Set(PAST_TENSES.values());
+
+/** "Approve" → "approved", "Deny" → "denied", "Merged" → "merged"; "No" and several words stay quoted. */
 export function choicePastTense(label: string): string {
-  const word = label.trim();
-  if (!/^[A-Za-z]+$/.test(word)) return `“${word}”`;
-  const lower = word.toLowerCase();
-  if (lower.endsWith("ed")) return lower;
-  if (lower.endsWith("e")) return `${lower}d`;
-  // One syllable ending consonant-vowel-consonant doubles it: "Stop" → "stopped", "Ship" → "shipped".
-  if (/^[^aeiou]*[aeiou][bdgklmnprt]$/.test(lower)) return `${lower}${lower.at(-1)}ed`;
-  if (/[^aeiou]y$/.test(lower)) return `${lower.slice(0, -1)}ied`;
-  return `${lower}ed`;
+  const text = label.trim();
+  const word = text.toLowerCase();
+  return PAST_TENSES.get(word) ?? (PAST_WORDS.has(word) ? word : `“${text}”`);
 }
 
 /**

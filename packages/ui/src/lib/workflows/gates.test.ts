@@ -244,6 +244,10 @@ describe("the card's words", () => {
     assert.equal(choicePastTense("Allow one more loop"), "“Allow one more loop”");
   });
 
+  it("quotes a one-word label that is no known verb", () => {
+    for (const label of ["Yes", "No", "Go", "Proceed"]) assert.equal(choicePastTense(label), `“${label}”`);
+  });
+
   it("the record line once settled; nothing while it waits", () => {
     const clock = (iso: string) => (iso === T0 ? "10:42" : "?");
     assert.equal(gateRecordLine(gate(), clock), null);
