@@ -460,6 +460,24 @@ test("rg: a bad regex is a 400", { skip: !rgAvailable }, async () => {
   );
 });
 
+test("both engines: an unreadable file or directory is skipped, the other matches are kept", { skip: isWin || process.getuid?.() === 0 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-unreadable-"));
+  try {
+    await writeFile(join(dir, "a.txt"), "needle here\n");
+    // rg prints the path in its complaint: "glob" in it must not read as a bad glob.
+    await writeFile(join(dir, "glob.txt"), "needle hidden\n", { mode: 0o000 });
+    await mkdir(join(dir, "locked"), { mode: 0o000 });
+    for (const engine of engineList()) {
+      const found = await searchProjectFiles(dir, dir, { query: "needle", engine });
+      assert.deepEqual(found.files.map((f) => f.path), ["a.txt"], engine);
+      const none = await searchProjectFiles(dir, dir, { query: "absent", engine });
+      assert.deepEqual([none.files, none.totalMatches], [[], 0], engine);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("rg: whole-word matches the node engine", { skip: !rgAvailable }, async () => {
   const res = await rg("cat", { wholeWord: true });
   const file = fileOf(res, "src/ascii.txt");

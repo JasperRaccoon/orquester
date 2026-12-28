@@ -393,6 +393,28 @@ async fn rg_a_bad_regex_is_a_400() {
     }
 }
 
+/// both engines: an unreadable file or directory is skipped, the other matches are kept
+#[rt::test]
+async fn both_an_unreadable_path_is_skipped() {
+    // Root reads every file.
+    if rt::process::getuid() == 0 {
+        return;
+    }
+    let dir = temp_dir("orq-unreadable-");
+    dir.write("a.txt", "needle here\n");
+    // rg prints the path in its complaint: "glob" in it must not read as a bad glob.
+    dir.write("glob.txt", "needle hidden\n");
+    sync::chmod(&dir.join("glob.txt"), 0).unwrap();
+    sync::mkdir(&dir.join("locked"), Default::default()).unwrap();
+    sync::chmod(&dir.join("locked"), 0).unwrap();
+    for engine in engines() {
+        let answer = search_in(dir.path(), dir.path(), engine, query("needle")).await.unwrap();
+        assert_eq!(paths(&answer), ["a.txt"], "{engine:?}");
+        let none = search_in(dir.path(), dir.path(), engine, query("absent")).await.unwrap();
+        assert_eq!((none.files.len(), none.total_matches), (0, 0), "{engine:?}");
+    }
+}
+
 /// rg: whole-word matches the node engine
 #[rt::test]
 async fn rg_whole_word_matches_the_node_engine() {

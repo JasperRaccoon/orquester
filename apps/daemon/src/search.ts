@@ -698,6 +698,7 @@ export function runRipgrep(
     let stdoutBuf = "";
     let stderrBuf = "";
     let settled = false;
+    let searched = false;
     let killedForLimit = false;
 
     const finishOk = () => {
@@ -729,8 +730,10 @@ export function runRipgrep(
       try {
         msg = JSON.parse(line);
       } catch {
-        return; // begin/end/summary or a stray partial line — ignore
+        return; // a stray partial line — ignore
       }
+      // rg ends every search it ran with a summary, and prints none for a bad glob or regex.
+      if (msg.type === "summary") searched = true;
       if (msg.type !== "match" || !msg.data) return;
       const data = msg.data;
 
@@ -807,8 +810,9 @@ export function runRipgrep(
       }
       if (stdoutBuf.length > 0) handleLine(stdoutBuf);
       if (settled) return;
-      // 0 = matches, 1 = no matches (both success); 2 = error.
-      if (code === 0 || code === 1) {
+      // 0 = matches, 1 = no matches (both success); 2 = error. An unreadable file or directory
+      // also exits 2, after the rest was searched: it is skipped, like in the node engine.
+      if (code === 0 || code === 1 || (code === 2 && searched)) {
         finishOk();
         return;
       }

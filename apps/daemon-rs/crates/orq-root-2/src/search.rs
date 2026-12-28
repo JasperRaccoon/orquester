@@ -751,6 +751,8 @@ struct RgRun {
     /// An unterminated line.
     stdout: String,
     stderr: String,
+    /// rg printed its closing summary.
+    searched: bool,
     settled: bool,
 }
 impl RgRun {
@@ -769,8 +771,11 @@ impl RgRun {
 
     /// True when a match past the global cap arrived: rg can stop.
     fn read_line(&mut self, line: &str) -> bool {
-        // begin/end/summary or a stray partial line: ignored.
-        let Ok(RgMessage { kind, data: Some(data) }) = json::parse_as::<RgMessage>(line) else { return false };
+        // A stray partial line is ignored.
+        let Ok(RgMessage { kind, data }) = json::parse_as::<RgMessage>(line) else { return false };
+        // rg ends every search it ran with a summary, and prints none for a bad glob or regex.
+        self.searched |= kind == "summary";
+        let Some(data) = data else { return false };
         if kind != "match" {
             return false;
         }
@@ -816,7 +821,7 @@ impl RgRun {
 
 /// Run `rg --json` in `root` and read its event stream. With `visible`, matches in other files are dropped before they count;
 /// with `includes_in_node`, the include globs are matched here instead of handed to rg. An rg that can't be started is a plain
-/// error (the caller falls back); a bad glob or regex, an abort and exit 2 are [`FsSearchError`]s.
+/// error (the caller falls back); a bad glob or regex, an abort and any other failure are [`FsSearchError`]s.
 pub async fn run_ripgrep(
     root: &str,
     opts: &RipgrepOpts,
@@ -886,6 +891,7 @@ pub async fn run_ripgrep(
         current: None,
         stdout: String::new(),
         stderr: String::new(),
+        searched: false,
         settled: false,
     }));
     let done: Deferred<rt::Result<()>> = Deferred::new();
@@ -948,16 +954,17 @@ pub async fn run_ripgrep(
     child.on_close({
         let run = run.clone();
         Box::new(move |code| {
-            let (full, stderr) = {
+            let (full, searched, stderr) = {
                 let mut state = run.borrow_mut();
                 if state.settled {
                     return;
                 }
                 let rest = std::mem::take(&mut state.stdout);
-                (state.read_line(&rest), state.stderr.clone())
+                (state.read_line(&rest), state.searched, state.stderr.clone())
             };
-            // 0 = matches, 1 = no matches (both success); 2 = error.
-            if full || matches!(code, Some(0 | 1)) {
+            // 0 = matches, 1 = no matches (both success); 2 = error. An unreadable file or directory also exits 2, after the rest was
+            // searched: it is skipped, like in the node engine.
+            if full || matches!(code, Some(0 | 1)) || (code == Some(2) && searched) {
                 return finish(Ok(()));
             }
             finish(Err(ripgrep_failure(code, &stderr, &field_by_glob).into()));
