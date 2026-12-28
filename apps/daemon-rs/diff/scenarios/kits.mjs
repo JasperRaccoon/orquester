@@ -263,7 +263,7 @@ export default [
       for (const agent of ["claude", "codex", "grok", "opencode", "none"]) await d.get(`${at}/imports/global?agent=${agent}`);
       const global = (await d.get(`${at}/imports/global?agent=claude`, { quiet: true })).json;
       await change("POST", "/imports/global", { agent: "claude", itemIds: (global?.items ?? []).filter((item) => !item.unavailable).map((item) => item.id), instructions: "append", onConflict: "keep-both" }, "import the global Claude setup");
-      await change("POST", "/imports/global", { agent: "claude", itemIds: (global?.items ?? []).filter((item) => !item.unavailable && !/roto/.test(JSON.stringify(item))).map((item) => item.id), instructions: "append", onConflict: "keepBoth" }, "import what can be read");
+      await change("POST", "/imports/global", { agent: "claude", itemIds: (global?.items ?? []).filter((item) => !item.unavailable && !/roto/.test(JSON.stringify(item))).map((item) => item.id), instructions: "append", onConflict: "keep-both" }, "import what can be read");
       await change("POST", "/imports/global", { agent: "claude", itemIds: ["none"] }, "import an unknown global item");
       const bundle = zipped(d, "skills", { "pack/alpha/SKILL.md": "---\nname: alpha\ndescription: A\n---\nAlpha\n", "pack/alpha/run.sh": { text: "#!/bin/sh\necho a\n", mode: 0o755 }, "pack/beta/SKILL.md": "---\nname: beta\ndescription: B\n---\nBeta\n", "readme.md": "x\n" });
       const scan = (await upload(d, `${at}/imports/upload?name=skills.zip`, bundle, "upload a zip of skills")).json;
@@ -331,7 +331,7 @@ export default [
         const snapshot = (await d.get(at)).json;
         await d.get(`${at}/instructions`);
         const instructions = (await d.get(`${at}/instructions`, { quiet: true })).json;
-        await d.put(`${at}/instructions`, { text: "New rules ñ\n", revision: instructions?.revision ?? "x" });
+        await d.put(`${at}/instructions`, { text: "New rules ñ\n", revision: instructions?.info?.revision ?? "x" });
         await d.put(`${at}/instructions`, { text: "Old", revision: "old" }, { step: `${agent}: instructions with an old revision` });
         await d.post(`${at}/instructions/migrate-legacy`, { revision: "x" });
         for (const item of snapshot?.items ?? []) {
@@ -347,22 +347,21 @@ export default [
         await add({ kind: "hook", hook: { event: "Stop", command: "echo bye" } }, "a hook");
         await add({ kind: "nonsense" }, "an unknown kind");
         const now = (await d.get(at, { step: `${agent}: after the additions` })).json;
-        const named = (kind, name) => (now?.items ?? []).find((item) => item.kind === kind && item.name === name);
-        const server = named("mcp", "added");
-        const revision = now?.revision ?? "x";
+        const server = (now?.items ?? []).find((item) => item.kind === "mcp" && item.name === "added");
+        // An edit carries back the revision of its item, not the snapshot's.
+        const fresh = async ({ id }) => (await d.get(at, { quiet: true })).json.items.find((item) => item.id === id)?.revision;
         if (server) {
           const id = q(server.id);
-          await d.put(`${at}/items/${id}`, { revision, draft: { kind: "mcp", mcp: { name: "added", transport: "stdio", command: "node", args: ["b.js"], env: [{ key: "K", keep: true }] } } }, { step: `${agent}: change the server` });
+          await d.put(`${at}/items/${id}`, { revision: server.revision, draft: { kind: "mcp", mcp: { name: "added", transport: "stdio", command: "node", args: ["b.js"], env: [{ key: "K", keep: true }] } } }, { step: `${agent}: change the server` });
           await d.put(`${at}/items/${id}`, { revision: "old", draft: { kind: "mcp", mcp: { name: "added", transport: "stdio", command: "x" } } }, { step: `${agent}: change with an old revision` });
-          const fresh = async () => (await d.get(at, { quiet: true })).json.revision;
-          await d.post(`${at}/items/${id}/enabled`, { revision: await fresh(), enabled: false }, { step: `${agent}: switch the server off` });
+          await d.post(`${at}/items/${id}/enabled`, { revision: await fresh(server), enabled: false }, { step: `${agent}: switch the server off` });
           const target = agent === "codex" ? "claude" : "codex";
           await d.get(`${at}/items/${id}/copy-preview?toAgent=${target}`, { step: `${agent}: preview a copy` });
           await d.post(`${at}/items/${id}/copy`, { toAgent: target, onConflict: "keep-both" }, { step: `${agent}: copy the server` });
-          await d.delete(`${at}/items/${id}?revision=${await fresh()}`, { step: `${agent}: delete the server` });
+          await d.delete(`${at}/items/${id}?revision=${q(await fresh(server))}`, { step: `${agent}: delete the server` });
         }
         const hook = (now?.items ?? []).find((item) => item.kind === "hook");
-        if (hook) await d.post(`${at}/items/${q(hook.id)}/trust`, { revision: (await d.get(at, { quiet: true })).json.revision }, { step: `${agent}: trust a hook` });
+        if (hook) await d.post(`${at}/items/${q(hook.id)}/trust`, { revision: await fresh(hook) }, { step: `${agent}: trust a hook` });
         await d.get(`${at}/names/keep-both?kind=mcp&name=demo`);
         await d.get(`${at}/names/keep-both`);
         await d.get(`${at}/marketplaces/none/plugins`);
