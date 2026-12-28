@@ -19,7 +19,6 @@ import {
   DeviceStreamError,
   resolveStreamUrl,
   type DeviceStreamState,
-  type DeviceStreamStats,
   type DeviceVideoSession,
   type VideoSessionOptions
 } from "./types.ts";
@@ -31,16 +30,18 @@ import {
 const H264_FIRST_FRAME_MS = 8_000;
 
 export class ServeSimH264Session implements DeviceVideoSession {
-  readonly transport = "serve-sim-h264" as const;
   private readonly lifecycle: StreamLifecycle;
   private readonly decoder: H264Decoder;
   private decodedFrame = false;
+  /** The display on the canvas is the one now streamed: a seed would paint an older picture over it. */
+  private videoShown = false;
 
   constructor(private readonly options: VideoSessionOptions) {
     this.decoder = new H264Decoder({
       onFrame: (frame) => {
         if (paintCanvas(options.canvas, frame, frame.displayWidth, frame.displayHeight)) {
           this.decodedFrame = true;
+          this.videoShown = true;
           this.lifecycle.frame(frame.displayWidth, frame.displayHeight);
         }
       },
@@ -50,7 +51,6 @@ export class ServeSimH264Session implements DeviceVideoSession {
       }
     });
     this.lifecycle = new StreamLifecycle({
-      transport: this.transport,
       callbacks: options,
       connect: (attempt) => void this.run(attempt),
       reconnectAfterMs: H264_FIRST_FRAME_MS,
@@ -76,8 +76,10 @@ export class ServeSimH264Session implements DeviceVideoSession {
     return this.lifecycle.error;
   }
 
-  stats(): DeviceStreamStats {
-    return this.lifecycle.stats();
+  /** Subscribe again: serve-sim moved to another display, whose video needs its own description and key frame. */
+  reopen(): void {
+    this.videoShown = false;
+    this.lifecycle.reopen();
   }
 
   close(): void {
@@ -110,13 +112,12 @@ export class ServeSimH264Session implements DeviceVideoSession {
         const { done, value } = await reader.read();
         if (!attempt.current()) return;
         if (done) break;
-        this.lifecycle.received(value.byteLength);
         for (const chunk of demuxer.push(value)) {
           if (!attempt.current()) return;
           switch (chunk.type) {
             case "seed":
               // A seed only bridges the wait for video; never paint it over decoded frames.
-              if (this.decodedFrame || seedPending) break;
+              if (this.videoShown || seedPending) break;
               seedPending = true;
               void this.paintSeed(chunk.payload, attempt).finally(() => {
                 seedPending = false;
@@ -131,13 +132,11 @@ export class ServeSimH264Session implements DeviceVideoSession {
               const configured = await this.decoder.configure(codec, simulatorAvcConfig(chunk.payload));
               if (!attempt.current()) return;
               if (!configured) {
-                this.lifecycle.setDecoder(null);
                 this.lifecycle.fail(
                   new DeviceStreamError("unsupported", `This browser can't decode the device's ${codec} video.`, true)
                 );
                 return;
               }
-              this.lifecycle.setDecoder(codec);
               break;
             }
             case "keyframe":
@@ -172,7 +171,7 @@ export class ServeSimH264Session implements DeviceVideoSession {
     try {
       const bitmap = await createImageBitmap(new Blob([jpeg as BlobPart], { type: "image/jpeg" }));
       try {
-        if (attempt.current() && !this.decodedFrame && paintCanvas(this.options.canvas, bitmap, bitmap.width, bitmap.height)) {
+        if (attempt.current() && !this.videoShown && paintCanvas(this.options.canvas, bitmap, bitmap.width, bitmap.height)) {
           this.lifecycle.frame(bitmap.width, bitmap.height);
         }
       } finally {

@@ -18,8 +18,8 @@ import {
   resolveStreamUrl,
   type DeviceButton,
   type DeviceStreamState,
-  type DeviceStreamStats,
   type DeviceVideoSession,
+  type SentText,
   type TouchPhase,
   type VideoSessionOptions
 } from "./types.ts";
@@ -46,7 +46,6 @@ interface QueuedUnit {
 const TOUCH_ACTIONS = { begin: "down", move: "move", end: "up" } as const;
 
 export class ServeEmuSession implements DeviceVideoSession {
-  readonly transport = "serve-emu" as const;
   private readonly lifecycle: StreamLifecycle;
   private readonly decoder: H264Decoder;
   private readonly video: boolean;
@@ -68,12 +67,10 @@ export class ServeEmuSession implements DeviceVideoSession {
       },
       onError: (error) => {
         this.lifecycle.warn(`H.264 decoder error, waiting for a keyframe: ${error.message}`);
-        this.lifecycle.setDecoder(null);
         this.requestKeyframe(true);
       }
     });
     this.lifecycle = new StreamLifecycle({
-      transport: this.transport,
       callbacks: options,
       connect: (attempt) => this.connect(attempt),
       stallMs: this.video ? undefined : null,
@@ -93,10 +90,6 @@ export class ServeEmuSession implements DeviceVideoSession {
   /** The socket is open and accepts input. */
   get inputReady(): boolean {
     return this.socket?.readyState === WebSocket.OPEN;
-  }
-
-  stats(): DeviceStreamStats {
-    return this.lifecycle.stats();
   }
 
   close(): void {
@@ -130,12 +123,15 @@ export class ServeEmuSession implements DeviceVideoSession {
     });
   }
 
-  /** Type `text` in ≤300-byte chunks (at most 64); false when anything was not sent. */
-  sendText(text: string): boolean {
+  /** Type `text` in ≤300-byte chunks (at most 64). */
+  sendText(text: string): SentText {
     const { chunks, truncated } = chunkText(text);
-    for (const chunk of chunks) if (!this.send({ type: "text", text: chunk })) return false;
-    if (truncated) this.lifecycle.warn("Pasted text was too long; the rest was dropped.");
-    return !truncated;
+    let sent = 0;
+    for (const chunk of chunks) {
+      if (!this.send({ type: "text", text: chunk })) return { sent, problem: null };
+      sent += chunk.length;
+    }
+    return { sent, problem: truncated ? "The text was too long; the rest was not typed." : null };
   }
 
   sendButton(button: DeviceButton): boolean {
@@ -155,7 +151,6 @@ export class ServeEmuSession implements DeviceVideoSession {
 
   private connect(attempt: StreamAttempt): void {
     this.decoder.reset();
-    this.lifecycle.setDecoder(null);
     this.videoEpoch++;
     this.configuring = false;
     this.queued = null;
@@ -218,7 +213,6 @@ export class ServeEmuSession implements DeviceVideoSession {
     if (record.type === "video-session") {
       // The encoder restarted (rotation or resize); its next keyframe carries a new SPS.
       this.decoder.reset();
-      this.lifecycle.setDecoder(null);
       this.videoEpoch++;
       this.configuring = false;
       this.queued = null;
@@ -234,7 +228,6 @@ export class ServeEmuSession implements DeviceVideoSession {
   }
 
   private onBinary(raw: ArrayBuffer, attempt: StreamAttempt): void {
-    this.lifecycle.received(raw.byteLength);
     if (!this.video) return;
     const packet = parseSemuPacket(raw);
     const configured = this.decoder.configured;
@@ -265,7 +258,6 @@ export class ServeEmuSession implements DeviceVideoSession {
           );
           return;
         }
-        this.lifecycle.setDecoder(codec);
         const units = this.queued;
         this.queued = null;
         if (!units) this.requestKeyframe(true);
@@ -281,7 +273,6 @@ export class ServeEmuSession implements DeviceVideoSession {
     if (result === "awaiting-keyframe") this.requestKeyframe();
     else if (result === "overflow" || result === "error") {
       this.lifecycle.warn(result === "overflow" ? "The video decoder fell behind; resyncing." : "A video frame failed to decode; resyncing.");
-      this.lifecycle.setDecoder(null);
       this.requestKeyframe(true);
     }
   }

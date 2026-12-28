@@ -43,7 +43,6 @@ it("polls with POST about once a second and paints each screenshot", async () =>
   await settle();
   assert.equal(requests.length, 2);
   assert.deepEqual(frames, [0, 1_000]);
-  assert.equal(session.stats().decoder, "png");
   // 610d3c53 fixes retained abort closures after each completed poll.
   for (let poll = 0; poll < 3; poll++) {
     mock.timers.tick(1_000);

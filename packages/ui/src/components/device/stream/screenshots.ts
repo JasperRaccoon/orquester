@@ -11,7 +11,6 @@ import {
   DeviceStreamError,
   resolveStreamUrl,
   type DeviceStreamState,
-  type DeviceStreamStats,
   type DeviceVideoSession,
   type VideoSessionOptions
 } from "./types.ts";
@@ -20,19 +19,16 @@ const SCREENSHOT_INTERVAL_MS = 1_000;
 const SCREENSHOT_TIMEOUT_MS = 20_000;
 
 export class ScreenshotPollSession implements DeviceVideoSession {
-  readonly transport = "screenshots" as const;
   private readonly lifecycle: StreamLifecycle;
 
   constructor(private readonly options: VideoSessionOptions) {
     this.lifecycle = new StreamLifecycle({
-      transport: this.transport,
       callbacks: options,
       connect: (attempt) => void this.run(attempt),
       // A capture can take a few seconds on a busy host; only call it stalled well past the interval.
       stallMs: Math.max(SCREENSHOT_INTERVAL_MS * 3, 3_000),
       reconnectAfterMs: SCREENSHOT_TIMEOUT_MS + SCREENSHOT_INTERVAL_MS
     });
-    this.lifecycle.setDecoder("png");
     this.lifecycle.start();
   }
 
@@ -42,10 +38,6 @@ export class ScreenshotPollSession implements DeviceVideoSession {
 
   get error(): DeviceStreamError | null {
     return this.lifecycle.error;
-  }
-
-  stats(): DeviceStreamStats {
-    return this.lifecycle.stats();
   }
 
   close(): void {
@@ -70,7 +62,6 @@ export class ScreenshotPollSession implements DeviceVideoSession {
         }
         const blob = await response.blob();
         if (!attempt.current()) return;
-        this.lifecycle.received(blob.size);
         if (blob.size > 0) {
           const bitmap = await createImageBitmap(blob);
           try {

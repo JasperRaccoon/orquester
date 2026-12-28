@@ -19,7 +19,6 @@ function harness(overrides: Partial<StreamLifecycleOptions> = {}) {
   const states: Array<[DeviceStreamState, string | null]> = [];
   const events: string[] = [];
   const lifecycle = new StreamLifecycle({
-    transport: "serve-emu",
     connect: (attempt) => attempts.push(attempt),
     callbacks: {
       onState: (state, error) => states.push([state, error?.code ?? null]),
@@ -55,7 +54,7 @@ describe("StreamLifecycle", () => {
     assert.equal(attempts.length, 1);
   });
 
-  it("reconnects after long silence, keeping the attempt count for stats", () => {
+  it("reconnects after long silence", () => {
     const { lifecycle, attempts } = harness({ reconnectAfterMs: 10_000 });
     lifecycle.start();
     lifecycle.frame(10, 10);
@@ -68,7 +67,6 @@ describe("StreamLifecycle", () => {
     assert.equal(attempts[0]!.signal.aborted, true);
     mock.timers.tick(500);
     assert.equal(attempts.length, 2);
-    assert.equal(lifecycle.stats().reconnects, 1);
   });
 
   it("times out a connection that never paints", () => {
@@ -141,28 +139,5 @@ describe("StreamLifecycle", () => {
     lifecycle.close();
     assert.deepEqual(events, []);
     assert.deepEqual(states.at(-1), ["closed", null]);
-  });
-
-
-});
-
-describe("StreamLifecycle statistics", () => {
-  it("reports fps and kbps over a sliding two-second window", () => {
-    const { lifecycle } = harness();
-    lifecycle.start();
-    for (let i = 0; i < 20; i++) {
-      lifecycle.frame(720, 1280);
-      lifecycle.received(25_000);
-      mock.timers.tick(100);
-    }
-    // 19 samples (t = 100…1900 ms) fall inside (0, 2000].
-    assert.deepEqual([lifecycle.stats().fps, lifecycle.stats().kbps], [9.5, 1_900]);
-    mock.timers.tick(1_000);
-    assert.deepEqual([lifecycle.stats().fps, lifecycle.stats().kbps], [4.5, 900]);
-    mock.timers.tick(1_000);
-    assert.deepEqual([lifecycle.stats().fps, lifecycle.stats().kbps], [0, 0]);
-    assert.equal(lifecycle.stats().framesPainted, 20);
-    assert.equal(lifecycle.stats().bytesReceived, 500_000);
-    lifecycle.close();
   });
 });
