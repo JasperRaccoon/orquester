@@ -1,1 +1,0 @@
-[{"title":"OpenCode server pool, box launch and autocompact limits; server_test, context_limits_test, session-profiles preparers/opencode_test","modules":["src/agent_host/adapters/opencode/box_launch.rs","src/agent_host/adapters/opencode/context_limits.rs","src/agent_host/adapters/opencode/server.rs"]}]

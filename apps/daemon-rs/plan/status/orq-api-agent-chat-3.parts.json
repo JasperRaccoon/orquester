@@ -1,1 +1,0 @@
-[{"title":"adapter types, model selection and scheduled prompts","modules":["src/api_pkg/agent_chat/adapter_types.rs","src/api_pkg/agent_chat/model_selection.rs","src/api_pkg/agent_chat/scheduled_prompts.rs"]}]

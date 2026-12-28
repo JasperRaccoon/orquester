@@ -1,1 +1,0 @@
-[{"title":"Antigravity adapter: config and model catalogue, event mapping and permissions, session, adapter and probe, mcp-plan tests","modules":["src/agent_host/adapters/antigravity/config.rs","src/agent_host/adapters/antigravity/events.rs","src/agent_host/adapters/antigravity/session.rs","src/agent_host/adapters/antigravity/mod.rs"]}]

@@ -1,1 +1,0 @@
-[{"title": "orq-mcp-catalog-1: the FakeApprovalPort bodies (grant, find_grant, request, record_workflow_in_grant); contract.rs is complete", "modules": ["src/mcp/catalog/approval_double.rs", "src/mcp/catalog/contract.rs"]}]

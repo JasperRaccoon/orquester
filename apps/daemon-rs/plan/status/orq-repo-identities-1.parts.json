@@ -1,1 +1,0 @@
-[{"title":"repo identities: the image sniffer, the SSRF-guarded fetch, favicons, the store and its routes, with their tests","modules":["src/repo_identities/image_sniff.rs","src/repo_identities/safe_fetch.rs","src/repo_identities/favicon.rs","src/repo_identities/service.rs","src/repo_identities/routes.rs"]}]

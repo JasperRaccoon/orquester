@@ -1,1 +1,0 @@
-[{"title":"command output, history cursor and the barrel tests (contracts, devices)","modules":["src/api_pkg/agent_chat/command_output.rs","src/api_pkg/agent_chat/history_cursor.rs","src/api_pkg/agent_chat/busy_switch.rs","src/api_pkg/agent_chat/principal.rs","src/api_pkg/agent_chat/utf8.rs","src/api_pkg/agent_chat/mod.rs"]}]

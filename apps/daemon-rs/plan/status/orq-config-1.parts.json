@@ -1,1 +1,0 @@
-[{"title":"config: agent tools, boxes, glob, secret files, session profiles, workflows","modules":["src/config_pkg/agent_tools.rs","src/config_pkg/boxes.rs","src/config_pkg/glob.rs","src/config_pkg/secret_files.rs","src/config_pkg/session_profiles.rs","src/config_pkg/workflows.rs"]}]

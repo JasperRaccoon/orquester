@@ -1,1 +1,0 @@
-[{"title":"OpenCode adapter: sessions, probe and snapshot cache, start and fork (box included), server recycling, event stream, native fork; fork_test, project_key_test, recycle_test, snapshot_budget_test","modules":["src/agent_host/adapters/opencode/mod.rs","src/agent_host/adapters/opencode/fork.rs"]}]

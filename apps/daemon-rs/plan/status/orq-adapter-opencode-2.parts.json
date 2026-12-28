@@ -1,1 +1,0 @@
-[{"title":"OpenCode version gate and provider snapshot (inventory, catalogue, models, commands, skills); ruleset_test, snapshot_test","modules":["src/agent_host/adapters/opencode/semver.rs","src/agent_host/adapters/opencode/snapshot.rs","src/agent_host/adapters/opencode/testing/peer.rs"]}]
