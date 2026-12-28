@@ -7,16 +7,17 @@ import { after, describe, it } from "node:test";
 
 import { toWorkflowAgentCatalog } from "./agent-catalog.ts";
 import { createWorkflowFromRequest, findWorkflowNode } from "./patch.ts";
-import { buildTemplate, WORKFLOW_TEMPLATES } from "./templates.ts";
+import { buildTemplate } from "./templates.ts";
 import { sequentialIds } from "./testing.ts";
 import { validateWorkflow } from "./validate.ts";
 
+const TEMPLATE_IDS = ["nightly-agent", "jira-fixer", "release-reviewer"] as const;
 const opts = { projectPath: "/w/ws/app", timezone: "Europe/Madrid" };
 const env = () => ({ mintId: sequentialIds(), now: new Date("2026-09-28T10:00:00Z") });
 
 describe("workflow templates", () => {
   it("every template starts disabled in the selected project and timezone", () => {
-    for (const id of ["nightly-agent", "jira-fixer", "release-reviewer"] as const) {
+    for (const id of TEMPLATE_IDS) {
       const workflow = createWorkflowFromRequest(buildTemplate(id, opts), env());
       assert.equal(workflow.enabled, false, id);
       assert.equal(workflow.settings.timezone, "Europe/Madrid");
@@ -50,15 +51,15 @@ describe("workflow templates", () => {
       ])
     };
     for (const [label, catalog] of Object.entries(catalogs)) {
-      for (const template of WORKFLOW_TEMPLATES) {
-        const workflow = createWorkflowFromRequest(buildTemplate(template.id, opts), env());
+      for (const id of TEMPLATE_IDS) {
+        const workflow = createWorkflowFromRequest(buildTemplate(id, opts), env());
         const { problems } = validateWorkflow(workflow, {
           catalog,
           secretNames: ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_TOKEN"],
           savedPromptIds: [],
           knownWorkflowIds: [workflow.id]
         });
-        assert.deepEqual(problems.filter((problem) => problem.severity === "error"), [], `${label}: ${template.id}`);
+        assert.deepEqual(problems.filter((problem) => problem.severity === "error"), [], `${label}: ${id}`);
       }
     }
   });

@@ -487,7 +487,6 @@ packages/api/src/workflows/guide.ts	orq-api-workflows-2	src/api_pkg/workflows/gu
 packages/api/src/workflows/references.ts	orq-api-workflows-2	src/api_pkg/workflows/references.rs
 packages/api/src/workflows/schedule.ts	orq-api-workflows-2	src/api_pkg/workflows/schedule.rs
 packages/api/src/workflows/summary-errors.ts	orq-api-workflows-2	src/api_pkg/workflows/summary_errors.rs
-packages/api/src/workflows/templates.ts	orq-api-workflows-2	src/api_pkg/workflows/templates.rs
 packages/api/src/workflows/types.ts	orq-api-workflows-2	src/api_pkg/workflows/types.rs
 packages/api/src/agent-chat/chat-images.ts	orq-api-agent-chat-8	src/api_pkg/agent_chat/chat_images.rs
 packages/api/src/agent-chat/mcp-app.ts	orq-api-agent-chat-8	src/api_pkg/agent_chat/mcp_app.rs
