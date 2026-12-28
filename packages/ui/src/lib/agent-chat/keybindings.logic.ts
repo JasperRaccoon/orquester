@@ -92,7 +92,8 @@ export function resolveChatShortcut(event: ChatShortcutEventLike): ChatShortcutC
     // T3 uses mod+shift+A; that chord is the Attention Center's here.
     return { kind: "control", command: "mode" };
   }
-  if (event.shiftKey) {
+  // "/" needs Shift on many layouts (Shift+7 on a German or Spanish keyboard).
+  if (event.shiftKey && key !== "/") {
     return null;
   }
   switch (key) {

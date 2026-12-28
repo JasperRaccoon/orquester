@@ -51,6 +51,14 @@ describe("resolveChatShortcut", () => {
     });
   });
 
+  it("opens the model control where typing / needs Shift", () => {
+    assert.deepEqual(resolveChatShortcut(key({ key: "/", code: "Digit7", ctrlKey: true, shiftKey: true })), {
+      kind: "control",
+      command: "model"
+    });
+    assert.equal(resolveChatShortcut(key({ key: "E", ctrlKey: true, shiftKey: true })), null);
+  });
+
   it("ignores a held key and an Alt chord", () => {
     assert.equal(resolveChatShortcut(key({ key: "Escape", repeat: true })), null);
     assert.equal(resolveChatShortcut(key({ key: "e", metaKey: true, altKey: true })), null);
