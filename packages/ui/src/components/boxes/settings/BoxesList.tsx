@@ -12,12 +12,14 @@ import { EmptyState, RowsSkeleton, SettingsSection } from "../../settings/primit
 import { LentAccountsSection } from "../surfaces/LentAccountsSection";
 import { StateBadge } from "./bits";
 import {
+  RELEASE_MACHINE_CONFIRM,
   boxCostLine,
   boxCountdown,
   boxOwner,
   boxStateView,
   boxTitle,
   canDestroyBox,
+  deadlineTitle,
   destroyBoxLabel,
   listedBoxes,
   setupProgress
@@ -93,10 +95,10 @@ export const BoxesList: React.FC<{ runningOnly?: boolean }> = ({ runningOnly = f
 
       <ConfirmDialog
         open={confirmDestroy !== null}
-        title={confirmDestroy?.provider === "byo" ? "Give this machine back?" : "Destroy this box?"}
+        title={confirmDestroy?.provider === "byo" ? RELEASE_MACHINE_CONFIRM.title : "Destroy this box?"}
         message={
           confirmDestroy?.provider === "byo"
-            ? "The agent chat can't use your machine any more and its background jobs stop. Nothing on the machine is deleted."
+            ? RELEASE_MACHINE_CONFIRM.message
             : "The box is deleted at the provider with everything on it. The agent that made it can't use it any more."
         }
         confirmLabel={confirmDestroy ? destroyBoxLabel(confirmDestroy) : "Destroy"}
@@ -149,7 +151,7 @@ const BoxRow: React.FC<{
             {countdown && (
               <span
                 className={cn("max-sm:ml-1.5 sm:block", /[hd] /.test(countdown) ? "text-neutral-500" : "text-warn")}
-                title="Destroyed automatically when its time limit ends"
+                title={deadlineTitle(box)}
               >
                 {countdown}
               </span>

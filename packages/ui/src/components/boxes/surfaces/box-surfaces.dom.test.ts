@@ -2,7 +2,8 @@
  * The box surfaces in a DOM: a destroyed box project's row
  * strikes its name and says Destroyed; a chat of it shows
  * the destroyed banner and a composer lock instead of the
- * composer; a temporary box's card offers Watch and Destroy;
+ * composer; a temporary box's card offers Watch and Destroy,
+ * the owner's own machine Release;
  * a config change card expands a diff, flags executables,
  * posts Approve and then shows its outcome until dismissed.
  */
@@ -141,13 +142,15 @@ const boxesEvent = (type: string, payload: unknown) =>
 describe("box surfaces", () => {
   let root: Root;
   let posts: { path: string; body: unknown }[];
+  let destroyFailure: Error;
 
   // The boxes store's client call: a decision answers with the decided set.
   const fakeApi = {
     decideBoxConfigChange: async (id: string, body: DecideBoxConfigChangeRequest) => {
       posts.push({ path: boxRoutes.configChange(id), body });
       return { change: { ...pendingChange, state: "approved", decidedAt: iso(0) } };
-    }
+    },
+    destroyBox: () => Promise.reject(destroyFailure)
   } as unknown as ApiClient;
 
   const render = async (child: ReturnType<typeof createElement>) => {
@@ -226,5 +229,21 @@ describe("box surfaces", () => {
     await act(async () => button("Dismiss")?.click());
     await flush();
     assert.equal(document.querySelector('[data-box-config-change="cc-1"]') === null, true);
+  });
+
+  it("gives the owner's own machine back instead of destroying it, and says so when that fails", async () => {
+    const machine: BoxSummary = { ...temporary, provider: "byo", providerLabel: "Your machines", byo: { name: "PC", pairingExpiresAt: null } };
+    destroyFailure = new TypeError("Failed to fetch");
+    await act(async () => store.applyBoxesEvent(boxesEvent(BOXES_CHANGED_EVENT, { boxes: [machine] })));
+    await render(createElement(BoxChatPanel, { sessionId: "thread-1", view: null }));
+    assert.equal(button("Destroy") === undefined, true, "nothing is destroyed");
+
+    await act(async () => button("Release")?.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.match(dialog?.textContent ?? "", /Nothing on the machine is deleted/);
+    assert.doesNotMatch(document.body.textContent ?? "", /destroy|is lost/i);
+    await act(async () => [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Release")?.click());
+    await flush();
+    assert.equal(document.querySelector('[role="alert"]')?.textContent, "Could not reach Orquester.");
   });
 });

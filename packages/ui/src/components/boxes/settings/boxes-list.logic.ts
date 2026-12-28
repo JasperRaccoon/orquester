@@ -134,3 +134,14 @@ export function canDestroyBox(box: BoxSummary): boolean {
 export function destroyBoxLabel(box: BoxSummary): "Release" | "Destroy" {
   return box.provider === "byo" ? "Release" : "Destroy";
 }
+
+/** The countdown's tooltip: what happens to the box at its deadline. */
+export function deadlineTitle(box: BoxSummary): string {
+  return `${box.provider === "byo" ? "Given back" : "Destroyed"} automatically when its time limit ends`;
+}
+
+/** What a release asks before it: unlike a destroy, it loses nothing. */
+export const RELEASE_MACHINE_CONFIRM = {
+  title: "Give this machine back?",
+  message: "The agent chat can't use your machine any more and its background jobs stop. Nothing on the machine is deleted."
+};
