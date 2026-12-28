@@ -69,6 +69,7 @@ for arg in "$@"; do last="$arg"; done
 case "$last" in
   */health)
     echo "curl health" >> "$STUB_DIR/calls"
+    [ ! -f "$STUB_DIR/never-answers" ] || sleep 1
     if [ "$(cat "$STUB_DIR/running" 2>/dev/null)" = "ok" ] && [ ! -f "$STUB_DIR/all-unhealthy" ]; then printf '{"ok":true}'; exit 0; fi
     echo "curl: (7) Failed to connect" >&2; exit 7 ;;
   *) echo '<script type="module" src="/assets/index-AbC123.js"></script>' ;;
@@ -567,6 +568,16 @@ test("a release that is slow to come up (no crash) still gets the whole health w
   assert.doesNotMatch(result.err, /crashed and was restarted/);
   const healthChecks = readFileSync(join(stubs, "calls"), "utf8").split("\n").filter((line) => line === "curl health").length;
   assert.ok(healthChecks >= 3, `waited through ${healthChecks} health checks`);
+});
+
+test("the health wait is measured in seconds, not in tries, when the daemon never answers", () => {
+  release("fail", "2.0.0");
+  for (const file of ["hangs", "never-answers"]) writeFileSync(join(stubs, file), "");
+  const result = deploy({ HEALTH_WAIT: "2" });
+  assert.equal(result.code, 3, result.out + result.err);
+  const health = calls().slice(calls().indexOf("systemctl restart orquester") + 1);
+  const checks = health.slice(0, health.indexOf("systemctl restart orquester")).filter((line) => line === "curl health").length;
+  assert.equal(checks, 2, "one try and its second of sleep fill the two seconds; the last request says why");
 });
 
 test("pruning keeps the live, previous and one more release, and every release a running process uses", () => {
