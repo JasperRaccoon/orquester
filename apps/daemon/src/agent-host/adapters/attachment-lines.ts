@@ -1,14 +1,9 @@
 /**
  * The path line a non-native attachment rides into the prompt.
  *
- * T3 rewrites every attachment into an on-disk path inside the prompt text
- * before the adapter sees the turn (`t3-1-providers.md:282-292`, "a path in
- * the prompt does not grant filesystem access"). That step was never ported:
- * the Claude and Codex adapters `continue`d past every non-image ref behind a
- * comment that assumed it, and the file vanished. This is the one spelling of
- * that step, called by each adapter for exactly the refs it does not ingest
- * natively — Claude ingests images, Codex images by path, OpenCode
- * image/`text/*`/pdf as `file` parts, Grok nothing.
+ * The one spelling of that step, called by each adapter for exactly the refs
+ * it does not ingest natively: Claude ingests images, Codex images by path,
+ * OpenCode image/`text/*`/pdf as `file` parts, Grok nothing.
  *
  * Two rules, both load-bearing:
  * - **A suffix, never a prefix or a wrap**: a `/command` the user typed
