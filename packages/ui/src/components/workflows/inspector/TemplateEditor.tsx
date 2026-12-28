@@ -9,7 +9,7 @@
  * inspector in every scheme and mode. The completion source is the pure
  * `templateCompletions`, handed to the basic setup's `autocompletion()` as
  * language data — no direct `@codemirror/autocomplete` import. Single-line
- * fields refuse newlines.
+ * fields take no line breaks.
  *
  * Inside a `Field` its editable content takes the Field's id, label
  * (`aria-labelledby`) and message ids (`useFieldControl`); inside a read-only
@@ -216,8 +216,21 @@ const MONO = EditorView.theme({
   }
 });
 
+const withoutLineBreaks = (text: string): string => text.replace(/[\r\n]+/g, "");
+
+/** No line break gets in, as in a text input: Enter does nothing, and pasted or dropped text loses its own. */
 const SINGLE_LINE = [
-  EditorState.transactionFilter.of((tr) => (tr.newDoc.lines > 1 ? [] : tr))
+  EditorState.transactionFilter.of((tr) => (tr.newDoc.lines > 1 ? [] : tr)),
+  EditorView.clipboardInputFilter.of(withoutLineBreaks),
+  // Not CodeMirror's own paste: a line copied whole from another editor it puts in as a line of its own.
+  EditorView.domEventHandlers({
+    paste: (event, view) => {
+      const text = withoutLineBreaks(event.clipboardData?.getData("text/plain") ?? "");
+      if (text === "" || view.state.readOnly) return false;
+      view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+      return true;
+    }
+  })
 ];
 
 export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEditorProps>(function TemplateEditor({

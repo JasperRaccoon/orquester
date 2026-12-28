@@ -332,14 +332,15 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
-            commit();
+            // Leaving the field commits.
             (event.target as HTMLInputElement).blur();
           } else if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
             setText(node.name);
             setError(null);
-            (event.target as HTMLInputElement).blur();
+            // Leaving the field commits its text: only once the old name is drawn.
+            requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
           }
         }}
         className={cn(

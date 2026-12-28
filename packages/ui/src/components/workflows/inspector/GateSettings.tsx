@@ -32,7 +32,6 @@ import {
 import { WORKFLOW_CHOICE_ID_PATTERN } from "@orquester/config";
 
 import { cn } from "../../../lib/cn";
-import { useSavedPrompts } from "../../../lib/saved-prompts/hooks";
 import { useSessionProfileList } from "../../../lib/session-profiles/hooks";
 import { blockProfileChoices, blockProfileLabel } from "../../../lib/session-profiles/logic";
 import { formatMinutes } from "../../../lib/workflows/durations";
@@ -58,6 +57,7 @@ import {
   useSectionProblems,
   type InspectorContextValue
 } from "./inspector-context";
+import { promptAs, SavedPromptSelect, useSavedPromptChoices } from "./SavedPromptSelect";
 import { TemplateEditor, type TemplateEditorHandle } from "./TemplateEditor";
 
 const LIMIT = WORKFLOW_LIMITS;
@@ -386,15 +386,10 @@ function deciderChainContext(context: InspectorContextValue): InspectorContextVa
 
 const DeciderPrompt: React.FC<{ prompt: AgentPrompt; onPrompt: (prompt: AgentPrompt, key: string) => void }> = ({ prompt, onPrompt }) => {
   const { projectPath, promptScope } = useInspector();
-  const saved = useSavedPrompts(projectPath);
+  const saved = useSavedPromptChoices(projectPath);
   const textEditor = useRef<TemplateEditorHandle | null>(null);
   const appendEditor = useRef<TemplateEditorHandle | null>(null);
   const textMessages = useFieldMessages("config.decider.prompt.text");
-  const sorted = useMemo(
-    () => [...saved.prompts].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.title.localeCompare(b.title)),
-    [saved.prompts]
-  );
-  const savedPrompt = prompt.kind === "saved" ? sorted.find((candidate) => candidate.id === prompt.promptId) : undefined;
   return (
     <div className="space-y-2.5">
       <Segmented
@@ -402,9 +397,7 @@ const DeciderPrompt: React.FC<{ prompt: AgentPrompt; onPrompt: (prompt: AgentPro
         wrap
         size="sm"
         value={prompt.kind}
-        onChange={(kind) =>
-          onPrompt(kind === "text" ? { kind: "text", text: savedPrompt?.body ?? "" } : { kind: "saved", promptId: sorted[0]?.id ?? "unset" }, "decider-prompt-kind")
-        }
+        onChange={(kind) => onPrompt(promptAs(kind, prompt, saved.prompts), "decider-prompt-kind")}
         options={[
           { id: "text", label: "Write it here" },
           { id: "saved", label: "Use a saved prompt" }
@@ -433,20 +426,7 @@ const DeciderPrompt: React.FC<{ prompt: AgentPrompt; onPrompt: (prompt: AgentPro
       ) : (
         <>
           <ConfigField path="config.decider.prompt.promptId" label="Saved prompt">
-            <SelectInput value={prompt.promptId} onValue={(promptId) => onPrompt({ ...prompt, kind: "saved", promptId }, "decider-prompt-saved")}>
-              {!savedPrompt ? (
-                <option value={prompt.promptId}>
-                  {saved.status === "loading" ? "Loading…" : prompt.promptId === "unset" ? "Pick a saved prompt" : "A deleted saved prompt"}
-                </option>
-              ) : null}
-              {sorted.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.pinned ? "★ " : ""}
-                  {candidate.title}
-                  {candidate.projectPath ? " · this project" : ""}
-                </option>
-              ))}
-            </SelectInput>
+            <SavedPromptSelect prompt={prompt} choices={saved} onPick={(promptId) => onPrompt({ ...prompt, promptId }, "decider-prompt-saved")} />
           </ConfigField>
           <ConfigField path="config.decider.prompt.append" label="Add to it" optional aside={<InsertDataButton editor={appendEditor} />}>
             <TemplateEditor
