@@ -188,10 +188,8 @@ impl AgentHostSupervisor {
                 return Ok(());
             }
         }
-        // A replacement can miss the bounded prepared deadline and still finish booting later. `error` used to be terminal, so the
-        // daemon kept returning HOST_UNAVAILABLE even after that exact replacement answered healthy; only a daemon restart could make
-        // it adoptable again. Keep the respawn cap (do not hammer a genuinely dead host), but continue the cheap health probe so a
-        // late-ready process can recover in place.
+        // Nothing is respawned from `error`, but the probe goes on: a host that missed its prepared deadline can still finish booting
+        // and is adopted in place.
         if self.state.get() == AgentHostState::Error {
             if let ProbeOutcome::Healthy { health } = self.probe(self.primary_generation.get()).await {
                 self.adopt(&health);
@@ -329,8 +327,8 @@ impl AgentHostSupervisor {
     ///
     /// *Differs from T3:* T3 starts the replacement, waits for `prepared` and keeps the old version on failure. Both hosts would
     /// have to bind the same socket path here, so a trial-then-commit handover is not expressible; the restart is instead **deferred
-    /// until the host is drained** and a replacement that fails to reach readiness latches `error` and is retried with backoff, rather
-    /// than silently half-applied.
+    /// until the host is drained**. A replacement that fails to start or to reach readiness is respawned by `check_health`, with
+    /// backoff and up to [`MAX_RESPAWNS`] times.
     pub(super) async fn drain_and_restart(&self, stop_retired: bool) {
         self.clear_grace_timer();
         if let Some(reason) = self.unstoppable_reason() {
@@ -355,8 +353,12 @@ impl AgentHostSupervisor {
         let previous_code = self.health.borrow().as_ref().and_then(|health| code_stamp_of(health).map(str::to_owned));
         self.pending_version_restart.set(false);
         self.pending_restart_since.set(None);
+        // A restart starts the respawn count over: whatever failed before it, a failed replacement gets every attempt, and time to come
+        // up late.
+        self.respawn_attempts.set(0);
+        self.next_respawn_at.set(0);
+        self.missed_probes.set(0);
         if !self.spawn_and_wait(true).await {
-            self.set_state(AgentHostState::Error, Some("replacement agent host never reached readiness".into()));
             self.error("agent host restart did not switch: the replacement never became ready");
             return;
         }

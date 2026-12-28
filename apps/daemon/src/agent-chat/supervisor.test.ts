@@ -465,7 +465,7 @@ test("a replacement that becomes ready after its deadline is adopted without ano
   };
 
   await h.supervisor.init();
-  assert.equal(h.supervisor.status().state, "error", "the initial readiness deadline elapsed");
+  assert.equal(h.supervisor.status().state, "stopped", "the initial readiness deadline elapsed");
   assert.equal(h.spawns.length, 1);
 
   replacementReady = true;
@@ -492,6 +492,52 @@ test("health supervision respawns a dead host and latches error after the cap", 
   const spawnsAtLatch = h.spawns.length;
   await h.supervisor.checkHealth();
   assert.equal(h.spawns.length, spawnsAtLatch);
+  // The last one can still finish booting late, and is adopted then.
+  h.probes = [healthy({ instance: "host-2" })];
+  await h.supervisor.checkHealth();
+  assert.equal(h.supervisor.status().state, "healthy");
+  assert.equal(h.spawns.length, spawnsAtLatch);
+  await h.cleanup();
+});
+
+test("a restart whose replacement could not be spawned is retried on the health tick", async () => {
+  const h = await makeHarness([], { seedToken: "tok", tmux: true, spawnThrows: true });
+  h.hostExitsAfterPolls = 0;
+  h.probeHook = () => {
+    if (h.stopRequests === 0) return healthy({ version: AGENT_HOST_PROTOCOL_VERSION + 1 });
+    return h.spawns.length === 0 ? { ok: false, reachable: false } : healthy({ instance: "host-2" });
+  };
+  await h.supervisor.init();
+  assert.equal(h.stopRequests, 1, "the old host is gone");
+  assert.equal(h.supervisor.status().state, "stopped");
+  assert.match(String(h.supervisor.status().reason), /spawn failed/);
+
+  h.spawnThrows = false;
+  await h.supervisor.checkHealth(); // miss 1 of 2
+  await h.supervisor.checkHealth();
+  assert.equal(h.supervisor.status().state, "healthy");
+  assert.equal(h.supervisor.status().hostInstanceId, "host-2");
+  await h.cleanup();
+});
+
+test("a manual restart out of a latched error starts the respawn attempts over", async () => {
+  const h = await makeHarness([{ ok: false, reachable: false }], { tmux: true, spawnThrows: true });
+  await h.supervisor.init();
+  for (let i = 0; i < 6; i++) {
+    h.advance(120_000);
+    await h.supervisor.checkHealth();
+  }
+  assert.equal(h.supervisor.status().state, "error");
+
+  assert.equal(await h.supervisor.restartNow(), null);
+  for (let i = 0; i < 5; i++) {
+    h.advance(120_000);
+    await h.supervisor.checkHealth();
+    assert.equal(h.supervisor.status().state, "stopped", "attempts are left");
+  }
+  h.advance(120_000);
+  await h.supervisor.checkHealth();
+  assert.equal(h.supervisor.status().state, "error");
   await h.cleanup();
 });
 
@@ -520,11 +566,9 @@ test("the no-tmux fallback spawns a direct child and protects its pid", async ()
 });
 
 test("a throwing tmux spawn NEVER rejects out of checkHealth (it would kill the daemon)", async () => {
-  // `checkHealth` runs behind a bare `void` on a 15 s interval. `transition()`
-  // catches only its own queue copy, so a rejection here is unhandled — and
-  // Node ≥15 exits the process on one, dropping every live terminal WebSocket
-  // and `/events` stream. "duplicate session: orqsvc-agent-host" is the common
-  // trigger: a kill racing the respawn.
+  // `checkHealth` runs unawaited on a 15 s interval, and an unhandled rejection
+  // exits Node. "duplicate session: orqsvc-agent-host" is the common trigger: a
+  // kill racing the respawn.
   const h = await makeHarness([healthy()], { seedToken: "tok", tmux: true });
   await h.supervisor.init();
   assert.equal(h.supervisor.status().state, "healthy");

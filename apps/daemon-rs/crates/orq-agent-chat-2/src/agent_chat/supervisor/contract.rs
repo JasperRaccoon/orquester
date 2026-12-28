@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 /// `Stopped`: never started, or intentionally stopped. `Starting`: a spawn is in flight and readiness has not been reached.
 /// `Healthy`: adopted, the socket answers with our token and the gate is open. `Foreign`: something else owns the socket and
-/// rejects our token; we log, and never kill or adopt. `Error`: latched after five failed respawns, or a failed
-/// restart.
+/// rejects our token; we log, and never kill or adopt. `Error`: latched after five failed respawns, or while a
+/// live host cannot be stopped or accounted for.
 pub use orq_api_agent_chat_13::api_pkg::agent_chat::AgentHostStatusState as AgentHostState;
 
 /// What an authenticated `GET /health` came to.

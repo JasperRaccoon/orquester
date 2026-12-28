@@ -217,7 +217,7 @@ export type AgentHostState =
    * log, and never kill or adopt.
    */
   | "foreign"
-  /** Latched after {@link MAX_RESPAWNS} failures, or a failed restart. */
+  /** Latched after {@link MAX_RESPAWNS} failures, or while a live host cannot be stopped or accounted for. */
   | "error";
 
 export type ProbeOutcome =
@@ -971,12 +971,9 @@ export class AgentHostSupervisor implements HostDirectory {
         // and nothing else is decided (the old primary is retired, not adoptable as primary).
         if (this.switchKeeps !== null) return;
       }
-      // A replacement can miss the bounded prepared deadline and still finish
-      // booting later. `error` used to be terminal, so the daemon kept
-      // returning HOST_UNAVAILABLE even after that exact replacement answered
-      // healthy; only a daemon restart could make it adoptable again. Keep the
-      // respawn cap (do not hammer a genuinely dead host), but continue the
-      // cheap health probe so a late-ready process can recover in place.
+      // Nothing is respawned from `error`, but the probe goes on: a host that
+      // missed its prepared deadline can still finish booting and is adopted
+      // in place.
       if (this.state === "error") {
         const recovered = await this.safeProbe();
         if (recovered.ok) {
@@ -1539,9 +1536,9 @@ export class AgentHostSupervisor implements HostDirectory {
    * *Differs from T3:* T3 starts the replacement, waits for `prepared` and
    * keeps the old version on failure. Both hosts would have to bind the same
    * socket path here, so a trial-then-commit handover is not expressible; the
-   * restart is instead **deferred until the host is drained** and a replacement
-   * that fails to reach readiness latches `error` and is retried with backoff,
-   * rather than silently half-applied.
+   * restart is instead **deferred until the host is drained**. A replacement
+   * that fails to start or to reach readiness is respawned by `checkHealth`,
+   * with backoff and up to {@link MAX_RESPAWNS} times.
    */
   private async drainAndRestart(stopRetired = false): Promise<void> {
     this.clearGraceTimer();
@@ -1574,9 +1571,13 @@ export class AgentHostSupervisor implements HostDirectory {
     const previousCode = this.health?.codeStamp ?? null;
     this.pendingVersionRestart = false;
     this.pendingRestartSince = null;
+    // A restart starts the respawn count over: whatever failed before it, a
+    // failed replacement gets every attempt, and time to come up late.
+    this.respawnAttempts = 0;
+    this.nextRespawnAt = 0;
+    this.missedProbes = 0;
     const ready = await this.spawnAndWait(true);
     if (!ready) {
-      this.setState("error", "replacement agent host never reached readiness");
       this.log("error", "agent host restart did not switch: the replacement never became ready");
       return;
     }

@@ -584,7 +584,7 @@ async fn a_replacement_that_becomes_ready_after_its_deadline_is_adopted_without_
     });
 
     h.init().await;
-    assert_eq!(h.state(), AgentHostState::Error, "the initial readiness deadline elapsed");
+    assert_eq!(h.state(), AgentHostState::Stopped, "the initial readiness deadline elapsed");
     assert_eq!(h.spawned(), 1);
 
     ready.set(true);
@@ -610,6 +610,55 @@ async fn health_supervision_respawns_a_dead_host_and_latches_error_after_the_cap
     let at_latch = h.spawned();
     h.check().await;
     assert_eq!(h.spawned(), at_latch);
+    // The last one can still finish booting late, and is adopted then.
+    h.queue(replacement());
+    h.check().await;
+    assert_eq!((h.state(), h.spawned()), (AgentHostState::Healthy, at_latch));
+}
+
+/// "a restart whose replacement could not be spawned is retried on the health tick"
+#[rt::test]
+async fn a_restart_whose_replacement_could_not_be_spawned_is_retried_on_the_health_tick() {
+    let h = make_harness(vec![], Opts { spawn_throws: true, ..deploy() });
+    h.host_exits_after_polls.set(Some(0));
+    h.hook(|h| match (h.stop_requests.get(), h.spawned()) {
+        (0, _) => healthy(json!({ "protocolVersion": STALE })),
+        (_, 0) => ProbeOutcome::Unreachable,
+        _ => replacement(),
+    });
+    h.init().await;
+    assert_eq!(h.stop_requests.get(), 1, "the old host is gone");
+    assert_eq!(h.state(), AgentHostState::Stopped);
+    assert!(h.sup().status().reason.unwrap().contains("spawn failed"));
+
+    h.spawn_throws.set(false);
+    h.check().await; // miss 1 of 2
+    h.check().await;
+    assert_eq!(h.state(), AgentHostState::Healthy);
+    assert_eq!(h.instance().as_deref(), Some("host-2"));
+}
+
+/// "a manual restart out of a latched error starts the respawn attempts over"
+#[rt::test]
+async fn a_manual_restart_out_of_a_latched_error_starts_the_respawn_attempts_over() {
+    let h = make_harness(vec![ProbeOutcome::Unreachable], Opts { tmux: Tmux::Running, spawn_throws: true, ..Opts::default() });
+    h.init().await;
+    let tick = async || {
+        h.advance(120_000);
+        h.check().await;
+    };
+    for _ in 0..6 {
+        tick().await;
+    }
+    assert_eq!(h.state(), AgentHostState::Error);
+
+    assert_eq!(h.sup().restart_now().await.unwrap(), None);
+    for _ in 0..5 {
+        tick().await;
+        assert_eq!(h.state(), AgentHostState::Stopped, "attempts are left");
+    }
+    tick().await;
+    assert_eq!(h.state(), AgentHostState::Error);
 }
 
 /// A respawn that came up clears the attempt count, so a host that dies again right after waits half the base backoff.
