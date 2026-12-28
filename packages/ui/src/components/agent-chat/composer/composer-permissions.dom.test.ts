@@ -9,6 +9,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 
+import type { ComposerControlCommand } from "../../../lib/agent-chat/keybindings.logic";
 import { findComposerShortcutTarget } from "./composer-shortcuts";
 
 let act: typeof import("react").act;
@@ -61,7 +62,7 @@ after(() => {
 it("a narrow composer in plan mode offers the access level through the permission shortcut's menu", async () => {
   const noop = (): void => {};
   const modes: unknown[] = [];
-  const requested = { current: null as import("./composer-shortcuts").ComposerShortcutCommand | null };
+  const requested = { current: null as ComposerControlCommand | null };
   const row = document.createElement("div");
   document.body.replaceChildren(row);
   root = createRoot(row);
@@ -72,9 +73,7 @@ it("a narrow composer in plan mode offers the access level through the permissio
         attachmentsFull: false,
         onPickFiles: noop,
         rewindTargets: [],
-        isTurnActive: false,
-        hasPendingRequest: false,
-        isSending: false,
+        rewindEnabled: false,
         onRewind: noop,
         returnFocusTo: () => null,
         provider: null,

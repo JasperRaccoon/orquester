@@ -23,7 +23,7 @@ import type { AttachmentRef } from "@orquester/api/agent-chat";
 
 import type { ComposerDraft } from "../../../lib/agent-chat/composer.logic";
 import type { StagedAttachment } from "./ComposerAttachments";
-import type { ComposerShortcutCommand } from "./composer-shortcuts";
+import type { ComposerControlCommand } from "../../../lib/agent-chat/keybindings.logic";
 import type { FailedSendRestore } from "./composer-submission";
 
 /**
@@ -67,8 +67,8 @@ export interface ComposerHandle {
    * returned, the queue a Stop drained, a rewound message — behind what it
    * holds (`draftAfterReturn`): its text after a blank line, its `[Image #N]`
    * following its own images, every file staged as a returning chip (never
-   * refused for the count — the send gate holds a draft over the attachment limit) and
-   * its context records carried with the draft. Answers the refs a bound
+   * refused for the count — the send gate holds a draft over the attachment limit).
+   * Answers the refs a bound
    * still refused, for the caller to write into the draft as their paths.
    */
   returnMessage: (message: ComposerDraft) => AttachmentRef[];
@@ -78,7 +78,7 @@ export interface ComposerHandle {
    * Un-collapse, focus, then find and click the control advertising this
    * token — the `data-composer-shortcut` convention.
    */
-  openControl: (command: ComposerShortcutCommand) => void;
+  openControl: (command: ComposerControlCommand) => void;
   /**
    * Send `text` as the user's message through the composer's own send path —
    * its guards, the thread's interaction mode and model, `/turn` — leaving the
@@ -203,7 +203,7 @@ export function restoreComposerFailedSend(
 }
 
 /** Open a composer control by its `data-composer-shortcut` token. */
-export function openComposerControl(sessionId: string, command: ComposerShortcutCommand): void {
+export function openComposerControl(sessionId: string, command: ComposerControlCommand): void {
   composerHandle(sessionId)?.openControl(command);
 }
 

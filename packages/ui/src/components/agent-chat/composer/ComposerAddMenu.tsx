@@ -4,7 +4,7 @@ import { RUNTIME_MODE_LABELS, type InteractionMode } from "@orquester/api/agent-
 
 import { cn } from "../../../lib/cn";
 import type { RewindTarget } from "../../../lib/agent-chat/rewind.logic";
-import { Kbd } from "../primitives";
+import { Kbd } from "../../ui/kbd";
 import { ComposerMenuRow, ComposerMenuSeparator, ComposerPopover } from "../primitives/ComposerPopover";
 import { COMPOSER_ICON_BUTTON } from "./chip";
 import {
@@ -102,9 +102,7 @@ export function ComposerAddMenu({
           title="Add files and options"
           onClick={() => {
             const wanted = requested.current;
-            if (wanted === "attach") return onAttach();
-            if (wanted === "plan" && plan) return plan.onChange(plan.on ? "default" : "plan");
-            setPage(wanted === "rewind" || wanted === "mode" || wanted === "account" ? wanted : "root");
+            setPage(wanted === "rewind" || wanted === "mode" ? wanted : "root");
             triggerProps.onClick();
           }}
           className={COMPOSER_ICON_BUTTON}

@@ -5,6 +5,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { ApiClient } from "../../../lib/api-client";
 import { DEFAULT_VOICE } from "../../../lib/voice/preferences";
+import { NO_PENDING_REQUESTS } from "./composer-pending-send";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
 const saved = new Map<string, PropertyDescriptor | undefined>();
@@ -84,6 +85,8 @@ before(async () => {
       accountLabel: null,
       isTurnActive: false,
       hasPendingRequest: false,
+      pendingRequests: { approvalIds: [], respondingRequestIds: [], hasQuestion: false },
+      pendingRequests: NO_PENDING_REQUESTS,
       queue: [],
       activePlan: null,
       actionableProposedPlan: null,
