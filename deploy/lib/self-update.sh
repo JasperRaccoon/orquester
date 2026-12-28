@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs ON the VPS as root, from orquester-update.service (started by orquester-update.path when the
 # daemon creates its update request). Runs a copy of remote-update.sh — the same cycle as
-# `./deploy.sh deploy`: fetch, reset to origin/$BRANCH, install, build, restart, health check,
+# `./deploy.sh deploy`: fetch, build the release beside the live one, switch, restart, health check,
 # automatic revert — and records the run in a status file the daemon reads back
 # (ORQUESTER_SELF_UPDATE_STATUS; parsed by parseSelfUpdateRun in packages/api/src/self-update.ts):
 #   {"state":"running","from":"<sha>|null","startedAt":"<ISO>"}

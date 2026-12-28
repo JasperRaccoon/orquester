@@ -160,7 +160,7 @@ cmd_rotate_password() {
   s="$(sudo_word)"
   info "=== rotate-password $name ($T_USER@$T_HOST) ==="
   # The daemon hashes ORQUESTER_HTTP_PASSWORD only when daemon.json has no
-  # passwordHash yet (migrateHttpPassword, apps/daemon/src/index.ts) — a restart
+  # passwordHash yet (migrateHttpPassword, apps/daemon/src/daemon-config.ts) — a restart
   # alone leaves the OLD password valid. So: patch daemon.env, delete the stale
   # hash, restart, then PROVE the rotation by comparing daemon.json's stored
   # hash across the restart before printing anything. The new hash signs every

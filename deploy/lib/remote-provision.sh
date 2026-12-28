@@ -278,8 +278,7 @@ bash deploy/lib/ensure-web-fallback.sh /etc/orquester/daemon.env </dev/null
 log "5/7 systemd unit + session devtools + start"
 bash deploy/install-unit.sh </dev/null
 bash deploy/provision-devtools.sh </dev/null
-systemctl daemon-reload
-systemctl enable --now orquester
+systemctl enable orquester
 systemctl restart orquester
 curl -fsS --retry 600 --retry-delay 1 --retry-max-time 600 --retry-connrefused http://127.0.0.1:47831/health 2>/dev/null \
   || curl -fsS --max-time 10 http://127.0.0.1:47831/health; echo
