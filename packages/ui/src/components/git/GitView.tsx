@@ -21,13 +21,9 @@ type SubTab = "changes" | "history";
 const fitsOneBar = (width: number) => width >= 600;
 
 /**
- * How often to run a background `git fetch` while the Git tab is open. The 3s
- * status poll only re-reads LOCAL state; the "behind" count is measured against
- * the remote-tracking ref, which ONLY `git fetch` advances — so this interval is
- * what keeps ahead/behind from silently going stale until a manual Fetch. Kept
- * well above the status poll because it's a real network op, not a local read;
- * the focus/activate triggers cover the "just opened the tab" case, so this is
- * mostly the backstop for sitting on the tab watching.
+ * How often to `git fetch` in the background while the tab is open: only a fetch
+ * moves the remote-tracking ref that `behind` is counted against. Slower than
+ * the status poll because it is a network call.
  */
 const AUTO_FETCH_INTERVAL_MS = 60_000;
 
@@ -106,17 +102,9 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
     setHistoryVersion((v) => v + 1);
   }, [refresh]);
 
-  // Background `git fetch` that advances the remote-tracking ref so ahead/behind
-  // stays current without a manual Fetch. Deliberately NOT routed through runOp:
-  // a periodic background fetch must stay silent (offline / no-auth is normal, so
-  // no error banner) and must not flip the `busy` flag — that would flash the
-  // Fetch button to "Fetching…" and disable the whole cluster every interval.
-  // Guarded: skip when there's no upstream (nothing to be behind), while a manual
-  // remote op (fetch/pull/push/checkout) is in flight (don't run a second git
-  // remote process behind the user's back), when a background fetch is already
-  // running, or — unless `force`d — when we fetched within the last interval,
-  // which paces the periodic tick + focus trigger and throttles retries while
-  // offline. Entering the tab passes `force` so it always refetches.
+  // Background `git fetch`. Not through runOp: being offline or signed out is
+  // normal here, so no error banner, and `busy` would flash the Fetch button and
+  // disable the bar every interval. The interval also throttles retries while offline.
   const autoFetching = useRef(false);
   const lastAutoFetchAt = useRef(0);
   const autoFetch = useCallback(
@@ -171,11 +159,6 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
     wasActive.current = active;
   }, [active, reconcile]);
 
-  // Drop a stale error when switching repos.
-  useEffect(() => {
-    setError(null);
-  }, [projectPath]);
-
   // Server-pushed status. While this tab is active we hold a subscription to
   // one `/events?project=<path>` stream: that subscription is what makes the
   // daemon poll this project at all, and it only pushes when the status actually
@@ -199,22 +182,15 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
     });
   }, [api, projectPath, active]);
 
-  // An open chat tab's `thread.turn-diff-completed` means the agent just
-  // finished writing files in this project. The daemon's
-  // own watcher will see it too, but only on its poll cadence and only while a
-  // `/events?project=` stream is open — the chat stream already knows, so it
-  // relays in-process rather than adding a bus event.
+  // An open chat relays that its agent finished writing files, sooner than the
+  // daemon's watcher sees it.
   useEffect(() => {
     if (!active) return;
     return subscribeProjectGitNudge(projectPath, () => reconcileRef.current());
   }, [projectPath, active]);
 
-  // Fetch whenever the user ENTERS the Git tab: on first load once we know the
-  // branch has an upstream, and on every re-activation — the tab stays mounted
-  // and just toggles `active`, so active going true IS the "opened the tab"
-  // signal. Forced past the interval throttle so entering always pulls the latest
-  // remote state, even if you were just here a moment ago. Called via the ref so
-  // `busy` churn during a manual op can't trigger a spurious forced fetch.
+  // Entering the tab always fetches: on first load once there is an upstream,
+  // and on every re-activation (the tab stays mounted).
   useEffect(() => {
     if (active && status?.upstream) void autoFetchRef.current({ force: true });
   }, [active, status?.upstream]);
@@ -226,16 +202,11 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   // re-run git log every 3s.
   usePollWhileActive(active, refresh, watch.pushed ? WATCHED_POLL_MS : STATUS_POLL_MS);
 
-  // …and a slower background `git fetch` on its own cadence so the REMOTE side of
-  // ahead/behind stays current too. This is the actual fix for "the Git tab goes
-  // stale until I click Fetch": the status poll above only reads local state, so
-  // without this nothing ever advances the remote-tracking ref while you sit on
-  // the tab.
+  // And the remote side, see AUTO_FETCH_INTERVAL_MS.
   usePollWhileActive(active, autoFetch, AUTO_FETCH_INTERVAL_MS);
 
-  // Run a remote/branch op behind a busy flag, then reconcile. A failure is
-  // shown in a dismissible banner rather than swallowed (a failed fetch/push
-  // used to look like a silent no-op).
+  // Run a remote or branch op behind the busy flag, show a failure in the banner,
+  // then reconcile.
   const runOp = useCallback(
     async (name: string, op: () => Promise<unknown>) => {
       setBusy(name);
