@@ -180,6 +180,17 @@ impl Date {
             ),
         }
     }
+    /// `String(date)`: `Tue Nov 15 1994 09:12:31 GMT+0100 (Central European Standard Time)`, or `Invalid Date`.
+    pub fn to_js_string(&self) -> String {
+        let (Some(ms), Some(f)) = (self.ms(), self.local_fields()) else { return "Invalid Date".into() };
+        let offset = -self.get_timezone_offset();
+        let (sign, o) = (if offset < 0 { '-' } else { '+' }, offset.abs());
+        format!(
+            "{} {} {:02} {} {:02}:{:02}:{:02} GMT{sign}{:02}{:02} ({})",
+            &DAYS[f.weekday as usize][..3], &MONTHS[f.month as usize][..3], f.day, signed_year(f.year), f.hours, f.minutes, f.seconds, o / 60, o % 60,
+            zone_name(ms.div_euclid(1000), offset)
+        )
+    }
     /// The UTC fields, `None` when invalid.
     pub fn utc_fields(&self) -> Option<Fields> {
         self.is_valid().then(|| fields(self.0))
@@ -226,6 +237,50 @@ impl Date {
 }
 fn signed_year(y: i64) -> String {
     if y < 0 { format!("-{:06}", -y) } else { format!("{y:04}") }
+}
+/// ICU's name of the local zone for the common ones, the C library's abbreviation otherwise.
+fn zone_name(secs: i64, offset: i64) -> String {
+    let abbreviation = abbreviation(secs);
+    match (abbreviation.as_str(), offset) {
+        ("UTC" | "", _) => "Coordinated Universal Time",
+        ("GMT", 0) => "Greenwich Mean Time",
+        ("BST", 60) => "British Summer Time",
+        ("IST", 60) => "Irish Standard Time",
+        ("IST", 330) => "India Standard Time",
+        ("WET", _) => "Western European Standard Time",
+        ("WEST", _) => "Western European Summer Time",
+        ("CET", _) => "Central European Standard Time",
+        ("CEST", _) => "Central European Summer Time",
+        ("EET", _) => "Eastern European Standard Time",
+        ("EEST", _) => "Eastern European Summer Time",
+        ("MSK", _) => "Moscow Standard Time",
+        ("EST", -300) => "Eastern Standard Time",
+        ("EDT", -240) => "Eastern Daylight Time",
+        ("CST", -360) => "Central Standard Time",
+        ("CDT", -300) => "Central Daylight Time",
+        ("MST", -420) => "Mountain Standard Time",
+        ("MDT", -360) => "Mountain Daylight Time",
+        ("PST", -480) => "Pacific Standard Time",
+        ("PDT", -420) => "Pacific Daylight Time",
+        ("CST", 480) => "China Standard Time",
+        ("JST", _) => "Japan Standard Time",
+        ("KST", _) => "Korean Standard Time",
+        ("AEST", _) => "Australian Eastern Standard Time",
+        ("AEDT", _) => "Australian Eastern Daylight Time",
+        _ => return abbreviation,
+    }
+    .into()
+}
+fn abbreviation(secs: i64) -> String {
+    // SAFETY: `localtime_r` fills `tm`; `tm_zone` is a NUL-terminated string the C library keeps alive.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        let t = secs as libc::time_t;
+        if libc::localtime_r(&t, &mut tm).is_null() || tm.tm_zone.is_null() {
+            return String::new();
+        }
+        std::ffi::CStr::from_ptr(tm.tm_zone).to_string_lossy().into_owned()
+    }
 }
 /// The ISO text, or `Invalid Date`.
 impl fmt::Debug for Date {
