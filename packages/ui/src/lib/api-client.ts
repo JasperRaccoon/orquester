@@ -3162,6 +3162,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The daemon's own message where it sent one, else a plain fallback. */
+export function apiErrorText(error: unknown, fallback: string): string {
+  return (error instanceof ApiError ? error.serverMessage : null) ?? fallback;
+}
+
 const WORKFLOW_ERROR_CODES: ReadonlySet<string> = new Set<WorkflowErrorCode>([
   "WORKFLOW_NOT_FOUND",
   "RUN_NOT_FOUND",

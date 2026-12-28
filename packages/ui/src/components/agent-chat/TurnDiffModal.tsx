@@ -1,7 +1,7 @@
 import React from "react";
 
 import { useApi } from "../../context/orquester-context";
-import { ApiError } from "../../lib/api-client";
+import { apiErrorText } from "../../lib/api-client";
 import { cn } from "../../lib/cn";
 import { DiffFilesView } from "../git/DiffFilesView";
 import { Modal, ModalCloseButton } from "../ui";
@@ -32,11 +32,6 @@ export interface TurnDiffState {
   diff?: string;
   /** Why it could not be read, in words. */
   error?: string;
-}
-
-/** The daemon's own message where it sent one, else a plain fallback. */
-function errorText(error: unknown, fallback: string): string {
-  return (error instanceof ApiError ? error.serverMessage : null) ?? fallback;
 }
 
 /** The header a request shows. */
@@ -75,7 +70,7 @@ export function useTurnDiff(
           setAnswer({
             request,
             ignoreWhitespace,
-            state: { loading: false, error: errorText(error, "That turn's diff could not be read.") }
+            state: { loading: false, error: apiErrorText(error, "That turn's diff could not be read.") }
           });
         }
       });
