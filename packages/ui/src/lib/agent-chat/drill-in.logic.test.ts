@@ -212,7 +212,7 @@ describe("a live agent reads live: its current run is the running response", () 
   const liveRow = (rows: readonly AgentChatTimelineRow[]) =>
     rows.find((row): row is Extract<AgentChatTimelineRow, { kind: "work-live" }> => row.kind === "work-live");
 
-  it("a completed call and one still running: the running one is live (probe 1 B)", () => {
+  it("a completed call and one still running: the running one is live", () => {
     const rows = project(
       [
         activity("tool.completed", command("call-0", "ls", "completed"), { id: "done0", agentId: "a1", turnId: "t1", createdAt: stamp(2) }),
@@ -254,7 +254,7 @@ describe("a live agent reads live: its current run is the running response", () 
     assert.deepEqual(kinds(project([], "pending", null)), ["working", "thinking"]);
   });
 
-  it("a streaming thought is an active group, with no fold coming and going (probes 1 D, 5)", () => {
+  it("a streaming thought is an active group, with no fold coming and going", () => {
     const rows = project(
       [
         activity("tool.completed", command("call-0", "ls", "completed"), { id: "done0", agentId: "a1", turnId: "t1", createdAt: stamp(2) }),
@@ -285,7 +285,7 @@ describe("a live agent reads live: its current run is the running response", () 
     assert.equal(liveRow(rows)?.entry.toolCallId, "call-1");
   });
 
-  it("a nested agent's live batch is the live spawn row (probe 6)", () => {
+  it("a nested agent's live batch is the live spawn row", () => {
     const rows = projectAgentDrillIn(EMPTY_AGENT_DRILL_IN, {
       items: [
         activity(

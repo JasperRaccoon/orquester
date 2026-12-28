@@ -154,15 +154,9 @@ export interface DrillInAgent {
 }
 
 /**
- * The drill-in's agent row: the roster's, else the
- * row the drill-in last saw for this agent (`lastKnown`), which is then
- * `remembered`. The roster keeps 100 rows and evicts the oldest settled ones
- * first, so an open drill-in's row can leave it; the
- * remembered row keeps the header's title and the shell's one row, and
- * nothing reads its status as current (r1, m1): the header says the agent is
- * no longer in the thread's roster, and the timeline and its empty notice
- * read it as not live. The roster's own row wins over the remembered one: it
- * is the newer, and current.
+ * The drill-in's agent row: the roster's (newer, current), else the one last
+ * seen for this agent, `remembered`. The roster keeps 100 rows and evicts
+ * settled ones first, so an open drill-in's row can leave it.
  */
 export function drillInAgentRow(input: {
   readonly agentId: string;
@@ -222,10 +216,7 @@ export function projectAgentDrillIn(
   // A different child is a different timeline: never reuse the previous
   // agent's projection as the fast path's baseline.
   const held = previous.agentId === agentId ? previous : null;
-  // One pass over the window — its own items, each launch's prompt at its
-  // place, and its latest launch — plus `agentItemFilter`'s call-owner map, a
-  // second walk whenever the window holds an unstamped output chunk (the
-  // parent's own streamed command output is one) (`agent-prompt.logic.ts`).
+  // Its own items, each launch's prompt at its place, and its latest launch.
   const window = drillInWindow(input.items, agentId);
   const timeline = deriveTimelineEntriesFromItems(
     window.items,

@@ -158,32 +158,26 @@ export const DELEGATE_STATUS_LABEL: Readonly<Record<DelegateChildStatus, string>
   closed: "Closed"
 };
 
+/** What {@link summarizeDelegateStatuses} calls each status, in the order it lists them. */
+const SUMMARY_WORD: Readonly<Record<DelegateChildStatus, string>> = {
+  "needs-input": "needs input",
+  starting: "working",
+  working: "working",
+  done: "done",
+  failed: "failed",
+  stopped: "stopped",
+  idle: "idle",
+  closed: "closed"
+};
+
 /**
  * The group's status line: "4 working · 1 needs input · 1 done · 1 failed" — what needs the user
  * first, then work in motion, then how the rest ended. A starting child counts as working.
  */
 export function summarizeDelegateStatuses(statuses: readonly DelegateChildStatus[]): string {
-  const counts: Array<[string, number]> = [
-    ["needs input", 0],
-    ["working", 0],
-    ["done", 0],
-    ["failed", 0],
-    ["stopped", 0],
-    ["idle", 0],
-    ["closed", 0]
-  ];
-  const slot: Record<DelegateChildStatus, number> = {
-    "needs-input": 0,
-    starting: 1,
-    working: 1,
-    done: 2,
-    failed: 3,
-    stopped: 4,
-    idle: 5,
-    closed: 6
-  };
-  for (const status of statuses) counts[slot[status]]![1] += 1;
-  return counts
+  const counts = new Map(Object.values(SUMMARY_WORD).map((word) => [word, 0]));
+  for (const status of statuses) counts.set(SUMMARY_WORD[status], counts.get(SUMMARY_WORD[status])! + 1);
+  return [...counts]
     .filter(([, count]) => count > 0)
     .map(([word, count]) => `${count} ${word}`)
     .join(" · ");

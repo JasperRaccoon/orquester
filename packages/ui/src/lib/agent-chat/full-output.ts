@@ -192,13 +192,7 @@ export function fullOutputText(item: ThreadItem): string {
   if (typeof item.payload === "string") {
     return item.payload;
   }
-  let json: string | undefined;
-  try {
-    json = JSON.stringify(item.payload, null, 2);
-  } catch {
-    json = undefined;
-  }
-  return json ?? item.summary;
+  return JSON.stringify(item.payload, null, 2) ?? item.summary;
 }
 
 /** An agent's launch prompt (`task.started`'s `payload.prompt`), and whether it was cut at rest. */
@@ -239,9 +233,6 @@ export function fullOutputNotes(output: FullOutput): string[] {
   }
   if (output.kind === "kept") {
     notes.push("Only part of this output was kept.");
-    return notes;
-  }
-  if (output.kind !== "streamed") {
     return notes;
   }
   if (output.running) {

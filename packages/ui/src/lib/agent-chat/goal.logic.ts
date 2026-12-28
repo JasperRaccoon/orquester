@@ -113,35 +113,10 @@ export interface GoalHoldInput {
 }
 
 /**
- * The goal is HELD for an Orquester update. A deploy's drain
- * paused a continuing Codex goal between two of its turns, and the next agent
- * host sets it going again by itself — so the fold reads `paused`, as if the
- * user had paused it, while the host keeps reporting the goal CONTINUING and
- * the tab reads working. The chip, its popover and the tab marker ask this,
- * so none of them calls a hold the user's pause (or the reverse); the
- * timeline keeps the provider's own `paused` row, and the host's
- * `goal.status` row beside it explains it.
- *
- * Only a `paused` fold goal can be held: the fold is what the chip renders,
- * and once it reads anything else the hold is over (the goal was set going
- * again) or beside the point (it ended, blocked or hit a limit).
- *
- * Then, as `isGoalContinuing` (`account-switch.ts`) reads it, the summary's
- * verdict whenever the view has one: `SessionSummary.goal` with a boolean
- * `continuing` — `null` there is a verdict too, the host holding no
- * unfinished goal. A goal the host reports `paused` AND continuing is held:
- * the host's predicate needs `active` unless the goal is held, so no other
- * paused goal ever continues. It must be the summary's OWN status that says
- * `paused`, not just the fold's: the pair is one host reading, while the
- * fold's `paused` arrives live and the summary on the daemon's next poll
- * (1.5 s) — in between, a user's Pause or Stop of a continuing goal reads
- * `{active, continuing: true}` against a paused fold, and must not flash
- * "paused for an Orquester update". A verdict is final: the head's mark,
- * refreshed only by a snapshot, may outlive a hold the user ended — any user
- * action on the goal releases it ("the user wins").
- *
- * Without a verdict — a host that predates the field, a summary not yet
- * received, a malformed one — the head's `goalHeldForHandover` decides.
+ * Held: the host reports the goal paused AND continuing (`isGoalContinuing`).
+ * Needs the summary's own `paused`: it trails the live fold by a poll, so a
+ * user's Pause reads {active, continuing}. A verdict, `null` included, beats
+ * the head's snapshot-only mark, which decides without one.
  */
 export function isGoalHeldForUpdate(input: GoalHoldInput): boolean {
   if (input.goal?.status !== "paused") return false;
