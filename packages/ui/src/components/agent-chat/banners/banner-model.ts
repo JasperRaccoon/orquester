@@ -275,13 +275,9 @@ export function toolApprovalChangeSentence(card: CardFacts): string {
   }
 }
 
-/**
- * boxes: a temporary-box card — `create_box` asking to rent a VM.
- * Read by its kind `"box"`, or by the tool's name while this build's parser does not know that
- * kind yet (it then reads `"unknown"`, with its caution, and is still named for what it is).
- */
-export function isBoxApprovalCard(card: Pick<ParsedToolApprovalSummary, "kind"> & { tool?: string }): boolean {
-  return (card.kind as string) === "box" || card.tool === "create_box";
+/** boxes: a temporary-box card — `create_box` asking to rent a VM, whatever its approval kind. */
+export function isBoxApprovalCard(card: { tool?: string }): boolean {
+  return card.tool === "create_box";
 }
 
 /**

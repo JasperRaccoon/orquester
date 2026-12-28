@@ -52,7 +52,6 @@ export interface ChatHost {
   readFileBytes?: (path: string, signal?: AbortSignal) => Promise<ArrayBuffer>;
 
   // ── Timeline, rows and markdown affordances (app-only, optional) ──────────
-  // (added by the timeline decoupling; keep this section's fields together)
 
   /**
    * The thread a timeline renders, by session id, read at call time and never
@@ -128,7 +127,6 @@ export interface ChatHost {
   KnowledgeCitation?: React.ComponentType<{ entryId: string; children?: React.ReactNode }>;
 
   // ── Images, visuals and banner-card affordances (app-only, optional) ──────
-  // (added by the images/visuals/banners decoupling; keep this section's fields together)
   /** Tell the user how an action went (a copy that failed, an image saved). Absent: no notice is shown. */
   notify?: (notice: { title: string; message: string }) => void;
   /**

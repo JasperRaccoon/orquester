@@ -59,12 +59,6 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
   const inputId = React.useId();
   const noteId = React.useId();
 
-  // A new request is a new card.
-  React.useEffect(() => {
-    setValue("");
-    setError(null);
-  }, [request.requestId]);
-
   const send = async (answer: SecretRequestAnswer): Promise<void> => {
     if (inFlight.current) return;
     inFlight.current = true;

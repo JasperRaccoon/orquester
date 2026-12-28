@@ -21,8 +21,7 @@ import { ChatHostProvider, type ChatHost } from "./chat-host";
 /**
  * The app's {@link ChatHost}: the chat render path's app-specific needs,
  * filled from the app's stores and API client. Mounted once at the app root
- * (`OrquesterApp.tsx`, inside `OrquesterProvider`), so every chat timeline in
- * the app behaves exactly as it did when it read these itself.
+ * (`OrquesterApp.tsx`, inside `OrquesterProvider`), for every chat timeline.
  *
  * This module may import the app; `chat-host.tsx` may not.
  */

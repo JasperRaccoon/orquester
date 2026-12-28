@@ -151,7 +151,7 @@ test("the answers map is null until every question resolves", () => {
   );
 });
 
-test("progress reports the active question, the count and completeness", () => {
+test("progress reports the active question and completeness", () => {
   const questions = [question({ id: "a" }), question({ id: "b" })];
   const progress = derivePendingUserInputProgress(
     questions,
@@ -159,7 +159,6 @@ test("progress reports the active question, the count and completeness", () => {
     1
   );
   assert.equal(progress.activeQuestion?.id, "b");
-  assert.equal(progress.answeredQuestionCount, 1);
   assert.equal(progress.isLastQuestion, true);
   assert.equal(progress.isComplete, false);
   assert.equal(progress.canAdvance, false);

@@ -170,26 +170,11 @@ export function buildPendingUserInputAnswers(
   return answers;
 }
 
-function countAnsweredPendingUserInputQuestions(
-  questions: readonly UserInputQuestion[],
-  draftAnswers: Record<string, PendingAnswerDraft>
-): number {
-  return questions.reduce(
-    (count, question) =>
-      resolvePendingUserInputAnswer(question, draftAnswers[question.id]) !== null ? count + 1 : count,
-    0
-  );
-}
-
 export interface PendingUserInputProgress {
   questionIndex: number;
   activeQuestion: UserInputQuestion | null;
-  activeDraft: PendingAnswerDraft | undefined;
   selectedOptionValues: string[];
   customAnswer: string;
-  resolvedAnswer: string | string[] | null;
-  usingCustomAnswer: boolean;
-  answeredQuestionCount: number;
   isLastQuestion: boolean;
   isComplete: boolean;
   canAdvance: boolean;
@@ -213,12 +198,8 @@ export function derivePendingUserInputProgress(
   return {
     questionIndex: normalizedIndex,
     activeQuestion,
-    activeDraft,
     selectedOptionValues: normalizeSelectedOptionValues(activeDraft?.selectedOptionValues),
     customAnswer,
-    resolvedAnswer,
-    usingCustomAnswer: customAnswer.trim().length > 0,
-    answeredQuestionCount: countAnsweredPendingUserInputQuestions(questions, draftAnswers),
     isLastQuestion: questions.length === 0 ? true : normalizedIndex >= questions.length - 1,
     isComplete: buildPendingUserInputAnswers(questions, draftAnswers) !== null,
     canAdvance: resolvedAnswer !== null
