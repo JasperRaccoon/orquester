@@ -27,7 +27,7 @@
 //! Closures: a target closed before replying delivers "closed before replying"; one closed after a waiter took its reply still has that reply
 //! re-delivered (kept in memory when it was handed out) should the call go away; a requester closed first drops its subscriptions and pending
 //! deliveries (logged). Notices: an empty final reply, a failed or interrupted bound turn, a message discarded from the target's
-//! queue. A delivery past `MAX_EXCHANGE_HOPS` (`hop + 1` of the replying turn) is delivered with the exchange-limit notice and outcome
+//! queue. A delivery past `MAX_EXCHANGE_HOPS` (one past the hop of the message that asked) is delivered with the exchange-limit notice and outcome
 //! `exchange-limit`; its turn's hop is past the cap, so no tool call from it can cause another turn.
 //!
 //! A Stop sticks (`delegates_stopped`): when a chat is stopped (interrupted, its agent stopped, or its tab closed), the delegate stop cascade
@@ -49,13 +49,14 @@ use orq_agent_chat_1::agent_chat::delegates::{DelegateStopLink, DelegateStopList
 use orq_agent_chat_1::agent_chat::lineage::{DeliveryListener, EnqueueOutcome, LineageError, LineageErrorCode, LineageService, LineageSessions, PostVeto};
 use orq_agent_chat_2::agent_chat::waits::{WaitRelease, register_wait, wait_cycle_error, waits_on};
 use orq_agent_chat_4::agent_chat::summary::{approval_pending_request_id, secret_pending_request_id};
+use orq_agent_host_support_1::agent_host::store::files::atomic_write_file;
 use orq_api_5::api_pkg::SessionSummary;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     BuildThreadMessageInput, CallerPrincipal, CausedBy, ComposerContextRecord, DelegateAttentionKind, DelegateAttentionNoticeInput,
     MAX_EXCHANGE_HOPS, MAX_PENDING_REPLY_SUBSCRIPTIONS, MAX_TURN_INPUT_CHARS, ReplyNoticeKind, ReplySubscriptionDelivery,
     ReplySubscriptionReleaseResponse, ReplySubscriptionResponse, ReplyWaitNotifyReason, ReplyWaitResponse, ReplyWaitTurnState,
     STOP_CASCADED_ACTIVITY_KIND, THREAD_HEAD_LOOKUP_MAX, THREAD_HISTORY_MAX_TURNS, THREAD_MESSAGE_OVERHEAD_CHARS, ThreadHeadQuery,
-    ThreadItem, ThreadLineageRelation, ThreadMessageOrigin, ThreadSnapshotPayload, Turn, TurnState, agent_chat_routes,
+    ThreadItem, ThreadLineageRelation, ThreadMessageOrigin, TurnState, agent_chat_routes,
     assistant_text_for_turn, build_thread_message, delegate_attention_context, delegate_attention_notice_text, exceeds_exchange_limit,
     parse_caused_by, parse_interrupt_cause, reply_delivery_context, reply_notice_text, thread_head_query_params, thread_message_context,
 };
@@ -101,7 +102,7 @@ rt::string_enum! {
     }
 }
 impl ReplyErrorCode {
-    /// Its [`REPLY_ERROR_STATUS`].
+    /// Its HTTP status (the routes answer `{error: {code, message}}`).
     pub const fn status(self) -> i64 {
         match self {
             Self::ThreadNotFound => 404,
@@ -126,9 +127,6 @@ impl From<LineageErrorCode> for ReplyErrorCode {
         }
     }
 }
-
-/// HTTP status per refusal (the routes answer `{error: {code, message}}`): TS's `REPLY_ERROR_STATUS[code]`.
-pub const REPLY_ERROR_STATUS: fn(ReplyErrorCode) -> i64 = ReplyErrorCode::status;
 
 /// A refusal of the router.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -258,8 +256,6 @@ pub enum ReplyResult {
         /// The final assistant text, trimmed ("" for none).
         reply: String,
         error: Option<String>,
-        /// The replying turn's own exchange, when the host recorded it.
-        caused_by: Option<CausedBy>,
     },
     /// The target is closed.
     Closed {
@@ -637,6 +633,14 @@ impl ReplyRouter {
             if let Some(known) = self.find_sub(same).map(|sub| copy(&sub)) {
                 if known.to_thread_id != target_id {
                     return Err(ReplyError::new("That idempotencyKey names a subscription to another chat.", ReplyErrorCode::CommandRejected).into());
+                }
+                // `queued` would promise a reply that never comes; a repeat that waits hears so from its wait.
+                if !waits && ended_unsent(&known) {
+                    return Err(ReplyError::new(
+                        "That message never ran (it was refused, discarded or stopped first), so no reply will come. Send it as a new message if it is still needed.",
+                        ReplyErrorCode::CommandRejected,
+                    )
+                    .into());
                 }
                 return Ok(response_of(known));
             }
@@ -1058,11 +1062,19 @@ impl ReplyRouter {
         }
         set(&mut shared.borrow_mut().extra, "released", true);
         if let Some(existing) = self.delivery_of(shared) {
-            // Taken back from the queue for a waiter: put back, with the tombstone, in one write.
-            {
+            // Taken back from the queue for a waiter: put back, with the tombstone, in one write (after a stop of the requester: a reply held
+            // for the user, a notice still dropped).
+            if existing.borrow().state == ReplyDeliveryState::Dropped {
+                let stop_hold = flag(&shared.borrow().extra, "stopHold");
                 let mut existing = existing.borrow_mut();
-                if existing.state == ReplyDeliveryState::Dropped {
+                if stop_hold && !carries_reply(existing.outcome) {
+                    set(&mut existing.extra, "stopped", true);
+                    self.finish(shared, ReplySubscriptionEnding::Stopped);
+                } else {
                     existing.state = ReplyDeliveryState::Pending;
+                    if stop_hold {
+                        set(&mut existing.extra, "held", true);
+                    }
                 }
             }
             self.persist().await;
@@ -1121,8 +1133,8 @@ impl ReplyRouter {
             self.deliver(delivery).await;
             return Ok(true);
         }
-        // No delivery: the requester closed (`claim_for_router` recorded the drop, and with it the tombstone and the counts, which memory
-        // keeps as written), or the write failed and nothing was recorded: the re-check tries again.
+        // No delivery: the requester closed or was stopped (`claim_for_router` recorded the end, and with it the tombstone and the counts,
+        // which memory keeps as written), or the write failed and nothing was recorded: the re-check tries again.
         Ok(false)
     }
 
@@ -1945,7 +1957,7 @@ impl ReplyRouter {
         if !unclaimed(sub.state) {
             return None;
         }
-        if flag(&sub.extra, "stopHold") && !matches!(result, ReplyResult::Turn { state: ReplyWaitTurnState::Completed, .. }) {
+        if flag(&sub.extra, "stopHold") && !completed(result) {
             // Stopped with the chat that asked: no notice wakes it (a completed reply is held instead).
             let waiter = self.waiter_of(&sub.id);
             self.finish(shared, ReplySubscriptionEnding::Stopped);
@@ -1988,7 +2000,8 @@ impl ReplyRouter {
     }
 
     /// `waiting | notify → claimed-by-router` and the delivery record in ONE persisted write, so no crash leaves a claim without its
-    /// delivery. A requester already closed drops it instead.
+    /// delivery. A requester already closed drops it instead; one stopped meanwhile gets a completed reply held for the user, and nothing
+    /// about any other end.
     async fn claim_for_router(self: &Rc<Self>, shared: &Sub, result: &ReplyResult) -> Option<Delivery> {
         // One delivery per subscription, whoever claims (a boot reconciliation and a re-check may resume the same claim at once): an existing
         // record is handed, never a second one made.
@@ -2005,9 +2018,15 @@ impl ReplyRouter {
             self.persist().await;
             return None;
         }
+        let stop_hold = flag(&sub.extra, "stopHold");
+        if stop_hold && !completed(result) {
+            self.finish(shared, ReplySubscriptionEnding::Stopped);
+            self.persist().await;
+            return None;
+        }
         let mut delivery = self.make_delivery(&sub, result);
         // The chat that asked was stopped while it waited: the reply waits for the user.
-        if flag(&sub.extra, "stopHold") {
+        if stop_hold {
             set(&mut delivery.extra, "held", true);
         }
         let delivery = share(delivery);
@@ -2404,7 +2423,7 @@ impl ReplyRouter {
         let this = self.clone();
         let attempt = rt::spawn(async move {
             before.await;
-            match write_atomic(&this.opts.outbox_file, &snapshot).await {
+            match atomic_write_file(&this.opts.outbox_file, &snapshot, None).await {
                 Ok(()) => true,
                 Err(error) => {
                     this.warn(&format!("[replies] could not write the reply outbox {error:?}"));
@@ -2603,6 +2622,8 @@ impl DelegateStopListener for ReplyRouter {
     /// - an open subscription along a link: a message of it still queued for the child is taken back (ended `stopped`); a posted one is marked
     ///   `stopHold`: its turn's reply, if the turn completes, is held for the user, an interrupted or failed turn ends it `stopped` with
     ///   nothing delivered; a live waiter returns at once;
+    /// - a subscription whose reply a waiter took is marked `stopHold` too: the stopped call may never hand it to the provider, and its
+    ///   release then re-delivers it under the same rule;
     /// - a delivery already waiting for the stopped chat is not posted: a notice (an interrupted, failed or closed turn) is dropped, a real
     ///   reply is held for the user (Deliver now / Discard);
     /// - an attention notice waiting for it is dropped.
@@ -2615,9 +2636,17 @@ impl DelegateStopListener for ReplyRouter {
         let mut waiters: Vec<Rc<Waiter>> = Vec::new();
         let mut unposted: Vec<String> = Vec::new();
         let mut settling: IndexSet<String> = IndexSet::new();
-        for shared in this.open_subs() {
+        for shared in this.all_subs() {
             let sub = copy(&shared);
-            if !unclaimed(sub.state) || !linked(&sub.from_thread_id, &sub.to_thread_id) {
+            if !linked(&sub.from_thread_id, &sub.to_thread_id) {
+                continue;
+            }
+            if sub.state == ReplySubscriptionState::ClaimedByWaiter || handed_to_waiter(&sub) {
+                // The stop may end the call that took the reply: released afterwards, it is held.
+                set(&mut shared.borrow_mut().extra, "stopHold", true);
+                continue;
+            }
+            if !unclaimed(sub.state) {
                 continue;
             }
             waiters.extend(this.waiter_of(&sub.id).filter(|waiter| waiter.live.get()));
@@ -2838,7 +2867,6 @@ async fn read_history_for(api: &dyn DaemonApi, sub: &ReplySubscriptionRecord, fi
                 state: ReplyWaitTurnState::Completed,
                 reply: reply_text(items, turn_id, steer_of(sub)),
                 error: None,
-                caused_by: None,
             })));
         }
         let page = json::get_object(&res.body, &["page"]).ok_or_else(|| undefined_read("beforeCursor"))?;
@@ -3006,6 +3034,15 @@ fn ended(sub: &ReplySubscriptionRecord, ending: ReplySubscriptionEnding) -> bool
 fn handed_to_waiter(sub: &ReplySubscriptionRecord) -> bool {
     sub.state == ReplySubscriptionState::Done && ended(sub, ReplySubscriptionEnding::Waiter)
 }
+/// Ended before its message ran, and its chat was sent nothing about it.
+fn ended_unsent(sub: &ReplySubscriptionRecord) -> bool {
+    let told = ended(sub, ReplySubscriptionEnding::Delivered) || ended(sub, ReplySubscriptionEnding::Closed);
+    sub.state == ReplySubscriptionState::Done && sub.posted.is_none() && sub.ended.is_some() && !told
+}
+/// A completed turn's reply: held after a stop of the requester, where any other end stays unsaid.
+fn completed(result: &ReplyResult) -> bool {
+    matches!(result, ReplyResult::Turn { state: ReplyWaitTurnState::Completed, .. })
+}
 /// Delivery outcomes that carry the child's reply: held after a stop. The rest are notices: dropped.
 fn carries_reply(outcome: ReplyDeliveryOutcome) -> bool {
     matches!(outcome, ReplyDeliveryOutcome::Reply | ReplyDeliveryOutcome::Empty | ReplyDeliveryOutcome::ExchangeLimit)
@@ -3136,11 +3173,6 @@ fn reply_text(items: &[Value], turn_id: &str, steer_message_id: Option<&str>) ->
 }
 
 /// A settled bound turn's result. With `steer_message_id`, only the assistant text after that message is the reply.
-pub fn result_of(snap: &ThreadSnapshotPayload, turn: &Turn, steer_message_id: Option<&str>) -> ReplyResult {
-    let items: Vec<Value> = snap.items.iter().map(json::to_value).collect();
-    turn_result(&items, snap.head.session.last_error.as_deref(), &TurnView::read(&json::to_value(turn)), steer_message_id)
-}
-
 fn turn_result(items: &[Value], last_error: Option<&str>, turn: &TurnView, steer_message_id: Option<&str>) -> ReplyResult {
     let state = match turn.state {
         Some(TurnState::Completed) => ReplyWaitTurnState::Completed,
@@ -3153,7 +3185,6 @@ fn turn_result(items: &[Value], last_error: Option<&str>, turn: &TurnView, steer
         state,
         reply: turn.turn_id.as_deref().map(|turn_id| reply_text(items, turn_id, steer_message_id)).unwrap_or_default(),
         error: json::non_empty(error).map(str::to_owned),
-        caused_by: turn.caused_by.clone(),
     }
 }
 
@@ -3224,19 +3255,4 @@ fn response_of(sub: ReplySubscriptionRecord) -> ReplySubscriptionResponse {
             seq: None,
         },
     }
-}
-
-/// 0600, tmp + rename: a crash leaves the old outbox or the new one, never half of one.
-async fn write_atomic(path: &str, content: &str) -> rt::Result<()> {
-    fs::mkdir(&path::dirname(path), fs::MkdirOptions::RECURSIVE).await?;
-    let tmp = format!("{path}.{}.tmp", crypto::random_uuid());
-    let written = async {
-        fs::write_file_with(&tmp, content, fs::WriteFileOptions::new().mode(0o600)).await?;
-        fs::rename(&tmp, path).await
-    }
-    .await;
-    if written.is_err() {
-        let _ = fs::rm(&tmp, fs::RmOptions::FORCE).await;
-    }
-    written
 }

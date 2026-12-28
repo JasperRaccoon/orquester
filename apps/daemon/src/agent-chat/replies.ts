@@ -31,9 +31,9 @@
  * should the call go away; a requester closed first drops its subscriptions and pending
  * deliveries (logged). Notices: an empty final reply, a failed or interrupted
  * bound turn, a message discarded from the target's queue. A delivery past
- * {@link MAX_EXCHANGE_HOPS} (`hop + 1` of the replying turn) is delivered
- * with the exchange-limit notice and outcome `exchange-limit`; its turn's hop
- * is past the cap, so no tool call from it can cause another turn.
+ * {@link MAX_EXCHANGE_HOPS} (one past the hop of the message that asked) is delivered with the
+ * exchange-limit notice and outcome `exchange-limit`; its turn's hop is past the cap, so no tool
+ * call from it can cause another turn.
  *
  * A Stop sticks ({@link ReplyRouter.delegatesStopped}): when a chat is stopped (interrupted, its
  * agent stopped, or its tab closed), the delegate stop cascade tells the router BEFORE it interrupts
@@ -49,15 +49,14 @@
  * replies to that chat wait. A child the user stops directly, its parent left running, still
  * reports back as before.
  *
- * Two additive fields ride a subscription record (the config schema is `passthrough`): `posted`
- * `{commandId, seq, messageId?}` — the post that landed and the user message it opened — and
- * `ended` (`delivered | waiter | closed | dropped | refused | discarded | stopped`), how a `done`
- * one ended. A delivery may carry `held` (posted only by the user's Deliver now) or `stopped` (dropped
- * because the chat it was for was stopped).
+ * Additive fields ride the records (the config schemas are `passthrough`): on a subscription
+ * `answeredNotice`, `released`, `handOuts`, `lostHandOuts`, `unreadable`, `stopHold` and `rereads`
+ * (and `at`, `inputHash` inside its `posted`); on a delivery `held` (posted only by the user's
+ * Deliver now), `stopped` (dropped because the chat it was for was stopped) and `notice`.
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 
 import type { SessionSummary } from "@orquester/api";
@@ -109,9 +108,11 @@ import {
   type ReplyDeliveryOutcome,
   type ReplyDeliveryRecord,
   type ReplyOutbox,
+  type ReplySubscriptionEnding,
   type ReplySubscriptionRecord
 } from "@orquester/config";
 
+import { atomicWriteFile } from "../agent-host/store/files.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { ToolError } from "../mcp/errors.ts";
 import { assistantTextForTurn } from "@orquester/api/agent-chat";
@@ -190,9 +191,6 @@ export interface ReplyRouterOptions {
   clearTimer?: (handle: unknown) => void;
 }
 
-/** How a `done` subscription ended (persisted as `ended`). */
-type Ended = "delivered" | "waiter" | "closed" | "dropped" | "refused" | "discarded" | "stopped";
-
 /**
  * A delivery record with its additive fields: `held` — the chat it is for was stopped while it
  * waited, so it is posted only when the user says Deliver now; `stopped` — dropped for that reason.
@@ -232,7 +230,7 @@ interface Posted {
  */
 type Sub = ReplySubscriptionRecord & {
   posted?: Posted;
-  ended?: Ended;
+  ended?: ReplySubscriptionEnding;
   toTitle?: string;
   answeredNotice?: string;
   released?: true;
@@ -250,6 +248,7 @@ type Sub = ReplySubscriptionRecord & {
   /**
    * The requester (or a chat above it) was stopped while this waited: its turn's reply, if it
    * completes, is held for the user; an interrupted or failed turn ends it `stopped` (passthrough).
+   * Also set when a waiter had already taken the reply: it counts if that call is then released.
    */
   stopHold?: true;
   /**
@@ -268,8 +267,6 @@ export type ReplyResult =
       /** The final assistant text, trimmed ("" for none). */
       reply: string;
       error?: string;
-      /** The replying turn's own exchange, when the host recorded it. */
-      causedBy?: CausedBy;
     }
   /**
    * The target is closed. `afterReply`: it had replied (a waiter took the reply), but the reply
@@ -323,6 +320,12 @@ export const REPLY_DELIVERY_MAX_TEXT_CHARS = MAX_TURN_INPUT_CHARS - THREAD_MESSA
 // The router
 // ---------------------------------------------------------------------------
 
+/** Passes over one chat at a time: per id, the tail of its passes, and whether one more is already queued on it. */
+interface PassChain {
+  tail: Map<string, Promise<void>>;
+  queued: Set<string>;
+}
+
 export class ReplyRouter implements DeliveryListener {
   private api: DaemonApi | null = null;
   private outbox: ReplyOutbox = createDefaultReplyOutbox();
@@ -336,9 +339,8 @@ export class ReplyRouter implements DeliveryListener {
   /** Resolved once the boot reconciliation ran; new subscriptions wait for it. */
   private ready: Promise<void> | null = null;
   private readonly waiters = new Map<string, Waiter>();
-  /** Per target: the evaluation chain, and whether one more pass is already queued on it. */
-  private readonly evalTail = new Map<string, Promise<void>>();
-  private readonly evalQueued = new Set<string>();
+  /** The looks at a target's thread, per target. */
+  private readonly evaluations: PassChain = { tail: new Map(), queued: new Set() };
   /** Deliveries being handed to the queue right now: never twice at once. */
   private readonly handing = new Set<string>();
   /** Released replies being re-delivered right now. */
@@ -358,9 +360,8 @@ export class ReplyRouter implements DeliveryListener {
   private readonly inFlight = new Set<Promise<unknown>>();
   /** Chats whose stop is on its way to the host, by count ({@link stopRequested}). */
   private readonly stopping = new Map<string, number>();
-  /** Per delegated child: the attention scan chain, and whether one more pass is already queued on it. */
-  private readonly attentionTail = new Map<string, Promise<void>>();
-  private readonly attentionQueued = new Set<string>();
+  /** The attention scans, per delegated child. */
+  private readonly attentionScans: PassChain = { tail: new Map(), queued: new Set() };
 
   constructor(private readonly opts: ReplyRouterOptions) {}
 
@@ -529,6 +530,10 @@ export class ReplyRouter implements DeliveryListener {
       const known = this.subs().find((sub) => sub.fromThreadId === fromThreadId && sub.idempotencyKey === key);
       if (known) {
         if (known.toThreadId !== targetId) throw new ReplyError("That idempotencyKey names a subscription to another chat.", "COMMAND_REJECTED");
+        // `queued` would promise a reply that never comes; a repeat that waits hears so from its wait.
+        if (body.reply === "notify" && endedUnsent(known)) {
+          throw new ReplyError("That message never ran (it was refused, discarded or stopped first), so no reply will come. Send it as a new message if it is still needed.", "COMMAND_REJECTED");
+        }
         return this.responseOf(known);
       }
     }
@@ -538,6 +543,7 @@ export class ReplyRouter implements DeliveryListener {
     if (body.context !== undefined && body.context !== null && !Array.isArray(body.context)) {
       throw new ReplyError("context must be a list.", "INVALID_COMMAND");
     }
+    const context = Array.isArray(body.context) ? body.context.map((chip, index) => givenChip(index, chip)) : queueContext([threadMessageContext(fromThreadId)]);
     // A wait that would close a cycle is refused before anything is saved or queued.
     if (body.reply === "wait" && waitsOn(targetId, fromThreadId)) {
       throw new ReplyError(waitCycleError(targetId).message, WAIT_CYCLE);
@@ -587,7 +593,7 @@ export class ReplyRouter implements DeliveryListener {
       steer: origin !== "opened" && origin !== "delegated",
       causedBy,
       subscriptionId: id,
-      context: queueContext(Array.isArray(body.context) ? (body.context as ComposerContextRecord[]) : [threadMessageContext(fromThreadId)]),
+      context,
       ...(mode === "plan" ? { interactionMode: "plan" as const } : {}),
       ...(Array.isArray(body.attachments) && body.attachments.length > 0 ? { attachments: body.attachments } : {})
     };
@@ -823,16 +829,24 @@ export class ReplyRouter implements DeliveryListener {
       await this.persist();
       return { released: false, state: sub.state };
     }
-    const existing = this.outbox.deliveries.find((d) => d.subscriptionId === sub.id);
+    const existing = (this.outbox.deliveries as Delivery[]).find((d) => d.subscriptionId === sub.id);
     if (existing) {
-      // Taken back from the queue for a waiter: put back, with the tombstone, in one write.
+      // Taken back from the queue for a waiter: put back, with the tombstone, in one write
+      // (after a stop of the requester: a reply held for the user, a notice still dropped).
       sub.released = true;
-      if (existing.state === "dropped") existing.state = "pending";
+      if (existing.state === "dropped") {
+        if (sub.stopHold && !REPLY_OUTCOMES.has(existing.outcome)) {
+          existing.stopped = true;
+          this.finish(sub, "stopped");
+        } else {
+          existing.state = "pending";
+          if (sub.stopHold) existing.held = true;
+        }
+      }
       await this.persist();
       await this.hand(existing);
       return { released: true, state: sub.state };
     }
-    if (sub.released || this.outbox.deliveries.some((d) => d.subscriptionId === sub.id)) return { released: false, state: sub.state };
     sub.released = true;
     return (await this.redeliver(sub)) ? { released: true, state: sub.state } : { released: false, state: sub.state };
   }
@@ -877,9 +891,9 @@ export class ReplyRouter implements DeliveryListener {
         await deliver();
         return true;
       }
-      // No delivery: the requester closed (claimForRouter recorded the drop — and with it the
-      // tombstone and the counts, which memory keeps as written), or the write failed and nothing
-      // was recorded: the re-check tries again.
+      // No delivery: the requester closed or was stopped (claimForRouter recorded the end — and with
+      // it the tombstone and the counts, which memory keeps as written), or the write failed and
+      // nothing was recorded: the re-check tries again.
       return false;
     } finally {
       this.redelivering.delete(sub.id);
@@ -1014,22 +1028,7 @@ export class ReplyRouter implements DeliveryListener {
    * posted is taken back. Serialized per child, one pass queued at most.
    */
   private scanAttention(childId: string): Promise<void> {
-    if (this.attentionQueued.has(childId)) return this.attentionTail.get(childId) ?? Promise.resolve();
-    this.attentionQueued.add(childId);
-    const before = this.attentionTail.get(childId) ?? Promise.resolve();
-    const run = before
-      .then(async () => {
-        this.attentionQueued.delete(childId);
-        await this.scanAttentionNow(childId);
-      })
-      .catch((error: unknown) => {
-        this.opts.logger?.warn?.("[replies] could not look at a delegated chat's open requests", error);
-      });
-    this.attentionTail.set(childId, run);
-    void run.then(() => {
-      if (this.attentionTail.get(childId) === run) this.attentionTail.delete(childId);
-    });
-    return run;
+    return this.queuePass(this.attentionScans, childId, () => this.scanAttentionNow(childId), "[replies] could not look at a delegated chat's open requests");
   }
 
   /** The parent's open subscription to its delegated child `childId` the notice rides (its newest), or undefined. */
@@ -1490,12 +1489,12 @@ export class ReplyRouter implements DeliveryListener {
    * a handed delivery afterwards is the queue's (`LineageService.whenIdle`).
    */
   async whenIdle(): Promise<void> {
-    while (this.hasWorkInFlight()) await Promise.all([...this.evalTail.values(), ...this.attentionTail.values(), ...this.inFlight, this.writes]);
+    while (this.hasWorkInFlight()) await Promise.all([...this.evaluations.tail.values(), ...this.attentionScans.tail.values(), ...this.inFlight, this.writes]);
   }
 
   /** True while a step is in flight (see {@link whenIdle}). */
   hasWorkInFlight(): boolean {
-    return this.evalTail.size > 0 || this.attentionTail.size > 0 || this.inFlight.size > 0 || this.pendingWrites > 0;
+    return this.evaluations.tail.size > 0 || this.attentionScans.tail.size > 0 || this.inFlight.size > 0 || this.pendingWrites > 0;
   }
 
   /** Count a step nobody awaits as in flight until it settles ({@link whenIdle}); never rejects. */
@@ -1510,18 +1509,25 @@ export class ReplyRouter implements DeliveryListener {
 
   /** Look at a target's thread for its open subscriptions: serialized per target, one pass queued at most. */
   private evaluate(targetId: string): Promise<void> {
-    if (this.evalQueued.has(targetId)) return this.evalTail.get(targetId) ?? Promise.resolve();
-    this.evalQueued.add(targetId);
-    const before = this.evalTail.get(targetId) ?? Promise.resolve();
-    const run = before.then(async () => {
-      this.evalQueued.delete(targetId);
-      await this.evaluateNow(targetId);
-    }).catch((error: unknown) => {
-      this.opts.logger?.warn?.("[replies] could not look at a target's reply", error);
-    });
-    this.evalTail.set(targetId, run);
+    return this.queuePass(this.evaluations, targetId, () => this.evaluateNow(targetId), "[replies] could not look at a target's reply");
+  }
+
+  /** Run `step` once every pass before it on `id` ended; with one already queued, that one is answered. A failure is only logged. */
+  private queuePass(chain: PassChain, id: string, step: () => Promise<void>, warning: string): Promise<void> {
+    const before = chain.tail.get(id) ?? Promise.resolve();
+    if (chain.queued.has(id)) return before;
+    chain.queued.add(id);
+    const run = before
+      .then(async () => {
+        chain.queued.delete(id);
+        await step();
+      })
+      .catch((error: unknown) => {
+        this.opts.logger?.warn?.(warning, error);
+      });
+    chain.tail.set(id, run);
     void run.then(() => {
-      if (this.evalTail.get(targetId) === run) this.evalTail.delete(targetId);
+      if (chain.tail.get(id) === run) chain.tail.delete(id);
     });
     return run;
   }
@@ -1776,7 +1782,7 @@ export class ReplyRouter implements DeliveryListener {
   private async claim(sub: Sub, result: ReplyResult): Promise<() => Promise<void>> {
     const nothing = async (): Promise<void> => undefined;
     if (sub.state !== "waiting" && sub.state !== "notify") return nothing;
-    if (sub.stopHold && !(result.kind === "turn" && result.state === "completed")) {
+    if (sub.stopHold && !completed(result)) {
       // Stopped with the chat that asked: no notice wakes it (a completed reply is held instead).
       const waiter = this.waiters.get(sub.id);
       this.finish(sub, "stopped");
@@ -1809,7 +1815,8 @@ export class ReplyRouter implements DeliveryListener {
 
   /**
    * `waiting | notify → claimed-by-router` and the delivery record in ONE persisted write, so no
-   * crash leaves a claim without its delivery. A requester already closed drops it instead.
+   * crash leaves a claim without its delivery. A requester already closed drops it instead; one
+   * stopped meanwhile gets a completed reply held for the user, and nothing about any other end.
    */
   private async claimForRouter(sub: Sub, result: ReplyResult): Promise<() => Promise<void>> {
     const nothing = async (): Promise<void> => undefined;
@@ -1821,6 +1828,11 @@ export class ReplyRouter implements DeliveryListener {
     if (this.isClosed(sub.fromThreadId)) {
       this.opts.logger?.warn?.("[replies] the requester closed before its reply arrived; dropped", { subscriptionId: sub.id });
       this.finish(sub, "dropped");
+      await this.persist();
+      return nothing;
+    }
+    if (sub.stopHold && !completed(result)) {
+      this.finish(sub, "stopped");
       await this.persist();
       return nothing;
     }
@@ -1987,6 +1999,8 @@ export class ReplyRouter implements DeliveryListener {
    *   (ended `stopped`); a posted one is marked `stopHold` — its turn's reply, if the turn
    *   completes, is held for the user, an interrupted or failed turn ends it `stopped` with nothing
    *   delivered; a live waiter returns at once;
+   * - a subscription whose reply a waiter took is marked `stopHold` too: the stopped call may never
+   *   hand it to the provider, and its release then re-delivers it under the same rule;
    * - a delivery already waiting for the stopped chat is not posted: a notice (an interrupted,
    *   failed or closed turn) is dropped, a real reply is held for the user (Deliver now / Discard);
    * - an attention notice waiting for it is dropped.
@@ -1999,8 +2013,14 @@ export class ReplyRouter implements DeliveryListener {
     const waiters: { sub: Sub; waiter: Waiter }[] = [];
     const unposted: string[] = [];
     const settling = new Set<string>();
-    for (const sub of this.openSubs()) {
-      if ((sub.state !== "waiting" && sub.state !== "notify") || !linked(sub.fromThreadId, sub.toThreadId)) continue;
+    for (const sub of this.subs()) {
+      if (!linked(sub.fromThreadId, sub.toThreadId)) continue;
+      if (sub.state === "claimed-by-waiter" || (sub.state === "done" && sub.ended === "waiter")) {
+        // The stop may end the call that took the reply: released afterwards, it is held.
+        sub.stopHold = true;
+        continue;
+      }
+      if (sub.state !== "waiting" && sub.state !== "notify") continue;
       const waiter = this.waiters.get(sub.id);
       if (waiter?.live) waiters.push({ sub, waiter });
       if (!sub.posted) {
@@ -2094,7 +2114,7 @@ export class ReplyRouter implements DeliveryListener {
     return (this.opts.sessionsLoaded?.() ?? true) && this.opts.sessions.get(sessionId) === undefined;
   }
 
-  private finish(sub: Sub, ended: Ended): void {
+  private finish(sub: Sub, ended: ReplySubscriptionEnding): void {
     this.historyBackoff.delete(sub.id);
     sub.state = "done";
     sub.ended = ended;
@@ -2197,7 +2217,7 @@ export class ReplyRouter implements DeliveryListener {
     this.prune();
     const snapshot = serializeReplyOutbox(this.outbox);
     const attempt = this.writes.then(() =>
-      writeAtomic(this.opts.outboxFile, snapshot).then(
+      atomicWriteFile(this.opts.outboxFile, snapshot).then(
         () => true,
         (error: unknown) => {
           this.opts.logger?.warn?.("[replies] could not write the reply outbox", error);
@@ -2229,6 +2249,24 @@ function hashText(text: string): string {
 /** Context chips as the queue entry stores them (its schema keeps unknown chip fields). */
 function queueContext(chips: ComposerContextRecord[]): NonNullable<MergeOutboxEntry["context"]> {
   return chips as unknown as NonNullable<MergeOutboxEntry["context"]>;
+}
+
+/**
+ * A chip of the request, its unknown fields kept. One without a kind and a label is refused here in
+ * the words the host would refuse the whole message with; a `ref` that is no string is left out, as
+ * the host does.
+ */
+function givenChip(index: number, chip: unknown): NonNullable<MergeOutboxEntry["context"]>[number] {
+  const { kind, label, ref, ...rest } = record(chip);
+  if (typeof kind !== "string" || typeof label !== "string") {
+    throw new ReplyError(`context[${index}] must carry a kind and a label.`, "INVALID_COMMAND");
+  }
+  return { kind, label, ...(typeof ref === "string" ? { ref } : {}), ...rest };
+}
+
+/** Ended before its message ran, and its chat was sent nothing about it. */
+function endedUnsent(sub: Sub): boolean {
+  return sub.state === "done" && !sub.posted && sub.ended !== undefined && sub.ended !== "delivered" && sub.ended !== "closed";
 }
 
 function oneLine(text: string): string {
@@ -2265,9 +2303,13 @@ export function resultOf(snap: ThreadSnapshotPayload, turn: Turn, steerMessageId
     turnId: turn.turnId,
     state,
     reply,
-    ...(error ? { error } : {}),
-    ...(turn.causedBy ? { causedBy: turn.causedBy } : {})
+    ...(error ? { error } : {})
   };
+}
+
+/** A completed turn's reply: held after a stop of the requester, where any other end stays unsaid. */
+function completed(result: ReplyResult): boolean {
+  return result.kind === "turn" && result.state === "completed";
 }
 
 /** What a waiter answers for a result (an empty reply is `emptyReply`, no `reply`). */
@@ -2302,17 +2344,4 @@ async function readThread(api: DaemonApi, sessionId: string): Promise<ThreadSnap
   const body = res.body as ThreadReadResponse | null;
   if (res.status >= 400 || body?.kind !== "snapshot") throw new Error("thread unreadable");
   return body.thread;
-}
-
-/** 0600, tmp + rename: a crash leaves the old outbox or the new one, never half of one. */
-async function writeAtomic(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tmp, content, { encoding: "utf8", mode: 0o600 });
-    await rename(tmp, path);
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }

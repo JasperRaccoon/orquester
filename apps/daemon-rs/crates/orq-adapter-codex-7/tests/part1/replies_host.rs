@@ -22,8 +22,8 @@ use rt::date::Date;
 use rt::events::Subscription;
 use rt::fs::sync;
 use rt::stream::Readable;
-use rt::testing::{FileWriteHoldGuard, TempDir, hold_file_writes, temp_dir};
-use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, json};
+use rt::testing::{FileCallHoldGuard, TempDir, hold_file_calls, temp_dir};
+use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, json, path};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -711,7 +711,7 @@ pub fn request(reply: &str) -> Value {
 pub struct HeldClaim {
     pub claimed: Promise<()>,
     gate: Deferred<()>,
-    _hold: FileWriteHoldGuard,
+    _hold: FileCallHoldGuard,
 }
 impl HeldClaim {
     /// The write goes on, and no later one is held.
@@ -719,13 +719,22 @@ impl HeldClaim {
         self.gate.resolve(());
     }
 }
+/// At an `fsync`: the text of the reply outbox about to replace the one on disk, when one is being written.
+pub fn outbox_being_written(call: &str, reply_file: &str) -> Option<String> {
+    if call != "fsync" {
+        return None;
+    }
+    let (dir, prefix) = (path::dirname(reply_file), format!(".{}.", path::basename(reply_file)));
+    let written = sync::readdir(&dir).unwrap().into_iter().find(|name| name.starts_with(&prefix))?;
+    sync::read_file_to_string(&path::join(&[&dir, &written])).ok()
+}
 pub fn hold_waiter_claim(w: &World) -> HeldClaim {
     let (entered, gate) = (Deferred::new(), Deferred::<()>::new());
     let claimed = entered.promise();
-    let (prefix, held) = (format!("{}.", w.reply_file), gate.clone());
-    let hold = hold_file_writes(move |file, content| {
-        let content = String::from_utf8_lossy(content);
-        let claims = file.starts_with(&prefix) && rt::re!(r#""state"\s*:\s*"claimed-by-waiter""#).test(&content);
+    let (reply_file, held) = (w.reply_file.clone(), gate.clone());
+    let hold = hold_file_calls(move |call, _| {
+        let written = outbox_being_written(call, &reply_file);
+        let claims = written.is_some_and(|text| rt::re!(r#""state"\s*:\s*"claimed-by-waiter""#).test(&text));
         let (entered, held) = (entered.clone(), held.clone());
         Box::pin(async move {
             if claims {

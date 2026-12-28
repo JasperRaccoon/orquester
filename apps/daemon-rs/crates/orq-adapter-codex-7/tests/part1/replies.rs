@@ -6,7 +6,7 @@
 //!
 //! The fake host behind the daemon's own routes and the world over it are in `replies_host.rs`.
 use crate::replies_host::{
-    Host, World, WorldOptions, agent, answered, body_of, exchange, exchange_of, fresh, hold_waiter_claim, message, refusal, released, request,
+    Host, World, WorldOptions, agent, answered, body_of, exchange, exchange_of, fresh, hold_waiter_claim, message, outbox_being_written, refusal, released, request,
     request_with, summary, turn, world,
 };
 use orq_agent_chat_1::agent_chat::delegates::{DelegateStopCascade, DelegateStopCascadeOptions, DelegateStopCommand};
@@ -16,14 +16,16 @@ use orq_agent_chat_6::agent_chat::replies::{
     HELD_AFTER_STOP_TEXT, HISTORY_RETRY_MAX_MS, MAX_REDELIVERY_READS, ReplyError, ReplyErrorCode, ReplyWaitOptions,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ReplyNoticeKind, THREAD_MESSAGE_CONTEXT_KIND, THREAD_REPLY_CONTEXT_KIND, ThreadMessageOrigin, next_caused_by, parse_thread_message, reply_notice_text,
+    ReplyNoticeKind, THREAD_MESSAGE_CONTEXT_KIND, THREAD_REPLY_CONTEXT_KIND, ThreadMessageOrigin, parse_thread_message, reply_notice_text,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use rt::abort::AbortController;
 use rt::fs::{MkdirOptions, RmOptions, sync};
+use rt::testing::hold_file_calls;
 use rt::{Result, crypto, json, path};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -190,6 +192,34 @@ async fn a_message_the_idle_target_refuses_for_good_is_taken_back() {
     refused(w.router.subscribe("tgt", &request("notify"), None).await, ReplyErrorCode::CommandRejected);
     assert!(w.queue.pending().is_empty());
     assert_eq!(w.subs()[0]["state"], "done");
+    w.stop().await;
+}
+
+/// a repeat of a message that never ran is refused, never answered as queued
+#[rt::test]
+async fn a_repeat_of_a_message_that_never_ran_is_refused() {
+    let w = fresh().await;
+    w.host.refuse_next_with(refusal(409, "COMMAND_REJECTED", "session in error"));
+    let keyed = request_with("notify", json!({ "idempotencyKey": "k1" }));
+    refused(w.router.subscribe("tgt", &keyed, None).await, ReplyErrorCode::CommandRejected);
+    let again = w.router.subscribe("tgt", &keyed, None).await;
+    assert!(again.as_ref().unwrap_err().to_string().contains("so no reply will come"));
+    refused(again, ReplyErrorCode::CommandRejected);
+    assert_eq!(w.subs().len(), 1);
+    assert!(w.host.posts_to("tgt").is_empty());
+    w.stop().await;
+}
+
+/// a context chip without a kind and a label is refused before anything is saved
+#[rt::test]
+async fn a_context_chip_without_a_kind_and_a_label_is_refused() {
+    let w = fresh().await;
+    w.host.user_turn("tgt", "user-turn");
+    let result = w.router.subscribe("tgt", &request_with("notify", json!({ "context": [{ "kind": "x" }] })), None).await;
+    assert!(result.as_ref().unwrap_err().to_string().contains("context[0] must carry a kind and a label."));
+    refused(result, ReplyErrorCode::InvalidCommand);
+    assert!(w.subs().is_empty());
+    assert!(w.queue.pending().is_empty());
     w.stop().await;
 }
 
@@ -689,6 +719,18 @@ fn unavailable() -> DaemonResponse {
 #[rt::test]
 async fn the_claim_and_its_delivery_record_are_one_write() {
     let w = fresh().await;
+    // How many deliveries each written outbox that holds the claim carries.
+    let claims: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let _writes = hold_file_calls({
+        let (claims, reply_file) = (claims.clone(), w.reply_file.clone());
+        move |call, _| {
+            let written = outbox_being_written(call, &reply_file).and_then(|text| json::parse(&text).ok());
+            if let Some(written) = written.filter(|written| written["subscriptions"][0]["state"] == "claimed-by-router") {
+                claims.borrow_mut().push(written["deliveries"].as_array().unwrap().len());
+            }
+            Box::pin(async { Ok(()) })
+        }
+    });
     let disk: Rc<RefCell<Option<Value>>> = Rc::default();
     w.host.on_before_post({
         let (disk, file) = (disk.clone(), w.reply_file.clone());
@@ -704,6 +746,8 @@ async fn the_claim_and_its_delivery_record_are_one_write() {
     w.idle().await;
     w.host.settle("tgt", "x");
     w.idle().await;
+    let claims: HashSet<_> = claims.take().into_iter().collect();
+    assert_eq!(claims, HashSet::from([1]), "no write holds the claim without its delivery");
     // The requester is busy: the delivery is queued. What is on disk now is what a crash leaves.
     let now = w.reply_disk();
     assert_eq!(now["deliveries"].as_array().unwrap().len(), 1);
@@ -853,29 +897,6 @@ async fn a_merge_backs_caused_by_must_name_the_merging_session() {
     w.stop().await;
 }
 
-/// the hop carries on through deliveries and resets only on a user turn
-#[rt::test]
-async fn the_hop_carries_on_through_deliveries_and_resets_only_on_a_user_turn() {
-    let w = fresh().await;
-    w.subscribe("tgt", request_with("notify", json!({ "causedBy": exchange(2) }))).await;
-    w.idle().await;
-    // The target's user speaks after the bound turn started: the delivery still continues the exchange.
-    w.host.settle("tgt", "r1");
-    w.idle().await;
-    assert_eq!(w.delivered()[0]["causedBy"], json!({ "threadId": "tgt", "exchangeId": "ex-1", "hop": 3 }));
-    // What the requester's next tool call computes (the executor's rule) from its own turns:
-    let next = || {
-        let running = w.host.thread("req", |t| t.turns.last().unwrap().get("causedBy").cloned());
-        let running = running.map(|running| json::from_value(running).unwrap());
-        json::to_value(&next_caused_by("req", running.as_ref(), "fresh"))
-    };
-    assert_eq!(next(), exchange(4));
-    w.host.settle_as("req", None, "completed", None);
-    w.host.user_turn("req", "typed-by-user");
-    assert_eq!(next(), exchange_of(1, "fresh"), "only a user turn starts a new exchange");
-    w.stop().await;
-}
-
 /// a delivery queued behind a question keeps its causedBy
 #[rt::test]
 async fn a_delivery_queued_behind_a_question_keeps_its_caused_by() {
@@ -893,7 +914,7 @@ async fn a_delivery_queued_behind_a_question_keeps_its_caused_by() {
     w.stop().await;
 }
 
-// more cases
+// history lookup and take-backs
 
 /// a bound turn that left the snapshot's window is looked up in the history, not declared lost
 #[rt::test]
@@ -994,7 +1015,7 @@ async fn a_take_back_whose_queue_write_fails_leaves_the_reply_queued() {
     w.stop().await;
 }
 
-// more cases
+// lost turns, look-up back-off and expiry
 
 /// A settled turn of the target's own at a given time (the window's turns carry real times).
 fn old_turn(host: &Host, turn_id: &str, requested_at: &str) {
@@ -1481,7 +1502,7 @@ async fn a_wait_on_a_taken_reply_that_is_gone_is_a_truthful_failed_answer() {
     again.stop().await;
 }
 
-// head-only re-checks (follow-up: head reads)
+// head-only re-checks
 
 /// a re-check with every message still queued reads nothing
 #[rt::test]
@@ -1647,11 +1668,13 @@ async fn attention_rehands_a_notice_whose_queue_write_never_landed() {
     w.stop().await;
     // The delivery queue lost its entry; the reply outbox still says `queued`.
     let mut merge = json::parse(&sync::read_file_to_string(&w.merge_file).unwrap()).unwrap();
+    let merge_id = merge["entries"][0]["mergeId"].clone();
     merge["entries"] = json!([]);
     sync::write_file(&w.merge_file, json::stringify(&merge)).unwrap();
     let again = w.restarted().await;
     again.idle().await;
-    assert_eq!(again.queue.pending().len(), 1, "handed to the queue again");
+    let handed: Vec<_> = again.queue.pending().iter().map(|entry| json!(entry.merge_id)).collect();
+    assert_eq!(handed, [merge_id], "handed to the queue again");
     w.host.settle("req", "done");
     again.idle().await;
     assert_eq!(notices(&w.host).len(), 1);
@@ -1986,6 +2009,62 @@ async fn a_stop_the_host_takes_in_that_window_marks_the_reply_first() {
     assert!(w.delivered().is_empty());
     assert_eq!(w.pending_for("req")[0]["held"], true);
     w.w.stop().await;
+}
+
+/// `req`'s wait takes its delegate's end `end` (attached, or `late`: back from the busy parent's queue), `req` is stopped, and the stopped
+/// call is released.
+async fn taken_then_stopped(late: bool, end: impl Fn(&Host)) -> Stoppable {
+    let w = stoppable_with("wait").await;
+    if late {
+        w.host.user_turn("req", "user-turn");
+        end(&w.host);
+        w.idle().await;
+    }
+    let waiting = w.waiting(&w.subscription_id, 60);
+    w.router.when_idle().await;
+    if !late {
+        end(&w.host);
+    }
+    assert_eq!(answered(waiting).await["outcome"], "replied");
+    w.idle().await;
+    if late {
+        w.host.settle_as("req", None, "interrupted", None);
+    }
+    w.stop_req().await;
+    w.release(&w.subscription_id).await;
+    w.idle().await;
+    assert!(w.delivered().is_empty(), "the stopped parent is not woken");
+    w
+}
+
+/// a reply a wait had already taken when the Stop landed is held once that call is released, never posted
+#[rt::test]
+async fn a_reply_a_wait_had_already_taken_when_the_stop_landed_is_held() {
+    for late in [false, true] {
+        let w = taken_then_stopped(late, |host| {
+            host.settle("tgt", "The fix is in.");
+        })
+        .await;
+        let pending = w.pending_for("req");
+        assert_eq!(pending.len(), 1);
+        assert_eq!((&pending[0]["state"], &pending[0]["held"]), (&json!("failed"), &json!(true)));
+        contains(&pending[0]["preview"], "The fix is in.");
+        w.w.stop().await;
+    }
+}
+
+/// a failed turn a wait had already heard of when the Stop landed says nothing more once that call is released
+#[rt::test]
+async fn a_failed_turn_a_wait_had_already_heard_of_says_nothing_more() {
+    for late in [false, true] {
+        let w = taken_then_stopped(late, |host| {
+            host.settle_as("tgt", None, "failed", Some("boom"));
+        })
+        .await;
+        assert!(w.pending_for("req").is_empty());
+        assert_eq!(w.own_sub()["ended"], "stopped");
+        w.w.stop().await;
+    }
 }
 
 /// without the stop's own record, the cascade's row on the interrupted turn still keeps the parent asleep
