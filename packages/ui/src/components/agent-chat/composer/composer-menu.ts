@@ -313,7 +313,7 @@ const NAME_MATCH_BASES = {
 interface SlashMenuRank {
   /** 0: the name contains the query; 1: the description does; 2: fuzzy name match. */
   tier: 0 | 1 | 2;
-  /** Orders the rows of one tier; a score's position and length parts are unbounded across tiers. */
+  /** Orders the rows of one tier only: it grows with the match's position, without a bound. */
   score: number;
 }
 
