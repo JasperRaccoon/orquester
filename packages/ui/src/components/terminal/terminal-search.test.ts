@@ -32,6 +32,7 @@ describe("terminal search", () => {
       { row: 0, column: 5, length: 5 },
       { row: 2, column: 5, length: 5 }
     ]);
+    assert.deepEqual(find(["İstanbul x"], "BUL"), [{ row: 0, column: 5, length: 3 }]);
     assert.deepEqual(find(["nothing"], ""), []);
   });
 
