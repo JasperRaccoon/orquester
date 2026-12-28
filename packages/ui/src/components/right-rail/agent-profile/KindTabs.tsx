@@ -1,7 +1,7 @@
 /**
  * The kind tabs: one per kind the agent has — icon, label and a count badge —
  * single-select, WRAPPING onto more lines rather than scrolling, so no tab is
- * ever cut off at any panel width (the dock's 260–560 px, a phone's sheet).
+ * ever cut off at any panel width (Settings on a desktop, a phone's sheet).
  *
  * The shown tab sits on the app's selected neutral, which glides from tab to
  * tab; a kind with nothing in it reads muted, and one whose items want
@@ -12,7 +12,7 @@
  *
  * A WAI-ARIA tablist: one tab stop (the selected tab), ←/→ (wrapping) and
  * Home/End move and select. Only those keys are handled — and kept from
- * travelling on; Escape passes, for the dock (`dock-keyboard.ts`).
+ * travelling on; Escape passes, for the Settings dialog.
  */
 
 import React from "react";
@@ -121,7 +121,7 @@ export const KindTabs: React.FC<KindTabsProps> = ({ tabs, value, onChange, issue
               className={cn(
                 "relative inline-flex max-w-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors duration-150",
                 "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-                // A 40 px target on a phone (and on any touch screen); snug in the dock.
+                // A 40 px target on a phone (and on any touch screen); snug on a desktop.
                 sheet ? "h-10 px-2 text-ui" : "h-8 px-2 text-xs coarse:h-10",
                 lit
                   ? "text-neutral-50"

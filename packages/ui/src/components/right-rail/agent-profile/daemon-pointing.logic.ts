@@ -4,7 +4,13 @@
  * launches, and the row says so. The list is `GET /api/agent-profile/daemon-mcp-servers`.
  */
 
-import type { AgentProfileAgentId, DaemonPointingReason, DaemonPointingServer, ProfileItem } from "@orquester/api";
+import {
+  isAgentProfileAgentId,
+  type AgentProfileAgentId,
+  type DaemonPointingReason,
+  type DaemonPointingServer,
+  type ProfileItem
+} from "@orquester/api";
 
 /** The chip's text. */
 export const DAEMON_POINTING_LABEL = "Disabled inside Orquester chats";
@@ -34,7 +40,6 @@ export function daemonPointingTitle(reason: DaemonPointingReason): string {
   return `${why}, which would give a chat full control of Orquester without approvals. Orquester turns it off inside the chats it launches; it still works outside Orquester.`;
 }
 
-const AGENTS = new Set(["claude", "codex", "grok", "opencode"]);
 const REASONS = new Set(["bearer", "url", "name"]);
 
 /** The route's answer, validated before it reaches the panel: malformed rows are dropped, a malformed body is `null`. */
@@ -44,10 +49,10 @@ export function parseDaemonMcpServers(value: unknown): DaemonPointingServer[] | 
   for (const raw of (value as { servers: unknown[] }).servers) {
     if (raw === null || typeof raw !== "object") continue;
     const row = raw as Record<string, unknown>;
-    if (!AGENTS.has(row.agent as string) || typeof row.home !== "string" || (row.scope !== "user" && row.scope !== "project")) continue;
+    if (!isAgentProfileAgentId(row.agent) || typeof row.home !== "string" || (row.scope !== "user" && row.scope !== "project")) continue;
     if (typeof row.name !== "string" || !REASONS.has(row.reason as string)) continue;
     out.push({
-      agent: row.agent as AgentProfileAgentId,
+      agent: row.agent,
       home: row.home,
       scope: row.scope,
       ...(typeof row.projectPath === "string" ? { projectPath: row.projectPath } : {}),
