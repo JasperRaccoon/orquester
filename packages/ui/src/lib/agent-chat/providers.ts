@@ -18,7 +18,6 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { parseGoalSupport } from "@orquester/api/agent-chat";
 import type {
   AdapterCapabilities,
-  AdapterGoalSupport,
   AgentAdapterId,
   ProviderAuth,
   ProviderSnapshot,
@@ -29,18 +28,12 @@ import type { AgentChatTransport } from "./transport";
 
 export interface ProvidersState {
   providers: ProviderSnapshot[];
-  /** Changes on every host start. A change means re-read, never resume. */
-  hostInstanceId: string | null;
-  loading: boolean;
-  error: string | null;
+  /** Null until the daemon being shown has answered: the next caller reads again. */
   loadedAt: string | null;
 }
 
 const INITIAL: ProvidersState = {
   providers: [],
-  hostInstanceId: null,
-  loading: false,
-  error: null,
   loadedAt: null
 };
 
@@ -75,21 +68,6 @@ const isAuthStatus = (value: unknown): value is ProviderAuth["status"] =>
   value === "authenticated" || value === "unauthenticated" || value === "unknown";
 
 /**
- * A provider's goal block, or `undefined` for none.
- *
- * Field-wise, and **a malformed block is absent** rather than half-trusted:
- * the chip's actions and the composer's `/goal` row both branch on it, and a
- * guessed `command` would send `/goal …` to a provider that reads it as chat
- * text. The one leniency is per action: an action this client does not know
- * is dropped, not the block — a newer host may add one, and the ones this
- * client does know still work (additive rule, from the reading
- * side). The rule is `parseGoalSupport`'s, which the MCP reads by too.
- */
-function sanitizeGoalSupport(value: unknown): AdapterGoalSupport | undefined {
-  return parseGoalSupport(value) ?? undefined;
-}
-
-/**
  * Repair one provider row from the wire, or drop it.
  *
  * **A snapshot is not trusted input just because it came from our own host.**
@@ -111,16 +89,17 @@ function sanitizeProviderSnapshot(value: unknown): ProviderSnapshot | null {
   const capabilities = isRecord(value.capabilities)
     ? (() => {
         // `goals` is taken out of the spread and put back only once it has
-        // been read field-wise.
+        // been read field-wise: a guessed `command` would send `/goal …` to a
+        // provider that reads it as chat text.
         const { goals: rawGoals, ...rest } = value.capabilities;
-        const goals = sanitizeGoalSupport(rawGoals);
+        const goals = parseGoalSupport(rawGoals);
         return {
           ...FALLBACK_CAPABILITIES,
           ...(rest as Partial<AdapterCapabilities>),
           // A present block still has to carry the two the UI branches on.
           showPlanModeToggle: value.capabilities.showPlanModeToggle === true,
           reportsContextWindow: value.capabilities.reportsContextWindow === true,
-          ...(goals !== undefined ? { goals } : {})
+          ...(goals !== null ? { goals } : {})
         };
       })()
     : FALLBACK_CAPABILITIES;
@@ -157,6 +136,9 @@ export const providersStore: ProvidersStore = createStore<ProvidersState>()(() =
 
 let inFlight: Promise<void> | null = null;
 let boundTransport: AgentChatTransport | null = null;
+/** Reads are numbered as they go out; one that answers after a newer one's answer is stale. */
+let lastRead = 0;
+let landedRead = 0;
 
 /**
  * Where a snapshot's ambient facts go.
@@ -213,8 +195,7 @@ export function setProviderSideEffects(next: ProviderSideEffects): void {
  * "`auth.status` with an error surfaces a toast pointing at Settings →
  * Accounts."
  *
- * **This is one half of a value contract with the host, and the two halves
- * have disagreed once already**.
+ * **This is one half of a value contract with the host.**
  *
  * **`unknown` is NOT `unauthenticated`** (T3 `providerStatus.ts:44-79`
  * and `ProviderStatusBanner.tsx:9-32,78-81`). Only a snapshot that can *prove*
@@ -302,34 +283,34 @@ export function loadProviders(
   if (inFlight && boundTransport === transport && !options?.force) {
     return inFlight;
   }
-  boundTransport = transport;
-  providersStore.setState({ loading: true, error: null });
-  inFlight = transport
+  if (boundTransport !== transport) {
+    // What is held is another connection's: shown until this one answers, never taken for its answer.
+    boundTransport = transport;
+    providersStore.setState({ loadedAt: null });
+  }
+  lastRead += 1;
+  const read = lastRead;
+  const request: Promise<void> = transport
     .providers()
     .then((response) => {
+      if (boundTransport !== transport || read < landedRead) {
+        return;
+      }
+      landedRead = read;
       // Every row is repaired before it reaches typed state.
       const providers = sanitizeProviderSnapshots(response.providers);
-      providersStore.setState({
-        providers,
-        hostInstanceId: response.hostInstanceId,
-        loading: false,
-        error: null,
-        loadedAt: new Date().toISOString()
-      });
+      providersStore.setState({ providers, loadedAt: new Date().toISOString() });
       publishAmbientFacts(providers);
     })
-    .catch((error: unknown) => {
-      providersStore.setState({
-        loading: false,
-        // One unrenderable provider must not blank the composer's chips, so a
-        // failed read keeps the last good catalog and only records the error.
-        error: error instanceof Error ? error.message : "Could not read the provider catalog.",
-        loadedAt: providersStore.getState().loadedAt
-      });
+    .catch(() => {
+      // A failed read keeps the last good catalog: it must not blank the composer's chips.
     })
     .finally(() => {
-      inFlight = null;
+      if (inFlight === request) {
+        inFlight = null;
+      }
     });
+  inFlight = request;
   return inFlight;
 }
 
@@ -338,7 +319,7 @@ export function loadProviders(
  * handler. The event is coarse by design — it carries at most the adapter id,
  * and the client re-reads.
  */
-export function notifyProvidersChanged(_payload?: { adapterId?: AgentAdapterId }): void {
+export function notifyProvidersChanged(): void {
   if (!boundTransport) {
     return;
   }
@@ -351,10 +332,14 @@ export function notifyProvidersChanged(_payload?: { adapterId?: AgentAdapterId }
  */
 export async function refreshProvider(
   transport: AgentChatTransport,
-  adapterId: AgentAdapterId,
-  cwd?: string
+  adapterId: AgentAdapterId
 ): Promise<void> {
-  const response = await transport.refreshProvider(adapterId, cwd ? { cwd } : {});
+  const readFor = boundTransport;
+  const response = await transport.refreshProvider(adapterId, {});
+  // The window moved to another daemon meanwhile: its catalog is not this row's.
+  if (boundTransport !== readFor) {
+    return;
+  }
   const refreshed = sanitizeProviderSnapshot(response.provider);
   if (!refreshed) {
     return;

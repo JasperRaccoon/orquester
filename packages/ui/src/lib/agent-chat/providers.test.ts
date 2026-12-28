@@ -103,6 +103,69 @@ describe("auth errors are published for the sink to de-duplicate", () => {
   });
 });
 
+describe("only the newest answer of the current daemon is kept", () => {
+  /** A transport whose reads answer when the test says so. */
+  function heldTransport() {
+    const answers: Array<(version: string) => void> = [];
+    const refreshes: Array<(version: string) => void> = [];
+    const transport = {
+      providers: () =>
+        new Promise((resolve) => {
+          answers.push((version) => resolve({ providers: [provider({ version })], hostInstanceId: "h1" }));
+        }),
+      refreshProvider: () =>
+        new Promise((resolve) => {
+          refreshes.push((version) => resolve({ provider: provider({ version }), changed: true }));
+        })
+    } as unknown as AgentChatTransport;
+    return { transport, answers, refreshes };
+  }
+  const shown = () => providersStore.getState().providers.map((row) => row.version);
+
+  it("drops a late answer from the daemon the window left", async () => {
+    const a = heldTransport();
+    const b = heldTransport();
+    const fromA = loadProviders(a.transport);
+    const refreshedOnA = refreshProvider(a.transport, "claude");
+    const fromB = loadProviders(b.transport);
+    a.answers[0]!("a");
+    await fromA;
+    assert.deepEqual(shown(), []);
+    assert.equal(loadProviders(b.transport), fromB, "the read still out is joined, not repeated");
+    b.answers[0]!("b");
+    await fromB;
+    a.refreshes[0]!("a");
+    await refreshedOnA;
+    assert.deepEqual(shown(), ["b"]);
+  });
+
+  it("drops an older answer that lands after a newer one", async () => {
+    const { transport, answers } = heldTransport();
+    const first = loadProviders(transport);
+    const second = loadProviders(transport, { force: true });
+    answers[1]!("new");
+    await second;
+    answers[0]!("old");
+    await first;
+    assert.deepEqual(shown(), ["new"]);
+  });
+
+  it("reads the new daemon again after a failed first read", async () => {
+    await loadProviders(transportServing([provider({ version: "a" })]));
+    let reads = 0;
+    const b = {
+      async providers() {
+        reads += 1;
+        if (reads === 1) throw new Error("offline");
+        return { providers: [provider({ version: "b" })], hostInstanceId: "h2" };
+      }
+    } as unknown as AgentChatTransport;
+    await loadProviders(b);
+    await loadProviders(b);
+    assert.deepEqual(shown(), ["b"]);
+  });
+});
+
 describe("refresh appends a provider the catalog has not seen", () => {
   it("appends rather than silently dropping it", async () => {
     await loadProviders(transportServing([provider()]), { force: true });
@@ -151,11 +214,8 @@ describe("rate limits", () => {
 
 describe("the values the host actually writes reach the toast", () => {
   /**
-   * The two halves of this contract disagreed once: the host marked an
-   * `auth.status {error}` one way and the client tested for another, so the
-   * toast could never fire in production while both suites stayed green. These
-   * cases pin the client half to the two markings the host writes, and — just
-   * as importantly — to the one it writes for non-credential trouble.
+   * The markings the host writes for a credential failure must reach the toast;
+   * the one it writes for non-credential trouble must not.
    */
   const raise = (): Array<{ adapterId: string; agentName: string; message: string; tone: string }> => {
     const raised: Array<{ adapterId: string; agentName: string; message: string; tone: string }> = [];
