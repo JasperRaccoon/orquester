@@ -479,6 +479,14 @@ export class WorkflowEditor {
     return run;
   }
 
+  /** Save now; null once the daemon holds the draft on screen, else why it does not. */
+  async savePending(): Promise<string | null> {
+    await this.flush();
+    if (this.state.conflict !== null) return "Resolve the conflict first.";
+    if (this.state.saveState === "error") return `Your changes aren't saved: ${this.state.saveError ?? "Couldn't save."}`;
+    return null;
+  }
+
   private remoteRevision(): number | undefined {
     return workflowsStore.getState().summaries.get(this.workflowId)?.revision;
   }
@@ -544,8 +552,9 @@ export class WorkflowEditor {
    */
   async setEnabled(enabled: boolean): Promise<string | null> {
     if (this.state.draft === null) return "The workflow is not loaded.";
-    await this.flush();
-    if (this.state.conflict !== null) return "Resolve the conflict first.";
+    const unsaved = await this.savePending();
+    // Turning it off needs no saved draft; turning it on would arm a version that is not the one on screen.
+    if (unsaved !== null && (enabled || this.state.conflict !== null)) return unsaved;
     if (this.enabling !== null) await this.enabling.catch(() => undefined);
     const patch = this.api.patchWorkflow(this.workflowId, {
       revision: this.state.revision,

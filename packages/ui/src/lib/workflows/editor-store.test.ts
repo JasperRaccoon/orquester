@@ -190,6 +190,19 @@ describe("editor-store: autosave", () => {
     assert.equal(api.server.name, "Kept");
   });
 
+  it("a draft that could not be saved is not run or enabled as the daemon's older version; it can still be disabled", async () => {
+    const { api, editor } = await setup();
+    api.replaceWorkflow = async () => {
+      throw Object.assign(new Error("Network down"), { status: 0 });
+    };
+    editor.change(rename("Mine"));
+    assert.equal(await editor.savePending(), "Your changes aren't saved: Network down");
+    assert.equal(await editor.setEnabled(true), "Your changes aren't saved: Network down");
+    assert.equal(api.patches.length, 0);
+    assert.equal(await editor.setEnabled(false), null);
+    assert.equal(api.patches.length, 1);
+  });
+
   it("an enabled draft the daemon refuses as invalid is saved disabled, and the editor says so", async () => {
     const { api, timers, editor } = await setup(workflow([node("t", "trigger.manual")], [], { enabled: true }));
     const real = api.replaceWorkflow.bind(api);
@@ -220,6 +233,16 @@ describe("editor-store: conflicts", () => {
     timers.advance(1_800);
     await settle();
     assert.equal(api.puts.length, 1, "no autosave while in conflict");
+  });
+
+  it("the draft does not count as saved while the conflict stands", async () => {
+    const { api, editor } = await setup();
+    api.saveElsewhere(rename("Theirs"));
+    editor.change(rename("Mine"));
+    assert.equal(await editor.savePending(), "Resolve the conflict first.");
+    await editor.keepMine();
+    assert.equal(await editor.savePending(), null);
+    assert.equal(api.server.name, "Mine");
   });
 
   it("Reload takes their copy and drops the edits (and the undo history)", async () => {

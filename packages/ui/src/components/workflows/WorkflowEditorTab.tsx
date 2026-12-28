@@ -80,7 +80,7 @@ import { Inspector } from "./inspector/Inspector";
 import { PhoneEditor } from "./phone/PhoneEditor";
 import { PhoneLayoutContext, useIsPhoneLayout } from "./phone/phone-context";
 import { RunInputsDialog } from "./RunInputsDialog";
-import { RunNowPopover, type RunNowResult } from "./RunNowPopover";
+import { RunNowPopover, toRunNowResult, type RunNowResult } from "./RunNowPopover";
 import { WorkflowRunsMode } from "./RunsMode";
 import { useWorkflowEditor } from "./use-workflow-editor";
 import { WorkflowSettingsModal } from "./WorkflowSettingsModal";
@@ -587,7 +587,9 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
 
   const runNow = useCallback(
     async (input: unknown, options: { force: boolean }): Promise<RunNowResult> => {
-      await editor.flush();
+      // The daemon runs the version it holds, so nothing runs while that is not the one on screen.
+      const unsaved = await editor.savePending();
+      if (unsaved) return { ok: false, error: unsaved };
       const result = await runWorkflowNow(
         api,
         workflowId,
@@ -599,20 +601,13 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
         // form beside its fields), so the rail posts neither a second time.
         { quiet: true }
       );
-      if (!result.ok) return { ok: false, error: result.error, ...(result.inputErrors ? { inputErrors: result.inputErrors } : {}) };
-      const answer = result.value;
-      if (answer.runId) {
-        selectRun(answer.runId);
+      if (result.ok && result.value.runId) {
+        selectRun(result.value.runId);
         setMode("runs");
       }
-      return {
-        ok: true,
-        runId: answer.runId,
-        ...(answer.skipped ? { skipped: answer.skipped } : {}),
-        ...(typeof answer.skipDetail === "string" && answer.skipDetail.trim() ? { skipDetail: answer.skipDetail.trim() } : {})
-      };
+      return toRunNowResult(result);
     },
-    [api, editor, workflowId, selectRun, manualInputs]
+    [api, editor, workflowId, selectRun]
   );
 
   const toggleEnabled = useCallback(

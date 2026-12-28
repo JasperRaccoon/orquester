@@ -33,7 +33,7 @@ import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { WorkflowGateCards } from "../../workflows/gates/WorkflowGateCards";
 import { openWorkflowRunInEditor } from "../../workflows/runs/open-run";
 import { RunInputsDialog } from "../../workflows/RunInputsDialog";
-import type { RunNowResult } from "../../workflows/RunNowPopover";
+import { toRunNowResult } from "../../workflows/RunNowPopover";
 import type { RightRailPanelProps } from "../types";
 import { NewWorkflowDialog } from "./NewWorkflowDialog";
 import { WorkflowSecretsDialog } from "./WorkflowSecretsDialog";
@@ -240,22 +240,16 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
           inputs={summaryRunInputs(inputsFor.triggers) ?? []}
           blockingErrors={inputsFor.errorCount}
           phone={variant === "sheet"}
-          onRun={async (input, { force }): Promise<RunNowResult> => {
-            const result = await runWorkflowNow(
-              api,
-              inputsFor.id,
-              { ...(input !== undefined ? { input } : {}), ...(force ? { force: true } : {}) },
-              { quiet: true }
-            );
-            if (!result.ok) return { ok: false, error: result.error, ...(result.inputErrors ? { inputErrors: result.inputErrors } : {}) };
-            const skipDetail = typeof result.value.skipDetail === "string" ? result.value.skipDetail.trim() : "";
-            return {
-              ok: true,
-              runId: result.value.runId,
-              ...(result.value.skipped ? { skipped: result.value.skipped } : {}),
-              ...(skipDetail ? { skipDetail } : {})
-            };
-          }}
+          onRun={async (input, { force }) =>
+            toRunNowResult(
+              await runWorkflowNow(
+                api,
+                inputsFor.id,
+                { ...(input !== undefined ? { input } : {}), ...(force ? { force: true } : {}) },
+                { quiet: true }
+              )
+            )
+          }
         />
       ) : null}
       {newOpen ? (
