@@ -1367,6 +1367,7 @@ apps/daemon/src/agent-chat/scheduled-prompt-routes.ts	orq-agent-chat-6	src/agent
 apps/daemon/src/agent-chat/scheduled-prompts.ts	orq-agent-chat-6	src/agent_chat/scheduled_prompts.rs
 apps/daemon/src/mcp/daemon-api.ts	orq-mcp-6	src/mcp/daemon_api.rs
 apps/daemon/src/mcp/principal.ts	orq-mcp-6	src/mcp/principal.rs
+apps/daemon/src/agent-chat/testing.ts	orq-mcp-6	src/agent_chat/support.rs
 apps/daemon/src/boxes/agent-ssh/authorized-keys.ts	orq-boxes-lends-1	src/boxes/agent_ssh/authorized_keys.rs
 apps/daemon/src/boxes/agent-ssh/index.ts	orq-boxes-lends-1	src/boxes/agent_ssh/mod.rs
 apps/daemon/src/boxes/agent-ssh/proxy-server.ts	orq-boxes-lends-1	src/boxes/agent_ssh/proxy_server.rs

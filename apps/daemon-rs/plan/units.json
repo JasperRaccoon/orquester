@@ -2937,6 +2937,7 @@
  {
   "name": "orq-mcp-6",
   "files": [
+   "apps/daemon/src/agent-chat/testing.ts",
    "apps/daemon/src/mcp/daemon-api.ts",
    "apps/daemon/src/mcp/principal.ts"
   ],
