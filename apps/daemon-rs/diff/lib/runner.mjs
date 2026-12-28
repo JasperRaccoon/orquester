@@ -95,6 +95,8 @@ export class Run {
         error = thrown;
       } finally {
         clearTimeout(timer);
+        // A scenario that ran out of time goes on by itself: it must not start another daemon.
+        side.over = true;
       }
       const output = [...side.outputs, side.daemon?.output ?? ""].join("\n");
       if (side.daemon) { for (const stream of side.streams.splice(0)) stream.stop?.(); await side.daemon.stop().catch(() => undefined); }

@@ -93,6 +93,7 @@ export class Side {
   /** Starts the daemon. `config: null` leaves daemon.json to the daemon; `spec` runs another daemon on this appdir. */
   async start({ config, env = {}, spec = this.spec, login = true, ready = true } = {}) {
     this.port ??= await freePort();
+    if (this.over) throw new Error("the scenario is over: no daemon is started for it");
     this.spec = spec;
     if (config !== null && !existsSync(join(this.daemonDir, "daemon.json"))) {
       this.seed("daemon.json", {
