@@ -31,7 +31,7 @@ import { ChatIconButton } from "../../primitives";
  *     *T3: `ChatMarkdown.tsx:1039-1073` and the selection comment there.*
  *  2. **The settled result is cached.** Once the message settles, the
  *     highlighted document goes into a size-aware LRU keyed on content +
- *     language + mode, so scrolling a long thread never re-parses anything.
+ *     language, so scrolling a long thread never re-parses anything.
  *     *T3: `ChatMarkdown.tsx:338-357, 1117-1126`.*
  *
  * DELIBERATE DIFFERENCE FROM T3: T3 caches rendered **HTML** and re-injects it
@@ -168,13 +168,13 @@ export const CodeBlock = React.memo(function CodeBlock({
   const lines = React.useMemo<HighlightedLine[]>(() => {
     if (parser === null) return plainLines(code);
     if (incremental !== null) return incremental(code);
-    const key = highlightCacheKey(code, label, mode);
+    const key = highlightCacheKey(code, label);
     const cached = highlightCache.get(key);
     if (cached !== null) return cached;
     const highlighted = highlightCode(code, parser);
     highlightCache.set(key, highlighted, estimateHighlightSize(code, highlighted));
     return highlighted;
-  }, [code, incremental, label, mode, parser]);
+  }, [code, incremental, label, parser]);
 
   const toggleWrap = React.useCallback(() => {
     setWrapped((value) => {
@@ -241,5 +241,3 @@ export const CodeBlock = React.memo(function CodeBlock({
     </div>
   );
 });
-
-export default CodeBlock;
