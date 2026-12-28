@@ -318,10 +318,6 @@ describe("codex history projection — item selection", () => {
     assert.deepEqual(itemTypes([null, "nonsense", 42, {}, { type: "userMessage" }]), []);
   });
 
-  it("an empty snapshot projects nothing at all", () => {
-    assert.deepEqual(projectCodexHistory({ threadId: "t", turns: [] }), []);
-  });
-
   it("keeps turns in order across several of them", () => {
     const events = projectCodexHistory({
       threadId: "t",

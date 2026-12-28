@@ -10,7 +10,7 @@ use rt::uri::encode_uri_component;
 const API: &str = "https://eu.api.ovh.com/1.0";
 const PROJECT: &str = "11111111111111111111111111111111";
 const P: &str = "https://eu.api.ovh.com/1.0/cloud/project/11111111111111111111111111111111";
-const SERVER_TIME: f64 = 1792368000.0;
+const SERVER_TIME: &str = "1792368000";
 const SSH_KEY_ID: &str = "b3JxLTBhMWIyYzNkNGU1Zg==";
 const INSTANCE_ID: &str = "22222222-2222-4222-8222-222222222201";
 const APPLICATION_KEY: &str = "ak-test-0001";
@@ -71,14 +71,18 @@ fn ref_() -> ProviderInstanceRef {
     reference(json!({ "projectId": PROJECT, "instanceId": INSTANCE_ID, "region": "GRA11", "sshKeyId": SSH_KEY_ID }))
 }
 
+/// The local clock stands still, a day ahead of the API's ([`SERVER_TIME`]).
+fn stop_the_clock() {
+    rt::time::mock_now(rt::date::parse_ms("2026-10-20T12:00:00Z").unwrap());
+}
+
 /// The request carries the application and consumer keys and a signature over exactly what was sent.
 #[track_caller]
 fn assert_signed(request: &RecordedRequest) {
     assert_eq!(request.headers["x-ovh-application"], APPLICATION_KEY);
     assert_eq!(request.headers["x-ovh-consumer"], CONSUMER_KEY);
     let timestamp = &request.headers["x-ovh-timestamp"];
-    // The API clock, not the local one (the fixture's clock is a day behind).
-    assert!((timestamp.parse::<f64>().unwrap() - SERVER_TIME).abs() <= 5.0, "timestamp {timestamp} follows /auth/time");
+    assert_eq!(timestamp, SERVER_TIME, "the API clock, not the local one");
     let expected = ovh_signature(OvhSignatureInput {
         application_secret: APPLICATION_SECRET,
         consumer_key: CONSUMER_KEY,
@@ -121,8 +125,9 @@ fn ovh_signature_is_sha1_of_the_joined_parts() {
 }
 
 /// validate: ok with working keys, a message for bad, missing or malformed ones
-#[rt::test]
+#[rt::test(paused)]
 async fn validate_tells_working_keys_from_bad_ones() {
+    stop_the_clock();
     let replay =
         replay_fetch(vec![auth_time(), get(P, recorded("project")), get(P, recorded("error-invalid-credential")).status(403)]);
     let (adapter, options) = (ovh_adapter(), replay_options(&replay));
@@ -165,8 +170,9 @@ async fn validate_picks_the_accounts_only_project() {
 }
 
 /// offers (linux): hourly flavors in stock, catalog prices from EUR, one offer per regional price
-#[rt::test]
+#[rt::test(paused)]
 async fn offers_linux_one_offer_per_regional_price() {
+    stop_the_clock();
     let replay = replay_fetch(offers_routes("linux"));
     let offers = ovh_adapter().offers(&creds(), BoxKind::Linux, &replay_options(&replay)).await.unwrap();
     assert_eq!(offers.price_source.as_str(), "live");
@@ -269,8 +275,9 @@ async fn offers_ovh_ca_converts_cad_to_usd() {
 }
 
 /// create (linux): registers the box's SSH key, then one POST with name, flavor, image and raw cloud-init
-#[rt::test]
+#[rt::test(paused)]
 async fn create_linux_registers_the_key_then_posts_once() {
+    stop_the_clock();
     let mut routes = create_reads("linux", "GRA11");
     routes.extend([create_key(), post(p("/instance"), recorded("instance-created"))]);
     let replay = replay_fetch(routes);
@@ -375,8 +382,9 @@ async fn create_resolves_a_regional_size_id() {
 }
 
 /// create: a failed create is never retried, surfaces OVH's message and removes the SSH key
-#[rt::test]
+#[rt::test(paused)]
 async fn a_failed_create_is_never_retried_and_removes_the_key() {
+    stop_the_clock();
     let mut routes = create_reads("linux", "GRA11");
     routes.extend([
         create_key(),
@@ -440,8 +448,9 @@ async fn status_maps_instance_states() {
 }
 
 /// destroy: deletes the instance and its SSH key, idempotent on 404
-#[rt::test]
+#[rt::test(paused)]
 async fn destroy_deletes_the_instance_and_its_key() {
+    stop_the_clock();
     let instance_url = p(&format!("/instance/{INSTANCE_ID}"));
     let done = |url: &str| route("DELETE", url, Value::Null);
     let missing = |url: &str| route("DELETE", url, recorded("error-not-found")).status(404);

@@ -419,22 +419,6 @@ async fn a_spend_card() {
     assert_eq!(waiting.await.unwrap().outcome(), ToolApprovalOutcome::TimedOut);
 }
 
-/// an older build's toolset card is never opened: every tool is on already
-#[rt::test]
-async fn an_older_builds_toolset_card() {
-    let h = harness().await;
-    let legacy = ApprovalRequest {
-        tool: "request_toolset".into(),
-        kind: ApprovalKind::Toolset,
-        family: ApprovalFamily::Toolset,
-        grant_options: vec![],
-        title: "Claude asks to enable Desktops for this chat".into(),
-        ..card()
-    };
-    assert_eq!(refused_without_a_card(&h, legacy).await, "INVALID_ARGUMENT");
-    assert!(h.events.borrow().is_empty(), "no card was shown");
-}
-
 fn workflow_card(workflow_id: Option<&str>) -> ApprovalRequest {
     ApprovalRequest {
         tool: if workflow_id.is_some() { "run_workflow" } else { "create_workflow" }.into(),

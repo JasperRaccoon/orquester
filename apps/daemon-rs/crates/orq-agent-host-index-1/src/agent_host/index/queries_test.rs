@@ -1123,27 +1123,9 @@ async fn prompt_says_when_the_indexs_copy_may_be_only_the_head_of_a_longer_promp
     assert!(index.newest(id).prompts.iter().find(|entry| entry.message_id == "long").unwrap().truncated);
 }
 
-/// a revert drops a turn-less prompt no turn claims, before the cut — as the fold does
+/// a revert keeps a turn-less prompt when the fold's fallback restores it, for retained turns that have no prompt
 #[rt::test]
-async fn a_revert_drops_a_turn_less_prompt_no_turn_claims_before_the_cut_as_the_fold_does() {
-    let index = Fixture::new();
-    let log = TestLog::default();
-    let drafts = drafts![
-        created(),
-        ..live(1, "one"),
-        // Sent while idle: the host starts no turn for it, and no turn claims it.
-        user_message("goal-idle", "/goal pause", None),
-        ..live(2, "two"),
-        reverted(1),
-    ];
-    index.indexed(&log, drafts).await;
-    assert_eq!(ids(&index.newest(&log.thread_id)), ["u1"]);
-    assert_eq!(index.prompt_of(&log.thread_id, "goal-idle"), None);
-}
-
-/// …unless the fold's fallback restores it, for retained turns that have no prompt
-#[rt::test]
-async fn unless_the_folds_fallback_restores_it_for_retained_turns_that_have_no_prompt() {
+async fn a_revert_keeps_a_turn_less_prompt_when_the_folds_fallback_restores_it_for_retained_turns_that_have_no_prompt() {
     let index = Fixture::new();
     let log = TestLog::default();
     let drafts = drafts![

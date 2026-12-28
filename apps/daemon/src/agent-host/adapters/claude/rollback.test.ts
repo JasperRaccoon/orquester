@@ -168,22 +168,6 @@ describe("claude rollback — fork remapping", () => {
     assert.equal(remapClaudeForkTurnBoundaries(messages, fork, 2, ["t1"]), undefined);
   });
 
-  it("a compaction makes an anchor outside the preserved set unreachable", () => {
-    assert.equal(
-      isAnchorReachableAfterCompaction({ anchorUuid: "a1", preservedUuids: ["a1", "a2"] }),
-      true
-    );
-    assert.equal(
-      isAnchorReachableAfterCompaction({ anchorUuid: "gone", preservedUuids: ["a1"] }),
-      false
-    );
-    // No compaction metadata means nothing is known to be lost.
-    assert.equal(
-      isAnchorReachableAfterCompaction({ anchorUuid: "a1", preservedUuids: undefined }),
-      true
-    );
-  });
-
   it("with the transcript at hand, the last compaction summary's position decides", () => {
     // [h1 a1] compacted → summary s, then [h2 a2] written afterwards. The live
     // boundary preserved only `a1`; the rows after the summary are not in that

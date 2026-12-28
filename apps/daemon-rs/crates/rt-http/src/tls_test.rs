@@ -13,11 +13,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// Fresh certificates in a directory that goes with the guard; `None` without `openssl`.
 struct Certs(String);
 impl Certs {
-    fn make(name: &str) -> Option<Self> {
+    /// `only`: `["selfs"]` for the self-signed certificate alone, `[]` for all of them.
+    fn make(name: &str, only: &[&str]) -> Option<Self> {
         let dir = std::env::temp_dir().join(format!("rt-tls-{}-{name}", std::process::id()));
         let dir = dir.to_str().unwrap().to_string();
         std::process::Command::new("openssl").arg("version").output().ok()?;
-        let made = std::process::Command::new("bash").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle/certs.sh")).arg(&dir).status();
+        let made = std::process::Command::new("bash").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle/certs.sh")).arg(&dir).args(only).status();
         assert!(made.unwrap().success());
         Some(Self(dir))
     }
@@ -65,14 +66,10 @@ fn told(e: &Error) -> Value {
 
 #[test]
 fn certificates_are_judged_as_in_node() {
-    let Some(certs) = Certs::make("judged") else { return println!("no openssl here") };
+    let Some(certs) = Certs::make("judged", &[]) else { return println!("no openssl here") };
     let golden: Vec<(String, String, Option<String>, String, Value)> = serde_json::from_str(include_str!("../tests/golden/tls.json")).unwrap();
     run_test(false, async {
         for (chain, key, ca, name, want) in golden {
-            // Homebrew's openssl, newer than the one these were recorded with, names the issuer's key in this one too.
-            if cfg!(target_os = "macos") && chain == "cnonly" && ca.as_deref() == Some("forged") {
-                continue;
-            }
             let port = serve(certs.read(&format!("{chain}.pem")), certs.read(&format!("{key}.key"))).await;
             let tls = TlsOptions {
                 ca: ca.iter().map(|ca| certs.read(&format!("{ca}.pem"))).collect(),
@@ -121,7 +118,7 @@ fn what_is_no_tls_is_refused() {
 
 #[test]
 fn a_certificate_can_be_let_through() {
-    let Some(certs) = Certs::make("through") else { return println!("no openssl here") };
+    let Some(certs) = Certs::make("through", &["selfs"]) else { return println!("no openssl here") };
     run_test(false, async {
         let port = serve(certs.read("selfs.pem"), certs.read("selfs.key")).await;
         let s = tls::connect((port, "127.0.0.1"), TlsOptions { no_reject_unauthorized: true, servername: Some("localhost".into()), ..Default::default() });

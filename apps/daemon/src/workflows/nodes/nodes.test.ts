@@ -34,7 +34,7 @@ describe("wait", () => {
 
   test("the workflow's own time zone applies when the block names none", async () => {
     const h = createHarness({
-      workflows: [workflow("w1", [T(), node("W", "wait", { kind: "until", time: "10:30" })], [edge("T", "W")], { settings: { timezone: "UTC" } })]
+      workflows: [workflow("w1", [T(), node("W", "wait", { kind: "until", time: "12:30" })], [edge("T", "W")], { settings: { timezone: "Europe/Madrid" } })]
     });
     const { runId } = await h.engine.run("w1", {});
     await flush();

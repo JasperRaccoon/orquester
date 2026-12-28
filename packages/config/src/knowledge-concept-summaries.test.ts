@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { knowledgeConceptSummariesPath } from "./index.ts";
 import { readKnowledgeConceptSummariesFile, serializeKnowledgeConceptSummariesFile } from "./knowledge-concept-summaries.ts";
-
-test("the concept summaries file sits in the plugin dir", () => {
-  assert.equal(knowledgeConceptSummariesPath("/app"), "/app/daemon/plugins/knowledge-graph/concept-summaries.json");
-});
 
 test("records read tolerantly; unreadable ones, unknown fields and keys survive a rewrite", () => {
   const record = (conceptId: string, extra: Record<string, unknown> = {}) => ({

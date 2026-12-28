@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/executor.test.ts
 //!
-//! THE executor (unified MCP design 2026-10-15 §3.3, §14.2.2–3): strict parse per audience and its stripped keys, TOOL_NOT_FOUND (no
-//! per-chat tool switch), deny / card / allow through the ApprovalPort double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the
-//! re-run gate after a card, the turn policy and the exchange, the principal on every daemon request.
+//! THE executor (unified MCP design 2026-10-15 §3.3, §14.2.2–3): strict parse per audience and its stripped keys, TOOL_NOT_FOUND,
+//! deny / card / allow through the ApprovalPort double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a card,
+//! the turn policy and the exchange, the principal on every daemon request.
 use crate::assert_matches_re;
 use crate::support::*;
 use mcp_sdk::types::{CallToolResult, ContentBlock};
@@ -135,8 +135,6 @@ fn rig(over: Over) -> Rig {
     };
     let both_input = z::shape([("text", z::string()), ("delegate", z::boolean().optional()), ("value", z::string().optional())]);
     let desktop_input = z::shape([("command", z::string()), ("reason", z::string().optional()), ("big", z::boolean().optional())]);
-    let mut notes = spec("notes_tool", "Notes", no_input(), CHAT, Tier::Act);
-    notes.toolset = ToolsetId::Notes;
     let mut image = spec("image", "Image", no_input(), CHAT, Tier::Read);
     image.result_kind = ToolResultKind::Image;
     let mut tools: Vec<AnyOrquesterTool> = vec![
@@ -146,7 +144,6 @@ fn rig(over: Over) -> Rig {
                 .with_external_only_input(&["value"]),
         ),
         define_tool(OrquesterTool::new(spec("chat_only", "Chat only", no_input(), CHAT, Tier::Read), fixed(claim()), record(nothing))),
-        define_tool(OrquesterTool::new(notes, fixed(ScopeClaim { writes: true, ..claim() }), record(nothing))),
         define_tool(
             OrquesterTool::new(spec("open_desktop", "Open a desktop", desktop_input, BOTH, Tier::Admin), fixed(writes_in(&own)), record(nothing))
                 .with_admin_family(AdminFamily::Desktops)
@@ -312,17 +309,14 @@ async fn strict_parse_per_audience() {
     ok(&r.call_as("both_ways", json!({ "text": "a", "value": "v" }), EXTERNAL).await);
 }
 
-/// TOOL_NOT_FOUND for another audience's tool or an unknown name; a tool of any group runs for any chat (no switch)
+/// TOOL_NOT_FOUND for another audience's tool or an unknown name
 #[rt::test]
-async fn tool_not_found_and_no_switch() {
+async fn tool_not_found() {
     let r = plain();
     refused(&r.call_as("chat_only", json!({}), EXTERNAL).await, "TOOL_NOT_FOUND");
     let unknown = r.call(&"x".repeat(5_000), json!({})).await;
     assert!(refused(&unknown, "TOOL_NOT_FOUND").len() < 200, "the name is quoted capped");
     assert_eq!(r.ran(), 0);
-    // `notes` was an off-by-default toolset: its tools now run like any other, for every agent.
-    ok(&r.call("notes_tool", json!({})).await);
-    assert_eq!(r.ran(), 1);
 }
 
 /// Admin from a workflow-owned chat is ADMIN_NOT_AVAILABLE at once: no preview, no card, no run

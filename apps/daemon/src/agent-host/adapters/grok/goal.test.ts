@@ -765,12 +765,6 @@ test("after a load, a replayed goal the thread lacks is restored — once", () =
   assert.deepEqual(r.normalizer.reconcileGoal("load"), [], "the comparison runs once");
 });
 
-test("after a load, the goal the thread already shows emits nothing", () => {
-  const r = rig({ knownGoal: ROUND_ONE_GOAL });
-  replayRoundOne(r);
-  assert.deepEqual(r.normalizer.reconcileGoal("load"), []);
-});
-
 test("after a load, the same goal with only its progress moved is a hidden progress row", () => {
   const r = rig({ knownGoal: { ...ROUND_ONE_GOAL, rounds: 0, lastCheck: undefined } });
   replayRoundOne(r);

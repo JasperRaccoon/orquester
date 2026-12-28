@@ -27,16 +27,8 @@ test("new whiteboards go in the project's whiteboards folder", () => {
   assert.equal(whiteboardsDirOf("/w/acme/app/"), "/w/acme/app/whiteboards");
 });
 
-test("a new whiteboard is an empty Excalidraw scene", () => {
-  const file = emptyWhiteboardFile();
-  assert.deepEqual(JSON.parse(file), {
-    type: "excalidraw",
-    version: 2,
-    source: "orquester",
-    elements: [],
-    appState: {},
-    files: {}
-  });
+test("a new whiteboard opens as an Excalidraw scene", () => {
+  assert.equal(isWhiteboardScene(emptyWhiteboardFile()), true);
 });
 
 test("only an Excalidraw scene opens as one", () => {

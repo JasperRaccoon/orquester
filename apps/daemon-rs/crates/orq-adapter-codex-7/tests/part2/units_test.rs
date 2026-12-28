@@ -437,13 +437,20 @@ async fn re_probing_a_cwd_replaces_its_skills_without_duplicating_its_overlay() 
 async fn retains_the_most_recent_16_cwd_overlays_and_evicts_the_oldest() {
     let r = AdapterRig::new().await;
     let cwds: Vec<String> = (0..17).map(|index: i32| path::join(&[&r.server.dir, &index.to_string()])).collect();
-    let mut snapshot = Value::Null;
     for cwd in &cwds {
         crate::support::mkdirs(cwd);
-        snapshot = json::to_value(&r.refresh(cwd).await);
     }
-    let kept: Vec<_> = snapshot["workspaceSnapshots"].as_array().unwrap().iter().map(|entry| entry["cwd"].as_str().unwrap()).collect();
-    assert_eq!(kept, cwds[1..]);
+    // Only the first (evicted) and the last (evicting) need an order; the ones between overlap.
+    r.refresh(&cwds[0]).await;
+    for group in cwds[1..16].chunks(5) {
+        futures::future::join_all(group.iter().map(|cwd| r.refresh(cwd))).await;
+    }
+    let snapshot = json::to_value(&r.refresh(&cwds[16]).await);
+    let mut kept: Vec<_> = snapshot["workspaceSnapshots"].as_array().unwrap().iter().map(|entry| entry["cwd"].as_str().unwrap()).collect();
+    kept.sort();
+    let mut expected = cwds[1..].to_vec();
+    expected.sort();
+    assert_eq!(kept, expected);
     r.adapter.stop_all().await.unwrap();
 }
 

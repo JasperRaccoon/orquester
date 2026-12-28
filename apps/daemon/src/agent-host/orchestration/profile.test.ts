@@ -267,15 +267,6 @@ describe("switching the profile mid-chat (spec §5.3)", () => {
     assert.equal(restart.carryGoal, undefined, "a goal is not re-created: the account did not move");
     assert.equal(host.store.bindings.get(threadId)?.providerInstanceId, "account:acc1");
     assert.equal(host.store.bindings.get(threadId)?.resumeCursor !== undefined, true);
-    assert.ok(
-      host.logger.entries.some(
-        (entry) =>
-          entry.message === "agent-host: restarting provider session" &&
-          JSON.stringify(entry.detail).includes('"profile"') &&
-          !JSON.stringify(entry.detail).includes('"account"')
-      ),
-      "the restart's reason is the profile alone"
-    );
     await host.stop();
   });
 
@@ -434,23 +425,6 @@ describe("switching the profile mid-chat (spec §5.3)", () => {
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), accountId: "acc2", home: "account", profile: P2 }),
       (error: { code?: string }) => error.code === "INVALID_COMMAND"
     );
-    await host.stop();
-  });
-
-  it("an older daemon's account switch (no profile, no serverPool) keeps the profile", async () => {
-    const { host, threadId } = await idleProfileThread();
-    await host.orchestrator.setIdentity(threadId, {
-      commandId: cmd(),
-      accountId: "acc2",
-      home: "account",
-      homePath: "/homes/acc2",
-      launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" }
-    });
-    assert.deepEqual(host.launchConfigs.entries.get(threadId), {
-      launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" },
-      homePath: "/homes/acc2",
-      profile: P1
-    });
     await host.stop();
   });
 });

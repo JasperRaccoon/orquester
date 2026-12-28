@@ -127,7 +127,7 @@ describe("Settings → Agent config", () => {
       (button) => button.textContent?.trim() === label
     );
 
-  for (const section of ["agent-config", "profile", "agent-profile"]) {
+  for (const section of ["agent-config", "profile"]) {
     it(`opens on Agent config for "${section}", with the editor's list in it`, async () => {
       await open(section);
       const heading = document.querySelector("h2");

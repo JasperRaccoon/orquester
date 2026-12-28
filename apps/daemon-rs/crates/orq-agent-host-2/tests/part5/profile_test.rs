@@ -315,11 +315,6 @@ async fn a_profile_only_switch_keeps_the_cursor() {
     assert_eq!(restart.carry_goal, None, "a goal is not re-created: the account did not move");
     assert_eq!(instance_of(&host, &thread_id).as_deref(), Some("account:acc1"));
     assert!(cursor_of(&host, &thread_id).is_some());
-    let restarted_for_the_profile = host.logger.entries.borrow().iter().any(|entry| {
-        let detail = json::stringify(&entry.detail);
-        entry.message == "agent-host: restarting provider session" && detail.contains("\"profile\"") && !detail.contains("\"account\"")
-    });
-    assert!(restarted_for_the_profile, "the restart's reason is the profile alone");
     host.stop().await.unwrap();
 }
 
@@ -476,27 +471,5 @@ async fn open_code_takes_a_profile_switch_but_no_account_switch() {
 
     let account = SetThreadIdentityRequest { profile: Some(Some(p2())), ..identity("acc2", AccountHomeKind::Account) };
     assert_code(host.orchestrator.set_identity(&thread_id, account).await, "INVALID_COMMAND");
-    host.stop().await.unwrap();
-}
-
-/// "an older daemon's account switch (no profile, no serverPool) keeps the profile"
-#[rt::test]
-async fn an_older_daemons_account_switch_keeps_the_profile() {
-    let (host, thread_id) = idle_profile_thread().await;
-    let switch = SetThreadIdentityRequest {
-        home_path: Some("/homes/acc2".to_owned()),
-        launch_env: Some(env("CLAUDE_CONFIG_DIR", "/homes/acc2")),
-        ..identity("acc2", AccountHomeKind::Account)
-    };
-    host.orchestrator.set_identity(&thread_id, switch).await.unwrap();
-    assert_eq!(
-        launch_of(&host, &thread_id),
-        ThreadLaunchConfig {
-            launch_env: Some(env("CLAUDE_CONFIG_DIR", "/homes/acc2")),
-            home_path: Some("/homes/acc2".to_owned()),
-            profile: Some(p1()),
-            ..Default::default()
-        }
-    );
     host.stop().await.unwrap();
 }

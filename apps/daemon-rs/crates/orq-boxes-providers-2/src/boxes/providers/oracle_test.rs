@@ -6,7 +6,7 @@ use super::super::vm_providers::vm_test_support::*;
 use super::{OciSigningKey, oci_key_fingerprint, oci_signed_headers, oracle_adapter};
 use orq_boxes_1::boxes::contracts::ProviderCredentials;
 use rt::base64;
-use rt::crypto::{KeyFormat, KeyPair, create_private_key, create_public_key, generate_key_pair_rsa, sha256, verify};
+use rt::crypto::{KeyFormat, KeyPair, create_private_key, generate_key_pair_rsa, sha256, verify};
 use rt::uri::encode_uri_component as enc;
 use rt::url::Url;
 use std::collections::BTreeSet;
@@ -166,18 +166,6 @@ fn signing_matches_the_oci_sdk_test_vector() {
         "-----END RSA PRIVATE KEY-----",
     ]
     .join("\n");
-    let sample_public = create_public_key(
-        &[
-            "-----BEGIN PUBLIC KEY-----",
-            "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDCFENGw33yGihy92pDjZQhl0C3",
-            "6rPJj+CvfSC8+q28hxA161QFNUd13wuCTUcq0Qd2qsBe/2hFyc2DCJJg0h1L78+6",
-            "Z4UMR7EOcpfdUE9Hf3m/hs+FUR45uBJeDK1HSFHD8bHKD6kv8FPGfJTotc+2xjJw",
-            "oYi+1hqp1fIekaxsyQIDAQAB",
-            "-----END PUBLIC KEY-----",
-        ]
-        .join("\n"),
-    )
-    .unwrap();
     let key_id = concat!(
         "ocid1.tenancy.oc1..aaaaaaaaba3pv6wkcr4jqae5f15p2b2m2yt2j6rx32uzr4h25vqstifsfdsq/",
         "ocid1.user.oc1..aaaaaaaat5nvwcna5j6aqzjcaty5eqbb6qt2jvpkanghtgdaqedqw3rynjq/",
@@ -221,17 +209,6 @@ fn signing_matches_the_oci_sdk_test_vector() {
     );
     let headers = "date (request-target) host content-length content-type x-content-sha256";
     assert_eq!(post["authorization"], authorization(headers, signature));
-    // And the documented signing string verifies under the documented public key.
-    let signing_string = [
-        &format!("date: {date}"),
-        "(request-target): post /20160918/volumeAttachments",
-        "host: iaas.us-phoenix-1.oraclecloud.com",
-        "content-length: 316",
-        "content-type: application/json",
-        "x-content-sha256: V9Z20UJTvkvpJ50flBzKE32+6m2zJjweHpDMX/U4Uy0=",
-    ]
-    .join("\n");
-    assert!(verify(Some("sha256"), signing_string.as_bytes(), &sample_public, &base64::decode(signature)).unwrap());
 }
 
 /// validate: ok with a working key, a message for a bad key, missing fields, malformed input

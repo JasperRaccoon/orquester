@@ -8,15 +8,6 @@ fn prefs(value: Value) -> AgentPrefs {
     AGENT_PREFS_SCHEMA.parse_as(&value).unwrap()
 }
 
-/// idle compaction defaults to T3 Code's 'when you return', also for an app.json without it
-#[test]
-fn idle_compaction_defaults_to_when_you_return() {
-    assert_eq!(prefs(json!({})).claude_idle_compaction, IdleCompactionMode::OnReturn);
-    assert!(prefs(json!({})).claude_idle_compaction_by_account.is_empty());
-    let config = parse_app_config(&json!({ "agents": { "autoResumeLimitedChats": false } })).unwrap();
-    assert_eq!(config.agents.claude_idle_compaction, IdleCompactionMode::OnReturn);
-}
-
 /// a mode another version wrote reads as the default instead of failing the whole file
 #[test]
 fn a_mode_another_version_wrote_reads_as_the_default() {

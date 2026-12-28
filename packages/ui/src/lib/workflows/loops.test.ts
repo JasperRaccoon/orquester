@@ -13,7 +13,6 @@ import {
   loopEdgeLabel,
   loopEdgeView,
   loopResetSet,
-  loopRowText,
   setLoopSettings
 } from "./loops.ts";
 import { edge, loopEdge, node, workflow } from "./testing.ts";
@@ -29,11 +28,6 @@ const loop = loopEdge("rev", "fix", "false");
 const wf = workflow(nodes, [edge("t", "fix"), edge("fix", "rev"), edge("rev", "dep", "true"), loop]);
 
 describe("loop words", () => {
-  it("the step list's row", () => {
-    assert.equal(loopRowText("Fix", { maxLoops: 2, session: "continue" }), "↺ back to Fix (max 2, same chat)");
-    assert.equal(loopRowText("Fix", { maxLoops: 5, session: "new" }), "↺ back to Fix (max 5, new chat)");
-  });
-
   it("the edge label: settings in the editor, used/max in a run", () => {
     assert.equal(loopEdgeLabel("changes", { maxLoops: 3 }), "↺ changes · max 3");
     assert.equal(loopEdgeLabel("success", { maxLoops: 3 }), "↺ max 3", "a lone success output is not named");

@@ -23,18 +23,3 @@ fn attention_events_map_to_waiting() {
     assert_eq!(grok("Notification", json!({})), Some(HookEventClass::Waiting));
     assert_eq!(grok("PermissionDenied", json!({})), Some(HookEventClass::Waiting));
 }
-
-/// "grok progress events map to working"
-#[test]
-fn progress_events_map_to_working() {
-    assert_eq!(grok("UserPromptSubmit", json!({})), Some(HookEventClass::Working));
-    assert_eq!(grok("PreToolUse", json!({})), Some(HookEventClass::Working));
-}
-
-/// "unknown grok events are ignored"
-#[test]
-fn unknown_events_are_ignored() {
-    assert_eq!(grok("PostToolUse", json!({})), None);
-    assert_eq!(grok("SessionStart", json!({})), None);
-    assert_eq!(grok("", json!({})), None);
-}

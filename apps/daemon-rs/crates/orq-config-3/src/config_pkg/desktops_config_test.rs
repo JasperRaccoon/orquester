@@ -20,17 +20,6 @@ fn written(file: &DesktopsFile) -> Value {
     serialize_desktops_file(file).into()
 }
 
-/// desktop paths live under the daemon dir
-#[test]
-fn desktop_paths_live_under_the_daemon_dir() {
-    assert_eq!(desktops_index_path("/appdir"), "/appdir/daemon/desktops.json");
-    assert_eq!(desktops_runtime_dir("/appdir"), "/appdir/daemon/desktops");
-    assert_eq!(desktop_runtime_dir("/appdir", "abc"), "/appdir/daemon/desktops/abc");
-    assert_eq!(desktop_screenshots_dir("/appdir", "abc"), "/appdir/daemon/desktop-screenshots/abc");
-    assert_eq!(app_bin_dir("/appdir"), "/appdir/bin");
-    assert_eq!(voxl_binary_path("/appdir"), "/appdir/bin/voxl");
-}
-
 /// a record's video backend is voxl only when it says so; anything else reads as rfb and is kept
 #[test]
 fn a_records_video_backend_is_voxl_only_when_it_says_so() {

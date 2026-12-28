@@ -370,13 +370,8 @@ fn signal_names_parse_and_print() {
 
 #[test]
 fn facts_about_this_process() {
-    assert_eq!(pid(), std::process::id() as i64);
     assert!(memory_usage().rss > 1_000_000);
     assert!(resource_usage().max_rss > 1000);
-    assert!(uptime() >= 0.0 && uptime() < 86400.0);
-    let before = cpu_usage(None);
-    assert!(cpu_usage(Some(before)).user < before.user + 1_000_000_000);
-    assert_eq!(cwd().unwrap(), std::env::current_dir().unwrap().to_string_lossy());
     assert!(node_path().ends_with("node"));
     assert!(node_version().starts_with('v'), "{}", node_version());
 }

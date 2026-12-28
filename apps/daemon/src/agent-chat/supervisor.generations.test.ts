@@ -621,6 +621,7 @@ test("daemon restart: a dead mid-update host is discarded; its retiring predeces
     { generation: 0, role: "retiring", retiringSince: new Date().toISOString(), ownedThreadIds: ["t-a"] },
     { generation: 1, role: "starting" }
   ]);
+  await writeFile(agentHostForeignThreadsPath(h.dir, 1), "{}");
   await h.supervisor.init();
 
   assert.deepEqual(h.spawns.map((spawn) => [spawn.generation, spawn.foreign]), [[2, ["t-a"]]]);

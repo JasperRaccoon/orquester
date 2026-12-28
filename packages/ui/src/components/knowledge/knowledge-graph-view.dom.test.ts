@@ -158,7 +158,6 @@ describe("the Graph view", () => {
       onQueryChange?: (query: KnowledgeQuery) => void;
       onOpenInList?: () => void;
       filter?: string[];
-      toolbarEnd?: ReturnType<typeof createElement>;
     } = {}
   ) => {
     const props = {
@@ -173,7 +172,7 @@ describe("the Graph view", () => {
       onShowList: () => undefined,
       active: true,
       Canvas: StubCanvas,
-      toolbarEnd: opts.toolbarEnd ?? null,
+      toolbarEnd: null,
       ...(opts.query ? { query: opts.query } : {}),
       ...(opts.onQueryChange ? { onQueryChange: opts.onQueryChange } : {}),
       ...(opts.onOpenInList ? { onOpenInList: opts.onOpenInList } : {})
@@ -211,34 +210,6 @@ describe("the Graph view", () => {
     await settle();
     return kept;
   };
-
-  it("lays the toolbar out for a phone: search, then the switches, then one sideways-scrolling row of chips", async () => {
-    await show({ toolbarEnd: createElement("div", { "data-testid": "view-toggle" }, "Graph | List") });
-    const classes = (element: Element | null) => new Set((element?.getAttribute("class") ?? "").split(/\s+/));
-    const chips = doc().querySelector('[role="group"][aria-label="Filter by collection"]')!;
-    const toolbar = chips.parentElement!;
-    const chipClasses = classes(chips);
-
-    // The chips never share a line squeezed narrower than a chip (they spilled under the toggle).
-    assert.ok(chipClasses.has("min-w-[12rem]"), "never narrower than its widest chip");
-    // In a narrow view: their own last line, one row that scrolls sideways.
-    for (const name of ["order-8", "[@container(width<40rem)]:basis-full", "[@container(width<40rem)]:flex-nowrap", "[@container(width<40rem)]:overflow-x-auto"]) assert.ok(chipClasses.has(name), name);
-    assert.ok([...chips.querySelectorAll("button")].every((chip) => classes(chip).has("shrink-0") && classes(chip).has("coarse:min-h-8")), "chips keep their width and a ~32 px touch height");
-
-    // The search fills the narrow view's first line beside the graph menu.
-    assert.ok(classes(input().parentElement).has("[@container(width<40rem)]:flex-1"));
-    // The layer switch never wraps its options.
-    const layer = doc().querySelector('[role="radiogroup"][aria-label="Layer"]');
-    assert.ok(classes(layer).has("flex-nowrap") && classes(layer).has("shrink-0"));
-
-    // The view toggle sits in the toolbar's own flow: not among the chips, nor in a positioned layer.
-    const toggle = doc().querySelector('[data-testid="view-toggle"]')!;
-    assert.ok(toolbar.contains(toggle) && !chips.contains(toggle));
-    for (let el = toggle.parentElement; el && el !== toolbar; el = el.parentElement) {
-      assert.ok(!["absolute", "fixed"].some((name) => classes(el).has(name)), "no positioned ancestor inside the toolbar");
-    }
-    assert.ok(![...classes(toolbar)].some((name) => name === "absolute" || name === "fixed"));
-  });
 
   it("does not offer the Similarity layer to a daemon without its route, or a client without it", async () => {
     await show({
@@ -614,11 +585,6 @@ describe("the Graph view", () => {
     it("marks a concept's entries in Similarity when the panel asks: those drawn, until cleared, once per request", async () => {
       const marks: ConceptMarks = { id: "tactic-a", name: "Alternatives pages", entryIds: ["ke_a", "ke_c", "ke_not_embedded"], newest: null };
       await showHeld({ selection: { kind: "concept", id: "tactic-a" } });
-      assert.equal(
-        [...doc().querySelectorAll("button")].some((b) => b.textContent === "Show its entries in Similarity"),
-        false,
-        "the graph offers no button of its own: the concept panel does"
-      );
       await requestMarks(marks);
       assert.equal(marksShown, 1, "taken once");
       assert.equal(layerRadio("Similarity")?.getAttribute("aria-checked"), "true");

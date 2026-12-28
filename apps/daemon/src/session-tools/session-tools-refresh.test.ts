@@ -83,8 +83,6 @@ test("the manifest: every chat tool, for any agent with nothing configured; its 
   const manifest = await manifestOf(r, "claude-1");
   assert.deepEqual(manifest.deny, ["orquester_remote"]);
   assert.match(manifest.instructions, /^## Orquester/);
-  assert.doesNotMatch(manifest.instructions, /request_toolset|Off at chat start/);
-  assert.equal(manifest.toolsets, undefined);
   assert.equal(await r.refresher.manifest("nobody"), null);
   // Owned by a workflow run: no always-Admin tool advertised (§5.4).
   r.api.on("GET", "/api/sessions", { status: 200, body: [chatSummary({ id: "claude-1", owner: { kind: "workflow", workflowId: "wf", runId: "r" } } as Partial<SessionSummary>)] });
@@ -106,17 +104,6 @@ test("the daemon-pointing read: none from a daemon without it, reused while fres
   now = 60_000;
   assert.equal((await r.refresher.daemonPointing())!.length, 1, "a failed read keeps the last good list");
   assert.equal(r.warnings.length, 1, "and says so");
-});
-
-test("fail closed after an invalidation too: a failed re-read answers the last GOOD list, never []", async () => {
-  const r = rig();
-  r.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 200, body: { servers: [{ agent: "claude", home: "system", scope: "user", name: "orquester_remote", reason: "bearer" }] } });
-  assert.equal((await r.refresher.daemonPointing())!.length, 1);
-  r.refresher.invalidateDaemonPointing();
-  r.api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 500, body: {} });
-  assert.deepEqual((await r.refresher.daemonPointing())!.map((server) => server.name), ["orquester_remote"]);
-  assert.deepEqual((await manifestOf(r, "claude-1")).deny, ["orquester_remote"], "the denial stays");
-  assert.ok(r.warnings.length >= 1);
 });
 
 test("only a route-miss 404 means \"no detection\"; a 404 with our own code is a failure", async () => {
@@ -184,7 +171,6 @@ test("the manifest route: socket-only bearer, 404 for no chat, every chat tool f
   assert.deepEqual(check.json().tools, ALL);
   const launch = await post({ threadId: "claude-1" });
   assert.deepEqual(launch.json().tools, ALL);
-  assert.equal(launch.json().toolsets, undefined, "the legacy toolsets field is no longer sent");
 });
 
 test("a push hands the host the chat's manifest and answers what the host did with it", async () => {

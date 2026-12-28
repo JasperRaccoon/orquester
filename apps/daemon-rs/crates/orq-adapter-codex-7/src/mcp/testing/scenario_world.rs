@@ -1753,7 +1753,3 @@ pub async fn write_home_file(path: &str, text: &str) -> Result<()> {
 pub fn out(result: &CallToolResult) -> Value {
     result.structured_content.clone().map_or(Value::Null, Value::Object)
 }
-
-#[cfg(test)]
-#[path = "scenario_world_test.rs"]
-mod scenario_world_test;

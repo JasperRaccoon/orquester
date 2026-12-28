@@ -13,9 +13,7 @@ import type { BoxKind } from "@orquester/api";
 
 import { buildBootstrap } from "../bootstrap/bootstrap.ts";
 import type { BoxBootstrap, BoxProviderAdapter } from "../contracts.ts";
-import { blacksmithRunnerLabel, BLACKSMITH_IMAGES, BLACKSMITH_MAX_LIFETIME_MINUTES, BLACKSMITH_SIZES } from "../github/workflow-template.ts";
 import { CONTAINER_PROVIDERS } from "../service/lifecycle.ts";
-import { BLACKSMITH_ADAPTER } from "./blacksmith.ts";
 import { GPU_PROVIDER_ADAPTERS } from "./gpu-providers.ts";
 import { bootstrapCommand } from "./morph.ts";
 import { base64, cloudbaseInitUserData, userDataFor } from "./vm-common.ts";
@@ -89,24 +87,10 @@ const deliveries: Record<string, Delivery> = {
     payload: (b) => base64(b.cloudInit),
     limit: 65_535,
     source: "Hyperstack docs: base64 cloud-init 'cannot exceed 65,535 bytes'"
-  },
-  blacksmith: {
-    // Only the daemon URL travels (as a workflow_dispatch input); the workflow downloads orq-agent itself.
-    payload: (b) =>
-      JSON.stringify({
-        box_id: BOX_ID,
-        lifetime_minutes: String(BLACKSMITH_MAX_LIFETIME_MINUTES),
-        daemon_url: b.env.ORQ_DAEMON_URL,
-        runner: blacksmithRunnerLabel(BLACKSMITH_SIZES.at(-1)!.id, BLACKSMITH_IMAGES.at(-1)!.id),
-        os: "macos",
-        prepare: "devices"
-      }),
-    limit: 65_535,
-    source: "GitHub workflow_dispatch: 'The maximum payload for inputs is 65,535 characters'"
   }
 };
 
-const ADAPTERS: readonly BoxProviderAdapter[] = [...VM_PROVIDER_ADAPTERS, ...GPU_PROVIDER_ADAPTERS, BLACKSMITH_ADAPTER];
+const ADAPTERS: readonly BoxProviderAdapter[] = [...VM_PROVIDER_ADAPTERS, ...GPU_PROVIDER_ADAPTERS];
 
 test("bootstrap payloads fit documented provider limits with worst-case inputs", () => {
   assert.equal(WORST.daemonUrl.length, 200);

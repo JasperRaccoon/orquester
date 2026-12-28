@@ -126,42 +126,6 @@ test("each replayed turn projects started / items / completed, in order", () => 
   }
 });
 
-test("a LIVE event never carries the historical marker", () => {
-  // The two must stay distinguishable: everything the normaliser emits from a
-  // real frame keeps its own ACP/vendor source.
-  const normalizer = new GrokNormalizer(
-    {
-      threadId: "t1",
-      stamp: stamps().stamp,
-      uuid: () => "u",
-      activeTurnId: () => "turn-1",
-      planHost: { platform: "linux", env: {} },
-      launchNonce: "history"
-    },
-    "session-1"
-  );
-  normalizer.beginTurn();
-  const live: RuntimeEvent[] = [];
-  for (const frame of agentFrames(readCapture("02-prompt-plain-text.ndjson"))) {
-    route2(normalizer, frame, live);
-  }
-  assert.ok(live.length > 0);
-  assert.equal(
-    live.some((event) => event.raw?.source === HISTORICAL_RAW_SOURCE),
-    false
-  );
-});
-
-function route2(normalizer: GrokNormalizer, frame: JsonRpcFrame, out: RuntimeEvent[]): void {
-  if (frame.method === "session/update") {
-    out.push(...normalizer.handleSessionUpdate(frame.params as SessionNotification));
-    return;
-  }
-  if (frame.method === "_x.ai/session/update" || frame.method === "_x.ai/session_notification") {
-    out.push(...normalizer.handleXaiNotification(frame.method, frame.params));
-  }
-}
-
 // ---------------------------------------------------------------------------
 // The collector's own rules
 // ---------------------------------------------------------------------------

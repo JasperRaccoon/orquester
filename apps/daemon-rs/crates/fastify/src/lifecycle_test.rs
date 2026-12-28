@@ -645,15 +645,25 @@ async fn a_client_that_leaves() {
     say.as_there("a client that leaves");
 }
 
-#[rt::test]
+#[rt::test(paused)]
 async fn a_connection_that_stays_silent() {
     let (say, app) = (Say::default(), Fastify::new(FastifyOptions { connection_timeout: 40, ..Default::default() }));
+    // A paused clock stands still while a blocking call runs: no silence passes before the request is in, and then all of it at once.
+    let (request_in, awaited) = std::sync::mpsc::channel::<()>();
+    let held = rt::runtime::blocking(move || {
+        _ = awaited.recv();
+        Ok(())
+    });
+    spawn(held).detach();
     let s = say.clone();
     app.on_timeout(move |r, _| {
         s.say(format!("timeout {}", r.url()));
         async { Ok(()) }
     });
-    app.get("/never", |_, _| async { Ok(Payload::Pending) });
+    app.get("/never", move |_, _| {
+        _ = request_in.send(());
+        async { Ok(Payload::Pending) }
+    });
     app.listen(LOCAL).await.unwrap();
     say.say(exchange(app.server().port(), &get("/never", "")).await);
     app.close().await.unwrap();

@@ -37,8 +37,8 @@ async fn until_waits_for_the_next_such_time_in_the_blocks_time_zone() {
 /// the workflow's own time zone applies when the block names none
 #[rt::test]
 async fn the_workflows_own_time_zone_applies() {
-    let until = node("W", Wait, json!({ "kind": "until", "time": "10:30" }));
-    let wf = workflow("w1", vec![t(), until], vec![edge("T", "W")], json!({ "settings": { "timezone": "UTC" } }));
+    let until = node("W", Wait, json!({ "kind": "until", "time": "12:30" }));
+    let wf = workflow("w1", vec![t(), until], vec![edge("T", "W")], json!({ "settings": { "timezone": "Europe/Madrid" } }));
     let h = harness(vec![wf], execs![]);
     let run_id = h.begin("w1", json!({})).await;
     flush().await;

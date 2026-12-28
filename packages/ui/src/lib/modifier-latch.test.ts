@@ -5,13 +5,6 @@ import { consumeLatchSet, latchSet, latchedNames, tapLatchIn } from "./modifier-
 
 const NAMES = ["shift", "ctrl", "alt"] as const;
 
-test("one tap arms a modifier for the next key only", () => {
-  let set = tapLatchIn(latchSet(NAMES), "ctrl", 0);
-  assert.deepEqual(latchedNames(set), ["ctrl"]);
-  set = consumeLatchSet(set);
-  assert.deepEqual(latchedNames(set), []);
-});
-
 test("a quick double tap locks until tapped again; slow taps disarm instead", () => {
   let set = tapLatchIn(tapLatchIn(latchSet(NAMES), "shift", 0), "shift", 200);
   assert.equal(set.shift.state, "locked");

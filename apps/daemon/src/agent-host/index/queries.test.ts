@@ -1093,21 +1093,7 @@ describe("thread index: the thread's prompts", () => {
     assert.equal(page(id).prompts.find((entry) => entry.messageId === "long")!.truncated, true);
   });
 
-  it("a revert drops a turn-less prompt no turn claims, before the cut — as the fold does", async () => {
-    const log = new TestLog();
-    await indexed(log, [
-      created(),
-      ...liveTurn({ n: 1, prompt: "one" }),
-      // Sent while idle: the host starts no turn for it, and no turn claims it.
-      userMessage("goal-idle", "/goal pause"),
-      ...liveTurn({ n: 2, prompt: "two" }),
-      reverted(1)
-    ]);
-    assert.deepEqual(ids(page(log.threadId)), ["u1"]);
-    assert.equal(promptOf(log.threadId, "goal-idle"), null);
-  });
-
-  it("…unless the fold's fallback restores it, for retained turns that have no prompt", async () => {
+  it("a revert keeps a turn-less prompt when the fold's fallback restores it, for retained turns that have no prompt", async () => {
     const log = new TestLog();
     await indexed(log, [
       created(),

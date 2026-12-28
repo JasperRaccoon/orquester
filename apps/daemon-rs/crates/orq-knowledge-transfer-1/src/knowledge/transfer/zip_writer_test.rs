@@ -73,11 +73,10 @@ async fn a_zip_of_more_files_than_the_plain_format_counts_still_reads_back_last_
     let path = dir.join("many.zip");
     let zip = create(&path, 64 * 1024 * 1024).await;
     let total = 66_000;
-    for i in 0..total {
-        zip.add(&format!("inbox/{i}.done"), if i == total - 1 { b"last" } else { b"" }).await.unwrap();
-    }
-    zip.finish().await.unwrap();
     let last = format!("inbox/{}.done", total - 1);
+    zip.add_many((0..total - 1).map(|i| data(&format!("inbox/{i}.done"), b"")).collect()).await.unwrap();
+    zip.add(&last, b"last").await.unwrap();
+    zip.finish().await.unwrap();
     let (count, files) = read(&path, Some(&last)).await;
     assert_eq!(count, total);
     assert_eq!(files[&last], b"last");

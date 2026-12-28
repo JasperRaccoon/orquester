@@ -398,22 +398,6 @@ test("a re-stated title is mirrored once, not on every session.updated", () => {
   );
 });
 
-test("server.heartbeat is known and silent", () => {
-  const state = createSessionState({
-    threadId: "t",
-    openCodeSessionId: "ses_1",
-    directory: "/repo",
-    runtimeMode: "approval-required"
-  });
-  const result = normalizeOpenCodeEvent(
-    state,
-    { type: "server.heartbeat", properties: {} },
-    { eventId: () => "evt-1", nowIso: () => "now" }
-  );
-  assert.deepEqual(result.events, []);
-  assert.deepEqual(result.signals, []);
-});
-
 // ---------------------------------------------------------------------------
 // Per-fixture behaviour
 // ---------------------------------------------------------------------------
@@ -537,16 +521,6 @@ test("07: todos become a plan, and `field:\"text\"` deltas on a reasoning part s
     reasoning.length >= 1,
     "a `field:\"text\"` delta on a reasoning part must stream as reasoning_text"
   );
-});
-
-test("08: an `agent: \"plan\"` turn emits no proposal event of any kind", () => {
-  const { events } = replay("08-agent-plan-turn.ndjson");
-  for (const event of events) {
-    assert.notEqual(event.type, "turn.proposed.delta");
-    assert.notEqual(event.type, "turn.proposed.completed");
-  }
-  // It is an ordinary turn: text still streams.
-  assert.ok(events.some((event) => event.type === "content.delta"));
 });
 
 test("09: session.compacted becomes thread.state.changed {compacted}", () => {

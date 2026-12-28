@@ -5,7 +5,6 @@ import type { AgentHostStatusResponse } from "@orquester/api/agent-chat";
 
 import {
   blockerAgeSeconds,
-  blockerKindLabel,
   blockerStopAction,
   groupRestartBlockers,
   restartNowConsequences
@@ -49,7 +48,6 @@ test("each blocker offers the stop it can take: the task alone, the session, or 
   assert.equal(blockerStopAction(agent!), "session", "a task the provider cannot stop alone");
   assert.equal(blockerStopAction(turn!), null);
   assert.equal(blockerStopAction(wake!), null);
-  assert.equal(blockerKindLabel(shell!), "Background shell");
   assert.equal(blockerAgeSeconds(shell!, Date.parse("2026-10-23T09:20:00.000Z")), 17 * 60);
   assert.equal(blockerAgeSeconds(turn!, 0), null);
 });

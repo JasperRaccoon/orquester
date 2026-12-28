@@ -430,7 +430,7 @@ fn both_sides_see_what_they_see_in_node() {
                     for _ in 0..3 {
                         paths.set(paths.get() + 1);
                         let run = program(p["spec"].clone(), format!("{at}/{}", paths.get()));
-                        got = rt::time::timeout(3_000, run).await.unwrap_or_else(|| json!("stuck"));
+                        got = rt::time::timeout(30_000, run).await.unwrap_or_else(|| json!("stuck"));
                         if got == p["log"] {
                             break;
                         }

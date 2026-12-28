@@ -1,5 +1,5 @@
-//! The part of apps/daemon/src/agent-profile/preview-reads.test.ts that reads this crate's modules only (all of it is ported with the
-//! service, in `orq-agent-profile-2`).
+//! The part of apps/daemon/src/agent-profile/preview-reads.test.ts that reads this crate's modules only; the rest is ported with the
+//! service, in `orq-agent-profile-2`.
 use super::*;
 use crate::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportStoreOptions};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{PortableItem, ProfileLogger};

@@ -1,6 +1,6 @@
 //! Port of packages/config/src/auth-sessions.test.ts: unknown keys and fields survive, records this build cannot read are kept and never
 //! honoured, and anything that is not a version-1 file is an error.
-use crate::config_pkg::{auth_sessions_path, parse_auth_sessions_file, serialize_auth_sessions_file};
+use crate::config_pkg::{parse_auth_sessions_file, serialize_auth_sessions_file};
 use rt::json::{self, Value};
 use serde_json::json;
 
@@ -16,12 +16,6 @@ fn record(over: Value) -> Value {
     });
     json::spread(record.as_object_mut().unwrap(), &over);
     record
-}
-
-/// lives beside daemon.json
-#[test]
-fn lives_beside_daemon_json() {
-    assert_eq!(auth_sessions_path("/appdir"), "/appdir/daemon/auth-sessions.json");
 }
 
 /// unknown top-level keys and record fields survive a rewrite

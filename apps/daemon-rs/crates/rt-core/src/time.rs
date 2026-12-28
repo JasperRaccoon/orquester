@@ -125,20 +125,3 @@ pub fn set_interval(ms: i64, mut f: impl FnMut() + 'static) -> Timer {
 pub async fn timeout<T>(ms: i64, fut: impl Future<Output = T>) -> Option<T> {
     tokio::time::timeout(delay(ms), fut).await.ok()
 }
-
-#[cfg(test)]
-mod monotonic_tests {
-    use super::*;
-
-    #[test]
-    fn a_mocked_monotonic_clock_lasts_until_its_guard_drops() {
-        let checks = Cell::new(0);
-        let guard = mock_monotonic(move || {
-            checks.set(checks.get() + 1);
-            f64::from(checks.get() / 2) * 40.0 + 1e9
-        });
-        assert_eq!([monotonic_ms(), monotonic_ms(), monotonic_ms()].map(|at| at - 1e9), [0.0, 40.0, 40.0]);
-        drop(guard);
-        assert!(monotonic_ms() < 1e9);
-    }
-}

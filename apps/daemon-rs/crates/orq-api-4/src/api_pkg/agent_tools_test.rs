@@ -25,10 +25,8 @@ fn grant_options_full_access_only_never_workflow_owned_never_cross_project_admin
     }
 }
 
-/// routes
+/// a grant's route encodes its id
 #[test]
-fn routes() {
-    assert_eq!(agent_tools_routes::SETTINGS, "/api/agent-tools");
-    assert_eq!(agent_tools_routes::GRANTS, "/api/agent-tools/grants");
+fn a_grants_route_encodes_its_id() {
     assert_eq!(agent_tools_routes::grant("g/1"), "/api/agent-tools/grants/g%2F1");
 }

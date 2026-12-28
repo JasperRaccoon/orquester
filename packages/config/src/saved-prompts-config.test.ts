@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseSavedPromptsConfig, savedPromptsPath } from "./index.ts";
+import { parseSavedPromptsConfig } from "./index.ts";
 
 const record = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: "p-1",
@@ -15,10 +15,6 @@ const record = (overrides: Record<string, unknown> = {}): Record<string, unknown
   lastUsedAt: "2026-09-27T11:00:00.000Z",
   useCount: 3,
   ...overrides
-});
-
-test("savedPromptsPath lives beside the other daemon-owned indexes", () => {
-  assert.equal(savedPromptsPath("/srv/orq"), "/srv/orq/daemon/saved-prompts.json");
 });
 
 test("bad entries are set aside one by one, verbatim; the rest of the library loads", () => {

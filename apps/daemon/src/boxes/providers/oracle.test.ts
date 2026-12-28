@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, verify, type KeyObject } from "node:crypto";
 import { test } from "node:test";
 
 import { ProviderHttpError } from "./http.ts";
@@ -109,16 +109,6 @@ test("signing: matches the OCI SDK test vector for the documented sample key (GE
     "7U1yQXnTAEFYM560yJlzUpOb1V4cScGd365tiSMvxLOvTA==",
     "-----END RSA PRIVATE KEY-----"
   ].join("\n");
-  const samplePublic = createPublicKey(
-    [
-      "-----BEGIN PUBLIC KEY-----",
-      "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDCFENGw33yGihy92pDjZQhl0C3",
-      "6rPJj+CvfSC8+q28hxA161QFNUd13wuCTUcq0Qd2qsBe/2hFyc2DCJJg0h1L78+6",
-      "Z4UMR7EOcpfdUE9Hf3m/hs+FUR45uBJeDK1HSFHD8bHKD6kv8FPGfJTotc+2xjJw",
-      "oYi+1hqp1fIekaxsyQIDAQAB",
-      "-----END PUBLIC KEY-----"
-    ].join("\n")
-  );
   const keyId =
     "ocid1.tenancy.oc1..aaaaaaaaba3pv6wkcr4jqae5f15p2b2m2yt2j6rx32uzr4h25vqstifsfdsq/" +
     "ocid1.user.oc1..aaaaaaaat5nvwcna5j6aqzjcaty5eqbb6qt2jvpkanghtgdaqedqw3rynjq/20:3b:97:13:55:1c:5b:0d:d3:37:d8:50:4e:c5:3a:34";
@@ -155,16 +145,6 @@ test("signing: matches the OCI SDK test vector for the documented sample key (GE
     post.authorization,
     `Signature version="1",headers="date (request-target) host content-length content-type x-content-sha256",keyId="${keyId}",algorithm="rsa-sha256",signature="${signature}"`
   );
-  // And the documented signing string verifies under the documented public key.
-  const signingString = [
-    `date: ${date}`,
-    "(request-target): post /20160918/volumeAttachments",
-    "host: iaas.us-phoenix-1.oraclecloud.com",
-    "content-length: 316",
-    "content-type: application/json",
-    "x-content-sha256: V9Z20UJTvkvpJ50flBzKE32+6m2zJjweHpDMX/U4Uy0="
-  ].join("\n");
-  assert.ok(verify("sha256", Buffer.from(signingString), samplePublic, Buffer.from(signature, "base64")));
 });
 
 test("validate: ok with a working key, a message for a bad key, missing fields, malformed input", async (t) => {

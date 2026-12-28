@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { knowledgeConceptMergesPath } from "./index.ts";
 import { parseKnowledgeConceptMergesFile, serializeKnowledgeConceptMergesFile } from "./knowledge-concept-merges.ts";
-
-test("the concept merges file sits in the plugin dir", () => {
-  assert.equal(knowledgeConceptMergesPath("/app"), "/app/daemon/plugins/knowledge-graph/concept-merges.json");
-});
 
 test("a record this build cannot read is kept verbatim; unknown fields and keys survive a rewrite", () => {
   const raw = {

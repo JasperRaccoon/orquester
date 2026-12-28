@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-account-refresh.test.ts
 use crate::agent_account_refresh::{
-    ClaudeRefreshedTokens, CodexRefreshedTokens, merge_claude_refreshed_creds, merge_codex_refreshed_tokens, refresh_claude_token, refresh_codex_token,
+    ClaudeRefreshedTokens, CodexRefreshedTokens, merge_claude_refreshed_creds, merge_codex_refreshed_tokens, refresh_claude_token,
     select_accounts_to_refresh, select_held_accounts_to_refresh,
 };
 use indexmap::{IndexMap, IndexSet};
@@ -121,13 +121,6 @@ async fn a_null_expires_at_is_an_unknown_expiry() {
 async fn refresh_claude_token_flags_invalid_grant() {
     let _fetch = answer(400, json!({ "error": "invalid_grant" }));
     assert!(refresh_claude_token("r").await.unwrap().unwrap_err().invalid_grant);
-}
-
-/// refreshCodexToken flags invalid_grant
-#[rt::test]
-async fn refresh_codex_token_flags_invalid_grant() {
-    let _fetch = answer(400, json!({ "error": "invalid_grant" }));
-    assert!(refresh_codex_token("r").await.unwrap().unwrap_err().invalid_grant);
 }
 
 /// mergeCodexRefreshedTokens preserves account_id and overwrites tokens

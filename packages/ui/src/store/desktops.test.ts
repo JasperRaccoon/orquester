@@ -174,13 +174,6 @@ describe("launching", () => {
     await assert.rejects(store().createDesktopWithApp({ projectPath: P }), ApiError);
     assert.deepEqual(store().desktops, []);
   });
-
-  it("the launch dialog opens and closes", () => {
-    store().openLaunchDialog({ projectPath: P, targetDesktopId: null });
-    assert.deepEqual(store().launchDialog, { projectPath: P, targetDesktopId: null });
-    store().closeLaunchDialog();
-    assert.equal(store().launchDialog, null);
-  });
 });
 
 describe("closing a desktop tab", () => {

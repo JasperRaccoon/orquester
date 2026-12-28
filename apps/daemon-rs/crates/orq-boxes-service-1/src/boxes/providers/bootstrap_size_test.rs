@@ -9,12 +9,8 @@
 use crate::boxes::service::lifecycle::CONTAINER_PROVIDERS;
 use orq_api_5::api_pkg::BoxKind;
 use orq_boxes_1::boxes::contracts::{BootstrapInput, BoxBootstrap};
-use orq_boxes_github_1::boxes::github::workflow_template::{
-    BLACKSMITH_IMAGES, BLACKSMITH_MAX_LIFETIME_MINUTES, BLACKSMITH_SIZES, blacksmith_runner_label,
-};
 use orq_boxes_providers_1::boxes::providers::morph::bootstrap_command;
 use orq_boxes_providers_1::boxes::providers::vm_common::{base64, cloudbase_init_user_data, user_data_for};
-use orq_boxes_providers_2::boxes::providers::blacksmith::blacksmith_adapter;
 use orq_boxes_providers_2::boxes::providers::gpu_providers::gpu_provider_adapters;
 use orq_boxes_providers_2::boxes::providers::vm_providers::vm_provider_adapters;
 use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::build_bootstrap;
@@ -62,19 +58,6 @@ fn delivery(provider: &str, b: &BoxBootstrap, kind: BoxKind) -> Option<(String, 
         }
         "vastai" => (b.staged_posix_script.clone().unwrap(), 4048, "vast.ai create-instance: onstart 'is limited to 4048 characters'"),
         "hyperstack" => (base64(&b.cloud_init), 65_535, "Hyperstack docs: base64 cloud-init 'cannot exceed 65,535 bytes'"),
-        // Only the daemon URL travels (as a workflow_dispatch input); the workflow downloads orq-agent itself.
-        "blacksmith" => {
-            let (size, image) = (BLACKSMITH_SIZES.last().unwrap().id, BLACKSMITH_IMAGES.last().unwrap().id);
-            let inputs = json!({
-                "box_id": box_id(),
-                "lifetime_minutes": BLACKSMITH_MAX_LIFETIME_MINUTES.to_string(),
-                "daemon_url": b.env["ORQ_DAEMON_URL"],
-                "runner": blacksmith_runner_label(size.as_str(), image.as_str()),
-                "os": "macos",
-                "prepare": "devices"
-            });
-            (inputs.to_string(), 65_535, "GitHub workflow_dispatch: 'The maximum payload for inputs is 65,535 characters'")
-        }
         _ => return None,
     })
 }
@@ -84,7 +67,7 @@ fn delivery(provider: &str, b: &BoxBootstrap, kind: BoxKind) -> Option<(String, 
 fn bootstrap_payloads_fit_documented_limits() {
     assert_eq!(worst(true, false).daemon_url.len(), 200);
     let mut checked = std::collections::BTreeSet::new();
-    let adapters = vm_provider_adapters().into_iter().chain(gpu_provider_adapters()).chain([blacksmith_adapter()]);
+    let adapters = vm_provider_adapters().into_iter().chain(gpu_provider_adapters());
     for adapter in adapters {
         let id = adapter.id().as_str();
         for tailscale in [true, false] {
@@ -97,5 +80,5 @@ fn bootstrap_payloads_fit_documented_limits() {
             }
         }
     }
-    assert_eq!(checked.len(), 10, "every documented delivery has an adapter: {checked:?}");
+    assert_eq!(checked.len(), 9, "every documented delivery has an adapter: {checked:?}");
 }

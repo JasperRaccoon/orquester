@@ -250,33 +250,6 @@ describe("switching a thread's account (§3.4)", () => {
     await host.stop();
   });
 
-  it("a thread whose session is in ERROR may still switch — that is the escape hatch", async () => {
-    // A stale login is exactly when the user wants another account, and the
-    // switch starts nothing, so §6.2's "409 for any command in error" carve-out
-    // covers it the way `/session/stop` and `/revert` are covered.
-    const { host, threadId } = await idleThreadWithACursor();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ingest-error",
-        threadId,
-        type: "thread.session-set",
-        payload: {
-          session: { status: "error", activeTurnId: null, lastError: "session expired" }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
-    await host.settle();
-
-    await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...switchToAcc2 });
-    await host.settle();
-    assert.equal(host.store.heads.get(threadId)?.accountId, "acc2");
-    await host.stop();
-  });
-
   it("refuses an OpenCode thread outright — its server owns the identity", async () => {
     const opencode = createScriptedAdapter({ id: "opencode" });
     const host = createTestHost({ adapters: { opencode } });

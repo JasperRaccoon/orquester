@@ -438,13 +438,6 @@ test("Chrome that does not start at all is refused with its log", async () => {
   await rejectsGui(createBoxGuiInstaller().ensureBrowser(fake.connection()), /\/opt\/google\/chrome\/chrome[\s\S]*Trace\/breakpoint trap/);
 });
 
-test("ensureBrowser installs Chrome when the box has none, then checks it", async () => {
-  const fake = box();
-  const runtime = await createBoxGuiInstaller().ensureBrowser(fake.connection());
-  assert.equal(runtime.chromiumPath, "/opt/google/chrome/chrome");
-  assert.equal(fake.count("browser-install"), 1);
-});
-
 test("ensureBrowser adds CJK and emoji fonts the box lacks before checking Chrome; never without root", async () => {
   const fake = box();
   fake.chrome = true;

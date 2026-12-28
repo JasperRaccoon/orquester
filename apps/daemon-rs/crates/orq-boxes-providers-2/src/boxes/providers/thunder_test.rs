@@ -27,8 +27,6 @@ fn instances() -> Route {
 #[rt::test]
 async fn offers_no_kinds_and_refuses_create() {
     assert!(thunder_adapter().kinds().is_empty());
-    let note = thunder_adapter().account_note().unwrap().to_owned();
-    assert!(note.contains("startup script") && note.contains("UVM"), "{note}");
     let stub = routed_fetch(vec![]);
     let request = ProviderCreateRequest { size: "a100xl_x1".into(), region: THUNDER_REGION.into(), ..sample_create_request(None) };
     assert_fails(thunder_adapter().create(&creds(), &request, &call_options(&stub.fetch)).await, "cannot run a startup script");

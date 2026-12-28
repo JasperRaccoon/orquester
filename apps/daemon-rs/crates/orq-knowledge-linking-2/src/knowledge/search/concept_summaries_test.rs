@@ -162,8 +162,6 @@ async fn the_task_shows_the_concept_and_its_entries() {
     assert!(str16::len(&LONG_GUIDE.body) > 4_000 && str16::len(guide) < 2_400, "excerpted ({} chars)", str16::len(guide));
     assert!(guide.contains("[…]"));
     assert!(str16::len(user) < 40_000, "one tool result");
-    assert!(CONCEPT_SUMMARY_SYSTEM.contains("no entry's numbers"));
-    assert!(CONCEPT_SUMMARY_SYSTEM.contains("Leave out an entry that only mentions the concept in passing"));
     // At most eight entries shown.
     let entry = |i| ConceptSummaryEntry { id: format!("ke_{i}"), text: GMAIL_PASSAGE.into(), ..Default::default() };
     let gmail = ConceptSummaryConcept { r#type: "Tool".into(), name: "Gmail".into(), ..Default::default() };

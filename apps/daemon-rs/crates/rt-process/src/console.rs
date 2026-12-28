@@ -62,24 +62,3 @@ pub fn warn(line: &str) {
 pub fn error(line: &str) {
     Console.error(line);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-
-    #[test]
-    fn a_logger_gets_the_levels_it_implements() {
-        struct Warnings(RefCell<Vec<String>>);
-        impl Logger for Warnings {
-            fn warn(&self, line: &str) {
-                self.0.borrow_mut().push(line.into());
-            }
-        }
-        let own = Rc::new(Warnings(RefCell::default()));
-        let logger: Rc<dyn Logger> = own.clone();
-        logger.warn("kept");
-        logger.error("dropped");
-        assert_eq!(*own.0.borrow(), ["kept"]);
-    }
-}

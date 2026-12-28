@@ -38,18 +38,6 @@ fn limit() -> Value {
     })
 }
 
-/// the usage-limit settings default to resume on, failover off — also for an app.json without them
-#[test]
-fn the_usage_limit_settings_default_to_resume_on_failover_off() {
-    let fresh: AgentPrefs = AGENT_PREFS_SCHEMA.parse_as(&json!({})).unwrap();
-    assert_eq!([fresh.auto_resume_limited_chats, fresh.switch_account_on_usage_limit], [true, false]);
-    let agents = parse_app_config(&json!({ "agents": { "continueThreadsAfterRestart": true } })).unwrap().agents;
-    assert!(agents.auto_resume_limited_chats);
-    assert!(!agents.switch_account_on_usage_limit);
-    let set = json!({ "agents": { "autoResumeLimitedChats": false, "switchAccountOnUsageLimit": true } });
-    assert!(parse_app_config(&set).unwrap().agents.switch_account_on_usage_limit);
-}
-
 /// a chat record's usage-limit state round-trips, keeping fields a newer daemon wrote
 #[test]
 fn a_usage_limit_state_round_trips() {

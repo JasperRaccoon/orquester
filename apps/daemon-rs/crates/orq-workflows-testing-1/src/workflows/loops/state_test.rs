@@ -1,14 +1,12 @@
 //! Port of apps/daemon/src/workflows/loops/state.test.ts
-use crate::workflows::test_kit::{code_node, has, js, loop_edge, of, t};
+use crate::workflows::test_kit::{code_node, js, loop_edge, of, t};
 use crate::workflows::testing::fakes::{edge, edge_on, node, workflow};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::WorkflowNodeType::*;
 use orq_api_5::api_pkg::{Workflow, WorkflowBlockStatus as Status, WorkflowEdge};
 use orq_config_3::config_pkg::WorkflowLoopSessionMode;
 use orq_workflows_1::workflows::contracts::{PersistedBlockState, PersistedRun};
-use orq_workflows_2::workflows::loops::limit::{
-    LOOP_LIMIT_CHOICES, LoopLimitEnd, LoopLimitFacts, LoopLimitInput, loop_limit_details, loop_limit_error, loop_limit_question,
-};
+use orq_workflows_2::workflows::loops::limit::{LoopLimitEnd, LoopLimitFacts, LoopLimitInput, loop_limit_error};
 use orq_workflows_2::workflows::loops::state::{
     LoopEdge, LoopReset, LoopResetInput, apply_loop_reset, loop_count, loop_edge_taken, loop_feedback_of, loop_limit, loop_namespace,
     node_loop_context, pending_interruptions, settle_interrupted_pass, storage_attempt,
@@ -247,22 +245,12 @@ fn the_loop_context_an_executor_gets() {
     assert_eq!(namespace(None), json!({ "pass": 1 }));
 }
 
-/// the loop-limit gate: its question, the allow / stop choices the gates UI keys on, and Stop's loop_limit failure
+/// Stop at the loop limit fails with loop_limit, naming the edge and its limit
 #[test]
-fn the_loop_limit_gate() {
+fn the_loop_limit_error() {
     let edge: LoopEdge = loop_edge_taken(&def(), "Check", Some("false")).expect("a loop edge");
-    let facts = |limit: i64| LoopLimitFacts { source_name: "Check".into(), target_name: "A".into(), limit };
-    assert_eq!(loop_limit_question(&facts(2)), "Check → A reached its limit (2).");
-    let choices: Vec<_> = LOOP_LIMIT_CHOICES.iter().map(js).collect();
-    let choices: Vec<_> = choices.iter().map(|choice| (choice["id"].as_str(), choice["color"].as_str())).collect();
-    assert_eq!(choices, [(Some("allow"), Some("primary")), (Some("stop"), Some("danger"))]);
-    assert!(loop_limit_details(&facts(2), true).contains("Check fails and its error connection runs"));
-    let details = loop_limit_details(&facts(1), false);
-    assert!(rt::re!(r"already ran 1 loop\. .*Check fails, and with it the run", "").test(&details), "{details}");
-    let input = LoopLimitInput { edge, facts: facts(2) };
+    let input = LoopLimitInput { edge, facts: LoopLimitFacts { source_name: "Check".into(), target_name: "A".into(), limit: 2 } };
     let stopped = js(&loop_limit_error(&input, LoopLimitEnd::Stopped));
     assert_eq!(stopped["kind"], "loop_limit");
-    assert_eq!(stopped["message"], "Check → A reached its limit (2 loops); stopped.");
     assert_eq!(stopped["detail"], json!({ "edgeId": "Check-loop-A", "limit": 2 }));
-    assert!(has(&js(&loop_limit_error(&input, LoopLimitEnd::Expired))["message"], "nobody decided"));
 }

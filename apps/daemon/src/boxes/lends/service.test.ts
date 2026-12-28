@@ -890,8 +890,9 @@ test("failed renewals back off from a minute to 15, a host change looks at once,
   for (const wait of [1, 2, 4, 8, 15, 15]) {
     // Just short of the wait, nothing; at the wait, one more attempt.
     assert.equal(await tick(wait * MIN - 1), calls, `${wait} min`);
-    calls = await tick(1);
-    assert.ok(calls > 0);
+    const next = await tick(1);
+    assert.ok(next > calls, `${wait} min`);
+    calls = next;
   }
   const before = calls;
   assert.equal(await tick(10 * MIN), before, "still 15 minutes apart");

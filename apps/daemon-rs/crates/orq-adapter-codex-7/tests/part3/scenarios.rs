@@ -426,9 +426,6 @@ async fn b_edit_agent_profile_is_an_admin_card_and_writes_what_it_showed() {
 
     let launched = manifest_of(&w, "claude").await;
     assert!(has(&launched["tools"], "edit_agent_profile"));
-    assert!(!has(&launched["tools"], "request_toolset"));
-    let toolset = json!({ "toolset": "agent-profile-editing", "reason": "x" });
-    refused(&uncarded(&w, "claude", "request_toolset", toolset).await, "TOOL_NOT_FOUND");
 
     // A person may not grant it: an approve naming a grant is refused 400, the card stays pending.
     let pending = w.chat("claude", "edit_agent_profile", args);
@@ -494,9 +491,6 @@ async fn c_the_agents_prompts_are_act_the_users_admin_a_workflows_code() {
     let body_of = |id: &str| w.saved_prompts.get(id).map(|prompt| prompt.body);
     add_chat(&w, "claude", &orq, "Prompt librarian", "full-access");
     w.host.user_turn("claude", "Save two prompts for me.");
-    // Nothing to turn on first: the chat's Tools chip has no toolset switch (the route is gone).
-    let toolsets = json!({ "toolsets": { "notes": true } });
-    assert_eq!(user(&w, "PUT", "/api/sessions/claude/agent-tools", Some(toolsets)).await.status, 404);
 
     let checklist =
         json!({ "action": "create", "global": true, "title": "Release checklist", "body": "Check {project} on {branch}.", "tags": ["release"] });
@@ -1133,8 +1127,8 @@ async fn f_a_review_between_two_agents_keeps_its_limits() {
 
 // (h) Workflow-owned and planning chats (§5.4, §5.2 plan rule, §6)
 
-/// "workflow-owned: no Admin tool or request_toolset advertised; Admin calls ADMIN_NOT_AVAILABLE, every card a denial — inherited by the chats it
-/// opens, even after it closes"
+/// "workflow-owned: no Admin tool advertised; Admin calls ADMIN_NOT_AVAILABLE, every card a denial — inherited by the chats it opens, even after it
+/// closes"
 #[rt::test]
 async fn h_a_workflow_owned_chat_gets_no_admin_tools_and_asks_for_nothing() {
     let w = world().await;
@@ -1147,7 +1141,6 @@ async fn h_a_workflow_owned_chat_gets_no_admin_tools_and_asks_for_nothing() {
     assert!(!admin.is_empty());
     let admin_in = |manifest: &Value| rows(&manifest["tools"]).iter().filter(|name| admin.contains(&string(name))).cloned().collect::<Vec<_>>();
     assert_eq!(admin_in(&manifest), [] as [Value; 0], "no Admin tool advertised");
-    assert!(!has(&manifest["tools"], "request_toolset"));
     assert!(has(&manifest["tools"], "create_session"));
     w.host.user_turn("wf", "Do the nightly work.");
     // The user's own workflow in this project.

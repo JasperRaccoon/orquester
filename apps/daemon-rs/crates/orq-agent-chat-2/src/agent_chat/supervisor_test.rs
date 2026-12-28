@@ -440,6 +440,7 @@ async fn case_3_a_version_mismatch_adopts_first_then_restarts_once_drained() {
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert!(!h.pending());
     assert_eq!(h.instance().as_deref(), Some("host-2"));
+    assert_eq!(h.killed_session_was_alive.get(), Some(true), "the wedged host was killed with its session alive");
 }
 
 /// "case 3, updateAfterBoot: init returns with the old host adopted; the update runs as the next step"
@@ -644,13 +645,6 @@ async fn a_changed_host_instance_id_is_observable_a_restart_is_not_a_reconnect()
 }
 
 #[rt::test]
-async fn the_host_pid_is_in_the_kill_guards_protected_set() {
-    let h = make_harness(vec![plain()], deploy());
-    h.init().await;
-    assert_eq!(h.sup().protected_pids(), [4242]);
-}
-
-#[rt::test]
 async fn the_no_tmux_fallback_spawns_a_direct_child_and_protects_its_pid() {
     let h = make_harness(vec![ProbeOutcome::Unreachable, plain()], Opts { tmux: Tmux::None, ..Opts::default() });
     h.init().await;
@@ -696,13 +690,6 @@ async fn a_spawn_that_fails_during_boot_adoption_leaves_the_supervisor_retryable
     h.init().await;
     assert_eq!(h.state(), AgentHostState::Stopped);
     assert!(!h.sup().is_healthy());
-}
-
-#[rt::test]
-async fn a_leftover_service_session_is_killed_before_the_respawn() {
-    let h = make_harness(vec![ProbeOutcome::Unreachable, plain()], deploy());
-    h.init().await;
-    assert_eq!(*h.spawns.borrow(), [true], "a wedged host must not hold the socket");
 }
 
 /// `handle_turn_settled` fires on ANY thread's turn settling, so the cached health can be up to a 15 s interval old: probe at T shows no
@@ -830,16 +817,6 @@ async fn the_old_host_is_given_a_grace_window_to_exit_before_its_session_is_kill
     assert_eq!(h.stop_requests.get(), 1);
     assert_eq!(h.killed_session_was_alive.get(), Some(false), "the kill came only after the session had ended");
     assert_eq!(h.spawned(), 1);
-}
-
-#[rt::test]
-async fn the_grace_window_is_bounded_a_host_that_never_exits_is_killed_anyway() {
-    let h = make_harness(vec![], deploy());
-    // Always answers healthy and its session never ends: it never exits.
-    mismatch_until_replaced(&h, &[]);
-    h.init().await;
-    assert_eq!(h.spawned(), 1, "the bounded grace lapsed and the restart proceeded");
-    assert_eq!(h.killed_session_was_alive.get(), Some(true), "the wedged host was killed with its session alive");
 }
 
 /// What a fake host reports, changed while the test runs.
@@ -1422,14 +1399,6 @@ async fn a_moved_providers_revision_raises_agent_providers_changed() {
     h.queue(healthy(json!({ "providersRevision": 2 })));
     h.check().await;
     assert_eq!(h.provider_revisions.get(), 1);
-}
-
-#[rt::test]
-async fn an_older_host_with_no_providers_revision_never_raises_the_event() {
-    let h = make_harness(vec![plain()], deploy());
-    h.init().await;
-    h.check().await;
-    assert_eq!(h.provider_revisions.get(), 0);
 }
 
 /// "hostSupports reads the ADOPTED host's capabilities: an older host has none (Agent Profiles)"

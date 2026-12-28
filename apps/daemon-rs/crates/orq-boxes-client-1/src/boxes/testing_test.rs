@@ -1,7 +1,7 @@
 //! The double itself: what the ported tests of other crates rely on.
 use super::*;
 use orq_api_5::api_pkg::{BoxFsMkdirParams, BoxNoParams, box_methods};
-use orq_boxes_1::boxes::contracts::{BoxConnectionExt, BoxProcessExt};
+use orq_boxes_1::boxes::contracts::BoxConnectionExt;
 use serde_json::json;
 
 #[rt::test]
@@ -12,11 +12,14 @@ async fn files_tars_and_requests() {
     let mkdir = BoxFsMkdirParams { path: format!("{root}/watched"), ..Default::default() };
     connection.request(box_methods::FsMkdir, mkdir, BoxRequestOptions::default()).await.unwrap();
     let changed: Deferred<Value> = Deferred::new();
-    let change = changed.clone();
+    let (change, unpacked) = (changed.clone(), format!("{root}/watched/a"));
     connection.on_event(
         "fs.change",
         Rc::new(move |data| {
-            change.resolve(data.clone());
+            // The platform's watcher may report another path first.
+            if data["changes"][0]["path"] == unpacked {
+                change.resolve(data.clone());
+            }
         }),
     );
     let watch = BoxFsWatchParams { watch_id: "w".into(), path: format!("{root}/watched"), recursive: false, ignore: None };
@@ -43,38 +46,4 @@ async fn files_tars_and_requests() {
     let error = connection.request(box_methods::SysInfo, BoxNoParams {}, BoxRequestOptions::default()).await.unwrap_err();
     assert_eq!((error.code(), error.message()), (Some("BOX_NOT_CONNECTED"), "Box is not connected"));
     assert_eq!(connection.calls.borrow().iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), ["fs.mkdir", "fs.watch", "fs.stat", "fs.stat"]);
-}
-
-#[rt::test]
-async fn processes_and_ports() {
-    let connection = local_box_connection(LocalBoxConnectionOptions { drop_channels_on_disconnect: true, ..Default::default() });
-    let env = IndexMap::from([("GREETING".to_owned(), "hi".to_owned())]);
-    let options = BoxExecOptions { command: "cat; echo $GREETING; exit 4".into(), env: Some(env), shell: Some(true), ..Default::default() };
-    let process = connection.exec(options).unwrap();
-    let exited: Deferred<Option<i64>> = Deferred::new();
-    let exit = exited.clone();
-    process.once_exit(move |code, _| {
-        exit.resolve(code);
-    });
-    process.stdin().end_with("in ");
-    assert_eq!(process.stdout().collect_text().await.unwrap(), "in hi\n");
-    assert_eq!(exited.promise().await, Some(4));
-
-    let echo = create_server(ServerOptions::default(), |client| {
-        client.pipe(client);
-    });
-    echo.listen((0, "127.0.0.1")).await.unwrap();
-    let forward = connection.forward_to_host(echo.port(), BoxForwardToHostOptions::default()).await.unwrap();
-    let client = connection.open_tcp(forward.host_port(), None).await.unwrap();
-    // Not half-open, as in TS: the answer is read before the end.
-    client.write("ping");
-    assert_eq!(client.once_data().await.unwrap(), "ping");
-    client.destroy();
-    forward.close().await.unwrap();
-
-    let channel = connection.open_channel(BoxChannelSpec::Tcp { host: None, port: echo.port() }).await.unwrap();
-    connection.set_connected(false);
-    assert!(channel.destroyed());
-    connection.set_connected(true);
-    assert_eq!(connection.open_channel(BoxChannelSpec::Ssh).await.unwrap_err().code(), Some("UNKNOWN_CHANNEL"));
 }

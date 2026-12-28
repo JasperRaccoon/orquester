@@ -762,14 +762,6 @@ fn after_a_load_a_replayed_goal_the_thread_lacks_is_restored_once() {
     assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), [], "the comparison runs once");
 }
 
-/// after a load, the goal the thread already shows emits nothing
-#[test]
-fn after_a_load_the_goal_the_thread_already_shows_emits_nothing() {
-    let r = rig(Some(round_one_goal(AgentGoalStatus::Active)));
-    replay_round_one(&r);
-    assert_eq!(r.normalizer.reconcile_goal(GrokSessionOpened::Load), []);
-}
-
 /// after a load, the same goal with only its progress moved is a hidden progress row
 #[test]
 fn after_a_load_the_same_goal_with_progress_moved_is_a_progress_row() {

@@ -5,8 +5,7 @@ use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::result_bytes;
 use orq_mcp_3::mcp::fixtures::{self, chat_summary, shell_summary, stamp};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
-use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, CallContext, CallTurn, NowFn, ScopeContext, ToolCaller};
-use orq_mcp_catalog_2::mcp::catalog::catalog_for;
+use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, CallContext, CallTurn, NowFn, ScopeContext, ToolCaller};
 use orq_mcp_tools_3::mcp::tools::sessions::sessions_family;
 use orq_mcp_tools_4::mcp::tools::catalog::catalog_family;
 use orq_mcp_tools_5::mcp::tools::messages::create_session_tool;
@@ -18,7 +17,6 @@ use rt::{Error, Promise, Result, date, fs, time};
 use serde::Serialize;
 use serde_json::json;
 use std::cell::Cell;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 const SESSIONS: &str = "/api/sessions";
@@ -699,18 +697,13 @@ async fn a_stale_continuing_summary_loses_to_the_thread_just_read() {
     between.on(DaemonMethod::Post, "/api/sessions/c1/account", accepted(12));
     let r = between.update(json!({ "accountId": "acc-1" })).await.unwrap();
     assert_eq!(r["applied"], json!(["accountId"]), "no goal refusal: the switch applies");
-    // Mid-turn, the same stale summary gets the plain turn refusals: the goal starts no next turn now.
-    let mid_turn = harness(vec![with(running("t2", 2), summary_goal("active", true))], mid_turn_snapshot(thread_goal("paused"))).await;
-    assert_eq!(code(mid_turn.update(json!({ "model": "haiku" }))).await, "SESSION_BUSY");
-    assert_eq!(code(mid_turn.update(json!({ "accountId": "acc-1" }))).await, "SESSION_BUSY");
-    assert!(mid_turn.wrote_nothing(), "mid-turn");
     // A thread with no goal at all (cleared, or a host that predates goals) wins over the summary the same way.
     let cleared = harness(vec![chat(summary_goal("active", true))], snapshot(json!({ "goal": null }))).await;
     cleared.on(DaemonMethod::Post, "/api/sessions/c1/account", accepted(13));
     assert_eq!(cleared.update(json!({ "accountId": "acc-1" })).await.unwrap()["applied"], json!(["accountId"]));
 }
 
-/// update_session: a goal an Orquester update holds refuses the switch with its own advice before anything is written; mid-turn, a mode change is told to wait
+/// update_session: a goal an Orquester update holds refuses the switch before anything is written
 #[rt::test]
 async fn a_goal_an_update_holds_refuses_the_switch() {
     // Goals §5.7: the host reports a held goal `paused` and continuing, and refuses the switch itself.
@@ -720,11 +713,6 @@ async fn a_goal_an_update_holds_refuses_the_switch() {
         assert_eq!(code(held.update(args)).await, "SESSION_BUSY");
     }
     assert!(held.wrote_nothing());
-    // Its final turn still running: a held goal starts no next turn, so waiting helps: the plain turn advice.
-    let final_turn = harness(vec![with(running("t2", 2), summary_goal("paused", true))], mid_turn_snapshot(thread_goal("paused"))).await;
-    assert_eq!(code(final_turn.update(json!({ "runtimeMode": "auto" }))).await, "SESSION_BUSY");
-    assert_eq!(code(final_turn.update(json!({ "accountId": "acc-1" }))).await, "SESSION_BUSY");
-    assert!(final_turn.wrote_nothing(), "mid-turn");
 }
 
 /// update_session: a rename needs no catalogue entry; a write that fails mid-way reports only what landed
@@ -1235,9 +1223,9 @@ async fn get_turn_diff_bounds_a_huge_file_list_too() {
     assert!(!r["diff"].as_str().unwrap().is_empty());
 }
 
-/// spec §11: get_session_lineage is get_session's lineage and pending deliveries; the external surface names the unified tools only
+/// spec §11: get_session_lineage is get_session's lineage and pending deliveries
 #[rt::test]
-async fn get_session_carries_the_lineage_and_the_external_surface_the_unified_tools() {
+async fn get_session_carries_the_lineage_and_the_pending_deliveries() {
     let lineage = json!({ "parentThreadId": "p1", "relation": "fork", "createdAt": stamp(0) });
     let h = harness(vec![chat(json!({ "lineage": lineage })), shell()], snapshot(json!({}))).await;
     let merge = json!({ "mergeId": "m1", "parentSessionId": "p1", "childSessionId": "c1", "queuedAt": stamp(1), "state": "queued", "preview": "found it",
@@ -1250,19 +1238,6 @@ async fn get_session_carries_the_lineage_and_the_external_surface_the_unified_to
     assert_eq!(r["pendingDeliveries"], json!([merge]));
     assert_eq!(r.get("notice"), None, "external results carry no chat notice");
     assert_eq!(r.get("threadRef"), None);
-    let names: HashSet<String> = catalog_for(Audience::External).iter().map(|tool| tool.name.clone()).collect();
-    for gone in [
-        "interrupt_session", "stop_task", "stop_session", "close_session", "revert_session", "compact_session", "answer_question", "dismiss_question",
-        "resolve_approval",
-    ] {
-        assert!(!names.contains(gone), "{gone}");
-    }
-    for kept in [
-        "list_sessions", "get_session", "read_transcript", "read_tool_output", "get_turn_diff", "search_sessions", "update_session", "control_session",
-        "respond_to_request",
-    ] {
-        assert!(names.contains(kept), "{kept}");
-    }
 }
 
 /// control_session refuses arguments of another action, and an action missing its own

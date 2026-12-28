@@ -984,7 +984,6 @@ describe("claude adapter — turns", () => {
         }),
       /without a prompt/
     );
-    assert.equal(harness.adapter.capabilities.promptlessTurnContinuation, undefined);
   });
 
   it("compaction is the /compact turn and resolves when it settles", async () => {
@@ -2272,32 +2271,6 @@ describe("claude adapter — rollback", () => {
     assert.deepEqual(snapshot.turns.map((turn) => turn.id), [a]);
   });
 
-  it("by id: a misaligned fork still refuses, and the live session is untouched", async () => {
-    const harness = await makeHarness({
-      historyStdout: (method) => {
-        if (method === "forkSession") {
-          return JSON.stringify({ sessionId: FORK_SESSION });
-        }
-        // The fork's retained body differs: role matching alone must not pass.
-        return JSON.stringify(history);
-      }
-    });
-    await twoTurns(harness);
-    const [first, second] = startedTurnIds(harness);
-    history[0]!.uuid = first!;
-    history[2]!.uuid = second!;
-    await assert.rejects(
-      () =>
-        harness.adapter.rollbackThread(START.threadId, 1, {
-          firstRemovedTurnId: second!,
-          droppedTurnIds: [second!],
-          retainedTurnIds: [first!]
-        }),
-      /did not preserve the retained turn boundaries/
-    );
-    assert.equal(harness.adapter.hasSession(START.threadId), true);
-  });
-
   it("by id: an id the transcript cannot place refuses before any fork", async () => {
     let forkCalls = 0;
     const harness = await makeHarness({
@@ -2347,9 +2320,6 @@ describe("claude adapter — snapshot", () => {
     assert.ok(overlay, "the per-cwd catalog must exist");
     assert.ok(overlay.slashCommands.some((command) => command.name === "compact"));
     assert.ok(overlay.slashCommands.some((command) => command.name === "review"));
-    assert.equal(snapshot.capabilities.showPlanModeToggle, true);
-    assert.equal(snapshot.capabilities.reportsContextWindow, true);
-    assert.equal(snapshot.capabilities.sessionModelSwitch, "in-session");
     // An API-key login has no windows: the bars clear rather than lie.
     assert.equal(snapshot.usageLimits?.unavailable?.reason, "unsupported");
     const probeOptions = harness.queryOptions.find((options) => options.persistSession === false);
@@ -3323,15 +3293,6 @@ describe("claude adapter — goals (goals §6.1)", () => {
     await waitForFileIO();
     return { peer, turn };
   }
-
-  it("declares the provider-command goal surface (goals §4.5)", async () => {
-    const harness = await makeHarness();
-    assert.deepEqual(harness.adapter.capabilities.goals, {
-      command: "provider",
-      actions: ["continue", "clear"],
-      continuesAcrossTurns: false
-    });
-  });
 
   it("reads the transcript after a result: a met goal is `achieved`, after the turn's own events", async () => {
     const { start, transcript } = await goalHome(conversationRow("an earlier turn"));

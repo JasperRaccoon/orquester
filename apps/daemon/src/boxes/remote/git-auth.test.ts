@@ -256,30 +256,28 @@ test("a temporary box gets no identity, and a sign request is refused", async ()
   }
 });
 
-for (const type of ["ed25519", "rsa"] as const) {
-  test(`ssh-keygen -Y sign through the agent is refused (${type})`, async () => {
-    const dir = await mkdtemp(join(tmpdir(), "orq-git-auth-"));
+test("ssh-keygen -Y sign through the agent is refused", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-git-auth-"));
+  try {
+    const key = await keypair(dir, "acme", "ed25519");
+    const hub = register({ acme: account("acc-1", key) });
+    const { path, server } = await agentSocket(dir, hub, { boxId: "box-1", record: projectRecord("acme") });
     try {
-      const key = await keypair(dir, "acme", type);
-      const hub = register({ acme: account("acc-1", key) });
-      const { path, server } = await agentSocket(dir, hub, { boxId: "box-1", record: projectRecord("acme") });
-      try {
-        // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must
-        // refuse an SSHSIG blob (it is no user-authentication request).
-        const pubOnly = join(dir, "box-key.pub");
-        await writeFile(pubOnly, `${key.publicKey}\n`);
-        const data = join(dir, "data.txt");
-        await writeFile(data, "a commit to sign\n");
-        await assert.rejects(exec("ssh-keygen", ["-Y", "sign", "-f", pubOnly, "-n", "git", data], { env: { ...process.env, SSH_AUTH_SOCK: path } }));
-        await assert.rejects(readFile(`${data}.sig`), { code: "ENOENT" });
-      } finally {
-        server.close();
-      }
+      // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must
+      // refuse an SSHSIG blob (it is no user-authentication request).
+      const pubOnly = join(dir, "box-key.pub");
+      await writeFile(pubOnly, `${key.publicKey}\n`);
+      const data = join(dir, "data.txt");
+      await writeFile(data, "a commit to sign\n");
+      await assert.rejects(exec("ssh-keygen", ["-Y", "sign", "-f", pubOnly, "-n", "git", data], { env: { ...process.env, SSH_AUTH_SOCK: path } }));
+      await assert.rejects(readFile(`${data}.sig`), { code: "ENOENT" });
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      server.close();
     }
-  });
-}
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Real OpenSSH: a throwaway sshd on loopback
@@ -658,61 +656,18 @@ test("host-key signatures verify for ed25519, RSA and ECDSA keys (real ssh-keyge
 // ---------------------------------------------------------------------------
 
 test("git.credential answers nothing for every operation, host and box", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orq-git-auth-"));
-  try {
-    const key = await keypair(dir, "acme", "ed25519");
-    const hub = register({ acme: account("acc-1", key) });
-    // Stand-in for `orq-agent git-credential <op>`: forwards stdin to the "host" over a socket
-    // and prints the answer, as the real helper does over its box link.
-    const socketPath = join(dir, "credential.sock");
-    let context: BoxRequestContext = { boxId: "box-1", record: projectRecord("acme") };
-    const server = createServer({ allowHalfOpen: true }, (socket) => {
-      let body = "";
-      socket.on("data", (chunk) => (body += String(chunk)));
-      socket.on("end", () => {
-        const { operation, input } = JSON.parse(body) as { operation: "get" | "store" | "erase"; input: string };
-        void hub.credential(context, { operation, input }).then(({ output }) => socket.end(output));
-      });
-    });
-    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-    const helper = join(dir, "helper.mjs");
-    await writeFile(
-      helper,
-      [
-        'import { createConnection } from "node:net";',
-        "let input = '';",
-        "process.stdin.on('data', (c) => (input += c));",
-        "process.stdin.on('end', () => {",
-        `  const socket = createConnection(${JSON.stringify(socketPath)}, () => socket.end(JSON.stringify({ operation: process.argv[2], input })));`,
-        "  socket.pipe(process.stdout);",
-        "});"
-      ].join("\n")
-    );
-    const env = { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
-    const fill = (input: string) =>
-      new Promise<{ code: number | null; stdout: string }>((resolve) => {
-        const child = spawn("git", ["-c", "credential.helper=", "-c", `credential.helper=!node ${helper}`, "credential", "fill"], { env, cwd: dir });
-        let stdout = "";
-        child.stdout.on("data", (chunk) => (stdout += String(chunk)));
-        child.on("exit", (code) => resolve({ code, stdout }));
-        child.stdin.end(input);
-      });
-    try {
-      for (const input of ["protocol=https\nhost=github.com\npath=octo/app.git\n\n", "protocol=https\nhost=github.com\nusername=octo\n\n", "protocol=https\nhost=gitlab.com\n\n"]) {
-        const answer = await fill(input);
-        assert.notEqual(answer.code, 0);
-        assert.doesNotMatch(answer.stdout, /password=/);
-      }
-      context = { boxId: "box-2", record: temporaryRecord() };
-      assert.notEqual((await fill("protocol=https\nhost=github.com\n\n")).code, 0);
+  const acme = { ...account("acc-1", { keyPath: "/keys/acme", publicKey: "ssh-ed25519 AAAA" }), token: "ghp_planted" };
+  const hub = register({ acme });
+  const contexts: BoxRequestContext[] = [
+    { boxId: "box-1", record: projectRecord("acme") },
+    { boxId: "box-2", record: temporaryRecord() }
+  ];
+  for (const context of contexts) {
+    for (const input of ["protocol=https\nhost=github.com\npath=octo/app.git\n\n", "protocol=https\nhost=github.com\nusername=octo\n\n", "protocol=https\nhost=gitlab.com\n\n"]) {
       for (const operation of ["get", "store", "erase"] as const) {
-        assert.deepEqual(await hub.credential({ boxId: "box-1", record: projectRecord("acme") }, { operation, input: "protocol=https\nhost=github.com\n" }), { output: "" });
+        assert.deepEqual(await hub.credential(context, { operation, input }), { output: "" }, `${context.boxId} ${operation} ${input}`);
       }
-    } finally {
-      server.close();
     }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
   }
 });
 

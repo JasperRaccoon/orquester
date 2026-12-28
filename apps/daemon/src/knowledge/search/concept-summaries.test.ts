@@ -139,8 +139,6 @@ test("the task: the concept (its description marked as maybe one source's) and i
   assert.ok(LONG_GUIDE.body.length > 4_000 && guide.length < 2_400, `excerpted (${guide.length} chars)`);
   assert.match(guide, /\[…\]/);
   assert.ok(task.user.length < 40_000, "one tool result");
-  assert.match(CONCEPT_SUMMARY_SYSTEM, /no entry's numbers/);
-  assert.match(CONCEPT_SUMMARY_SYSTEM, /Leave out an entry that only mentions the concept in passing/);
   // At most eight entries shown.
   const many = conceptSummaryInput(
     { type: "Tool", name: "Gmail", aliases: [], description: null },

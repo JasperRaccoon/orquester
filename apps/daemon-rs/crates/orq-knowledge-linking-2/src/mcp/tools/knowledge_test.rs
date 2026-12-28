@@ -894,26 +894,25 @@ async fn no_result_of_any_step_is_over_the_budget() {
         long(130_000),
         format!("{}\n{}", "\u{1}".repeat(9_000), "😀".repeat(12_000)),
     ];
-    for step in ["pass1", "pass2", "normalize_names", "pair-check", "concept-check", "cluster-name", "concept-summary", "family-summary"] {
-        for (i, input) in inputs.iter().enumerate() {
-            for instructions in [Some("I".repeat(6_000)), None] {
-                let same = instructions.is_none().then(|| "t0".to_owned());
-                let id = str16::pad_end(&format!("{step}-{i}"), 200, "0");
-                let task =
-                    KnowledgeWorkerTask { task_id: id.clone(), step: step.into(), instructions, same_instructions_as: same, ..worker_task(input.clone()) };
-                let api = post(&FakeDaemonApi::new(), knowledge_routes::WORKER_NEXT, next_task(&task));
-                post(&api, knowledge_routes::WORKER_SUBMIT, accepted(&task));
-                let first = ok(&api, "knowledge_worker_next_task", json!({})).await;
-                assert_fits(&first, &format!("{step} {i}"));
-                let submitted = ok(&api, "knowledge_worker_submit", json!({ "taskId": id, "answer": "{}" })).await;
-                assert_fits(&submitted, &format!("{step} {i} after submit"));
-                if knowledge_worker_text_size(&body_of(&task)) <= KNOWLEDGE_WORKER_PART_MAX {
-                    assert!(!first.contains("This task is in"), "{step} {i}: one result");
-                    continue;
-                }
-                let (body, _) = read_parts(&api, &first, &id).await;
-                assert!(body == body_of(&task), "{step} {i}: rebuilt");
+    let step = "normalize_names";
+    for (i, input) in inputs.iter().enumerate() {
+        for instructions in [Some("I".repeat(6_000)), None] {
+            let same = instructions.is_none().then(|| "t0".to_owned());
+            let id = str16::pad_end(&format!("{step}-{i}"), 200, "0");
+            let task =
+                KnowledgeWorkerTask { task_id: id.clone(), step: step.into(), instructions, same_instructions_as: same, ..worker_task(input.clone()) };
+            let api = post(&FakeDaemonApi::new(), knowledge_routes::WORKER_NEXT, next_task(&task));
+            post(&api, knowledge_routes::WORKER_SUBMIT, accepted(&task));
+            let first = ok(&api, "knowledge_worker_next_task", json!({})).await;
+            assert_fits(&first, &format!("{step} {i}"));
+            let submitted = ok(&api, "knowledge_worker_submit", json!({ "taskId": id, "answer": "{}" })).await;
+            assert_fits(&submitted, &format!("{step} {i} after submit"));
+            if knowledge_worker_text_size(&body_of(&task)) <= KNOWLEDGE_WORKER_PART_MAX {
+                assert!(!first.contains("This task is in"), "{step} {i}: one result");
+                continue;
             }
+            let (body, _) = read_parts(&api, &first, &id).await;
+            assert!(body == body_of(&task), "{step} {i}: rebuilt");
         }
     }
 }

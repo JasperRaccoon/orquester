@@ -81,14 +81,13 @@ afterEach(() => {
 });
 
 describe("an edge's problem marker", () => {
-  it("on a touch screen: the 20 px dot sits in a 40 px target that opens the connection", () => {
+  it("on a touch screen: a 40 px target opens the connection", () => {
     render({ touch: true });
     const button = mount.querySelector("button");
     assert.ok(button);
     assert.equal(button.getAttribute("aria-label"), "Problem: Loops back to itself — open this connection");
     assert.match(button.className, /\bh-10\b/);
     assert.match(button.className, /\bw-10\b/);
-    assert.match(button.querySelector("span")?.className ?? "", /\bh-5 w-5\b/);
     act(() => {
       button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
     });

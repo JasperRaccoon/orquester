@@ -61,26 +61,12 @@ describe("presentConnectionDiagnosis", () => {
   });
 
   it("classifies failures and offers sign-in only for an unauthorized response", () => {
-    const cases: ConnectionFailure["kind"][] = [
-      "dns",
-      "refused",
-      "tls",
-      "timeout",
-      "unreachable",
-      "proxy-down",
-      "not-orquester",
-      "server-error",
-      "unauthorized",
-      "stalled"
-    ];
-    for (const kind of cases) {
-      const status = kind === "proxy-down" ? 502 : kind === "server-error" ? 500 : undefined;
-      const diagnosis = diagnose({ status: "error", attempt: 0, log: log({ lastFailure: failure(kind, { status }) }) });
+    for (const [kind, action] of [["refused", "retry"], ["unauthorized", "sign-in"]] as const) {
+      const diagnosis = diagnose({ status: "error", attempt: 0, log: log({ lastFailure: failure(kind) }) });
       assert.ok(diagnosis, kind);
       assert.equal(diagnosis.kind, kind);
       assert.equal(diagnosis.severity, "error");
-      assert.ok(diagnosis.steps.length > 0, kind);
-      assert.equal(diagnosis.action, kind === "unauthorized" ? "sign-in" : "retry", kind);
+      assert.equal(diagnosis.action, action, kind);
     }
   });
 

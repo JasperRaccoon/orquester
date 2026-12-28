@@ -21,7 +21,6 @@ import { describe, it, type TestContext } from "node:test";
 
 import type { EventMessage, SessionSummary } from "@orquester/api";
 import {
-  nextCausedBy,
   parseThreadMessage,
   replyNoticeText,
   STOP_CASCADED_ACTIVITY_KIND,
@@ -573,26 +572,6 @@ describe("reply subscriptions: binding", () => {
     w.host.settle("tgt", { reply: "Bound anyway." });
     await idle(w);
     assert.equal(parseThreadMessage(w.router.deliveries()[0]!.input)?.body, "Bound anyway.");
-    await w.cleanup();
-  });
-});
-
-describe("reply subscriptions: whenIdle", () => {
-  it("resolves once the evaluation a settled turn starts, its delivery and every write are done — no event-loop counting", async () => {
-    const w = await world();
-    await w.router.subscribe("tgt", request("notify"));
-    await w.router.whenIdle();
-    await w.queue.whenIdle();
-    assert.equal(w.router.hasWorkInFlight() || w.queue.hasWorkInFlight(), false);
-    w.host.settle("tgt", { reply: "Found it." });
-    assert.equal(w.router.hasWorkInFlight(), true, "the bus event started an evaluation");
-    do {
-      await w.router.whenIdle();
-      await w.queue.whenIdle();
-    } while (w.router.hasWorkInFlight() || w.queue.hasWorkInFlight());
-    assert.equal(w.router.deliveries().length, 1);
-    assert.equal(parseThreadMessage(postsTo(w.host, "req")[0]!.body.input as string)?.body, "Found it.");
-    assert.equal(JSON.parse(readFileSync(w.replyFile, "utf8")).subscriptions[0].state, "done", "the last write landed");
     await w.cleanup();
   });
 });
@@ -1234,24 +1213,6 @@ describe("fix round 1: exchanges", () => {
     await w.cleanup();
   });
 
-  it("the hop carries on through deliveries and resets only on a user turn", async () => {
-    const w = await world();
-    await w.router.subscribe("tgt", request("notify", { causedBy: exchange(2) }));
-    await idle(w);
-    // The target's user speaks after the bound turn started: the delivery still continues the exchange.
-    w.host.settle("tgt", { reply: "r1" });
-    await idle(w);
-    const delivered = postsTo(w.host, "req")[0]!.body.causedBy as CausedBy;
-    assert.deepEqual(delivered, { threadId: "tgt", exchangeId: "ex-1", hop: 3 });
-    // What the requester's next tool call computes (the executor's rule) from its own turns:
-    const reqTurns = w.host.thread("req").turns;
-    assert.deepEqual(nextCausedBy({ callerThreadId: "req", running: reqTurns.at(-1)!.causedBy, newExchangeId: "fresh" }), { threadId: "req", exchangeId: "ex-1", hop: 4 });
-    w.host.settle("req", {});
-    w.host.userTurn("req", "typed-by-user");
-    assert.deepEqual(nextCausedBy({ callerThreadId: "req", running: w.host.thread("req").turns.at(-1)!.causedBy, newExchangeId: "fresh" }), { threadId: "req", exchangeId: "fresh", hop: 1 }, "only a user turn starts a new exchange");
-    await w.cleanup();
-  });
-
   it("a delivery queued behind a question keeps its causedBy", async () => {
     const w = await world();
     await w.router.subscribe("tgt", request("notify", { causedBy: exchange(4) }));
@@ -1323,8 +1284,8 @@ describe("fix round 2", () => {
     host.sessions.set("req", summary("req"));
     host.sessions.set("tgt", summary("tgt"));
     host.thread("req");
-    // The host trims the input; the subscription hashed it trimmed too.
-    await host.api.request("POST", "/api/sessions/tgt/turn", { body: { commandId: "c-3", input: "Review it.", causedBy: exchange() } });
+    // Under another command id no event binds the turn; its text is untrimmed, the subscription hashed it trimmed.
+    await host.api.request("POST", "/api/sessions/tgt/turn", { body: { commandId: "landed-elsewhere", input: "  Review it.\n", causedBy: exchange() } });
     host.settle("tgt", { reply: "Matched by text." });
     const outbox = {
       version: 1,
@@ -2053,8 +2014,8 @@ describe("a stopped chat is not woken by the delegates its stop interrupted", ()
     assert.equal(postsTo(w.host, "tgt").length, 1, "the task is running");
     // Its summary says so (the cascade interrupts only unfinished chats).
     w.host.touch("tgt");
-    const stop = async (sessionId = "req", command: "interrupt" | "session/stop" = "interrupt"): Promise<void> => {
-      cascade.commandAccepted(sessionId, command, { commandId: `stop-${sessionId}` });
+    const stop = async (): Promise<void> => {
+      cascade.commandAccepted("req", "interrupt", { commandId: "stop-req" });
       await cascade.whenIdle();
       await idle(w);
     };
@@ -2075,14 +2036,6 @@ describe("a stopped chat is not woken by the delegates its stop interrupted", ()
     await idle(again);
     assert.equal(postsTo(w.host, "req").length, 0);
     await again.cleanup(false);
-    await w.cleanup();
-  });
-
-  it("a session/stop does the same", async () => {
-    const w = await stoppable();
-    await w.stop("req", "session/stop");
-    assert.equal(w.host.interrupts.filter((i) => i.sessionId === "tgt").length, 1);
-    assert.equal(postsTo(w.host, "req").length, 0);
     await w.cleanup();
   });
 

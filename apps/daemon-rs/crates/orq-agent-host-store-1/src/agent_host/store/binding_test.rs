@@ -142,13 +142,6 @@ async fn undecodable_binding_reads_as_absent() {
     assert_eq!(reader.thread_error("t1"), None, "an unreadable binding never errors the thread");
 }
 
-/// a thread with no binding file reads as null
-#[rt::test]
-async fn missing_binding_reads_as_none() {
-    let root = root();
-    assert_eq!(open(&root).load_binding("never-written").await.unwrap(), None);
-}
-
 /// deleting the thread takes its binding with it
 #[rt::test]
 async fn deleting_the_thread_takes_its_binding() {

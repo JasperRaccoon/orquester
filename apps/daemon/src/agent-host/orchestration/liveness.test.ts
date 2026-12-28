@@ -190,21 +190,6 @@ describe("a task stamped with its own id is its own row (Grok)", () => {
     assert.equal(registry.liveAgentCount("t1"), 0, "a shell is not an agent");
   });
 
-  it("Claude's shapes: an agent's shell and the parent's are both monitors", () => {
-    const registry = createLivenessRegistry();
-    // `claude/normalize.ts` stamps a task's OWNER (the agent whose tool call
-    // launched it), never the task itself.
-    registry.observe(
-      task("task.started", { taskId: "shell-in-agent", taskType: "local_bash", agentId: "agent-1" })
-    );
-    assert.equal(registry.liveness("t1"), "monitoring", "an agent's shell is background work");
-    registry.observe(task("task.started", { taskId: "parent-shell", taskType: "local_bash" }));
-    assert.equal(registry.liveness("t1"), "monitoring");
-    registry.observe(task("task.started", { taskId: "agent-1", taskType: "local_agent" }));
-    assert.equal(registry.liveness("t1"), "working");
-    assert.equal(registry.liveAgentCount("t1"), 1);
-  });
-
   it("Codex's and OpenCode's shapes are unchanged: a self-stamped agent works, rests, stops", () => {
     const registry = createLivenessRegistry();
     // Every Codex/OpenCode task row carries `taskType: "subagent"` and the

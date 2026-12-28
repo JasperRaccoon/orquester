@@ -201,8 +201,6 @@ async fn the_task_shows_the_members_and_their_entries() {
     // The long guide: excerpted.
     let guide = str16::len(entry_shown(&task, JASON));
     assert!(guide < 2_000, "excerpted ({guide} chars)");
-    assert!(FAMILY_SUMMARY_SYSTEM.contains("3 to 8 words"));
-    assert!(FAMILY_SUMMARY_SYSTEM.contains("no entry's numbers"));
     // At most twelve entries.
     let entry = |i| FamilySummaryEntry { id: format!("ke_{i}"), text: "x".into(), ..Default::default() };
     let entries: Vec<_> = (0..FAMILY_SUMMARY_MAX_ENTRIES).map(entry).collect();

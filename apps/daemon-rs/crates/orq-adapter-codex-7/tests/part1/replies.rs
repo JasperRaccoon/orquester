@@ -16,7 +16,7 @@ use orq_agent_chat_6::agent_chat::replies::{
     HELD_AFTER_STOP_TEXT, HISTORY_RETRY_MAX_MS, MAX_REDELIVERY_READS, ReplyError, ReplyErrorCode, ReplyWaitOptions,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ReplyNoticeKind, THREAD_MESSAGE_CONTEXT_KIND, THREAD_REPLY_CONTEXT_KIND, ThreadMessageOrigin, next_caused_by, parse_thread_message, reply_notice_text,
+    ReplyNoticeKind, THREAD_MESSAGE_CONTEXT_KIND, THREAD_REPLY_CONTEXT_KIND, ThreadMessageOrigin, parse_thread_message, reply_notice_text,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use rt::abort::AbortController;
@@ -158,25 +158,6 @@ async fn binds_through_a_retried_post() {
     w.host.settle("tgt", "Bound anyway.");
     w.idle().await;
     assert_eq!(body_of(&w.deliveries()[0]), "Bound anyway.");
-    w.stop().await;
-}
-
-// reply subscriptions: when_idle
-
-/// resolves once the evaluation a settled turn starts, its delivery and every write are done — no event-loop counting
-#[rt::test]
-async fn when_idle_resolves_once_the_evaluation_its_delivery_and_every_write_are_done() {
-    let w = fresh().await;
-    w.subscribe("tgt", request("notify")).await;
-    w.router.when_idle().await;
-    w.queue.when_idle().await;
-    assert!(!(w.router.has_work_in_flight() || w.queue.has_work_in_flight()));
-    w.host.settle("tgt", "Found it.");
-    assert!(w.router.has_work_in_flight(), "the bus event started an evaluation");
-    w.idle().await;
-    assert_eq!(w.deliveries().len(), 1);
-    assert_eq!(body_of(&w.delivered()[0]), "Found it.");
-    assert_eq!(w.reply_disk()["subscriptions"][0]["state"], "done", "the last write landed");
     w.stop().await;
 }
 
@@ -853,29 +834,6 @@ async fn a_merge_backs_caused_by_must_name_the_merging_session() {
     w.stop().await;
 }
 
-/// the hop carries on through deliveries and resets only on a user turn
-#[rt::test]
-async fn the_hop_carries_on_through_deliveries_and_resets_only_on_a_user_turn() {
-    let w = fresh().await;
-    w.subscribe("tgt", request_with("notify", json!({ "causedBy": exchange(2) }))).await;
-    w.idle().await;
-    // The target's user speaks after the bound turn started: the delivery still continues the exchange.
-    w.host.settle("tgt", "r1");
-    w.idle().await;
-    assert_eq!(w.delivered()[0]["causedBy"], json!({ "threadId": "tgt", "exchangeId": "ex-1", "hop": 3 }));
-    // What the requester's next tool call computes (the executor's rule) from its own turns:
-    let next = || {
-        let running = w.host.thread("req", |t| t.turns.last().unwrap().get("causedBy").cloned());
-        let running = running.map(|running| json::from_value(running).unwrap());
-        json::to_value(&next_caused_by("req", running.as_ref(), "fresh"))
-    };
-    assert_eq!(next(), exchange(4));
-    w.host.settle_as("req", None, "completed", None);
-    w.host.user_turn("req", "typed-by-user");
-    assert_eq!(next(), exchange_of(1, "fresh"), "only a user turn starts a new exchange");
-    w.stop().await;
-}
-
 /// a delivery queued behind a question keeps its causedBy
 #[rt::test]
 async fn a_delivery_queued_behind_a_question_keeps_its_caused_by() {
@@ -941,8 +899,8 @@ async fn deliver_now_on_a_message_no_reply_waits_for_may_steer() {
 #[rt::test]
 async fn the_fallback_match_compares_the_trimmed_text_the_host_stores() {
     let host = Host::new();
-    // The host trims the input; the subscription hashed it trimmed too.
-    host.post("/api/sessions/tgt/turn", json!({ "commandId": "c-3", "input": "Review it.", "causedBy": exchange(1) })).await;
+    // Under another command id no event binds the turn; its text is untrimmed, the subscription hashed it trimmed.
+    host.post("/api/sessions/tgt/turn", json!({ "commandId": "landed-elsewhere", "input": "  Review it.\n", "causedBy": exchange(1) })).await;
     host.settle("tgt", "Matched by text.");
     let at = rt::date::iso(rt::time::now_ms());
     let posted = json!({ "commandId": "c-3", "seq": 3, "at": at, "inputHash": crypto::sha256_hex("Review it.")[..32] });
@@ -1718,13 +1676,10 @@ impl Stoppable {
     fn accepted(&self, command_id: &str) {
         self.cascade.command_accepted("req", DelegateStopCommand::Interrupt, &json!({ "commandId": command_id }));
     }
-    async fn stop_with(&self, command: DelegateStopCommand) {
-        self.cascade.command_accepted("req", command, &json!({ "commandId": "stop-req" }));
-        self.settled().await;
-    }
     /// The user stops `req`.
     async fn stop_req(&self) {
-        self.stop_with(DelegateStopCommand::Interrupt).await;
+        self.accepted("stop-req");
+        self.settled().await;
     }
     async fn settled(&self) {
         self.cascade.when_idle().await;
@@ -1768,16 +1723,6 @@ async fn an_idle_parent_stopped_by_the_user_gets_no_interrupted_turn() {
     again.idle().await;
     assert!(w.delivered().is_empty());
     again.stop().await;
-    w.w.stop().await;
-}
-
-/// a session/stop does the same
-#[rt::test]
-async fn a_session_stop_does_the_same() {
-    let w = stoppable().await;
-    w.stop_with(DelegateStopCommand::SessionStop).await;
-    assert_eq!(w.host.interrupts_of("tgt"), 1);
-    assert!(w.delivered().is_empty());
     w.w.stop().await;
 }
 

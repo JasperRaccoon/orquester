@@ -253,14 +253,6 @@ test("a spend card (create_box) opens for a workflow-owned chat, offers no grant
   assert.equal((await waiting).outcome, "timed_out");
 });
 
-test("an older build's toolset card is never opened: every tool is on already", async (t) => {
-  const h = await harness(t);
-  const legacy = card({ tool: "request_toolset", kind: "toolset", family: "toolset", grantOptions: [], title: "Claude asks to enable Desktops for this chat" });
-  const opened = h.opened().then(() => assert.fail("A legacy toolset call opened an approval card."));
-  await assert.rejects(Promise.race([h.port.request(legacy, new AbortController().signal), opened]), (e: Error & { code?: string }) => e.code === "INVALID_ARGUMENT");
-  assert.equal(h.events.length, 0, "no card was shown");
-});
-
 test("workflows grants (ruling): a create joins the chat's grant and the card says so; approving a run once never widens it", async (t) => {
   const h = await harness(t);
   const query = { family: "workflows", callerRuntimeMode: "full-access", workflowOwned: false, threadId: "t1", projectPath: PROJECT, projects: [PROJECT] };

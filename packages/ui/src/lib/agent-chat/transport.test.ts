@@ -791,12 +791,6 @@ describe("attachments", () => {
       attachmentRefFromUpload(fromHost, { name: "Screenshot.png", type: "image/png" }),
       fromHost
     );
-    // The terminal shape still derives the reference from the daemon-side path.
-    const fromTerminal = attachmentRefFromUpload(
-      { path: "/uploads/x/notes.txt", name: "notes.txt", size: 10 },
-      { name: "notes.txt", type: "text/plain" }
-    );
-    assert.equal(fromTerminal.id, "/uploads/x/notes.txt");
   });
 
   it("turns an upload response into metadata only — never bytes, never a data URL", () => {

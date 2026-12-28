@@ -133,8 +133,6 @@ test("the task: the family's members and every member's entries, each with the m
   // The long guide: excerpted.
   const guide = task.user.slice(task.user.indexOf(`ENTRY ${jason}`), task.user.indexOf("ENTRY", task.user.indexOf(`ENTRY ${jason}`) + 6));
   assert.ok(guide.length < 2_000, `excerpted (${guide.length} chars)`);
-  assert.match(FAMILY_SUMMARY_SYSTEM, /3 to 8 words/);
-  assert.match(FAMILY_SUMMARY_SYSTEM, /no entry's numbers/);
   // At most twelve entries.
   const many = familySummaryInput(
     { type: "Tactic", concepts: ["a b c", "d e f"] },

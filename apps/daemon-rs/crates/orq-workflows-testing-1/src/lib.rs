@@ -28,8 +28,6 @@ pub mod workflows {
     #[cfg(test)]
     mod expression_preview_test;
     #[cfg(test)]
-    mod notifier_test;
-    #[cfg(test)]
     mod nodes {
         mod nodes_test;
     }

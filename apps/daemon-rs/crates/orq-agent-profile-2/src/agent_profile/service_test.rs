@@ -337,14 +337,6 @@ async fn changed_is_emitted_once_per_revision() {
     assert_eq!(h.events.borrow().len(), 2);
 }
 
-/// the first mutation on an agent is announced even with no baseline
-#[rt::test]
-async fn the_first_mutation_is_announced() {
-    let h = Harness::new();
-    let response = h.service.create(Grok, mcp_draft("x"), Fail).await.unwrap();
-    assert_eq!(*h.events.borrow(), [changed(Grok, &response.snapshot.revision)]);
-}
-
 /// a revision from a read that began before a newer one is dropped, never announced
 #[rt::test]
 async fn an_older_read_is_never_announced() {

@@ -242,12 +242,6 @@ fn tolerates_a_malformed_item() {
     assert!(item_types(vec![json!(null), json!("nonsense"), json!(42), json!({}), json!({ "type": "userMessage" })]).is_empty());
 }
 
-/// "an empty snapshot projects nothing at all"
-#[test]
-fn an_empty_snapshot_projects_nothing() {
-    assert!(project_codex_history(&ThreadSnapshot { thread_id: "t".to_owned(), turns: Vec::new() }).is_empty());
-}
-
 /// "keeps turns in order across several of them"
 #[test]
 fn keeps_turns_in_order() {

@@ -161,12 +161,6 @@ export class TimelinePositionStore {
     }
     writeTimelinePositions(JSON.stringify([...this.entries.entries()]));
   }
-
-  forget(threadKey: string): void {
-    if (this.entries.delete(threadKey)) {
-      writeTimelinePositions(JSON.stringify([...this.entries.entries()]));
-    }
-  }
 }
 
 function readTimelinePositions(): Map<string, RememberedTimelinePosition> {

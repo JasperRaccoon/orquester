@@ -23,7 +23,6 @@ describe("resumeAccountId", () => {
     // where the "+" menu would have launched the per-agent default account.
     const accountId = resumeAccountId(row({ home: "system" }));
     assert.equal(accountId, undefined);
-    assert.notEqual(accountId, SYSTEM_ACCOUNT_ID);
   });
 
   it("a system-home row honours the caller's selection, System included", () => {

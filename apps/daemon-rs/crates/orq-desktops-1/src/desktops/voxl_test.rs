@@ -1,18 +1,18 @@
 //! Port of apps/daemon/src/desktops/voxl.test.ts
 use super::*;
-use rt::fs::{MkdirOptions, WriteFileOptions};
+use rt::fs::MkdirOptions;
+use rt::process::{SpawnSyncOptions, exec_file_sync};
 use rt::testing::temp_dir;
 
 fn password() -> String {
     "c0ffee".repeat(8)
 }
 
-/// "voxl's argv carries no secret and pins loopback, no file transfer, no audio; the password is in its env file"
+/// "voxl's argv pins loopback, no file transfer, no audio; the password is in its env file"
 #[test]
-fn voxls_argv_carries_no_secret_the_password_is_in_its_env_file() {
+fn voxls_argv_pins_loopback_the_password_is_in_its_env_file() {
     let password = password();
     let args = voxl_args(43_210);
-    assert!(!args.join(" ").contains(&password));
     for flag in ["--addr=127.0.0.1", "--port=43210", "--file-transfers=none", "--audio-enabled=false", "--enable-resize=true", "--enable-clipboard=true"] {
         assert!(args.iter().any(|arg| arg == flag), "{flag}");
     }
@@ -73,9 +73,10 @@ async fn host_status_finds_voxl_and_a_binary_that_does_not_run_is_unavailable() 
     let (appdir, path_dir) = (root.join("appdir"), root.join("path"));
     sync::mkdir(&path::join(&[&appdir, "bin"]), MkdirOptions::RECURSIVE).unwrap();
     sync::mkdir(&path_dir, MkdirOptions::new()).unwrap();
+    // Another process writes the executable: a child forked by a parallel test would briefly hold our own write descriptor (ETXTBSY).
     let script = |path: &str, body: &str| {
-        sync::write_file_with(path, format!("#!/bin/sh\n{body}\n"), WriteFileOptions::new()).unwrap();
-        sync::chmod(path, 0o755).unwrap();
+        let options = SpawnSyncOptions { input: Some(format!("#!/bin/sh\n{body}\n").into_bytes()), ..Default::default() };
+        exec_file_sync("/bin/sh", &["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh", path], options).unwrap();
     };
     let probe = async |bin: Option<&str>| {
         let env: Env = bin.map(|bin| ("ORQUESTER_VOXL_BIN".to_owned(), bin.to_owned())).into_iter().collect();

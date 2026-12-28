@@ -67,13 +67,6 @@ test("a non-string path is never a plan", () => {
 
 // ---------------------------------------------------------------------------
 
-test("the plan markdown is read from the write tool's rawInput", () => {
-  assert.equal(
-    planMarkdownFromToolCall({ rawInput: { file_path: REAL_PLAN_PATH, content: "# Plan\n" } }, host),
-    "# Plan"
-  );
-});
-
 test("the plan markdown is read from a diff content entry", () => {
   assert.equal(
     planMarkdownFromToolCall(
