@@ -1,12 +1,15 @@
 /**
  * Ephemeral AI VMs — persisted stores.
  *
- * - `boxes.json` ({@link boxesStoreSchema}): box records and the plugin's
- *   non-secret settings. Tolerant: unknown fields, unknown box states and
- *   records written by other versions are kept on rewrite.
- * - `box-secrets.json` ({@link boxSecretsSchema}, mode 0600): provider
- *   credentials, Tailscale credentials, provider-returned Windows passwords.
- *   Never sent to clients, never logged.
+ * - `boxes.json`: box records and the plugin's non-secret settings. Tolerant:
+ *   unknown fields, unknown box states and records written by other versions are
+ *   kept on rewrite. `installationId` ({@link BOX_INSTALLATION_ID_PATTERN}) is added
+ *   at load to a store without one. `orphanSweepPausedUntil` is set when a corrupt
+ *   file was moved aside: until then the reconciler destroys no instance of this
+ *   installation that has no record at all (its record may be in the moved file).
+ * - `box-secrets.json` (mode 0600): provider credentials (provider id → field id →
+ *   value), Tailscale credentials, `windowsPasswords` (box id → the administrator
+ *   password the provider returned at creation). Never sent to clients, never logged.
  *
  * Path helpers live in `index.ts` (`boxesStorePath`, `boxSecretsPath`, …).
  */
@@ -51,11 +54,6 @@ export const storedBoxProjectSchema = z
   .passthrough();
 
 /**
- * One box. `state`, `kind`, `provider` and `purpose` are kept as plain strings so a
- * record from a newer build (a state or provider this build does not know) is never
- * dropped; readers narrow them with the `isBox*` guards from `@orquester/api`.
- */
-/**
  * An account lent to a box: names and times only, never a token. `endedAt`
  * set: ended, and its files on the box are still to be removed once the box is connected.
  */
@@ -87,6 +85,12 @@ export function parseStoredAccountLends(raw: unknown): StoredAccountLend[] {
   });
 }
 
+/**
+ * One box. `state`, `kind`, `provider` and `purpose` are kept as plain strings so a
+ * record from a newer build (a state or provider this build does not know) is never
+ * dropped; readers narrow them with the `isBox*` guards from `@orquester/api`
+ * and `state` with the daemon's `isBoxState`.
+ */
 export const storedBoxSchema = z
   .object({
     id: z.string().min(1),
@@ -195,41 +199,6 @@ export const boxProviderSettingsSchema = z
  * reconciler of one appdir never sweeps another's boxes on a shared provider account.
  */
 export const BOX_INSTALLATION_ID_PATTERN = /^[0-9a-f]{8}$/;
-
-export const boxesStoreSchema = z
-  .object({
-    version: z.number().int().optional(),
-    /** See {@link BOX_INSTALLATION_ID_PATTERN}. Absent in stores written before it existed (added at load). */
-    installationId: z.string().optional(),
-    /**
-     * Set when a corrupt boxes.json was moved aside: until then the reconciler destroys no
-     * instance of this installation that has no record at all (its record may be in the moved file).
-     */
-    orphanSweepPausedUntil: isoString.optional(),
-    boxes: z.record(storedBoxSchema).default({}),
-    connection: boxConnectionSettingsSchema.optional(),
-    blacksmith: blacksmithSettingsSchema.optional(),
-    providers: z.record(boxProviderSettingsSchema).optional()
-  })
-  .passthrough();
-
-export const boxSecretsSchema = z
-  .object({
-    version: z.number().int().optional(),
-    /** provider id → credential field id → value. */
-    providers: z.record(z.record(z.string())).default({}),
-    tailscale: z
-      .object({
-        apiToken: z.string().optional(),
-        oauthClientId: z.string().optional(),
-        oauthClientSecret: z.string().optional()
-      })
-      .passthrough()
-      .optional(),
-    /** box id → Windows administrator password the provider returned at creation. */
-    windowsPasswords: z.record(z.string()).optional()
-  })
-  .passthrough();
 
 // ---------------------------------------------------------------------------
 // boxes (sync): box → host config changes waiting for approval, and the per-box

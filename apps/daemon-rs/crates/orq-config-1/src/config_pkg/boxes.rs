@@ -1,10 +1,13 @@
 //! Port of packages/config/src/boxes.ts
 //!
 //! Ephemeral AI VMs, the persisted stores:
-//! - `boxes.json` (`BOXES_STORE_SCHEMA`): box records and the plugin's non-secret settings. Tolerant: unknown fields,
-//!   unknown box states and records of other versions are kept on rewrite.
-//! - `box-secrets.json` (`BOX_SECRETS_SCHEMA`, mode 0600): provider and Tailscale credentials, Windows passwords. Never
-//!   sent to clients, never logged.
+//! - `boxes.json`: box records and the plugin's non-secret settings. Tolerant: unknown fields, unknown box states and
+//!   records of other versions are kept on rewrite. `installationId` (`BOX_INSTALLATION_ID_PATTERN`) is added at load to a
+//!   store without one. `orphanSweepPausedUntil` is set when a corrupt file was moved aside: until then the reconciler
+//!   destroys no instance of this installation that has no record at all (its record may be in the moved file).
+//! - `box-secrets.json` (mode 0600): provider credentials (provider id → field id → value), Tailscale credentials,
+//!   `windowsPasswords` (box id → the administrator password the provider returned at creation). Never sent to clients,
+//!   never logged.
 use rt::json::{Map as JsonMap, Value};
 use rt::{Regex, re};
 use serde::{Deserialize, Serialize};
@@ -147,39 +150,6 @@ zod::schema! {
             .passthrough()
             .optional(),
         ),
-    ])
-    .passthrough();
-
-    /// `boxes.json`. `installationId`: see `BOX_INSTALLATION_ID_PATTERN`, absent in stores written before it existed.
-    /// `orphanSweepPausedUntil`: set when a corrupt boxes.json was moved aside; until then the reconciler destroys no
-    /// instance of this installation that has no record at all.
-    pub static BOXES_STORE_SCHEMA = z::object([
-        ("version", z::number().int().optional()),
-        ("installationId", z::string().optional()),
-        ("orphanSweepPausedUntil", iso_string().optional()),
-        ("boxes", z::record_of(STORED_BOX_SCHEMA.clone()).default(json!({}))),
-        ("connection", BOX_CONNECTION_SETTINGS_SCHEMA.optional()),
-        ("blacksmith", BLACKSMITH_SETTINGS_SCHEMA.optional()),
-        ("providers", z::record_of(BOX_PROVIDER_SETTINGS_SCHEMA.clone()).optional()),
-    ])
-    .passthrough();
-
-    /// `box-secrets.json`. `providers`: provider id → credential field id → value. `windowsPasswords`: box id → the
-    /// administrator password the provider returned at creation.
-    pub static BOX_SECRETS_SCHEMA = z::object([
-        ("version", z::number().int().optional()),
-        ("providers", z::record_of(z::record_of(z::string())).default(json!({}))),
-        (
-            "tailscale",
-            z::object([
-                ("apiToken", z::string().optional()),
-                ("oauthClientId", z::string().optional()),
-                ("oauthClientSecret", z::string().optional()),
-            ])
-            .passthrough()
-            .optional(),
-        ),
-        ("windowsPasswords", z::record_of(z::string()).optional()),
     ])
     .passthrough();
 }
