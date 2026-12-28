@@ -319,7 +319,7 @@ export function unionGrantFields(union: WorkflowUnion): { childWorkflowIds?: str
 }
 
 // ---------------------------------------------------------------------------
-// Callers: the workflows that run one as a sub-workflow (final review: the reverse direction)
+// Callers: the workflows that run one as a sub-workflow (the reverse direction)
 // ---------------------------------------------------------------------------
 
 export interface WorkflowCaller {
@@ -394,7 +394,7 @@ export function callerParts(callers: readonly WorkflowCaller[] | null, verb: "ch
 }
 
 // ---------------------------------------------------------------------------
-// Secrets: a change to what a workflow does with one is never granted (final review)
+// Secrets: a change to what a workflow does with one is never granted
 // ---------------------------------------------------------------------------
 
 /** A `{{ … secrets … }}` template (any field); in a Code block, `secrets` in its source beyond the argument list. */

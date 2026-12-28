@@ -1,6 +1,6 @@
 /**
  * TodoListManager persistence: overlapping changes are written one after another through the one
- * tmp file, so none fails and the file on disk ends with every change (final review: the shared
+ * tmp file, so none fails and the file on disk ends with every change (the shared
  * `${indexPath}.tmp` race).
  */
 import assert from "node:assert/strict";

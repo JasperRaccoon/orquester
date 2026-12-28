@@ -2722,7 +2722,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Archive = navigation reset only. Unlike delete, do NOT call
   // clearProjectLocalState: tab layout, pane sizes, and view mode must survive
-  // an unarchive (spec decision). Sessions keep running server-side.
+  // an unarchive. Sessions keep running server-side.
   setWorkspaceArchived: async (name, isArchived) => {
     const api = get().api;
     if (!api) {

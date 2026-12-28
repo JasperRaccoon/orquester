@@ -6,8 +6,8 @@
  * of `<preparedDir>/manifest.json` through {@link loadProfileManifest} and launches from it.
  *
  * A manifest that is missing, does not read, or names another profile, revision or agent FAILS
- * the session start with a message the thread shows — never a quiet Global launch
- * (anti-goals). A thread with no profile is Global: the helper answers `null`.
+ * the session start with a message the thread shows — never a quiet Global launch.
+ * A thread with no profile is Global: the helper answers `null`.
  *
  * Static imports only (AGENTS.md: no dynamic `import()` under `agent-host`); `manifest.ts`
  * imports zod and node built-ins alone.

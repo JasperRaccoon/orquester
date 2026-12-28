@@ -3,7 +3,7 @@ import type { HookEventClass } from "./ansi-activity";
 
 /**
  * Maps a raw agent hook event to an activity class. Mapping mirrors what each
- * CLI actually emits (see the design spec's table); unknown events return null
+ * CLI actually emits; unknown events return null
  * and are ignored — a hook must never be able to break a session.
  */
 export function classifyAgentEvent(

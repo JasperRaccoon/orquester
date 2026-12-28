@@ -410,7 +410,7 @@ async fn a_continuing_goal_is_never_background_work_and_never_an_active_turn() {
     host.stop().await.unwrap();
 }
 
-// Fix round 1: review findings on the host paths
+// review findings on the host paths
 
 /// A runtime event as the adapter's stream delivers it. `fields` over the envelope.
 fn emitted(host: &TestHost, r#type: &str, fields: Value) -> RuntimeEvent {
@@ -849,7 +849,7 @@ async fn the_users_own_stop_before_the_resume_wins_over_the_marker() {
     next.stop().await.unwrap();
 }
 
-// Fix round 2: a Stop that arrives after its turn ended, on a continuing goal
+// a Stop that arrives after its turn ended, on a continuing goal
 
 async fn running_turn(host: &TestHost, turn_id: &str) {
     session_set(host, THREAD, json!({ "status": "running", "activeTurnId": turn_id })).await;
@@ -921,7 +921,7 @@ async fn without_a_continuing_goal_a_late_stop_behaves_exactly_as_before() {
     idle.stop().await.unwrap();
 }
 
-// Fix round 2: the boot resume
+// the boot resume
 
 /// A Codex thread whose goal was continuing when the previous host handed over; the next host. `mid_turn`: a goal turn Codex started is running when the
 /// host is stopped.
@@ -1055,7 +1055,7 @@ async fn once_the_resume_has_failed_an_error_is_an_error_again() {
     next.stop().await.unwrap();
 }
 
-// Final fix wave: `continuing`, the switch, Stop at a boundary, the model, /compact
+// `continuing`, the switch, Stop at a boundary, the model, /compact
 
 /// "item 2: `continuing` lasts the grace past the last turn settling, and flips on read with no event"
 #[rt::test(paused)]

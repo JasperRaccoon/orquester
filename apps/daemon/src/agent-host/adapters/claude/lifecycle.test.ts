@@ -1631,7 +1631,7 @@ describe("claude adapter — questions", () => {
   });
 });
 
-describe("claude adapter — a card nobody answered is withdrawn (final fix wave)", () => {
+describe("claude adapter — a card nobody answered is withdrawn", () => {
   // The session's own teardown settled a parked card as `cancel` / `{}` —
   // which ingestion writes as "Approval resolved" / "User input submitted",
   // saying someone answered. Nobody did: its row is marked `withdrawn`, so it

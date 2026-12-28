@@ -911,7 +911,7 @@ export interface HostThreadBox {
  * A profile thread's prepared directory, resolved daemon-side (never on a client wire). The
  * host's adapters read `<preparedDir>/manifest.json` (`session-profiles/manifest.ts`,
  * `readPreparedManifest`) and launch from it; `profileId` and `revision` must match the
- * manifest's, else the launch fails — never falls back to Global (anti-goals).
+ * manifest's, else the launch fails — never falls back to Global.
  */
 export interface HostThreadProfile {
   profileId: string;

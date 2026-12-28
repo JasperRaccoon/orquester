@@ -796,7 +796,7 @@ test("external fork_session and merge_back_session parity: throughTurn, the host
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1
+// More cases
 // ---------------------------------------------------------------------------
 
 test("cwd containment is by real paths: a link out of the sandbox or into another project is refused, for both audiences", async () => {

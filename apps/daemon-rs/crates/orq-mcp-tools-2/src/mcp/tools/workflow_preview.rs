@@ -476,7 +476,7 @@ pub fn union_grant_fields(union: &WorkflowUnion) -> WorkflowGrantFields {
     }
 }
 
-// Callers: the workflows that run one as a sub-workflow (final review: the reverse direction)
+// Callers: the workflows that run one as a sub-workflow (the reverse direction)
 
 /// A workflow that runs another as a sub-workflow.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -578,7 +578,7 @@ pub fn caller_parts(callers: Option<&[WorkflowCaller]>, verb: CallerVerb) -> Cal
     }
 }
 
-// Secrets: a change to what a workflow does with one is never granted (final review)
+// Secrets: a change to what a workflow does with one is never granted
 
 /// `node.config ?? {}`.
 fn config_or_empty(node: &impl NodeLike) -> Value {

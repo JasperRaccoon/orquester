@@ -672,7 +672,7 @@ describe("the summary names the unfinished goal", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1 — review findings on the host paths
+// review findings on the host paths
 // ---------------------------------------------------------------------------
 
 /** An approval card, parked the way ingestion parks one. */
@@ -754,7 +754,7 @@ function clockFrom(host: TestHost): (ms: number) => Promise<void> {
   };
 }
 
-describe("fix round 1 — review findings", () => {
+describe("review findings", () => {
   it("finding 2: a turn Codex starts by itself for a host /goal is watched, and cancelled on silence", async () => {
     // No `/turn` ever ran here, so nothing armed the watchdog explicitly: the
     // provider-initiated turn itself must.
@@ -1250,7 +1250,7 @@ describe("a continuing goal survives restarts and account switches", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 2
+// More cases
 // ---------------------------------------------------------------------------
 
 /** A session state the provider reported, through the sink as ingestion delivers it. */
@@ -1287,7 +1287,7 @@ function stopOrder(host: TestHost): string[] {
     );
 }
 
-describe("fix round 2 — a Stop that arrives after its turn ended, on a continuing goal", () => {
+describe("a Stop that arrives after its turn ended, on a continuing goal", () => {
   /**
    * The user's own turn ended, the goal continues: the Stop the client aimed
    * at that turn arrives after it, so the staleness guard used to drop it —
@@ -1371,7 +1371,7 @@ describe("fix round 2 — a Stop that arrives after its turn ended, on a continu
   });
 });
 
-describe("fix round 2 — the boot resume", () => {
+describe("the boot resume", () => {
   /** A Codex thread whose goal was continuing when the previous host handed over. */
   async function markedHandover(options: { midTurn?: boolean } = {}): Promise<{
     first: TestHost;

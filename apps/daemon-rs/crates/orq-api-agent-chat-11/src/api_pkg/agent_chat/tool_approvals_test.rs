@@ -262,7 +262,7 @@ fn a_reference_carries_scope_and_reason() {
     assert_eq!(reason(json!({ "outcome": "approved", "reason": "why" })), None, "only a denial has a reason");
 }
 
-// --- Fix round 1 ---
+// --- More cases ---
 
 /// every format character is unsafe: tag characters, interlinear annotations, the grapheme joiner, fillers
 #[test]

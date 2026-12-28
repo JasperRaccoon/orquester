@@ -544,7 +544,7 @@ async fn a_subscription_whose_message_never_reached_the_queue_is_dropped_at_boot
     w.stop().await;
 }
 
-// fix round 1: released waiters
+// released waiters
 
 /// a released waiter is never handed the reply: it is delivered as a message instead
 #[rt::test]
@@ -683,7 +683,7 @@ fn unavailable() -> DaemonResponse {
     DaemonResponse { status: 503, body: Value::Null }
 }
 
-// fix round 1: crash windows and duplicates
+// crash windows and duplicates
 
 /// the claim and its delivery record are one write: on disk together before the reply is posted
 #[rt::test]
@@ -744,7 +744,7 @@ async fn a_wait_that_would_close_a_cycle_is_refused_at_subscribe() {
     w.stop().await;
 }
 
-// fix round 1: late waiters, lost turns, quiet events
+// late waiters, lost turns, quiet events
 
 /// a reply that settled before the waiter attached is returned to it (taken back from the queue), not delivered
 #[rt::test]
@@ -840,7 +840,7 @@ async fn a_sessions_event_that_moves_nothing_reads_no_thread() {
     w.stop().await;
 }
 
-// fix round 1: exchanges
+// exchanges
 
 /// merge-back causedBy must name the merging session
 #[rt::test]
@@ -893,7 +893,7 @@ async fn a_delivery_queued_behind_a_question_keeps_its_caused_by() {
     w.stop().await;
 }
 
-// fix round 2
+// more cases
 
 /// a bound turn that left the snapshot's window is looked up in the history, not declared lost
 #[rt::test]
@@ -994,7 +994,7 @@ async fn a_take_back_whose_queue_write_fails_leaves_the_reply_queued() {
     w.stop().await;
 }
 
-// fix round 3
+// more cases
 
 /// A settled turn of the target's own at a given time (the window's turns carry real times).
 fn old_turn(host: &Host, turn_id: &str, requested_at: &str) {
@@ -1345,7 +1345,7 @@ async fn after_a_restart_a_resent_calls_lost_result_still_delivers_exactly_once(
     again.stop().await;
 }
 
-// final fix wave: re-delivery reads and closed targets
+// re-delivery reads and closed targets
 
 /// a look skipped while the history lookup backs off is no failed read: only lookups that ran count toward giving up
 #[rt::test]
@@ -1424,7 +1424,7 @@ async fn a_target_closed_after_replying_is_never_said_closed_before_replying() {
     again.stop().await;
 }
 
-// final fix wave follow-up: deferred releases and closed-after-reply answers
+// deferred releases and closed-after-reply answers
 
 /// a release that lands while the history lookup backs off is saved: after a restart the reply is re-delivered exactly once
 #[rt::test]

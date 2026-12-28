@@ -425,7 +425,7 @@ test("goals: a chip action is refused for exactly what refuses the composer's ow
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1
+// More cases
 // ---------------------------------------------------------------------------
 
 test("fix round 1 (7): a typed host /goal is never queued — the host applies it at once", () => {

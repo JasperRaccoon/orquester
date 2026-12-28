@@ -1,5 +1,5 @@
 // Catalog family module `desktops` (get_desktops,
-// control_desktop, desktop_action) — both
+// control_desktop, desktop_action). Both
 // audiences, toolset `desktops`.
 //
 // A desktop is a virtual X display on the daemon's host that GUI apps run in, shown to the user as

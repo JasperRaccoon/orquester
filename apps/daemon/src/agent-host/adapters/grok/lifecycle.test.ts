@@ -2028,7 +2028,7 @@ test("goals: a fresh session (session/new) clears the unfinished goal the thread
 });
 
 // ---------------------------------------------------------------------------
-// A card nobody answered is settled ONCE (final fix wave, item 2)
+// A card nobody answered is settled ONCE
 // ---------------------------------------------------------------------------
 //
 // Every teardown path resolved the parked card's deferred AND emitted its

@@ -266,7 +266,7 @@ test("read_transcript accepts maxChars through 55000 with a 40000-byte default",
   assert.equal(schema.safeParse({ sessionId: "c1", maxChars: 55_001 }).success, false);
 });
 
-// ---- Fix round 1: the baseline is read right before the POST; a reply is this message's only if its turn was not over then. ----
+// ---- the baseline is read right before the POST; a reply is this message's only if its turn was not over then. ----
 
 test("send_message: the baseline is read right before the POST, so a turn that ended during the upload is not this message's", async (t) => {
   const running = chatSummary({ chatSessionStatus: "running", latestTurn: { turnId: "t2", state: "running", startedAt: stamp(2), completedAt: null } });

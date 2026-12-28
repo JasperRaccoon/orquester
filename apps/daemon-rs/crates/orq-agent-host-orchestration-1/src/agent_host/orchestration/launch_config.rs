@@ -49,8 +49,8 @@ pub struct ThreadLaunchConfig {
     /// The Agent Profile the thread launches with, handed to the adapter as `StartSessionInput.profile`. Omitted: Global.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<HostThreadProfile>,
-    /// The file named a `profile` that does not read, so the session start FAILS rather than quietly launching a profile thread as Global
-    /// (anti-goals). Set on load and kept by a rewrite of the same config (a rolled-back switch); a profile switch
+    /// The file named a `profile` that does not read, so the session start FAILS rather than quietly launching a profile thread as Global.
+    /// Set on load and kept by a rewrite of the same config (a rolled-back switch); a profile switch
     /// writes a fresh config without it. `true` or absent.
     #[serde(skip_serializing_if = "is_false")]
     pub profile_unreadable: bool,

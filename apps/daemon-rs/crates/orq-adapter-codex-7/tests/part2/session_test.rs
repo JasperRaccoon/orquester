@@ -2571,7 +2571,7 @@ async fn a_slow_goal_store_fails_the_whole_command_at_one_deadline_and_starts_no
     r.stop().await;
 }
 
-// codex session — a model picked with /goal reaches the goal's turns (final fix wave)
+// codex session — a model picked with /goal reaches the goal's turns
 
 fn with_luna() -> GoalCommandOptions {
     let luna: ModelSelection = json::from_value(json!({ "model": "gpt-5.6-luna", "options": [{ "id": "effort", "value": "high" }] })).unwrap();
@@ -2619,7 +2619,7 @@ async fn a_refused_settings_update_is_logged_and_the_goal_command_still_runs() {
     r.stop().await;
 }
 
-// codex session — a pause never waits for the goal to settle (final fix wave)
+// codex session — a pause never waits for the goal to settle
 
 /// answers at once while a resume snapshot is still outstanding
 #[rt::test]

@@ -1670,7 +1670,7 @@ export interface SessionSummary {
   /** Live activity snapshot; absent in persisted indexes and for exited sessions. */
   activity?: SessionActivity;
   /**
-   * Chat design spec migration: a `kind: "agent"` tab reattached from a
+   * Migration: a `kind: "agent"` tab reattached from a
    * record written before agent tabs became chat tabs. It keeps working as a
    * terminal until the user closes it and the UI tags it "legacy terminal".
    * Set only by `reattach()`; a fresh agent launch can no longer produce one.

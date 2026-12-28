@@ -1007,7 +1007,7 @@ export class ApiClient {
    * the ws/wss param points the frontend at the daemon's authenticated CDP
    * proxy, with the bearer riding as ?token= (the /ws-browser trick). The
    * token therefore appears in the iframe/pop-out URL — accepted for a
-   * single-user tool; see the design doc's security note.
+   * single-user tool.
    */
   buildDevtoolsUrl(browserId: string): string | null {
     if (this.transportKind !== "http") {

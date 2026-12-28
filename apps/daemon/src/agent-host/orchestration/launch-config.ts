@@ -50,8 +50,8 @@ export interface ThreadLaunchConfig {
   profile?: HostThreadProfile;
   /**
    * The file named a `profile` that does not read, so the session start FAILS
-   * rather than quietly launching a profile thread as Global
-   * (anti-goals). Set on load and kept by a rewrite of the same config (a
+   * rather than quietly launching a profile thread as Global.
+   * Set on load and kept by a rewrite of the same config (a
    * rolled-back switch); a profile switch writes a fresh config without it.
    */
   profileUnreadable?: true;

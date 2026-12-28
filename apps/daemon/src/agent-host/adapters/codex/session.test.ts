@@ -2910,7 +2910,7 @@ describe("codex session — one deadline per /goal command", () => {
   });
 });
 
-describe("codex session — a model picked with /goal reaches the goal's turns (final fix wave)", () => {
+describe("codex session — a model picked with /goal reaches the goal's turns", () => {
   const LUNA = { model: "gpt-5.6-luna", options: [{ id: "effort", value: "high" }] };
 
   it("thread/settings/update goes out BEFORE the goal request, and the session keeps the new model", async () => {
@@ -2965,7 +2965,7 @@ describe("codex session — a model picked with /goal reaches the goal's turns (
   });
 });
 
-describe("codex session — a pause never waits for the goal to settle (final fix wave)", () => {
+describe("codex session — a pause never waits for the goal to settle", () => {
   it("answers at once while a resume snapshot is still outstanding", async (t) => {
     // Pausing is idempotent, and a Stop's pause must not stall past the
     // host's own 1.5 s bound behind a snapshot that may never come.

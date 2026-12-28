@@ -634,7 +634,7 @@ test("chat gate: workflow-owned chats get ADMIN_NOT_AVAILABLE and planning chats
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1: daemon-pointing on copies, plugins and enables; marketplaces; kinds; written names
+// daemon-pointing on copies, plugins and enables; marketplaces; kinds; written names
 // ---------------------------------------------------------------------------
 
 test("chat: copying a bearer-carrying MCP server checks what it holds (by id) and flags it in red", async () => {

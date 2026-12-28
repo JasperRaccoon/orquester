@@ -694,7 +694,7 @@ export class CodexSession {
     const profile = this.options.profile;
     if (profile !== undefined && initialize.codexHome !== profile.codexHome && initialize.codexHome !== profile.codexHomeReal) {
       // A profile thread that is not running in its prepared home would load the account's
-      // global setup: refuse it (anti-goals) rather than warn.
+      // global setup: refuse it rather than warn.
       throw new Error(
         "This chat's Agent Profile could not be applied: Codex did not start in the profile's prepared home, so the agent was not started."
       );

@@ -4157,7 +4157,7 @@ test("closing the thread abandons an in-flight ancestry chain", async (t) => {
 });
 
 // ---------------------------------------------------------------------------
-// A card nobody answered is withdrawn (final fix wave)
+// A card nobody answered is withdrawn
 // ---------------------------------------------------------------------------
 
 /** Every closing row the adapter wrote for one request. */

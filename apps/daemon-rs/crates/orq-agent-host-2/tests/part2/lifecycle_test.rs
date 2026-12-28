@@ -1662,7 +1662,7 @@ async fn goals_a_fresh_session_clears_the_unfinished_goal() {
     r.dispose().await;
 }
 
-// A card nobody answered is settled ONCE (final fix wave, item 2)
+// A card nobody answered is settled ONCE
 //
 // Every teardown path resolved the parked card's deferred AND emitted its resolution, and the handler awaiting that deferred then emitted another: two
 // closing rows for one card, the second of an exit landing after `session.exited`. One emitter per card now, at the moment it is settled; a card nobody

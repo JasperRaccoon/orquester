@@ -920,7 +920,7 @@ impl Default for HostThreadBox {
 
 /// A profile thread's prepared directory, resolved daemon-side (never on a client wire). The host's adapters read
 /// `<preparedDir>/manifest.json` and launch from it; `profile_id` and `revision` must match the manifest's, else the launch
-/// fails: never falls back to Global (anti-goals).
+/// fails: never falls back to Global.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostThreadProfile {

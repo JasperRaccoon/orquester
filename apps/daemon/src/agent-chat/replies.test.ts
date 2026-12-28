@@ -956,11 +956,11 @@ describe("reply subscriptions: restart", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1
+// More cases
 // ---------------------------------------------------------------------------
 
 
-describe("fix round 1: released waiters", () => {
+describe("released waiters", () => {
   it("a released waiter is never handed the reply: it is delivered as a message instead", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));
@@ -1084,7 +1084,7 @@ describe("reply subscriptions during a running turn", () => {
   });
 });
 
-describe("fix round 1: crash windows and duplicates", () => {
+describe("crash windows and duplicates", () => {
   it("the claim and its delivery record are one write: on disk together before the reply is posted", async () => {
     const w = await world();
     let disk: { subscriptions: Array<{ state: string }>; deliveries: unknown[] } | null = null;
@@ -1142,7 +1142,7 @@ describe("fix round 1: crash windows and duplicates", () => {
   });
 });
 
-describe("fix round 1: late waiters, lost turns, quiet events", () => {
+describe("late waiters, lost turns, quiet events", () => {
   it("a reply that settled before the waiter attached is returned to it (taken back from the queue), not delivered", async () => {
     const w = await world();
     w.host.userTurn("req"); // the requester is in its tool call: busy
@@ -1225,7 +1225,7 @@ describe("fix round 1: late waiters, lost turns, quiet events", () => {
   });
 });
 
-describe("fix round 1: exchanges", () => {
+describe("exchanges", () => {
   it("merge-back causedBy must name the merging session", async () => {
     const w = await world();
     w.host.sessions.set("fork", summary("fork", { lineage: { parentThreadId: "req", relation: "fork", createdAt: "t" } }));
@@ -1269,12 +1269,12 @@ describe("fix round 1: exchanges", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 2
+// More cases
 // ---------------------------------------------------------------------------
 
 const hash32 = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 32);
 
-describe("fix round 2", () => {
+describe("more cases", () => {
   it("a bound turn that left the snapshot's window is looked up in the history, not declared lost", async () => {
     const w = await world();
     await w.router.subscribe("tgt", request("notify"));
@@ -1379,7 +1379,7 @@ describe("fix round 2", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 3
+// More cases
 // ---------------------------------------------------------------------------
 
 /** A settled turn of the target's own at a given time (the window's turns carry real times). */
@@ -1387,7 +1387,7 @@ function oldTurn(host: Host, id: string, turnId: string, requestedAt: string): v
   host.thread(id).turns.push({ turnId, state: "completed", turnCount: null, requestedAt, startedAt: requestedAt, completedAt: requestedAt, assistantMessageId: null });
 }
 
-describe("fix round 3", () => {
+describe("more cases", () => {
   it("a bound turn posted after the window's oldest turn and missing from it is lost at once — no history read", async () => {
     const now = Date.parse("2026-10-15T10:00:00.000Z");
     const w = await world({ now: () => new Date(now) });
@@ -1703,7 +1703,7 @@ describe("re-delivery edges", () => {
   });
 });
 
-describe("final fix wave: re-delivery reads and closed targets", () => {
+describe("re-delivery reads and closed targets", () => {
   it("a look skipped while the history lookup backs off is no failed read: only lookups that ran count toward giving up", async () => {
     let now = Date.parse("2026-10-15T00:00:00.000Z");
     const w = await world({ now: () => new Date(now) });
@@ -1787,7 +1787,7 @@ describe("final fix wave: re-delivery reads and closed targets", () => {
   });
 });
 
-describe("final fix wave follow-up: deferred releases and closed-after-reply answers", () => {
+describe("deferred releases and closed-after-reply answers", () => {
   it("a release that lands while the history lookup backs off is saved: after a restart the reply is re-delivered exactly once", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));

@@ -1614,7 +1614,7 @@ async fn an_options_preview_reaches_the_card_and_rides_back() {
     h.close().await;
 }
 
-// claude adapter — a card nobody answered is withdrawn (final fix wave)
+// claude adapter — a card nobody answered is withdrawn
 //
 // The session's own teardown settled a parked card as `cancel` / `{}`, which ingestion writes as "Approval resolved" / "User input submitted",
 // saying someone answered. Nobody did: its row is marked `withdrawn`, so it reads as the host's own "Request cancelled" / "Question cancelled".

@@ -176,7 +176,7 @@ impl CodexSession {
             && home != Some(&profile.codex_home)
             && home != profile.codex_home_real.as_deref()
         {
-            // A profile thread that is not running in its prepared home would load the account's global setup: refuse it (anti-goals)
+            // A profile thread that is not running in its prepared home would load the account's global setup: refuse it
             // rather than warn.
             return Err(Error::new(
                 "This chat's Agent Profile could not be applied: Codex did not start in the profile's prepared home, so the agent was not started.",

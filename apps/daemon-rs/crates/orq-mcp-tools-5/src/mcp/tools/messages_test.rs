@@ -594,7 +594,7 @@ async fn read_transcript_max_chars() {
     assert!(schema.safe_parse(&json!({ "sessionId": "c1", "maxChars": 55_001 })).is_err());
 }
 
-// --- Fix round 1: the baseline is read right before the POST; a reply is this message's only if its turn was not over then ---
+// --- the baseline is read right before the POST; a reply is this message's only if its turn was not over then ---
 
 /// c1 with t2 running, in the list and in the thread.
 async fn running_t2() -> Harness {

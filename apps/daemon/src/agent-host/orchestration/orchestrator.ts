@@ -2172,7 +2172,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * The Agent Profile a session start launches with: `launch.json`'s. A thread
    * whose log names a profile (`head.profileId`) but whose launch config has
    * none — the file lost or unreadable — is REFUSED rather than started as
-   * Global (anti-goals); switching its profile rewrites the
+   * Global; switching its profile rewrites the
    * file and lets it start again.
    */
   const launchProfileOf = (runtime: ThreadRuntime, head: ThreadHead): HostThreadProfile | undefined => {

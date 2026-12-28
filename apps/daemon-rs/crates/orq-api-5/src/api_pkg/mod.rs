@@ -2337,7 +2337,7 @@ pub struct SessionSummary {
     /// boxes: the box this terminal's shell runs in; absent = this host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub box_id: Option<String>,
-    /// Chat design spec migration: a `kind: "agent"` tab reattached from a record written before agent tabs became chat
+    /// Migration: a `kind: "agent"` tab reattached from a record written before agent tabs became chat
     /// tabs. It keeps working as a terminal until the user closes it and the UI tags it "legacy terminal". Set only by
     /// `reattach()`; a fresh agent launch can no longer produce one.
     #[serde(skip_serializing_if = "Option::is_none")]

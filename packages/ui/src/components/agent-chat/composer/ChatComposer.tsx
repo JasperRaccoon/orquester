@@ -1368,7 +1368,7 @@ function ChatComposerView({
   // approval redirects the agent and one over a question answers it, and what
   // refuses either is said on submit (`planPendingRequestSend`). Not told, an
   // open card holds a send back — but not a `/goal …` the host applies itself
-  // (final fix wave, the same rule as the chip's actions).
+  // (the same rule as the chip's actions).
   const cardBlocksSend =
     pendingRequests === undefined &&
     pendingRequestBlocksSend({

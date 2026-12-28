@@ -2558,7 +2558,7 @@ async fn closing_abandons_the_ancestry_chain() {
     assert_eq!(harness.fake.count("GET", "/session/ses_gone"), 1, "a closed session must not keep polling the provider");
 }
 
-// --- A card nobody answered is withdrawn (final fix wave) ---
+// --- A card nobody answered is withdrawn ---
 
 /// Every closing row the adapter wrote for one request.
 fn closings_of(harness: &Harness, request_id: &str) -> Vec<Value> {

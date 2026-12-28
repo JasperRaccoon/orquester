@@ -63,7 +63,7 @@ const ArchivedPanel: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
   const protectArchived = useAppStore((s) => s.protectArchived);
   const protectArchivedLoaded = useAppStore((s) => s.protectArchivedLoaded);
   const loadProtectArchived = useAppStore((s) => s.loadProtectArchived);
-  // Fresh mount per open ⇒ the gate re-asks every time (spec decision #5).
+  // Fresh mount per open ⇒ the gate re-asks every time.
   // "Not yet known" counts as protected: connect() races this fetch against the
   // workspace load, so the footer can be clickable before the flag lands, and a
   // failed fetch leaves it unknown for the rest of the session. Failing open in
