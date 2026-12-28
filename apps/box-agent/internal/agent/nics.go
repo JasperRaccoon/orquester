@@ -35,8 +35,9 @@ const (
 
 // nicVirtualName matches interfaces that are never a machine's own LAN port:
 // tunnels (Tailscale, WireGuard, utun), container and VM bridges and their
-// veths, Apple's peer-to-peer links, and Windows' Hyper-V switches.
-var nicVirtualName = regexp.MustCompile(`(?i)^(lo\d*$|tailscale|utun|wg|tun|tap|zt|docker|br-|bridge|veth|virbr|vnet|vmnet|vboxnet|cni|flannel|cali|kube|lxc|lxd|podman|awdl|llw|anpi|gif|stf|ap\d|ipsec|ppp|isatap|teredo|vethernet|bluetooth)`)
+// veths, Apple's peer-to-peer links, and Windows' Hyper-V switches and hidden
+// adapters ("Local Area Connection* 2": Wi-Fi Direct, WAN miniports).
+var nicVirtualName = regexp.MustCompile(`(?i)^(lo\d*$|local area connection\*|tailscale|utun|wg|tun|tap|zt|docker|br-|bridge|veth|virbr|vnet|vmnet|vboxnet|cni|flannel|cali|kube|lxc|lxd|podman|awdl|llw|anpi|gif|stf|ap\d|ipsec|ppp|isatap|teredo|vethernet|bluetooth)`)
 
 // nicWirelessName: interface or hardware-port names that say Wi-Fi.
 var nicWirelessName = regexp.MustCompile(`(?i)(wi-?fi|wlan|wireless|airport|802\.11)`)

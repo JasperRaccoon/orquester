@@ -116,7 +116,7 @@ func TestBuildNicsReportsSubnetBroadcastAndProbeDetails(t *testing.T) {
 	if got := buildNics([]nicCandidate{lan, unplugged, virtual}, details); !reflect.DeepEqual(got, want) {
 		t.Fatalf("nics = %+v; want %+v", got, want)
 	}
-	for _, name := range []string{"lo", "lo0", "tailscale0", "utun3", "docker0", "br-0a1b", "veth12ab", "virbr0", "bridge100", "awdl0", "vEthernet (WSL)", "Tailscale"} {
+	for _, name := range []string{"lo", "lo0", "tailscale0", "utun3", "docker0", "br-0a1b", "veth12ab", "virbr0", "bridge100", "awdl0", "vEthernet (WSL)", "Tailscale", "Local Area Connection* 2"} {
 		if !nicVirtualName.MatchString(name) {
 			t.Errorf("%s should be skipped", name)
 		}
