@@ -244,11 +244,9 @@ impl ScriptedAdapter {
             checked_at: checked_at.to_owned(),
             models: vec![],
             slash_commands: vec![],
-            command_catalog_note: None,
             skills: vec![],
             workspace_snapshots: None,
             usage_limits: None,
-            version_advisory: None,
             capabilities: (*self.scripted.capabilities).clone(),
             origin: rt::Origin::new(),
         }

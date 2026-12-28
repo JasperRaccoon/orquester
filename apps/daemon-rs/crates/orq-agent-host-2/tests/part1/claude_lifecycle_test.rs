@@ -2194,7 +2194,7 @@ async fn a_cli_below_the_minimum_is_degraded_and_not_probed() {
     let h = make_harness(HarnessOptions { version: Some("2.0.1"), ..Default::default() }).await;
     let snapshot = json::to_value(&h.adapter.refresh_snapshot(Default::default()).await.unwrap());
     assert_eq!(snapshot["status"], "degraded");
-    assert_eq!(snapshot["versionAdvisory"]["status"], "behind_latest");
+    assert!(str_of(&snapshot["message"]).contains("2.0.1 is below"));
     assert!(probes(&h).is_empty());
     h.close().await;
 }

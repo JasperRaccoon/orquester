@@ -397,16 +397,6 @@ pub const MAX_TURN_IMAGE_BYTES: i64 = 10 * 1024 * 1024;
 /// Files ≤ 50 MiB.
 pub const MAX_TURN_FILE_BYTES: i64 = 50 * 1024 * 1024;
 
-rt::string_enum! {
-    /// One of [`SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES`].
-    pub enum SupportedAttachmentImageMimeType {
-        Gif = "image/gif",
-        Jpeg = "image/jpeg",
-        Png = "image/png",
-        Webp = "image/webp",
-    }
-}
-
 /// gif/jpeg/png/webp only.
 pub const SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES: [&str; 4] = ["image/gif", "image/jpeg", "image/png", "image/webp"];
 
@@ -557,19 +547,6 @@ impl AttachmentRef {
             Self::Image(a) => Some(a.size_bytes),
             Self::File(a) => Some(a.size_bytes),
             Self::Unknown(a) => a.size_bytes,
-        }
-    }
-    pub fn path(&self) -> Option<&str> {
-        match self {
-            Self::Image(a) => a.path.as_deref(),
-            Self::File(a) => a.path.as_deref(),
-            Self::Unknown(_) => None,
-        }
-    }
-    pub const fn as_image(&self) -> Option<&ImageAttachmentRef> {
-        match self {
-            Self::Image(a) => Some(a),
-            _ => None,
         }
     }
 }
@@ -1070,41 +1047,6 @@ pub struct WorkspaceSnapshot {
 rt::as_read!(WorkspaceSnapshot);
 
 rt::string_enum! {
-    /// [`ProviderVersionAdvisory::status`].
-    #[derive(Default)]
-    pub enum ProviderVersionAdvisoryStatus {
-        #[default]
-        Unknown = "unknown",
-        Current = "current",
-        BehindLatest = "behind_latest",
-    }
-}
-
-/// Whether the installed CLI is behind its latest release. Every `None` is written as `null`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", remote = "Self")]
-pub struct ProviderVersionAdvisory {
-    #[serde(default, deserialize_with = "lenient")]
-    pub status: ProviderVersionAdvisoryStatus,
-    #[serde(default, deserialize_with = "lenient")]
-    pub current_version: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub latest_version: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub update_command: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub can_update: bool,
-    #[serde(default, deserialize_with = "lenient")]
-    pub checked_at: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub message: Option<String>,
-    /// What the object it was read from has beside these fields.
-    #[serde(skip)]
-    pub origin: rt::Origin,
-}
-rt::as_read!(ProviderVersionAdvisory);
-
-rt::string_enum! {
     /// [`ProviderSnapshot::status`].
     #[derive(Default)]
     pub enum ProviderSnapshotStatus {
@@ -1142,10 +1084,6 @@ pub struct ProviderSnapshot {
     pub models: Vec<ProviderModel>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub slash_commands: Vec<SlashCommand>,
-    /// Per-provider empty-state copy for the `/` menu, when an empty `slash_commands` is a **known gap** rather than a
-    /// failed probe: Codex has no command-catalog RPC at all. Absent means the generic empty state.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub command_catalog_note: Option<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub skills: Vec<Skill>,
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
@@ -1153,8 +1091,6 @@ pub struct ProviderSnapshot {
     /// Absent when the adapter has no notion of subscription usage.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub usage_limits: Option<ProviderUsageLimits>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub version_advisory: Option<ProviderVersionAdvisory>,
     /// The client cannot render without this: plan-mode chip, "rewind to here", the meter's space.
     pub capabilities: AdapterCapabilities,
     /// What the object it was read from has beside these fields.

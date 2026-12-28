@@ -371,11 +371,9 @@ pub fn unusable_snapshot(input: UnusableSnapshotInput<'_>) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         models: vec![],
         slash_commands: synthesised_commands(),
-        command_catalog_note: None,
         skills: vec![],
         workspace_snapshots: None,
         usage_limits: None,
-        version_advisory: None,
         capabilities: OPENCODE_CAPABILITIES,
         origin: rt::Origin::new(),
     }
@@ -435,11 +433,9 @@ pub fn build_snapshot(input: BuildSnapshotInput<'_>) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         models: flatten_open_code_models(inventory, context_maximums),
         slash_commands: to_slash_commands(&inventory.commands),
-        command_catalog_note: None,
         skills: to_skills(&inventory.skills),
         workspace_snapshots: workspace_snapshots.filter(|snapshots| !snapshots.is_empty()),
         usage_limits: None,
-        version_advisory: None,
         capabilities: OPENCODE_CAPABILITIES,
         origin: rt::Origin::new(),
     }

@@ -157,9 +157,6 @@ export const SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES = [
   "image/webp"
 ] as const;
 
-export type SupportedAttachmentImageMimeType =
-  (typeof SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES)[number];
-
 /**
  * References only — never bytes and never a data URL. Resolved by the
  * host against the thread's `attachments/` dir. The third arm is a deliberate
@@ -500,17 +497,6 @@ export interface WorkspaceSnapshot {
   skills: Skill[];
 }
 
-/** *T3: `server.ts:158-166`.* */
-export interface ProviderVersionAdvisory {
-  status: "unknown" | "current" | "behind_latest";
-  currentVersion: string | null;
-  latestVersion: string | null;
-  updateCommand: string | null;
-  canUpdate: boolean;
-  checkedAt: string | null;
-  message: string | null;
-}
-
 /**
  * One adapter's snapshot, produced by one `refresh()` call — never two.
  * Probes never authenticate and never open a real session.
@@ -530,18 +516,10 @@ export interface ProviderSnapshot {
   checkedAt: string;
   models: ProviderModel[];
   slashCommands: SlashCommand[];
-  /**
-   * Per-provider empty-state copy for the `/` menu, when an empty
-   * `slashCommands` is a **known gap** rather than a failed probe — Codex has
-   * no command-catalog RPC at all (*"rather than letting an
-   * empty list read as a failed probe"*). Absent means the generic empty state.
-   */
-  commandCatalogNote?: string;
   skills: Skill[];
   workspaceSnapshots?: WorkspaceSnapshot[];
   /** Absent when the adapter has no notion of subscription usage. */
   usageLimits?: ProviderUsageLimits;
-  versionAdvisory?: ProviderVersionAdvisory;
   /**
    * The client cannot render without this: `showPlanModeToggle` gates the
    * composer chip, `supportsConversationRollback` decides whether "rewind to

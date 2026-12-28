@@ -61,11 +61,9 @@ pub fn pending_antigravity_snapshot(checked_at: &str) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         models: vec![DEFAULT_MODEL.clone()],
         slash_commands: Vec::new(),
-        command_catalog_note: None,
         skills: Vec::new(),
         workspace_snapshots: None,
         usage_limits: None,
-        version_advisory: None,
         capabilities: CAPABILITIES.clone(),
         origin: rt::Origin::ordered(&["id", "refIds", "installed", "version", "checkedAt"]),
     }

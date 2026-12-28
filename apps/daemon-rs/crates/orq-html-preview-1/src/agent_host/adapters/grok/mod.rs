@@ -131,11 +131,9 @@ pub fn pending_grok_snapshot(checked_at: &str) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         models: FALLBACK_GROK_MODELS.clone(),
         slash_commands: vec![COMPACT_SLASH_COMMAND.clone()],
-        command_catalog_note: None,
         skills: Vec::new(),
         workspace_snapshots: None,
         usage_limits: None,
-        version_advisory: None,
         capabilities: GROK_CAPABILITIES,
         origin: rt::Origin::new(),
     }
@@ -690,11 +688,9 @@ impl GrokAdapter {
             checked_at: self.context.clock.now_iso(),
             models: keep(probe.models, probe.unavailable.models, previous.map(|snapshot| &snapshot.models)),
             slash_commands: keep(slash_commands, probe.unavailable.slash_commands, previous.map(|snapshot| &snapshot.slash_commands)),
-            command_catalog_note: None,
             skills: keep(probe.skills, probe.unavailable.skills, previous.map(|snapshot| &snapshot.skills)),
             workspace_snapshots: None,
             usage_limits: None,
-            version_advisory: None,
             capabilities: GROK_CAPABILITIES,
             origin: rt::Origin::new(),
         };

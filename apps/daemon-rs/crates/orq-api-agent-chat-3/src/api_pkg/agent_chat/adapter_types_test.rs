@@ -120,7 +120,6 @@ fn an_odd_field_does_not_lose_a_cached_provider_snapshot() {
         ],
         "skills": [{ "name": "s", "scope": "team" }],
         "slashCommands": [{ "name": "compact", "input": "none" }],
-        "versionAdvisory": { "status": "ahead", "canUpdate": true },
         "capabilities": {
             "compaction": { "type": "native" }, "showPlanModeToggle": true, "supportsTaskStop": "yes",
             "goals": { "command": "host", "actions": ["teleport", "pause"], "continuesAcrossTurns": true }
@@ -135,7 +134,6 @@ fn an_odd_field_does_not_lose_a_cached_provider_snapshot() {
     assert_eq!(descriptors.iter().map(ProviderOptionDescriptor::id).collect::<Vec<_>>(), ["effort"]);
     assert_eq!(snapshot.skills[0].scope, Some(SkillScope::Other("team".into())));
     assert_eq!((snapshot.slash_commands[0].name.as_str(), &snapshot.slash_commands[0].input), ("compact", &None));
-    assert_eq!(snapshot.version_advisory.map(|advisory| (advisory.status, advisory.can_update)), Some((ProviderVersionAdvisoryStatus::Unknown, true)));
     let capabilities = snapshot.capabilities;
     assert_eq!((capabilities.session_model_switch, capabilities.supports_task_stop), (SessionModelSwitch::Unsupported, None));
     assert_eq!(capabilities.goals.unwrap().actions.as_ref(), [GoalAction::Pause], "an unknown action is dropped, not the block");

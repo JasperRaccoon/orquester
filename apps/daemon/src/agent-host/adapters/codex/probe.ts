@@ -49,16 +49,6 @@ export const CODEX_SLASH_COMMANDS: readonly SlashCommand[] = [
 ] as const;
 
 /**
- * The menu's empty state when the catalogue is what it is. Orquester treats
- * Codex's missing command catalog as a **known gap** and says so, rather than
- * letting an empty list read as a failed probe.
- *
- * Carried on the snapshot as `commandCatalogNote` so the composer can render
- * it; a constant nothing reads never reaches a user.
- */
-const CODEX_COMMAND_CATALOG_NOTE = "Codex reports no commands";
-
-/**
  * The oldest `codex` this adapter speaks to. Below it the session is refused
  * with the required version in the message rather than started and allowed to
  * fail on the first unrecognised frame.
@@ -149,7 +139,6 @@ export async function probeCodex(input: CodexProbeInput): Promise<ProviderSnapsh
       checkedAt: nowIso,
       models: [],
       slashCommands: [...CODEX_SLASH_COMMANDS],
-      commandCatalogNote: CODEX_COMMAND_CATALOG_NOTE,
       skills: [],
       capabilities: CODEX_ADAPTER_CAPABILITIES
     };
@@ -179,7 +168,6 @@ export async function probeCodex(input: CodexProbeInput): Promise<ProviderSnapsh
     checkedAt: nowIso,
     models,
     slashCommands,
-    commandCatalogNote: CODEX_COMMAND_CATALOG_NOTE,
     skills,
     // Only SKILLS are re-scoped per cwd for Codex; the command list is
     // machine-level.
@@ -220,7 +208,6 @@ export function pendingCodexSnapshot(nowIso: string): ProviderSnapshot {
     checkedAt: nowIso,
     models: [],
     slashCommands: [...CODEX_SLASH_COMMANDS],
-    commandCatalogNote: CODEX_COMMAND_CATALOG_NOTE,
     skills: [],
     capabilities: CODEX_ADAPTER_CAPABILITIES
   };

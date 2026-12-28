@@ -387,15 +387,6 @@ export function buildClaudeSnapshot(input: BuildSnapshotInput): {
       ? { workspaceSnapshots: input.workspaceSnapshots }
       : {}),
     ...(usage !== undefined ? { usageLimits: usage.limits } : {}),
-    versionAdvisory: {
-      status: input.version === null ? "unknown" : versionOk ? "current" : "behind_latest",
-      currentVersion: input.version,
-      latestVersion: null,
-      updateCommand: "npm install -g @anthropic-ai/claude-code",
-      canUpdate: true,
-      checkedAt: input.checkedAt,
-      message: versionOk ? null : (message ?? null)
-    },
     capabilities: CLAUDE_CAPABILITIES
   };
 

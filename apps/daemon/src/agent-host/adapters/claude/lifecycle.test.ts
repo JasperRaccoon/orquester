@@ -2369,7 +2369,7 @@ describe("claude adapter — snapshot", () => {
     const harness = await makeHarness({ version: "2.0.1" });
     const snapshot = await harness.adapter.refreshSnapshot();
     assert.equal(snapshot.status, "degraded");
-    assert.equal(snapshot.versionAdvisory?.status, "behind_latest");
+    assert.match(snapshot.message ?? "", /2\.0\.1 is below/);
     assert.equal(
       harness.queryOptions.some((options) => options.persistSession === false),
       false

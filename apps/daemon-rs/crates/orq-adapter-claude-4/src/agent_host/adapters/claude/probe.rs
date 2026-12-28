@@ -24,8 +24,7 @@ use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AdapterGoalCommand, AdapterGoalSupport, AgentAdapterId, GoalAction, ProviderAuth, ProviderAuthStatus, ProviderCompaction,
-    ProviderSnapshot, ProviderSnapshotStatus, ProviderVersionAdvisory, ProviderVersionAdvisoryStatus, SessionModelSwitch, SlashCommand,
-    SlashCommandInput, WorkspaceSnapshot,
+    ProviderSnapshot, ProviderSnapshotStatus, SessionModelSwitch, SlashCommand, SlashCommandInput, WorkspaceSnapshot,
 };
 use rt::abort::AbortController;
 use rt::json::{self, Value};
@@ -337,31 +336,16 @@ pub fn build_claude_snapshot(input: BuildClaudeSnapshotInput) -> Result<BuiltCla
         id: AgentAdapterId::Claude,
         ref_ids: ref_ids(),
         installed,
-        version: version.clone(),
+        version,
         status,
-        message: message.clone(),
+        message,
         auth: build_claude_auth(probe.as_ref()),
-        checked_at: checked_at.clone(),
+        checked_at,
         models,
         slash_commands: with_synthesised_commands(probe.as_ref().map_or(&[], |probe| &probe.slash_commands)),
-        command_catalog_note: None,
         skills: vec![],
         workspace_snapshots: workspace_snapshots.filter(|snapshots| !snapshots.is_empty()),
         usage_limits,
-        version_advisory: Some(ProviderVersionAdvisory {
-            status: match &version {
-                None => ProviderVersionAdvisoryStatus::Unknown,
-                Some(_) if version_ok => ProviderVersionAdvisoryStatus::Current,
-                Some(_) => ProviderVersionAdvisoryStatus::BehindLatest,
-            },
-            current_version: version,
-            latest_version: None,
-            update_command: Some("npm install -g @anthropic-ai/claude-code".into()),
-            can_update: true,
-            checked_at: Some(checked_at),
-            message: message.filter(|_| !version_ok),
-            origin: rt::Origin::new(),
-        }),
         capabilities: CLAUDE_CAPABILITIES,
         origin: rt::Origin::new(),
     };
@@ -390,11 +374,9 @@ pub fn pending_claude_snapshot(checked_at: &str) -> ProviderSnapshot {
         models: FALLBACK_CLAUDE_MODELS.clone(),
         // `/compact` is a host route with no CLI equivalent, so it exists whether or not the CLI has been asked anything.
         slash_commands: with_synthesised_commands(&[]),
-        command_catalog_note: None,
         skills: vec![],
         workspace_snapshots: None,
         usage_limits: None,
-        version_advisory: None,
         capabilities: CLAUDE_CAPABILITIES,
         origin: rt::Origin::new(),
     }

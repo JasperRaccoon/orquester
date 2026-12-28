@@ -40,10 +40,6 @@ pub static CODEX_SLASH_COMMANDS: LazyLock<Vec<SlashCommand>> = LazyLock::new(|| 
         .into()
 });
 
-/// The menu's empty state: Orquester treats Codex's missing command catalog as a **known gap** and says so, rather than letting an
-/// empty list read as a failed probe. Carried on the snapshot as `command_catalog_note`, which the composer renders.
-const CODEX_COMMAND_CATALOG_NOTE: &str = "Codex reports no commands";
-
 /// The oldest `codex` this adapter speaks to. Below it the session is refused with the required version in the message rather than
 /// started and allowed to fail on the first unrecognised frame.
 ///
@@ -113,7 +109,6 @@ pub async fn probe_codex(input: CodexProbeInput) -> Result<ProviderSnapshot> {
         installed: true,
         version: version.clone(),
         slash_commands: CODEX_SLASH_COMMANDS.clone(),
-        command_catalog_note: Some(CODEX_COMMAND_CATALOG_NOTE.into()),
         ..uninstalled_codex_snapshot(&now_iso, None)
     };
 
@@ -172,7 +167,6 @@ pub fn pending_codex_snapshot(now_iso: &str) -> ProviderSnapshot {
         status: ProviderSnapshotStatus::Unknown,
         message: Some(pending_status_message("Codex")),
         slash_commands: CODEX_SLASH_COMMANDS.clone(),
-        command_catalog_note: Some(CODEX_COMMAND_CATALOG_NOTE.into()),
         ..uninstalled_codex_snapshot(now_iso, None)
     }
 }
@@ -190,11 +184,9 @@ pub fn uninstalled_codex_snapshot(now_iso: &str, message: Option<&str>) -> Provi
         checked_at: now_iso.to_owned(),
         models: vec![],
         slash_commands: vec![],
-        command_catalog_note: None,
         skills: vec![],
         workspace_snapshots: None,
         usage_limits: None,
-        version_advisory: None,
         capabilities: CODEX_ADAPTER_CAPABILITIES,
         origin: rt::Origin::new(),
     }
