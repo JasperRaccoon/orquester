@@ -297,6 +297,15 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
     for (const key of held) key.up();
   }, []);
 
+  /** macOS sends no keyup for the keys of a Cmd chord: they end with Cmd. Other modifiers get theirs. */
+  const releaseChord = useCallback(() => {
+    for (const [code, key] of heldKeys.current) {
+      if (/^(?:Shift|Control|Alt|Meta)/.test(code)) continue;
+      heldKeys.current.delete(code);
+      key.up();
+    }
+  }, []);
+
   const sendKey = useCallback(
     (event: KeyboardEventLike, phase: KeyPhase): boolean => {
       const { emu, sim } = channels.current;
@@ -305,8 +314,7 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
       if (phase === "up" && held) {
         heldKeys.current.delete(event.code);
         const sent = held.up();
-        // macOS sends no keyup for the keys of a Cmd chord: they end with Cmd.
-        if (event.key === "Meta") releaseKeys();
+        if (event.key === "Meta") releaseChord();
         return sent;
       }
       const action = mapKeyboardEvent(platform, event, phase);
@@ -334,7 +342,7 @@ export function useDeviceStream(options: UseDeviceStreamOptions): DeviceStreamHa
           return emu?.sendButton(action.button) ?? false;
       }
     },
-    [platform, releaseKeys]
+    [platform, releaseChord]
   );
 
   const sendText = useCallback(

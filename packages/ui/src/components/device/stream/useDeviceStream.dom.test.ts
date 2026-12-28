@@ -131,9 +131,11 @@ describe("useDeviceStream", () => {
     fixture.handle.releaseKeys();
     fixture.handle.releaseKeys();
     fixture.handle.sendKey({ key: "Meta", code: "MetaLeft", metaKey: true }, "down");
+    fixture.handle.sendKey({ key: "Shift", code: "ShiftLeft", metaKey: true, shiftKey: true }, "down");
     fixture.handle.sendKey({ key: "c", code: "KeyC", metaKey: true }, "down");
     fixture.handle.sendKey({ key: "Meta", code: "MetaLeft" }, "up");
-    assert.deepEqual(sent(), ["down e2", "up e2", "down e3", "down 6", "up e3", "up 6"]);
+    fixture.handle.sendKey({ key: "Shift", code: "ShiftLeft" }, "up");
+    assert.deepEqual(sent(), ["down e2", "up e2", "down e3", "down e1", "down 6", "up e3", "up 6", "up e1"], "Shift is still held");
   });
 
   it("sends a raw touch as it is, whichever way the screen is turned", async () => {
