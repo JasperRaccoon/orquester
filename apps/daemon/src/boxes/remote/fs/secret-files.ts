@@ -11,7 +11,7 @@
  * - writes land in a temp file beside the target, whose realpath must be the
  *   path asked for (a parent swapped for a symlink is caught), then are renamed
  *   into place; `createOnly` never replaces anything (a hard link `ln` in a
- *   POSIX box; elsewhere a last check right before the rename);
+ *   POSIX box; elsewhere a rename that refuses a taken name);
  * - a clone root whose realpath leaves the workspaces root is never written.
  *
  * {@link boxAwareSecretFileIo} hands the service one set of file operations that
@@ -249,8 +249,9 @@ export async function writeBoxCloneFile(
 /**
  * Create `abs` from the written temp file without replacing anything. A POSIX
  * box has `ln` (link(2): fails when anything is at the path). Without hard
- * links (a Windows box, a file system that refuses them) the last check runs
- * right before the rename instead.
+ * links (a Windows box, a file system that refuses them) the rename itself
+ * refuses a taken name; the check before it is for an older `orq-agent`, which
+ * ignores `noReplace`.
  */
 async function createFrom(fs: BoxProjectFs, tmp: string, abs: string): Promise<void> {
   if (fs.connection.sys.os !== "win32") {
@@ -258,7 +259,11 @@ async function createFrom(fs: BoxProjectFs, tmp: string, abs: string): Promise<v
     if (run.code === 0) return;
   }
   if ((await fs.stat(abs, { followSymlinks: false })) !== null) throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
-  await fs.rename(tmp, abs);
+  try {
+    await fs.rename(tmp, abs, { noReplace: true });
+  } catch (error) {
+    throw errnoOf(error) === "EEXIST" ? new CloneFileError(EXISTS_MESSAGE, { exists: true }) : error;
+  }
 }
 
 /** `git` run in the box, with the host runner's environment and bounds. Rejects on a non-zero exit or abort. */

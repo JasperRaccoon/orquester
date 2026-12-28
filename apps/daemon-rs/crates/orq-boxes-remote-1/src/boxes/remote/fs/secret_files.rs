@@ -9,8 +9,8 @@
 //! - reads capped at SECRET_FILE_MAX_BYTES, retried when the file is swapped between the checks and the read (the identity is
 //!   compared after the read);
 //! - writes land in a temp file beside the target, whose realpath must be the path asked for (a parent swapped for a symlink is
-//!   caught), then are renamed into place; `create_only` never replaces anything (a hard link `ln` in a POSIX box; elsewhere a last
-//!   check right before the rename);
+//!   caught), then are renamed into place; `create_only` never replaces anything (a hard link `ln` in a POSIX box; elsewhere a rename
+//!   that refuses a taken name);
 //! - a clone root whose realpath leaves the workspaces root is never written.
 //!
 //! [`box_aware_secret_file_io`] hands the service one set of file operations that picks the host helpers or these per clone path,
@@ -18,8 +18,8 @@
 use super::errors::{BoxFsUnavailableError, errno_of};
 use super::exec::{BoxCommandOptions, run_box_command};
 use super::project_fs::{
-    BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsEntryKind, ProjectFsLocation, ProjectFsRmOptions, ProjectFsStat, ProjectFsStatOptions,
-    ProjectFsWriteOptions, locate_project_fs,
+    BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsEntryKind, ProjectFsLocation, ProjectFsRenameOptions, ProjectFsRmOptions, ProjectFsStat,
+    ProjectFsStatOptions, ProjectFsWriteOptions, locate_project_fs,
 };
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -281,7 +281,8 @@ pub async fn write_box_clone_file(
 }
 
 /// Create `abs` from the written temp file without replacing anything. A POSIX box has `ln` (link(2): fails when anything is at the
-/// path). Without hard links (a Windows box, a file system that refuses them) the last check runs right before the rename instead.
+/// path). Without hard links (a Windows box, a file system that refuses them) the rename itself refuses a taken name; the check
+/// before it is for an older `orq-agent`, which ignores `no_replace`.
 async fn create_from(fs: &BoxProjectFs, tmp: &str, abs: &str) -> Result<()> {
     if fs.connection.sys().os != BoxOs::Win32 {
         let options = BoxCommandOptions {
@@ -298,7 +299,10 @@ async fn create_from(fs: &BoxProjectFs, tmp: &str, abs: &str) -> Result<()> {
     if fs.stat(abs, ProjectFsStatOptions::LSTAT).await?.is_some() {
         return Err(CloneFileError::exists(EXISTS_MESSAGE).into());
     }
-    fs.rename(tmp, abs, Default::default()).await
+    match fs.rename(tmp, abs, ProjectFsRenameOptions { no_replace: true }).await {
+        Err(error) if errno_of(&error) == Some("EEXIST") => Err(CloneFileError::exists(EXISTS_MESSAGE).into()),
+        renamed => renamed,
+    }
 }
 
 /// `git` run in the box, with the host runner's environment and bounds. Fails on a non-zero exit or abort.

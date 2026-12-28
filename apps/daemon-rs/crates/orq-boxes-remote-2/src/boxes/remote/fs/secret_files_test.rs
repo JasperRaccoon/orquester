@@ -27,9 +27,12 @@ struct Fixture {
     root: String,
 }
 fn setup() -> Fixture {
+    setup_with(vec!["/ws".into()])
+}
+fn setup_with(arg_roots: Vec<String>) -> Fixture {
     let dir = temp_dir("orq-box-secrets-");
     // `ln` names the temp file and the target by their box paths.
-    let options = BoxDiskOptions { disk: sync::realpath(dir.path()).unwrap(), arg_roots: vec!["/ws".into()], ..Default::default() };
+    let options = BoxDiskOptions { disk: sync::realpath(dir.path()).unwrap(), arg_roots, ..Default::default() };
     let connection = box_disk_connection(options);
     let fs = BoxProjectFs::new(connection.clone());
     let root = connection.local(&fs.to_box(CLONE).unwrap());
@@ -126,6 +129,23 @@ async fn write_box_clone_file_writes_atomically_with_the_mode() {
     f.write(".env", "A=4\n", None, contained_in("/ws")).await.unwrap();
     assert_eq!(f.read_local(".env"), "A=4\n");
     assert!(sync::readdir(&f.root).unwrap().iter().all(|name| !name.contains("orq-tmp")), "no temp left");
+}
+
+/// "without hard links, createOnly never replaces a file that appeared meanwhile"
+#[rt::test]
+async fn without_hard_links_create_only_never_replaces_a_file_that_appeared_meanwhile() {
+    // No argument is mapped into the box's disk, so `ln` fails.
+    let f = setup_with(vec![]);
+    let (below, rival) = (f.connection.request.borrow().clone(), f.local(".env"));
+    f.connection.request.replace(Rc::new(move |method, params, options| {
+        if method == "fs.rename" {
+            sync::write_file(&rival, "RIVAL=1\n").unwrap();
+        }
+        below(method, params, options)
+    }));
+    assert!(f.write(".env", "A=1\n", None, create_only()).await.unwrap_err().exists);
+    assert_eq!(f.read_local(".env"), "RIVAL=1\n");
+    assert_eq!(sync::readdir(&f.root).unwrap(), [".env"], "no temp left");
 }
 
 /// "writeBoxCloneFile refuses a symlink at the target and never writes through it"
