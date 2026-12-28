@@ -19,7 +19,7 @@ import { BrowserManager, type BrowserChrome } from "./browsers.ts";
  */
 function fakeChrome(
   screenshot: () => Promise<{ data: string }>,
-  answers: Record<string, () => Promise<unknown>> = {}
+  answers: Record<string, (params?: unknown) => Promise<unknown>> = {}
 ): BrowserChrome & { session: EventEmitter; visited: string[]; openPages: Set<unknown> } {
   const session = new EventEmitter();
   const visited: string[] = [];
@@ -29,8 +29,8 @@ function fakeChrome(
     once: (event: string, listener: () => void) => browserEvents.once(event, listener),
     newPage: async () => {
       const cdp = Object.assign(session, {
-        send: (method: string) =>
-          method === "Page.captureScreenshot" ? screenshot() : (answers[method]?.() ?? Promise.resolve({ currentIndex: 0, entries: [{}] }))
+        send: (method: string, params?: unknown) =>
+          method === "Page.captureScreenshot" ? screenshot() : (answers[method]?.(params) ?? Promise.resolve({ currentIndex: 0, entries: [{}] }))
       });
       const page = Object.assign(new EventEmitter(), {
         browser: () => browser,
@@ -151,4 +151,18 @@ test("goto takes a typed host:port for an address, not a URL scheme", async (t) 
   const typed = ["localhost:5173", "myhost:8080/path", "example.com", "https://example.com:8443/", "data:text/html,hi"];
   for (const url of typed) await manager.navigate(tab.id, "goto", url);
   assert.deepEqual(chrome.visited, ["http://localhost:5173", "http://myhost:8080/path", "http://example.com", "https://example.com:8443/", "data:text/html,hi"]);
+});
+
+test("a cancelled touch reaches the page as a cancel, not as a tap", async (t) => {
+  const touches: unknown[] = [];
+  const chrome = fakeChrome(jpegShot, { "Input.dispatchTouchEvent": async (params) => void touches.push(params) });
+  const manager = await managerWith(t, async () => chrome);
+  const tab = await manager.create("/ws/acme/app");
+  await manager.subscribe(tab.id, recordingSink());
+  manager.dispatchTouch(tab.id, "start", [{ x: 3, y: 4 }]);
+  manager.dispatchTouch(tab.id, "cancel", []);
+  assert.deepEqual(touches, [
+    { type: "touchStart", touchPoints: [{ x: 3, y: 4 }] },
+    { type: "touchCancel", touchPoints: [] }
+  ]);
 });

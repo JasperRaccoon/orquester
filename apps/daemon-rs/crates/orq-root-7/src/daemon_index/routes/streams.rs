@@ -341,8 +341,8 @@ impl BrowserClient {
                 let points = message.get("points").and_then(Value::as_array).map(|points| points.iter().map(point).collect::<Option<Vec<_>>>());
                 match points {
                     Some(Some(points)) => browsers.dispatch_touch(id, kind, &points),
-                    // The points of an end are not sent.
-                    _ if kind == BrowserTouchKind::End => browsers.dispatch_touch(id, kind, &[]),
+                    // The points of an end or a cancel are not sent.
+                    _ if matches!(kind, BrowserTouchKind::End | BrowserTouchKind::Cancel) => browsers.dispatch_touch(id, kind, &[]),
                     _ => {}
                 }
             }

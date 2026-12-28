@@ -6,7 +6,7 @@ use super::{
 };
 use cdp::testing::{FakeBrowser, FakeCDPSession, FakePage};
 use cdp::{Async, Browser, CDPSession, Frame, GoToOptions, HTTPResponse, NewDocumentScriptEvaluation, Page, PageEvents};
-use orq_api_5::api_pkg::{BrowserNavAction, BrowserPickPayload, BrowserStateMessage, BrowserStatus, BrowserSummary};
+use orq_api_5::api_pkg::{BrowserNavAction, BrowserPickPayload, BrowserStateMessage, BrowserStatus, BrowserSummary, BrowserTouchKind, BrowserTouchPoint};
 use rt::{Deferred, Promise};
 use rt::json::Value;
 use rt::stream::Bytes;
@@ -218,6 +218,22 @@ async fn goto_takes_a_typed_host_and_port_for_an_address() {
     let page = opened.borrow().clone().unwrap();
     let visited = ["http://localhost:5173", "http://myhost:8080/path", "http://example.com", "https://example.com:8443/", "data:text/html,hi"];
     assert_eq!(*page.visited.borrow(), visited);
+}
+
+/// a cancelled touch reaches the page as a cancel, not as a tap
+#[rt::test]
+async fn a_cancelled_touch_reaches_the_page_as_a_cancel() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let cdp = FakeCDPSession::new(|_, _| Promise::resolved(Ok(jpeg_shot())));
+    let manager = manager_with(&dir, Rc::new(Launched(one_page_chrome(cdp.clone()).0)));
+    let tab = manager.create("/ws/acme/app", None).await.unwrap();
+    let _watching = manager.subscribe(&tab.id, Rc::new(Sink::default())).await.unwrap();
+    manager.dispatch_touch(&tab.id, BrowserTouchKind::Start, &[BrowserTouchPoint { x: 3.0, y: 4.0 }]);
+    manager.dispatch_touch(&tab.id, BrowserTouchKind::Cancel, &[]);
+    rt::promise::after_microtasks(8).await;
+    let touches: Vec<_> = cdp.sent.borrow().iter().filter(|(method, _)| method == "Input.dispatchTouchEvent").map(|(_, params)| params.clone()).collect();
+    let start = json!({ "type": "touchStart", "touchPoints": [{ "x": 3.0, "y": 4.0 }] });
+    assert_eq!(touches, [start, json!({ "type": "touchCancel", "touchPoints": [] })]);
 }
 
 /// Launches the Chromium of `self.0`, once it settles.

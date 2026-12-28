@@ -672,12 +672,13 @@ impl BrowserManager {
         self.dispatch(id, "Input.insertText", json!({ "text": str16::slice(text, 0, 262_144) }));
     }
 
-    /// Send a touch; `points` are ignored for an `end`.
+    /// Send a touch; `points` are ignored for an `end` and a `cancel`.
     pub fn dispatch_touch(&self, id: &str, kind: BrowserTouchKind, points: &[BrowserTouchPoint]) {
         let (kind, points) = match kind {
             BrowserTouchKind::Start => ("touchStart", points),
             BrowserTouchKind::Move => ("touchMove", points),
             BrowserTouchKind::End => ("touchEnd", &[][..]),
+            BrowserTouchKind::Cancel => ("touchCancel", &[][..]),
         };
         let points: Vec<Value> = points.iter().map(|p| json!({ "x": p.x, "y": p.y })).collect();
         self.dispatch(id, "Input.dispatchTouchEvent", json!({ "type": kind, "touchPoints": points }));

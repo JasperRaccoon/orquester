@@ -374,12 +374,12 @@ export class BrowserManager {
     void cdp.send("Input.insertText", { text: text.slice(0, 262_144) }).catch(() => undefined);
   }
 
-  dispatchTouch(id: string, kind: "start" | "move" | "end", points: Array<{ x: number; y: number }>): void {
+  dispatchTouch(id: string, kind: "start" | "move" | "end" | "cancel", points: Array<{ x: number; y: number }>): void {
     const cdp = this.tabs.get(id)?.cdp;
     if (!cdp) return;
-    const type = kind === "start" ? "touchStart" : kind === "move" ? "touchMove" : "touchEnd";
+    const type = kind === "start" ? "touchStart" : kind === "move" ? "touchMove" : kind === "cancel" ? "touchCancel" : "touchEnd";
     void cdp.send("Input.dispatchTouchEvent", {
-      type, touchPoints: kind === "end" ? [] : points.map((p) => ({ x: p.x, y: p.y }))
+      type, touchPoints: kind === "end" || kind === "cancel" ? [] : points.map((p) => ({ x: p.x, y: p.y }))
     }).catch(() => undefined);
   }
 

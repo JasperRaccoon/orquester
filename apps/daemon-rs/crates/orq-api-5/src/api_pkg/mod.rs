@@ -2767,7 +2767,7 @@ rt::string_enum! {
     pub enum BrowserKeyKind { Down = "down", Up = "up", Char = "char" }
 }
 rt::string_enum! {
-    pub enum BrowserTouchKind { Start = "start", Move = "move", End = "end" }
+    pub enum BrowserTouchKind { Start = "start", Move = "move", End = "end", Cancel = "cancel" }
 }
 rt::string_enum! {
     pub enum BrowserNavAction { Goto = "goto", Back = "back", Forward = "forward", Reload = "reload" }

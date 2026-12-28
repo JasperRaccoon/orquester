@@ -2069,7 +2069,8 @@ export type BrowserClientMessage =
   | {
       t: "touch";
       id: string;
-      kind: "start" | "move" | "end";
+      /** `cancel` drops an open touch without a tap; a daemon that does not know it ends the touch. */
+      kind: "start" | "move" | "end" | "cancel";
       points: Array<{ x: number; y: number }>;
     }
   | {
