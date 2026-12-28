@@ -6,7 +6,7 @@
 //! child must never touch the parent's turn, usage baseline or thread state, and an UNKNOWN child method is passed to
 //! the parent rather than dropped ("two shipped bugs came from a catch-all").
 use super::super::normalise::{CodexNormaliser, CodexNormaliserOptions, RuntimeEventDraft};
-use super::super::test_support::{CHILD, PARENT, notify, parent_normaliser, payload, turn, type_of, types};
+use super::super::test_support::{CHILD, PARENT, command_item, notify, parent_normaliser, payload, turn, type_of, types};
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::{CodexUsageTracker, CompleteTurnOptions};
 use orq_api_agent_chat_13::api_pkg::agent_chat::TurnTokenUsageStatus;
 use serde_json::{Value, json};
@@ -27,13 +27,6 @@ fn usage_notification(thread_id: &str, turn_id: &str, total: i64) -> Value {
 
 fn start_item(thread_id: &str, turn_id: &str, item: Value) -> Value {
     json!({ "item": item, "threadId": thread_id, "turnId": turn_id, "startedAtMs": 0 })
-}
-
-fn command(id: &str) -> Value {
-    json!({
-        "type": "commandExecution", "id": id, "pluginId": null, "scriptPath": null, "command": "sleep 30", "cwd": "/tmp", "processId": null,
-        "source": "agent", "status": "inProgress", "commandActions": [], "aggregatedOutput": null, "exitCode": null, "durationMs": null,
-    })
 }
 
 fn message(id: &str) -> Value {
@@ -127,8 +120,8 @@ fn an_unknown_child_method_is_surfaced() {
 #[test]
 fn a_settling_turn_reaps_only_its_items() {
     let normaliser = parent_normaliser();
-    notify(&normaliser, "item/started", &start_item(PARENT, "t1", command("call_1")));
-    notify(&normaliser, "item/started", &start_item(PARENT, "t2", command("call_2")));
+    notify(&normaliser, "item/started", &start_item(PARENT, "t1", command_item("call_1", "inProgress", None)));
+    notify(&normaliser, "item/started", &start_item(PARENT, "t2", command_item("call_2", "inProgress", None)));
     assert_eq!(completed(&settle(&normaliser, "t1")), json!([["call_1", "completed"]]));
     assert_eq!(completed(&settle(&normaliser, "t2")), json!([["call_2", "completed"]]));
 }
@@ -138,7 +131,7 @@ fn a_settling_turn_reaps_only_its_items() {
 fn any_new_item_closes_an_abandoned_message() {
     let normaliser = parent_normaliser();
     notify(&normaliser, "item/started", &start_item(PARENT, "t1", message("msg_a")));
-    let events = notify(&normaliser, "item/started", &start_item(PARENT, "t1", command("call_1")));
+    let events = notify(&normaliser, "item/started", &start_item(PARENT, "t1", command_item("call_1", "inProgress", None)));
     let rows: Value = events.iter().map(|event| json!([type_of(event), event.item_id])).collect();
     assert_eq!(rows, json!([["item.completed", "msg_a"], ["item.started", "call_1"]]));
 }

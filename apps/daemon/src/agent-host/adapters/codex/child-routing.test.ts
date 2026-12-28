@@ -157,28 +157,29 @@ describe("a collab child never hijacks the parent's turn", () => {
   });
 });
 
-describe("in-progress items are closed when a turn settles", () => {
-  const startItem = (threadId: string, turnId: string, itemId: string): unknown => ({
-    item: {
-      type: "commandExecution",
-      id: itemId,
-      pluginId: null,
-      scriptPath: null,
-      command: "sleep 30",
-      cwd: "/tmp",
-      processId: null,
-      source: "agent",
-      status: "inProgress",
-      commandActions: [],
-      aggregatedOutput: null,
-      exitCode: null,
-      durationMs: null
-    },
-    threadId,
-    turnId,
-    startedAtMs: 0
-  });
+/** The `item/started` params of a running command. */
+const startItem = (threadId: string, turnId: string, itemId: string): unknown => ({
+  item: {
+    type: "commandExecution",
+    id: itemId,
+    pluginId: null,
+    scriptPath: null,
+    command: "sleep 30",
+    cwd: "/tmp",
+    processId: null,
+    source: "agent",
+    status: "inProgress",
+    commandActions: [],
+    aggregatedOutput: null,
+    exitCode: null,
+    durationMs: null
+  },
+  threadId,
+  turnId,
+  startedAtMs: 0
+});
 
+describe("in-progress items are closed when a turn settles", () => {
   it("a settling turn does not reap a DIFFERENT turn's items", () => {
     const { normaliser } = make();
     normaliser.notification("item/started" as never, startItem(PARENT, "t1", "call_1"));
@@ -214,33 +215,13 @@ describe("an abandoned agentMessage is closed by the next item of its turn (fixt
     turnId,
     startedAtMs: 0
   });
-  const startCommand = (threadId: string, turnId: string, itemId: string): unknown => ({
-    item: {
-      type: "commandExecution",
-      id: itemId,
-      pluginId: null,
-      scriptPath: null,
-      command: "ls",
-      cwd: "/tmp",
-      processId: null,
-      source: "agent",
-      status: "inProgress",
-      commandActions: [],
-      aggregatedOutput: null,
-      exitCode: null,
-      durationMs: null
-    },
-    threadId,
-    turnId,
-    startedAtMs: 0
-  });
 
   it("any new item of the turn closes it — a tool call too", () => {
     const { normaliser } = make();
     normaliser.notification("item/started" as never, startMessage(PARENT, "t1", "msg_a"));
     const events = normaliser.notification(
       "item/started" as never,
-      startCommand(PARENT, "t1", "call_1")
+      startItem(PARENT, "t1", "call_1")
     );
     assert.deepEqual(
       events.map((event) => [event.type, event.itemId]),
