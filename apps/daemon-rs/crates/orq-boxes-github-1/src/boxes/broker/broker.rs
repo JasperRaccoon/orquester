@@ -18,7 +18,7 @@
 //!    refresh that cannot happen (no refresh token, the sign-in service unreachable) returns the current token while it has over 5
 //!    minutes left and is not the rejected one, instead of a refusal.
 //! 4. When a host-local session holds it, its CLI refreshes it too. Claude, Codex and Grok CLIs adopt a credential file another
-//!    process rewrote, re-reading it before spending their own refresh token ([`HOST_CLI_ADOPTS_DAEMON_REFRESH`]), so the daemon
+//!    process rewrote, re-reading it before spending their own refresh token (`select_held_accounts_to_refresh`), so the daemon
 //!    refreshes directly while the token has more than [`HELD_REFRESH_FLOOR_MS`] left: each CLI refreshes on its own only inside the
 //!    last 5 minutes, so the two never post the same refresh token. Below the floor a token with over 5 minutes left that is not the
 //!    rejected one is returned; with none, the daemon refreshes anyway (the box fails without a renewal, and a CLI racing it adopts
@@ -39,6 +39,7 @@ use orq_api_5::api_pkg::{BoxLendAgent, SYSTEM_ACCOUNT_ID};
 use orq_boxes_1::boxes::contracts::{AgentTokenBroker, AgentTokenGrant, BoxAgentId, BoxRegistry, LentTokenRequest, ProjectLocation};
 use orq_config_3::config_pkg::StoredBox;
 use orq_root_4::agent_account_paths::AgentAccountError;
+use orq_root_4::agent_account_refresh::HELD_REFRESH_FLOOR_MS;
 use orq_root_4::agent_accounts::{AccountRefreshOutcome, AgentAccountsService, ManagedAgent, RefreshNowOptions};
 use rt::abort::AbortSignal;
 use rt::events::Subscription;
@@ -49,7 +50,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub use orq_boxes_1::boxes::contracts::AgentTokenRequest;
-pub use orq_root_4::agent_account_refresh::{HELD_REFRESH_FLOOR_MS, HOST_CLI_ADOPTS_DAEMON_REFRESH};
 
 /// The default life a token must have left when it is handed out (the box restarts or re-asks before it runs out).
 pub const DEFAULT_MIN_VALID_SECONDS: i64 = 45 * 60;
@@ -369,13 +369,9 @@ impl Broker {
         Ok(self.deps.files.read(path).await?.and_then(|text| grant_from_credentials(agent, &text)))
     }
 
-    /// Step 4's rule: may the daemon spend the refresh token while a host-local session holds the account? Only for a CLI that
-    /// adopts a daemon refresh, never while a Claude CLI holds its refresh lock, and (while the box can still use the current
-    /// token: `usable`) only above the floor.
+    /// Step 4's rule: may the daemon spend the refresh token while a host-local session holds the account? Never while a
+    /// Claude CLI holds its refresh lock, and (while the box can still use the current token: `usable`) only above the floor.
     async fn may_refresh_held(&self, agent: BoxAgentId, home: &str, grant: Option<&AgentTokenGrant>, usable: bool) -> bool {
-        if !HOST_CLI_ADOPTS_DAEMON_REFRESH.get(managed_agent(agent)) {
-            return false;
-        }
         if usable && grant.and_then(|grant| grant.expires_at).is_none_or(|at| self.life_left(at) <= HELD_REFRESH_FLOOR_MS) {
             return false;
         }

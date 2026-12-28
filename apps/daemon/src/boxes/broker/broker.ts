@@ -22,7 +22,7 @@
  *    token while it has over 5 minutes left and is not the rejected one, instead of a refusal.
  * 4. When a host-local session holds it, its CLI refreshes it too. Claude, Codex and Grok CLIs
  *    adopt a credential file another process rewrote, re-reading it before spending their own
- *    refresh token ({@link HOST_CLI_ADOPTS_DAEMON_REFRESH}), so the daemon refreshes directly while
+ *    refresh token (`selectHeldAccountsToRefresh`), so the daemon refreshes directly while
  *    the token has more than {@link HELD_REFRESH_FLOOR_MS} left: each CLI refreshes on its own only
  *    inside the last 5 minutes, so the two never post the same refresh token. Below the floor a
  *    token with over 5 minutes left that is not the rejected one is returned; with none, the daemon
@@ -47,8 +47,7 @@ import type { StoredBox } from "@orquester/config";
 import {
   CLAUDE_REFRESH_LOCK_STALE_MS,
   claudeRefreshLockPaths,
-  HELD_REFRESH_FLOOR_MS,
-  HOST_CLI_ADOPTS_DAEMON_REFRESH
+  HELD_REFRESH_FLOOR_MS
 } from "../../agent-account-refresh.ts";
 import { AgentAccountError } from "../../agent-account-paths.ts";
 import type { AccountRefreshOutcome } from "../../agent-accounts.ts";
@@ -75,7 +74,6 @@ export const REFRESH_COOLDOWN_MS = 10 * 60_000;
 export const COOLDOWN_MIN_LIFE_MS = 5 * 60_000;
 /** Upper bound for `rejectedAccessToken`: access tokens (JWTs included) are a few KB. */
 export const MAX_REJECTED_TOKEN_LENGTH = 32 * 1024;
-export { HELD_REFRESH_FLOOR_MS, HOST_CLI_ADOPTS_DAEMON_REFRESH } from "../../agent-account-refresh.ts";
 
 const BOX_AGENTS: readonly BoxAgentId[] = ["claude", "codex", "grok"];
 export const GONE_STATES: ReadonlySet<string> = new Set(["destroying", "destroy-failed", "destroyed"]);
@@ -288,12 +286,10 @@ export function createAgentTokenBroker(deps: AgentTokenBrokerDeps): AgentTokenBr
 
   /**
    * Step 4's rule: may the daemon spend the refresh token while a host-local session holds the
-   * account? Only for a CLI that adopts a daemon refresh, never while a Claude CLI holds its
-   * refresh lock, and — while the box can still use the current token (`usable`) — only above
-   * the floor.
+   * account? Never while a Claude CLI holds its refresh lock, and — while the box can still use
+   * the current token (`usable`) — only above the floor.
    */
   async function mayRefreshHeld(agent: BoxAgentId, home: string, grant: AgentTokenGrant | null, usable: boolean): Promise<boolean> {
-    if (!HOST_CLI_ADOPTS_DAEMON_REFRESH[agent]) return false;
     if (usable && (grant === null || grant.expiresAt === null || grant.expiresAt - now() <= HELD_REFRESH_FLOOR_MS)) return false;
     if (agent === "claude") {
       const lockAge = await deps.files.ageOfNewest(claudeRefreshLockPaths(home));

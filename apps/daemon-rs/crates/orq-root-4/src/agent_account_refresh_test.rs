@@ -141,3 +141,12 @@ fn a_codex_refresh_preserves_the_account_id() {
     assert_eq!(merged["tokens"], tokens);
     assert_eq!(merged.get("OPENAI_API_KEY"), Some(&Value::Null));
 }
+
+/// a Codex answer whose id_token is null keeps the stored id token
+#[rt::test]
+async fn a_null_id_token_keeps_the_stored_one() {
+    let _fetch = answer(200, json!({ "access_token": "new", "refresh_token": "newr", "id_token": null }));
+    let tokens = refresh_codex_token("r").await.unwrap().unwrap();
+    let merged = merge_codex_refreshed_tokens(&json!({ "tokens": { "access_token": "old", "refresh_token": "oldr", "id_token": "oldi" } }), &tokens);
+    assert_eq!(merged["tokens"], json!({ "access_token": "new", "refresh_token": "newr", "id_token": "oldi" }));
+}
