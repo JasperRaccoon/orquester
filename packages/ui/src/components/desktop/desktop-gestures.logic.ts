@@ -129,10 +129,6 @@ export class DesktopGestureRecognizer {
     this.inputMode = mode;
   }
 
-  get mode(): DesktopInputMode {
-    return this.inputMode;
-  }
-
   set mode(mode: DesktopInputMode) {
     if (mode === this.inputMode) return;
     this.cancel();
@@ -141,10 +137,6 @@ export class DesktopGestureRecognizer {
 
   get state(): DesktopGestureState {
     return { zoom: this.zoomState, cursor: this.cursorAt };
-  }
-
-  get active(): boolean {
-    return this.gesture !== null;
   }
 
   // ---- Pointer input --------------------------------------------------------
