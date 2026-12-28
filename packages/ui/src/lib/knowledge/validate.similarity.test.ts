@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { parseKnowledgeSimilarityGraphResponse } from "./validate.ts";
-import { ApiClient } from "../api-client.ts";
-import type { Transporter } from "../transporter.ts";
+import { fakeClient } from "./fake-client.test-helpers.ts";
 
 const node = (id: string, overrides: Record<string, unknown> = {}) => ({
   id,
@@ -104,26 +103,16 @@ describe("similarity graph wire validation", () => {
   });
 
   it("the client asks the route with its query and validates the answer", async () => {
-    let answer: unknown = null;
-    const requests: { method: string; path: string; query?: Record<string, unknown> }[] = [];
-    const transporter = {
-      kind: "fake",
-      request: async (req: { method: string; path: string; query?: Record<string, unknown> }) => {
-        requests.push(req);
-        return { status: 200, ok: true, data: answer };
-      },
-      openStream: () => ({ close: () => undefined })
-    } as unknown as Transporter;
-    const client = new ApiClient({ id: "c1" } as never, transporter);
+    const { client, requests, answer } = fakeClient();
 
-    answer = { nodes: [node("ke_a")], edges: [], clusters: [{ id: 0, size: 1, label: null }], truncated: false, totals: { entries: 1, embedded: 1 } };
+    answer({ nodes: [node("ke_a")], edges: [], clusters: [{ id: 0, size: 1, label: null }], truncated: false, totals: { entries: 1, embedded: 1 } });
     const graph = await client.getKnowledgeSimilarityGraph({ collections: "kc_a,kc_b", k: 4, limit: 500 });
     assert.equal(graph.nodes[0]!.id, "ke_a");
     assert.equal(requests[0]!.method, "GET");
     assert.equal(requests[0]!.path, "/api/knowledge/similarity-graph");
     assert.deepEqual(requests[0]!.query, { collections: "kc_a,kc_b", k: 4, limit: 500 });
 
-    answer = { nodes: "x", edges: [] };
+    answer({ nodes: "x", edges: [] });
     await assert.rejects(client.getKnowledgeSimilarityGraph());
   });
 });

@@ -12,27 +12,12 @@ import {
   parseKnowledgeSimilarityGraphResponse,
   parseKnowledgeStatus
 } from "./validate.ts";
-import { ApiClient } from "../api-client.ts";
-import type { Transporter } from "../transporter.ts";
+import { fakeClient } from "./fake-client.test-helpers.ts";
 import { entry, status, summary } from "./fixtures.test-helpers.ts";
 
 const ref = (id: string, name = `Name ${id}`, type = "Tactic") => ({ id, name, type });
 const A = summary({ id: "ke_aaaaaaaaaaaa", title: "A" });
 const B = summary({ id: "ke_bbbbbbbbbbbb", title: "B" });
-
-const fakeClient = () => {
-  let answer: unknown = null;
-  const requests: { method: string; path: string; query?: Record<string, unknown> }[] = [];
-  const transporter = {
-    kind: "fake",
-    request: async (req: { method: string; path: string; query?: Record<string, unknown> }) => {
-      requests.push(req);
-      return { status: 200, ok: true, data: answer };
-    },
-    openStream: () => ({ close: () => undefined })
-  } as unknown as Transporter;
-  return { client: new ApiClient({ id: "c1" } as never, transporter), requests, answer: (value: unknown) => void (answer = value) };
-};
 
 /** A reason as the panel gets it: through an entry item's similar list (the reason parser is private). */
 const parseKnowledgeRelatedReason = (reason: unknown) => {
