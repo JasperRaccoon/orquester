@@ -24,7 +24,7 @@ export const DESKTOP_LOGGED_TEXT_MAX_CHARS = 60;
 export class DesktopActionLog {
   private readonly logs = new Map<string, DesktopActionEntry[]>();
 
-  constructor(private readonly options: { now?: () => Date } = {}) {}
+  constructor(private readonly now: () => Date) {}
 
   /** Append a row (stamped with an id and time; the summary one short line); returns it. */
   append(desktopId: string, draft: DesktopActionDraft): DesktopActionEntry {
@@ -32,7 +32,7 @@ export class DesktopActionLog {
     const entry: DesktopActionEntry = {
       ...draft,
       id: randomUUID(),
-      at: (this.options.now?.() ?? new Date()).toISOString(),
+      at: this.now().toISOString(),
       summary: summary.length > SUMMARY_MAX_CHARS ? `${summary.slice(0, SUMMARY_MAX_CHARS - 1)}…` : summary
     };
     const log = this.logs.get(desktopId) ?? [];

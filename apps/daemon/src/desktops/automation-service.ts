@@ -141,7 +141,7 @@ export class DesktopAutomationService {
   private readonly seqBases = new WeakMap<DesktopAutomation, number>();
   /** The first base of this daemon run: its start in microseconds. */
   private readonly seqOrigin: number;
-  private readonly log = new DesktopActionLog({ now: () => this.now() });
+  private readonly log = new DesktopActionLog(() => this.now());
   private readonly idleCloseMs: number;
   private readonly now: () => Date;
   private readonly logger: Pick<Console, "warn">;

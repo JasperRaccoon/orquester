@@ -13,7 +13,7 @@
 //! everything the current one saw and counts as changed (it cannot tell what happened meanwhile); a `since` past the current number
 //! (none can be) means "from now".
 use super::action_log::{
-    DesktopActionDraft, DesktopActionFacts, DesktopActionLog, DesktopActionLogOptions, DesktopActionWaitFacts, action_summary, failed_action_summary,
+    DesktopActionDraft, DesktopActionFacts, DesktopActionLog, DesktopActionWaitFacts, action_summary, failed_action_summary,
     logged_text,
 };
 use super::action_request::{DESKTOP_INVALID_ARGUMENT_CODE, parse_desktop_action_request};
@@ -235,7 +235,7 @@ impl DesktopAutomationService {
         Rc::new(Self {
             states: RefCell::default(),
             seq_origin: now().ms().unwrap_or(0) * 1_000,
-            log: DesktopActionLog::new(DesktopActionLogOptions { now: Some(now.clone()) }),
+            log: DesktopActionLog::new(now.clone()),
             idle_close_ms: options.idle_close_ms.unwrap_or(IDLE_CLOSE_MS),
             now,
             logger: options.logger.clone().unwrap_or_else(rt::console::console),
