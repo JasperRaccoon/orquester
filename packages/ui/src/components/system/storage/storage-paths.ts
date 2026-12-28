@@ -37,9 +37,3 @@ export function storageErrorCode(error: unknown): StorageErrorCode | null {
   const code = ((error as { body?: unknown } | null | undefined)?.body as { code?: unknown } | null | undefined)?.code;
   return typeof code === "string" ? (code as StorageErrorCode) : null;
 }
-
-/** HTTP status of a thrown API error, or null. */
-export function errorStatus(error: unknown): number | null {
-  const status = (error as { status?: unknown } | null | undefined)?.status;
-  return typeof status === "number" ? status : null;
-}

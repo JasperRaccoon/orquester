@@ -33,12 +33,12 @@ import { ActivityPulse, Button, ContextMenu, Glide, IconButton, Skeleton, type C
 import { Badge, EmptyState, Notice } from "../../settings/primitives";
 import { levelTone, SystemUnsupported } from "../SystemResources";
 import { barWidth, formatBytes, formatDuration, formatPercent } from "../system-format";
+import { statusOf } from "../use-system-status";
 import { StorageDeleteDialog, StorageRenameDialog } from "./StorageDialogs";
 import { StorageList } from "./StorageList";
 import { StorageTreemap } from "./StorageTreemap";
 import { parseStorageStatus, subscribeStorageStatus } from "./storage-status";
 import {
-  errorStatus,
   isInside,
   parentWithin,
   rebase,
@@ -268,7 +268,7 @@ export const StorageView: React.FC = () => {
       (error: unknown) => {
         // An older daemon has no such route: its 404 carries no storage code
         // (remote: NOT_FOUND; the socket: Fastify's default body).
-        if (errorStatus(error) === 404 && !storageErrorCode(error)?.startsWith("STORAGE_")) setUnavailable(true);
+        if (statusOf(error) === 404 && !storageErrorCode(error)?.startsWith("STORAGE_")) setUnavailable(true);
         else setStatusError(errorText(error));
       }
     );
