@@ -422,7 +422,7 @@ async fn deleting_a_symlink_removes_the_link_never_what_it_points_to() {
     fs::symlink("releases/v2", &join(&[&host, "latest"])).await.unwrap();
     let on_host = h.delete(&join(&[&host, "latest"])).await;
     assert_eq!(on_host.status_code, 200, "{}", on_host.body());
-    assert_eq!(fs::read_file(&kept).await.unwrap(), "kept");
+    assert_eq!(fs::read_file(&kept).await.unwrap(), b"kept");
     assert_eq!(fs::readdir(&host).await.unwrap(), ["releases"]);
     assert_eq!(h.delete(&h.workspaces_dir).await.status_code, 400);
     assert!(fs::exists(&host).await, "the workspaces root is never deleted");
