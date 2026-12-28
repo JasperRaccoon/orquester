@@ -43,10 +43,6 @@ interface RedactAcpOptions {
 }
 
 /**
- * Keys whose value is a credential wherever it appears. `value` is NOT in the
- * list — it is far too common — so MCP env is handled structurally below.
- */
-/**
  * Keys whose value is an environment block, in either spelling — or an HTTP
  * MCP server's `headers`, the same `{name, value}` shape carrying the same
  * kind of secret (the host's own session-tool credential rides one,
@@ -62,6 +58,10 @@ const ENV_CONTAINER_KEYS: ReadonlySet<string> = new Set([
   "httpheaders"
 ]);
 
+/**
+ * Keys whose value is a credential wherever it appears. `value` is NOT in the
+ * list — it is far too common — so MCP env is handled structurally by {@link ENV_CONTAINER_KEYS}.
+ */
 const SECRET_KEYS = new Set([
   "apikey",
   "api_key",
