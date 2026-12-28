@@ -10,25 +10,15 @@ import {
 } from "../../../lib/agent-chat/presentation.logic";
 import { escapeRegExp } from "../../../lib/regexp";
 
-/**
- * Glyph names the timeline adds on top of the shared union: a compaction
- * marker and the rerouted-model notice, neither of which is a tool call, so
- * neither belongs in the resolver's icon vocabulary.
- */
-export type RowGlyphName = WorkEntryIconName | "minimize-2" | "shuffle";
+/** The shared glyph names, and the rerouted-model notice's: no tool call, so not in the resolver's vocabulary. */
+export type RowGlyphName = WorkEntryIconName | "shuffle";
 
 /** The inline "the model you asked for was not the model that ran" notice. */
 export function workEntryIsRerouteNotice(entry: WorkLogEntry): boolean {
   return entry.sourceActivityKind === "model.rerouted";
 }
 
-/**
- * The account switch marker — "from here on, another identity".
- *
- * Like the reroute notice it is a statement about *this point in the
- * conversation* rather than an action the agent took, so it renders as an
- * inline banded row and not as a tool call.
- */
+/** The account switch marker: a fact about this point in the conversation, so a notice line, not a tool call. */
 export function workEntryIsIdentityChange(entry: WorkLogEntry): boolean {
   return entry.sourceActivityKind === IDENTITY_CHANGED_ACTIVITY_KIND;
 }
@@ -181,33 +171,6 @@ export function joinLifecycleDetails<T extends WorkLogEntry>(entries: readonly T
     result.push(Object.keys(patch).length === 0 ? entry : { ...entry, ...patch });
   }
   return result;
-}
-
-// ---------------------------------------------------------------------------
-// A `/compact` submission is a marker, not a bubble
-// ---------------------------------------------------------------------------
-
-/**
- * A user message that is the `/compact` command itself.
- *
- * The submission is persisted **verbatim** and re-recognised by
- * string comparison at render time, so the timeline shows a compaction marker
- * rather than a literal `/compact` bubble. The orchestrator stores the raw
- * input, so `"  /COMPACT  "` reaches us untrimmed — hence trim + lowercase.
- * A message carrying attachments is never the command.
- *
- * *T3: `apps/web/src/components/ChatView.tsx:735-738` (`isCompactCommandMessage`).*
- */
-export function isCompactCommandMessage(message: {
-  role: string;
-  text: string;
-  attachments?: readonly unknown[] | undefined;
-}): boolean {
-  return (
-    message.role === "user" &&
-    (message.attachments?.length ?? 0) === 0 &&
-    message.text.trim().toLowerCase() === "/compact"
-  );
 }
 
 /**

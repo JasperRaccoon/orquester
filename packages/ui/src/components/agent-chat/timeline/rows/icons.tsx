@@ -8,7 +8,6 @@ import {
   Globe,
   Hammer,
   MessageCircle,
-  Minimize2,
   Search,
   Shuffle,
   SquarePen,
@@ -21,14 +20,7 @@ import type { LucideIcon } from "lucide-react";
 
 import type { RowGlyphName } from "../row-chrome";
 
-/**
- * Row glyphs, resolved by name.
- *
- * The 16px-icon-in-a-24px-slot is the single most structural number in the
- * timeline: it sets the 24px row height, the 6px gap and the `ms-7` nesting
- * indent. `strokeWidth={1.8}` matters too — lucide's default 2 reads heavy at
- * 16px against muted text.
- */
+/** Row glyphs by name. strokeWidth 1.8: lucide's default 2 reads heavy at this size against muted text. Sizes and indents are in `Trail.tsx`. */
 const GLYPHS: Record<RowGlyphName, LucideIcon> = {
   brain: Brain,
   check: Check,
@@ -43,7 +35,6 @@ const GLYPHS: Record<RowGlyphName, LucideIcon> = {
   bot: Bot,
   "message-circle": MessageCircle,
   zap: Zap,
-  "minimize-2": Minimize2,
   shuffle: Shuffle
 };
 
