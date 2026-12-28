@@ -161,7 +161,6 @@ export * from "./components/topbar";
 export * from "./components/main";
 export * from "./components/terminal";
 export * from "./components/servers";
-export * from "./components/files";
 export * from "./components/settings";
 export * from "./components/auth";
 export * from "./components/status";
