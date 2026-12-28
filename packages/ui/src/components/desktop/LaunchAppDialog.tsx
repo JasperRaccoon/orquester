@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import type { DesktopSuggestionsResponse, RecentLaunch } from "@orquester/api";
+import { DESKTOP_DEFAULT_RENDER_THREADS } from "@orquester/config";
 
 import { useIsDesktop, useMediaQuery } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
@@ -33,7 +34,6 @@ import { Input } from "../ui/input";
 import { Modal } from "../ui/modal";
 import { DialogHeader, Field, SelectField } from "../right-rail/workflows/dialog-parts";
 import {
-  DEFAULT_RENDER_THREADS,
   DESKTOP_SIZE_PRESETS,
   DESKTOP_VIDEO_CHOICES,
   MAX_RENDER_THREADS,
@@ -99,7 +99,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
   const [desktopId, setDesktopId] = useState<string>(target.targetDesktopId ?? "");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [sizeId, setSizeId] = useState("fit");
-  const [renderThreads, setRenderThreads] = useState(DEFAULT_RENDER_THREADS);
+  const [renderThreads, setRenderThreads] = useState(DESKTOP_DEFAULT_RENDER_THREADS);
   const [video, setVideo] = useState<DesktopVideoChoiceId>("default");
   const [suggestions, setSuggestions] = useState<DesktopSuggestionsResponse | null>(null);
   const [listOpen, setListOpen] = useState(false);
