@@ -24,6 +24,13 @@ describe("resolveMarkdownImageSource", () => {
     assert.deepEqual(resolveMarkdownImageSource("/tmp/shot.png", undefined), { kind: "local", path: "/tmp/shot.png" });
   });
 
+  it("reads an escaped # or ? as part of the file name", () => {
+    assert.deepEqual(resolveMarkdownImageSource("/tmp/shot%231%3F.png?v=2#top", ROOT), {
+      kind: "local",
+      path: "/tmp/shot#1?.png"
+    });
+  });
+
   it("leaves URLs to the browser", () => {
     for (const src of ["https://example.com/a.png", "//cdn.example.com/a.png", "data:image/png;base64,AA"]) {
       assert.deepEqual(resolveMarkdownImageSource(src, ROOT), { kind: "remote", src });

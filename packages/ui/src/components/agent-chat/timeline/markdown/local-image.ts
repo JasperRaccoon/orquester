@@ -36,9 +36,10 @@ function normalizeAbsolute(path: string): string {
   return `/${out.join("/")}`;
 }
 
+/** Every escape is decoded: `%23` and `%3F` are how a file name with `#` or `?` is written. */
 function decodePath(path: string): string {
   try {
-    return decodeURI(path);
+    return decodeURIComponent(path);
   } catch {
     return path;
   }
