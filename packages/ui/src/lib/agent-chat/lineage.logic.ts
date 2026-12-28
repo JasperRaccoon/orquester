@@ -116,18 +116,16 @@ export function defaultMergeBackText(entries: readonly ThreadItem[], streaming: 
 }
 
 /**
- * Whether a fork request's failure leaves its outcome unknown — the daemon
- * answered `HOST_UNAVAILABLE` (the agent host may hold the child) or nothing
+ * Whether a fork request's failure leaves its outcome unknown — a server
+ * error, such as a 503 for an agent host that may hold the child, or nothing
  * came back at all — rather than a refusal. Read structurally off an
- * `ApiError` (`status`, `body`), so this stays free of the client.
+ * `ApiError`'s `status`, so this stays free of the client.
  */
 export function isForkOutcomeUnknown(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status;
   // No HTTP answer at all (the connection went): the daemon may have forked.
   if (typeof status !== "number") return true;
-  if (status >= 500) return true;
-  const body = (error as { body?: unknown }).body as { code?: unknown; error?: { code?: unknown } } | null | undefined;
-  return (body?.error?.code ?? body?.code) === "HOST_UNAVAILABLE";
+  return status >= 500;
 }
 
 /**

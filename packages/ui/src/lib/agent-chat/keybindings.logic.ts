@@ -108,32 +108,23 @@ export function resolveChatShortcut(event: ChatShortcutEventLike): ChatShortcutC
   }
 }
 
-/** The human-readable chord for a command, for a tooltip or a hint row. */
+/** The human-readable chord for a control, for a tooltip or a hint row; `null` when it has none. */
 export function chatShortcutLabel(
-  command: ChatShortcutCommand,
+  command: ComposerControlCommand,
   isAppleLike: boolean
 ): string | null {
   const modKey = isAppleLike ? "⌘" : "Ctrl";
-  switch (command.kind) {
-    case "interrupt":
-      return "Esc";
-    case "steer-queued":
-      return `${modKey}+Shift+Enter`;
-    case "scroll-to-end":
-      return `${modKey}+J`;
-    case "control":
-      switch (command.command) {
-        case "model":
-          return `${modKey}+/`;
-        case "effort":
-          return `${modKey}+E`;
-        case "dictate":
-          return `${modKey}+Shift+D`;
-        case "mode":
-          return `${modKey}+Shift+M`;
-        default:
-          return null;
-      }
+  switch (command) {
+    case "model":
+      return `${modKey}+/`;
+    case "effort":
+      return `${modKey}+E`;
+    case "dictate":
+      return `${modKey}+Shift+D`;
+    case "mode":
+      return `${modKey}+Shift+M`;
+    default:
+      return null;
   }
 }
 
@@ -151,20 +142,7 @@ export function composerControlSelector(command: ComposerControlCommand): string
  * Whether a matched node may actually be driven: an `[inert]` subtree and an
  * invisible node are both "present but not operable", and clicking either
  * would be a silent no-op the user reads as a broken shortcut.
- *
- * Split out from the DOM walk so it can be tested with a plain stub.
  */
-export function isOperableControl(node: {
-  hasAttribute?(name: string): boolean;
-  closest?(selector: string): unknown;
-  getClientRects?(): { length: number };
-}): boolean {
-  if (node.hasAttribute?.("inert")) {
-    return false;
-  }
-  if (node.closest?.("[inert]")) {
-    return false;
-  }
-  const rects = node.getClientRects?.();
-  return rects === undefined || rects.length > 0;
+export function isOperableControl(node: Element): boolean {
+  return node.closest("[inert]") === null && node.getClientRects().length > 0;
 }

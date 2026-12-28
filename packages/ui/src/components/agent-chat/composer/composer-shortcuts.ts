@@ -21,7 +21,7 @@ export function shortcutLabelFor(
   command: ComposerControlCommand,
   apple = isAppleLike()
 ): string | null {
-  return chatShortcutLabel({ kind: "control", command }, apple);
+  return chatShortcutLabel(command, apple);
 }
 
 /**
