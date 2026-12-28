@@ -250,24 +250,6 @@ async fn concurrent_writes_retain_the_latest_complete_index() {
     h.close().await;
 }
 
-/// an unreadable sessions index fails reattach, so nothing takes a missing tab for a deleted thread
-#[rt::test]
-async fn an_unreadable_index_fails_the_reattach() {
-    // What reaches `console.error` is seen from outside: this test runs itself once more and reads that process's stderr.
-    const INNER: &str = "ORQ_SESSION_INDEX_TEST_INNER";
-    if std::env::var_os(INNER).is_none() {
-        let name = "agent_chat::session_index_test::an_unreadable_index_fails_the_reattach";
-        let run = std::process::Command::new(std::env::current_exe().unwrap()).args([name, "--exact"]).env(INNER, "1").output().unwrap();
-        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
-        assert!(!run.stderr.is_empty(), "logged");
-        return;
-    }
-    let h = Harness::new(vec![], &[]);
-    fs::write_file(&h.index_path, "{ torn").await.unwrap();
-    assert_unreadable(h.manager.reattach().await);
-    h.close().await;
-}
-
 fn local(index_path: &str) -> (Rc<ChatSessionManager>, Rc<LocalSessionManager>) {
     let (chat, options) = chat_rows();
     (chat, LocalSessionManager::new(Rc::new(NoEntries), options, Some(index_path.into())))
@@ -309,9 +291,18 @@ async fn tmux_an_unreadable_index_is_never_written_over() {
     h.close().await;
 }
 
-/// tmux: a corrupt index is moved aside, kept whole, before anything new is written
+/// tmux: a corrupt index fails reattach, so nothing takes a missing tab for a deleted thread, and is moved aside, kept whole
 #[rt::test]
-async fn tmux_a_corrupt_index_is_moved_aside_kept_whole() {
+async fn tmux_a_corrupt_index_fails_the_reattach_and_is_moved_aside_kept_whole() {
+    // What reaches `console.error` is seen from outside: this test runs itself once more and reads that process's stderr.
+    const INNER: &str = "ORQ_SESSION_INDEX_TEST_INNER";
+    if std::env::var_os(INNER).is_none() {
+        let name = "agent_chat::session_index_test::tmux_a_corrupt_index_fails_the_reattach_and_is_moved_aside_kept_whole";
+        let run = std::process::Command::new(std::env::current_exe().unwrap()).args([name, "--exact"]).env(INNER, "1").output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+        assert!(!run.stderr.is_empty(), "logged");
+        return;
+    }
     let h = Harness::new(vec![], &[]);
     let torn = r#"{"version":1,"sessions":[{"id":"chat-1""#;
     fs::write_file(&h.index_path, torn).await.unwrap();
