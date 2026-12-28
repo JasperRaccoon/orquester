@@ -55,17 +55,9 @@ const SUMMARY_READ_TIMEOUT_MS: i64 = 5_000;
 pub trait SummaryPush {
     /// "needs your input", "finished" or "has a plan ready".
     async fn notify_structural(&self, session: &SessionSummary, r#type: ChatPushType);
-    /// Whether [`Self::notify_approval_needed`] exists (it is optional in TS). Without it the card's needs-input transition pushes the
-    /// structural "needs your input" instead.
-    fn has_notify_approval_needed(&self) -> bool {
-        false
-    }
     /// An Orquester approval card opened: a push titled "Approval needed: <title>" deep-linking to the
-    /// session, with NO action button (approval happens only on the card) and no value. Called only when
-    /// [`Self::has_notify_approval_needed`]; an error is logged by its name.
-    async fn notify_approval_needed(&self, _session: &SessionSummary, _card_title: &str) -> rt::Result<()> {
-        Ok(())
-    }
+    /// session, with NO action button (approval happens only on the card) and no value. The default sends nothing.
+    async fn notify_approval_needed(&self, _session: &SessionSummary, _card_title: &str) {}
 }
 
 #[async_trait(?Send)]
@@ -78,12 +70,8 @@ impl SummaryPush for PushService {
         };
         PushService::notify_structural(self, session, r#type).await;
     }
-    fn has_notify_approval_needed(&self) -> bool {
-        true
-    }
-    async fn notify_approval_needed(&self, session: &SessionSummary, card_title: &str) -> rt::Result<()> {
+    async fn notify_approval_needed(&self, session: &SessionSummary, card_title: &str) {
         PushService::notify_approval_needed(self, session, card_title).await;
-        Ok(())
     }
 }
 
@@ -215,11 +203,6 @@ pub fn secret_pending_request_id(request_id: &str) -> String {
 /// The pending-request id an approval card is announced under (`agentChat.pending`).
 pub fn approval_pending_request_id(approval_id: &str) -> String {
     format!("approval:{approval_id}")
-}
-
-/// The Attention Center's and the push's words for a pending approval card.
-pub fn approval_needed_title(card_title: &str) -> String {
-    format!("Approval needed: {card_title}")
 }
 
 /// The summary poll and everything it derives. Shared as `Rc<AgentChatSummaryService>`.
@@ -487,7 +470,7 @@ impl AgentChatSummaryService {
         pending_requests.extend(approvals.iter().map(|card| AgentHostPendingRequest {
             request_id: approval_pending_request_id(&card.approval_id),
             kind: AgentHostPendingRequestKind::Question,
-            title: approval_needed_title(&card.title),
+            title: format!("Approval needed: {}", card.title),
         }));
         let resolution = resolve_chat_activity(&fields);
         let now_ms = rt::time::now_ms();
@@ -572,26 +555,16 @@ impl AgentChatSummaryService {
         rt::spawn(async move { push.notify_structural(&summary, push_type).await }).detach();
     }
 
-    /// Push "Approval needed: <title>" when the push service can; false when it cannot (the structural push then speaks).
+    /// Push "Approval needed: <title>"; false when the tab is gone.
     fn push_approval(&self, thread_id: &str, card_title: &str) -> bool {
-        if !self.opts.push.has_notify_approval_needed() {
-            return false;
-        }
         let Some(summary) = self.opts.chat.get(thread_id) else { return false };
         // A Knowledge Graph worker chat is the plugin's background machinery (its watcher answers what it asks,
         // `knowledge/linking/daemon-workers.ts`), never the user's to answer: no push (and "pushed", so the structural push stays quiet too).
         if matches!(summary.owner, Some(SessionOwner::KnowledgeIndexer(_))) {
             return true;
         }
-        let (push, logger, card_title) = (self.opts.push.clone(), self.opts.logger.clone(), card_title.to_owned());
-        rt::spawn(async move {
-            if let Err(error) = push.notify_approval_needed(&summary, &card_title).await
-                && let Some(logger) = logger
-            {
-                logger.warn(&format!("agent-chat: approval push failed {}", error.name()));
-            }
-        })
-        .detach();
+        let (push, card_title) = (self.opts.push.clone(), card_title.to_owned());
+        rt::spawn(async move { push.notify_approval_needed(&summary, &card_title).await }).detach();
         true
     }
 

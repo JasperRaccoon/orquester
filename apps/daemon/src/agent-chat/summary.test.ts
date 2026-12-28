@@ -34,6 +34,7 @@ interface Harness {
   chat: ChatSessionManager;
   published: Published[];
   pushes: Array<{ id: string; type: string }>;
+  approvalPushes: Array<{ id: string; title: string }>;
   /** Moves the clock while the host answers, as a slow read does. */
   answerAt: number | null;
   read(id: string, fields: unknown, pendingRequests?: unknown[], status?: number): Promise<void>;
@@ -45,7 +46,6 @@ async function harness(
   onTurnSettled?: () => void,
   onBackgroundWorkEnded?: () => void,
   onUsageLimits?: (reading: ThreadUsageReading) => void,
-  approvalPushes?: Array<{ id: string; title: string }>,
   onUsageLimitNotice?: (threadId: string, notice: ThreadUsageLimitNotice | null) => void
 ): Promise<Harness> {
   t.mock.timers.enable({ apis: ["Date"], now: now() });
@@ -65,15 +65,14 @@ async function harness(
   const chat = new ChatSessionManager({ requestPersist: () => undefined });
   const published: Published[] = [];
   const pushes: Array<{ id: string; type: string }> = [];
+  const approvalPushes: Array<{ id: string; title: string }> = [];
   const service = new AgentChatSummaryService({
     client: new AgentHostClient({ socketPath, token: () => "tok" }),
     chat,
     broadcaster: { publish: (channel, type, payload) => published.push({ channel, type, payload }) },
     push: {
       notifyStructural: async (session: SessionSummary, type) => { pushes.push({ id: session.id, type }); },
-      ...(approvalPushes
-        ? { notifyApprovalNeeded: async (session: SessionSummary, title: string) => { approvalPushes.push({ id: session.id, title }); } }
-        : {})
+      notifyApprovalNeeded: async (session: SessionSummary, title: string) => { approvalPushes.push({ id: session.id, title }); }
     },
     onTurnSettled,
     onBackgroundWorkEnded,
@@ -81,7 +80,7 @@ async function harness(
     onUsageLimitNotice
   });
   const h: Harness = {
-    service, chat, published, pushes, answerAt: null,
+    service, chat, published, pushes, approvalPushes, answerAt: null,
     async read(id, fields, pendingRequests, status = 200) {
       t.mock.timers.setTime(now());
       responses.set(`/threads/${encodeURIComponent(id)}/summary`, {
@@ -822,8 +821,7 @@ test("a pending request_secret card is a pending question: tab, attention, agent
 });
 
 test("a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push", async (t) => {
-  const approvalPushes: Array<{ id: string; title: string }> = [];
-  const h = await harness(t, undefined, undefined, undefined, undefined, approvalPushes);
+  const h = await harness(t);
   const cards = new Map<string, Array<{ approvalId: string; title: string }>>();
   h.service.setSecretRequests({ list: () => [], approvals: (threadId) => cards.get(threadId) ?? [] });
   seedTab(h.chat, "t1");
@@ -837,7 +835,7 @@ test("a pending Orquester approval card is pending user input: tab, attention, a
   h.service.secretRequestsChanged("t1");
   assert.equal(h.chat.get("t1")?.hasPendingUserInput, true);
   assert.equal(h.chat.get("t1")?.activity?.attention, "needs-input");
-  assert.deepEqual(approvalPushes, [{ id: "t1", title: "Claude wants to run the workflow Deploy" }]);
+  assert.deepEqual(h.approvalPushes, [{ id: "t1", title: "Claude wants to run the workflow Deploy" }]);
   assert.deepEqual(h.pushes, [], "the card's own push replaces the generic needs-input one");
   assert.deepEqual(
     h.published.filter((p) => p.type === "agentChat.pending").map((p) => p.payload),
@@ -848,7 +846,7 @@ test("a pending Orquester approval card is pending user input: tab, attention, a
   await h.read("t1", working);
   cards.set("t1", [...cards.get("t1")!, { approvalId: "a2", title: "Claude wants to open a desktop" }]);
   h.service.secretRequestsChanged("t1");
-  assert.deepEqual(approvalPushes.map((p) => p.title), ["Claude wants to run the workflow Deploy", "Claude wants to open a desktop"]);
+  assert.deepEqual(h.approvalPushes.map((p) => p.title), ["Claude wants to run the workflow Deploy", "Claude wants to open a desktop"]);
 
   // Answered: the attention clears at once.
   cards.delete("t1");
@@ -860,20 +858,8 @@ test("a pending Orquester approval card is pending user input: tab, attention, a
   );
 });
 
-test("without an approval push the card's needs-input transition pushes the structural one", async (t) => {
-  const h = await harness(t);
-  const cards: Array<{ approvalId: string; title: string }> = [];
-  h.service.setSecretRequests({ list: () => [], approvals: () => cards });
-  seedTab(h.chat, "t1");
-  await h.read("t1", { chatSessionStatus: "running", latestTurn: { turnId: "a", state: "running", startedAt: "2026-09-21T00:00:00.000Z", completedAt: null } });
-  cards.push({ approvalId: "a1", title: "Claude wants to open a desktop" });
-  h.service.secretRequestsChanged("t1");
-  assert.deepEqual(h.pushes, [{ id: "t1", type: "needs-input" }]);
-});
-
 test("an approval card on a knowledge indexer's worker chat pushes nothing (neither the card's push nor the structural one)", async (t) => {
-  const approvalPushes: Array<{ id: string; title: string }> = [];
-  const h = await harness(t, undefined, undefined, undefined, undefined, approvalPushes);
+  const h = await harness(t);
   const cards = new Map<string, Array<{ approvalId: string; title: string }>>();
   h.service.setSecretRequests({ list: () => [], approvals: (threadId) => cards.get(threadId) ?? [] });
   h.chat.create({
@@ -895,34 +881,33 @@ test("an approval card on a knowledge indexer's worker chat pushes nothing (neit
     h.service.secretRequestsChanged(id);
   }
   assert.equal(h.chat.get("w1")?.activity?.attention, "needs-input", "the tab still shows it");
-  assert.deepEqual(approvalPushes, [{ id: "t1", title: "Claude wants to open a desktop" }], "only the ordinary chat's card pushes");
+  assert.deepEqual(h.approvalPushes, [{ id: "t1", title: "Claude wants to open a desktop" }], "only the ordinary chat's card pushes");
   assert.deepEqual(h.pushes, []);
 });
 
 test("an approval card pushes once for its life, even when its thread is forgotten and re-adopted", async (t) => {
-  const approvalPushes: Array<{ id: string; title: string }> = [];
-  const h = await harness(t, undefined, undefined, undefined, undefined, approvalPushes);
+  const h = await harness(t);
   const cards = [{ approvalId: "a1", title: "Claude wants to open a desktop" }];
   h.service.setSecretRequests({ list: () => [], approvals: () => cards });
   seedTab(h.chat, "t1");
   const working = { chatSessionStatus: "running" as const, latestTurn: { turnId: "a", state: "running" as const, startedAt: "2026-09-21T00:00:00.000Z", completedAt: null } };
   await h.read("t1", working);
-  assert.equal(approvalPushes.length, 1);
+  assert.equal(h.approvalPushes.length, 1);
   // The host answers 404 once (state dropped), then the thread is re-adopted; and a forget/re-read.
   await h.read("t1", {}, undefined, 404);
   await h.read("t1", working);
   h.service.forget("t1");
   await h.read("t1", working);
-  assert.equal(approvalPushes.length, 1, "no duplicate push for the same card");
+  assert.equal(h.approvalPushes.length, 1, "no duplicate push for the same card");
   // A new card still pushes.
   cards.push({ approvalId: "a2", title: "Claude wants to run the workflow Deploy" });
   h.service.secretRequestsChanged("t1");
-  assert.deepEqual(approvalPushes.map((p) => p.title), ["Claude wants to open a desktop", "Claude wants to run the workflow Deploy"]);
+  assert.deepEqual(h.approvalPushes.map((p) => p.title), ["Claude wants to open a desktop", "Claude wants to run the workflow Deploy"]);
 });
 
 test("a thread's usage-limit notice is handed on when it moves, never for a host without the field", async (t) => {
   const notices: Array<[string, ThreadUsageLimitNotice | null]> = [];
-  const h = await harness(t, undefined, undefined, undefined, undefined, undefined, (threadId, notice) => notices.push([threadId, notice]));
+  const h = await harness(t, undefined, undefined, undefined, undefined, (threadId, notice) => notices.push([threadId, notice]));
   seedTab(h.chat, "t1");
   await h.read("t1", {});
   assert.equal(notices.length, 0, "an older host sends no field: nothing is said");
@@ -974,7 +959,7 @@ test("during an update every thread is read from its own host: liveness is the u
     client: new RoutingHostClient(directory),
     chat,
     broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined },
+    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
     isHostHealthy: () => !primaryDown,
     directory,
     onTurnSettled: (threadId) => settled.push(threadId),

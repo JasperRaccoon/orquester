@@ -29,7 +29,6 @@ import type {
   AgentChatPendingEventPayload,
   AgentChatSessionSummaryFields,
   AgentChatTurnEventPayload,
-  AgentGoalStatus,
   AgentProvidersChangedPayload,
   BackgroundLiveness,
   IdleCompactionCandidate,
@@ -38,7 +37,7 @@ import type {
   ThreadUsageLimitNotice,
   TurnState
 } from "@orquester/api/agent-chat";
-import { AGENT_GOAL_STATUSES, parseDelegateView, SETTLED_TURN_STATES } from "@orquester/api/agent-chat";
+import { parseAgentGoal, parseDelegateView, SETTLED_TURN_STATES } from "@orquester/api/agent-chat";
 import {
   agentHostExtraRoutes,
   type AgentHostPendingRequest,
@@ -72,10 +71,9 @@ export interface SummaryPush {
   /**
    * An Orquester approval card opened: a push titled "Approval needed:
    * <title>" deep-linking to the session, with NO action button (approval
-   * happens only on the card) and no value. Optional: without it the card's
-   * needs-input transition pushes the structural "needs your input" instead.
+   * happens only on the card) and no value.
    */
-  notifyApprovalNeeded?(session: SessionSummary, cardTitle: string): Promise<void>;
+  notifyApprovalNeeded(session: SessionSummary, cardTitle: string): Promise<void>;
 }
 
 interface AgentChatSummaryOptions {
@@ -177,11 +175,6 @@ export function secretPendingRequestId(requestId: string): string {
 /** The pending-request id an approval card is announced under (`agentChat.pending`). */
 export function approvalPendingRequestId(approvalId: string): string {
   return `approval:${approvalId}`;
-}
-
-/** The Attention Center's and the push's words for a pending approval card. */
-export function approvalNeededTitle(cardTitle: string): string {
-  return `Approval needed: ${cardTitle}`;
 }
 
 export class AgentChatSummaryService {
@@ -439,7 +432,7 @@ export class AgentChatSummaryService {
       ...approvals.map((card) => ({
         requestId: approvalPendingRequestId(card.approvalId),
         kind: "question" as const,
-        title: approvalNeededTitle(card.title)
+        title: `Approval needed: ${card.title}`
       }))
     ];
     const resolution = resolveChatActivity(fields);
@@ -450,12 +443,9 @@ export class AgentChatSummaryService {
     const pending = this.publishPendingTransitions(threadId, previousPending, pendingRequests);
     // Cards not pushed yet (by id, for the card's life — never by "new since the last poll", which a
     // re-adopted thread would read as new again). Only the oldest pushes; every one is marked.
-    const pushedBefore = this.pushedApprovals.get(threadId) ?? new Set<string>();
-    const unpushed = approvals.filter((card) => !pushedBefore.has(card.approvalId));
-    const newApproval = unpushed[0];
-    const pushedNow = new Set(approvals.filter((card) => pushedBefore.has(card.approvalId)).map((card) => card.approvalId));
-    for (const card of unpushed) pushedNow.add(card.approvalId);
-    if (pushedNow.size > 0) this.pushedApprovals.set(threadId, pushedNow);
+    const pushedBefore = this.pushedApprovals.get(threadId);
+    const newApproval = approvals.find((card) => !pushedBefore?.has(card.approvalId));
+    if (approvals.length > 0) this.pushedApprovals.set(threadId, new Set(approvals.map((card) => card.approvalId)));
     else this.pushedApprovals.delete(threadId);
     const previousTurn = previous?.fields.latestTurn ?? null;
     const latestTurn = fields.latestTurn ?? null;
@@ -533,22 +523,15 @@ export class AgentChatSummaryService {
     void this.opts.push.notifyStructural(summary, pushType);
   }
 
-  /** Push "Approval needed: <title>" when the push service can; false when it cannot (the structural push then speaks). */
+  /** Push "Approval needed: <title>"; false when the tab is gone. */
   private pushApproval(threadId: string, cardTitle: string): boolean {
-    const notify = this.opts.push.notifyApprovalNeeded;
     const summary = this.opts.chat.get(threadId);
-    if (!notify || !summary) return false;
+    if (!summary) return false;
     // A Knowledge Graph worker chat is the plugin's background machinery (its watcher answers what it
     // asks, `knowledge/linking/daemon-workers.ts`), never the user's to answer: no push (and
     // "pushed", so the structural push stays quiet too).
     if (summary.owner?.kind === "knowledge-indexer") return true;
-    try {
-      void notify.call(this.opts.push, summary, cardTitle).catch((error: unknown) => {
-        this.opts.logger?.warn?.("agent-chat: approval push failed", error instanceof Error ? error.name : typeof error);
-      });
-    } catch (error) {
-      this.opts.logger?.warn?.("agent-chat: approval push failed", error instanceof Error ? error.name : typeof error);
-    }
+    void this.opts.push.notifyApprovalNeeded(summary, cardTitle);
     return true;
   }
 
@@ -851,17 +834,13 @@ function sanitizeFields(value: unknown): AgentChatSessionSummaryFields {
 
 /**
  * The goal, or null when the host sent none that the ladder can
- * trust: the objective must be a non-empty string and the status one of
- * {@link AGENT_GOAL_STATUSES}. `continuing` falls back to `false`, the
+ * trust ({@link parseAgentGoal}). `continuing` falls back to `false`, the
  * pre-goal behaviour — a "finished" that turns out early is recoverable, a tab
  * that reads as working forever is not.
  */
 function sanitizeGoal(value: unknown): AgentChatGoalSummary | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const goal = value as Record<string, unknown>;
-  if (typeof goal.objective !== "string" || goal.objective.length === 0) return null;
-  if (!isGoalStatus(goal.status)) return null;
-  return { objective: goal.objective, status: goal.status, continuing: goal.continuing === true };
+  const goal = parseAgentGoal(value);
+  return goal && { objective: goal.objective, status: goal.status, continuing: (value as { continuing?: unknown }).continuing === true };
 }
 
 /** `TurnState` = `"pending" | "running"` plus the four `RuntimeTurnState`s. */
@@ -889,10 +868,4 @@ function isTurnState(value: unknown): value is TurnState {
 
 function isThreadSessionStatus(value: unknown): value is ThreadSessionStatus {
   return typeof value === "string" && THREAD_SESSION_STATUSES.has(value);
-}
-
-const GOAL_STATUSES: ReadonlySet<string> = new Set<AgentGoalStatus>(AGENT_GOAL_STATUSES);
-
-function isGoalStatus(value: unknown): value is AgentGoalStatus {
-  return typeof value === "string" && GOAL_STATUSES.has(value);
 }

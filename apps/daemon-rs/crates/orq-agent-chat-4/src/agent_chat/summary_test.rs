@@ -34,22 +34,15 @@ impl SummaryBroadcaster for Bus {
 #[derive(Default)]
 struct Pushes {
     structural: RefCell<Vec<(String, &'static str)>>,
-    /// `None`: a push service without `notify_approval_needed`.
-    approvals: Option<RefCell<Vec<(String, String)>>>,
+    approvals: RefCell<Vec<(String, String)>>,
 }
 #[async_trait(?Send)]
 impl SummaryPush for Pushes {
     async fn notify_structural(&self, session: &SessionSummary, r#type: ChatPushType) {
         self.structural.borrow_mut().push((session.id.clone(), r#type.as_str()));
     }
-    fn has_notify_approval_needed(&self) -> bool {
-        self.approvals.is_some()
-    }
-    async fn notify_approval_needed(&self, session: &SessionSummary, card_title: &str) -> rt::Result<()> {
-        if let Some(approvals) = &self.approvals {
-            approvals.borrow_mut().push((session.id.clone(), card_title.into()));
-        }
-        Ok(())
+    async fn notify_approval_needed(&self, session: &SessionSummary, card_title: &str) {
+        self.approvals.borrow_mut().push((session.id.clone(), card_title.into()));
     }
 }
 
@@ -94,11 +87,11 @@ struct Harness {
 }
 
 async fn harness() -> Harness {
-    harness_with(false, |_| {}).await
+    harness_with(|_| {}).await
 }
 
-/// `listeners` sets the optional listeners; `approval_pushes`: the push service has `notify_approval_needed`.
-async fn harness_with(approval_pushes: bool, listeners: impl FnOnce(&mut AgentChatSummaryOptions)) -> Harness {
+/// `listeners` sets the optional listeners.
+async fn harness_with(listeners: impl FnOnce(&mut AgentChatSummaryOptions)) -> Harness {
     rt::time::mock_now(1_000_000);
     let dir = temp_dir("orq-summary-");
     let socket_path = dir.join("host.sock");
@@ -115,7 +108,7 @@ async fn harness_with(approval_pushes: bool, listeners: impl FnOnce(&mut AgentCh
     server.listen(socket_path.as_str()).await.unwrap();
     let chat = ChatSessionManager::new(ChatSessionManagerOptions::default());
     let bus = Rc::new(Bus::default());
-    let push = Rc::new(Pushes { approvals: approval_pushes.then(RefCell::default), ..Pushes::default() });
+    let push = Rc::new(Pushes::default());
     let client = AgentHostClient::new(AgentHostClientOptions { socket_path, token: Rc::new(|| Some("tok".into())) });
     let mut opts = AgentChatSummaryOptions::new(Rc::new(client), chat.clone(), bus.clone(), push.clone());
     listeners(&mut opts);
@@ -157,7 +150,7 @@ impl Harness {
         self.push.structural.borrow().clone()
     }
     fn approval_pushes(&self) -> Vec<(String, String)> {
-        self.push.approvals.as_ref().expect("an approval push").borrow().clone()
+        self.push.approvals.borrow().clone()
     }
     async fn close(self) {
         self.server.close_all_connections();
@@ -594,7 +587,7 @@ async fn a_turn_transition_becomes_the_coarse_agent_chat_turn_bus_event() {
 async fn a_settled_turn_reopens_the_version_drain_window() {
     let settled = Rc::new(Cell::new(0));
     let count = settled.clone();
-    let h = harness_with(false, |opts| opts.on_turn_settled = Some(Rc::new(move |_| count.set(count.get() + 1)))).await;
+    let h = harness_with(|opts| opts.on_turn_settled = Some(Rc::new(move |_| count.set(count.get() + 1)))).await;
     seed_tab(&h.chat, "t1");
     let turn = |status: &str, state: &str, completed_at: Value| {
         json!({
@@ -753,7 +746,7 @@ async fn the_daemons_own_background_liveness_view_feeds_the_drain_and_its_ending
     // the supervisor reads the summary poll's `backgroundLiveness` too.
     let reopened = Rc::new(Cell::new(0));
     let count = reopened.clone();
-    let h = harness_with(false, |opts| opts.on_background_work_ended = Some(Rc::new(move |_| count.set(count.get() + 1)))).await;
+    let h = harness_with(|opts| opts.on_background_work_ended = Some(Rc::new(move |_| count.set(count.get() + 1)))).await;
     let live = |h: &Harness| {
         let mut ids = h.service.threads_with_background_liveness();
         ids.sort();
@@ -865,7 +858,7 @@ async fn a_threads_live_usage_reading_is_handed_on_once_per_new_reading_with_the
         taken.borrow_mut().push(reading);
         Ok(())
     });
-    let h = harness_with(false, |opts| opts.on_usage_limits = Some(listener)).await;
+    let h = harness_with(|opts| opts.on_usage_limits = Some(listener)).await;
     seed_tab(&h.chat, "t1");
     let usage_limits = |observed_at: &str, home: &str| {
         json!({
@@ -951,9 +944,9 @@ async fn a_pending_request_secret_card_is_a_pending_question_tab_attention_agent
     h.close().await;
 }
 
-/// The harness with the approval push, and the cards its service reads.
+/// The harness, and the cards its service reads.
 async fn approval_harness() -> (Harness, Rc<Cards>) {
-    let h = harness_with(true, |_| {}).await;
+    let h = harness().await;
     let cards = Rc::new(Cards::default());
     h.service.set_secret_requests(cards.clone());
     (h, cards)
@@ -992,20 +985,6 @@ async fn a_pending_approval_card_is_pending_user_input_tab_attention_agent_chat_
     h.service.secret_requests_changed("t1");
     assert_ne!(h.tab("t1").chat.has_pending_user_input, Some(true));
     assert_eq!(open_flags(&h), [true, true, false, false]);
-    h.close().await;
-}
-
-/// without an approval push the card's needs-input transition pushes the structural one
-#[rt::test(paused)]
-async fn without_an_approval_push_the_cards_needs_input_transition_pushes_the_structural_one() {
-    let h = harness().await;
-    let cards = Rc::new(Cards::default());
-    h.service.set_secret_requests(cards.clone());
-    seed_tab(&h.chat, "t1");
-    h.read("t1", working()).await;
-    cards.add_approval("t1", "a1", DESKTOP_CARD);
-    h.service.secret_requests_changed("t1");
-    assert_eq!(h.pushes(), [pushed("t1", "needs-input")]);
     h.close().await;
 }
 
@@ -1063,7 +1042,7 @@ fn on_notice(notices: &Notices) -> Option<Rc<dyn Fn(&str, Option<ThreadUsageLimi
 #[rt::test(paused)]
 async fn a_threads_usage_limit_notice_is_handed_on_when_it_moves_never_for_a_host_without_the_field() {
     let notices: Notices = Rc::default();
-    let h = harness_with(false, |opts| opts.on_usage_limit_notice = on_notice(&notices)).await;
+    let h = harness_with(|opts| opts.on_usage_limit_notice = on_notice(&notices)).await;
     seed_tab(&h.chat, "t1");
     h.read("t1", json!({})).await;
     assert_eq!(notices.borrow().len(), 0, "an older host sends no field: nothing is said");
