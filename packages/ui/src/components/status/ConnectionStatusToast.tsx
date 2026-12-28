@@ -92,12 +92,16 @@ export const ConnectionStatusToast: React.FC = () => {
   const connect = useAppStore((s) => s.connect);
   const input = useConnectionDiagnosisInput();
   const [open, setOpen] = useState(false);
-  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
 
   const diagnosis = input ? presentConnectionDiagnosis(input) : null;
   const reconnecting = input?.status === "connecting" && input.attempt > 0;
   const errored = input?.status === "error";
-  const warning = diagnosis?.severity === "warn" && dismissed !== diagnosis.kind;
+  // What a dismissal hides: this warning on this server and, after an update, only that build's.
+  const warningKey = diagnosis
+    ? [activeConnectionId, diagnosis.kind, diagnosis.kind === "app-updated" ? input?.log.serverWebBuild : ""].join("\0")
+    : "";
+  const warning = diagnosis?.severity === "warn" && !dismissed.has(warningKey);
   const visible = !authPrompt && input !== null && (reconnecting || errored || warning);
 
   // A new problem starts collapsed.
@@ -105,7 +109,7 @@ export const ConnectionStatusToast: React.FC = () => {
   useEffect(() => setOpen(false), [key]);
 
   // Kept for a moment after it clears, so "reconnected" reads as the card leaving.
-  const { shown, leaving } = useLingering(visible && input ? { input, diagnosis, reconnecting, errored, warning } : null);
+  const { shown, leaving } = useLingering(visible && input ? { input, diagnosis, reconnecting, errored, warning, warningKey } : null);
   if (!shown) {
     return null;
   }
@@ -178,7 +182,7 @@ export const ConnectionStatusToast: React.FC = () => {
         </Button>
       }
       action={actionLabel ? { label: actionLabel, onClick: runAction } : null}
-      onDismiss={warned ? () => setDismissed(warned.kind) : undefined}
+      onDismiss={warned ? () => setDismissed((keys) => new Set(keys).add(shown.warningKey)) : undefined}
       leaving={leaving}
     >
       {open && <ConnectionDiagnosisDetails input={shown.input} diagnosis={shown.diagnosis} />}

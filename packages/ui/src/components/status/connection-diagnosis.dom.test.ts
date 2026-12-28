@@ -12,7 +12,7 @@ import { JSDOM } from "jsdom";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
-import { recordConnectionFailure, resetConnectionLog } from "../../lib/connection/connection-log";
+import { noteServerInfo, recordConnectionFailure, resetConnectionLog } from "../../lib/connection/connection-log";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -161,5 +161,21 @@ describe("ConnectionStatusToast", () => {
     assert.equal(text(), "");
     act(() => useAppStore.setState({ connectionStatus: "error", authPrompt: { connectionId: "vps" } }));
     assert.equal(text(), "");
+  });
+
+  it("a dismissed warning stays hidden on that server, and shows for another one", async () => {
+    useAppStore.setState({ connectionStatus: "connected", reconnectAttempt: 0 });
+    noteServerInfo({ protocol: 1_000 });
+    render({}, createElement(ConnectionStatusToast));
+    const other = { id: "nas", name: "nas", kind: "remote" as const, endpoint: "https://nas.example.com", status: "connected" as const };
+    act(() => useAppStore.setState((s) => ({ connections: [...s.connections, other] })));
+    assert.match(text(), /This app is older than vps/);
+
+    await click(doc().querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!);
+    assert.ok(!text().includes("This app is older than vps"));
+    act(() => useAppStore.setState({ activeConnectionId: "nas" }));
+    assert.match(text(), /This app is older than nas/);
+    act(() => useAppStore.setState({ activeConnectionId: "vps" }));
+    assert.ok(!text().includes("This app is older than vps"));
   });
 });
