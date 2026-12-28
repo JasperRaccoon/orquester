@@ -54,8 +54,6 @@ export interface RelayCancel {
   id: number;
 }
 
-export type RelayLocalMessage = RelayHello | RelayWelcome | RelayStatus | RelayReject | RelayCancel;
-
 export function encodeRelayFrame(kind: typeof RELAY_FRAME_TEXT | typeof RELAY_FRAME_BINARY, payload: Uint8Array): Buffer {
   const frame = Buffer.allocUnsafe(5 + payload.byteLength);
   frame.writeUInt32BE(payload.byteLength, 0);

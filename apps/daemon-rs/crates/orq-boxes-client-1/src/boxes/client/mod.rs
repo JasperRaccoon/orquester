@@ -24,11 +24,8 @@ pub mod connection;
 pub mod mux;
 pub mod relay_codec;
 
-pub use connection::{LinkedBoxConnection, RemoteBoxProcess};
-pub use mux::{BOX_DISCONNECTED, BoxError};
-
-use connection::{LinkInfo, LinkedBoxConnectionOptions};
-use mux::{BoxMux, MuxHandlers, MuxTransport};
+use connection::{LinkInfo, LinkedBoxConnection, LinkedBoxConnectionOptions};
+use mux::{BoxError, BoxMux, MuxHandlers, MuxTransport};
 use relay_codec::{
     RELAY_FRAME_BINARY, RELAY_PROTOCOL_VERSION, RelayBoxState, RelayCancel, RelayFrame, RelayFrameDecoder, RelayHello, RelayLocalMessage, encode_relay_frame,
     encode_relay_text, parse_relay_json,
@@ -122,7 +119,6 @@ struct RelayClient {
     socket_path: String,
     box_id: String,
     socket: RefCell<Option<Socket>>,
-    mux: RefCell<Option<Rc<BoxMux>>>,
     closed: Cell<bool>,
     retry_ms: Cell<i64>,
     retry_timer: RefCell<Option<Timer>>,
@@ -136,7 +132,6 @@ impl RelayClient {
             socket_path: socket_path.to_owned(),
             box_id: box_id.to_owned(),
             socket: RefCell::default(),
-            mux: RefCell::default(),
             closed: Cell::new(false),
             retry_ms: Cell::new(RETRY_MIN_MS),
             retry_timer: RefCell::default(),
@@ -213,7 +208,6 @@ impl RelayClient {
                     connection.detach_link(Some(&mux));
                 }
                 mux.shutdown();
-                client.mux.borrow_mut().take_if(|current| Rc::ptr_eq(current, &mux));
             }
             client.schedule_retry();
         });
@@ -229,7 +223,7 @@ impl RelayClient {
             connection
         });
         if connected {
-            // A new relay socket means a new daemon (or hub) that knows nothing of our watches/forwards: replay them. Box
+            // A new relay socket means a new daemon (or hub) that knows nothing of our watches: replay them. Box
             // reconnects are replayed by the hub.
             connection.attach_link(mux, info, Some(from_welcome && self.ever_connected.get()));
         } else {
@@ -308,7 +302,6 @@ impl RelayLink {
                 self.welcomed.set(true);
                 let mux = self.open_mux(socket);
                 self.mux.replace(Some(mux.clone()));
-                self.client.mux.replace(Some(mux.clone()));
                 self.client.retry_ms.set(RETRY_MIN_MS);
                 self.client.on_state(&mux, state, true);
                 continue;

@@ -2,7 +2,7 @@
 //!
 //! The per-box local relay server (protocol: `client/relay_codec.rs`). Each client's requests go through the box's
 //! [`LinkedBoxConnection`] (so they wait for a reconnect like any daemon request); its channels are passed through to the box raw, with
-//! ids remapped, so flow control stays end to end. When a client goes away its channels are closed and its watches and forwards are
+//! ids remapped, so flow control stays end to end. When a client goes away its channels are closed and its watches are
 //! removed from the box.
 //!
 //! A link drop reaches clients as `relay-status {connected:false}` BEFORE the `close {BOX_DISCONNECTED}` of their channels (the hub
@@ -77,8 +77,6 @@ struct RelayClientSession {
     pending_opens: RefCell<IndexMap<i64, Rc<PendingOpen>>>,
     requests: RefCell<IndexMap<i64, AbortController>>,
     watches: RefCell<IndexSet<String>>,
-    /// Box ports (`None`: `NaN`).
-    forwards: RefCell<IndexSet<Option<i64>>>,
     closed: Cell<bool>,
 }
 impl RelayClientSession {
@@ -92,7 +90,6 @@ impl RelayClientSession {
             pending_opens: RefCell::default(),
             requests: RefCell::default(),
             watches: RefCell::default(),
-            forwards: RefCell::default(),
             closed: Cell::new(false),
         });
         let decoder = RelayFrameDecoder::new();
@@ -233,12 +230,9 @@ impl RelayClientSession {
         let response = match self.relay.connection.request_raw(&method, params.clone(), options).await {
             Ok(result) => {
                 let watch_id = || params.get("watchId").map_or_else(|| "undefined".to_owned(), json::string);
-                let box_port = || params.get("boxPort").and_then(|port| rt::num::safe_int(rt::num::number_value(port)));
                 match method.as_str() {
                     "fs.watch" => drop(self.watches.borrow_mut().insert(watch_id())),
                     "fs.unwatch" => drop(self.watches.borrow_mut().shift_remove(&watch_id())),
-                    "forward.listen" => drop(self.forwards.borrow_mut().insert(box_port())),
-                    "forward.unlisten" => drop(self.forwards.borrow_mut().shift_remove(&box_port())),
                     _ => {}
                 }
                 BoxResponseMessage::Ok { id, result }
@@ -318,9 +312,6 @@ impl RelayClientSession {
         };
         for watch_id in self.watches.borrow().iter() {
             ask("fs.unwatch", json!({ "watchId": watch_id }));
-        }
-        for box_port in self.forwards.borrow().iter() {
-            ask("forward.unlisten", json!({ "boxPort": box_port }));
         }
     }
 

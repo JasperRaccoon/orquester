@@ -3,8 +3,8 @@
  * client's requests go through the box's `LinkedBoxConnection` (so they wait
  * for a reconnect like any daemon request); its channels are passed through
  * to the box raw, with ids remapped, so flow control stays end to end. When
- * a client goes away its channels are closed and its watches and forwards
- * are removed from the box.
+ * a client goes away its channels are closed and its watches are removed
+ * from the box.
  *
  * A link drop reaches clients as `relay-status {connected:false}` BEFORE the
  * `close {BOX_DISCONNECTED}` of their channels (the hub detaches the link
@@ -61,7 +61,6 @@ class RelayClientSession {
   private readonly pendingOpens = new Map<number, { abort: AbortController; queued: ({ control: BoxControlMessage } | { data: Uint8Array })[] }>();
   private readonly requests = new Map<number, AbortController>();
   private readonly watches = new Set<string>();
-  private readonly forwards = new Set<number>();
   private closed = false;
 
   constructor(relay: BoxRelayServer, socket: Socket) {
@@ -179,8 +178,6 @@ class RelayClientSession {
       const p = (params ?? {}) as Record<string, unknown>;
       if (method === "fs.watch") this.watches.add(String(p.watchId));
       if (method === "fs.unwatch") this.watches.delete(String(p.watchId));
-      if (method === "forward.listen") this.forwards.add(Number(p.boxPort));
-      if (method === "forward.unlisten") this.forwards.delete(Number(p.boxPort));
       this.sendText({ t: "res", id, ok: true, result: result ?? null });
     } catch (error) {
       const code = typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "INTERNAL";
@@ -253,9 +250,6 @@ class RelayClientSession {
     const connection = this.relay.connection;
     for (const watchId of this.watches) {
       connection.request("fs.unwatch", { watchId }).catch(() => undefined);
-    }
-    for (const boxPort of this.forwards) {
-      connection.request("forward.unlisten", { boxPort }).catch(() => undefined);
     }
   }
 
