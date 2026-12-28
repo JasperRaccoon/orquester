@@ -1,15 +1,10 @@
 /**
- * What a file-change approval card actually shows.
+ * What a file-change approval card shows.
  *
- * **Approving a write you cannot see is the failure this exists to prevent.**
- * The command card renders the full command; the file-change card used to
- * render the literal string "File change approval" as its own body, because
- * nothing joined the request to the tool call it is gating.
+ * **Approving a write you cannot see is the failure this prevents.** Two
+ * sources, in order:
  *
- * Two sources, in order:
- *
- *  1. `approval.detail` — what the adapter put on `request.opened` (Codex
- *     fills this with the path list and the diff). Always preferred: the
+ *  1. `approval.detail`, from the adapter's `request.opened`. Preferred: the
  *     adapter knows what it is about to write.
  *  2. The **joined `item.started` activity**, matched by `toolUseId`. An
  *     approval and the tool call it gates share that id by construction
@@ -128,12 +123,48 @@ export function resolveApprovalDetail(
 export const APPROVAL_DETAIL_UNAVAILABLE =
   "This request arrived without any detail. Decline it unless you know what it does.";
 
-/** One unified-diff line's tone, for the card's per-line colouring. */
+/** A unified-diff line's tone, for the card's per-line colouring. */
 export type DiffLineTone = "added" | "removed" | "meta" | "context";
 
-export function diffLineTone(line: string): DiffLineTone {
-  if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")) return "meta";
-  if (line.startsWith("+")) return "added";
-  if (line.startsWith("-")) return "removed";
-  return "context";
+const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+
+/**
+ * The tone of every line of `text`, in order. A removed `-- x` reads `--- x`,
+ * so a `---`/`+++` line is a file header only as that pair outside a hunk's
+ * counted lines; anywhere else it is a change.
+ */
+export function diffLineTones(text: string): DiffLineTone[] {
+  const lines = text.split("\n");
+  const tones: DiffLineTone[] = [];
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (line.startsWith("@@")) {
+      const counts = HUNK_HEADER.exec(line);
+      oldLeft = counts ? Number(counts[1] ?? 1) : 0;
+      newLeft = counts ? Number(counts[2] ?? 1) : 0;
+      tones.push("meta");
+    } else if (oldLeft <= 0 && newLeft <= 0 && line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
+      tones.push("meta", "meta");
+      index += 1;
+    } else if (line.startsWith("+")) {
+      newLeft -= 1;
+      tones.push("added");
+    } else if (line.startsWith("-")) {
+      oldLeft -= 1;
+      tones.push("removed");
+    } else {
+      if (line === "" || line.startsWith(" ")) {
+        oldLeft -= 1;
+        newLeft -= 1;
+      } else if (!line.startsWith("\\")) {
+        // No hunk line starts like this: the hunk was cut short.
+        oldLeft = 0;
+        newLeft = 0;
+      }
+      tones.push("context");
+    }
+  }
+  return tones;
 }

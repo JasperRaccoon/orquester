@@ -3,7 +3,7 @@
 import React from "react";
 
 import { cn } from "../../../lib/cn";
-import { diffLineTone, type DiffLineTone } from "./approval-detail";
+import { diffLineTones, type DiffLineTone } from "./approval-detail";
 
 /**
  * The recessed block that shows the thing itself — a command, a diff, a
@@ -33,10 +33,11 @@ const DIFF_TONE: Record<DiffLineTone, string> = {
  * width of the longest line, so it holds while the block scrolls sideways.
  */
 export function DiffLines({ text }: { text: string }): React.ReactElement {
+  const tones = diffLineTones(text);
   return (
     <span className="-mx-3 block w-max min-w-[calc(100%+1.5rem)]">
       {text.split("\n").map((line, index) => (
-        <span key={index} className={cn("block px-3", DIFF_TONE[diffLineTone(line)])}>
+        <span key={index} className={cn("block px-3", DIFF_TONE[tones[index]!])}>
           {line === "" ? "\u00a0" : line}
         </span>
       ))}

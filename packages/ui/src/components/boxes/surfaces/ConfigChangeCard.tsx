@@ -17,7 +17,7 @@ import type { BoxConfigChangeSet } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
 import { ApiError } from "../../../lib/api-client";
 import { cn } from "../../../lib/cn";
-import { diffLineTone, type DiffLineTone } from "../../agent-chat/banners/approval-detail";
+import { diffLineTones, type DiffLineTone } from "../../agent-chat/banners/approval-detail";
 import { Badge, Button, Modal, ModalCloseButton } from "../../ui";
 import { decideConfigChange } from "./box-data";
 import {
@@ -95,6 +95,7 @@ export const ConfigChangeCard: React.FC<{
         {model.rows.map((row) => {
           const expanded = open.has(row.path);
           const expandable = row.diff !== null;
+          const tones = expanded && row.diff !== null ? diffLineTones(row.diff) : [];
           return (
             <li key={row.path} className="min-w-0">
               <button
@@ -133,7 +134,7 @@ export const ConfigChangeCard: React.FC<{
                       className="max-h-72 select-text overflow-auto font-mono text-xs focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                     >
                       {row.diff.split("\n").map((line, index) => (
-                        <span key={index} className={cn("block whitespace-pre", DIFF_TONE[diffLineTone(line)])}>
+                        <span key={index} className={cn("block whitespace-pre", DIFF_TONE[tones[index]!])}>
                           {line === "" ? " " : line}
                         </span>
                       ))}

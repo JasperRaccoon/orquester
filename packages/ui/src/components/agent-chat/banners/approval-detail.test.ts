@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { PendingApproval, ThreadItem } from "@orquester/api/agent-chat";
 
-import { resolveApprovalDetail } from "./approval-detail.ts";
+import { diffLineTones, resolveApprovalDetail } from "./approval-detail.ts";
 
 /**
  * Fixture-shaped: the activity is exactly what `derivePendingRequests` and the
@@ -97,4 +97,13 @@ test("a missing or malformed payload never throws", () => {
     assert.equal(resolveApprovalDetail(approval({ toolUseId: "call-1" }), entries).text, null);
   }
   assert.equal(resolveApprovalDetail(approval({ toolUseId: "call-1" })).text, null);
+});
+
+test("a changed line whose text starts with -- or ++ is a change, not a file header", () => {
+  const file = ["--- a/q.sql", "+++ b/q.sql", "@@ -1,4 +1,3 @@", " select 1", "--- keep this guard", "----", "-old", "+++ x", "+new"];
+  const tones = ["meta", "meta", "meta", "context", "removed", "removed", "removed", "added", "added"];
+  // The second file's header follows the first one's last counted line.
+  assert.deepEqual(diffLineTones([...file, ...file].join("\n")), [...tones, ...tones]);
+  // Without a hunk header only a `---`/`+++` pair is one.
+  assert.deepEqual(diffLineTones("--- a/x\n+++ b/x\n--- note\n+y"), ["meta", "meta", "removed", "added"]);
 });
