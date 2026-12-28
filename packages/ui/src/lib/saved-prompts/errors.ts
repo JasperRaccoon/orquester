@@ -14,10 +14,3 @@ export function savedPromptErrorText(error: unknown, fallback = "Something went 
   if (typeof error === "string" && error.trim().length > 0) return error.trim();
   return fallback;
 }
-
-/** The HTTP status an `ApiError` carries, else `null`. */
-export function savedPromptErrorStatus(error: unknown): number | null {
-  if (typeof error !== "object" || error === null) return null;
-  const status = (error as { status?: unknown }).status;
-  return typeof status === "number" ? status : null;
-}

@@ -9,3 +9,9 @@ export function errorText(error: unknown, fallback?: string): string {
   if (fallback === undefined) return error instanceof Error ? error.message : String(error);
   return error instanceof Error && reason === undefined && error.message ? error.message : fallback;
 }
+
+/** The HTTP status an `ApiError` carries (duck-typed, so stores import it without the client), else null. */
+export function errorStatus(error: unknown): number | null {
+  const status = (error as { status?: unknown } | null | undefined)?.status;
+  return typeof status === "number" ? status : null;
+}

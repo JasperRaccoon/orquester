@@ -16,7 +16,8 @@ import type {
   ProfileImportScanResponse
 } from "@orquester/api";
 
-import { agentProfileStore, sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/store";
+import { sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/sanitize";
+import { agentProfileStore } from "../../../../lib/agent-profile/store";
 import { cn } from "../../../../lib/cn";
 import { ActivityPulse } from "../../../ui/activity-pulse";
 import { Badge } from "../../../ui/badge";

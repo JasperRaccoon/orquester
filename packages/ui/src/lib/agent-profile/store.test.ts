@@ -27,12 +27,11 @@ import {
   rememberAgentProfileTab,
   removeAgentProfileItem,
   resetAgentProfile,
-  sanitizeAgentProfileSnapshot,
   setAgentProfileItemEnabled,
   trustAgentProfileItem,
   type AgentProfileApi
 } from "./store.ts";
-import { sanitizeOverview } from "./sanitize";
+import { sanitizeAgentProfileSnapshot, sanitizeOverview } from "./sanitize";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -221,17 +220,16 @@ describe("wire snapshots are sanitized field by field", () => {
     const repaired = sanitizeAgentProfileSnapshot({ agent: "claude", items: [{
       ...JIRA,
       source: { type: "martian", label: 5, ownerAgent: "gemini", pluginId: "" },
-      warnings: ["Plugin cache missing", { message: "Not trusted", action: "trust", code: "untrusted" }, { code: "x" }, 4, { message: "odd", action: "launch" }],
+      warnings: [{ message: "Not trusted", action: "trust", code: "untrusted" }, { code: "x" }, 4, { message: "odd", action: "launch" }],
       meta: { transport: "stdio", bad: 3 }
     }] })?.items[0];
     assert.equal(repaired?.source.ownerAgent, undefined);
     assert.equal(repaired?.source.pluginId, undefined);
     assert.deepEqual(repaired?.warnings.map(({ message, action }) => ({ message, action })), [
-      { message: "Plugin cache missing", action: undefined },
       { message: "Not trusted", action: "trust" },
       { message: "odd", action: undefined }
     ]);
-    assert.equal(repaired?.warnings[1]?.code, "untrusted");
+    assert.equal(repaired?.warnings[0]?.code, "untrusted");
     assert.deepEqual(repaired?.meta, { transport: "stdio" });
     const inherited = sanitizeAgentProfileSnapshot({ agent: "claude", items: [{ ...JIRA, source: { type: "inherited", label: "From Claude", ownerAgent: "claude" } }] })?.items[0];
     assert.deepEqual(inherited?.source, { type: "inherited", label: "From Claude", ownerAgent: "claude" });
@@ -240,7 +238,7 @@ describe("wire snapshots are sanitized field by field", () => {
   it("repairs the instructions and the file errors, and tolerates a missing list", () => {
     const clean = sanitizeAgentProfileSnapshot({
       agent: "codex",
-      instructions: { path: "/h/.codex/AGENTS.md", exists: true, lines: -3, bytes: "9", mtime: "yesterday", warning: "Shadowed by AGENTS.override.md" },
+      instructions: { path: "/h/.codex/AGENTS.md", exists: true, lines: -3, bytes: "9", mtime: "yesterday", warnings: [{ message: "Shadowed by AGENTS.override.md" }] },
       fileErrors: [{ path: "/h/.codex/config.toml", message: "bad TOML" }, { message: "no path" }, null],
       items: "nope"
     });
@@ -531,6 +529,15 @@ describe("mutations", () => {
     assert.equal(agentProfileStore.getState().agents.codex.snapshot?.revision, "c2");
     assert.equal(agentProfileStore.getState().agents.claude.snapshot?.revision, "r1", "the source is untouched");
     assert.equal(agentProfileStore.getState().notice?.tone, "ok");
+  });
+
+  it("an answer that carries another agent's snapshot is not applied; the agent it should name is read again", async () => {
+    api.answer = () => snapshot("claude", "r2");
+    const result = await copyAgentProfileItem(api, "claude", JIRA, "codex");
+    await settle();
+    assert.equal(result.ok && result.snapshot, null);
+    assert.equal(agentProfileStore.getState().agents.claude.snapshot, null);
+    assert.deepEqual(api.gets, ["codex"]);
   });
 
   it("a copy whose name is taken answers ITEM_EXISTS quietly; the retry carries onConflict", async () => {

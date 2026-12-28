@@ -10,7 +10,7 @@ import React, { useEffect, useId, useState } from "react";
 
 import type { AgentProfileSnapshot, MarketplacePluginEntry } from "@orquester/api";
 
-import { sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/store";
+import { sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/sanitize";
 import { Badge } from "../../../ui/badge";
 import { useEditorEnv, useReportDirty, useTouch } from "./env";
 import { EditorShell } from "./EditorShell";

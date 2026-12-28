@@ -30,7 +30,7 @@ import {
   type SessionProfilePluginSourceRequest
 } from "@orquester/api";
 
-import { sanitizeAgentProfileSnapshot } from "../../../lib/agent-profile/store";
+import { sanitizeAgentProfileSnapshot } from "../../../lib/agent-profile/sanitize";
 import { useSessionProfileList } from "../../../lib/session-profiles/hooks";
 import { agentLabel, PROFILE_KIND_LABELS, PROFILE_KIND_ORDER, scopeLabel } from "../../../lib/session-profiles/logic";
 import { sanitizeGlobalSource, sanitizeSessionProfileDetail, sanitizeSessionProfileImport } from "../../../lib/session-profiles/sanitize";

@@ -33,7 +33,8 @@ import type {
   UpdateSavedPromptRequest
 } from "@orquester/api";
 
-import { savedPromptErrorStatus, savedPromptErrorText } from "./errors";
+import { errorStatus } from "../error-text";
+import { savedPromptErrorText } from "./errors";
 import { belongsToProject, normalizeProjectPath } from "./list.logic";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
@@ -143,7 +144,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * One prompt from the wire, repaired field-wise — or `null` when it cannot be
  * trusted at all (no id, no title or body, a scope that is neither global nor
  * a project). A daemon of another version may send another shape, and raw
- * JSON must never reach typed code (AGENTS.md, "Adapter/localStorage loads").
+ * JSON must never reach typed code.
  */
 function sanitizeSavedPrompt(value: unknown): SavedPrompt | null {
   if (!isRecord(value)) return null;
@@ -157,7 +158,6 @@ function sanitizeSavedPrompt(value: unknown): SavedPrompt | null {
   }
   const useCount = value.useCount;
   const createdBy = sanitizeCreatedBy(value.createdBy);
-  const usedByWorkflows = sanitizeWorkflowUses(value.usedByWorkflows);
   return {
     id,
     title,
@@ -176,8 +176,7 @@ function sanitizeSavedPrompt(value: unknown): SavedPrompt | null {
       typeof useCount === "number" && Number.isFinite(useCount) && useCount > 0
         ? Math.floor(useCount)
         : 0,
-    ...(createdBy ? { createdBy } : {}),
-    ...(usedByWorkflows ? { usedByWorkflows } : {})
+    ...(createdBy ? { createdBy } : {})
   };
 }
 
@@ -192,17 +191,6 @@ function sanitizeCreatedBy(value: unknown): SavedPrompt["createdBy"] {
   const agent = text(value.agent);
   const title = text(value.title);
   return { kind: value.kind, ...(threadId ? { threadId } : {}), ...(agent ? { agent } : {}), ...(title ? { title } : {}) };
-}
-
-/** The workflows that reference a prompt (list rows), each `{workflowId, name}`; malformed entries dropped. */
-function sanitizeWorkflowUses(value: unknown): SavedPrompt["usedByWorkflows"] {
-  if (!Array.isArray(value)) return undefined;
-  const uses = value.flatMap((entry) =>
-    isRecord(entry) && typeof entry.workflowId === "string" && entry.workflowId.length > 0 && typeof entry.name === "string"
-      ? [{ workflowId: entry.workflowId, name: entry.name }]
-      : []
-  );
-  return uses.length > 0 ? uses : undefined;
 }
 
 function readListResponse(response: unknown): SavedPromptListResponse {
@@ -356,7 +344,7 @@ function applyLoaded(key: string, response: SavedPromptListResponse, touched: Re
 }
 
 function loadFailureText(error: unknown): string {
-  if (savedPromptErrorStatus(error) === 404) {
+  if (errorStatus(error) === 404) {
     return "This daemon does not support saved prompts yet — update it.";
   }
   return savedPromptErrorText(error, "The daemon did not answer.");
@@ -438,7 +426,7 @@ export function loadSavedPrompts(
       });
     } catch (error) {
       if (gen !== generation) return;
-      fallBackToGlobal = key !== GLOBAL_KEY && savedPromptErrorStatus(error) === 400;
+      fallBackToGlobal = key !== GLOBAL_KEY && errorStatus(error) === 400;
       const message = fallBackToGlobal ? refusedProjectText(error) : loadFailureText(error);
       setLoad(
         key,

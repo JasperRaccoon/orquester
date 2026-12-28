@@ -57,18 +57,12 @@ function sanitizeSource(value: unknown): ProfileItemSource {
 }
 
 /**
- * The warnings of an item or the instruction file. A bare string (an early form)
- * is taken as a warning with no code; anything else malformed is
- * dropped.
+ * The warnings of an item or the instruction file; a malformed one is dropped.
  */
 function sanitizeWarnings(value: unknown): ProfileItemWarning[] {
   if (!Array.isArray(value)) return [];
   const warnings: ProfileItemWarning[] = [];
   for (const raw of value) {
-    if (typeof raw === "string") {
-      if (raw.trim().length > 0) warnings.push({ code: "warning", message: raw });
-      continue;
-    }
     if (!isRecord(raw)) continue;
     const message = nonEmpty(raw.message);
     if (message === undefined) continue;
@@ -138,10 +132,6 @@ export function sanitizeInstructions(value: unknown): ProfileInstructionsInfo {
     revision: str(record.revision) ?? "",
     warnings: sanitizeWarnings(record.warnings)
   };
-  // An early form named it `warning` (one string).
-  if (info.warnings.length === 0 && nonEmpty(record.warning) !== undefined) {
-    info.warnings = [{ code: "warning", message: record.warning as string }];
-  }
   const mtime = nonEmpty(record.mtime);
   if (mtime !== undefined && Number.isFinite(Date.parse(mtime))) info.mtime = mtime;
   const legacyPath = nonEmpty(record.legacyPath);

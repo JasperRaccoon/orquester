@@ -48,10 +48,9 @@ import {
 } from "@orquester/api";
 
 import { browserStorage } from "../browser-storage";
-import { agentProfileErrorCode, agentProfileErrorStatus, agentProfileErrorText } from "./errors";
+import { errorStatus } from "../error-text";
+import { agentProfileErrorCode, agentProfileErrorText } from "./errors";
 import { sanitizeAgentProfileSnapshot, sanitizeMutationResponse, sanitizeOverview } from "./sanitize";
-
-export { sanitizeAgentProfileSnapshot, sanitizeMutationResponse } from "./sanitize";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface AgentProfileApi {
@@ -239,7 +238,7 @@ function singleFlight(
 }
 
 function loadFailureText(error: unknown): string {
-  if (agentProfileErrorStatus(error) === 404 && agentProfileErrorCode(error) === null) {
+  if (errorStatus(error) === 404 && agentProfileErrorCode(error) === null) {
     return "This daemon does not support the agent config yet — update it.";
   }
   return agentProfileErrorText(error, "The daemon did not answer.");
@@ -483,21 +482,23 @@ async function mutate(api: AgentProfileApi, spec: MutationSpec): Promise<AgentPr
     if (gen !== generation) {
       return { ok: false, error: "The connection changed before the daemon answered.", code: null, status: null };
     }
-    if (answer.snapshot !== null) {
-      applyAgentProfileSnapshot(answer.snapshot);
+    const answers = spec.answers ?? spec.agent;
+    const snapshot = answer.snapshot?.agent === answers ? answer.snapshot : null;
+    if (snapshot !== null) {
+      applyAgentProfileSnapshot(snapshot);
     } else {
-      // An answer without a usable snapshot: our copy may be wrong.
-      void loadAgentProfile(api, spec.answers ?? spec.agent, { force: true });
+      // An answer without that agent's snapshot: our copy may be wrong.
+      void loadAgentProfile(api, answers, { force: true });
     }
     const notes = answer.notes.join(" ");
     setAgentProfileNotice({
       tone: "ok",
       text: notes.length > 0 ? `${spec.success} ${notes}` : `${spec.success} Applies to new sessions.`
     });
-    return { ok: true, snapshot: answer.snapshot, itemIds: answer.itemIds, notes: answer.notes };
+    return { ok: true, snapshot, itemIds: answer.itemIds, notes: answer.notes };
   } catch (error) {
     const code = agentProfileErrorCode(error);
-    const status = agentProfileErrorStatus(error);
+    const status = errorStatus(error);
     const message = agentProfileErrorText(error);
     if (gen === generation) {
       if (code === "PROFILE_CONFLICT") {
@@ -563,16 +564,11 @@ export function copyAgentProfileItem(
   return mutate(api, {
     agent,
     item,
-    run: async () => {
-      const response = await api.copyAgentProfileItem(agent, item.id, {
+    run: () =>
+      api.copyAgentProfileItem(agent, item.id, {
         toAgent,
         ...(onConflict !== undefined ? { onConflict } : {})
-      });
-      // The answer is the TARGET's snapshot; make sure it lands there only.
-      const parsed = sanitizeAgentProfileSnapshot((response as { snapshot?: unknown } | null)?.snapshot);
-      if (parsed !== null && parsed.agent !== toAgent) return { ...response, snapshot: null };
-      return response;
-    },
+      }),
     success: `Copied ${item.name} to ${target}.`,
     failure: `Couldn't copy ${item.name} to ${target}`,
     quietCodes: onConflict === undefined ? ["ITEM_EXISTS"] : [],

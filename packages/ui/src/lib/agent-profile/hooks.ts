@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import type { AgentProfileAgentId, AgentProfileAgentSummary } from "@orquester/api";
+import type { AgentProfileAgentId } from "@orquester/api";
 
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
@@ -25,9 +25,6 @@ import {
 
 interface AgentProfileView {
   entry: AgentProfileEntry;
-  /** The overview's agents (installed, version, counts), or `null` before it loaded. */
-  overview: readonly AgentProfileAgentSummary[] | null;
-  overviewStatus: AgentProfileEntry["status"];
   notice: AgentProfileNotice | null;
   /** Items of any agent with a change in flight (`agentProfileItemKey`). */
   pending: ReadonlySet<string>;
@@ -55,7 +52,7 @@ function watchConnection(): void {
 
 const getSnapshot = () => agentProfileStore.getState();
 
-/** `agent`'s profile and the overview, loading both while connected. */
+/** `agent`'s profile, loading it and the overview (read from the store) while connected. */
 export function useAgentProfile(agent: AgentProfileAgentId): AgentProfileView {
   const api = useApi();
   const connected = useAppStore((state) => state.connectionStatus === "connected");
@@ -81,11 +78,9 @@ export function useAgentProfile(agent: AgentProfileAgentId): AgentProfileView {
   return useMemo(
     () => ({
       entry,
-      overview: state.overview.agents,
-      overviewStatus: state.overview.status,
       notice: state.notice,
       pending: state.pending
     }),
-    [entry, state.overview.agents, state.overview.status, state.notice, state.pending]
+    [entry, state.notice, state.pending]
   );
 }
