@@ -23,7 +23,7 @@ import {
 import type { DesktopSuggestionsResponse, RecentLaunch } from "@orquester/api";
 import { DESKTOP_DEFAULT_RENDER_THREADS } from "@orquester/config";
 
-import { useIsDesktop, useMediaQuery } from "../../hooks/use-media-query";
+import { useTouchLayout } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useAppStore, type LaunchDialogTarget } from "../../store/app";
@@ -32,7 +32,8 @@ import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { Input } from "../ui/input";
 import { Modal } from "../ui/modal";
-import { DialogHeader, Field, SelectField } from "../right-rail/workflows/dialog-parts";
+import { Field } from "../right-rail/form";
+import { DialogHeader, SelectField } from "../right-rail/workflows/dialog-parts";
 import {
   DESKTOP_SIZE_PRESETS,
   DESKTOP_VIDEO_CHOICES,
@@ -74,9 +75,7 @@ const SUGGESTION_ICONS: Record<LaunchSuggestion["kind"], React.ReactNode> = {
 
 const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void }> = ({ target, onClose }) => {
   const ids = useId();
-  // Touch sizing: the phone layout, and any coarse pointer (a phone in landscape gets the wide layout).
-  const coarse = useMediaQuery("(pointer: coarse)");
-  const touch = !useIsDesktop() || coarse;
+  const touch = useTouchLayout();
   const api = useAppStore((s) => s.api);
   const allDesktops = useAppStore((s) => s.desktops);
   const createDesktopWithApp = useAppStore((s) => s.createDesktopWithApp);
@@ -240,7 +239,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
           onClose={onClose}
         />
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-          <Field id={`${ids}-command`} label="Command" error={commandError}>
+          <Field id={`${ids}-command`} label="Command" error={commandError ?? undefined}>
             <div className="relative">
               <Input
                 id={`${ids}-command`}

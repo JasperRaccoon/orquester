@@ -64,7 +64,7 @@ export interface WorkflowsPanelViewProps {
   onSecrets: () => void;
   onTemplate: (id: WorkflowTemplateId) => void;
   /** The starter being created, if any. */
-  creatingTemplate: WorkflowTemplateId | "blank" | null;
+  creatingTemplate: WorkflowTemplateId | null;
   /** A card's decisions waiting on the user, drawn by the container. */
   renderGates?: (workflow: WorkflowSummary) => React.ReactNode;
 }
@@ -264,7 +264,7 @@ const SAMPLE_STEPS = [
 const StarterEmptyState: React.FC<{
   sheet: boolean;
   projectAvailable: boolean;
-  creating: WorkflowTemplateId | "blank" | null;
+  creating: WorkflowTemplateId | null;
   onBlank: () => void;
   onTemplate: (id: WorkflowTemplateId) => void;
 }> = ({ sheet, projectAvailable, creating, onBlank, onTemplate }) => (

@@ -71,9 +71,9 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
   );
   const [expandedId, setExpandedState] = useState<string | null>(() => remembered.expandedId);
   const [startingIds, setStartingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [creatingTemplate, setCreatingTemplate] = useState<WorkflowTemplateId | "blank" | null>(null);
+  const [creatingTemplate, setCreatingTemplate] = useState<WorkflowTemplateId | null>(null);
   const [newOpen, setNewOpen] = useState(false);
-  const [secretsFor, setSecretsFor] = useState<{ workflowId: string | null } | null>(null);
+  const [secretsOpen, setSecretsOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<WorkflowSummary | null>(null);
 
   const setFilter = useCallback((next: WorkflowListFilter) => {
@@ -206,7 +206,7 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
         onNoticeAction={noticeAction}
         onDismissNotice={dismissWorkflowsNotice}
         onNew={() => setNewOpen(true)}
-        onSecrets={() => setSecretsFor({ workflowId: null })}
+        onSecrets={() => setSecretsOpen(true)}
         onTemplate={(id) => void fromTemplate(id)}
         creatingTemplate={creatingTemplate}
         renderGates={(workflow) => (
@@ -261,13 +261,7 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
       {newOpen ? (
         <NewWorkflowDialog projectPath={projectPath} onClose={() => setNewOpen(false)} onCreated={created} />
       ) : null}
-      {secretsFor !== null ? (
-        <WorkflowSecretsDialog
-          workflows={view.workflows}
-          initialWorkflowId={secretsFor.workflowId}
-          onClose={() => setSecretsFor(null)}
-        />
-      ) : null}
+      {secretsOpen ? <WorkflowSecretsDialog workflows={view.workflows} onClose={() => setSecretsOpen(false)} /> : null}
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Delete workflow?"
