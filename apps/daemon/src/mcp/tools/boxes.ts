@@ -155,7 +155,8 @@ function hostPath(caller: ThreadCaller, path: string): string {
   return callerHostPath(caller, path, caller.cwd || caller.projectPath);
 }
 
-function money(usd: number): string {
+/** Dollars as spend cards show them: three decimals below $1, else two. */
+export function money(usd: number): string {
   return `$${usd < 1 ? usd.toFixed(3) : usd.toFixed(2)}`;
 }
 
@@ -318,7 +319,8 @@ export async function planBox(
   };
 }
 
-const UNATTENDED_WARNING =
+/** The caution on a card raised by an unattended chat. */
+export const UNATTENDED_WARNING =
   "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
 
 /**

@@ -137,7 +137,8 @@ fn host_path(caller: &ThreadCaller, path: &str) -> Result<String> {
     caller_host_path(Some(caller), path, if caller.cwd.is_empty() { &caller.project_path } else { &caller.cwd })
 }
 
-fn money(usd: f64) -> String {
+/// Dollars as spend cards show them: three decimals below $1, else two.
+pub fn money(usd: f64) -> String {
     format!("${}", num::to_fixed(usd, if usd < 1.0 { 3 } else { 2 }))
 }
 
@@ -371,7 +372,8 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     })
 }
 
-const UNATTENDED_WARNING: &str = "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
+/// The caution on a card raised by an unattended chat.
+pub const UNATTENDED_WARNING: &str = "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
 
 /// The card for one of the owner's own machines: nothing is billed, but the agent gets a shell on their machine, so it says whose
 /// machine, as which user, and until when.

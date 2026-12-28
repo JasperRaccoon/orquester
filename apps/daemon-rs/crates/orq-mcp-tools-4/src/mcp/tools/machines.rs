@@ -27,14 +27,13 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier,
     ToolAnnotations, ToolArgs, ToolResultKind, ToolSpec, define_tool,
 };
+use orq_mcp_tools_1::mcp::tools::boxes::UNATTENDED_WARNING;
 use rt::Result;
 use rt::json::{self, Map, Value};
 use serde::Deserialize;
 use serde_json::json;
 use std::rc::Rc;
 use zod::z;
-
-const UNATTENDED_WARNING: &str = "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
 
 /// One machine as `list_machines` shows it.
 fn machine_view(machine: &MachineSummary) -> Map<String, Value> {

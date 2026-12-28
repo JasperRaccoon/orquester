@@ -53,6 +53,7 @@ import { defineTool, DESTRUCTIVE, type AnyOrquesterTool, type ApprovalPreview, t
 import type { DaemonApi, DaemonOutcome } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
 import { imageResult } from "../../session-tools/results.ts";
+import { money } from "./boxes.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -229,10 +230,6 @@ const APP_ID = z
   .trim()
   .regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$/, "a bundle id or package name");
 
-function money(usd: number): string {
-  return `$${usd < 1 ? usd.toFixed(3) : usd.toFixed(2)}`;
-}
-
 const openDevice = defineTool({
   name: "open_device",
   title: "Open a device",
@@ -258,7 +255,7 @@ const openDevice = defineTool({
   spendFamily: (_args, scope) => scope.resolved?.spendFamily,
   async scope(args, ctx) {
     const claim = ownScope(ctx, "none", true);
-    // A named research host is the owner's own machine: nothing to rent.
+    // A named host already exists: nothing to rent.
     if (ctx.caller.kind !== "thread" || !ctx.api.devicesPlanOpen || args.host !== undefined) return claim;
     const plan = await ctx.api.devicesPlanOpen(args.platform, { signal: ctx.signal });
     if (!plan.ok || !plan.value.rental?.needsApproval) return claim;
@@ -519,7 +516,7 @@ const deviceInstall = defineTool({
 const closeDevice = defineTool({
   name: "close_device",
   title: "Close a device",
-  description: "Release one of this chat's devices so other chats can use it (it also goes when this chat closes or sits idle for an hour). shutdown: true also turns it off.",
+  description: "Release one of this chat's devices so other chats can use it (it also goes when this chat closes, or once unused for the owner's idle limit). shutdown: true also turns it off.",
   input: {
     device: deviceHandle,
     shutdown: z.boolean().optional().describe("Also turn the device off. Default false.")

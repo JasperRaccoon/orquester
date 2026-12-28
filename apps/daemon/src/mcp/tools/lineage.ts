@@ -25,10 +25,6 @@ import { profileNames, profileRef, resolveProfileArg } from "../profiles.ts";
 // Every call goes through the daemon's own routes (agentChatRoutes.fork, .mergeBack, .mergeBackItem), so the GUI's
 // checks and the host's refusals apply unchanged.
 
-// ---------------------------------------------------------------------------
-// The catalog tools
-// ---------------------------------------------------------------------------
-
 const catalogSessionId = z.string().min(1);
 
 /** The fork body's cut by turn number (the transcript's numbers): `finishedOnly` while the caller forks its own running conversation. */
@@ -143,7 +139,7 @@ async function forkBoxAccount(args: { agent?: string; accountId?: string }, api:
   return box ? { box, accountId: accountId!, label: agent.accounts.find((account) => account.id === accountId)?.label ?? accountId!, agent: agent.id } : null;
 }
 
-export const forkSessionTool = defineTool({
+const forkSessionTool = defineTool({
   name: "fork_session",
   title: "Fork a chat session",
   description:
@@ -270,7 +266,7 @@ function notAFork(lineage: SessionSummary["lineage"], self: boolean): string | n
   return null;
 }
 
-export const mergeBackSessionTool = defineTool({
+const mergeBackSessionTool = defineTool({
   name: "merge_back_session",
   title: "Merge a fork back",
   description:

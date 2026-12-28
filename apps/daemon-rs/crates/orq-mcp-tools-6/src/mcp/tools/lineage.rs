@@ -567,19 +567,7 @@ fn build_merge_back_session() -> AnyOrquesterTool {
 }
 
 thread_local! {
-    static FORK_SESSION: AnyOrquesterTool = build_fork_session();
-    static MERGE_BACK_SESSION: AnyOrquesterTool = build_merge_back_session();
-    static FAMILY: Rc<[AnyOrquesterTool]> = Rc::from([fork_session_tool(), merge_back_session_tool()]);
-}
-
-/// `fork_session`: every call returns the same tool, the one in [`lineage_family`].
-pub fn fork_session_tool() -> AnyOrquesterTool {
-    FORK_SESSION.with(Rc::clone)
-}
-
-/// `merge_back_session`: every call returns the same tool, the one in [`lineage_family`].
-pub fn merge_back_session_tool() -> AnyOrquesterTool {
-    MERGE_BACK_SESSION.with(Rc::clone)
+    static FAMILY: Rc<[AnyOrquesterTool]> = Rc::from([build_fork_session(), build_merge_back_session()]);
 }
 
 /// This family in the catalog (`catalog/mod.rs`): every call returns the same tools.

@@ -25,7 +25,8 @@ import { machineRoutes, MACHINE_OS_LABELS, type ApprovalPreviewSection, type Mac
 
 import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
-import { daemonError, ToolError } from "../errors.ts";
+import { expectOk, ToolError } from "../errors.ts";
+import { UNATTENDED_WARNING } from "./boxes.ts";
 
 /** One machine as `list_machines` shows it. */
 function machineView(machine: MachineSummary): Record<string, unknown> {
@@ -59,22 +60,15 @@ const listMachines = defineTool({
   resultKind: "json",
   async run(_args, { api, caller }) {
     if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "list_machines is a chat tool.");
-    const res = await api.request("GET", machineRoutes.list);
-    if (res.status >= 400) throw daemonError(res);
-    const machines = (res.body as MachinesResponse).machines.map(machineView);
+    const machines = expectOk<MachinesResponse>(await api.request("GET", machineRoutes.list)).machines.map(machineView);
     return machines.length > 0 ? { machines } : { machines, note: "None of the owner's machines is available to agents right now." };
   }
 });
 
 /** The machine as this chat may see it; throws the daemon's refusal (`MACHINE_NOT_FOUND` for an unknown or Hidden one). */
 async function visibleMachine(api: DaemonApi, machineId: string): Promise<MachineSummary> {
-  const res = await api.request("GET", machineRoutes.machine(machineId));
-  if (res.status >= 400) throw daemonError(res);
-  return (res.body as MachineResponse).machine;
+  return expectOk<MachineResponse>(await api.request("GET", machineRoutes.machine(machineId))).machine;
 }
-
-const UNATTENDED_WARNING =
-  "This chat runs unattended (an automated workflow, or a turn another agent started). It waits for your answer here; unanswered, it is denied after 30 minutes.";
 
 /** The "Wake <machine>" card of an Ask-first machine. */
 function wakeCard(machine: MachineSummary, unattended: boolean): ApprovalPreview {
@@ -150,9 +144,7 @@ const wakeMachine = defineTool({
       if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
       result = outcome.value;
     } else {
-      const res = await api.request("POST", machineRoutes.wake(machine.id));
-      if (res.status >= 400) throw daemonError(res);
-      result = res.body as WakeMachineResponse;
+      result = expectOk<WakeMachineResponse>(await api.request("POST", machineRoutes.wake(machine.id)));
     }
     if (!result.sent) {
       return { machine_id: machine.id, sent: false, problem: result.problem?.message ?? "Nothing could send the wake packet.", ...(result.problem?.fix ? { fix: result.problem.fix } : {}) };

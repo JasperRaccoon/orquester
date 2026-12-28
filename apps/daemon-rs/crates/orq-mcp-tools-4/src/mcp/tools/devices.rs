@@ -39,6 +39,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
 use rt::json::{self, Map, Value};
+use orq_mcp_tools_1::mcp::tools::boxes::money;
 use rt::{Result, num, str16};
 use serde::Deserialize;
 use serde_json::json;
@@ -270,10 +271,6 @@ fn app_id() -> Schema {
     z::string().trim().regex(rt::re!(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$")).message("a bundle id or package name")
 }
 
-fn money(usd: f64) -> String {
-    format!("${}", num::to_fixed(usd, if usd < 1.0 { 3 } else { 2 }))
-}
-
 #[derive(Deserialize)]
 struct OpenArgs {
     platform: DevicePlatform,
@@ -285,7 +282,7 @@ struct OpenArgs {
 
 async fn open_scope(args: OpenArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
     let claim = own_chat_claim(&ctx, ScopeReads::None, true);
-    // A named research host is the owner's own machine: nothing to rent.
+    // A named host already exists: nothing to rent.
     let Some(plan_open) = ctx.api.optional().devices_plan_open.filter(|_| ctx.caller.thread().is_some() && args.host.is_none()) else {
         return Ok(claim);
     };
@@ -677,7 +674,7 @@ fn close_device() -> AnyOrquesterTool {
     let spec = ToolSpec {
         name: "close_device".into(),
         title: "Close a device".into(),
-        description: "Release one of this chat's devices so other chats can use it (it also goes when this chat closes or sits idle for an hour). shutdown: true also turns it off.".into(),
+        description: "Release one of this chat's devices so other chats can use it (it also goes when this chat closes, or once unused for the owner's idle limit). shutdown: true also turns it off.".into(),
         input: z::shape([
             ("device", device_handle()),
             ("shutdown", z::boolean().optional().describe("Also turn the device off. Default false.")),
