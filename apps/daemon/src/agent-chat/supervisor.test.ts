@@ -1163,12 +1163,13 @@ test("an older host: anything else in the way stops nothing, and the deploy wait
   assert.deepEqual(beside.h.sessionStops, [], "a turn a user started keeps the drain waiting anyway");
   await beside.h.cleanup();
 
-  // A thread the daemon's own records name as Claude cannot be a Codex goal:
-  // not even a snapshot is read.
+  // A thread the daemon's own records name as Claude cannot be a Codex goal, whatever its
+  // snapshot says.
   const claude = await legacyGoalHost(["thread-G", "thread-C"]);
   claude.h.threadAdapters["thread-C"] = "claude";
   claude.h.threadAdapters["thread-G"] = "codex";
   claude.h.legacyTurns["thread-G"] = goalTurn(claude.h, 1_000);
+  claude.h.legacyTurns["thread-C"] = goalTurn(claude.h, 1_000);
   await claude.h.supervisor.checkHealth();
   assert.deepEqual(claude.h.sessionStops, []);
   await claude.h.cleanup();
