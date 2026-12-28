@@ -525,5 +525,3 @@ export const ChatInlineMarkdown = React.memo(function ChatInlineMarkdown({
     </span>
   );
 });
-
-export default ChatMarkdown;

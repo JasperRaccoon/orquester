@@ -6,11 +6,6 @@
  * first paint: a thread with no fenced code never loads a parser, and a thread
  * full of TypeScript loads exactly one.
  *
- * (The "no lazy dynamic `import()`" rule is about the
- * **agent host**, whose surviving process must never load changed source after
- * a deploy. It does not apply to the browser bundle, where this is the whole
- * point of `language-data`.)
- *
  * The browser half lives here so `highlight-core.ts` stays importable from
  * plain node. The catalog itself (`language-catalog.ts`) reaches
  * `@codemirror/language`, which reaches `@codemirror/view`, so it is

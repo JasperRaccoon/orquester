@@ -32,8 +32,6 @@ export interface PeleEngine {
   mount(element: HTMLElement, text: string, options?: MountOptions): Mounted;
 }
 
-export type { DiagramType, MathResolver, MountOptions, Mounted };
-
 const defaultLoader = (): Promise<PeleEngine> => import("pele/lazy");
 let loader: () => Promise<PeleEngine> = defaultLoader;
 let engine: PeleEngine | null = null;

@@ -390,5 +390,3 @@ export function MermaidBlock({ code, streaming, mode }: MermaidBlockProps): Reac
     </DiagramBoundary>
   );
 }
-
-export default MermaidBlock;

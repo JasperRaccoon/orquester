@@ -98,14 +98,9 @@ export function timelineIsWorking(rows: readonly AgentChatTimelineRow[]): boolea
 const TIMELINE_SETTLE_FRAMES = 2;
 
 /**
- * The named latch that keeps a list-identity change instant.
- *
- * It replaces a time-based "be instant for the next 600 ms" window, which was
- * both too long (a turn streaming into a thread opened 500 ms ago jumped
- * instead of gliding) and too short (a slow first fold landed after it
- * expired and glided down in front of the user). Frames, not milliseconds:
- * what has to be covered is *the fresh-data layout pass and the initial end
- * pin*, and those are frames by construction.
+ * The named latch that keeps a list-identity change instant. Counted in
+ * frames, not milliseconds: it covers the fresh-data layout pass and the
+ * initial end pin.
  *
  * *T3: `MessagesTimeline.tsx:555-567, :618-631` (`settlingListIdentity`).*
  */
@@ -119,16 +114,8 @@ export interface TimelineSettleLatch {
 const IDLE_SETTLE_LATCH: TimelineSettleLatch = { identity: null, frames: 0 };
 
 /**
- * One list's identity.
- *
- * The drill-in's timeline is a second list under the same session id,
- * so the agent id is part of the identity. Today that is defence: the thread's
- * own timeline is unmounted while a child is open (not hidden), and the
- * drill-in mounts afresh per agent (`AgentChatView` keys it), so every change
- * of list is a new `ChatTimeline` whose latch and enter flags start fresh
- * anyway. Kept so that a timeline which did switch lists in place — a mount
- * reused across agents — could never read another list as its own: its first
- * end pin would glide and its first rows would rise.
+ * One list's identity. The drill-in's timeline is a second list under the same
+ * session id, so the agent id is part of it.
  */
 export function timelineListIdentity(sessionId: string, agentId?: string | null): string {
   return `${sessionId}\u0000${agentId ?? ""}`;
