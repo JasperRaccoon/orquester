@@ -30,8 +30,8 @@
  * against the thread's context (`messageStreaming`), never its bare flag: the
  * log keeps `streaming: true` for good on words a dead host or an unclosed
  * agent left. The message row's `streaming` and the fold a streaming answer
- * keeps open read it. The streamed-text fast path and the (unrendered)
- * duration boundaries read the flag, which is what a delta merges on.
+ * keeps open read it. The streamed-text fast path reads the flag, which is
+ * what a delta merges on.
  *
  * No React import.
  */
@@ -312,24 +312,6 @@ function isGoalEntry(entry: TimelineEntry): boolean {
   );
 }
 
-/** *T3: `MessagesTimeline.logic.ts:449-466`.* */
-function computeMessageDurationStart(
-  messages: readonly ThreadMessageItem[]
-): Map<string, string> {
-  const result = new Map<string, string>();
-  let lastBoundary: string | null = null;
-  for (const message of messages) {
-    if (message.role === "user") {
-      lastBoundary = message.createdAt;
-    }
-    result.set(message.id, lastBoundary ?? message.createdAt);
-    if (message.role === "assistant" && !message.streaming) {
-      lastBoundary = message.updatedAt;
-    }
-  }
-  return result;
-}
-
 /**
  * The last answer of each response: of each fold key's rows ({@link timelineFoldKeys}),
  * else of each run of turnless rows between two prompts.
@@ -565,7 +547,6 @@ function fromLastFailingRow(run: readonly WorkTimelineEntry[]): readonly WorkTim
 interface TurnFold {
   /** Its fold key ({@link timelineFoldKeys}): the turn id in the thread's timeline. */
   turnId: string;
-  anchorEntryId: string;
   createdAt: string;
   hiddenEntryIds: ReadonlySet<string>;
   label: string;
@@ -820,7 +801,6 @@ function deriveTurnFolds(input: {
 
     folds.set(firstHidden.id, {
       turnId: foldKey,
-      anchorEntryId: firstHidden.id,
       createdAt: firstHidden.createdAt,
       hiddenEntryIds,
       label,
@@ -851,11 +831,8 @@ function isCompactedMarkerEntry(entry: TimelineEntry): boolean {
  * A message is numbered by the turn it OPENED — `Turn.userMessageId` — and
  * that turn's position among the started turns (`startedTurns`, the one
  * numbering the host's `/revert` speaks too). Rewinding to it keeps the turns
- * before it, so its `revertTurnCount` is that turn's 0-based index. It used to
- * be read off the checkpoint list, which is sparse exactly where a rewind
- * matters — a non-git project captures nothing, a resumed history has no
- * checkpoint at all, and a turn's `assistantMessageId` is often null — so on
- * real threads no row ever carried one.
+ * before it, so its `revertTurnCount` is that turn's 0-based index. Never
+ * read off the checkpoint list: a non-git project or a resumed history has none.
  *
  * Withheld, rather than offered and refused:
  * - a message that opened no turn — a steer rides the running turn and has
@@ -989,8 +966,6 @@ export interface TimelineRowsInput {
    * timeline, never to this one; a running turn's rows here still render
    * live: unfolded, without the settled metadata row, an in-progress call as
    * a live row.
-   *
-   * *Added with the history bridge.*
    */
   continuesBelow?: boolean;
   /**
@@ -1000,15 +975,11 @@ export interface TimelineRowsInput {
    * (`"here"`, the default: the only thing a whole timeline ever needs), in a
    * projection above (`"above"`: every row here comes after that prompt), or
    * in one below (`"below"`: no row here does).
-   *
-   * *Added with the history bridge.*
    */
   activeTurnHeader?: "here" | "above" | "below";
   /**
    * A projection above already renders a live activity row, so the live tail
    * needs no "thinking" placeholder to show the turn is working.
-   *
-   * *Added with the history bridge.*
    */
   liveActivityAbove?: boolean;
   /**
@@ -1024,8 +995,6 @@ export interface TimelineRowsInput {
    * it folds as a settled turn does. Read only with `isWorking`; absent — the
    * thread's own timeline — the running response is the running turn's, after
    * the last prompt.
-   *
-   * *Added with the drill-in's live rows.*
    */
   agentRunStartIndex?: number;
 }
@@ -1066,9 +1035,6 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
     isMessageStreaming(message, streamingContext);
 
   const rows: AgentChatTimelineRow[] = [];
-  const durationStartByMessageId = computeMessageDurationStart(
-    entries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : []))
-  );
   const foldKeys = timelineFoldKeys(entries);
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(entries, foldKeys);
   const unsettledTurnId = deriveUnsettledTurnId(
@@ -1109,13 +1075,8 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       }
     }
     if (fold.clock !== null) {
-      // Each position a clock reads is one of its own fold's rows, so no two
-      // folds ever share one.
-      const at: FoldClockAt = { foldKey: fold.turnId, clock: fold.clock };
-      foldClocksAt.set(fold.clock.lastAt, at);
-      if (fold.clock.terminalAt !== null) {
-        foldClocksAt.set(fold.clock.terminalAt, at);
-      }
+      // A clock's last row is one of its own fold's, so no two folds share it.
+      foldClocksAt.set(fold.clock.lastAt, { foldKey: fold.turnId, clock: fold.clock });
     }
   }
 
@@ -1606,7 +1567,6 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
             createdAt: timelineEntry.createdAt,
             turnId: timelineEntry.entry.turnId,
             groupId,
-            hiddenCount: rowEntries.length,
             expanded,
             summary: usesSingleToolCallLabel
               ? singleToolCallLabel(singleEntry)
@@ -1665,7 +1625,6 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
       id: timelineEntry.id,
       createdAt: timelineEntry.createdAt,
       message,
-      durationStart: durationStartByMessageId.get(message.id) ?? message.createdAt,
       showAssistantMeta,
       ...(message.role === "user" && revertTurnCountByUserMessageId.has(message.id)
         ? { revertTurnCount: revertTurnCountByUserMessageId.get(message.id) }
@@ -1699,7 +1658,6 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
   if (
     input.isWorking &&
     header === "here" &&
-    !rows.some((row) => row.kind === "working") &&
     activeTurnHeaderIndex === entries.length
   ) {
     appendWorkingRow();
@@ -1854,11 +1812,11 @@ export interface TimelineRowsProjection {
    */
   readonly hasActivityRow: boolean;
   /**
-   * The clocks of the folds these rows time by their rows, by each position a
-   * clock reads (its last row's, and its terminal answer's): what the
-   * streamed-text fast path re-reads a fold's label by, one lookup per
-   * streamed message. Streamed text never changes which folds there are, nor
-   * where their rows sit.
+   * The clocks of the folds these rows time by their rows, by the position of
+   * the last row a clock reads: what the streamed-text fast path re-reads a
+   * fold's label by, one lookup per streamed message. A terminal answer needs
+   * no entry: while it streams its turn has no fold. Streamed text never
+   * changes which folds there are, nor where their rows sit.
    */
   readonly foldClocksAt: ReadonlyMap<number, FoldClockAt>;
 }
@@ -1917,8 +1875,8 @@ function replaceStreamingMessageRows(
     return null;
   }
   const replacements = new Map<ThreadMessageItem, ThreadMessageItem>();
-  // The folds whose clock reads a message a token moved, by fold key.
-  let movedFolds: Map<string, TurnFoldClock> | null = null;
+  // The labels of the folds whose clock reads a message a token moved, by fold key.
+  let labels: Map<string, string> | null = null;
   for (const [index, entry] of input.timelineEntries.entries()) {
     const previousEntry = previous.input.timelineEntries[index]!;
     if (entry === previousEntry) {
@@ -1956,20 +1914,14 @@ function replaceStreamingMessageRows(
     if (turnId !== null) {
       // The fold whose clock reads this position, found by the position — a
       // fold's key is its turn and, in a drill-in, the prompt above its run.
-      // Its terminal answer never matches today: a streaming answer's turn
-      // has no fold, and a settled one rebuilt above.
       const moved = previous.foldClocksAt.get(index);
       if (moved !== undefined) {
-        (movedFolds ??= new Map()).set(moved.foldKey, moved.clock);
+        (labels ??= new Map()).set(moved.foldKey, foldClockLabel(moved.clock, input.timelineEntries));
       }
     }
   }
   if (replacements.size === 0) {
     return previous.rows;
-  }
-  let labels: Map<string, string> | null = null;
-  for (const [foldKey, clock] of movedFolds ?? []) {
-    (labels ??= new Map()).set(foldKey, foldClockLabel(clock, input.timelineEntries));
   }
   return previous.rows.map((row) => {
     if (row.kind === "turn-fold") {
@@ -2217,7 +2169,6 @@ function isRowUnchanged(a: AgentChatTimelineRow, b: AgentChatTimelineRow): boole
         a.createdAt === other.createdAt &&
         a.turnId === other.turnId &&
         a.groupId === other.groupId &&
-        a.hiddenCount === other.hiddenCount &&
         a.expanded === other.expanded &&
         a.summary === other.summary &&
         a.summaryKind === other.summaryKind &&
@@ -2229,7 +2180,6 @@ function isRowUnchanged(a: AgentChatTimelineRow, b: AgentChatTimelineRow): boole
       return (
         a.createdAt === other.createdAt &&
         a.message === other.message &&
-        a.durationStart === other.durationStart &&
         a.showAssistantMeta === other.showAssistantMeta &&
         a.revertTurnCount === other.revertTurnCount &&
         a.forkable === other.forkable &&
