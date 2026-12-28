@@ -16,6 +16,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { AgentChatStreamFrame } from "@orquester/api/agent-chat";
 
 import type { ChatHost } from "../../../../packages/ui/src/components/agent-chat/chat-host";
+import { CLIENT_BUILD } from "../../../../packages/ui/src/lib/connection/client-info";
 
 import { EmbedChat, type EmbedCommandRequest } from "./EmbedChat";
 import { EmbedSettings, loadersOf, modeOf, schemeOf, type EmbedSettingsState } from "./settings";
@@ -30,12 +31,6 @@ import type {
   EmbedResyncDetail,
   EmbedStaleDetail
 } from "./types";
-
-declare const __ORQUESTER_BUILD__: string | undefined;
-
-/** The Orquester build this bundle was made from (`orquester-stale`'s `detail.build`). */
-export const EMBED_BUILD: string =
-  typeof __ORQUESTER_BUILD__ === "string" && __ORQUESTER_BUILD__ ? __ORQUESTER_BUILD__ : "unknown";
 
 /** The element's public surface, as a host types it. */
 export interface OrquesterAgentChatElement extends HTMLElement {
@@ -94,7 +89,7 @@ function listenForStaleChunks(): void {
     const payload = (event as Event & { payload?: unknown }).payload;
     const message = payload instanceof Error ? payload.message : typeof payload === "string" ? payload : "";
     if (message.includes("://") && !message.includes(base)) return;
-    for (const element of connected) fire<EmbedStaleDetail>(element, "orquester-stale", { build: EMBED_BUILD });
+    for (const element of connected) fire<EmbedStaleDetail>(element, "orquester-stale", { build: CLIENT_BUILD });
   });
 }
 
