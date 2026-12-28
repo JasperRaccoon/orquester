@@ -1,7 +1,7 @@
 //! Port of packages/api/src/forge-links.test.ts
 use super::{
-    ForgeLink, ForgeLinkLabelContext, GitHubLinkTarget, GitHubPreviewTarget, forge_link_label, github_preview_key, github_preview_target,
-    parse_change_request_link, parse_forge_link, parse_git_hub_link,
+    ForgeLink, ForgeLinkLabelContext, GitHubLinkTarget, GitHubPreviewTarget, forge_link_description, forge_link_label, github_preview_key,
+    github_preview_target, parse_change_request_link, parse_forge_link, parse_git_hub_link,
 };
 use serde_json::{Value, json};
 
@@ -301,6 +301,9 @@ fn names_files_folders_releases_and_runs_under_the_repo_name() {
 fn names_gitlab_mrs_with_and_bitbucket_prs_with() {
     assert_eq!(label("https://gitlab.com/g/p/-/merge_requests/42"), "g/p!42");
     assert_eq!(label("https://bitbucket.org/team/repo/pull-requests/8"), "team/repo#8");
+    let described = |href: &str| forge_link_description(&parse_forge_link(href).expect(href));
+    assert_eq!(described("https://gitlab.com/g/p/-/merge_requests/42"), "GitLab merge request g/p!42");
+    assert_eq!(described("https://bitbucket.org/team/repo/pull-requests/8"), "Bitbucket pull request team/repo#8");
 }
 
 /// fetches PRs, issues and commits only

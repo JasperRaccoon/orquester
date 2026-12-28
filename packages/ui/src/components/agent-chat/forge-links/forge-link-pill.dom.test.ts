@@ -112,7 +112,7 @@ describe("forge link pill", () => {
   let answer: () => Promise<{ preview: GitHubLinkPreview }>;
 
   beforeEach(() => {
-    mock.timers.enable({ apis: ["setTimeout"] });
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-10-03T00:00:00Z") });
     const mount = document.createElement("div");
     document.body.replaceChildren(mount);
     root = createRoot(mount);
@@ -234,6 +234,53 @@ describe("forge link pill", () => {
     assert.equal(pill().dataset.forgeState, "neutral");
     assert.match(card()?.textContent ?? "", /rate limit/);
     assert.match(card()?.textContent ?? "", /Pull request acme\/app#12/);
+  });
+
+  it("asks again on hover once a failure is due its retry or the preview is stale", async () => {
+    let enterViewport = (): void => assert.fail("the pill is not observed");
+    class ObserverStub {
+      constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean; target: Element }>) => void) {}
+      observe(target: Element): void {
+        enterViewport = () => this.callback([{ isIntersecting: true, target }]);
+      }
+      unobserve(): void {}
+    }
+    Object.defineProperty(globalThis, "IntersectionObserver", { value: ObserverStub, configurable: true });
+    const dismiss = () => act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    try {
+      answer = async () => {
+        throw Object.assign(new Error("rate limited"), { status: 429, body: { code: "RATE_LIMITED", retryAfterMs: 60_000 } });
+      };
+      await render(createElement(ForgeLinkPill, { link: link(PR_URL) }));
+      await act(async () => enterViewport());
+      assert.equal(calls.length, 1);
+
+      answer = async () => ({ preview: { ...MERGED, state: "open" } as GitHubLinkPreview });
+      await hover("mouse");
+      assert.equal(calls.length, 1, "not before the retry time");
+      await dismiss();
+      mock.timers.tick(60_000);
+      await hover("mouse");
+      assert.equal(calls.length, 2);
+      assert.equal(pill().dataset.forgeState, "open");
+
+      answer = async () => ({ preview: MERGED });
+      await dismiss();
+      mock.timers.tick(2 * 60_000);
+      assert.equal(calls.length, 2, "closing the card asks nothing");
+      await hover("mouse");
+      assert.equal(calls.length, 3);
+      assert.equal(pill().dataset.forgeState, "merged");
+    } finally {
+      delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
+    }
+  });
+
+  it("the card names a GitLab merge request with !, as the pill does", async () => {
+    await render(createElement(ForgeLinkPill, { link: link("https://gitlab.com/g/p/-/merge_requests/42") }));
+    await hover("mouse");
+    assert.match(card()?.textContent ?? "", /g\/p!42.*GitLab merge request g\/p!42/);
+    assert.doesNotMatch(card()?.textContent ?? "", /#42/);
   });
 
   it("never reads links that have no preview, but still shows their card", async () => {

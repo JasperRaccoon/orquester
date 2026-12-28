@@ -150,7 +150,7 @@ function storeFor(fetcher: LinkPreviewFetcher): LinkPreviewStore {
 const IDLE: LinkPreviewState = { status: "idle" };
 const NO_SUBSCRIPTION = (): (() => void) => () => undefined;
 
-function useLinkPreview(target: GitHubPreviewTarget | null, url: string, projectPath: string | null, wanted: boolean): LinkPreviewState {
+function useLinkPreview(target: GitHubPreviewTarget | null, url: string, projectPath: string | null, seen: boolean, open: boolean): LinkPreviewState {
   const fetcher = useChatHost().fetchForgeLinkPreview;
   const store = fetcher ? storeFor(fetcher) : null;
   const key = store && target ? store.keyOf(target, projectPath) : null;
@@ -161,8 +161,12 @@ function useLinkPreview(target: GitHubPreviewTarget | null, url: string, project
   const snapshot = React.useCallback(() => (store && key ? store.get(key) : IDLE), [store, key]);
   const state = React.useSyncExternalStore(subscribe, snapshot, () => IDLE);
   React.useEffect(() => {
-    if (wanted && store && key) store.request(key, url, projectPath);
-  }, [wanted, store, key, url, projectPath]);
+    if (seen && store && key) store.request(key, url, projectPath);
+  }, [seen, store, key, url, projectPath]);
+  // Every opening asks again: the store alone knows whether a read is stale or a failure is due its retry.
+  React.useEffect(() => {
+    if (open && store && key) store.request(key, url, projectPath);
+  }, [open, store, key, url, projectPath]);
   return state;
 }
 
@@ -318,11 +322,13 @@ function CardBody({
       ? preview.sha.slice(0, 7)
       : preview
         ? `#${preview.number}`
-        : link.forge !== "github" || link.kind === "pull" || link.kind === "issue" || link.kind === "discussion"
-          ? `#${link.number}`
-          : link.kind === "commit"
-            ? link.sha.slice(0, 7)
-            : null;
+        : link.forge === "gitlab"
+          ? `!${link.number}`
+          : link.forge === "bitbucket" || link.kind === "pull" || link.kind === "issue" || link.kind === "discussion"
+            ? `#${link.number}`
+            : link.kind === "commit"
+              ? link.sha.slice(0, 7)
+              : null;
   return (
     <>
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-400">
@@ -395,7 +401,7 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
   const cardId = React.useId();
   const portalContainer = usePortalContainer();
 
-  const state = useLinkPreview(target, link.url, scope.projectPath, seen || open);
+  const state = useLinkPreview(target, link.url, scope.projectPath, seen, open);
   // A host that reads no previews: the card says what the link is, never "Loading details…".
   const readsPreviews = useChatHost().fetchForgeLinkPreview !== undefined;
   const fetchable = target !== null && readsPreviews;

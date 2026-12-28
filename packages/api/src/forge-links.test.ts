@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  forgeLinkDescription,
   forgeLinkLabel,
   githubPreviewKey,
   githubPreviewTarget,
@@ -275,6 +276,9 @@ describe("forgeLinkLabel", () => {
   it("names GitLab MRs with ! and Bitbucket PRs with #", () => {
     assert.equal(label("https://gitlab.com/g/p/-/merge_requests/42"), "g/p!42");
     assert.equal(label("https://bitbucket.org/team/repo/pull-requests/8"), "team/repo#8");
+    const described = (href: string) => forgeLinkDescription(parseForgeLink(href) as ForgeLink);
+    assert.equal(described("https://gitlab.com/g/p/-/merge_requests/42"), "GitLab merge request g/p!42");
+    assert.equal(described("https://bitbucket.org/team/repo/pull-requests/8"), "Bitbucket pull request team/repo#8");
   });
 });
 

@@ -490,9 +490,9 @@ pub fn forge_link_label(link: &ForgeLink, context: Option<&ForgeLinkLabelContext
 pub fn forge_link_description(link: &ForgeLink) -> String {
     let link = match link {
         ForgeLink::GitHub(link) => link,
-        ForgeLink::ChangeRequest(link) => {
-            let what = if link.forge == ChangeRequestForge::Gitlab { "GitLab merge request" } else { "Bitbucket pull request" };
-            return format!("{what} {} #{}", link.repository, link.number);
+        ForgeLink::ChangeRequest(request) => {
+            let what = if request.forge == ChangeRequestForge::Gitlab { "GitLab merge request" } else { "Bitbucket pull request" };
+            return format!("{what} {}", forge_link_label(link, None));
         }
     };
     let full = format!("{}/{}", link.owner, link.repo);

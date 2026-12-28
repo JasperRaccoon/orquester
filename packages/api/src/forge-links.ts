@@ -395,7 +395,7 @@ export function forgeLinkLabel(link: ForgeLink, context?: ForgeLinkLabelContext)
 /** A longer description for the pill's `title`/accessible name: what the link is and where. */
 export function forgeLinkDescription(link: ForgeLink): string {
   if (link.forge !== "github") {
-    return `${link.forge === "gitlab" ? "GitLab merge request" : "Bitbucket pull request"} ${link.repository} #${link.number}`;
+    return `${link.forge === "gitlab" ? "GitLab merge request" : "Bitbucket pull request"} ${forgeLinkLabel(link)}`;
   }
   const full = `${link.owner}/${link.repo}`;
   switch (link.kind) {
