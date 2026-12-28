@@ -1012,7 +1012,7 @@ pub enum BoxChannelSpec {
     Exec(BoxExecSpec),
     /// Host → box: reattach to a detached process, replaying output from `fromOffset`. Input works as for `exec`.
     Attach { proc_id: String, from_offset: i64 },
-    /// Host → box: TCP connection to `host:port` as seen from the box (default host 127.0.0.1).
+    /// Host → box: TCP connection to `host:port` as seen from the box (default: loopback, 127.0.0.1 then ::1).
     Tcp {
         #[serde(skip_serializing_if = "Option::is_none")]
         host: Option<String>,

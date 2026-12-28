@@ -5,6 +5,7 @@ package agent
 import (
 	"bufio"
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -265,33 +266,9 @@ func procNetAddress(hexAddr string) string {
 		}
 		raw = append(raw, byte(word), byte(word>>8), byte(word>>16), byte(word>>24))
 	}
-	switch len(raw) {
-	case 4:
-		return strconv.Itoa(int(raw[0])) + "." + strconv.Itoa(int(raw[1])) + "." + strconv.Itoa(int(raw[2])) + "." + strconv.Itoa(int(raw[3]))
-	case 16:
-		allZero := true
-		for _, b := range raw {
-			if b != 0 {
-				allZero = false
-			}
-		}
-		if allZero {
-			return "::"
-		}
-		v4mapped := true
-		for _, b := range raw[:10] {
-			if b != 0 {
-				v4mapped = false
-			}
-		}
-		if v4mapped && raw[10] == 0xff && raw[11] == 0xff {
-			return strconv.Itoa(int(raw[12])) + "." + strconv.Itoa(int(raw[13])) + "." + strconv.Itoa(int(raw[14])) + "." + strconv.Itoa(int(raw[15]))
-		}
-		var parts []string
-		for i := 0; i < 16; i += 2 {
-			parts = append(parts, strconv.FormatUint(uint64(raw[i])<<8|uint64(raw[i+1]), 16))
-		}
-		return strings.Join(parts, ":")
+	addr, ok := netip.AddrFromSlice(raw)
+	if !ok {
+		return hexAddr
 	}
-	return hexAddr
+	return addr.Unmap().String()
 }

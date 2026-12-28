@@ -579,7 +579,7 @@ export type BoxChannelSpec =
     }
   /** Host → box: reattach to a detached process, replaying output from `fromOffset`. Input works as for `exec`. */
   | { kind: "attach"; procId: string; fromOffset: number }
-  /** Host → box: TCP connection to `host:port` as seen from the box (default host 127.0.0.1). */
+  /** Host → box: TCP connection to `host:port` as seen from the box (default: loopback, 127.0.0.1 then ::1). */
   | { kind: "tcp"; host?: string; port: number }
   /** Host → box: a stream connection to the Unix socket at `path` (absolute) in the box: a desktop's VNC, X11 and PulseAudio sockets. */
   | { kind: "unix"; path: string }
