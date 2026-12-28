@@ -13,11 +13,8 @@ import type {
 import { MAX_TURN_ATTACHMENTS } from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
-import {
-  failureStatus,
-  fetchToolApprovalDetail,
-  markToolApprovalClosed
-} from "../../../lib/agent-tools/store";
+import { errorStatus } from "../../../lib/error-text";
+import { fetchToolApprovalDetail, markToolApprovalClosed } from "../../../lib/agent-tools/store";
 import { useAppStore } from "../../../store/app";
 import { useMediaQuery } from "../../../hooks/use-media-query";
 import type { AgentChatActions } from "../../../lib/agent-chat/contracts";
@@ -210,7 +207,7 @@ export function ChatBannerDock({
       try {
         await api.answerToolApproval(sessionId, approvalId, answer);
       } catch (error) {
-        const status = failureStatus(error);
+        const status = errorStatus(error);
         const failure = toolApprovalAnswerFailure(status);
         if (failure.closed) {
           markToolApprovalClosed(sessionId, approvalId);
