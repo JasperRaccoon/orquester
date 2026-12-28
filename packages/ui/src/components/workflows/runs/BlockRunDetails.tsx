@@ -378,13 +378,14 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
           ) : null}
 
           {activeTab === "logs" && logs ? (
-            // Attempts restart with each pass and the daemon keeps the latest pass's log only:
+            // The daemon keeps the latest pass's log only:
             // an earlier pass's attempt number would read the latest pass's log.
             earlierPass ? (
               <Muted>Only the latest pass's log is kept.</Muted>
             ) : block && block.attempt > 0 ? (
               <LogViewer
-                key={block.attempt}
+                // Attempts restart with each pass, and every one writes a new log file.
+                key={`${passShown}:${block.attempt}`}
                 api={api}
                 runId={runId}
                 nodeId={nodeId}

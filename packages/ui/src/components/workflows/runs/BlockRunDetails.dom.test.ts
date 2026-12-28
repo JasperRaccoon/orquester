@@ -2,7 +2,8 @@
  * A block's run details, mounted: an earlier pass of a looped block shows no
  * log — the daemon keeps only the latest pass's (attempts restart with each
  * pass, so an attempt number cannot name an earlier pass's log) — while the
- * latest pass streams its own.
+ * latest pass streams its own. What a picked output row copies is the value on
+ * screen.
  */
 
 import assert from "node:assert/strict";
@@ -66,12 +67,12 @@ const looped: WorkflowBlockRun = {
   passes: [{ pass: 1, status: "succeeded", attempt: 1, startedAt: T0, endedAt: T0, logs: { stdoutBytes: 10, stderrBytes: 0 } }]
 };
 
-function entry(): WorkflowRunEntry {
+function entry(block: WorkflowBlockRun): WorkflowRunEntry {
   const summary = { id: "r1", workflowId: "wf-1", workflowName: "Test", status: "succeeded" as const, trigger: { kind: "manual" as const }, test: false, queuedAt: T0, startedAt: T0, endedAt: T0 };
   return {
     summary,
-    detail: { ...summary, definition, triggerPayload: null, blocks: { sh: looped }, takenEdges: [], deadEdges: [] } as unknown as WorkflowRun,
-    blocks: { sh: looped },
+    detail: { ...summary, definition, triggerPayload: null, blocks: { sh: block }, takenEdges: [], deadEdges: [] } as unknown as WorkflowRun,
+    blocks: { sh: block },
     takenEdges: [],
     deadEdges: [],
     error: null
@@ -88,18 +89,18 @@ const api = {
     return new Promise(() => undefined);
   },
   openWorkflowNodeLog: () => new Promise(() => undefined),
-  getWorkflowNodeOutput: () => new Promise(() => undefined)
+  getWorkflowNodeOutput: async () => ({ output: { text: "whole" } })
 } as never;
 
-function render(initialPass?: number): void {
+function render(initialPass?: number, block = looped, initialTab: "logs" | "output" = "logs"): void {
   act(() => {
     root.render(
       createElement(BlockRunDetails, {
         api,
-        entry: entry(),
+        entry: entry(block),
         nodeId: "sh",
         now: Date.parse(T0),
-        initialTab: "logs",
+        initialTab,
         ...(initialPass !== undefined ? { initialPass } : {})
       })
     );
@@ -129,5 +130,49 @@ describe("a looped block's logs", () => {
     render();
     assert.doesNotMatch(mount.textContent ?? "", /Only the latest pass's log/);
     assert.ok(mount.querySelector('[role="tabpanel"]')?.childElementCount, "the log viewer is there");
+  });
+
+  it("a new pass's log is read from its start, though its attempt number is the last pass's", () => {
+    const { passes: _, ...single } = looped;
+    render(undefined, { ...single, status: "running", attempt: 1, pass: 1 });
+    assert.deepEqual(logReads, [0]);
+    render(undefined, { ...looped, status: "running", attempt: 1 });
+    assert.deepEqual(logReads, [0, 0]);
+  });
+});
+
+describe("a picked output row", () => {
+  let copied: string[];
+  const button = (text: string): HTMLButtonElement => {
+    const found = [...mount.querySelectorAll("button")].find((candidate) => candidate.textContent?.includes(text));
+    assert.ok(found, text);
+    return found;
+  };
+  const click = (text: string): Promise<void> => act(async () => button(text).click());
+
+  beforeEach(() => {
+    copied = [];
+    Object.defineProperty(dom.window.navigator, "clipboard", {
+      value: { writeText: async (text: string) => void copied.push(text) },
+      configurable: true
+    });
+  });
+
+  it("copies the value on screen after the full output loads, and after another pass is picked", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const block: WorkflowBlockRun = {
+      ...looped,
+      output: { text: "cut" },
+      outputTruncated: true,
+      passes: looped.passes!.map((pass) => ({ ...pass, output: { text: "first" } }))
+    };
+    render(undefined, block, "output");
+    await click("text:");
+    await click("Load full output");
+    await click("Copy value");
+    await click("#1");
+    act(() => t.mock.timers.runAll());
+    await click("Copy value");
+    assert.deepEqual(copied, ["whole", "first"]);
   });
 });

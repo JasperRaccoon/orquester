@@ -23,6 +23,7 @@ import {
   jsonChildren,
   jsonCopyText,
   jsonDefaultExpanded,
+  jsonEntryAt,
   jsonKind,
   jsonPreview,
   type JsonEntry
@@ -42,6 +43,7 @@ export interface JsonTreeProps {
 }
 
 const PAGE = 100;
+const ROOT_KEYS: readonly (string | number)[] = [];
 
 /** A copy action with its own tick. */
 export const CopyAction: React.FC<{
@@ -106,11 +108,13 @@ function isLongString(value: unknown): value is string {
 
 interface RowProps {
   entry: JsonEntry;
+  /** The keys from the root to `entry`. */
+  keys: readonly (string | number)[];
   depth: number;
   sheet: boolean;
   expandDepth: number;
   selectedPath: string | null;
-  onSelect: (entry: JsonEntry) => void;
+  onSelect: (keys: readonly (string | number)[]) => void;
   toggled: ReadonlySet<string>;
   onToggle: (path: string) => void;
   pages: ReadonlyMap<string, number>;
@@ -120,7 +124,7 @@ interface RowProps {
 }
 
 const Row: React.FC<RowProps> = (props) => {
-  const { entry, depth, sheet, expandDepth, selectedPath, toggled } = props;
+  const { entry, keys, depth, sheet, expandDepth, selectedPath, toggled } = props;
   const container = isJsonContainer(entry.value);
   const longString = isLongString(entry.value);
   const openable = container || longString;
@@ -136,7 +140,7 @@ const Row: React.FC<RowProps> = (props) => {
       <button
         type="button"
         onClick={() => {
-          props.onSelect(entry);
+          props.onSelect(keys);
           if (openable) props.onToggle(entry.path);
         }}
         style={indent}
@@ -173,7 +177,7 @@ const Row: React.FC<RowProps> = (props) => {
       {open && container ? (
         <ul role="group">
           {jsonChildren(entry.value, entry.path, 0, shown).map((child) => (
-            <Row key={child.path} {...props} entry={child} depth={depth + 1} />
+            <Row key={child.path} {...props} entry={child} keys={[...keys, child.key]} depth={depth + 1} />
           ))}
           {shown < count ? (
             <li>
@@ -248,7 +252,8 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
   const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set());
   const [pages, setPages] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [fullStrings, setFullStrings] = useState<ReadonlySet<string>>(() => new Set());
-  const [selected, setSelected] = useState<JsonEntry | null>(null);
+  // Where the picked row is, not its value: the value can change under it (the full output, another pass).
+  const [selected, setSelected] = useState<readonly (string | number)[] | null>(null);
 
   const onToggle = useCallback((path: string) => {
     setToggled((current) => {
@@ -266,7 +271,7 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
   }, []);
 
   const root: JsonEntry = useMemo(() => ({ key: rootLabel, path: rootPath, value }), [rootLabel, rootPath, value]);
-  const selectedEntry = selected && selected.value !== undefined ? selected : null;
+  const selectedEntry = useMemo(() => (selected ? jsonEntryAt(root, selected) : null), [root, selected]);
 
   if (!isJsonContainer(value) && !isLongString(value)) {
     // A scalar: one line, with its own copy.
@@ -290,6 +295,7 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
       <ul role="tree" aria-label={rootLabel} className="min-h-0 flex-1 overflow-auto p-1">
         <Row
           entry={root}
+          keys={ROOT_KEYS}
           depth={0}
           sheet={sheet}
           expandDepth={expandDepth}

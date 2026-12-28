@@ -83,6 +83,17 @@ export function jsonChildren(value: unknown, path: string, offset = 0, limit = 1
   return [];
 }
 
+/** The entry `keys` lead to from `root`, as the value is now; null when nothing is there. */
+export function jsonEntryAt(root: JsonEntry, keys: readonly (string | number)[]): JsonEntry | null {
+  let entry = root;
+  for (const key of keys) {
+    const parent = entry.value;
+    if (!isJsonContainer(parent) || Array.isArray(parent) !== (typeof key === "number") || !Object.hasOwn(parent, key)) return null;
+    entry = { key, path: jsonChildPath(entry.path, key), value: (parent as Record<string | number, unknown>)[key] };
+  }
+  return entry.value === undefined ? null : entry;
+}
+
 /** A string for a preview: quoted, one line, cut at `max` characters. */
 export function previewString(text: string, max = 80): string {
   const flat = text.replace(/\s*\n\s*/g, " ⏎ ");
