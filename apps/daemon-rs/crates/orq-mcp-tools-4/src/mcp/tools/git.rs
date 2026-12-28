@@ -46,7 +46,7 @@ struct GitArgs {
     limit: i64,
 }
 
-/// A file of a project: its host path, and the repo-relative one the diff route takes.
+/// A file of a project: its host path, and its project-relative one.
 struct ProjectFile {
     absolute: String,
     relative: String,
@@ -161,7 +161,7 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
         GitView::Diff => {
             if let Some(path) = &args.path {
                 let file = file_in_project(&project.path, path, &ctx.caller)?;
-                let query = [("file", file.relative.clone()), ("staged", args.staged.to_string())];
+                let query = [("file", file.relative.clone()), ("relativeTo", "project".to_owned()), ("staged", args.staged.to_string())];
                 let res: GitDiffResponse = git_read(&ctx, &project, "/api/git/diff", &query).await?;
                 let frame = object(json!({ "project": label, "file": file.relative, "staged": args.staged, "binary": res.binary }));
                 return Ok(with_diff(frame, &res.diff, false));

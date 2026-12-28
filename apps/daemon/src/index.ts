@@ -289,11 +289,13 @@ import { registerBoxFsRouting } from "./boxes/remote/fs/routes.ts";
 import { boxAwareSecretFileIo } from "./boxes/remote/fs/secret-files.ts";
 import { boxImageReader } from "./boxes/remote/fs/images.ts";
 import {
+  MAX_UPLOAD_RENAME_ATTEMPTS,
   UploadTooLargeError,
   acceptRawBody,
   declaredLengthExceedsCap,
   discardUpload,
   isUploadTooLarge,
+  nextAvailableName,
   receiveUpload,
   refuseUpload,
   uploadTempPath
@@ -4079,7 +4081,8 @@ export function createServer(
 
           if (onConflict === "rename") {
             for (let attempt = 0; attempt < MAX_UPLOAD_RENAME_ATTEMPTS; attempt += 1) {
-              const renamed = await nextAvailableName(target);
+              // No entry (a dangling link is one): free.
+              const renamed = await nextAvailableName(target, (path) => lstat(path).then(() => false, () => true));
               if (await placeExclusive(tmp, renamed)) return { path: renamed, name: basename(renamed), size };
             }
             throw new Error("No free name for the uploaded file.");
@@ -4113,8 +4116,9 @@ export function createServer(
   // Delete a file or directory from the project tree. Sibling of /api/fs/create:
   // same fsRoot sandbox + error mapping. `recursive` removes a non-empty dir;
   // `force:false` so a missing path is a real error, not a silent no-op. Refuses
-  // to delete the sandbox root itself (resolve the realpath both sides first so a
-  // symlinked root can't be matched away).
+  // to delete the sandbox root itself, in its configured or its real spelling.
+  // Like rename, only the PARENT is realpath'd: deleting a symlink removes the
+  // link, never the file or folder it points to.
   app.delete<{ Querystring: { path?: string } }>(
     "/api/fs",
     async (request, reply): Promise<{ ok: true } | void> => {
@@ -4123,14 +4127,16 @@ export function createServer(
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
       }
       try {
-        const safe = await assertInsideFsRoot(resolved.fsRoot, path);
         const realRoot = await realpath(resolved.fsRoot).catch(() => resolve(resolved.fsRoot));
-        if (safe === realRoot) {
+        const resolvedPath = resolve(path);
+        if (resolvedPath === realRoot || resolvedPath === resolve(resolved.fsRoot)) {
           return reply.code(400).send({ code: "FS_ERROR", message: "Cannot delete the workspaces root." });
         }
-        await closeTreeUsers(safe, resolve(path));
+        const parent = await assertInsideFsRoot(resolved.fsRoot, dirname(resolvedPath));
+        const safe = join(parent, basename(resolvedPath));
+        await closeTreeUsers(safe, resolvedPath);
         await rm(safe, { recursive: true, force: false });
-        await notifyWorkspacesChanged(dirname(safe));
+        await notifyWorkspacesChanged(parent);
         return { ok: true };
       } catch (error) {
         if (error instanceof FsSandboxError) {
@@ -4188,16 +4194,21 @@ export function createServer(
   );
 
   // Unified diff for one file (working tree, index, or a commit).
-  app.get<{ Querystring: { path?: string; file?: string; staged?: string; commit?: string } }>(
+  // `file` is relative to the repo's top directory; with relativeTo=project, to `path`.
+  app.get<{ Querystring: { path?: string; file?: string; staged?: string; commit?: string; relativeTo?: string } }>(
     "/api/git/diff",
     async (request, reply): Promise<GitDiffResponse | void> => {
-      const { path, file, staged, commit } = request.query;
+      const { path, file, staged, commit, relativeTo } = request.query;
       if (!path || !file) {
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and file required." });
       }
       try {
         const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await git.diff(safe, file, { staged: staged === "true", commit });
+        return await git.diff(safe, file, {
+          staged: staged === "true",
+          commit,
+          ...(relativeTo === "project" ? { relativeTo } : {})
+        });
       } catch (error) {
         return gitError(reply, error);
       }
@@ -5427,8 +5438,10 @@ export function createServer(
         // A peek: finding a token in a config file is not a use of it.
         verifyBearer: (token) => authSessions.verify(token, false) !== null,
         httpPort: () => config.transports.http.port,
-        // No public origin is configured anywhere: a proxied URL is caught by its bearer.
-        publicOrigins: () => [],
+        publicOrigins: () => {
+          const url = process.env.ORQUESTER_PUBLIC_URL?.trim();
+          return url ? [url] : [];
+        },
         env: (name) => process.env[name]
       },
       {
@@ -6190,9 +6203,6 @@ function gitError(reply: FastifyReply, error: unknown): void {
   void reply.code(status).send({ code, message });
 }
 
-/** How often "rename" (keep both) looks for a free name when uploads race for each one it finds. */
-const MAX_UPLOAD_RENAME_ATTEMPTS = 100;
-
 /**
  * Put the received upload `tmp` at `target` only while nothing is there: a hard
  * link fails EEXIST on any entry, a dangling symlink included, so a concurrent
@@ -6235,28 +6245,6 @@ async function fileOnFolderPath(dir: string, segments: readonly string[]): Promi
     if (!entry.isDirectory()) return true;
   }
   return false;
-}
-
-/**
- * Given a desired absolute file path, return it if free, else the next free
- * `name (n).ext` in the same directory (n = 1, 2, …). Backs the upload route's
- * "rename" (keep-both) conflict resolution. A leading-dot name (".env") is kept
- * whole — its dot is not an extension.
- */
-async function nextAvailableName(desired: string): Promise<string> {
-  const dir = dirname(desired);
-  const base = basename(desired);
-  const dot = base.lastIndexOf(".");
-  const stem = dot > 0 ? base.slice(0, dot) : base;
-  const ext = dot > 0 ? base.slice(dot) : "";
-  for (let n = 1; ; n++) {
-    const candidate = join(dir, `${stem} (${n})${ext}`);
-    try {
-      await lstat(candidate);
-    } catch {
-      return candidate; // lstat threw → no entry (a dangling link is one) → free
-    }
-  }
 }
 
 /** List a directory for the file browser (dirs first, dotfiles included). */

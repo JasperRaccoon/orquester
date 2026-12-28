@@ -150,14 +150,16 @@ fn discarded(body: &Value) -> Result<Vec<String>> {
     }
 }
 
-/// Unified diff for one file (working tree, index, or a commit).
+/// Unified diff for one file (working tree, index, or a commit). `file` is relative to the repo's top directory; with `relativeTo=project`,
+/// to `path`.
 async fn diff(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let query = query(&request);
     let Some(file) = query.get("file").filter(|file| truthy(file) && truthy_opt(query.get("path"))).map(json::string) else {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and file required.");
     };
     let staged = query.get("staged").and_then(Value::as_str) == Some("true");
-    let options = GitDiffOptions { staged, commit: query.get("commit").map(json::string) };
+    let in_project = query.get("relativeTo").and_then(Value::as_str) == Some("project");
+    let options = GitDiffOptions { staged, commit: query.get("commit").map(json::string), in_project };
     read(&ctx, &request, &reply, |git, cwd| async move { git.diff(&cwd, &file, options).await }).await
 }
 

@@ -113,7 +113,7 @@ async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
         assert_eq!((refused.status_code, body(&refused)["message"].as_str()), (500, Some(expected)), "{path} {given}");
     }
     assert!(asked.borrow().is_empty());
-    for (files, expected) in [(json!(5), "add -A"), (json!("x"), "-- x"), (json!(["a", 5]), "a 5")] {
+    for (files, expected) in [(json!(5), "add -A"), (json!("x"), "-- :(top,literal)x"), (json!(["a", 5]), ":(top,literal)a :(top,literal)5")] {
         send(&app, "POST", "/api/git/stage", json!({ "path": root.path(), "files": files })).await;
         assert_eq!(asked.borrow_mut().pop().unwrap(), expected);
     }
@@ -131,7 +131,7 @@ async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
     }
     asked.borrow_mut().clear();
     call(&app, "GET", &format!("/api/git/diff?path={path}&file=x&file=y")).await;
-    assert_eq!(asked.borrow()[0], "-- x,y");
+    assert_eq!(asked.borrow()[0], "-- :(top,literal)x,y");
     assert_eq!(send(&app, "PUT", "/api/sessions/none", json!({ "title": 5 })).await.status_code, 404);
     let refused = send(&app, "PUT", "/api/agent-accounts/defaults", json!(5)).await;
     assert_eq!(body(&refused)["message"], "Cannot use 'in' operator to search for 'claude' in 5");

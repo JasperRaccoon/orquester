@@ -114,7 +114,7 @@ async fn branches_and_log() {
     assert_eq!((len(&short, "commits"), short.get("truncated")), (20, None));
 }
 
-/// get_git_state diff: the working diff cut to one result with untracked files capped; one file's diff by repo-relative path, staged or not
+/// get_git_state diff: the working diff cut to one result with untracked files capped; one file's diff by project-relative path, staged or not
 #[rt::test]
 async fn diffs() {
     let r = Rig::new();
@@ -135,6 +135,7 @@ async fn diffs() {
 
     r.api.serve_fn("GET", "/api/git/diff", |call| {
         let part = |key| query(call, key).unwrap_or_else(|| "undefined".into());
+        assert_eq!(part("relativeTo"), "project", "the route reads the path from the project, not from the repo's top directory");
         reply(200, json!({ "diff": format!("diff of {} staged={}", part("file"), part("staged")), "binary": false }))
     });
     let one = r.run(json!({ "project": "acme/api", "view": "diff", "path": "src/a.ts", "staged": true })).await;

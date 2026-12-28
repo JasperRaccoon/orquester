@@ -59,7 +59,7 @@ test("get_git_state branches and log: lists capped; the log asks for `limit` com
   assert.equal(short.commits.length, 20); assert.equal(short.truncated, undefined);
 });
 
-test("get_git_state diff: the working diff cut to one result with untracked files capped; one file's diff by repo-relative path, staged or not", async (t) => {
+test("get_git_state diff: the working diff cut to one result with untracked files capped; one file's diff by project-relative path, staged or not", async (t) => {
   const { api, project, run } = await rig(t);
   const huge = "+".repeat(200_000);
   api.on("GET", "/api/git/working-diff", { status: 200, body: { isRepo: true, diff: huge, truncated: false, untracked: Array.from({ length: 203 }, (_, i) => `new${i}.txt`) } });
@@ -72,6 +72,7 @@ test("get_git_state diff: the working diff cut to one result with untracked file
 
   api.on("GET", "/api/git/diff", ({ query }) => ({ status: 200, body: { diff: `diff of ${query?.file} staged=${query?.staged}`, binary: false } }));
   assert.deepEqual(await run({ project: "acme/api", view: "diff", path: "src/a.ts", staged: true }), { project: "acme/api", file: "src/a.ts", staged: true, binary: false, diff: "diff of src/a.ts staged=true", truncated: false });
+  assert.equal(api.calls.at(-1)!.query!.relativeTo, "project", "the route reads the path from the project, not from the repo's top directory");
   assert.equal((await run({ project: "acme/api", view: "diff", path: join(project, "src", "b.ts") })).file, "src/b.ts", "an absolute path inside the project");
   for (const path of ["../web/x.ts", "/etc/passwd", "."]) {
     await assert.rejects(run({ project: "acme/api", view: "diff", path }), (e: { code: string }) => e.code === "INVALID_ARGUMENT", path);

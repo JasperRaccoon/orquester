@@ -222,6 +222,46 @@ async fn discard_a_folder() {
     assert_eq!(read(&dir, "kept.txt").await, "unrelated work\n");
 }
 
+/// a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists
+#[rt::test]
+async fn a_project_below_the_top_directory() {
+    let dir = temp_repo().await;
+    // `[ab].txt` read as a glob would name a.txt too.
+    for file in ["site/kept.txt", "site/a.txt", "site/[ab].txt"] {
+        dir.write(file, "one\n");
+    }
+    run(&dir, &["add", "-A"]).await;
+    run(&dir, &["commit", "-qm", "site"]).await;
+    for file in ["kept.txt", "site/kept.txt", "site/a.txt", "site/[ab].txt"] {
+        dir.write(file, "two\n");
+    }
+    dir.write("site/new.txt", "untracked\n");
+    let (git, site) = (GitService::new(), &dir.join("site"));
+    let mut listed: Vec<String> = git.status(site).await.unwrap().files.into_iter().map(|file| file.path).collect();
+    listed.sort();
+    assert_eq!(listed, ["kept.txt", "site/[ab].txt", "site/a.txt", "site/kept.txt", "site/new.txt"]);
+
+    for (file, in_project, line) in [
+        ("kept.txt", false, "diff --git a/kept.txt b/kept.txt"),
+        ("site/kept.txt", false, "diff --git a/site/kept.txt b/site/kept.txt"),
+        ("kept.txt", true, "diff --git a/site/kept.txt b/site/kept.txt"),
+        ("site/new.txt", false, "+untracked"),
+        ("new.txt", true, "+untracked"),
+    ] {
+        let diff = git.diff(site, file, GitDiffOptions { in_project, ..Default::default() }).await.unwrap().diff;
+        assert!(has_line(&diff, line), "{file} {in_project}: {diff}");
+    }
+
+    git.stage(site, &files(&["site/[ab].txt", "site/new.txt"])).await.unwrap();
+    assert_eq!(run(&dir, &["diff", "--cached", "--name-only"]).await, "site/[ab].txt\nsite/new.txt");
+    git.unstage(site, &files(&["site/[ab].txt", "site/new.txt"])).await.unwrap();
+    assert_eq!(run(&dir, &["diff", "--cached", "--name-only"]).await, "");
+    assert_eq!(git_status_of(git.stage(site, &files(&[""])).await), 500, "an empty path is not the whole tree");
+
+    git.discard(site, &files(&["kept.txt", "site/[ab].txt", "site/new.txt"])).await.unwrap();
+    assert_eq!(run(&dir, &["status", "--porcelain"]).await, "M site/a.txt\n M site/kept.txt");
+}
+
 /// log carries parent hashes for the commit graph
 #[rt::test]
 async fn log_parents() {

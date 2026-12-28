@@ -130,6 +130,8 @@ pub struct GitDiffOptions {
     pub staged: bool,
     /// "" reads as absent.
     pub commit: Option<String>,
+    /// `relativeTo: "project"`: the file is relative to `cwd`, not to the repo's top directory.
+    pub in_project: bool,
 }
 
 /// [`GitService::log`]'s options: any number, for git reads them (`--skip=NaN` is 0 to it).
@@ -203,6 +205,18 @@ const REMOTE: ExecOptions = ExecOptions { timeout: Some(60_000), allow_fail: fal
 
 fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+/// `path` as a pathspec for exactly that file or folder: `[id].tsx` is a name, not a glob, and with `top` in `magic` it starts at the
+/// repo's top directory (as `status` lists paths), whatever folder git runs in. "" stays "": git refuses it, while the magic alone
+/// would match the whole tree.
+fn pathspec(path: &str, magic: &str) -> String {
+    if path.is_empty() { String::new() } else { format!(":({magic}){path}") }
+}
+
+/// [`pathspec`] of each path `status` listed.
+fn pathspecs(paths: impl IntoIterator<Item = impl AsRef<str>>) -> impl Iterator<Item = String> {
+    paths.into_iter().map(|path| pathspec(path.as_ref(), "top,literal"))
 }
 
 fn done(output: &GitOutput) -> GitOpResult {
@@ -294,9 +308,15 @@ impl GitService {
         self.exec(cwd, strings(&["fetch", "--all", "--prune"]), REMOTE).await
     }
 
-    /// True when `file` is untracked ("??") according to a path-scoped status read.
-    async fn is_untracked(&self, cwd: &str, file: &str) -> Result<bool> {
-        let status = self.exec(cwd, strings(&["status", "--porcelain=v1", "-z", "--", file]), ALLOW_FAIL).await?;
+    /// The way up from `cwd` to the repo's top directory ("../"), "" when `cwd` is that directory.
+    async fn path_to_top(&self, cwd: &str) -> Result<String> {
+        let read = self.exec(cwd, strings(&["rev-parse", "--show-cdup"]), ALLOW_FAIL).await?;
+        Ok(if read.code == 0 { str16::trim(&read.stdout).to_owned() } else { String::new() })
+    }
+
+    /// True when the file `spec` names is untracked ("??") according to a path-scoped status read.
+    async fn is_untracked(&self, cwd: &str, spec: &str) -> Result<bool> {
+        let status = self.exec(cwd, strings(&["status", "--porcelain=v1", "-z", "--", spec]), ALLOW_FAIL).await?;
         Ok(status.code == 0 && nul_records(&status.stdout).iter().any(|record| record.starts_with("??")))
     }
 
@@ -436,20 +456,22 @@ impl GitService {
     /// for an untracked file, which git has nothing to diff against and would render as "no changes". Those get a SYNTHESIZED new-file
     /// patch built from the file's own bytes, so the viewer shows every line as an addition exactly like a staged add. (`git diff
     /// --no-index -- /dev/null <file>` produces something similar but needs a platform-specific null device and mislabels the `a/`
-    /// side.)
+    /// side.) `file` is relative to the repo's top directory, as `status` lists it, or with `in_project` to `cwd`.
     pub async fn diff(&self, cwd: &str, file: &str, opts: GitDiffOptions) -> Result<GitDiffResponse> {
+        let spec = &pathspec(file, if opts.in_project { "literal" } else { "top,literal" });
         let args = if let Some(commit) = opts.commit.as_deref().filter(|commit| !commit.is_empty()) {
-            strings(&["show", "--no-color", "--format=", commit, "--", file])
+            strings(&["show", "--no-color", "--format=", commit, "--", spec])
         } else if opts.staged {
-            strings(&["diff", "--no-color", "--staged", "--", file])
+            strings(&["diff", "--no-color", "--staged", "--", spec])
         } else {
-            let diff = self.exec(cwd, strings(&["diff", "--no-color", "--", file]), ExecOptions::default()).await?.stdout;
+            let diff = self.exec(cwd, strings(&["diff", "--no-color", "--", spec]), ExecOptions::default()).await?.stdout;
             // Empty is the only case that can be an untracked file, so the extra
             // status read never runs for the common (modified) path.
-            if diff.is_empty() && self.is_untracked(cwd, file).await? {
+            if diff.is_empty() && self.is_untracked(cwd, spec).await? {
+                let base = if opts.in_project { String::new() } else { self.path_to_top(cwd).await? };
                 // boxes: the untracked file is read on the machine that holds the repo.
                 let fs = self.route_for(cwd).await?.map_or_else(|| Rc::new(HostUntrackedFs) as Rc<dyn UntrackedFs>, |route| route.fs);
-                return Ok(untracked_diff(cwd, file, &*fs).await);
+                return Ok(untracked_diff(cwd, &base, file, &*fs).await);
             }
             return Ok(GitDiffResponse { binary: is_binary_diff(&diff), diff });
         };
@@ -661,17 +683,17 @@ impl GitService {
 
     // Mutations
 
-    /// Stage files (or everything when `files` is empty).
+    /// Stage files, named as `status` lists them (or everything when `files` is empty).
     pub async fn stage(self: &Rc<Self>, cwd: &str, files: &[String]) -> Result<GitOpResult> {
         let mut args = strings(if files.is_empty() { &["add", "-A"] } else { &["add", "--"] });
-        args.extend_from_slice(files);
+        args.extend(pathspecs(files));
         self.mutate_with(cwd, args, ExecOptions::default()).await
     }
 
-    /// Unstage files (or the whole index when `files` is empty).
+    /// Unstage files, named as `status` lists them (or the whole index when `files` is empty).
     pub async fn unstage(self: &Rc<Self>, cwd: &str, files: &[String]) -> Result<GitOpResult> {
         let mut args = strings(if files.is_empty() { &["reset", "-q", "HEAD", "--"] } else { &["restore", "--staged", "--"] });
-        args.extend_from_slice(files);
+        args.extend(pathspecs(files));
         self.mutate_with(cwd, args, ExecOptions::default()).await
     }
 
@@ -689,7 +711,7 @@ impl GitService {
         self.mutate_with(cwd, args, ExecOptions::default()).await
     }
 
-    /// Discard the given files back to HEAD (400 when none). Destructive (gated by a client confirm).
+    /// Discard the given files, named as `status` lists them, back to HEAD (400 when none). Destructive (gated by a client confirm).
     ///
     /// The paths MUST be split by trackedness first: `git restore` refuses a pathspec it doesn't know and aborts the ENTIRE invocation,
     /// so one untracked path in the list silently left every tracked file in the list unmodified (while the follow-up `clean` still
@@ -734,13 +756,13 @@ impl GitService {
             let mut outputs: Vec<String> = Vec::new();
             if !tracked.is_empty() {
                 let mut args = strings(&["restore", "--staged", "--worktree", "--"]);
-                args.extend(tracked.into_iter().map(str::to_owned));
+                args.extend(pathspecs(tracked));
                 let restore = this.exec(&dir, args, ALLOW_FAIL).await?;
                 outputs.extend([restore.stdout, restore.stderr]);
             }
             if !untracked.is_empty() {
                 let mut args = strings(&["clean", "-fd", "--"]);
-                args.extend(untracked.into_iter().map(str::to_owned));
+                args.extend(pathspecs(untracked));
                 let clean = this.exec(&dir, args, ALLOW_FAIL).await?;
                 outputs.extend([clean.stdout, clean.stderr]);
             }
@@ -1161,14 +1183,15 @@ impl UntrackedFs for HostUntrackedFs {
 /// SECURITY: this is the one place the daemon reads a file by path with no git process in between, so it must not follow links out of
 /// the repo. An untracked SYMLINK is rendered from its TARGET STRING (what `git diff` shows for a 120000-mode blob) and never opened;
 /// otherwise `ln -s /etc/shadow x` would paste any daemon-readable host file into the patch. A regular file is additionally
-/// realpath-checked to still be inside the repo, since a symlinked PARENT directory would escape the same way.
-async fn untracked_diff(cwd: &str, file: &str, fs: &dyn UntrackedFs) -> GitDiffResponse {
+/// realpath-checked to still be inside the project (`cwd`), since a symlinked PARENT directory would escape the same way. `file` is
+/// relative to `base`, itself relative to `cwd`.
+async fn untracked_diff(cwd: &str, base: &str, file: &str, fs: &dyn UntrackedFs) -> GitDiffResponse {
     let placeholder = |reason: &str| GitDiffResponse {
         diff: format!("diff --git a/{file} b/{file}\nnew file mode 100644\nBinary files /dev/null and b/{file} differ\n{reason}\n"),
         binary: true,
     };
 
-    let full = fs.join(cwd, file);
+    let full = fs.join(&fs.join(cwd, base), file);
     let Ok(info) = fs.lstat(&full).await else { return GitDiffResponse::default() };
 
     if info.is_symbolic_link {

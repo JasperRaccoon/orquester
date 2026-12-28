@@ -26,7 +26,7 @@ async function gitProject(project: string | undefined, ctx: Pick<ScopeContext, "
   throw new ToolError(ctx.caller.kind === "thread" ? "PROJECT_NOT_FOUND" : "INVALID_ARGUMENT", ctx.caller.kind === "thread" ? "This chat has no project: pass project (list_projects)." : "project is required: an absolute path or \"<workspace>/<project>\".");
 }
 
-/** `path` (as the caller spells it, `callerHostPath`) inside the project, as the repo-relative path the diff route takes; refused outside it. */
+/** `path` (as the caller spells it, `callerHostPath`) inside the project, as its host path and its project-relative one; refused outside it. */
 function fileInProject(projectPath: string, path: string, caller: ToolCaller): { absolute: string; relative: string } {
   const absolute = resolve(callerHostPath(caller, path, projectPath));
   const rel = relative(projectPath, absolute);
@@ -102,7 +102,7 @@ const getGitState = defineTool({
       case "diff": {
         if (args.path !== undefined) {
           const file = fileInProject(project.path, args.path, ctx.caller);
-          const res = expectOk<GitDiffResponse>(await api.request("GET", "/api/git/diff", { query: { ...where, file: file.relative, staged: String(args.staged) } }));
+          const res = expectOk<GitDiffResponse>(await api.request("GET", "/api/git/diff", { query: { ...where, file: file.relative, relativeTo: "project", staged: String(args.staged) } }));
           return withDiff({ project: label, file: file.relative, staged: args.staged, binary: res.binary }, res.diff, false);
         }
         const res = expectOk<GitWorkingDiffResponse>(await api.request("GET", "/api/git/working-diff", { query: { ...where, maxBytes: String(MAX_RESULT_BYTES) } }));

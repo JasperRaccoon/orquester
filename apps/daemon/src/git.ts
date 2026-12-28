@@ -354,12 +354,16 @@ export class GitService {
    * bytes, so the viewer shows every line as an addition exactly like a staged
    * add. (`git diff --no-index -- /dev/null <file>` produces something similar
    * but needs a platform-specific null device and mislabels the `a/` side.)
+   * `file` is relative to the repo's top directory, as `status` lists it, or
+   * with `relativeTo: "project"` to `cwd`.
    */
   async diff(
     cwd: string,
     file: string,
-    opts: { staged?: boolean; commit?: string }
+    opts: { staged?: boolean; commit?: string; relativeTo?: "project" }
   ): Promise<GitDiffResponse> {
+    const inProject = opts.relativeTo === "project";
+    const spec = pathspec(file, inProject ? "literal" : "top,literal");
     let diff: string;
     if (opts.commit) {
       const { stdout } = await this.exec(cwd, [
@@ -368,30 +372,37 @@ export class GitService {
         "--format=",
         opts.commit,
         "--",
-        file
+        spec
       ]);
       diff = stdout;
     } else if (opts.staged) {
-      const { stdout } = await this.exec(cwd, ["diff", "--no-color", "--staged", "--", file]);
+      const { stdout } = await this.exec(cwd, ["diff", "--no-color", "--staged", "--", spec]);
       diff = stdout;
     } else {
-      const { stdout } = await this.exec(cwd, ["diff", "--no-color", "--", file]);
+      const { stdout } = await this.exec(cwd, ["diff", "--no-color", "--", spec]);
       diff = stdout;
       // Empty is the only case that can be an untracked file, so the extra
       // status read never runs for the common (modified) path.
-      if (!diff && (await this.isUntracked(cwd, file))) {
+      if (!diff && (await this.isUntracked(cwd, spec))) {
+        const base = inProject ? "" : await this.pathToTop(cwd);
         // boxes: the untracked file is read on the machine that holds the repo.
-        return untrackedDiff(cwd, file, (await this.routeFor(cwd))?.fs ?? HOST_UNTRACKED_FS);
+        return untrackedDiff(cwd, base, file, (await this.routeFor(cwd))?.fs ?? HOST_UNTRACKED_FS);
       }
     }
     return { diff, binary: isBinaryDiff(diff) };
   }
 
-  /** True when `file` is untracked ("??") according to a path-scoped status read. */
-  private async isUntracked(cwd: string, file: string): Promise<boolean> {
+  /** The way up from `cwd` to the repo's top directory ("../"), "" when `cwd` is that directory. */
+  private async pathToTop(cwd: string): Promise<string> {
+    const { stdout, code } = await this.exec(cwd, ["rev-parse", "--show-cdup"], { allowFail: true });
+    return code === 0 ? stdout.trim() : "";
+  }
+
+  /** True when the file `spec` names is untracked ("??") according to a path-scoped status read. */
+  private async isUntracked(cwd: string, spec: string): Promise<boolean> {
     const { stdout, code } = await this.exec(
       cwd,
-      ["status", "--porcelain=v1", "-z", "--", file],
+      ["status", "--porcelain=v1", "-z", "--", spec],
       { allowFail: true }
     );
     return code === 0 && nulRecords(stdout).some((record) => record.startsWith("??"));
@@ -665,20 +676,20 @@ export class GitService {
 
   // --- Mutations ---------------------------------------------------------
 
-  /** Stage files (or everything when `files` is empty). */
+  /** Stage files, named as `status` lists them (or everything when `files` is empty). */
   async stage(cwd: string, files: string[]): Promise<GitOpResult> {
     return this.mutate(cwd, async () => {
-      const args = files.length > 0 ? ["add", "--", ...files] : ["add", "-A"];
+      const args = files.length > 0 ? ["add", "--", ...pathspecs(files)] : ["add", "-A"];
       const { stdout, stderr } = await this.exec(cwd, args);
       return { ok: true, output: combine(stdout, stderr) };
     });
   }
 
-  /** Unstage files (or the whole index when `files` is empty). */
+  /** Unstage files, named as `status` lists them (or the whole index when `files` is empty). */
   async unstage(cwd: string, files: string[]): Promise<GitOpResult> {
     return this.mutate(cwd, async () => {
       const args =
-        files.length > 0 ? ["restore", "--staged", "--", ...files] : ["reset", "-q", "HEAD", "--"];
+        files.length > 0 ? ["restore", "--staged", "--", ...pathspecs(files)] : ["reset", "-q", "HEAD", "--"];
       const { stdout, stderr } = await this.exec(cwd, args);
       return { ok: true, output: combine(stdout, stderr) };
     });
@@ -705,8 +716,8 @@ export class GitService {
   }
 
   /**
-   * Discard the given files back to HEAD. Destructive (gated by a client
-   * confirm).
+   * Discard the given files, named as `status` lists them, back to HEAD.
+   * Destructive (gated by a client confirm).
    *
    * The paths MUST be split by trackedness first: `git restore` refuses a
    * pathspec it doesn't know and aborts the ENTIRE invocation, so one untracked
@@ -757,13 +768,13 @@ export class GitService {
 
       const outputs: string[] = [];
       if (tracked.size > 0) {
-        const restore = await this.exec(cwd, ["restore", "--staged", "--worktree", "--", ...tracked], {
+        const restore = await this.exec(cwd, ["restore", "--staged", "--worktree", "--", ...pathspecs(tracked)], {
           allowFail: true
         });
         outputs.push(restore.stdout, restore.stderr);
       }
       if (untracked.length > 0) {
-        const clean = await this.exec(cwd, ["clean", "-fd", "--", ...untracked], { allowFail: true });
+        const clean = await this.exec(cwd, ["clean", "-fd", "--", ...pathspecs(untracked)], { allowFail: true });
         outputs.push(clean.stdout, clean.stderr);
       }
       return { ok: true, output: combine(...outputs) };
@@ -911,6 +922,21 @@ export class GitService {
       return { ok: true, output: combine(stdout, stderr) };
     });
   }
+}
+
+/**
+ * `path` as a pathspec for exactly that file or folder: `[id].tsx` is a name, not a
+ * glob, and with `top` it starts at the repo's top directory (as `status` lists
+ * paths), whatever folder git runs in. "" stays "": git refuses it, while the magic
+ * alone would match the whole tree.
+ */
+function pathspec(path: string, magic: "literal" | "top,literal" = "top,literal"): string {
+  return path === "" ? "" : `:(${magic})${path}`;
+}
+
+/** {@link pathspec} of each path `status` listed. */
+function pathspecs(paths: Iterable<string>): string[] {
+  return Array.from(paths, (path) => pathspec(path));
 }
 
 /** The empty tree's SHA-1 id. */
@@ -1197,14 +1223,15 @@ const HOST_UNTRACKED_FS: UntrackedFs = {
  * SYMLINK is rendered from its TARGET STRING (what `git diff` shows for a
  * 120000-mode blob) and never opened — otherwise `ln -s /etc/shadow x` would
  * paste any daemon-readable host file into the patch. A regular file is
- * additionally realpath-checked to still be inside the repo, since a symlinked
- * PARENT directory would escape the same way.
+ * additionally realpath-checked to still be inside the project (`cwd`), since a
+ * symlinked PARENT directory would escape the same way. `file` is relative to
+ * `base`, itself relative to `cwd`.
  */
-async function untrackedDiff(cwd: string, file: string, fs: UntrackedFs = HOST_UNTRACKED_FS): Promise<GitDiffResponse> {
+async function untrackedDiff(cwd: string, base: string, file: string, fs: UntrackedFs): Promise<GitDiffResponse> {
   const placeholder = (reason: string) =>
     `diff --git a/${file} b/${file}\nnew file mode 100644\nBinary files /dev/null and b/${file} differ\n${reason}\n`;
 
-  const full = fs.join(cwd, file);
+  const full = fs.join(fs.join(cwd, base), file);
   let info;
   try {
     info = await fs.lstat(full);

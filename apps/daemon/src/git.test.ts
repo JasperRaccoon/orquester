@@ -215,6 +215,38 @@ test("discard of a folder pathspec covers the entries beneath it", async () => {
   }
 });
 
+test("a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = async (...args: string[]) => (await exec("git", args, { cwd: dir })).stdout;
+  const site = join(dir, "site");
+  await mkdir(site);
+  // `[ab].txt` read as a glob would name a.txt too.
+  for (const file of ["kept.txt", "a.txt", "[ab].txt"]) await writeFile(join(site, file), "one\n");
+  await run("add", "-A");
+  await run("commit", "-qm", "site");
+  for (const file of ["kept.txt", "site/kept.txt", "site/a.txt", "site/[ab].txt"]) await writeFile(join(dir, file), "two\n");
+  await writeFile(join(site, "new.txt"), "untracked\n");
+  const git = new GitService();
+  const listed = (await git.status(site)).files.map((file) => file.path).sort();
+  assert.deepEqual(listed, ["kept.txt", "site/[ab].txt", "site/a.txt", "site/kept.txt", "site/new.txt"]);
+
+  assert.match((await git.diff(site, "kept.txt", {})).diff, /^diff --git a\/kept\.txt /);
+  assert.match((await git.diff(site, "site/kept.txt", {})).diff, /^diff --git a\/site\/kept\.txt /);
+  assert.match((await git.diff(site, "kept.txt", { relativeTo: "project" })).diff, /^diff --git a\/site\/kept\.txt /);
+  assert.match((await git.diff(site, "site/new.txt", {})).diff, /^\+untracked$/m);
+  assert.match((await git.diff(site, "new.txt", { relativeTo: "project" })).diff, /^\+untracked$/m);
+
+  await git.stage(site, ["site/[ab].txt", "site/new.txt"]);
+  assert.equal(await run("diff", "--cached", "--name-only"), "site/[ab].txt\nsite/new.txt\n");
+  await git.unstage(site, ["site/[ab].txt", "site/new.txt"]);
+  assert.equal(await run("diff", "--cached", "--name-only"), "");
+  await assert.rejects(git.stage(site, [""]), GitError, "an empty path is not the whole tree");
+
+  await git.discard(site, ["kept.txt", "site/[ab].txt", "site/new.txt"]);
+  assert.equal(await run("status", "--porcelain"), " M site/a.txt\n M site/kept.txt\n");
+});
+
 test("log carries parent hashes for the commit graph", async (t) => {
   const dir = await tempRepo();
   t.after(() => rm(dir, { recursive: true, force: true }));
