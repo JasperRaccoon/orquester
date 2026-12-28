@@ -1408,7 +1408,9 @@ async fn continuation_enabled_for(appdir: &str, project_path: &str) -> bool {
 /// models, so no chat could start.
 async fn default_probe_home(appdir: &str, adapter: AgentAdapterId) -> Option<AccountHome> {
     let family = account_family_for(adapter)?;
-    let accounts = parse_agent_accounts(&read_json(&agent_accounts_file(appdir)).await.ok()?).ok()?;
+    // Only the defaults: an account record this version cannot use must not hide them.
+    let index = read_json(&agent_accounts_file(appdir)).await.ok()?;
+    let accounts = parse_agent_accounts(&json!({ "defaults": index.get("defaults")? })).ok()?;
     let account_id = accounts.defaults.get(family).filter(|id| !id.is_empty())?;
     Some(AccountHome { kind: AccountHomeKind::Account, account_id: Some(account_id.to_owned()), path: account_home_path(appdir, family, account_id) })
 }
