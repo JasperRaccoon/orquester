@@ -36,7 +36,7 @@ pub fn repo_display_name(url: &str) -> String {
     if remote.as_ref().is_some_and(|remote| two_segments.test(remote.str(1))) {
         segments.truncate(2);
     }
-    let name = re!(r"\.git$", "i").replace(&segments.join("/"), "");
+    let name = re!(r"\/?\.git$", "i").replace(&segments.join("/"), "");
     if let Some(scm) = re!(r"(?:^|\/)scm\/([^/]+\/[^/]+)$").exec(&name) {
         return scm.str(1).to_owned();
     }

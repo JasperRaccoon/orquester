@@ -28,6 +28,7 @@ fn names_a_repository_as_the_git_poller_does() {
         ("https://gitlab.com/group/sub/repo.git", "group/sub/repo"),
         ("git@gitlab.com:group/sub/repo.git", "group/sub/repo"),
         ("https://github.com/o/r/tree/main?tab=readme", "o/r"),
+        ("ssh://me@git.example.com/srv/app/.git", "srv/app"),
         ("https://bb.example.com/ctx/projects/PRJ/repos/api/browse", "PRJ/api"),
         ("https://bb.example.com/users/ann/repos/api", "~ann/api"),
     ] {

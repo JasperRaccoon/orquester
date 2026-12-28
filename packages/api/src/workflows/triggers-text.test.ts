@@ -18,6 +18,7 @@ describe("repoDisplayName", () => {
     assert.equal(repoDisplayName("https://gitlab.com/group/sub/repo.git"), "group/sub/repo");
     assert.equal(repoDisplayName("git@gitlab.com:group/sub/repo.git"), "group/sub/repo");
     assert.equal(repoDisplayName("https://github.com/o/r/tree/main?tab=readme"), "o/r");
+    assert.equal(repoDisplayName("ssh://me@git.example.com/srv/app/.git"), "srv/app");
     assert.equal(repoDisplayName("https://bb.example.com/ctx/projects/PRJ/repos/api/browse"), "PRJ/api");
     assert.equal(repoDisplayName("https://bb.example.com/users/ann/repos/api"), "~ann/api");
   });

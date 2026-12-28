@@ -32,7 +32,7 @@ export function repoDisplayName(url: string): string {
   const path = remote ? (remote[2] ?? "") : trimmed;
   let segments = path.split("/").filter((segment) => segment.length > 0);
   if (remote && TWO_SEGMENT_HOST.test(remote[1]!)) segments = segments.slice(0, 2);
-  const name = segments.join("/").replace(/\.git$/i, "");
+  const name = segments.join("/").replace(/\/?\.git$/i, "");
   const scm = /(?:^|\/)scm\/([^/]+\/[^/]+)$/.exec(name);
   if (scm) return scm[1]!;
   const browsed = /(?:^|\/)(projects|users)\/([^/]+)\/repos\/([^/]+)/.exec(name);
