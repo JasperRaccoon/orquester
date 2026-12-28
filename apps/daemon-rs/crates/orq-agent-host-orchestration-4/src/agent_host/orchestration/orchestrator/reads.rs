@@ -84,7 +84,10 @@ impl Core {
         if coverage != IndexCoverage::Complete || !snapshot.history.as_ref().is_some_and(|history| history.indexed == Some(true)) {
             return Ok(snapshot);
         }
-        if let Some((items, history)) = self.bounded_snapshot(runtime, &index, &snapshot) {
+        let failures = index.read_failures();
+        let bounded = self.bounded_snapshot(runtime, &index, &snapshot);
+        // A cut judged by a failed read could leave out rows no page serves.
+        if let Some((items, history)) = bounded.filter(|_| index.read_failures() == failures) {
             snapshot.items = items;
             snapshot.history = history.or(snapshot.history);
         }

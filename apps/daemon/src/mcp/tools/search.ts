@@ -28,10 +28,10 @@ const SEARCH_SNIPPET_CHARS = 300;
 const DEFAULT_LIMIT = 20;
 
 /**
- * `indexed: false`: the host could not load or open its thread index, or it is stopping or being replaced (an older
+ * `indexed: false`: the host could not load, open or read its thread index, or it is stopping or being replaced (an older
  * host has no search at all). A rebuilt index is not this case: it answers while it catches up, with what it has.
  */
-const UNAVAILABLE_HINT = "Search is unavailable on this host right now: the agent host has no usable thread index (it could not load or open one, or it is restarting). Try again later; read_transcript still reads each session.";
+const UNAVAILABLE_HINT = "Search is unavailable on this host right now: the agent host has no usable thread index (it could not load, open or read one, or it is restarting). Try again later; read_transcript still reads each session.";
 
 interface SearchHitView {
   sessionId: string;

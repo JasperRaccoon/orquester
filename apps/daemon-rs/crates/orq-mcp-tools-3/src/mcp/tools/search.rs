@@ -35,9 +35,9 @@ const SEARCH_SNIPPET_CHARS: i64 = 300;
 /// The palette's own count per search (`CONVERSATION_SEARCH_LIMIT`).
 const DEFAULT_LIMIT: i64 = 20;
 
-/// `indexed: false`: the host could not load or open its thread index, or it is stopping or being replaced (an older host has no
+/// `indexed: false`: the host could not load, open or read its thread index, or it is stopping or being replaced (an older host has no
 /// search at all). A rebuilt index is not this case: it answers while it catches up, with what it has.
-const UNAVAILABLE_HINT: &str = "Search is unavailable on this host right now: the agent host has no usable thread index (it could not load or open one, or it is restarting). Try again later; read_transcript still reads each session.";
+const UNAVAILABLE_HINT: &str = "Search is unavailable on this host right now: the agent host has no usable thread index (it could not load, open or read one, or it is restarting). Try again later; read_transcript still reads each session.";
 
 /// The chat sessions open now, by id: the only sessions a hit may name. Every tool addresses a hit by its sessionId, and a terminal
 /// tab's id or a closed tab's is not one a chat tool takes (the GUI's palette lists only a tab it has, too).

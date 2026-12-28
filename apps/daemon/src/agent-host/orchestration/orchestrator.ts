@@ -5910,7 +5910,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (coverage !== "complete" || snapshot.history?.indexed !== true) {
       return snapshot;
     }
-    return boundedSnapshot(runtime, index, snapshot) ?? snapshot;
+    const failures = index.readFailures();
+    const bounded = boundedSnapshot(runtime, index, snapshot);
+    // A cut judged by a failed read could leave out rows no page serves.
+    return bounded !== null && index.readFailures() === failures ? bounded : snapshot;
   };
 
   const boundedSnapshot = (

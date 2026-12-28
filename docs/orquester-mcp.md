@@ -1122,7 +1122,7 @@ TranscriptEntry = { turn: number | null, turnId: string | null, kind, createdAt,
   (at most 50) for more. With `omittedHits`, the result cap dropped hits, and a higher `limit`
   brings none of them back: narrow the query or pass `project`.
   `indexed: false` is an answer, not an error: the host has no usable index right now (it could
-  not load or open one, or it is restarting), so there are no hits, and a `hint` says search is
+  not load, open or read one, or it is restarting), so there are no hits, and a `hint` says search is
   unavailable; try again later. An index the host is rebuilding (after an update, say) does
   answer, but finds only the threads it has re-indexed so far. A request that fails — the agent
   host restarting, for one — is an error with its code, as everywhere.
@@ -1851,7 +1851,7 @@ limit (the daemon's backoff floor applies) but is still not for polling loops.
 | `read_tool_output`'s first page of a long thread's output is slow; later pages are quick | Expected: the host reads the thread's log once to find the item and join the call's output, then keeps both and extends them by what the log gained. A host restart (a deploy), or ten minutes without a read, starts that over. Every page is slow while the host is still the one from before windows — see the row above. |
 | `INTERNAL` (`Expected a window of a tool call's streamed output.`) | The host answered a window its own rules could not have cut (out of place, wider than asked, past the output's end). Nothing was returned; read again, and report it with the session and item ids if it persists. |
 | `HOST_UNAVAILABLE` | The agent host is restarting (for example after a deploy). A command has already been retried three times — try again shortly. |
-| `search_sessions` answers `indexed: false` | The agent host has no usable thread index right now: its SQLite driver did not load or the index file could not be opened (the host's log says which), or the host is stopping or being replaced (a deploy). Try again later; `read_transcript` still reads each session. |
+| `search_sessions` answers `indexed: false` | The agent host has no usable thread index right now: its SQLite driver did not load, or the index file could not be opened or read (the host's log says which), or the host is stopping or being replaced (a deploy). Try again later; `read_transcript` still reads each session. |
 | `send_message` ends in `timeout` and `read_transcript` shows "Attachment rejected" | The host refused an attachment when starting the turn, so the turn never started. Check the file against §9. |
 | An error whose `detail` has `"created": true` | `create_session` opened the tab but could not read it back: use `detail.sessionId`; don't create it again. |
 | The old terminal tools are missing | This version has no terminal I/O (§1). A client that still lists them cached the old tool list — see the next row. |
