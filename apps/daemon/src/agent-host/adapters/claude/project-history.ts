@@ -130,11 +130,8 @@ function compactSummaryText(item: unknown): string | undefined {
   const content = body !== null && typeof body === "object"
     ? (body as { content?: unknown }).content
     : undefined;
-  if (typeof content === "string") {
-    return content.trim().length > 0 ? content : undefined;
-  }
-  // A block array is not the shape this CLI writes, but a summary is too
-  // important to drop over a shape change: take its text.
+  // A string is what this CLI writes; a summary is too important to drop over
+  // a shape change, so take a block array's text too.
   const text = extractTextContent(content);
   return text.trim().length > 0 ? text : undefined;
 }
@@ -371,12 +368,9 @@ export function projectClaudeHistory(
           projectWorkflowRun(item);
           continue;
         }
-        // A compaction summary is not a prompt. The CLI marks its own row
-        // `isCompactSummary` and gives it the shape of a user message, so the
-        // projection used to replay an 18 KB "user message" nobody typed, at
-        // the top of the resumed thread. It is the same marker the live stream
-        // produces from `compact_boundary` + the synthetic frame — here the
-        // boundary is long gone, so the summary alone carries it.
+        // A compaction summary is not a prompt, though the CLI gives its row the
+        // shape of a user message. It becomes the marker the live stream builds
+        // from `compact_boundary` + the synthetic frame.
         const summary = compactSummaryText(item);
         if (summary !== undefined) {
           turnEvents.push({

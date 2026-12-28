@@ -330,9 +330,8 @@ impl TurnProjection<'_> {
                 }
                 continue;
             }
-            // A compaction summary is not a prompt. The CLI marks its own row `isCompactSummary` and gives it the shape of a user message, so the
-            // projection used to replay an 18 KB "user message" nobody typed, at the top of the resumed thread. It is the same marker the live
-            // stream produces from `compact_boundary` + the synthetic frame; here the boundary is long gone, so the summary alone carries it.
+            // A compaction summary is not a prompt, though the CLI gives its row the shape of a user message. It becomes the marker the live stream
+            // builds from `compact_boundary` + the synthetic frame.
             if let Some(summary) = compact_summary_text(item) {
                 let payload = ThreadStateChangedPayload { summary: Some(summary), ..ThreadStateChangedPayload::new(RuntimeThreadState::Compacted) };
                 self.push(EventIds::default(), RuntimeEventBody::ThreadStateChanged(payload), item.clone());
