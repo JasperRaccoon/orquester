@@ -7,8 +7,6 @@ import { useAppStore } from "../../store/app";
 import { mcpAppConsents, withConsentAttention } from "../../lib/agent-chat/mcp-app-consent";
 import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "../../types";
 
-export { resolveProjectRef } from "../../lib/session-nav";
-
 /** Which Opened Agents group a session lands in. */
 export type AttentionBucket = "attention" | "finished" | "active" | "idle";
 
