@@ -26,7 +26,8 @@ import {
   runElapsedMs,
   runProgress,
   runStatusLabel,
-  triggerLine
+  triggerLine,
+  triggerWords
 } from "../../../lib/workflows/format";
 import { runStatusView } from "../../../lib/workflows/run-view";
 import type { WorkflowRunsList } from "../../../lib/workflows/store";
@@ -71,11 +72,6 @@ const RUNS_SHOWN = 6;
 function TriggerIcon({ trigger }: { trigger: WorkflowTriggerSummary }): React.ReactElement {
   const Icon = trigger.type === "trigger.schedule" ? Clock : trigger.type === "trigger.git" ? GitBranch : Hand;
   return <Icon size={12} aria-hidden className="mt-1 shrink-0 text-neutral-500" />;
-}
-
-/** The trigger's own words; the daemon may end them with its next firing, which the row says its own way. */
-function triggerWords(trigger: WorkflowTriggerSummary, now: number): string {
-  return triggerLine({ ...trigger, nextRunAt: null }, now).replace(/ · next .*$/, "");
 }
 
 /** "in 12m", "in 21h", "in 3d": how far off the next run is. */
@@ -129,7 +125,7 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
   const lead = next ?? workflow.triggers[0];
   const until = next ? untilText(next.nextRunAt, now) : "";
   const more = workflow.triggers.length - 1;
-  const schedule = lead && lead.type !== "trigger.manual" ? triggerWords(lead, now) : "When you press Run";
+  const schedule = lead && lead.type !== "trigger.manual" ? triggerWords(lead) : "When you press Run";
 
   // Open from the start (the panel came back): no unfolding.
   const openAtMount = React.useRef(expanded);
@@ -295,7 +291,7 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
                         <li key={trigger.nodeId} className="flex min-w-0 items-start gap-1.5" title={triggerLine(trigger, now)}>
                           <TriggerIcon trigger={trigger} />
                           <span className="min-w-0 tabular-nums [overflow-wrap:anywhere]">
-                            {triggerWords(trigger, now)}
+                            {triggerWords(trigger)}
                             {nextIn ? <span className="text-neutral-300"> · {nextIn}</span> : null}
                           </span>
                         </li>

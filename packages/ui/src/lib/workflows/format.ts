@@ -119,11 +119,17 @@ export function formatNextRun(iso: string | null | undefined, now: number): stri
   return `${MONTHS[date.getMonth()]} ${date.getDate()}`;
 }
 
+/** A trigger in words, without the next firing the daemon ends a schedule's text with. */
+export function triggerWords(trigger: WorkflowTriggerSummary): string {
+  const text = trigger.text.trim();
+  const words = trigger.type === "trigger.schedule" ? text.replace(/ · next .*$/, "") : text;
+  return words || TRIGGER_TYPE_TEXT[trigger.type] || "Trigger";
+}
+
 /** A trigger in words, with its next firing: "Every 15 min · next 14:45". */
 export function triggerLine(trigger: WorkflowTriggerSummary, now: number): string {
-  const text = trigger.text.trim() || TRIGGER_TYPE_TEXT[trigger.type] || "Trigger";
   const next = formatNextRun(trigger.nextRunAt, now);
-  return next ? `${text} · next ${next}` : text;
+  return next ? `${triggerWords(trigger)} · next ${next}` : triggerWords(trigger);
 }
 
 const TRIGGER_TYPE_TEXT: Record<string, string> = {

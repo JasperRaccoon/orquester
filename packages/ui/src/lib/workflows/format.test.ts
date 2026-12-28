@@ -7,7 +7,9 @@ import {
   filterWorkflows,
   liveRunOf,
   runElapsedMs,
-  triggerErrorsOf
+  triggerErrorsOf,
+  triggerLine,
+  triggerWords
 } from "./format.ts";
 import { initialNewWorkflowDraft, resolveNewWorkflow } from "./new-workflow.ts";
 import { blankWorkflowRequest } from "./templates.ts";
@@ -130,6 +132,21 @@ describe("the New workflow form", () => {
       "cloneUrl"
     );
     assert.equal(resolveNewWorkflow({ ...named, name: "x".repeat(121) }, P).ok, false);
+  });
+});
+
+describe("a trigger in words", () => {
+  it("states a schedule's next run once, and leaves a git trigger's words whole", () => {
+    const schedule = {
+      nodeId: "t",
+      type: "trigger.schedule",
+      text: "Every 15 min · next 14:45",
+      nextRunAt: new Date(NOW + 12 * 60_000).toISOString()
+    } as const;
+    assert.equal(triggerWords(schedule), "Every 15 min");
+    assert.equal(triggerLine(schedule, NOW), "Every 15 min · next in 12m");
+    const git = { nodeId: "g", type: "trigger.git", text: "Push to main · next shop" } as const;
+    assert.equal(triggerLine(git, NOW), "Push to main · next shop");
   });
 });
 
