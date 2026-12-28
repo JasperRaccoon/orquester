@@ -12,10 +12,7 @@ export interface ShimmerTextProps {
   children: React.ReactNode;
   /** `true` while the thing this labels is actually running. */
   live?: boolean;
-  /** `span` by default; pass `"div"` when it must be a block. */
-  as?: "span" | "div";
   className?: string;
-  title?: string;
 }
 
 /**
@@ -32,27 +29,18 @@ export interface ShimmerTextProps {
  * layout classes are all fine and expected — `min-w-0 flex-1 truncate` is the
  * usual companion set.
  */
-export const ShimmerText = React.forwardRef<HTMLElement, ShimmerTextProps>(function ShimmerText(
-  { children, live = false, as = "span", className, title },
-  forwardedRef
-) {
+export function ShimmerText({
+  children,
+  live = false,
+  className
+}: ShimmerTextProps): React.ReactElement {
   const animate = useVisibleAnimation();
-  const Tag = as as "span";
-  const setRef = React.useCallback(
-    (node: HTMLElement | null) => {
-      if (live) animate(node);
-      if (typeof forwardedRef === "function") forwardedRef(node);
-      else if (forwardedRef) forwardedRef.current = node;
-    },
-    [animate, live, forwardedRef]
-  );
   return (
-    <Tag
-      ref={setRef}
-      title={title}
+    <span
+      ref={live ? animate : undefined}
       className={cn(live ? "ac-shimmer" : "ac-shimmer-settled", className)}
     >
       {children}
-    </Tag>
+    </span>
   );
-});
+}

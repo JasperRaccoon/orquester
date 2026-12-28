@@ -106,24 +106,6 @@
   }
 }
 
-/* Duty-cycled opacity breath for status dots: hold bright 0-40%, hold dim
-   50-90%, ramp in six steps. *T3: apps/web/src/index.css:232-246* */
-@keyframes ac-status-pulse {
-  0%,
-  40% {
-    opacity: 1;
-    animation-timing-function: steps(6);
-  }
-  50%,
-  90% {
-    opacity: 0.5;
-    animation-timing-function: steps(6);
-  }
-  100% {
-    opacity: 1;
-  }
-}
-
 /* Halo burst for an act-now dot: fire immediately, then stay invisible for the
    rest of the period. *T3: apps/web/src/index.css:247-261* */
 @keyframes ac-status-ping {
@@ -301,7 +283,7 @@
  * `.ac-dot` — the status dot. Tone comes from a `text-*` utility on the
  * element (`text-warn`, `text-ok`, `text-danger`, `text-neutral-500`), size
  * from `h-* w-*`; this class only owns shape and motion.
- * Pair with `.ac-dot-pulse` for in-motion, `.ac-dot-ping` for act-now.
+ * Pair with `.ac-dot-ping` for act-now; `ActivityPulse` is the in-motion mark.
  * An idle-but-resumable agent must stay STATIC and muted — a live-coloured
  * idle dot reads as stuck.
  * *T3: apps/web/src/components/AgentsPanel.tsx:38-49*
@@ -313,11 +295,6 @@
   background-color: currentcolor;
 }
 
-.ac-dot-pulse {
-  animation: ac-status-pulse var(--ac-pulse-period) infinite;
-  animation-play-state: var(--ac-anim-state, running);
-}
-
 /* The halo. Render as an absolutely-positioned sibling inset over the dot. */
 .ac-dot-ping {
   animation: ac-status-ping var(--ac-pulse-period) infinite;
@@ -325,10 +302,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ac-dot-pulse {
-    animation: none;
-    opacity: 1;
-  }
   .ac-dot-ping {
     animation: none;
     /* The resting frame of a ping is invisible, so hide it outright rather

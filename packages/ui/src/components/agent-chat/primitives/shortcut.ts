@@ -15,8 +15,6 @@ export function isAppleLike(): boolean {
 
 const APPLE_GLYPHS: Record<string, string> = {
   mod: "⌘",
-  cmd: "⌘",
-  meta: "⌘",
   ctrl: "⌃",
   control: "⌃",
   alt: "⌥",
@@ -38,8 +36,6 @@ const APPLE_GLYPHS: Record<string, string> = {
 
 const OTHER_GLYPHS: Record<string, string> = {
   mod: "Ctrl",
-  cmd: "Ctrl",
-  meta: "Win",
   ctrl: "Ctrl",
   control: "Ctrl",
   alt: "Alt",

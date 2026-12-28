@@ -26,7 +26,6 @@ export interface CopyButtonProps {
    */
   reveal?: boolean;
   className?: string;
-  onCopied?: () => void;
 }
 
 /**
@@ -43,8 +42,7 @@ export function CopyButton({
   label = "Copy",
   size = "xs",
   reveal = false,
-  className,
-  onCopied
+  className
 }: CopyButtonProps): React.ReactElement {
   const [copied, setCopied] = React.useState(false);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -76,11 +74,10 @@ export function CopyButton({
         return;
       }
       setCopied(true);
-      onCopied?.();
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
     })();
-  }, [value, onCopied]);
+  }, [value]);
 
   return (
     <ChatIconButton

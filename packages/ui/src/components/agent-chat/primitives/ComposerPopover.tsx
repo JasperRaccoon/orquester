@@ -31,12 +31,9 @@ import { usePortalContainer } from "../../../lib/portal-container";
  * drop the keyboard). A text field in the panel keeps its own arrows; one marked
  * `data-menu-filter` hands Up and Down to the rows it filters.
  *
- * Escape: an open layer while it is up (`useOpenLayer`). The chat's `window`
- * Escape handlers — the shell's and the composer's arm — run in the capture
- * phase before the listener below, so they stand down for it. They used to act
- * under it: with focus in the panel the key stopped the turn (or left the
- * drill-in) and never reached the popover, and with focus on the trigger one
- * Escape did both.
+ * Escape: an open layer while it is up (`useOpenLayer`), because the chat's
+ * `window` Escape handlers run in the capture phase before the listener below
+ * and must stand down for it.
  */
 
 export interface ComposerPopoverTriggerProps {
@@ -190,19 +187,12 @@ export function ComposerPopover({
     [updatePosition]
   );
 
-  // Leaving its thread's tab closes it.
-  //
-  // The Escape gate below keeps a hidden tab's popover from stealing the key,
-  // but it cannot un-strand the panel: this portals out of the tab (to
-  // `document.body` in the app), so a
-  // menu left open in one thread floats over the next one, outside the CSS
-  // class that hides its tab. Closing when the visible chat tab moves AWAY
-  // from its own thread settles that — and only then: in the grid view the
-  // click that opens it also activates its cell, and `MainView` publishes
-  // that activation after this subscription, in the same commit, so closing
-  // on any change shut the menu the moment it opened (micro-fix). Its own
-  // thread is read from where the trigger sits (`ownChatSessionOf`): this
-  // popover serves the composer, the timeline and the banners alike.
+  // Leaving its thread's tab closes it: it portals out of the tab, so it would
+  // float over the next one. Only when the visible chat tab moves AWAY from its
+  // own thread: in the grid view the click that opens it also activates its
+  // cell, and `MainView` publishes that activation after this subscription, in
+  // the same commit. Its own thread is read from where the trigger sits: the
+  // composer, the timeline and the banners share this popover.
   //
   // `setOpenState`, not `close`: returning focus would pull it to a trigger in
   // the tab the user just left.

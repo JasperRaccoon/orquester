@@ -3,7 +3,7 @@ import { Folder, SlidersHorizontal, Sparkles, SquareSlash, Target } from "lucide
 
 import { cn } from "../../../lib/cn";
 import { FileTypeIcon } from "../../../icons/files";
-import { Kbd } from "../primitives";
+import { Kbd } from "../../ui/kbd";
 import type { ComposerMenuItem } from "./composer-menu";
 
 export interface ComposerTokenMenuProps {

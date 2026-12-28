@@ -135,7 +135,7 @@ function DelegateChildLine({ view, recorded }: { view: DelegateChildView; record
           {visual.pulse ? (
             <ActivityPulse size={10} label={visual.label} />
           ) : (
-            <StatusDot tone={visual.tone} size="xs" ping={visual.ping} label={visual.label} />
+            <StatusDot tone={visual.tone} ping={visual.ping} label={visual.label} />
           )}
         </span>
       )}
