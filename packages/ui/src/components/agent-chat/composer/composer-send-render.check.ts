@@ -21,6 +21,7 @@ import { releaseThreadStore } from "../../../lib/agent-chat/store";
 import type { RewindTarget } from "../../../lib/agent-chat/rewind.logic";
 import { OrquesterProvider } from "../../../context/orquester-context";
 import { ChatComposer } from "./ChatComposer";
+import { NO_PENDING_REQUESTS } from "./composer-pending-send";
 import { beginComposerSend } from "./composer-sends";
 
 /**
@@ -77,6 +78,7 @@ function composer(sessionId: string, extra: Record<string, unknown> = {}): strin
         accountLabel: null,
         isTurnActive: false,
         hasPendingRequest: false,
+        pendingRequests: NO_PENDING_REQUESTS,
         queue: [],
         activePlan: null,
         actionableProposedPlan: { id: "plan-1", planMarkdown: "# Implement the fix" },
@@ -145,8 +147,6 @@ const overQuestion = composer("C", {
   pendingRequests: { approvalIds: [], respondingRequestIds: [], hasQuestion: true }
 });
 assert.match(overQuestion, />Sending answers the question above\.</);
-const legacy = composer("C", { hasPendingRequest: true, actionableProposedPlan: null });
-assert.doesNotMatch(legacy, /data-composer-pending-hint/, "not told what the dock holds: no promise");
 
 releaseThreadStore("A");
 releaseThreadStore("B");

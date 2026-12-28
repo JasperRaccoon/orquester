@@ -60,7 +60,7 @@ const GOAL_NO_ANSWER_HINT = "No answer came: the command changed nothing (the go
 
 /**
  * The send preconditions the GUI applies, and the snapshot they were checked on. An open request holds back
- * every message but a `/goal` the host runs itself (`hostGoal`), as the composer's `pendingRequestBlocksSend` has it:
+ * every message but a `/goal` the host runs itself (`hostGoal`):
  * that one starts no turn, so it cannot steer the agent past the request — and pausing or clearing the goal is what a
  * user may want most while an approval waits.
  */

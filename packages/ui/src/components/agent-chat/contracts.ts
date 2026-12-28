@@ -48,12 +48,9 @@ import type { TimelineForkInput } from "./timeline/context";
 import type { ComposerPendingRequests } from "./composer/composer-pending-send";
 
 /**
- * **one** `AgentChatView` instance serves every chat tab in a project.
- * Switching tabs changes props, never the component identity, and the outgoing
- * thread's rows keep painting until the next thread's snapshot lands — so a
- * tab switch never flashes an empty timeline. While that hold is in effect
- * every row callback is a no-op, so a click lands on the thread the user is
- * actually looking at.
+ * MainView mounts one `AgentChatView` per chat tab; switching tabs is
+ * show/hide. While a held timeline paints (a reconnect, or a changed
+ * `session.id`) every row callback is a no-op.
  */
 export interface AgentChatViewProps {
   session: SessionSummary;
@@ -171,9 +168,8 @@ export interface ChatTimelineProps {
   /**
    * A drill-in's agent row as the drill-in knows it: the roster's, else the
    * last one it saw — the roster keeps 100 rows and evicts the oldest settled
-   * ones first (`drillInAgentRow`). Read instead of looking the row up in
-   * `roster`: its kind decides the shell pane and the empty copy. Absent: the
-   * roster's.
+   * ones first (`drillInAgentRow`), so the timeline never looks it up in
+   * `roster`. It decides the empty copy.
    */
   drilledAgent?: RuntimeSubagent | null | undefined;
   /**
@@ -184,7 +180,7 @@ export interface ChatTimelineProps {
   drilledAgentRemembered?: boolean | undefined;
   /**
    * The drill-in is a background shell's: its row says so, or, with no row at
-   * all, its items (`isBackgroundShellItems`). Absent: the drilled row's kind.
+   * all, its items (`isBackgroundShellItems`).
    */
   backgroundShell?: boolean | undefined;
   /** The project directory, so changed-file paths render workspace-relative. */
@@ -289,14 +285,13 @@ export interface ChatComposerProps {
   accountNote?: string | undefined;
   /** A turn is live: Enter steers, Escape interrupts, the primary action is Stop. */
   isTurnActive: boolean;
-  /** Blocks a flush while a card is open; disables submit only without {@link pendingRequests}. */
+  /** A card is open: what the dock holds is {@link pendingRequests}. */
   hasPendingRequest: boolean;
   /**
    * What the dock holds: a send over an approval then redirects the agent and
-   * one over a question answers it (`composer-pending-send.ts`). Absent: any
-   * open card holds a send back.
+   * one over a question answers it (`composer-pending-send.ts`).
    */
-  pendingRequests?: ComposerPendingRequests | undefined;
+  pendingRequests: ComposerPendingRequests;
   queue: QueuedComposerMessage[];
   activePlan: ActivePlanState | null;
   /**
@@ -357,7 +352,7 @@ export interface ChatBannerDockProps {
   }) => void;
   /** Offered only when the request carries `dismissible`. */
   onDismiss: (requestId: string) => void;
-  /** Posts `/interrupt` with no `turnId`. There is no per-row stop. */
+  /** Posts `/interrupt` with no `turnId`: all the thread's background work stops at once. */
   onStopBackgroundWork: () => void;
   /**
    * Text displaced by an answer is carried back into the draft rather than
@@ -377,8 +372,6 @@ export interface ChatBannerDockProps {
  * Without it the roster renders no main row and settled rows never fade.
  */
 export interface AgentRosterMainRow {
-  /** Defaults to "main". The thread title is the tab's job, not the roster's. */
-  title?: string;
   /** A turn is running: the row is in-motion and finished rows stay visible. */
   turnActive: boolean;
   /** A request is waiting on the user — act-now, not in-motion. */
@@ -393,7 +386,6 @@ export interface AgentRosterMainRow {
   /** Thread tokens so far, for the metrics line. */
   tokensUsed: number | null;
   model?: string | null;
-  effort?: string | null;
 }
 
 export interface AgentRosterProps {

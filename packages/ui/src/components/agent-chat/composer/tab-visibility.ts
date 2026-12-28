@@ -59,27 +59,15 @@ export function composerOwnsEscape(input: {
 /**
  * What an Escape the composer's textarea receives does — first match wins:
  *
- * - `"hold"` — a held key's auto-repeat. Holding Escape is one press: the
- *   first keydown closed the menu, yielded to a layer or left the drill-in,
- *   and its repeats — ~500 ms on, with none of those left — used to stop the
- *   turn. Nothing happens, and the double press keeps its count.
- * - `"close-menu"` — the token menu (`@`, `/`, `$`) is showing. It is the
- *   textarea's own, and closing a menu the user just opened must not also
- *   stop the agent, nor count as half of a rewind.
- * - `"yield-to-layer"` — another layer is up. The textarea's React handler
- *   runs before a modal's, a sheet's or a menu's `document` listener (a
- *   composer popover's capture listener stops the key before it gets here),
- *   so it does nothing and the layer closes itself; the double press starts
- *   over. The case that bit: the context meter's panel opens on hover, so it
- *   can be up with the caret in the textarea, and one Escape stopped the turn
- *   AND closed the panel.
- * - `"leave-drill-in"` — a subagent's view is open: back to the
- *   thread, not a stopped agent and not half of Esc Esc. It is the shell's own
- *   precedence (`resolveChatEscape`: the drill-in wins over the interrupt),
- *   which this side used to miss — the composer never knew a child was open,
- *   so typing a steer while watching one and pressing Escape to go back
- *   stopped the parent's turn instead. Stop stays one click away on the
- *   composer's own button.
+ * - `"hold"` — a held key's auto-repeat: one press, and the double press keeps
+ *   its count.
+ * - `"close-menu"` — the token menu (`@`, `/`, `$`) is the textarea's own; not
+ *   half of Esc Esc.
+ * - `"yield-to-layer"` — another layer is up. This handler runs before the
+ *   layer's `document` listener, so it does nothing and the layer closes
+ *   itself; the double press starts over.
+ * - `"leave-drill-in"` — a subagent's view is open: back to the thread, not
+ *   half of Esc Esc. It beats the interrupt, as in `resolveChatEscape`.
  * - `"interrupt"` — a turn is running.
  * - `"rewind-press"` — idle: one half of Esc Esc.
  *

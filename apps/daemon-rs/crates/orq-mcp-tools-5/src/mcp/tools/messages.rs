@@ -98,7 +98,7 @@ fn open_requests(snap: &ThreadSnapshotPayload) -> Option<(String, Map<String, Va
 }
 
 /// The send preconditions the GUI applies, and the snapshot they were checked on. An open request holds back every message
-/// but a `/goal` the host runs itself (`host_goal`), as the composer's `pendingRequestBlocksSend` has it: that one starts no turn, so it
+/// but a `/goal` the host runs itself (`host_goal`): that one starts no turn, so it
 /// cannot steer the agent past the request, and pausing or clearing the goal is what a user may want most while an approval waits.
 async fn ready_to_send(api: &dyn DaemonApi, summary: &SessionSummary, host_goal: bool) -> Result<ThreadSnapshotPayload> {
     let snap = read_thread(api, &summary.id).await?;

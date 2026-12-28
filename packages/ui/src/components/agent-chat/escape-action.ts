@@ -4,11 +4,8 @@
  * twice to jump to a previous message" —
  * which opens the rewind picker).
  *
- * Pure, because the listener that used to hold this logic had no test at all:
- * it is a `window` handler in a package with no DOM, so the only way to pin the
- * rules is to lift the decision out of the event plumbing. The listener keeps
- * the three lines that touch the event; every rule about *whether* to act is
- * here.
+ * Pure: the window listener only touches the event; every rule about whether to
+ * act is here.
  *
  * **The shell and the composer share Escape by scope, never by order.** Two
  * capture-phase `window` listeners for the same key cannot be ordered reliably

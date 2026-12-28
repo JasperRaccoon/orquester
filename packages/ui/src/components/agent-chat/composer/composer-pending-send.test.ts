@@ -96,7 +96,6 @@ const EXTERNAL = {
   text: "Review the current changes",
   reverting: false,
   sending: false,
-  hasPendingRequest: true,
   adapterId: "claude",
   hostParsesGoal: false
 };
@@ -111,8 +110,6 @@ test("another surface's send over an approval redirects too; over a question it 
     text: null,
     notice: PENDING_REQUEST_REASON
   });
-  // Not told what the dock holds: any card holds it back, as before.
-  assert.equal(planExternalSend(EXTERNAL).notice, PENDING_REQUEST_REASON);
 });
 
 test("the rail's Send over an approval is a redirect, sent now even with queueing preferred", () => {
@@ -130,7 +127,7 @@ test("the rail's Send over an approval is a redirect, sent now even with queuein
     text: "Review the current changes",
     declineApprovals: ["req-1", "req-2"]
   });
-  assert.deepEqual(planExternalSubmit({ ...rail, pendingRequests: NO_PENDING_REQUESTS, hasPendingRequest: false }), {
+  assert.deepEqual(planExternalSubmit({ ...rail, pendingRequests: NO_PENDING_REQUESTS }), {
     kind: "queue",
     text: "Review the current changes"
   });
