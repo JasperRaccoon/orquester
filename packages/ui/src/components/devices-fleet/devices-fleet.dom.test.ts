@@ -83,6 +83,7 @@ function stateOf(fleet: ReturnType<typeof fleetFixture>, over: Partial<DevicesSt
 interface FakeApi {
   calls: string[];
   fail: boolean;
+  failActions: boolean;
   state: DevicesStateResponse;
 }
 
@@ -91,6 +92,7 @@ function fakeApi(state: DevicesStateResponse): FakeApi & ApiClient {
   const fake: FakeApi & Record<string, unknown> = {
     calls: [],
     fail: false,
+    failActions: false,
     state,
     connection: { id: "c1" },
     async devicesState() {
@@ -100,6 +102,7 @@ function fakeApi(state: DevicesStateResponse): FakeApi & ApiClient {
     },
     async deviceLeaseActions(leaseId: string) {
       fake.calls.push(`actions:${leaseId}`);
+      if (fake.failActions) throw new Error("connection refused");
       return { leaseId, actions: actions[leaseId] ?? [] };
     },
     deviceHttpRequest: (path: string) => ({ url: `http://daemon.test${path}`, headers: { Authorization: "Bearer t" } }),
@@ -227,6 +230,19 @@ describe("the Devices fleet view", () => {
     assert.equal(card.querySelector("img")?.getAttribute("src"), "blob:frame");
     // Its action log loads once it is on screen.
     assert.ok(api.calls.includes("actions:emulator-5554"));
+    assert.match(card.textContent ?? "", /Tapped @e7 “Add to cart”/);
+  });
+
+  it("a card whose action log did not load says so and loads it when asked", async () => {
+    const api = await connect(stateOf(testFleet()));
+    api.failActions = true;
+    await render(createElement(DevicesFleetView, { thumbnailDeps: thumbnailDeps([]) }));
+    await act(settle);
+    const card = document.querySelector('[data-lease-id="emulator-5554"]')!;
+    assert.doesNotMatch(card.textContent ?? "", /No actions yet/);
+    api.failActions = false;
+    await click([...card.querySelectorAll("button")].find((b) => b.textContent?.includes("Try again"))!);
+    await act(settle);
     assert.match(card.textContent ?? "", /Tapped @e7 “Add to cart”/);
   });
 

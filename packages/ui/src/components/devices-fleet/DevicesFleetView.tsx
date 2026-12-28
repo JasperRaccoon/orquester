@@ -140,13 +140,27 @@ export const DevicesFleetView: React.FC<DevicesFleetViewProps> = ({ thumbnailDep
     if (!devicesStore.getState().leases) load();
   }, [load]);
 
-  // Each card's action log loads once, when it first comes on screen; events extend it after.
+  // Each card's action log loads once, when it first comes on screen; events extend it after. A
+  // failed load is asked again from the card, or when the card comes back on screen.
   const askedActions = React.useRef(new Set<string>());
-  const onVisible = React.useCallback(
+  const [failedActions, setFailedActions] = React.useState<ReadonlySet<string>>(new Set());
+  const loadActions = React.useCallback(
     (leaseId: string) => {
       if (!api || askedActions.current.has(leaseId) || devicesStore.getState().actions[leaseId]) return;
+      const setFailed = (failed: boolean) =>
+        setFailedActions((current) => {
+          if (current.has(leaseId) === failed) return current;
+          const next = new Set(current);
+          if (failed) next.add(leaseId);
+          else next.delete(leaseId);
+          return next;
+        });
       askedActions.current.add(leaseId);
-      void loadDeviceActions(api, leaseId).catch(() => undefined);
+      setFailed(false);
+      loadDeviceActions(api, leaseId).catch(() => {
+        askedActions.current.delete(leaseId);
+        setFailed(true);
+      });
     },
     [api]
   );
@@ -184,11 +198,12 @@ export const DevicesFleetView: React.FC<DevicesFleetViewProps> = ({ thumbnailDep
                         host={group.host}
                         sharers={sharers}
                         chat={chatRef(lease.threadId, sessions, agents)}
-                        lastAction={lastAction(actions[lease.id])}
+                        lastAction={actions[lease.id] ? lastAction(actions[lease.id]) : undefined}
+                        actionsFailed={failedActions.has(lease.id)}
                         thumbnail={thumb.request}
                         thumbnailUnavailable={thumb.unavailable}
                         now={now}
-                        onVisible={onVisible}
+                        loadActions={loadActions}
                         thumbnailDeps={thumbnailDeps}
                       />
                     );

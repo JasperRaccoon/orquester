@@ -28,25 +28,21 @@ function notice(message: string): void {
   useAppStore.getState().setNotice({ title: "Devices", message });
 }
 
-/** Drain (no new leases; destroyed once empty) or take a host back. Resolves false when refused. */
-export async function setHostDraining(api: FleetApi, host: Pick<DeviceHostSummary, "id" | "label">, draining: boolean): Promise<boolean> {
+/** Drain (no new leases; destroyed once empty) or take a host back. */
+export async function setHostDraining(api: FleetApi, host: Pick<DeviceHostSummary, "id" | "label">, draining: boolean): Promise<void> {
   try {
     await api.setDeviceHostDraining(host.id, draining);
-    return true;
   } catch (error) {
     notice(`Could not ${draining ? "drain" : "resume"} ${host.label}: ${boxesErrorText(error)}`);
-    return false;
   }
 }
 
-/** Destroy a rented host (its leases end; their agents get DEVICE_LOST). Resolves false when refused. */
-export async function destroyHost(api: FleetApi, host: Pick<DeviceHostSummary, "id" | "label">): Promise<boolean> {
+/** Destroy a rented host (its leases end; their agents get DEVICE_LOST). */
+export async function destroyHost(api: FleetApi, host: Pick<DeviceHostSummary, "id" | "label">): Promise<void> {
   try {
     await api.destroyDeviceHost(host.id);
-    return true;
   } catch (error) {
     notice(`Could not destroy ${host.label}: ${boxesErrorText(error)}`);
-    return false;
   }
 }
 

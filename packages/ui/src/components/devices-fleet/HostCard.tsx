@@ -47,7 +47,7 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
   const fill = meterFill(host.capacity.used, host.capacity.total);
   const pulse = status.key === "provisioning" || status.key === "stopping";
 
-  const run = async (kind: Exclude<Busy, null>, action: () => Promise<unknown>) => {
+  const run = async (kind: Exclude<Busy, null>, action: () => Promise<void>) => {
     setBusy(kind);
     try {
       await action();
