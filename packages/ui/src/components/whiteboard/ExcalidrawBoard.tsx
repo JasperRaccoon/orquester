@@ -57,7 +57,7 @@ const ExcalidrawBoard: React.FC<{
   onSave: (text: string, force: boolean) => Promise<void>;
   /** Drop this board's edits and load the file as it is now. */
   onReload: () => void;
-  /** This board was closed and its last save failed. */
+  /** This board was closed with edits it did not save. */
   onLostEdits: (message: string) => void;
 }> = ({ initialText, name, theme, active, sync, onSave, onReload, onLostEdits }) => {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
@@ -91,10 +91,22 @@ const ExcalidrawBoard: React.FC<{
     // One save at a time; a change made during it is saved after it.
     while (saving.current) await saving.current;
     const scene = latest.current;
-    if (!sync.current.dirty || !scene || (conflicted.current && !force)) return;
+    if (!sync.current.dirty || !scene) return;
+    const waiting = conflicted.current && !force;
+    if (waiting && mounted.current) return;
     const text = serializeAsJSON(scene.elements, scene.appState, scene.files, "local");
+    const unchanged = text === sync.current.text;
+    if (waiting) {
+      // Closed before the user picked: the edits go with the board.
+      if (!unchanged) onLostEdits(new WhiteboardConflictError().message);
+      return;
+    }
     sync.current.dirty = false;
-    if (text === sync.current.text) return;
+    // An overwrite writes even the text last saved: the file holds another version.
+    if (unchanged && !force) {
+      if (mounted.current) setStatus({ state: "idle" });
+      return;
+    }
     if (mounted.current) setStatus({ state: "saving" });
     const run = onSave(text, force).then(
       () => {
@@ -173,7 +185,8 @@ const ExcalidrawBoard: React.FC<{
           title={status.message}
           onClick={() => {
             sync.current.dirty = true;
-            void flush();
+            // Still in conflict: what failed is the overwrite the user picked.
+            void flush(conflicted.current);
           }}
         >
           Not saved. Try again
