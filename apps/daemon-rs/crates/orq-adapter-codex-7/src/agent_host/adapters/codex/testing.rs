@@ -426,6 +426,9 @@ pub struct MockConfig {
     /// Never answer `initialize`, to exercise the handshake deadline.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hang_on_initialize: Option<bool>,
+    /// The version `initialize` answers; the minimum supported one when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// Exit this many ms after start without answering anything.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_after_ms: Option<i64>,

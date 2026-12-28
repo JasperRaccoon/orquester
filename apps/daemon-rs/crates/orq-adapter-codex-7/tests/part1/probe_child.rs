@@ -79,6 +79,7 @@ async fn a_codex_installed_after_the_host_started_is_found() {
 async fn a_failed_probe_is_not_an_outdated_codex() {
     let mut cleanups = Cleanups::default();
     let dying = cleanups.server(MockConfig { hang_on_initialize: Some(true), exit_after_ms: Some(0), exit_code: Some(1), ..Default::default() });
+    let outdated = cleanups.server(MockConfig { version: Some("0.100.0".into()), ..Default::default() });
     let server = cleanups.server(MockConfig::default());
     let bin = Rc::new(RefCell::new(dying.bin.clone()));
     let fake = create_fake_context(|context| {
@@ -91,6 +92,15 @@ async fn a_failed_probe_is_not_an_outdated_codex() {
     let adapter = cleanups.adapter(&fake).await;
     let start = || adapter.start_session(start_input("t1", system_home(&server.dir)));
 
+    let refusal = start().await.unwrap_err().message().to_string();
+    assert!(refusal.contains("could not be checked on this host: ") && refusal.contains("exited"), "{refusal}");
+
+    // An outdated CLI that was replaced since: its old version says nothing about the one that failed.
+    bin.replace(outdated.bin.clone());
+    let refusal = start().await.unwrap_err().message().to_string();
+    assert!(refusal.contains("codex 0.100.0 is below the required"), "{refusal}");
+    bin.replace(dying.bin.clone());
+    adapter.refresh_snapshot(RefreshSnapshotInput::default()).await.unwrap();
     let refusal = start().await.unwrap_err().message().to_string();
     assert!(refusal.contains("could not be checked on this host: ") && refusal.contains("exited"), "{refusal}");
 

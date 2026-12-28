@@ -290,7 +290,7 @@ function handle(frame) {
   switch (method) {
     case "initialize":
       if (config.hangOnInitialize) return;
-      send({ id, result: { userAgent: "orquester/0.154.0 (test)", codexHome: process.env.CODEX_HOME ?? "/nonexistent", platformFamily: "unix", platformOs: "linux" } });
+      send({ id, result: { userAgent: "orquester/" + (config.version ?? "0.154.0") + " (test)", codexHome: process.env.CODEX_HOME ?? "/nonexistent", platformFamily: "unix", platformOs: "linux" } });
       return;
     case "initialized":
       return;

@@ -183,6 +183,8 @@ export interface MockConfig {
   stderr?: string;
   /** Never answer `initialize`, to exercise the handshake deadline. */
   hangOnInitialize?: boolean;
+  /** The version `initialize` answers; the minimum supported one when absent. */
+  version?: string;
   /** Exit this many ms after start without answering anything. */
   exitAfterMs?: number;
   exitCode?: number;
@@ -684,7 +686,7 @@ function handle(frame) {
   switch (method) {
     case "initialize":
       if (config.hangOnInitialize) return;
-      send({ id, result: { userAgent: "orquester/0.154.0 (test)", codexHome: process.env.CODEX_HOME ?? "/nonexistent", platformFamily: "unix", platformOs: "linux" } });
+      send({ id, result: { userAgent: "orquester/" + (config.version ?? "0.154.0") + " (test)", codexHome: process.env.CODEX_HOME ?? "/nonexistent", platformFamily: "unix", platformOs: "linux" } });
       return;
     case "initialized":
       return;

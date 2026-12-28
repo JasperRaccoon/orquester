@@ -203,19 +203,19 @@ impl CodexAdapter {
 
     /// The minimum-version gate. **Refuses rather than degrades**: an out-of-range CLI is refused with the required version in the
     /// message rather than started and allowed to fail on the first unrecognised frame. A version the CLI answers
-    /// unreadably counts as unsupported; a probe that failed read none, so the refusal is the probe's own error.
+    /// unreadably counts as unsupported. After a failed probe the installed version is unknown, and the refusal is the probe's error.
     async fn assert_version_supported(self: &Rc<Self>) -> Result<()> {
         let snapshot = self.get_snapshot(SnapshotOptions::default()).await?;
         if !snapshot.installed {
             return Err(Error::new(snapshot.message.unwrap_or_else(|| "codex is not installed on this host.".to_owned())));
         }
-        if snapshot.version.is_none() && probe_failed(&snapshot) {
-            return Err(Error::new(format!(
-                "codex could not be checked on this host: {}",
-                snapshot.message.as_deref().unwrap_or("the probe failed")
-            )));
-        }
         if !meets_minimum_version(snapshot.version.as_deref(), MINIMUM_CODEX_VERSION) {
+            if probe_failed(&snapshot) {
+                return Err(Error::new(format!(
+                    "codex could not be checked on this host: {}",
+                    snapshot.message.as_deref().unwrap_or("the probe failed")
+                )));
+            }
             return Err(Error::new(format!(
                 "codex {} is below the required {MINIMUM_CODEX_VERSION}. Update it from Settings → Agents.",
                 snapshot.version.as_deref().unwrap_or("(version unreadable)")

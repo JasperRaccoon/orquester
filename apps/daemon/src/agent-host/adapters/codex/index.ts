@@ -145,18 +145,18 @@ export const createCodexAdapter: AdapterFactory = async (
    * The minimum-version gate. **Refuses rather than degrades**: an
    * out-of-range CLI is refused with the required version in the message
    * rather than started and allowed to fail on the first unrecognised frame.
-   * A version the CLI answers unreadably counts as unsupported; a probe that
-   * failed read none, so the refusal is the probe's own error.
+   * A version the CLI answers unreadably counts as unsupported. After a failed
+   * probe the installed version is unknown, and the refusal is the probe's error.
    */
   const assertVersionSupported = async (): Promise<void> => {
     const snapshot = await getSnapshot();
     if (!snapshot.installed) {
       throw new Error(snapshot.message ?? "codex is not installed on this host.");
     }
-    if (snapshot.version === null && probeFailed(snapshot)) {
-      throw new Error(`codex could not be checked on this host: ${snapshot.message ?? "the probe failed"}`);
-    }
     if (!meetsMinimumVersion(snapshot.version, MINIMUM_CODEX_VERSION)) {
+      if (probeFailed(snapshot)) {
+        throw new Error(`codex could not be checked on this host: ${snapshot.message ?? "the probe failed"}`);
+      }
       throw new Error(
         `codex ${snapshot.version ?? "(version unreadable)"} is below the required ${MINIMUM_CODEX_VERSION}. Update it from Settings → Agents.`
       );

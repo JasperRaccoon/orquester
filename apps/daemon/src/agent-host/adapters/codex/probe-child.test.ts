@@ -92,10 +92,10 @@ describe("codex adapter — the probe's child", () => {
 
   it("a failed probe is not an outdated codex: a start names the failure, and the next one probes again", async () => {
     const dying = writeMockCodexServer({ hangOnInitialize: true, exitAfterMs: 0, exitCode: 1 });
+    const outdated = writeMockCodexServer({ version: "0.100.0" });
     const server = writeMockCodexServer({});
     cleanups.push(() => {
-      rmSync(dying.dir, { recursive: true, force: true });
-      rmSync(server.dir, { recursive: true, force: true });
+      for (const { dir } of [dying, outdated, server]) rmSync(dir, { recursive: true, force: true });
     });
     let bin = dying.bin;
     const { context, abort } = createFakeContext({ resolveBin: () => Promise.resolve(bin) });
@@ -113,6 +113,13 @@ describe("codex adapter — the probe's child", () => {
         modelSelection: { model: "gpt-5.5" }
       });
 
+    await assert.rejects(start(), /could not be checked on this host: .*exited/);
+
+    // An outdated CLI that was replaced since: its old version says nothing about the one that failed.
+    bin = outdated.bin;
+    await assert.rejects(start(), /codex 0\.100\.0 is below the required/);
+    bin = dying.bin;
+    await adapter.refreshSnapshot();
     await assert.rejects(start(), /could not be checked on this host: .*exited/);
 
     bin = server.bin;
