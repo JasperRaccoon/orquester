@@ -457,6 +457,10 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     onFolded: (pose) => logLocalDeviceAction(lease.id, FOLD_WORDS[pose]),
     notReady: NOT_READY
   });
+  // The agent's points are on the display that is lit now; the lease keeps the size it booted with.
+  const litScale = lease.screen?.scale ?? 3;
+  const overlayScreen =
+    isDuo && stream.screenConfig ? { width: stream.screenConfig.width / litScale, height: stream.screenConfig.height / litScale } : lease.screen;
   const toolbarFold: ToolbarFold | null = isDuo
     ? duo.toolbar
     : foldable
@@ -593,7 +597,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
             />
             <DeviceAgentOverlay
               entries={props.actions}
-              screen={lease.screen}
+              screen={overlayScreen}
               orientation={orientation}
               project={(x, y) => viewport.current?.projectPoint(x, y) ?? null}
               active={live}

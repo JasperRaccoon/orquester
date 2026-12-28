@@ -79,7 +79,7 @@ function parseDuoReply(payload: unknown): { requestId: number; ok: boolean; erro
  * serve-sim streams the raw portrait framebuffer even when the simulator is in
  * landscape; map a point in the screen as displayed into that raw space.
  */
-function rawSimulatorPoint(screen: DeviceScreenConfig | null, x: number, y: number): { x: number; y: number } {
+export function rawSimulatorPoint(screen: DeviceScreenConfig | null, x: number, y: number): { x: number; y: number } {
   if (!screen || screen.width > screen.height) return { x, y };
   switch (screen.orientation) {
     case "landscape_left":

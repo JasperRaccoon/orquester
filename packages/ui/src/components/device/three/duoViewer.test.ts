@@ -8,8 +8,8 @@ import {
   PlaneGeometry,
   Texture,
 } from "three";
-import { createDuoViewer } from "./duoViewer.ts";
-import type { DeviceRenderer } from "./types.ts";
+import { createDuoViewer, type DuoViewer } from "./duoViewer.ts";
+import type { DeviceRenderer, DeviceScreenSize } from "./types.ts";
 
 const gpu = { instances: [] as { frames: number }[] };
 
@@ -47,7 +47,7 @@ afterEach(() => {
   gpu.instances.length = 0;
 });
 
-function fixture() {
+function fixture(options: Partial<Parameters<typeof createDuoViewer>[0]> = {}) {
   const pending = new Map<number, FrameRequestCallback>();
   let id = 0;
   const drawImage = mock.fn((_source: unknown, ..._rest: unknown[]) => {});
@@ -81,6 +81,7 @@ function fixture() {
     createRenderer: () => new FakeRenderer() as unknown as DeviceRenderer,
     createEnvironment: () => ({ texture: new Texture(), dispose() {} }),
     loadModel,
+    ...options,
   });
   const draw = () => {
     const callbacks = [...pending.values()];
@@ -144,6 +145,64 @@ it("places the phone by the first screen it learns, also when it was mounted bef
   const expected = await touched(upright);
   assert.ok(expected, "the point is on the display");
   assert.deepEqual(await touched(null, upright), expected);
+});
+
+/** An open phone whose user pinches it to `angle`, which the simulator then reports as `folded`. */
+async function pinched(angle: number, folded: Partial<DeviceScreenSize>, options?: Parameters<typeof fixture>[0]) {
+  const open = { width: 2007, height: 2853, orientation: "landscape_left" as const, screenId: 3, hingeAngle: 180 };
+  const { viewer, draw } = fixture(options);
+  viewer.resize(700, 700, 1);
+  models.resolve({ asset: asset(), dispose() {} });
+  await Promise.resolve();
+  viewer.setScreen(open);
+  draw();
+  assert.equal(viewer.beginHinge(0.5, 0.45), true);
+  viewer.setHingePreview(angle, true);
+  const screen: DeviceScreenSize = { ...open, hingeAngle: angle, ...folded };
+  viewer.setScreen(screen);
+  viewer.setHingePreview(null);
+  draw();
+  return { viewer, draw, screen };
+}
+
+it("turns with the simulator and folds with the toolbar after a pinch as before one", async () => {
+  const held = { width: 2007, height: 2853, orientation: "portrait" as const, screenId: 3, hingeAngle: 120 };
+  const touched = (viewer: DuoViewer, draw: () => void, screen: DeviceScreenSize) => {
+    viewer.setScreen(screen);
+    viewer.frameUpdated(3, { width: 2007, height: 2853 } as HTMLCanvasElement);
+    draw();
+    const point = viewer.screenPoint(0.45, 0.4);
+    viewer.dispose();
+    assert.ok(point, "the point is on the display");
+    return [point.x.toFixed(3), point.y.toFixed(3)];
+  };
+  const fresh = async (screen: DeviceScreenSize) => {
+    const { viewer, draw } = fixture();
+    viewer.resize(700, 700, 1);
+    models.resolve({ asset: asset(), dispose() {} });
+    await Promise.resolve();
+    return touched(viewer, draw, screen);
+  };
+  const turned = await pinched(120, {});
+  assert.deepEqual(touched(turned.viewer, turned.draw, held), await fresh(held));
+  const folded = await pinched(120, {});
+  const half = { ...folded.screen, hingeAngle: 90 };
+  assert.deepEqual(touched(folded.viewer, folded.draw, half), await fresh(half));
+});
+
+it("does not ask a phone pinched shut for the orientation its cover already has", async () => {
+  const onOrientationRequested = mock.fn();
+  const { viewer, draw } = await pinched(
+    0,
+    { width: 1398, height: 2034, screenId: 1, orientation: "portrait" },
+    { onOrientationRequested },
+  );
+  viewer.setInteractionActive(true, "orbit");
+  viewer.orbit(0.05, 0);
+  viewer.setInteractionActive(false, "orbit");
+  draw();
+  assert.equal(onOrientationRequested.mock.callCount(), 0);
+  viewer.dispose();
 });
 
 it("draws only a frame of the display the phone shows, never one left over from the other", async () => {

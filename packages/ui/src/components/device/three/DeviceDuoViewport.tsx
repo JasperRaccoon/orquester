@@ -1,5 +1,6 @@
 // Adapted from T3 Code (MIT, Copyright 2026 T3 Tools Inc.): apps/web/src/components/device/DeviceDuoViewport.tsx
 import { useEffect, useMemo, useRef } from "react";
+import { flushSync } from "react-dom";
 import type { DuoCommand, DuoControlState } from "../stream/duoControl.ts";
 import type { DuoViewer } from "./duoViewer.ts";
 import type { createPhoneInteraction } from "./phoneInteraction.ts";
@@ -94,6 +95,7 @@ export function DeviceDuoViewport(props: {
       interactionRef,
       onInputCancel: bindings.onInputCancel,
       onResetReady: bindings.onResetReady,
+      onProjectReady: bindings.onProjectReady,
       onFrameListener: bindings.onFrameListener,
       onUnavailable: (failure) => latest.current.onUnavailable(failure),
       cancelInput: (viewer) => viewer.cancelInput(),
@@ -112,7 +114,8 @@ export function DeviceDuoViewport(props: {
           contains: (x, y) => !!latest.current.view && viewer.beginHinge(x, y),
           change: (angle) => {
             viewer.setHingePreview(angle ?? latest.current.hingePreview, true);
-            if (angle !== null) command({ control: "angle", value: angle });
+            // Rendered at once: the gesture's end reads the angle asked for, and Safari ends it right away.
+            if (angle !== null) flushSync(() => command({ control: "angle", value: angle }));
           },
         });
         pinchRef.current = pinch;

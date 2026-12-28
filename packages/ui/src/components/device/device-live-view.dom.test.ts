@@ -12,7 +12,7 @@ import { JSDOM } from "jsdom";
 
 import type { DeviceLeaseSummary } from "@orquester/api";
 
-import { IDLE_DUO_CONTROL, type DuoCommand } from "./stream/duoControl";
+import { IDLE_DUO_CONTROL, type DuoCommand, type DuoControlState } from "./stream/duoControl";
 import type { DeviceScreenConfig } from "./stream/types";
 import { browserApis, fakeStreamingFetch, fakeWebSocketClass, restoreBrowserApis, settle } from "./stream/testing/fakes";
 import type { DuoFold } from "./useDuoFold";
@@ -197,6 +197,31 @@ describe("useDuoFold", () => {
     render(createElement(Probe, { screenConfig: { ...inner, supportsHingeAngle: true, hingeAngle: 180 }, in3d: false }));
     act(() => fold.binding.onCommand({ control: "angle", value: 90 }));
     assert.deepEqual([commands, inputs], [[{ control: "angle", value: 90 }], 1]);
+  });
+
+  it("logs a fold of the simulator once it happened, never a refused one", () => {
+    const folded: string[] = [];
+    let fold!: DuoFold;
+    const Probe = ({ duoControl }: { duoControl: DuoControlState }) => {
+      fold = useDuoFold({
+        stream: { screenConfig: { ...inner, supportsHingeAngle: true, hingeAngle: 180 }, inputReady: true, duoControl, controlDuo: () => undefined },
+        in3d: true,
+        onInput: () => undefined,
+        onTouch: () => undefined,
+        onFolded: (pose) => folded.push(pose),
+        notReady: "Waiting"
+      });
+      return null;
+    };
+    const requested: DuoControlState = { requested: { control: "angle", value: 0 }, error: null };
+    render(createElement(Probe, { duoControl: IDLE_DUO_CONTROL }));
+    for (const answer of [{ requested: null, error: "Simulator could not change the hinge angle." }, { requested: null, error: null }]) {
+      act(() => fold.toolbar.onChange("closed"));
+      render(createElement(Probe, { duoControl: requested }));
+      assert.deepEqual(folded, []);
+      render(createElement(Probe, { duoControl: answer }));
+    }
+    assert.deepEqual(folded, ["closed"]);
   });
 });
 

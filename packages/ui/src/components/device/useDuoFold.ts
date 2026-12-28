@@ -29,7 +29,7 @@ export function useDuoFold(options: {
   /** Input reached the device (the user takes control). */
   onInput: () => void;
   onTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
-  /** The toolbar folded the device. */
+  /** The device took a fold the toolbar asked for. */
   onFolded: (pose: DuoPose) => void;
   notReady: string;
 }): DuoFold {
@@ -51,6 +51,13 @@ export function useDuoFold(options: {
     },
     [reported, controlDuo]
   );
+  const asked = React.useRef<DuoPose | null>(null);
+  React.useEffect(() => {
+    if (duoControl.requested || !asked.current) return;
+    // A connection that ends forgets its commands without an error.
+    if (!duoControl.error && latest.current.stream.inputReady) latest.current.onFolded(asked.current);
+    asked.current = null;
+  }, [duoControl]);
   const onRawTouch = React.useCallback<DeviceDuoBinding["onRawTouch"]>((phase, x, y) => latest.current.onTouch(phase, x, y), []);
   const binding = React.useMemo<DeviceDuoBinding>(
     () => ({ modelAngle, control: duoControl, onRawTouch, onCommand }),
@@ -69,8 +76,8 @@ export function useDuoFold(options: {
       const angle = FOLD_ANGLE[next];
       // A stand also tilts the phone: only a pose takes it back upright.
       const standing = pose === "laptop" || pose === "tent";
+      if (reported) asked.current = next;
       onCommand(angle === undefined || standing ? { control: "pose", value: next } : { control: "angle", value: angle });
-      if (reported) options.onFolded(next);
     }
   };
   return { binding, toolbar };

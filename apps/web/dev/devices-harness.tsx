@@ -7,7 +7,7 @@
  *
  *   /dev/devices.html?scene=live-android&theme=dark&layout=dock
  *
- * Scenes: picker, booting-ios, booting-failed, live-android, live-ios, live-fold, live-duo (its
+ * Scenes (`agent` in the query makes the agent act on the Duo): picker, booting-ios, booting-failed, live-android, live-ios, live-fold, live-duo (its
  * simulator reports the hinge and folds), live-duo-plain (it reports none), lost, suspended,
  * no-transport, settings. Layouts: dock (a 460 px rail beside a mock chat), phone (full width).
  * The fake hub paints a mock app screen: Android through the screenshot transport (WebCodecs is
@@ -106,10 +106,10 @@ function paintScreen(width: number, height: number, tick: number, s = width / 40
 }
 
 /** The iPhone Duo's fake simulator: its hinge, the display it shows, and that display's raw frame. */
-const duo = { on: scene.startsWith("live-duo"), reportsHinge: scene === "live-duo", hingeAngle: 180, hingePose: null as string | null, orientation: "landscape_left" };
+const duo = { on: scene.startsWith("live-duo"), reportsHinge: scene === "live-duo", hingeAngle: 180, hingePose: null as string | null, facedown: false, orientation: "landscape_left" };
 const duoConfig = () => ({
-  ...(duo.hingeAngle === 0 ? { width: 1398, height: 2034, screenId: 1, orientation: "portrait" } : { width: 2007, height: 2853, screenId: 3, orientation: duo.orientation }),
-  ...(duo.reportsHinge ? { supportsHingeAngle: true, supportsPhysicalOrientation: false, hingeAngle: duo.hingeAngle, hingePose: duo.hingePose } : {})
+  ...(duo.hingeAngle === 0 || duo.facedown ? { width: 1398, height: 2034, screenId: 1, orientation: "portrait" } : { width: 2007, height: 2853, screenId: 3, orientation: duo.orientation }),
+  ...(duo.reportsHinge ? { supportsHingeAngle: true, supportsPhysicalOrientation: true, hingeAngle: duo.hingeAngle, hingePose: duo.hingePose } : {})
 });
 
 function paintDuo(tick: number): HTMLCanvasElement {
@@ -200,9 +200,12 @@ class FakeSocket extends EventTarget {
     if (bytes && bytes[0] === 0x10) {
       const { requestId, command } = JSON.parse(new TextDecoder().decode(bytes.slice(1))) as { requestId: number; command: { control: string; value: string | number } };
       const angles: Record<string, number> = { closed: 0, open: 180, laptop: 90, book: 90, tent: 80 };
-      duo.hingeAngle = command.control === "pose" ? angles[command.value]! : Number(command.value);
       duo.hingePose = command.control === "pose" ? String(command.value) : null;
-      duo.orientation = command.value === "laptop" ? "portrait" : "landscape_left";
+      duo.facedown = command.value === "facedown" || command.value === "tent";
+      if (command.control !== "physical") {
+        duo.hingeAngle = command.control === "pose" ? angles[command.value]! : Number(command.value);
+        duo.orientation = command.value === "laptop" ? "portrait" : "landscape_left";
+      }
       this.down(0x82, duoConfig());
       this.down(0x90, { requestId, ok: true });
     }
@@ -318,6 +321,7 @@ const api = {
   deviceImageUrl: (path: string) => (scene === "no-transport" ? null : `${location.origin}${path}?token=t`),
   devicesState: async () => ({ enabled: true, hosts, leases, profiles: DEVICE_PROFILES, settings, setupJobs: [] }),
   deviceLeaseActions: async (leaseId: string) => ({ leaseId, actions: actions.filter((entry) => entry.leaseId === leaseId) }),
+  deviceForwards: async () => ({ forwards: [] }),
   setDeviceController: async (leaseId: string, controller: "agent" | "user") => {
     const current = devicesStore.getState().leases?.find((entry) => entry.id === leaseId);
     return { lease: { ...current!, controller } };
@@ -393,8 +397,8 @@ useAppStore.setState({
 });
 devicesStore.setState({ enabled: true, hosts, leases, profiles: DEVICE_PROFILES, settings, setupJobs: {}, pool: null, actions: {} });
 
-// The agent keeps acting on the Android device: taps, swipes and typing for the overlay.
-if (scene === "live-android" || scene === "live-fold") {
+// The agent keeps acting on the device: taps, swipes and typing for the overlay.
+if (scene === "live-android" || scene === "live-fold" || (duo.on && params.has("agent"))) {
   const script: Array<Omit<DeviceActionEntry, "id" | "at" | "leaseId">> = [
     { actor: "agent", kind: "tap", summary: "Tapped @e7 “Search destinations”", target: "@e7 Search destinations", point: { x: 206, y: 150 }, ok: true },
     { actor: "agent", kind: "type", summary: "Typed “Lisbon”", point: { x: 206, y: 150 }, ok: true },
@@ -403,7 +407,7 @@ if (scene === "live-android" || scene === "live-fold") {
     { actor: "agent", kind: "press", summary: "Pressed back", ok: true }
   ];
   let step = 0;
-  const leaseId = scene === "live-fold" ? "lease-fold" : "lease-android";
+  const leaseId = leases[0]!.id;
   setInterval(() => {
     const next = script[step % script.length]!;
     step += 1;

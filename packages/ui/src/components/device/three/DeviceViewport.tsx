@@ -59,7 +59,7 @@ export interface DeviceViewportHandle {
   readonly cancelInput: () => void;
   /**
    * Where a point on the screen as seen (0..1, the `onTouch` space) shows now, in CSS pixels from
-   * the viewport's top-left; null before a frame, or when the 3D scene cannot project (foldables).
+   * the viewport's top-left; null before a frame, or when the 3D scene cannot project (Android foldables).
    * For drawing over the device (the Device panel's agent overlay).
    */
   readonly projectPoint: (x: number, y: number) => { x: number; y: number } | null;

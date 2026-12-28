@@ -29,6 +29,7 @@ import { createDeviceMotion } from "./deviceMotion.ts";
 import { duoViewSnaps, nearestDuoView, type DuoRestFace } from "./duoSnap.ts";
 import { createRenderScheduler } from "./renderScheduler.ts";
 import type { DeviceRenderer, DeviceScreenSize } from "./types.ts";
+import { rawSimulatorPoint } from "../stream/serveSimInput.ts";
 import type { DuoPose } from "../stream/types.ts";
 import { duoScreenSettled, type DuoPanelId } from "./duoControl.ts";
 
@@ -44,6 +45,8 @@ export interface DuoViewer {
     y: number,
     captured?: boolean,
   ) => { x: number; y: number } | null;
+  /** Where a point of the lit display as seen (0..1) shows, 0..1 of the canvas; null when it does not. */
+  readonly projectPoint: (x: number, y: number) => { x: number; y: number } | null;
   readonly orbit: (x: number, y: number) => void;
   readonly beginHinge: (x: number, y: number) => boolean;
   readonly resetPose: () => void;
@@ -336,9 +339,15 @@ export function createDuoViewer(options: {
       requestedOrientation = null;
       screen = next;
       const changedPose = next?.hingePose && next.hingePose !== previous?.hingePose;
-      const folding = hingeLeaf !== null && !changedPose;
       const angleBefore = previous?.hingeAngle ?? (previous?.screenId === 1 ? 0 : 180);
       const angleAfter = next?.hingeAngle ?? (next?.screenId === 1 ? 0 : 180);
+      const turned = next?.orientation !== previous?.orientation;
+      // A finished pinch still holds the body where it was; a later fold or turn places the phone anew.
+      const pinchOver =
+        previewAngle === null &&
+        !!next &&
+        (angleBefore !== angleAfter || (turned && !changedDisplay && duoScreenSettled(next)));
+      const folding = hingeLeaf !== null && !changedPose && !pinchOver;
       if (!next || folding || changedPose) foldPending = false;
       else if (previous && angleBefore !== angleAfter) foldPending = true;
       const landedFold = foldPending && !!next && duoScreenSettled(next) && !ownedHandoff;
@@ -347,7 +356,7 @@ export function createDuoViewer(options: {
         !foldPending &&
         next?.screenId === previous?.screenId &&
         next?.hingeAngle === previous?.hingeAngle &&
-        next?.orientation !== previous?.orientation;
+        turned;
       const leftPhysicalPose =
         rotated &&
         !ownedRotation &&
@@ -361,12 +370,12 @@ export function createDuoViewer(options: {
       }
       // A command reply/config confirms hinge state. Display identity, never an angle heuristic, owns input.
       targetAngle = previewAngle ?? next?.hingeAngle ?? (next?.screenId === 1 ? 0 : 180);
-      if (
+      const placed =
         firstPose ||
         changedPose ||
         landedFold ||
-        (rotated && !ownedRotation && !ownedHandoff && !folding)
-      ) {
+        (rotated && !ownedRotation && !ownedHandoff && !folding);
+      if (placed) {
         hingeLeaf = null;
         viewOrientation = next?.orientation ?? null;
         const poseAngle = presentationAngle;
@@ -400,7 +409,9 @@ export function createDuoViewer(options: {
         orbit.setPose(targetPresentation, performance.now(), firstPose);
         // Without a screen the phone only waits: the first one to come places it.
         firstPose = !next;
-      } else if (
+      } else if (next && (changedDisplay || turned)) viewOrientation = next.orientation;
+      if (
+        !placed &&
         next &&
         changedDisplay &&
         !ownedHandoff &&
@@ -515,6 +526,13 @@ export function createDuoViewer(options: {
         return null;
       applyPose();
       return model?.screenPoint(x, y, camera, screen, readyKey, captured) ?? null;
+    },
+    projectPoint(x, y) {
+      // No picture is drawn for this screen: the lit display is folded away, or changing.
+      if (disposed || !screen || !readyKey || readyKey !== duoDisplayKey(screen)) return null;
+      applyPose();
+      const raw = rawSimulatorPoint(screen, x, y);
+      return model?.viewPoint(screen.screenId === 1 ? 1 : 3, raw.x, raw.y, camera) ?? null;
     },
     cancelInput() {
       hingeLeaf = null;
