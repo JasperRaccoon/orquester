@@ -1195,7 +1195,9 @@ async function defaultProbeHome(appdir: string, adapter: AgentAdapterId): Promis
   if (family === null) return null;
   let accountId: string | null | undefined;
   try {
-    accountId = parseAgentAccounts(JSON.parse(await readFile(agentAccountsFile(appdir), "utf8")) as unknown).defaults[family];
+    // Only the defaults: an account record this version cannot use must not hide them.
+    const { defaults } = JSON.parse(await readFile(agentAccountsFile(appdir), "utf8"));
+    accountId = parseAgentAccounts({ defaults }).defaults[family];
   } catch {
     return null;
   }
