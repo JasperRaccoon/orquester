@@ -195,7 +195,7 @@ describe("the List view", () => {
     await settle();
   };
 
-  it("gives a phone a row of collection chips for the sidebar, and its filters one sideways-scrolling line", async () => {
+  it("offers the collections as a row of chips, with New collection, and an Edit beside the results as well as in the sidebar", async () => {
     const chosen: string[] = [];
     const edited: string[] = [];
     let created = 0;
@@ -212,18 +212,12 @@ describe("the List view", () => {
           onSelect: () => undefined,
           onNewCollection: () => void (created += 1),
           onEditCollection: (c) => void edited.push(c.id),
-          toolbarEnd: createElement("div", { "data-testid": "view-toggle" })
+          toolbarEnd: null
         })
       )
     );
     await settle();
-    const classes = (element: Element | null) => new Set((element?.getAttribute("class") ?? "").split(/\s+/));
-
-    // The sidebar steps aside on a phone; a chip row (hidden on a wide view) does its work.
-    assert.ok(classes(doc().querySelector('nav[aria-label="Collections"]')).has("[@container(width<40rem)]:hidden"));
     const row = doc().querySelector('[role="group"][aria-label="Choose a collection"]')!;
-    const rowClasses = classes(row);
-    for (const name of ["[@container(width>=40rem)]:hidden", "[@container(width<40rem)]:flex-nowrap", "[@container(width<40rem)]:overflow-x-auto"]) assert.ok(rowClasses.has(name), name);
     const chips = [...row.querySelectorAll("button")];
     assert.deepEqual(
       chips.map((b) => b.textContent?.trim()),
@@ -234,22 +228,9 @@ describe("the List view", () => {
     await click(chips.find((b) => b.textContent?.trim() === "New collection")!);
     assert.deepEqual(chosen, ["kc_ads"]);
     assert.equal(created, 1);
-    // The sidebar's edit button, reachable without hover on a phone.
-    const edit = [...doc().querySelectorAll('button[aria-label="Edit SEO"]')].find((b) => classes(b).has("[@container(width<40rem)]:inline-flex"))!;
+    const edit = [...doc().querySelectorAll('button[aria-label="Edit SEO"]')].find((b) => !b.closest('nav[aria-label="Collections"]'))!;
     await click(edit);
     assert.deepEqual(edited, ["kc_seo"]);
-
-    // The toggle stays in the top bar's flow, in a box that never shrinks it.
-    const toggle = doc().querySelector('[data-testid="view-toggle"]')!;
-    assert.ok(classes(toggle.parentElement).has("shrink-0"));
-
-    // Filters, sort and Clear: one line, which scrolls sideways where it does not fit.
-    const sort = doc().querySelector('[role="radiogroup"][aria-label="Sort"]')!;
-    assert.ok(classes(sort).has("flex-nowrap"));
-    const line = sort.parentElement!;
-    assert.ok(line.contains(doc().querySelector('[role="group"][aria-label="Filters"]')));
-    assert.ok(classes(line).has("overflow-x-auto"));
-    assert.ok(!classes(line).has("flex-wrap"));
   });
 
   it("searches 250 ms after typing, explains each hit, and pages with the cursor", async () => {

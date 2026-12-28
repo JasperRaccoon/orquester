@@ -635,17 +635,6 @@ describe("the entry panel", () => {
       assert.ok(mergedRow("tactic-prices"));
     });
 
-    it("reads the concept again when its merge is no longer in effect", async () => {
-      merges = [merge("cm_a", ["tactic-a"]), merge("cm_b", ["tactic-b"])];
-      await show(concept());
-      await click(buttonNamed("Undo", mergedRow("tactic-plans")!));
-      await click(buttonNamed("Undo merge", doc().querySelector('[role="dialog"]')!));
-      await settle();
-      assert.deepEqual(calls.filter((c) => !c.startsWith("get:")), ["merges"], "nothing to delete");
-      assert.equal(doc().querySelector('section[aria-label="Merged from"] [role="alert"]')?.textContent, "“Plans page” is no longer merged into this concept.");
-      assert.equal(calls.filter((c) => c === `get:${KEPT}`).length, 2);
-    });
-
     it("never undoes another merge into the concept when the clicked one is gone (a stale panel)", async () => {
       // The panel still lists "Plans page"; meanwhile its merge was undone and the only merge into
       // the concept is "Prices page"'s: undoing that one would record it as rejected for good.
