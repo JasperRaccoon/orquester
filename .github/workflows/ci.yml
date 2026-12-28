@@ -75,6 +75,12 @@ jobs:
           version="$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)"
           rustup toolchain install "$version" --profile minimal --no-self-update
           rustup default "$version"
+      # What some tests need of the machine: the modules of the Go agent they build (they download nothing
+      # themselves), and the sandbox of Chrome, which Ubuntu 24.04 refuses to programs it has no profile for.
+      - name: Go modules and Chrome
+        run: |
+          (cd apps/box-agent && go mod download)
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
       # ORQ_RS_GATE: not through scripts/x, whose shared target dirs are for a machine with many checkouts.
       - name: Test
         working-directory: apps/daemon-rs
@@ -82,7 +88,12 @@ jobs:
           ORQ_RS_GATE: 1
           CARGO_INCREMENTAL: 0
           CARGO_PROFILE_DEV_DEBUG: 0
-        run: scripts/gate "$RUNNER_TEMP/logs" 4 --part ${{ matrix.part }}/4
+        run: |
+          # GitHub's runner leaves files of its own open in here, and a test looks at which ones a program gets.
+          for fd in $(ls /proc/$$/fd); do
+            if [ "$fd" -gt 2 ] && [ "$fd" -ne 255 ]; then eval "exec $fd>&-"; fi
+          done
+          scripts/gate "$RUNNER_TEMP/logs" 4 --part ${{ matrix.part }}/4
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
