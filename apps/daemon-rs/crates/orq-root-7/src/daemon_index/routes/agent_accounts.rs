@@ -9,7 +9,7 @@ use orq_root_4::agent_account_paths::AgentAccountError;
 use orq_root_4::agent_accounts::ImportAccountInput;
 use orq_root_4::claude_oauth_link::ClaudeLinkErrorCode;
 use orq_root_4::device_link::{DeviceLinkErrorCode, DeviceLinkService};
-use orq_root_5::agent_account_removal::{AccountReleaseDeps, AccountReleaseOutcome, release_account_for_removal};
+use orq_root_5::agent_account_removal::{AccountReleaseDeps, account_still_in_use_error, release_account_for_removal};
 use rt::json::Value;
 use rt::path::join;
 use rt::{Error, Result, crypto, env, json, str16};
@@ -107,7 +107,8 @@ async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     let id = request.param("id");
     let sessions = present(&ctx.services.sessions, "list")?;
     let accounts = accounts(&ctx, "list")?;
-    // Idle chats on the account move to another one first; a working session refuses the removal.
+    // Idle chats on the account move to another one first; a working session or an open terminal tab refuses
+    // the removal.
     if let Some(agent_chat) = ctx.services.agent_chat.clone() {
         let deps = AccountReleaseDeps {
             sessions: sessions.list(None),
@@ -121,18 +122,16 @@ async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
             }),
             new_command_id: Rc::new(crypto::random_uuid),
         };
-        if let AccountReleaseOutcome::Refused { error } = release_account_for_removal(id, &deps).await {
+        if let Err(error) = release_account_for_removal(id, &deps).await {
             return refuse(&reply, 409, &error);
         }
     }
     // A session still running under the account would write its next line into the deleted home and re-create it as an orphan, so it goes
     // first.
     if sessions.live_account_ids().contains(id) {
-        let users = sessions.list(None).into_iter().filter(|session| session.account_id.as_deref() == Some(id));
-        let titles: Vec<String> = users.map(|session| format!("\"{}\"", session.title)).collect();
-        let used_by = if titles.is_empty() { "an open tab".to_owned() } else { titles.join(", ") };
-        let which = if titles.len() == 1 { "that tab" } else { "those tabs" };
-        return refuse(&reply, 409, &format!("This account is still in use by {used_by}. Close {which} first, then remove it."));
+        let listed = sessions.list(None);
+        let using = listed.iter().filter(|session| session.account_id.as_deref() == Some(id));
+        return refuse(&reply, 409, &account_still_in_use_error(using));
     }
     settle(&reply, accounts.remove_account(id).await.map(|()| json!({ "ok": true })))
 }

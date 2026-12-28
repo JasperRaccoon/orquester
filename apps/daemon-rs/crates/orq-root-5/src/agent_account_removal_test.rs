@@ -30,7 +30,7 @@ fn defaults(claude: &str, codex: Option<&str>) -> AgentAccountDefaults {
 }
 
 /// The outcome, and the switches made: `(session, account)`.
-async fn run(id: &str, sessions: Vec<SessionSummary>, accounts: Vec<AgentAccount>, defaults: AgentAccountDefaults) -> (AccountReleaseOutcome, Vec<(String, String)>) {
+async fn run(id: &str, sessions: Vec<SessionSummary>, accounts: Vec<AgentAccount>, defaults: AgentAccountDefaults) -> (std::result::Result<(), String>, Vec<(String, String)>) {
     let switches = Rc::new(RefCell::new(Vec::new()));
     let (seen, n) = (switches.clone(), Cell::new(0));
     let deps = AccountReleaseDeps {
@@ -59,9 +59,24 @@ async fn a_working_chat_refuses_the_removal_and_moves_no_chat() {
         chat("waiting", "a", SessionActivityState::Waiting, Some(SessionAttention::NeedsInput)),
     ];
     let (outcome, switches) = run("a", sessions, vec![account("a"), account("b")], defaults("b", None)).await;
-    let AccountReleaseOutcome::Refused { error } = outcome else { panic!("{outcome:?}") };
+    let error = outcome.unwrap_err();
     assert!(re!(r#"still working: "working"\. "#).test(&error), "{error}");
     assert_eq!(switches, vec![]);
+}
+
+/// "an open terminal tab refuses the removal and moves no chat, a finished one does not"
+#[rt::test]
+async fn an_open_terminal_tab_refuses_the_removal_and_moves_no_chat() {
+    let accounts = vec![account("a"), account("b")];
+    let terminal = SessionSummary { kind: RegistryKind::Agent, ..idle("terminal", "a") };
+    let (outcome, switches) = run("a", vec![idle("idle", "a"), terminal.clone()], accounts.clone(), defaults("b", None)).await;
+    assert_eq!(outcome, Err("This account is still in use by \"terminal\". Close that tab first, then remove it.".to_owned()));
+    assert_eq!(switches, vec![]);
+
+    let finished = SessionSummary { status: SessionStatus::Exited, ..terminal };
+    let (outcome, switches) = run("a", vec![idle("idle", "a"), finished], accounts, defaults("b", None)).await;
+    assert!(outcome.is_ok());
+    assert_eq!(switches, pairs(&[("idle", "b")]));
 }
 
 /// "idle chats move to the agent's default, or another signed-in account when the removed one is the default"

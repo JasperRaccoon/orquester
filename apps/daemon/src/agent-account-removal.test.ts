@@ -55,6 +55,20 @@ test("a chat whose status light reads working refuses the removal and moves no c
   assert.deepEqual(h.switches, []);
 });
 
+test("an open terminal tab refuses the removal and moves no chat, a finished one does not", async () => {
+  const accounts = { accounts: [account("a"), account("b")], defaults: { claude: "b", codex: null, grok: null } };
+  const open = harness([chat("idle", "a"), chat("terminal", "a", { kind: "agent" })], accounts);
+  assert.deepEqual(await open.run("a"), {
+    ok: false,
+    error: 'This account is still in use by "terminal". Close that tab first, then remove it.'
+  });
+  assert.deepEqual(open.switches, []);
+
+  const finished = harness([chat("idle", "a"), chat("terminal", "a", { kind: "agent", status: "exited" })], accounts);
+  assert.equal((await finished.run("a")).ok, true);
+  assert.deepEqual(finished.switches, [{ sessionId: "idle", accountId: "b" }]);
+});
+
 test("idle chats move to the agent's default, or another signed-in account when the removed one is the default", async () => {
   const sessions = [chat("one", "a"), chat("two", "a"), chat("other", "b")];
   const accounts = [account("a"), account("stale", { needsReauth: true }), account("b"), account("c")];
