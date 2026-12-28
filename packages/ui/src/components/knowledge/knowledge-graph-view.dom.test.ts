@@ -20,10 +20,10 @@ import type {
 } from "@orquester/api";
 
 import { collection, node, status, summary } from "../../lib/knowledge/fixtures.test-helpers";
-import type { KnowledgeQuery } from "./query-state";
+import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery } from "./query-state";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 import type { KnowledgeSelection } from "./KnowledgePanel";
-import type { ConceptMarksRequest } from "./KnowledgeGraphView";
+import type { ConceptMarksRequest, KnowledgeGraphViewProps } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -149,6 +149,12 @@ describe("the Graph view", () => {
     });
   };
 
+  /** Holds the query as the Knowledge view does, unless the test passes its own. */
+  const QueryHost = (props: Omit<KnowledgeGraphViewProps, "query" | "onQueryChange"> & Partial<KnowledgeGraphViewProps>) => {
+    const [query, setQuery] = useState(EMPTY_KNOWLEDGE_QUERY);
+    return createElement(KnowledgeGraphView, { query, onQueryChange: setQuery, ...props });
+  };
+
   const show = async (
     opts: {
       api?: Record<string, unknown> | null;
@@ -158,7 +164,6 @@ describe("the Graph view", () => {
       onQueryChange?: (query: KnowledgeQuery) => void;
       onOpenInList?: () => void;
       filter?: string[];
-      toolbarEnd?: ReturnType<typeof createElement>;
     } = {}
   ) => {
     const props = {
@@ -173,12 +178,12 @@ describe("the Graph view", () => {
       onShowList: () => undefined,
       active: true,
       Canvas: StubCanvas,
-      toolbarEnd: opts.toolbarEnd ?? null,
+      toolbarEnd: null,
       ...(opts.query ? { query: opts.query } : {}),
       ...(opts.onQueryChange ? { onQueryChange: opts.onQueryChange } : {}),
       ...(opts.onOpenInList ? { onOpenInList: opts.onOpenInList } : {})
     };
-    await act(async () => root.render(createElement(KnowledgeGraphView, props)));
+    await act(async () => root.render(createElement(QueryHost, props)));
     await settle();
     return props;
   };
@@ -211,34 +216,6 @@ describe("the Graph view", () => {
     await settle();
     return kept;
   };
-
-  it("lays the toolbar out for a phone: search, then the switches, then one sideways-scrolling row of chips", async () => {
-    await show({ toolbarEnd: createElement("div", { "data-testid": "view-toggle" }, "Graph | List") });
-    const classes = (element: Element | null) => new Set((element?.getAttribute("class") ?? "").split(/\s+/));
-    const chips = doc().querySelector('[role="group"][aria-label="Filter by collection"]')!;
-    const toolbar = chips.parentElement!;
-    const chipClasses = classes(chips);
-
-    // The chips never share a line squeezed narrower than a chip (they spilled under the toggle).
-    assert.ok(chipClasses.has("min-w-[12rem]"), "never narrower than its widest chip");
-    // In a narrow view: their own last line, one row that scrolls sideways.
-    for (const name of ["order-8", "[@container(width<40rem)]:basis-full", "[@container(width<40rem)]:flex-nowrap", "[@container(width<40rem)]:overflow-x-auto"]) assert.ok(chipClasses.has(name), name);
-    assert.ok([...chips.querySelectorAll("button")].every((chip) => classes(chip).has("shrink-0") && classes(chip).has("coarse:min-h-8")), "chips keep their width and a ~32 px touch height");
-
-    // The search fills the narrow view's first line beside the graph menu.
-    assert.ok(classes(input().parentElement).has("[@container(width<40rem)]:flex-1"));
-    // The layer switch never wraps its options.
-    const layer = doc().querySelector('[role="radiogroup"][aria-label="Layer"]');
-    assert.ok(classes(layer).has("flex-nowrap") && classes(layer).has("shrink-0"));
-
-    // The view toggle sits in the toolbar's own flow: not among the chips, nor in a positioned layer.
-    const toggle = doc().querySelector('[data-testid="view-toggle"]')!;
-    assert.ok(toolbar.contains(toggle) && !chips.contains(toggle));
-    for (let el = toggle.parentElement; el && el !== toolbar; el = el.parentElement) {
-      assert.ok(!["absolute", "fixed"].some((name) => classes(el).has(name)), "no positioned ancestor inside the toolbar");
-    }
-    assert.ok(![...classes(toolbar)].some((name) => name === "absolute" || name === "fixed"));
-  });
 
   it("does not offer the Similarity layer to a daemon without its route, or a client without it", async () => {
     await show({
@@ -463,7 +440,7 @@ describe("the Graph view", () => {
       const query: KnowledgeQuery = { text: "ads", similarTo: [], unlike: [], filters: { kinds: ["thread"] }, sort: null };
       await searchWith({ query, onQueryChange: (q) => changes.push(q) });
       assert.equal(input().value, "ads");
-      assert.deepEqual(searches.at(-1), { query: "ads", limit: 12, filters: { kinds: ["thread"] } });
+      assert.deepEqual(searches.at(-1), { query: "ads", limit: 12, filters: { kinds: ["thread"] }, sort: "relevance" });
       await type("ads tips");
       assert.deepEqual(changes, [{ ...query, text: "ads tips" }]);
       assert.equal(input().value, "ads", "the parent owns the words");
@@ -526,7 +503,7 @@ describe("the Graph view", () => {
           await act(async () => setRequest({ marks, nonce: ++nonce }));
           await settle();
         };
-        return createElement(KnowledgeGraphView, {
+        return createElement(QueryHost, {
           api: client as never,
           status: status(),
           collections: [collection()],

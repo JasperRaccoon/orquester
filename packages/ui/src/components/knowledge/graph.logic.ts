@@ -179,8 +179,6 @@ export function searchSummary(hits: readonly KnowledgeSearchHit[], onCanvas: Rea
 // The similarity layer
 // ---------------------------------------------------------------------------
 
-export { isMissingRoute } from "../../lib/knowledge/store";
-
 /** What the canvas draws: concepts and their relations, or entries joined by meaning. */
 export type GraphLayer = "concepts" | "similarity";
 /** How the similarity layer colours its entries. */
