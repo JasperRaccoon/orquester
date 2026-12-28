@@ -62,9 +62,6 @@ const LATEST_SIZE: usize = 32;
 const BACKGROUND_REDRAW_MS: i64 = 5 * 60_000;
 /// Background draws remembered for [`BACKGROUND_REDRAW_MS`] (the least recent go first).
 const BACKGROUND_DRAWS_MAX: usize = 256;
-/// How the graph's clusters and labels are made; part of the cache key, so a daemon never serves a graph drawn by an older rule. Bump it whenever
-/// clustering or labelling changes.
-const GRAPH_ALGORITHM: &str = "communities-v3";
 /// The exponent on a cluster edge's rescaled similarity (`cluster_weight`): squaring widens the gap between a close neighbour and a loose one, which
 /// the narrow cone of e5-style models (any two entries at 0.73–0.99) otherwise flattens.
 const CLUSTER_WEIGHT_POWER: i32 = 2;
@@ -72,13 +69,10 @@ const CLUSTER_WEIGHT_POWER: i32 = 2;
 /// the many loose links between neighbouring topics outweigh the close ones within them and modularity merges the topics (126 real entries: SEO,
 /// marketing playbooks and pricing as one cluster of 51); with 4 they separate.
 const CLUSTER_NEIGHBOURS: usize = 4;
-/// A community of more than max(`CLUSTER_SPLIT_MIN`, `CLUSTER_SPLIT_SHARE` of the drawn entries) is found again over its own links, and split when
-/// less than `CLUSTER_SPLIT_MAX_ACROSS` of its link weight runs between the parts found. Surveys (a synthesis, a map or audit note:
-/// `is_survey_entry`) are left out of the links and join a cluster after: close to every topic they survey, they glued the topics together. Without
-/// them modularity still merges the research notes, which share a style, into one community (126 real entries: teardowns, Instagram, SEO content and
-/// landing pages as one of 39 with its surveys): its resolution limit, which a pass over the community alone does not have. Its parts share 35% of its
-/// link weight (teardowns 9, SEO content 9, growth 9 and 5 more); the 34 App Store rule notes' parts share 49%, one topic kept whole. A global
-/// resolution above 1 split both, and the small groups of a small base too.
+/// A community of more than max(`CLUSTER_SPLIT_MIN`, `CLUSTER_SPLIT_SHARE` of the drawn entries) is found again over its own links (on the whole graph
+/// modularity's resolution limit merges topics), and split when less than `CLUSTER_SPLIT_MAX_ACROSS` of its link weight runs between the parts found.
+/// Measured on 126 real entries: the parts of merged topics share 35% of it, those of one topic 49%; a global resolution above 1 split both, and
+/// small groups too.
 const CLUSTER_SPLIT_MIN: usize = 12;
 const CLUSTER_SPLIT_SHARE: f64 = 0.2;
 const CLUSTER_SPLIT_MAX_ACROSS: f64 = 0.4;
@@ -755,7 +749,7 @@ impl KnowledgeSimilarity {
                 .take(KNOWLEDGE_DUPLICATES_MAX)
                 .map(|n| match candidates.get(&n.meta.id) {
                     Some(found) => to_wire(found),
-                    // Past the 8 nearest and no candidate otherwise (TS throws a TypeError there): shown for its meaning.
+                    // Past the 8 nearest and no candidate otherwise: shown for its meaning.
                     None => to_wire(&Candidate { similarity: Some(n.similarity), ..Candidate::new(n.meta.clone()) }),
                 })
                 .collect(),
@@ -1068,7 +1062,7 @@ impl KnowledgeSimilarity {
     /// found again over its own links ([`CLUSTER_SPLIT_MIN`]), each survey then joining the one its top-4 weigh most in; largest first, labelled and
     /// given their concepts by `cluster_labels`. Every edge carries the concepts its two entries share; two drawn entries that contradict each other
     /// (`find_contradictions`) are joined by an edge marked `contradicts` (added, not part of the forest, when they were not neighbours). Cached per
-    /// algorithm, scope, k, index generation, graph revision, pair checks and drawn entries (which `limit` decides); yields to the event loop while it
+    /// scope, k, index generation, graph revision, pair checks and drawn entries (which `limit` decides); yields to the event loop while it
     /// computes. Dropping the future does not stop a computation others share.
     pub async fn graph(&self, query: KnowledgeSimilarityGraphOptions, scope: &KnowledgeScope) -> KnowledgeSimilarityGraphResponse {
         let store = &self.options.store;
@@ -1091,7 +1085,6 @@ impl KnowledgeSimilarity {
             fingerprint.push(format!("{}\0{}\0{}\u{1}", meta.id, meta.updated_at, meta.title));
         }
         let key = json::stringify(&json!([
-            GRAPH_ALGORITHM,
             scope_key(scope),
             k,
             vectors.index.model_id(),

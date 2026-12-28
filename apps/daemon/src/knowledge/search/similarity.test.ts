@@ -174,6 +174,21 @@ test("at most 8 similar entries, best first; at most 3 duplicates", () => {
   assert.deepEqual(ids(possibleDuplicates), [ke("n1"), ke("n2"), ke("n3")]);
 });
 
+test("a possible duplicate past the 8 nearest is listed for its meaning", () => {
+  const s = setup();
+  s.put("a", []);
+  s.index.set(ke("a"), axis(DIMS, 0));
+  for (let i = 1; i <= 8; i += 1) {
+    s.put(`n${i}`, [], {}, Array.from({ length: 20 }, (_, w) => `topic${i}word${w}`).join(" "));
+    s.index.set(ke(`n${i}`), around(DIMS, 0, i, 0.97));
+  }
+  s.put("repost", []);
+  s.index.set(ke("repost"), around(DIMS, 0, 9, 0.96));
+  const { similar, possibleDuplicates } = s.similarity.forEntry(ke("a"), s.all);
+  assert.ok(!ids(similar).includes(ke("repost")));
+  assert.deepEqual(possibleDuplicates.map((x) => [x.entry.id, x.similarity, x.reasons]), [[ke("repost"), 0.96, [{ kind: "meaning", similarity: 0.96 }]]]);
+});
+
 test("possible duplicates and near-duplicates on save are near-copies: close in meaning is not enough", () => {
   const s = setup();
   const guide = "Buy a used iPhone, factory reset it, set the region to the United States, then warm the account up for two days before you post anything.";

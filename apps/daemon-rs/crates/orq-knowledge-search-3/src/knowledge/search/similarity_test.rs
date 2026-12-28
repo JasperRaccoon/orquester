@@ -200,6 +200,27 @@ async fn at_most_8_similar_and_3_duplicates() {
     assert_eq!(names(&possible_duplicates), ["n1", "n2", "n3"]);
 }
 
+/// a possible duplicate past the 8 nearest is listed for its meaning
+#[rt::test]
+async fn a_duplicate_past_the_8_nearest_is_listed() {
+    let s = setup();
+    s.put("a", &[], |_| {});
+    s.set("a", axis(DIMS, 0));
+    for i in 1..=8_usize {
+        let name = format!("n{i}");
+        let body = (0..20).map(|word| format!("topic{i}word{word}")).collect::<Vec<_>>().join(" ");
+        s.write(&name, &[], |_| {}, &body);
+        s.near(&[(&name, i, 0.97)]);
+    }
+    s.put("repost", &[], |_| {});
+    s.near(&[("repost", 9, 0.96)]);
+    let KnowledgeEntrySimilarity { similar, possible_duplicates, .. } = s.entry("a", &s.all);
+    assert!(!names(&similar).contains(&"repost"));
+    assert_eq!(names(&possible_duplicates), ["repost"]);
+    assert_eq!(possible_duplicates[0].similarity, Some(0.96));
+    assert_eq!(possible_duplicates[0].reasons, [KnowledgeRelatedReason::Meaning { similarity: 0.96 }]);
+}
+
 /// possible duplicates and near-duplicates on save are near-copies: close in meaning is not enough
 #[rt::test]
 async fn duplicates_are_near_copies() {

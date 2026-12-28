@@ -70,11 +70,6 @@ const BACKGROUND_REDRAW_MS = 5 * 60_000;
 /** Background draws remembered for {@link BACKGROUND_REDRAW_MS} (the least recent go first). */
 const BACKGROUND_DRAWS_MAX = 256;
 /**
- * How the graph's clusters and labels are made; part of the cache key, so a daemon never serves a
- * graph drawn by an older rule. Bump it whenever clustering or labelling changes.
- */
-const GRAPH_ALGORITHM = "communities-v3";
-/**
  * The exponent on a cluster edge's rescaled similarity ({@link clusterWeight}): squaring widens
  * the gap between a close neighbour and a loose one, which the narrow cone of e5-style models
  * (any two entries at 0.73–0.99) otherwise flattens.
@@ -89,15 +84,10 @@ const CLUSTER_WEIGHT_POWER = 2;
 const CLUSTER_NEIGHBOURS = 4;
 /**
  * A community of more than max(`CLUSTER_SPLIT_MIN`, `CLUSTER_SPLIT_SHARE` of the drawn entries) is
- * found again over its own links, and split when less than `CLUSTER_SPLIT_MAX_ACROSS` of its link
- * weight runs between the parts found. Surveys (a synthesis, a map or audit note:
- * {@link isSurveyEntry}) are left out of the links and join a cluster after: close to every topic
- * they survey, they glued the topics together. Without them modularity still merges the research
- * notes, which share a style, into one community (126 real entries: teardowns, Instagram, SEO
- * content and landing pages as one of 39 with its surveys): its resolution limit, which a pass over
- * the community alone does not have. Its parts share 35% of its link weight (teardowns 9, SEO
- * content 9, growth 9 and 5 more); the 34 App Store rule notes' parts share 49%, one topic kept
- * whole. A global resolution above 1 split both, and the small groups of a small base too.
+ * found again over its own links (on the whole graph modularity's resolution limit merges topics),
+ * and split when less than `CLUSTER_SPLIT_MAX_ACROSS` of its link weight runs between the parts
+ * found. Measured on 126 real entries: the parts of merged topics share 35% of it, those of one
+ * topic 49%; a global resolution above 1 split both, and small groups too.
  */
 const CLUSTER_SPLIT_MIN = 12;
 const CLUSTER_SPLIT_SHARE = 0.2;
@@ -600,7 +590,8 @@ export class KnowledgeSimilarity {
       possibleDuplicates: neighbours
         .filter((n) => n.similarity >= duplicate && this.nearCopy(id, n.meta.id))
         .slice(0, KNOWLEDGE_DUPLICATES_MAX)
-        .map((n) => toWire(candidates.get(n.meta.id)!)),
+        // Past the 8 nearest and no candidate otherwise: shown for its meaning.
+        .map((n) => toWire(candidates.get(n.meta.id) ?? { meta: n.meta, similarity: n.similarity, concepts: null, author: null, contradiction: null })),
       disagreements: disagreeing.slice(0, DISAGREEMENTS_MAX).map(({ found, meta: other, similarity }) => ({
         entry: this.summary(other, scope),
         similarity: Number.isFinite(similarity) ? round(similarity) : null,
@@ -888,7 +879,7 @@ export class KnowledgeSimilarity {
    * first, labelled and given their concepts by {@link clusterLabels}.
    * Every edge carries the concepts its two entries share; two drawn entries that contradict each
    * other ({@link findContradictions}) are joined by an edge marked `contradicts` (added, not part
-   * of the forest, when they were not neighbours). Cached per algorithm, scope, k, index
+   * of the forest, when they were not neighbours). Cached per scope, k, index
    * generation, graph revision, pair checks and drawn entries (which `limit` decides); yields to the
    * event loop while it computes.
    */
@@ -905,7 +896,6 @@ export class KnowledgeSimilarity {
     const fingerprint = createHash("sha256");
     for (const meta of kept) fingerprint.update(`${meta.id}\u0000${meta.updatedAt}\u0000${meta.title}\u0001`);
     const key = JSON.stringify([
-      GRAPH_ALGORITHM,
       scopeKey(scope),
       k,
       vectors.index.modelId(),
