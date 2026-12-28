@@ -15,7 +15,7 @@ async fn a_folder_whose_name_looks_like_an_argument_is_zipped_alone() {
         let dir = temp_dir("orq-zip-");
         sync::write_file(&dir.join("outside"), "not in the folder").unwrap();
         sync::write_file(&dir.join("list"), "outside\n").unwrap();
-        for name in ["plain", "@types", "-Tlist"] {
+        for name in ["plain", "@types", "-Tlist", "pl*n"] {
             sync::mkdir(&dir.join(name), Default::default()).unwrap();
             sync::write_file(&path::join(&[dir.path(), name, "a.txt"]), "a").unwrap();
             let options = SpawnSyncOptions { cwd: Some(dir.path().to_owned()), ..Default::default() };

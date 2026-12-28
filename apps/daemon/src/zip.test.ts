@@ -13,7 +13,7 @@ for (const kind of ["bsdtar", "zip", "7z"] as const) {
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     writeFileSync(join(dir, "outside"), "not in the folder");
     writeFileSync(join(dir, "list"), "outside\n");
-    for (const name of ["plain", "@types", "-Tlist"]) {
+    for (const name of ["plain", "@types", "-Tlist", "pl*n"]) {
       mkdirSync(join(dir, name));
       writeFileSync(join(dir, name, "a.txt"), "a");
       const zip = join(dir, "out.zip");

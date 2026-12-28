@@ -59,13 +59,15 @@ pub fn zip_argv(kind: ZipToolKind, base: &str) -> Vec<String> {
     let dotted = format!("./{base}");
     let args: &[&str] = match kind {
         // -f - : write to stdout. bsdtar reads a bare `-name` as options (`-T` opens a list of files) and `@name` as an archive to
-        // append, even after `--`: the entry goes in as `./name`, and -s takes the `./` off its in-zip path.
-        ZipToolKind::Bsdtar => &["-c", "--format", "zip", "-f", "-", "-s", r",^\./\([^/]\),\1,", &dotted],
+        // append, even after `--`: the entry goes in as `./name`, less its first component in the zip. Not -s: a bsdtar
+        // built without regex support, as on Windows, refuses it.
+        ZipToolKind::Bsdtar => &["-c", "--format", "zip", "-f", "-", "--strip-components", "1", &dotted],
         // -y store symlinks; "-" archive == stdout; -- ends switches
         ZipToolKind::Zip => &["-r", "-y", "-q", "-", "--", base],
         // -so writes to stdout, but the parser still takes the first non-switch token as the (ignored) archive name: without a
-        // dummy one 7z archives the whole cwd (the folder's parent) and leaks sibling files. -snl stores symlinks.
-        ZipToolKind::SevenZ => &["a", "-tzip", "-snl", "-so", "dummy.zip", "--", base],
+        // dummy one 7z archives the whole cwd (the folder's parent) and leaks sibling files. -snl stores symlinks; -spd
+        // takes `*` and `?` in the name literally, which would pack matching siblings.
+        ZipToolKind::SevenZ => &["a", "-tzip", "-snl", "-spd", "-so", "dummy.zip", "--", base],
     };
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
