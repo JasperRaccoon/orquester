@@ -58,8 +58,8 @@ import {
   SmallButton,
   ToggleRow
 } from "../ui/controls";
-import { GroupLabel, Hint, Messages, useTouchForm } from "./form";
-import { FieldAnchor, InspectorContext, problemText, useRevealOpen } from "./inspector-context";
+import { GroupLabel, Hint, useTouchForm } from "./form";
+import { FieldAnchor, InspectorContext, ProblemMessages, problemsAt, useRevealOpen } from "./inspector-context";
 
 const TONE_VAR: Record<ReturnType<typeof usageTone>, string> = {
   ok: "var(--usage-ok)",
@@ -357,16 +357,13 @@ export const AccountPolicyEditor: React.FC<{
   };
 
   // Schema problems anywhere in the policy (a hand-edited definition), each once.
-  const policyProblems = problems.filter((problem) => problem.field !== undefined && (problem.field === anchor || problem.field.startsWith(`${anchor}.`)));
+  const policyProblems = problemsAt(problems, anchor);
 
   return (
     <div className="space-y-5">
       {policyProblems.length > 0 ? (
         <div className="space-y-0.5">
-          {policyProblems.map((problem, index) => {
-            const text = problemText(problem);
-            return <Messages key={index} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
-          })}
+          <ProblemMessages problems={policyProblems} />
         </div>
       ) : null}
 

@@ -7,7 +7,7 @@
  * `inspector-context`.
  */
 
-import React, { useCallback, useEffect, useId, useRef } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Braces, ChevronDown, Maximize2, Trash2 } from "lucide-react";
 
 import { useMediaQuery } from "../../../hooks/use-media-query";
@@ -377,6 +377,47 @@ export const Item: React.FC<{
 /** An item's name as a field that looks like text until it is pointed at or edited. */
 export const ITEM_NAME_INPUT =
   "h-7 border-transparent bg-transparent px-1.5 -mx-1.5 w-[calc(100%+0.75rem)] font-medium can-hover:hover:border-neutral-700/80 focus:bg-neutral-950/60";
+
+/**
+ * A stable key per row, so a row's drafts, open state and focus follow its
+ * entry when entries move or go. Rows added or removed elsewhere (undo, another
+ * client) keep the first keys and mint the rest.
+ */
+export function useRowKeys(count: number): {
+  keys: readonly number[];
+  isNew: (key: number) => boolean;
+  add: () => void;
+  /** Takes the row at `from` out and puts it at `to`. */
+  move: (from: number, to: number) => void;
+  remove: (index: number) => void;
+} {
+  const nextKey = useRef(count);
+  // Rows this form added: their settings start open.
+  const added = useRef(new Set<number>());
+  const [keys, setKeys] = useState<number[]>(() => Array.from({ length: count }, (_, index) => index));
+  if (keys.length !== count) {
+    const fitted = keys.slice(0, count);
+    while (fitted.length < count) fitted.push((nextKey.current += 1));
+    setKeys(fitted);
+  }
+  return {
+    keys,
+    isNew: (key) => added.current.has(key),
+    add: () => {
+      const key = (nextKey.current += 1);
+      added.current.add(key);
+      setKeys([...keys, key]);
+    },
+    move: (from, to) => {
+      if (to < 0 || to >= keys.length) return;
+      const moved = [...keys];
+      const [key] = moved.splice(from, 1);
+      moved.splice(to, 0, key!);
+      setKeys(moved);
+    },
+    remove: (index) => setKeys(keys.filter((_, i) => i !== index))
+  };
+}
 
 /**
  * Keeps the keyboard on the item that was moved: reordering moves its element,

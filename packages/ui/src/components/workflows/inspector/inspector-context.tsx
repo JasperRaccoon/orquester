@@ -15,7 +15,7 @@ import type { WorkflowEditor } from "../../../lib/workflows/editor-store";
 import type { CompletionScope } from "../../../lib/workflows/inspector-autocomplete";
 import { updateNode } from "../canvas/ops";
 import { Field, type ProblemCounts } from "../ui/controls";
-import { FormSection } from "./form";
+import { FormSection, Messages } from "./form";
 
 /** A request to bring a field into view: sections whose anchors cover `field` open. `nonce` makes a repeat pick a new request. */
 export interface InspectorReveal {
@@ -79,6 +79,16 @@ export function problemsAt(problems: readonly WorkflowProblem[], field: string):
     (problem) => problem.field !== undefined && (problem.field === field || problem.field.startsWith(`${field}.`))
   );
 }
+
+/** Each problem as an error or a warning line. */
+export const ProblemMessages: React.FC<{ problems: readonly WorkflowProblem[] }> = ({ problems }) => (
+  <>
+    {problems.map((problem, index) => {
+      const text = problemText(problem);
+      return <Messages key={index} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
+    })}
+  </>
+);
 
 /** The first error (else warning) message on `field`, split for a `Field`'s error / warning slots. */
 export function fieldMessages(problems: readonly WorkflowProblem[], field: string): { error: string | null; warning: string | null } {
@@ -210,13 +220,11 @@ export const ConfigField: React.FC<{
   optional?: boolean;
   defaultNote?: React.ReactNode;
   aside?: React.ReactNode;
-  htmlFor?: string;
-  className?: string;
   children: React.ReactNode;
-}> = ({ path, label, help, hint, optional, defaultNote, aside, htmlFor, className, children }) => {
+}> = ({ path, label, help, hint, optional, defaultNote, aside, children }) => {
   const { error, warning } = useFieldMessages(path);
   return (
-    <FieldAnchor field={path} className={className}>
+    <FieldAnchor field={path}>
       <Field
         label={label}
         help={help}
@@ -224,7 +232,6 @@ export const ConfigField: React.FC<{
         optional={optional}
         defaultNote={defaultNote}
         aside={aside}
-        htmlFor={htmlFor}
         error={error}
         warning={warning}
       >

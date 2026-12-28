@@ -29,7 +29,6 @@ import {
 
 import { useProviderSnapshots } from "../../../lib/agent-chat/hooks";
 import { providerForRefId } from "../../../lib/agent-chat/providers";
-import { useSavedPrompts } from "../../../lib/saved-prompts/hooks";
 import { useSessionProfileList } from "../../../lib/session-profiles/hooks";
 import { blockProfileChoices, blockProfileLabel } from "../../../lib/session-profiles/logic";
 import { defaultAgentLabel, defaultModelLabel } from "../../../lib/workflows/catalog-ui";
@@ -43,8 +42,9 @@ import { Callout, DurationInput, Field, Segmented, SelectInput, SmallButton, Tog
 import { GuideText } from "../ui/GuideText";
 import { AgentReportSection } from "./AgentReportSettings";
 import { ChainEditor } from "./ChainEditor";
-import { Hint, InsertDataButton, Messages, OpenLargerButton } from "./form";
-import { ConfigField, FieldAnchor, InspectorSection, problemText, useConfigSetter, useFieldMessages, useInspector } from "./inspector-context";
+import { Hint, InsertDataButton, OpenLargerButton } from "./form";
+import { ConfigField, FieldAnchor, InspectorSection, ProblemMessages, problemText, useConfigSetter, useFieldMessages, useInspector } from "./inspector-context";
+import { promptAs, SavedPromptSelect, UNPICKED_PROMPT_ID, useSavedPromptChoices } from "./SavedPromptSelect";
 import { PromptVariable, TemplateEditor, type TemplateEditorHandle } from "./TemplateEditor";
 
 /** What a secret in an agent prompt costs (the shared guide). */
@@ -157,32 +157,16 @@ function withMaxWaitHours(config: AgentBlockConfig, maxWaitHours: number): Agent
   };
 }
 
-/**
- * A saved prompt as the text it runs as — the daemon's `promptSource`: the body, then a blank line
- * and the addition when it has any text — so "Write it here" starts from what was being sent.
- */
-function savedText(body: string, append: string | undefined): string {
-  return append?.trim() ? `${body}\n\n${append}` : body;
-}
-
 /** Messages on exactly `field` (schema problems on a section's root). */
 const RootMessages: React.FC<{ field: string }> = ({ field }) => {
   const { problems } = useInspector();
-  const own = problems.filter((problem) => problem.field === field && problem.severity !== "info");
-  return (
-    <>
-      {own.map((problem, index) => {
-        const text = problemText(problem);
-        return <Messages key={index} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
-      })}
-    </>
-  );
+  return <ProblemMessages problems={problems.filter((problem) => problem.field === field && problem.severity !== "info")} />;
 };
 
 const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
   const { node, projectPath, promptScope, problems } = useInspector();
   const setConfig = useConfigSetter<AgentBlockConfig>();
-  const saved = useSavedPrompts(projectPath);
+  const saved = useSavedPromptChoices(projectPath);
   const [expanded, setExpanded] = useState(false);
   const phoneLayout = usePhoneLayout();
   const textEditor = useRef<TemplateEditorHandle | null>(null);
@@ -192,11 +176,7 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
 
   const prompt = config.prompt;
   const savedPrompt = prompt.kind === "saved" ? saved.prompts.find((candidate) => candidate.id === prompt.promptId) : undefined;
-  const sortedPrompts = useMemo(
-    () => [...saved.prompts].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.title.localeCompare(b.title)),
-    [saved.prompts]
-  );
-  const unpicked = prompt.kind === "saved" && prompt.promptId === "unset";
+  const unpicked = prompt.kind === "saved" && prompt.promptId === UNPICKED_PROMPT_ID;
 
   // The saved prompt's messages, in words ("unset" is the placeholder id of none picked).
   const promptIdMessages = { error: null as string | null, warning: null as string | null };
@@ -220,7 +200,7 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
         ? `Saved: ${savedPrompt.title}${prompt.append ? " + an addition" : ""}`
         : unpicked
           ? "Saved prompt · none picked"
-          : saved.status === "loading"
+          : saved.loading
             ? "Saved prompt"
             : "Saved prompt · deleted";
 
@@ -233,17 +213,7 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
         label="Where the prompt comes from"
         wrap
         value={prompt.kind}
-        onChange={(kind) =>
-          setConfig(
-            {
-              prompt:
-                kind === "text"
-                  ? { kind: "text", text: savedText(savedPrompt?.body ?? "", prompt.kind === "saved" ? prompt.append : undefined) }
-                  : { kind: "saved", promptId: sortedPrompts[0]?.id ?? "unset" }
-            },
-            "prompt-kind"
-          )
-        }
+        onChange={(kind) => setConfig({ prompt: promptAs(kind, prompt, saved.prompts) }, "prompt-kind")}
         options={[
           { id: "text", label: "Write it here" },
           { id: "saved", label: "Use a saved prompt" }
@@ -301,7 +271,7 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
         </>
       ) : (
         <>
-          {saved.status !== "loading" && sortedPrompts.length === 0 ? (
+          {!saved.loading && saved.prompts.length === 0 ? (
             <Callout
               tone="info"
               title="No saved prompts yet"
@@ -314,23 +284,13 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
           ) : null}
           <FieldAnchor field="config.prompt.promptId" className="space-y-2">
             <Field label="Saved prompt" error={promptIdMessages.error} warning={promptIdMessages.warning}>
-              <SelectInput
-                value={prompt.promptId}
-                onValue={(promptId) =>
+              <SavedPromptSelect
+                prompt={prompt}
+                choices={saved}
+                onPick={(promptId) =>
                   setConfig((current) => ({ ...current, prompt: { ...(current.prompt as { kind: "saved"; append?: string }), kind: "saved", promptId } }), "prompt-saved")
                 }
-              >
-                {!savedPrompt ? (
-                  <option value={prompt.promptId}>{saved.status === "loading" ? "Loading…" : unpicked ? "Pick a saved prompt" : "A deleted saved prompt"}</option>
-                ) : null}
-                {sortedPrompts.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>
-                    {candidate.pinned ? "★ " : ""}
-                    {candidate.title}
-                    {candidate.projectPath ? " · this project" : ""}
-                  </option>
-                ))}
-              </SelectInput>
+              />
             </Field>
             {savedPrompt ? (
               <div className="space-y-1.5">

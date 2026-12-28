@@ -16,7 +16,7 @@
  * reason under it; options no visible control shows are listed, not dropped.
  */
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { CheckCircle2, CircleSlash, GripVertical, Loader2, Plus, UserSearch } from "lucide-react";
 
 import {
@@ -35,6 +35,7 @@ import {
   type ProviderOptionDescriptor,
   type ProviderSnapshot
 } from "@orquester/api/agent-chat";
+import { accountPolicySchema } from "@orquester/config";
 
 import { useApi } from "../../../context/orquester-context";
 import { cn } from "../../../lib/cn";
@@ -46,16 +47,10 @@ import { accountFamily } from "../../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../../store/app";
 import { Callout, Disclosure, Field, ProblemBadge, SelectInput, SmallButton, TextInput, ToggleRow } from "../ui/controls";
 import { AccountPolicyEditor, allowedCounts, useManagedAccounts } from "./AccountPolicyEditor";
-import { GroupLabel, Hint, Item, ItemIndex, ItemList, Messages, useMoveFocus } from "./form";
-import { countProblems, FieldAnchor, problemsAt, problemText, useInspector, useRevealOpen } from "./inspector-context";
+import { GroupLabel, Hint, Item, ItemIndex, ItemList, Messages, useMoveFocus, useRowKeys } from "./form";
+import { countProblems, FieldAnchor, ProblemMessages, problemsAt, problemText, useInspector, useRevealOpen } from "./inspector-context";
 
-const DEFAULT_POLICY: AccountPolicy = {
-  strategy: "least-used",
-  includeSystem: false,
-  soonestResetWindow: "weekly",
-  leastUsedMetric: "max",
-  unknownUsage: "last"
-};
+const DEFAULT_POLICY: AccountPolicy = accountPolicySchema.parse({});
 
 interface AgentChoice {
   id: string;
@@ -85,7 +80,6 @@ function modelsLoaded(agent: string, providers: readonly ProviderSnapshot[]): bo
   const provider = providerForRefId(providers, agent);
   return provider !== null && provider.status !== "unknown" && provider.models.length > 0;
 }
-
 
 /** The problems on exactly `field` (not under it). */
 function problemsOn(problems: readonly WorkflowProblem[], field: string): WorkflowProblem[] {
@@ -144,19 +138,6 @@ function strayOptions(
     out.push({ id: option.id, label: descriptor?.label ?? option.id, value });
   }
   return { options: out, refused };
-}
-
-/** Card ids fitted to `length` entries: kept by position, new ones minted. */
-function fitCardIds(ids: readonly number[], length: number, mint: () => number): number[] {
-  return ids.length === length ? [...ids] : Array.from({ length }, (_, i) => ids[i] ?? mint());
-}
-
-/** `ids` with the one at `from` moved to `to` — the same splice the entries get. */
-function movedCardIds(ids: readonly number[], from: number, to: number): number[] {
-  const next = [...ids];
-  const [id] = next.splice(from, 1);
-  next.splice(to, 0, id!);
-  return next;
 }
 
 const ChainCard: React.FC<{
@@ -383,10 +364,7 @@ const ChainCard: React.FC<{
         </div>
       ) : null}
 
-      {cardProblems.map((problem, at) => {
-        const text = problemText(problem);
-        return <Messages key={at} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
-      })}
+      <ProblemMessages problems={cardProblems} />
 
       {family ? (
         <FieldAnchor field={`${base}.accounts`}>
@@ -560,13 +538,7 @@ export const ChainEditor: React.FC<{
   const agents = useChatAgents();
   const providers = useProviderSnapshots();
   const names = useDecisionNames(agents, providers);
-  // A client id per entry, moved with it, so a card's open state and focus follow the entry rather
-  // than its slot. A change from elsewhere (undo, another editor) that alters the length re-fits the
-  // list by position.
-  const nextId = useRef(0);
-  const ids = useRef<number[]>([]);
-  if (ids.current.length !== chain.length) ids.current = fitCardIds(ids.current, chain.length, () => ++nextId.current);
-  const added = useRef(new Set<number>());
+  const cards = useRowKeys(chain.length);
   const focus = useMoveFocus(chain);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
@@ -578,13 +550,13 @@ export const ChainEditor: React.FC<{
     const next = [...chain];
     const [entry] = next.splice(from, 1);
     next.splice(to, 0, entry!);
-    ids.current = movedCardIds(ids.current, from, to);
+    cards.move(from, to);
     onChange(next);
   };
 
   const remove = (index: number): void => {
     if (readOnly) return;
-    ids.current.splice(index, 1);
+    cards.remove(index);
     onChange(chain.filter((_, i) => i !== index));
   };
 
@@ -595,8 +567,7 @@ export const ChainEditor: React.FC<{
     const current = modelsFor(id, providers).filter((model) => model.isLegacy !== true);
     const model = resolveSelectedModel(current, null)?.slug ?? "default";
     if (readOnly) return;
-    ids.current.push(++nextId.current);
-    added.current.add(nextId.current);
+    cards.add();
     onChange([...chain, { agent: id, model, accounts: { ...DEFAULT_POLICY } }]);
   };
 
@@ -616,17 +587,17 @@ export const ChainEditor: React.FC<{
 
   const choices = chain.map((entry, index) => (
     <ChainCard
-      key={ids.current[index]}
-      cardId={ids.current[index]!}
+      key={cards.keys[index]}
+      cardId={cards.keys[index]!}
       entry={entry}
       index={index}
       count={chain.length}
-      isNew={added.current.has(ids.current[index]!)}
+      isNew={cards.isNew(cards.keys[index]!)}
       agents={agents}
       providers={providers}
       onChange={(next) => onChange(chain.map((current, i) => (i === index ? next : current)))}
       onMove={(delta) => {
-        focus.moved(ids.current[index]!, delta);
+        focus.moved(cards.keys[index]!, delta);
         move(index, index + delta);
       }}
       onRemove={() => remove(index)}
