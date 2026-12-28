@@ -1,9 +1,9 @@
 # Agent Profiles (`session-profiles/`)
 
 Orquester-owned, per-session kits of instructions, skills, MCP servers, plugins, hooks and
-commands (spec: `docs/superpowers/specs/2026-10-18-agent-profiles-design.md`). User-facing name
-"Agent Profiles"; code prefix `SessionProfile…` so nothing collides with `agent-profile/` (the
-per-agent GLOBAL config editor, user-facing "Agent config"). A chat without `profileId` is Global.
+commands. User-facing name "Agent Profiles"; code prefix `SessionProfile…` so nothing collides
+with `agent-profile/` (the per-agent GLOBAL config editor, user-facing "Agent config"). A chat
+without `profileId` is Global.
 
 ## Module map
 
@@ -117,7 +117,7 @@ credentials, deadline); `.git` is removed before the copy. Sources that are not 
   The agent host's adapter reads `readPreparedManifest(preparedDir, {profileId, revision, agent})`
   and fails the launch on `PreparedManifestError`.
 - **Preparers** also declare `version` (bump when the output changes for the same inputs) and
-  `inputs(ctx)` (absolute paths of the Global files they read, §6.0); both feed staleness. Follow
+  `inputs(ctx)` (absolute paths of the Global files they read); both feed staleness. Follow
   the PATH CONTRACT in `preparer.ts`: write in `ctx.stagingDir`, name the dir's own location as
   `ctx.preparedDir` (the new VERSION dir it is renamed to; e.g. Codex hook trust), and only read
   `ctx.previousPreparedDir` (the current version, maybe in use by a running chat).
@@ -127,7 +127,7 @@ credentials, deadline); `.git` is removed before the copy. Sources that are not 
   being launchable declares `unusableReason(preparedDir)`: every job that would answer the current
   version (so every `ensureReady`) asks it first, and a reason prepares a new version instead.
 
-## Codex (`preparers/codex.ts`, `contributions/codex.ts`, spec §6.2)
+## Codex (`preparers/codex.ts`, `contributions/codex.ts`)
 
 One prepared `CODEX_HOME` per (profile, account) — `perAccount`, System = the system home.
 `auth.json` and `sessions/` are symlinks to the account home's (never copies); `config.toml` is
@@ -151,7 +151,7 @@ profile thread runs may be offered to it until the thread's next start, which sw
 Grok has the same limit: its `[skills] ignore` list is computed at every spawn and fixed for the
 process, so a user skill or command linked in mid-session is only listed at the next spawn.
 
-## OpenCode (`preparers/opencode.ts`, spec §6.4)
+## OpenCode (`preparers/opencode.ts`)
 
 Shared by every account (`perAccount: false`); `inputs` = the Global `config.json`,
 `opencode.json`, `opencode.jsonc`. A version dir holds `opencode/` (the server's
@@ -218,7 +218,7 @@ moved or replaced. Each preparation builds in `staging/`, writes `manifest.json`
 to a NEW version dir `v-<fingerprint head>-<time>-<random>` (a name is never reused) and then the
 key's `current.json` is replaced via temp + rename — a reader sees the old or the new version,
 never none. New launches get the current version; running chats keep theirs until their agent
-restarts (spec §5.6). Status, staleness and fingerprints read the current version only.
+restarts. Status, staleness and fingerprints read the current version only.
 
 **Leases and GC.** A non-current version is removed only when no live session uses it:
 - `SessionProfileLifecycleOptions.leases?: PreparedDirLeases` —
@@ -246,7 +246,7 @@ restarts (spec §5.6). Status, staleness and fingerprints read the current versi
   revision, preparedDir}>` — what a launch calls (→ `HostThreadProfile {profileId, revision,
   preparedDir}`). Waits for a preparation in flight; prepares now when missing or stale. Throws
   `SessionProfileError`: `PROFILE_UNSUPPORTED_AGENT` (no preparer), `PROFILE_NOT_FOUND` (deleted
-  profile → the launch falls back to Global with a notice, spec §5.6), `PROFILE_NOT_READY`
+  profile → the launch falls back to Global with a notice), `PROFILE_NOT_READY`
   (preparation failed — the message is the reason —, account gone, daemon stopping). Never fall
   back to Global on the other codes.
 - `status(profileId)` / `prepareStatusSource` (the service's `prepareStatus` option) and the
@@ -335,7 +335,7 @@ next start); else the start fails — never Global. (It is a
 separate route, not the session-tools manifest fetch: that one runs inside the adapter's start,
 after the env and home are already built.)
 
-**Deleted profile (§5.6).** At a refresh, `PROFILE_NOT_FOUND` for an INTERACTIVE chat answers the
+**Deleted profile.** At a refresh, `PROFILE_NOT_FOUND` for an INTERACTIVE chat answers the
 account's own launch with `profile: null` and `fallback {previousProfileId, notice}`; the host
 writes `thread.meta-updated {profileId: ""}` and a `runtime.warning` row whose summary is the
 notice (`Agent Profile "X" was deleted; this chat now uses Global.` — the name from

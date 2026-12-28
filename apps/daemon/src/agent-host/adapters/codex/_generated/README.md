@@ -87,8 +87,8 @@ but the shipped 0.154.0 server sends, on every command approval (see
  "availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["ls","-1"]}},"cancel"]}}
 ```
 
-`availableDecisions` — the field the UI needs in order to render the provider's own button set
-(§4.3) — exists **only** in the `--experimental` output. Likewise `additionalPermissions`. So the
+`availableDecisions` — the field the UI needs in order to render the provider's own button set —
+exists **only** in the `--experimental` output. Likewise `additionalPermissions`. So the
 stable output would silently under-describe real traffic. Several experimental-only methods answer
 perfectly well on the stable binary (`collaborationMode/list` is in the probe fixture), so being
 experimental says nothing about whether a request may be sent.
@@ -119,8 +119,7 @@ The catalogue only grew.
   `account/bedrock/{discover,setup}`, `process/{spawn,writeStdin,kill,resizePty}`,
   `externalAgentConfig/import/recordHistory`,
   `fuzzyFileSearch/session{Start,Update,Stop}`.
-  The three in bold matter for §4.5: the spec says `thread/turns/list` is "a raw call not in the
-  generated meta" and that rollback is a two-path affair — in 0.154.0 `thread/turns/list`,
+  The three in bold matter to the adapter's rollback: in 0.154.0 `thread/turns/list`,
   `thread/items/list` and `thread/revert` are all first-class generated methods, and
   `thread/rollback` carries `/** DEPRECATED: `thread/rollback` will be removed soon. */`.
 - **server→client requests: 10 → 11 (+1).** `currentTime/read` (experimental-only). All ten T3

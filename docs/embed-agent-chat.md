@@ -2,7 +2,7 @@
 
 Every Orquester serves its agent-chat GUI as a self-contained web component that another web app can load at runtime: `<orquester-agent-chat>`. It renders one chat thread the way Orquester does — messages, reasoning, tool calls, diffs, plans, images, agent-published HTML pages, math, mermaid, highlighted code — from the frames the host app hands it. The host page needs no Orquester credentials: its own backend talks to Orquester and relays.
 
-This document is the contract. Design and rationale: [`docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md`](superpowers/specs/2026-11-13-embeddable-agent-chat-design.md).
+This document is the contract.
 
 ## At a glance
 

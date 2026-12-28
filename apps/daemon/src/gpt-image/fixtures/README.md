@@ -2,9 +2,9 @@
 
 Real answers of `POST https://chatgpt.com/backend-api/codex/images/generations` and `…/images/edits`,
 captured once on **2026-11-10** by a throwaway Node script (not committed) against one ChatGPT Pro
-Codex account the owner picked for the spike (design
-`docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §4.1). The script read the account's
-`auth.json` read-only and never refreshed it. There is no record mode.
+Codex account the owner picked for the spike. The
+script read the account's `auth.json` read-only
+and never refreshed it. There is no record mode.
 
 Each file is `{note, request, status, headers, body}`:
 
