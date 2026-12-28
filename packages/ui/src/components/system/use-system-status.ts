@@ -4,6 +4,7 @@ import type { SystemPortsResponse, SystemProcessesResponse, SystemResourcesRespo
 import type { AgentHostStatusResponse } from "@orquester/api/agent-chat";
 import { usePollWhileActive } from "../../hooks";
 import { useApi } from "../../context/orquester-context";
+import { errorText } from "../../lib/error-text";
 import { useAppStore } from "../../store/app";
 
 /**
@@ -25,14 +26,6 @@ export interface SystemPoll<T> {
   /** The daemon has no such route (older build) — polling has stopped for good. */
   unavailable: boolean;
   refresh: () => void;
-}
-
-function errorMessage(error: unknown): string {
-  const message = (error as { serverMessage?: string | null } | null)?.serverMessage;
-  if (typeof message === "string" && message) {
-    return message;
-  }
-  return error instanceof Error ? error.message : String(error);
 }
 
 function statusOf(error: unknown): number | null {
@@ -116,7 +109,7 @@ function usePolledResource<T>(
           setRefusedApi(requestApi);
           useAppStore.getState().credentialRefused(requestApi, err);
         }
-        setError(errorMessage(err));
+        setError(errorText(err));
       })
       .finally(() => {
         inFlight.current = false;

@@ -43,10 +43,3 @@ export function errorStatus(error: unknown): number | null {
   const status = (error as { status?: unknown } | null | undefined)?.status;
   return typeof status === "number" ? status : null;
 }
-
-/** What to show for a failed call: the daemon's own reason when it sent one. */
-export function errorText(error: unknown): string {
-  const message = (error as { serverMessage?: unknown } | null | undefined)?.serverMessage;
-  if (typeof message === "string" && message) return message;
-  return error instanceof Error ? error.message : String(error);
-}

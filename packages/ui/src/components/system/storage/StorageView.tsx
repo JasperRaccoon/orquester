@@ -25,6 +25,7 @@ import { useApi } from "../../../context/orquester-context";
 import { useIsDesktop } from "../../../hooks";
 import { cn } from "../../../lib/cn";
 import { copyText } from "../../../lib/clipboard";
+import { errorText } from "../../../lib/error-text";
 import { downloadBlob, downloadUrl } from "../../../lib/files";
 import type { ApiClient } from "../../../lib/api-client";
 import { useAppStore } from "../../../store/app";
@@ -38,7 +39,6 @@ import { StorageTreemap } from "./StorageTreemap";
 import { parseStorageStatus, subscribeStorageStatus } from "./storage-status";
 import {
   errorStatus,
-  errorText,
   isInside,
   parentWithin,
   rebase,

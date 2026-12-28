@@ -5,15 +5,12 @@ import type { ApiClient } from "../../lib/api-client";
 import type { DesktopAudioState } from "../../lib/desktop-audio";
 import type { DesktopPrefs } from "../../lib/desktop-prefs";
 import { cn } from "../../lib/cn";
+import { errorText } from "../../lib/error-text";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { Modal, ModalCloseButton } from "../ui/modal";
 import { Skeleton } from "../ui/skeleton";
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 const AppLog: React.FC<{ api: ApiClient; desktopId: string; app: DesktopAppSummary; onBack: () => void }> = ({
   api,
