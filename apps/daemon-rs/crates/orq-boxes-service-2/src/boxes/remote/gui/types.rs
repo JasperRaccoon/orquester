@@ -55,15 +55,7 @@ impl ErrorClass for BoxGuiUnavailableError {
 }
 
 /// Chromium as a box runs it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BoxBrowserRuntime {
-    /// Absolute path of the Chromium/Chrome (or chrome-headless-shell) binary in the box.
-    pub chromium_path: String,
-    /// True when it must run with --no-sandbox (box user is root, or no usable sandbox: container, userns blocked).
-    pub no_sandbox: bool,
-    /// What `--version` printed ("Google Chrome 141.0.7390.54"), for logs.
-    pub version: Option<String>,
-}
+pub type BoxBrowserRuntime = box_browsers::BoxBrowserRuntime;
 
 /// Told each line of an install's output.
 pub type BoxGuiProgress = Rc<dyn Fn(&str)>;
@@ -100,15 +92,14 @@ pub struct BoxGuiInstallerDeps {
     pub logger: Option<Rc<dyn BoxHubLogger>>,
 }
 
-/// The installer as the box Browser tabs take it (`BoxBrowsersDeps`), which do not read the version.
+/// The installer as the box Browser tabs take it (`BoxBrowsersDeps`).
 pub fn box_browser_installer(installer: Rc<dyn BoxGuiInstaller>) -> Rc<dyn BoxBrowserInstaller> {
     Rc::new(BrowserHalf(installer))
 }
 struct BrowserHalf(Rc<dyn BoxGuiInstaller>);
 #[async_trait(?Send)]
 impl BoxBrowserInstaller for BrowserHalf {
-    async fn ensure_browser(&self, connection: Rc<dyn BoxConnection>, options: BoxEnsureBrowserOptions) -> Result<box_browsers::BoxBrowserRuntime> {
-        let runtime = self.0.ensure_browser(connection, options).await?;
-        Ok(box_browsers::BoxBrowserRuntime { chromium_path: runtime.chromium_path, no_sandbox: runtime.no_sandbox })
+    async fn ensure_browser(&self, connection: Rc<dyn BoxConnection>, options: BoxEnsureBrowserOptions) -> Result<BoxBrowserRuntime> {
+        self.0.ensure_browser(connection, options).await
     }
 }

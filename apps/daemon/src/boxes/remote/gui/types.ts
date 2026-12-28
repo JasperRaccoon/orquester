@@ -27,8 +27,6 @@ export interface BoxBrowserRuntime {
   chromiumPath: string;
   /** True when it must run with --no-sandbox (box user is root, or no usable sandbox: container, userns blocked). */
   noSandbox: boolean;
-  /** What `--version` printed ("Google Chrome 141.0.7390.54"), for logs. */
-  version: string | null;
 }
 
 export interface BoxGuiProgress {

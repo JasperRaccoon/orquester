@@ -10,11 +10,12 @@
 use super::shared_run::SharedRun;
 use super::probe::{
     BoxGuiFacts, GuiProbeParts, NON_LINUX_BROWSER, NON_LINUX_DESKTOP, box_desktop_install_hint, box_desktop_installs_on_open, browser_font_choices,
-    can_install, chrome_arch, desktop_install_plan, evaluate_box_desktop, gui_probe_script, manual_install_command, non_linux_desktop_status,
+    can_install, chrome_supports, desktop_install_plan, evaluate_box_desktop, gui_probe_script, manual_install_command, non_linux_desktop_status,
     package_manager_of, parse_gui_probe,
 };
 use super::scripts::{
     EXIT_UNSUPPORTED, browser_fonts_script, browser_install_script, chrome_start_script, desktop_install_script, parse_chrome_start,
+    sudo_runner_script,
 };
 use super::types::{
     BoxBrowserRuntime, BoxGuiFeature, BoxGuiInstallOptions, BoxGuiInstaller, BoxGuiInstallerDeps, BoxGuiProgress, BoxGuiStatusOptions,
@@ -208,18 +209,26 @@ async fn install_desktop(
         timeout_ms: INSTALL_TIMEOUT_MS,
         what: "Installing the desktop packages",
     };
-    let result = run_script(&connection, spec, Some(&facts), &signal, Some(progress.clone())).await?;
-    if result.code != Some(0) {
-        warn(&deps, "box desktop install failed", &connection, BoxGuiFeature::Desktop, &result);
-        return unavailable(
-            format!("{}\n{}", failure_prefix(&connection, &result, "Installing the desktop packages in the box"), tail_lines(&result.tail)),
-            format!(
+    let failure = match run_script(&connection, spec, Some(&facts), &signal, Some(progress.clone())).await {
+        Ok(result) if result.code == Some(0) => None,
+        Ok(result) => {
+            warn(&deps, "box desktop install failed", &connection, BoxGuiFeature::Desktop, &result);
+            let message =
+                format!("{}\n{}", failure_prefix(&connection, &result, "Installing the desktop packages in the box"), tail_lines(&result.tail));
+            let hint = format!(
                 "Install them in the box yourself ({}), then open the desktop again.",
                 manual_install_command(manager, if plan.required.is_empty() { &all } else { &plan.required })
-            ),
-        );
+            );
+            Some(BoxGuiUnavailableError::new(message).with_hint(hint).into())
+        }
+        Err(error) if signal.aborted() || error.downcast_ref::<BoxGuiUnavailableError>().is_none() => return Err(error),
+        Err(error) => Some(error),
+    };
+    match failure {
+        None => progress(&format!("Installed in {} s; checking again", seconds_since(started))),
+        Some(_) if available && connection.connected() => progress("Could not add every optional package; the desktop works without them."),
+        Some(error) => return Err(error),
     }
-    progress(&format!("Installed in {} s; checking again", seconds_since(started)));
     let after = probe(&connection, DESKTOP_PART, &signal).await?;
     let status = usable(with_hint(&connection, &after), true)?;
     progress("The desktop stack is ready.");
@@ -250,7 +259,7 @@ async fn install_browser(
         progress(&format!("Skipped {skipped}: a snap shim or a binary that does not start"));
     }
     if facts.chrome.is_none() {
-        if chrome_arch(&facts.machine).is_none() {
+        if !chrome_supports(&facts.machine) {
             let machine = if facts.machine.is_empty() { "this" } else { &facts.machine };
             return unavailable(
                 format!("Google Chrome has no Linux build for {machine} boxes."),
@@ -321,11 +330,7 @@ async fn install_browser(
     };
     let result = run_script(&connection, spec, Some(&facts), &signal, None).await?;
     let start = parse_chrome_start(&result.stdout);
-    let runtime = |no_sandbox| BoxBrowserRuntime {
-        chromium_path: chrome.path.clone(),
-        no_sandbox,
-        version: Some(chrome.version.clone()).filter(|version| !version.is_empty()),
-    };
+    let runtime = |no_sandbox| BoxBrowserRuntime { chromium_path: chrome.path.clone(), no_sandbox };
     if start.sandbox == Some(true) {
         progress("Chrome starts with its sandbox.");
         return Ok(runtime(false));
@@ -410,11 +415,9 @@ async fn run_script(
 ) -> Result<BoxCommandResult> {
     let sh_args = ["-c".to_string(), spec.script, "sh".into()].into_iter().chain(spec.args);
     let root = facts.map_or_else(|| connection.sys().is_root, |facts| facts.uid == Some(0));
-    let command = if spec.as_root && !root {
-        BoxCommandSpec { command: "sudo".into(), args: ["-n".to_string(), "/bin/sh".into()].into_iter().chain(sh_args).collect(), ..Default::default() }
-    } else {
-        BoxCommandSpec { command: "/bin/sh".into(), args: sh_args.collect(), ..Default::default() }
-    };
+    let args =
+        if spec.as_root && !root { ["-c".to_string(), sudo_runner_script(), "sh".into()].into_iter().chain(sh_args).collect() } else { sh_args.collect() };
+    let command = BoxCommandSpec { command: "/bin/sh".into(), args, ..Default::default() };
     let deadline = AbortSignal::timeout(spec.timeout_ms);
     // apt repeats "Waiting for cache lock: … held by process N" every second while another install runs: one line says it.
     let previous = RefCell::new(String::new());
@@ -438,7 +441,7 @@ async fn run_script(
     let what = spec.what;
     if deadline.aborted() {
         return unavailable(
-            format!("{what} did not finish within {}.", format_duration(spec.timeout_ms)),
+            format!("{what} did not finish within {} min.", spec.timeout_ms / 60_000),
             "Open a box terminal to see what it is waiting for, then try again.",
         );
     }
@@ -490,14 +493,6 @@ fn failure_prefix(connection: &Rc<dyn BoxConnection>, result: &BoxCommandResult,
         None if !connection.connected() => format!("{what} stopped: the box disconnected."),
         None => format!("{what} failed (signal {}):", result.signal.as_deref().unwrap_or("unknown")),
         Some(code) => format!("{what} failed (exit {code}):"),
-    }
-}
-
-fn format_duration(ms: i64) -> String {
-    if ms >= 60_000 {
-        format!("{} min", rt::num::round_i64(ms as f64 / 60_000.0))
-    } else {
-        format!("{} s", rt::num::round_i64(ms as f64 / 1000.0).max(1))
     }
 }
 

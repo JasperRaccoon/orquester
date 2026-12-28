@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/boxes/remote/gui/scripts.ts
 //!
 //! The POSIX shell scripts that install the desktop stack and Google Chrome in a Linux box, and the one that checks whether Chrome's sandbox starts
-//! there. The install scripts expect to run as root (the installer wraps them in `sudo -n` for a sudoer); every line they print is a progress line for
-//! the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a required step failed, 4 the box cannot have it (architecture). Pure: the
-//! installer runs them.
+//! there. The install scripts expect to run as root (the installer runs them through [`sudo_runner_script`] for a sudoer); every line they print is
+//! a progress line for the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a required step failed, 4 the box cannot have it
+//! (architecture). Pure: the installer runs them.
 use super::probe::{BoxPackageManager, PROBE_PATH, PackageChoice};
 use orq_root_4::boxes::service::box_exec::sh_quote;
 
@@ -63,6 +63,17 @@ fn prelude(manager: BoxPackageManager) -> Vec<String> {
         BoxPackageManager::Yum => push(&mut lines, &[r#"add() { yum install -y "$@"; }"#, r#"install_set() { add "$@"; }"#]),
     }
     lines
+}
+
+/// Runs `sh "$@"` as root through `sudo -n`, for a box user who is not root. A signal sent as that user does not reach what root's shell started (sudo
+/// passes it to the shell alone), so on SIGTERM/SIGHUP root signals the whole process group, whose leader this script is.
+pub fn sudo_runner_script() -> String {
+    [
+        r#"trap 'trap "" TERM HUP; sudo -n /bin/sh -c "kill -TERM -$$"; wait; exit 143' TERM HUP"#,
+        r#"sudo -n /bin/sh "$@" &"#,
+        r#"wait "$!""#,
+    ]
+    .join("\n")
 }
 
 fn first_names(choices: &[PackageChoice]) -> impl Iterator<Item = &'static str> {

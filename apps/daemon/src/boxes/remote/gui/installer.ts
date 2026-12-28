@@ -20,7 +20,7 @@ import {
   boxDesktopInstallsOnOpen,
   browserFontChoices,
   canInstall,
-  chromeArch,
+  chromeSupports,
   desktopInstallPlan,
   evaluateBoxDesktop,
   guiProbeScript,
@@ -36,7 +36,8 @@ import {
   browserInstallScript,
   chromeStartScript,
   desktopInstallScript,
-  parseChromeStart
+  parseChromeStart,
+  sudoRunnerScript
 } from "./scripts.ts";
 import { SharedRun } from "./shared-run.ts";
 import {
@@ -162,15 +163,23 @@ class GuiInstaller implements BoxGuiInstaller {
       progress(`Installing ${plan.missing.join(" ")} in the box; the first desktop takes a few minutes.`);
     }
     const started = Date.now();
-    const result = await this.runScript(connection, { script: desktopInstallScript({ manager, ...plan }), asRoot: true, timeoutMs: INSTALL_TIMEOUT_MS, what: "Installing the desktop packages" }, facts, signal, progress);
-    if (result.code !== 0) {
-      this.warn("box desktop install failed", connection, "desktop", result);
-      throw new BoxGuiUnavailableError(
-        `${failurePrefix(connection, result, "Installing the desktop packages in the box")}\n${tailLines(result.tail)}`,
-        `Install them in the box yourself (${manualInstallCommand(manager, plan.required.length > 0 ? plan.required : all)}), then open the desktop again.`
-      );
+    let failure: BoxGuiUnavailableError | null = null;
+    try {
+      const result = await this.runScript(connection, { script: desktopInstallScript({ manager, ...plan }), asRoot: true, timeoutMs: INSTALL_TIMEOUT_MS, what: "Installing the desktop packages" }, facts, signal, progress);
+      if (result.code !== 0) {
+        this.warn("box desktop install failed", connection, "desktop", result);
+        failure = new BoxGuiUnavailableError(
+          `${failurePrefix(connection, result, "Installing the desktop packages in the box")}\n${tailLines(result.tail)}`,
+          `Install them in the box yourself (${manualInstallCommand(manager, plan.required.length > 0 ? plan.required : all)}), then open the desktop again.`
+        );
+      }
+    } catch (error) {
+      if (signal.aborted || !(error instanceof BoxGuiUnavailableError)) throw error;
+      failure = error;
     }
-    progress(`Installed in ${Math.round((Date.now() - started) / 1000)} s; checking again`);
+    if (failure === null) progress(`Installed in ${Math.round((Date.now() - started) / 1000)} s; checking again`);
+    else if (status.available && connection.connected) progress("Could not add every optional package; the desktop works without them.");
+    else throw failure;
     const after = await this.probe(connection, { desktop: true, browser: false }, signal);
     const final = usable(this.withHint(connection, after), true);
     progress("The desktop stack is ready.");
@@ -193,9 +202,8 @@ class GuiInstaller implements BoxGuiInstaller {
     let facts = await this.probe(connection, { desktop: false, browser: true }, signal);
     for (const skipped of facts.chromeSkipped) progress(`Skipped ${skipped}: a snap shim or a binary that does not start`);
     if (facts.chrome === null) {
-      const arch = chromeArch(facts.machine);
       const manager = packageManagerOf(facts);
-      if (arch === null) {
+      if (!chromeSupports(facts.machine)) {
         throw new BoxGuiUnavailableError(`Google Chrome has no Linux build for ${facts.machine || "this"} boxes.`, "Use an x86-64 or arm64 box for the in-box browser.");
       }
       if (manager === null) {
@@ -241,7 +249,7 @@ class GuiInstaller implements BoxGuiInstaller {
       signal
     );
     const start = parseChromeStart(result.stdout);
-    const runtime = { chromiumPath: chrome.path, version: chrome.version || null };
+    const runtime = { chromiumPath: chrome.path };
     if (start.sandbox === true) {
       progress("Chrome starts with its sandbox.");
       return { ...runtime, noSandbox: false };
@@ -312,7 +320,7 @@ class GuiInstaller implements BoxGuiInstaller {
   ): Promise<BoxCommandResult> {
     const shArgs = ["-c", spec.script, "sh", ...(spec.args ?? [])];
     const root = facts ? facts.uid === 0 : connection.sys.isRoot;
-    const command = spec.asRoot && !root ? { command: "sudo", args: ["-n", "/bin/sh", ...shArgs] } : { command: "/bin/sh", args: shArgs };
+    const command = { command: "/bin/sh", args: spec.asRoot && !root ? ["-c", sudoRunnerScript(), "sh", ...shArgs] : shArgs };
     const deadline = AbortSignal.timeout(spec.timeoutMs);
     // apt repeats "Waiting for cache lock: … held by process N" every second while another
     // install runs: one line says it.
@@ -334,7 +342,7 @@ class GuiInstaller implements BoxGuiInstaller {
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       if (deadline.aborted) {
-        throw new BoxGuiUnavailableError(`${spec.what} did not finish within ${formatDuration(spec.timeoutMs)}.`, "Open a box terminal to see what it is waiting for, then try again.");
+        throw new BoxGuiUnavailableError(`${spec.what} did not finish within ${spec.timeoutMs / 60_000} min.`, "Open a box terminal to see what it is waiting for, then try again.");
       }
       if (!connection.connected) throw new BoxGuiUnavailableError(NOT_CONNECTED, NOT_CONNECTED_HINT);
       throw new BoxGuiUnavailableError(`${spec.what} could not run in the box: ${error instanceof Error ? error.message : String(error)}`);
@@ -369,10 +377,6 @@ function requireConnected(connection: BoxConnection): void {
 function failurePrefix(connection: BoxConnection, result: BoxCommandResult, what: string): string {
   if (result.code === null && !connection.connected) return `${what} stopped: the box disconnected.`;
   return `${what} failed (${result.code === null ? `signal ${result.signal ?? "unknown"}` : `exit ${result.code}`}):`;
-}
-
-function formatDuration(ms: number): string {
-  return ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.max(1, Math.round(ms / 1000))} s`;
 }
 
 function tailLines(tail: string): string {
