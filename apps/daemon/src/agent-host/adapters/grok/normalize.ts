@@ -126,7 +126,6 @@ export interface GrokTurnOutcome {
    * from the `permission_denied` hook or from "no cancel was sent".
    */
   cancellationCategory?: string;
-  cancellationReason?: string;
 }
 
 /** The `_x.ai` `sessionUpdate` names this adapter knows. */

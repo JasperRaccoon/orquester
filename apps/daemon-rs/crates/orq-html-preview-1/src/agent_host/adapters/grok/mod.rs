@@ -434,7 +434,6 @@ impl GrokAdapter {
             thread_id: thread_id.clone(),
             // boxes: the box's cwd (identity on a POSIX box).
             cwd: box_launch.as_ref().map_or_else(|| input.cwd.clone(), |launch| launch.to_box(&input.cwd)),
-            home: input.home.clone(),
             profile_spawn,
             runtime_mode: input.runtime_mode,
             model_selection: input.model_selection.clone(),

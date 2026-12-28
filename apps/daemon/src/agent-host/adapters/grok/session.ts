@@ -13,7 +13,6 @@
  */
 
 import type {
-  AccountHome,
   AgentGoal,
   ApprovalDecision,
   ModelSelection,
@@ -165,7 +164,6 @@ function parseGrokResumeCursor(value: unknown): GrokResumeCursor | null {
 interface GrokSessionOptions {
   threadId: string;
   cwd: string;
-  home: AccountHome;
   runtimeMode: RuntimeMode;
   /**
    * An Agent Profile thread's spawn additions (`profile-launch.ts`): env over the Global one and
@@ -244,6 +242,18 @@ const GROK_BOX_AUTH_TIMEOUT_MS = 90_000;
 /** Why a session ended without the user: what the closing row of work left running names. */
 type GrokSessionEndCause = "restart" | "host";
 
+/** The end, as a closing row names it. */
+function endCauseText(cause: GrokSessionEndCause | "exit"): string {
+  switch (cause) {
+    case "restart":
+      return "the session restarted";
+    case "host":
+      return "the agent host stopped";
+    case "exit":
+      return "the agent process exited";
+  }
+}
+
 /**
  * The line a live `/loop`'s closing row says when an end the user did not
  * choose takes it — it lives in the CLI, which such an end stops — where a
@@ -251,13 +261,7 @@ type GrokSessionEndCause = "restart" | "host";
  * thread's goal, `goal.ts`.)
  */
 function endedNote(cause: GrokSessionEndCause | "exit"): string {
-  const when =
-    cause === "restart"
-      ? "the session restarted"
-      : cause === "host"
-        ? "the agent host stopped"
-        : "the agent process exited";
-  return `Ended when ${when}.`;
+  return `Ended when ${endCauseText(cause)}.`;
 }
 
 /**
@@ -277,41 +281,25 @@ const HOST_TEARDOWN_SWEEP_GRACE_MS = 1_000;
  * The line a shell's or a monitor's closing row says when its process
  * outlives the end — never a bare "stopped" for work that runs on.
  */
-function leftRunningNote(
-  cause: GrokSessionEndCause | "exit",
-  platform: NodeJS.Platform = process.platform
-): string {
-  const when =
-    cause === "restart"
-      ? "the session restarted"
-      : cause === "host"
-        ? "the agent host stopped"
-        : "the agent process exited";
+function leftRunningNote(cause: GrokSessionEndCause | "exit"): string {
+  const note = `Left running when ${endCauseText(cause)}`;
   // Settings → System reads `/proc`: elsewhere it lists nothing to stop.
-  return platform === "linux"
-    ? `Left running when ${when} — stop it from Settings → System.`
-    : `Left running when ${when}.`;
+  return process.platform === "linux" ? `${note} — stop it from Settings → System.` : `${note}.`;
 }
 
 /**
  * A parked card. Settling it — `resolve` (the user's answer) or `withdraw`
  * (nobody's: a Stop, a steer, the session's stop, the exit) — emits its ONE
  * resolution row there and then and answers the CLI; the handler awaiting it
- * emits nothing. Every teardown used to emit a row AND resolve the deferred,
- * and the handler then emitted another — two closing rows per card, the
- * second of an exit landing after `session.exited`.
+ * emits nothing.
  */
 interface PendingApproval {
-  readonly requestType: ReturnType<typeof permissionRequestType>;
   resolve(decision: ApprovalDecision): void;
   /** `cancel` to the CLI, and a row marked `withdrawn` ("Request cancelled"). */
   withdraw(): void;
 }
 
 interface PendingUserInput {
-  readonly params: XaiAskUserQuestionParams;
-  /** The turn its rows ride, stamped once ({@link GrokSession.questionTurnId}); `null` for none. */
-  readonly turnId: string | null;
   resolve(answers: Record<string, unknown>): void;
   /** `cancelled` to the CLI, and a row marked `withdrawn` ("Question cancelled"). */
   withdraw(): void;
@@ -337,7 +325,6 @@ interface ActiveTurn {
   settled: boolean;
   interrupted: boolean;
   outcome?: GrokTurnOutcome;
-  errorMessage?: string;
   /**
    * The CLI's own prompt this turn stands for — a wake ({@link
    * GrokSession.onQueueChanged}) — settled by that prompt's `turn_completed`,
@@ -370,7 +357,6 @@ export class GrokSession {
   private connection: AcpConnection | null = null;
 
   private acpSessionId = "";
-  private agentVersion: string | null = null;
   private contextWindow: number | undefined;
   private status: ProviderSessionStatus = "starting";
   private createdAt: string;
@@ -534,17 +520,9 @@ export class GrokSession {
     };
   }
 
-  get sessionId(): string {
-    return this.acpSessionId;
-  }
-
   /** boxes: the box launch this session's CLI runs under; undefined on this machine. */
   get boxLaunch(): GrokBoxLaunch["launch"] | undefined {
     return this.options.box?.launch;
-  }
-
-  get version(): string | null {
-    return this.agentVersion;
   }
 
   get slashCommands(): ReadonlyArray<{ name: string; description?: string; input?: { hint: string } }> {
@@ -704,9 +682,9 @@ export class GrokSession {
       );
       // Read on EVERY handshake, never cached per host: the CLI auto-updates
       // and can change version between two spawns of one thread.
-      this.agentVersion = agentVersionOf(initialize._meta) ?? null;
-      if (!meetsMinimumGrokVersion(this.agentVersion)) {
-        throw new Error(versionGateMessage(this.agentVersion));
+      const version = agentVersionOf(initialize._meta) ?? null;
+      if (!meetsMinimumGrokVersion(version)) {
+        throw new Error(versionGateMessage(version));
       }
       setup = cursor === null ? await this.openNewSession() : await this.loadSession(cursor.sessionId);
     } catch (error) {
@@ -804,15 +782,9 @@ export class GrokSession {
   }
 
   /**
-   * `session/load`, never `session/resume`.
-   *
-   * `resume` needs an agent capability Grok was thought not to declare; 1.0.34
-   * **does** declare `sessionCapabilities.resume`, so the
-   * capability check no longer distinguishes the two and the choice has to be
-   * explicit. `load` is the documented path and it works — it answered in
-   * 266 ms after five replayed notifications, so no 2 s replay-idle race with a synthetic response
-   * is needed. The
-   * overall 90 s cap stays.
+   * `session/load`, never `session/resume`: the CLI declares both (1.0.34), and
+   * `load` is the documented path that replays the history. Capped at the 90 s
+   * open deadline.
    */
   private async loadSession(sessionId: string): Promise<LoadSessionResponse> {
     this.acpSessionId = sessionId;
@@ -1061,7 +1033,6 @@ export class GrokSession {
       decision.resolve(resolved);
     };
     this.pendingApprovals.set(requestId, {
-      requestType,
       resolve: (answer) => settle(answer, false),
       withdraw: () => settle("cancel", true)
     });
@@ -1112,8 +1083,6 @@ export class GrokSession {
       pending.resolve(answers);
     };
     this.pendingUserInputs.set(requestId, {
-      params,
-      turnId,
       resolve: (answers) => settle(answers),
       withdraw: () => settle(null)
     });
@@ -1255,11 +1224,7 @@ export class GrokSession {
         this.activeTurn!.wakePromptId = undefined;
         await this.settlePendingAsCancelled();
         this.wakes.cancelEnds();
-        try {
-          this.peer().notify("session/cancel", { sessionId: this.acpSessionId });
-        } catch {
-          // A cancel that cannot be written is not a reason to drop the turn.
-        }
+        this.notifyCancel();
         // The superseded prompt's calls: the cancel cut them, and the CLI
         // answers none of them ({@link GrokNormalizer.cutTurnCalls}).
         this.emitAll(this.normalizer.cutTurnCalls("Cancelled: a new message was sent."));
@@ -1309,6 +1274,18 @@ export class GrokSession {
         resumeCursor: { schemaVersion: GROK_RESUME_SCHEMA_VERSION, sessionId: this.acpSessionId }
       };
     });
+  }
+
+  /**
+   * `session/cancel`. One that cannot be written (a dead transport) has
+   * nothing to cancel, and is no reason to drop a turn.
+   */
+  private notifyCancel(): void {
+    try {
+      this.peer().notify("session/cancel", { sessionId: this.acpSessionId });
+    } catch {
+      // Nothing to cancel.
+    }
   }
 
   private trackPrompt(turnId: string, epoch: number, promise: Promise<PromptResponse>): void {
@@ -1366,15 +1343,10 @@ export class GrokSession {
   }
 
   /**
-   * Resolve the provider's own prompt id for the active turn.
-   *
-   * Keyed on `_meta.promptId`, which **every** `session/update` carries
-   * (README 19) — not on the prompt TEXT. The text key was wrong twice: it ran
-   * synchronously at send time, before `_x.ai/queue/changed` arrives ~5 ms
-   * later, so it almost always missed; and after a steer the active turn
-   * already held an id, so the steered prompt's id was never claimed at all.
-   * The FIRST id seen for a turn wins, so a steer keeps reporting
-   * the prompt that actually produced the answer.
+   * Resolve the provider's prompt id for the active turn from `_meta.promptId`,
+   * which every `session/update` carries (README 19), not from the prompt
+   * text. The first id seen wins, so a steer keeps reporting the prompt that
+   * answered.
    */
   private notePromptId(promptId: string | undefined): void {
     if (promptId === undefined || promptId.length === 0 || this.wakes.isCliPrompt(promptId)) {
@@ -1630,13 +1602,6 @@ export class GrokSession {
       stopReason: typeof params.stopReason === "string" ? params.stopReason : null,
       ...(typeof record["cancellationCategory"] === "string"
         ? { cancellationCategory: record["cancellationCategory"] }
-        : {}),
-      ...(typeof record["cancellationContext"] === "object" && record["cancellationContext"] !== null
-        ? {
-            cancellationReason: String(
-              (record["cancellationContext"] as Record<string, unknown>)["reason"] ?? ""
-            )
-          }
         : {})
     };
     this.reportStopFailure(params.stopReason);
@@ -1762,12 +1727,7 @@ export class GrokSession {
    * Ordering is the contract: every pending approval and user input is
    * settled as `cancel` FIRST, then `session/cancel` goes out, then the calls
    * it cut are closed on the turn (the CLI answers none of them), then the
-   * turn is settled. `05-cancel-with-pending-permission.ndjson` shows the CLI does
-   * not actually wait for the pending permission — it settles the turn 3 ms
-   * after the cancel and accepts a late `{"outcome":"cancelled"}` 2.5 s
-   * afterwards — so the ordering is not load-bearing *here*, but it remains
-   * correct and it is load-bearing for the transport: a peer that answered
-   * requests inline would deadlock the other way round.
+   * turn is settled.
    */
   async interrupt(turnId?: string): Promise<void> {
     const turn = this.activeTurn;
@@ -1793,11 +1753,7 @@ export class GrokSession {
     await this.serialize(async () => {
       await this.settlePendingAsCancelled();
       this.wakes.cancelEnds();
-      try {
-        this.peer().notify("session/cancel", { sessionId: this.acpSessionId });
-      } catch {
-        // Nothing to cancel on a dead transport.
-      }
+      this.notifyCancel();
       // The turn's own calls the cancel cut, closed on that turn before it
       // settles: the CLI never answers them (fixtures 05, 23, 31). Work that
       // outlives the turn — a background shell, a subagent's run — is not a
@@ -1833,11 +1789,7 @@ export class GrokSession {
     }
     await this.serialize(async () => {
       await this.settlePendingAsCancelled();
-      try {
-        this.peer().notify("session/cancel", { sessionId: this.acpSessionId });
-      } catch {
-        // Nothing to cancel on a dead transport.
-      }
+      this.notifyCancel();
       this.emitAll(this.normalizer.failOpenTools("Stopped."));
       this.emitAll(this.normalizer.stopBackgroundTasks());
     });
@@ -1947,16 +1899,9 @@ export class GrokSession {
 
   // ------------------------------------------------------------- liveness
   //
-  // **The turn liveness watchdog is the HOST's, not the adapter's.** T3 runs
-  // it inside its Grok adapter, and an earlier revision of this file did the
-  // same; `orchestration/turn-watchdog.ts` now runs it for every adapter off
-  // the same runtime event stream, and calls `interruptTurn` on a stall. Two
-  // watchdogs on identical windows race: both fire, the turn is settled twice
-  // and the user sees two terminal rows. So there is none here — the adapter's
-  // duty is only to emit the events the host's watchdog reads (`turn.started`,
-  // `content.delta`, the `item.*` tool lifecycle, `request.opened` /
-  // `request.resolved` for the pause) and to honour the `interruptTurn` that
-  // follows, which {@link interrupt} does.
+  // No turn watchdog here: `orchestration/turn-watchdog.ts` runs one for every
+  // adapter off the runtime events and calls `interruptTurn` on a stall. A
+  // second would settle the turn twice.
 
   // ---------------------------------------------------------------- stderr
 
@@ -1986,14 +1931,14 @@ export class GrokSession {
     }
     if (this.stopped && this.hostInitiatedStop) {
       // Already settled by `stop()`, which awaits this same sweep.
-      this.emitExited(reason, stderrTail, true);
+      this.emitExited(reason);
       void this.stopLeftovers();
       this.options.onClosed?.(this.threadId);
       return;
     }
     this.stopped = true;
     this.settleEverythingForExit(reason, stderrTail);
-    this.emitExited(reason, stderrTail, false);
+    this.emitExited(reason);
     // The rows above closed every task `stopped`; this makes it so — the
     // helpers, and the user's work when the user is ending the session (an
     // exit on the cancel of its card, {@link prepareUserEnd}). Started before
@@ -2018,58 +1963,32 @@ export class GrokSession {
    * Stop what this launch left running once the CLI is gone — by the rule a
    * deploy must never kill running work.
    *
-   * The CLI starts its MCP servers and background shells in sessions of
-   * their own (Grok fixtures README observation 48), so the group signal of
-   * `connection.stop()` reaches the CLI alone and they are reparented to init
-   * when it goes. Found by the launch marker they inherited
-   * ({@link launchId}) in the sessions recorded while the CLI lived
-   * (`support/leftover-processes.ts`: SIGTERM, SIGKILL past the grace, never
-   * a recycled pid, never a process that daemonized away; Linux-only, a no-op
-   * elsewhere), two kinds are swept differently:
+   * The CLI starts its MCP servers and background shells in sessions of their
+   * own (Grok fixtures README observation 48), so the group signal of
+   * `connection.stop()` reaches the CLI alone. They are found by the launch
+   * marker they inherited ({@link launchId}) in the sessions recorded while
+   * the CLI lived (`support/leftover-processes.ts`; Linux-only), and two kinds
+   * are swept differently:
    *
    * - **The CLI's own helpers** ({@link helperSessions}: its MCP servers) at
-   *   EVERY end — a restart (account, permission mode, cwd), the host's
-   *   teardown (a drain-restart's included), the CLI's own exit (a crash, an
-   *   open that failed), the user's stop. They are pure per-session leaks:
-   *   two survived every session until 2026-09-26. The host's teardown waits
-   *   for this sweep (`GrokAdapter.stopAll`), and gives them a 1 s grace
-   *   ({@link HOST_TEARDOWN_SWEEP_GRACE_MS}): the host's process entry exits
-   *   3 s after a SIGTERM whatever the stop is doing, so a CLI that ignores
-   *   SIGTERM itself — its own 2 s grace first — can see a helper that ignores
-   *   it too outlive the backstop, a marked orphan Settings → System lists.
-   * - **The user's work** ({@link taskSessions}: the shells the agent ran, the
-   *   dev servers they started) ONLY when the user ends the session — the
-   *   session stop command or a closed tab — by a sweep of its own
-   *   ({@link stopTaskLeftovers}); this one sweeps the helpers alone, and an
-   *   exit in the middle of the user's end — after {@link prepareUserEnd},
-   *   which the host calls before it answers the session's cards — starts
-   *   both ({@link sweepLeftovers}). A deploy's drain waits
-   *   for live work only within its bound (a watch loop's TTL, an agent's
-   *   hour), and a dev server started in a Grok chat must survive every deploy
-   *   after it; so must a thread's restart, and at a crash nobody ended
-   *   anything. It runs on then as a marked orphan, listed and killable in
-   *   Settings → System (`system-status.ts`). A Claude chat's background shells
-   *   outlive their session too: the SDK closes the Claude CLI's stdin and
-   *   SIGTERMs it 2 s later, before the CLI's own wind-down would stop them.
+   *   EVERY end: pure per-session leaks. The host's teardown waits for this
+   *   sweep with a shorter grace ({@link HOST_TEARDOWN_SWEEP_GRACE_MS}); a CLI
+   *   that ignores SIGTERM spends its own 2 s first, so a helper that ignores
+   *   it too can outlive the host's 3 s backstop, as a marked orphan.
+   * - **The user's work** ({@link taskSessions}: the agent's shells, the dev
+   *   servers they started) ONLY when the user ends the session, by a sweep
+   *   of its own ({@link stopTaskLeftovers}, {@link sweepLeftovers}). At any
+   *   other end — a deploy, a restart, a crash — it runs on as a marked
+   *   orphan, listed and killable in Settings → System.
    *
-   * Before the session is announced every child is a helper — an open that
-   * failed, and any end while the session opens (the CLI's death, the host's
-   * teardown, a stop): nothing of the user's has run yet. They are recorded
-   * as the CLI reports its MCP servers booting ({@link
-   * recordHelpersWhileOpening}), so a CLI that dies AFTER its first MCP
-   * report leaves unswept none of the helpers it had started by then —
-   * whether every server's process exists by that first report is not
-   * captured, and one that dies before any report still leaves its helpers
-   * recorded nowhere — and the sweep waits for a recording in flight.
+   * Before the session is announced every child is a helper: nothing of the
+   * user's has run yet. They are recorded as the CLI reports its MCP servers
+   * booting ({@link recordHelpersWhileOpening}), and the sweep waits for a
+   * recording in flight; a CLI that dies before its first report leaves its
+   * helpers recorded nowhere. A sweep that finds nothing recorded is not kept,
+   * so a later call sweeps what a recording landed since.
    *
-   * A sweep that finds nothing recorded is not kept, so a later call sweeps
-   * what a recording landed since. That is defensive: every recording of the
-   * CLI's children starts before its exit's sweep, which awaits it, or finds
-   * nothing (a dead CLI has no children left to read), so no path today
-   * records after an empty sweep; it keeps a future one from being answered
-   * by a cached no-op.
-   *
-   * This sweeps the helpers; idempotent once it found any; never rejects.
+   * Idempotent once it found any; never rejects.
    */
   stopLeftovers(): Promise<void> {
     if (this.connection === null) {
@@ -2087,17 +2006,13 @@ export class GrokSession {
         }
         return;
       }
-      try {
-        const result = await stopLeftoverProcesses({
-          launchId: this.launchId,
-          sessions,
-          ...(this.sweepGraceMs === undefined ? {} : { graceMs: this.sweepGraceMs })
-        });
-        if (result.found > 0) {
-          this.options.logger.debug("grok: stopped what the agent left running", { ...result });
-        }
-      } catch (error) {
-        this.options.logger.warn("grok: could not stop what the agent left running", error);
+      const result = await stopLeftoverProcesses({
+        launchId: this.launchId,
+        sessions,
+        ...(this.sweepGraceMs === undefined ? {} : { graceMs: this.sweepGraceMs })
+      });
+      if (result.found > 0) {
+        this.options.logger.debug("grok: stopped what the agent left running", { ...result });
       }
     });
     this.leftovers = sweep;
@@ -2147,12 +2062,11 @@ export class GrokSession {
     }
   }
 
-  private emitExited(reason: ChildExitReason, stderrTail: string, hostInitiated: boolean): void {
-    const outcome = exitOutcome(reason, hostInitiated || this.hostInitiatedStop);
+  private emitExited(reason: ChildExitReason): void {
+    const outcome = exitOutcome(reason, this.hostInitiatedStop);
     this.status = outcome.status;
     this.lastError = outcome.status === "error" ? outcome.reason : undefined;
     this.touch();
-    const excerpt = stderrTail.trim();
     this.emitEvent(
       this.normalizer.event("session.state.changed", {
         state: outcome.status,
@@ -2165,8 +2079,7 @@ export class GrokSession {
         // A fresh session can always be started from the persisted cursor; the
         // host never respawns by itself.
         recoverable: true,
-        exitKind: outcome.exitKind,
-        ...(excerpt.length === 0 ? {} : { detail: excerpt })
+        exitKind: outcome.exitKind
       })
     );
   }
@@ -2183,16 +2096,11 @@ export class GrokSession {
     this.taskLeftovers ??= stopLeftoverProcesses({
       launchId: this.launchId,
       sessions: [...this.taskSessions.values()]
-    }).then(
-      (result) => {
-        if (result.found > 0) {
-          this.options.logger.debug("grok: stopped the work the agent left running", { ...result });
-        }
-      },
-      (error: unknown) => {
-        this.options.logger.warn("grok: could not stop the work the agent left running", error);
+    }).then((result) => {
+      if (result.found > 0) {
+        this.options.logger.debug("grok: stopped the work the agent left running", { ...result });
       }
-    );
+    });
     return this.taskLeftovers;
   }
 
@@ -2222,17 +2130,13 @@ export class GrokSession {
       return false;
     }
     let added = false;
-    try {
-      for (const session of await recordChildSessions(pid)) {
-        if (kind === "helpers") {
-          this.helperSessions.set(session.sid, session);
-        } else if (!this.helperSessions.has(session.sid) && !this.taskSessions.has(session.sid)) {
-          this.taskSessions.set(session.sid, session);
-          added = true;
-        }
+    for (const session of await recordChildSessions(pid)) {
+      if (kind === "helpers") {
+        this.helperSessions.set(session.sid, session);
+      } else if (!this.helperSessions.has(session.sid) && !this.taskSessions.has(session.sid)) {
+        this.taskSessions.set(session.sid, session);
+        added = true;
       }
-    } catch (error) {
-      this.options.logger.warn("grok: could not record the agent's child sessions", error);
     }
     return added;
   }

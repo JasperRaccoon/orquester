@@ -394,7 +394,6 @@ class GrokAdapter implements AgentAdapter {
       threadId: input.threadId,
       // boxes: the box's cwd (identity on a POSIX box).
       cwd: boxLaunch !== undefined ? boxLaunch.toBox(input.cwd) : input.cwd,
-      home: input.home,
       ...(profileSpawn === null ? {} : { profileSpawn }),
       runtimeMode: input.runtimeMode,
       modelSelection: input.modelSelection,

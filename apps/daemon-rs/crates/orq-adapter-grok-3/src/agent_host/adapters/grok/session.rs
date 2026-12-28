@@ -62,7 +62,7 @@ use orq_agent_host_support_2::agent_host::support::leftover_processes::{
     stop_leftover_processes,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHome, AgentGoal, ApprovalDecision, InteractionMode, MCP_APP_CAPTURE_TIMEOUT_MS, McpAppCallToolResult, McpAppReference, ModelSelection,
+    AgentGoal, ApprovalDecision, InteractionMode, MCP_APP_CAPTURE_TIMEOUT_MS, McpAppCallToolResult, McpAppReference, ModelSelection,
     ProviderSession, ProviderSessionStatus, ProviderThreadTurnSnapshot, RuntimeErrorClass, RuntimeErrorPayload, RuntimeEvent, RuntimeEventBody,
     RuntimeEventRaw, RuntimeEventRawSource, RuntimeFailureReason, RuntimeMode, RuntimeSessionState, RuntimeWarningPayload, SessionExitedPayload,
     SessionStartedPayload, SessionStateChangedPayload, SlashCommand, TaskAgentKind, ThreadStartedPayload, ThreadTokenUsageUpdatedPayload,
@@ -119,7 +119,6 @@ pub type PersistTaskSessions = Rc<dyn Fn(&str, Vec<RecordedSession>) -> LocalBox
 pub struct GrokSessionOptions {
     pub thread_id: String,
     pub cwd: String,
-    pub home: AccountHome,
     pub runtime_mode: RuntimeMode,
     /// An Agent Profile thread's spawn additions (`profile_launch.rs`): env over the Global one and the `agent` subcommand's options. Absent
     /// for a Global thread.
@@ -324,7 +323,6 @@ pub struct GrokSession {
     connection: RefCell<Option<Rc<AcpConnection>>>,
 
     acp_session_id: RefCell<String>,
-    agent_version: RefCell<Option<String>>,
     context_window: Cell<Option<i64>>,
     status: Cell<ProviderSessionStatus>,
     created_at: String,
@@ -472,7 +470,6 @@ impl GrokSession {
                 normalizer,
                 connection: RefCell::default(),
                 acp_session_id: RefCell::default(),
-                agent_version: RefCell::default(),
                 context_window: Cell::default(),
                 status: Cell::new(ProviderSessionStatus::Starting),
                 updated_at: RefCell::new(created_at.clone()),
@@ -540,11 +537,6 @@ impl GrokSession {
     /// boxes: the box launch this session's CLI runs under; `None` on this machine.
     pub fn box_launch(&self) -> Option<Rc<BoxLaunch>> {
         self.options.box_.as_ref().map(|launch| launch.launch.clone())
-    }
-
-    /// The CLI's version, as its handshake said.
-    pub fn version(&self) -> Option<String> {
-        self.agent_version.borrow().clone()
     }
 
     /// The commands of the last `available_commands_update`.
@@ -1148,7 +1140,6 @@ impl GrokSession {
         let initialize = connection.handshake(input).await?;
         // Read on EVERY handshake, never cached per host: the CLI auto-updates and can change version between two spawns of one thread.
         let version = agent_version_of(initialize.meta.as_ref());
-        self.agent_version.replace(version.clone());
         if !meets_minimum_grok_version(version.as_deref()) {
             return Err(Error::new(version_gate_message(version.as_deref())));
         }
@@ -1186,12 +1177,8 @@ impl GrokSession {
         Ok(response)
     }
 
-    /// `session/load`, never `session/resume`.
-    ///
-    /// `resume` needs an agent capability Grok was thought not to declare; 1.0.34 **does** declare `sessionCapabilities.resume`, so the
-    /// capability check no longer distinguishes the two and the choice has to be explicit. `load` is the documented path and it works: it answered
-    /// in 266 ms after five replayed notifications, so no 2 s replay-idle race with a synthetic response is needed.
-    /// The overall 90 s cap stays.
+    /// `session/load`, never `session/resume`: the CLI declares both (1.0.34), and `load` is the documented path that replays the history. Capped
+    /// at the 90 s open deadline.
     async fn load_session(&self, session_id: &str) -> Result<Value> {
         self.acp_session_id.replace(session_id.to_owned());
         self.normalizer.bind_session(session_id);
@@ -1630,7 +1617,6 @@ impl GrokSession {
             cancellation_category: rejected.then(|| "PermissionRejected".to_owned()),
             usage: from_result.usage.or_else(|| self.normalizer.turn_usage()),
             context_tokens: from_result.context_tokens,
-            cancellation_reason: None,
         };
         self.settle_turn(turn_id, epoch, outcome, None);
     }
@@ -1840,12 +1826,9 @@ impl GrokSession {
     fn on_prompt_complete(self: &Rc<Self>, params: &Value) {
         let Some(turn) = self.active_turn().filter(|turn| !turn.settled.get()) else { return };
         let text = |key: &str| params.get(key).and_then(Value::as_str);
-        let context = params.get("cancellationContext").filter(|context| context.is_object() || context.is_array());
         turn.outcome.replace(Some(GrokTurnOutcome {
             stop_reason: text("stopReason").map(str::to_owned),
             cancellation_category: text("cancellationCategory").map(str::to_owned),
-            cancellation_reason: context
-                .map(|context| context.get("reason").filter(|reason| !reason.is_null()).map(json::string).unwrap_or_default()),
             ..Default::default()
         }));
         self.report_stop_failure(text("stopReason"));
@@ -1882,7 +1865,6 @@ impl GrokSession {
             usage: outcome.usage.or(seen.usage).or_else(|| self.normalizer.turn_usage()),
             context_tokens: outcome.context_tokens.or(seen.context_tokens),
             cancellation_category: outcome.cancellation_category.or(seen.cancellation_category),
-            cancellation_reason: outcome.cancellation_reason.or(seen.cancellation_reason),
         };
 
         self.emit_all(self.normalizer.end_turn());
@@ -2041,11 +2023,8 @@ impl GrokSession {
 
     // Liveness
     //
-    // **The turn liveness watchdog is the HOST's, not the adapter's.** `orchestration/turn_watchdog.rs` runs it for every adapter off the same
-    // runtime event stream, and calls `interrupt_turn` on a stall. Two watchdogs on identical windows race: both fire, the turn is settled twice and
-    // the user sees two terminal rows. So there is none here: the adapter's duty is only to emit the events the host's watchdog reads
-    // (`turn.started`, `content.delta`, the `item.*` tool lifecycle, `request.opened` / `request.resolved` for the pause) and to honour the
-    // `interrupt_turn` that follows, which [`Self::interrupt`] does.
+    // No turn watchdog here: `orchestration/turn_watchdog.rs` runs one for every adapter off the runtime events and calls `interrupt_turn` on a
+    // stall. A second would settle the turn twice.
 
     fn on_stderr(self: &Rc<Self>, line: &ClassifiedStderrLine) {
         if line.class == StderrLineClass::Error {
@@ -2066,12 +2045,12 @@ impl GrokSession {
             self.stop_leftovers().detach();
         } else if self.stopped.get() && self.host_initiated_stop.get() {
             // Already settled by `stop`, which awaits this same sweep.
-            self.emit_exited(reason, true);
+            self.emit_exited(reason);
             self.stop_leftovers().detach();
         } else {
             self.stopped.set(true);
             self.settle_everything_for_exit(reason, stderr_tail);
-            self.emit_exited(reason, false);
+            self.emit_exited(reason);
             // The rows above closed every task `stopped`; this makes it so: the helpers, and the user's work when the user is ending the session (an
             // exit on the cancel of its card, [`Self::prepare_user_end`]). Started before `on_closed`, so the adapter's teardown can wait for it.
             self.sweep_leftovers().detach();
@@ -2111,8 +2090,8 @@ impl GrokSession {
         }
     }
 
-    fn emit_exited(self: &Rc<Self>, reason: &ChildExitReason, host_initiated: bool) {
-        let outcome = exit_outcome(reason, host_initiated || self.host_initiated_stop.get());
+    fn emit_exited(self: &Rc<Self>, reason: &ChildExitReason) {
+        let outcome = exit_outcome(reason, self.host_initiated_stop.get());
         let failed = outcome.status == RuntimeSessionState::Error;
         self.status.set(if failed { ProviderSessionStatus::Error } else { ProviderSessionStatus::Stopped });
         self.last_error.replace(if failed { outcome.reason.clone() } else { None });
@@ -2120,8 +2099,7 @@ impl GrokSession {
         let mut changed = SessionStateChangedPayload::new(outcome.status);
         changed.reason = outcome.reason.clone();
         self.emit_body(RuntimeEventBody::SessionStateChanged(changed));
-        // A fresh session can always be started from the persisted cursor; the host never respawns by itself. TS also
-        // puts the stderr excerpt in the payload, as a `detail` its type does not have and nothing reads.
+        // A fresh session can always be started from the persisted cursor; the host never respawns by itself.
         let mut exited = SessionExitedPayload::new(true, outcome.exit_kind);
         exited.reason = outcome.reason;
         self.emit_body(RuntimeEventBody::SessionExited(exited));

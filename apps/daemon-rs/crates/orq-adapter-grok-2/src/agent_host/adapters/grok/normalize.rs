@@ -58,7 +58,6 @@ pub struct GrokTurnOutcome {
     /// Grok's own reason for a `cancelled` stop: `"PermissionRejected"` (fixture 04) or `"MidTurnAbort"` (fixture 05), so a declined
     /// tool is distinguishable from a user Stop without inferring it from the `permission_denied` hook or from "no cancel was sent".
     pub cancellation_category: Option<String>,
-    pub cancellation_reason: Option<String>,
 }
 
 /// The `_x.ai` `sessionUpdate` names this adapter knows. The last two are a goal run's other private traffic, read off 1.0.3 sessions
