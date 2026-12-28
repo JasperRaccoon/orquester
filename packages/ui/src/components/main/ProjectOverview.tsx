@@ -9,7 +9,7 @@ import { browserMenuEntry } from "../browser/browser-tab.logic";
 import { parseTodoMarkdown } from "../todo/todo-markdown";
 import { useRegistry } from "../../hooks";
 import { useAppStore } from "../../store/app";
-import { launchWithNotice } from "../../lib/launch-notice";
+import { launchWithNotice, noticeOnFailure } from "../../lib/launch-notice";
 import { relativeTime } from "../../lib/relative-time";
 import { resumeAccountId } from "../../lib/resume-account";
 import { canOpenChat, isResumableByInstalledAgent } from "../../lib/session-kind";
@@ -337,7 +337,7 @@ const ProjectTools: React.FC<{ projectPath: string }> = ({ projectPath }) => {
           icon={<ListTodo size={14} aria-hidden />}
           label="To-do list"
           title="New to-do list"
-          onClick={() => void createTodo("project", projectPath, "to-dos")}
+          onClick={() => void noticeOnFailure(createTodo("project", projectPath, "to-dos"), "Could not create the to-do list")}
         />
       ) : (
         lists.map(({ todo, left }) => (
