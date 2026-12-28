@@ -388,6 +388,19 @@ test("Claude re-sync refreshes mcpServers but preserves the account's own identi
   assert.equal(cj2.oauthAccount.emailAddress, "acct@x");
 });
 
+test("Claude re-sync leaves an account's .claude.json that does not parse as it is, and the warning quotes none of it", async () => {
+  const warnings: string[] = [];
+  const { base, svc } = await makeService({ warnings });
+  await writeFile(join(base, ".claude.json"), JSON.stringify({ mcpServers: {} }));
+  const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
+  const file = join(svc.homePath("claude", acct.id), ".claude.json");
+  const broken = '{"oauthAccount":{"emailAddress":"acct@x"},}';
+  await writeFile(file, broken);
+  await svc.resolveLaunchEnv("claude", acct.id);
+  assert.equal(await readFile(file, "utf8"), broken);
+  assert.deepEqual(warnings, [`${file} could not be read as JSON, so it was left as it is.`]);
+});
+
 test("resolveLaunchEnv shares Claude settings.json (symlink, replaces a stale real file)", async () => {
   const { base, svc } = await makeService();
   await mkdir(join(base, ".claude"), { recursive: true });

@@ -495,6 +495,22 @@ async fn a_claude_resync_keeps_the_identity() {
     assert_eq!(synced["oauthAccount"]["emailAddress"], "acct@x");
 }
 
+/// Claude re-sync leaves an account's .claude.json that does not parse as it is, and the warning quotes none of it
+#[rt::test]
+async fn a_claude_resync_leaves_an_unparsable_config_as_it_is() {
+    let (base, warnings) = (temp_dir("orq-seed3-"), Rc::new(Warnings::default()));
+    let svc = service_logging(&base, || 1_000, Some(warnings.clone()));
+    svc.init().await.unwrap();
+    base.write(".claude.json", json!({ "mcpServers": {} }).to_string());
+    let acct = import(&svc, &claude_blob("t"), "L").await;
+    let file = join(&[&svc.home_path("claude", &acct.id), ".claude.json"]);
+    let broken = r#"{"oauthAccount":{"emailAddress":"acct@x"},}"#;
+    write(&file, broken);
+    svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
+    assert_eq!(text(&file), broken);
+    assert_eq!(*warnings.0.borrow(), [format!("{file} could not be read as JSON, so it was left as it is.")]);
+}
+
 /// resolveLaunchEnv shares Claude settings.json (symlink, replaces a stale real file)
 #[rt::test]
 async fn claude_settings_are_shared() {

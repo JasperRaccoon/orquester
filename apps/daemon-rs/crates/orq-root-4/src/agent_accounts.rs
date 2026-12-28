@@ -833,7 +833,17 @@ impl AgentAccountsService {
     async fn seed_claude_config(&self, home: &str) -> Result<()> {
         let Ok(sys) = read_json(&self.system_claude_config_file()).await else { return Ok(()) }; // no system config to seed from
         let home_file = join(&[home, ".claude.json"]);
-        let existing = read_json(&home_file).await.unwrap_or(Value::Null); // none: first seed
+        let existing = match fs::read_file_to_string(&home_file).await {
+            Ok(text) if str16::trim(&text).is_empty() => Ok(Value::Null),
+            Ok(text) => json::parse(&text),
+            Err(error) if error.code() == Some("ENOENT") => Ok(Value::Null), // first seed
+            Err(error) => Err(error),
+        };
+        // It holds the account's identity: never seeded over, and the error is not logged, since a parser's quotes the file.
+        let Ok(existing) = existing else {
+            self.warn(&format!("{home_file} could not be read as JSON, so it was left as it is."));
+            return Ok(());
+        };
         let mut next = Map::new();
         if existing.as_object().is_none_or(Map::is_empty) {
             json::spread(&mut next, &sys);
