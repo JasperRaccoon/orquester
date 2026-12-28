@@ -779,12 +779,15 @@ pub struct BoxFsMkdirParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<i64>,
 }
-/// `fs.rename` params.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// `fs.rename` params: replaces a file at `to`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoxFsRenameParams {
     pub from: String,
     pub to: String,
+    /// Fail with `EEXIST` on anything at `to` (files only); an older agent ignores it, so the caller also checks `to` first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_replace: Option<bool>,
 }
 /// `fs.rm` params.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

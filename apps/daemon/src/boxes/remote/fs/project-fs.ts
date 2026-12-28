@@ -85,7 +85,8 @@ export interface ProjectFs {
   /** Atomic where the files live supports it (the box always writes temp + rename). */
   writeFile(path: string, data: Readable | Uint8Array | string, options?: ProjectFsWriteOptions): Promise<void>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
-  rename(from: string, to: string): Promise<void>;
+  /** Replaces a file at `to`; `noReplace` (files only) fails with EEXIST on anything there (an older `orq-agent` ignores it). */
+  rename(from: string, to: string, options?: { noReplace?: boolean }): Promise<void>;
   rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>;
 }
 
@@ -319,8 +320,10 @@ export class BoxProjectFs implements ProjectFs {
     await this.call(() => this.connection.request("fs.mkdir", { path: this.toBox(path), recursive: options.recursive ?? false }));
   }
 
-  async rename(from: string, to: string): Promise<void> {
-    await this.call(() => this.connection.request("fs.rename", { from: this.toBox(from), to: this.toBox(to) }));
+  async rename(from: string, to: string, options: { noReplace?: boolean } = {}): Promise<void> {
+    await this.call(() =>
+      this.connection.request("fs.rename", { from: this.toBox(from), to: this.toBox(to), ...(options.noReplace ? { noReplace: true } : {}) })
+    );
   }
 
   async rm(path: string, options: { recursive?: boolean; force?: boolean } = {}): Promise<void> {

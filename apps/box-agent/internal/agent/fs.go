@@ -143,7 +143,34 @@ func handleFsRename(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) (
 	if err := requireAbs(p.To); err != nil {
 		return nil, err
 	}
+	if p.NoReplace != nil && *p.NoReplace {
+		return nil, renameNoReplace(p.From, p.To)
+	}
 	return nil, os.Rename(p.From, p.To)
+}
+
+// renameNoReplace moves the file `from` to `to` and fails with ErrExist when
+// anything is there, a dangling symlink included. A hard link takes the name
+// atomically; where links are refused, an exclusive create claims it first.
+func renameNoReplace(from, to string) error {
+	err := os.Link(from, to)
+	if err == nil {
+		_ = os.Remove(from)
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	claim, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_ = claim.Close()
+	if err := os.Rename(from, to); err != nil {
+		_ = os.Remove(to)
+		return err
+	}
+	return nil
 }
 
 func handleFsRm(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) (any, error) {

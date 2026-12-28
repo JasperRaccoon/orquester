@@ -11,7 +11,7 @@
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createReadStream, createWriteStream, type FSWatcher, watch as fsWatch } from "node:fs";
-import { chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, readdir, realpath, rename, rm, stat, symlink } from "node:fs/promises";
 import { createConnection, createServer, type AddressInfo } from "node:net";
 import { arch as osArch, cpus, homedir, hostname, platform, totalmem, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -185,7 +185,11 @@ export function localBoxConnection(options: LocalBoxConnectionOptions = {}): Loc
     "fs.mkdir": async ({ path, recursive, mode }) => {
       await mkdir(path, { recursive: recursive ?? false, mode });
     },
-    "fs.rename": async ({ from, to }) => rename(from, to),
+    "fs.rename": async ({ from, to, noReplace }) => {
+      if (!noReplace) return rename(from, to);
+      await link(from, to);
+      await rm(from);
+    },
     "fs.rm": async ({ path, recursive, force }) => rm(path, { recursive, force }),
     "fs.chmod": async ({ path, mode }) => chmod(path, mode),
     "fs.symlink": async ({ target, path }) => symlink(target, path),

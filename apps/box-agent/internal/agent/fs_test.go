@@ -1,0 +1,40 @@
+package agent
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestRenameNoReplace(t *testing.T) {
+	dir := t.TempDir()
+	path := func(name string) string { return filepath.Join(dir, name) }
+	write := func(name, content string) {
+		if err := os.WriteFile(path(name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename := func(from, to string) error {
+		raw, _ := json.Marshal(map[string]any{"from": path(from), "to": path(to), "noReplace": true})
+		_, err := handleFsRename(t.Context(), nil, nil, raw)
+		return err
+	}
+	write("tmp", "mine")
+	write("taken", "theirs")
+	if err := rename("tmp", "taken"); toRPCError(err) == nil || toRPCError(err).Code != "EEXIST" {
+		t.Fatalf("rename over a file: %v, want EEXIST", err)
+	}
+	if got, _ := os.ReadFile(path("taken")); string(got) != "theirs" {
+		t.Fatalf("the file at the target became %q", got)
+	}
+	if err := rename("tmp", "free"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path("free")); string(got) != "mine" {
+		t.Fatalf("the moved file holds %q", got)
+	}
+	if _, err := os.Lstat(path("tmp")); !os.IsNotExist(err) {
+		t.Fatalf("the source is still there: %v", err)
+	}
+}

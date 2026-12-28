@@ -264,7 +264,7 @@ pub async fn write_box_clone_file(
             Some(kind) if kind != ProjectFsEntryKind::File => return Err(refused(CloneFileRefusal::NotAFile)),
             _ => {}
         }
-        fs.rename(&tmp, &abs).await?;
+        fs.rename(&tmp, &abs, Default::default()).await?;
         created.set(false);
         Ok(())
     };
@@ -300,7 +300,7 @@ async fn create_from(fs: &BoxProjectFs, tmp: &str, abs: &str) -> Result<()> {
     if fs.stat(abs, ProjectFsStatOptions::LSTAT).await?.is_some() {
         return Err(CloneFileError::exists(EXISTS_MESSAGE).into());
     }
-    fs.rename(tmp, abs).await
+    fs.rename(tmp, abs, Default::default()).await
 }
 
 /// `git` run in the box, with the host runner's environment and bounds. Fails on a non-zero exit or abort.

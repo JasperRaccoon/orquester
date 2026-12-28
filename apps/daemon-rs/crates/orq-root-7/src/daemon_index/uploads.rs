@@ -2,11 +2,8 @@
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{FsEntry, FsEntryKind, FsListResponse};
 use rt::fs::RmOptions;
-use rt::path::{basename, dirname, join};
+use rt::path::{dirname, join};
 use rt::{Result, crypto, fs, intl, promise, sort, str16};
-
-/// How often "rename" (keep both) looks for a free name when uploads race for each one it finds.
-pub(super) const MAX_UPLOAD_RENAME_ATTEMPTS: usize = 100;
 
 fn uploads_root_dir(daemon_dir: &str) -> String {
     join(&[daemon_dir, "uploads"])
@@ -108,25 +105,6 @@ pub(super) async fn file_on_folder_path(dir: &str, segments: &[String]) -> bool 
         }
     }
     false
-}
-
-/// The next free `name (n).ext` beside `desired` (n = 1, 2, …). A leading-dot name is kept whole.
-pub(super) async fn next_available_name(desired: &str) -> String {
-    let dir = dirname(desired);
-    let base = basename(desired);
-    let (stem, ext) = match base.rfind('.') {
-        Some(dot) if dot > 0 => base.split_at(dot),
-        _ => (base.as_str(), ""),
-    };
-    let mut n = 1_i64;
-    loop {
-        let candidate = join(&[&dir, &format!("{stem} ({n}){ext}")]);
-        // No entry (a dangling link is one): free.
-        if fs::lstat(&candidate).await.is_err() {
-            return candidate;
-        }
-        n += 1;
-    }
 }
 
 /// List a directory for the file browser (dirs first, dotfiles included).

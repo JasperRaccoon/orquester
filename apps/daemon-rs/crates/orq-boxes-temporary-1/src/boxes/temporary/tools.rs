@@ -1631,7 +1631,7 @@ impl TemporaryBoxTools {
                 let (fs, to) = (project_box.clone(), staged.clone());
                 let write = ProjectFsWriteOptions { mode: Some(file_mode(remote_stat.mode)), ..Default::default() };
                 relay(&source, &counter.stream, rt::spawn(async move { fs.write_file(&to, output.into(), write).await })).await?;
-                project_box.rename(&staged, &target).await?;
+                project_box.rename(&staged, &target, Default::default()).await?;
                 staging.take();
                 return Ok(BoxTransferResult { kind: BoxTransferKind::File, bytes: counter.bytes(), local_path: target, remote_path: remote });
             }
@@ -1649,7 +1649,7 @@ impl TemporaryBoxTools {
             if contains_git_metadata(&item, Some(&git_fs)).await? {
                 return refuse(403, "PERMISSION_DENIED", GIT_TREE_REFUSAL);
             }
-            project_box.rename(&item, &target).await?;
+            project_box.rename(&item, &target, Default::default()).await?;
             staging.take();
             // The download is written: removing the emptied staging directory is best effort.
             if item != staged {

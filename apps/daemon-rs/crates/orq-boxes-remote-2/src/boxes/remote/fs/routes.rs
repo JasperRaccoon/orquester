@@ -25,8 +25,8 @@ use orq_boxes_1::boxes::contracts::{BoxProcessExt, BoxRegistry};
 use orq_boxes_remote_1::boxes::remote::fs::errors::{BoxFsUnavailableError, errno_of, fs_error};
 use orq_boxes_remote_1::boxes::remote::fs::exec::box_tools;
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
-    BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsLocation, ProjectFsMkdirOptions, ProjectFsReadOptions, ProjectFsRmOptions,
-    ProjectFsStat, ProjectFsStatOptions, ProjectFsWriteOptions, locate_project_fs,
+    BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsLocation, ProjectFsMkdirOptions, ProjectFsReadOptions, ProjectFsRenameOptions,
+    ProjectFsRmOptions, ProjectFsStat, ProjectFsStatOptions, ProjectFsWriteOptions, locate_project_fs,
 };
 use orq_boxes_remote_1::boxes::remote::fs::search::{list_box_project_files, search_box_project_files};
 use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
@@ -35,7 +35,8 @@ use orq_root_2::search::{FsSearchError, ListProjectFilesOptions, SearchProjectFi
 use orq_root_5::fs_path_query::fs_path_from_query;
 use orq_root_5::parquet::{ParquetRequestError, ParquetSource, ParquetWindowOptions, read_parquet_window};
 use orq_root_5::upload_stream::{
-    UploadTooLargeError, capped_upload_body, declared_length_exceeds_cap, is_upload_too_large, refuse_upload, upload_temp_path,
+    MAX_UPLOAD_RENAME_ATTEMPTS, UploadTooLargeError, capped_upload_body, declared_length_exceeds_cap, is_upload_too_large, next_available_name,
+    refuse_upload, upload_temp_path,
 };
 use parquet_js::{AsyncBuffer, cached_async_buffer};
 use rt::abort::{AbortController, AbortSignal};
@@ -262,7 +263,8 @@ fn is_dots(name: &str) -> bool {
 fn host_message(fs: &BoxProjectFs, message: &str) -> String {
     let BoxPathMap::WindowsPrefix { prefix } = fs.connection.paths() else { return message.to_owned() };
     let prefix = regex::escape(prefix.trim_end_matches(['\\', '/']));
-    let Ok(box_paths) = Regex::new(&format!(r#"{prefix}(?:[\\/][^'"\s,]*)?"#), "gi") else { return message.to_owned() };
+    // A path may hold spaces, commas and apostrophes: it runs to a character no Windows path has, or to the next path.
+    let Ok(box_paths) = Regex::new(&format!(r#"{prefix}(?:[\\/](?:(?!{prefix})[^:"<>|?*\r\n])*)?"#), "gi") else { return message.to_owned() };
     box_paths.replace_with(message, |found| {
         let box_path = found.str(0);
         fs.paths.to_host(box_path).unwrap_or_else(|| box_path.to_owned())
@@ -530,11 +532,19 @@ async fn create(cx: &RouteContext) -> Result<Payload> {
         cx.mkdir_all(&safe).await?;
     } else {
         cx.mkdir_all(&posix::dirname(&safe)).await?;
-        // The box link has no exclusive create: check, then write (a race can only meet an empty file).
-        if cx.lstat(&safe).await?.is_some() {
+        // The box link has no exclusive create: an empty temp file takes the name.
+        let tmp = upload_temp_path(&posix::dirname(&safe));
+        let placed = async {
+            cx.fs.write_file(&tmp, "".into(), ProjectFsWriteOptions::default()).await?;
+            place_exclusive(cx, &tmp, &safe).await
+        };
+        let placed = placed.await;
+        if !matches!(placed, Ok(true)) {
+            cx.discard(&tmp).await;
+        }
+        if !placed? {
             return Err(fs_error("EEXIST", &format!("file already exists, open '{safe}'")));
         }
-        cx.fs.write_file(&safe, "".into(), ProjectFsWriteOptions::default()).await?;
     }
     cx.ok()
 }
@@ -572,7 +582,7 @@ async fn rename_to(cx: &RouteContext, new_name: &str) -> Result<Payload> {
             return cx.refuse(409, "FS_EXISTS", &format!("A file or folder named \"{new_name}\" already exists."));
         }
     }
-    cx.fs.rename(&source, &target).await?;
+    cx.fs.rename(&source, &target, Default::default()).await?;
     cx.ok()
 }
 
@@ -662,49 +672,53 @@ async fn store_upload(cx: &RouteContext, upload: &Upload<'_>) -> Result<Payload>
 
     match upload.on_conflict {
         "error" => {
-            if let Some(existing) = cx.stat(&target).await? {
+            if !place_exclusive(cx, &tmp, &target).await? {
+                let is_dir = cx.stat(&target).await?.is_some_and(|existing| existing.kind == BoxFsKind::Dir);
                 cx.discard(&tmp).await;
-                return conflict(if existing.kind == BoxFsKind::Dir { FsUploadConflictKind::Dir } else { FsUploadConflictKind::File });
+                return conflict(if is_dir { FsUploadConflictKind::Dir } else { FsUploadConflictKind::File });
             }
-            cx.fs.rename(&tmp, &target).await?;
             stored(target, leaf.to_owned())
         }
         "rename" => {
-            let renamed = next_available_name(cx, &target).await?;
-            cx.fs.rename(&tmp, &renamed).await?;
-            let name = posix::basename(&renamed);
-            stored(renamed, name)
+            for _ in 0..MAX_UPLOAD_RENAME_ATTEMPTS {
+                let renamed = next_available_name(&target, async |path| Ok(cx.lstat(path).await?.is_none())).await?;
+                if place_exclusive(cx, &tmp, &renamed).await? {
+                    let name = posix::basename(&renamed);
+                    return stored(renamed, name);
+                }
+            }
+            Err(Error::new("No free name for the uploaded file."))
         }
         // "overwrite": the rename replaces a file; a directory there fails (FS_ERROR).
         _ => {
-            cx.fs.rename(&tmp, &target).await?;
+            cx.fs.rename(&tmp, &target, Default::default()).await?;
             stored(target, leaf.to_owned())
         }
     }
 }
 
+/// A symlink is deleted itself, never what it points to: only the parent is realpath'd, as in [`rename_to`].
 async fn delete(cx: &RouteContext) -> Result<Payload> {
     let path = cx.request.query_str("path").unwrap_or_default();
-    let safe = cx.contain(&path).await?;
-    if safe == cx.project_root {
+    let resolved_path = posix::resolve(&[&path]);
+    if resolved_path == cx.project_root {
         return cx.refuse(400, "FS_ERROR", "Delete the project to remove a box project's folder.");
     }
-    (cx.deps.close_under)(safe.clone(), posix::resolve(&[&path])).await?;
+    let safe = posix::join(&[&cx.contain(&posix::dirname(&resolved_path)).await?, &posix::basename(&resolved_path)]);
+    (cx.deps.close_under)(safe.clone(), resolved_path).await?;
     cx.fs.rm(&safe, ProjectFsRmOptions { recursive: true, force: false }).await?;
     cx.ok()
 }
 
-/// The next free `name (n).ext` beside `desired` in the box (the host route's keep-both rule).
-async fn next_available_name(cx: &RouteContext, desired: &str) -> Result<String> {
-    let (dir, base) = (posix::dirname(desired), posix::basename(desired));
-    let (stem, ext) = base.split_at(base.rfind('.').filter(|dot| *dot > 0).unwrap_or(base.len()));
-    let mut n = 1;
-    loop {
-        let candidate = posix::join(&[&dir, &format!("{stem} ({n}){ext}")]);
-        if cx.lstat(&candidate).await?.is_none() {
-            return Ok(candidate);
-        }
-        n += 1;
+/// Move the written `tmp` to `target` only while nothing is there. False when the name is taken (`tmp` is then left for the caller).
+async fn place_exclusive(cx: &RouteContext, tmp: &str, target: &str) -> Result<bool> {
+    // An older `orq-agent` ignores `no_replace`: the check keeps it from replacing what is already there.
+    if cx.lstat(target).await?.is_some() {
+        return Ok(false);
+    }
+    match cx.fs.rename(tmp, target, ProjectFsRenameOptions { no_replace: true }).await {
+        Err(error) if errno_of(&error) == Some("EEXIST") => Ok(false),
+        renamed => renamed.map(|()| true),
     }
 }
 

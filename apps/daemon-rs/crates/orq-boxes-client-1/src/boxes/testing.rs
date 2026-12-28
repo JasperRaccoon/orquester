@@ -327,8 +327,13 @@ impl LocalBoxState {
                 Ok(Value::Null)
             }
             "fs.rename" => {
-                let BoxFsRenameParams { from, to } = from_value(params)?;
-                rt::fs::rename(&from, &to).await?;
+                let BoxFsRenameParams { from, to, no_replace } = from_value(params)?;
+                if no_replace == Some(true) {
+                    rt::fs::link(&from, &to).await?;
+                    rt::fs::unlink(&from).await?;
+                } else {
+                    rt::fs::rename(&from, &to).await?;
+                }
                 Ok(Value::Null)
             }
             "fs.rm" => {

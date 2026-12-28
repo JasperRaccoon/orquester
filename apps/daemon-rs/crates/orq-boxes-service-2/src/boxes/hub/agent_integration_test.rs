@@ -510,7 +510,8 @@ async fn fs_requests() {
     let mut names: Vec<_> = entries.iter().map(|entry| format!("{}:{}", entry.name, entry.kind)).collect();
     names.sort_unstable();
     assert_eq!(names, ["b:dir", "f.txt:file"]);
-    connection.request(box_methods::FsRename, BoxFsRenameParams { from: at("a/f.txt"), to: at("a/g.txt") }, defaults()).await.unwrap();
+    let rename = BoxFsRenameParams { from: at("a/f.txt"), to: at("a/g.txt"), ..Default::default() };
+    connection.request(box_methods::FsRename, rename, defaults()).await.unwrap();
     connection.request(box_methods::FsChmod, BoxFsChmodParams { path: at("a/g.txt"), mode: 0o600 }, defaults()).await.unwrap();
     assert_eq!(permissions(&at("a/g.txt")).await, 0o600);
     connection.request(box_methods::FsSymlink, BoxFsSymlinkParams { target: "g.txt".into(), path: at("a/link") }, defaults()).await.unwrap();

@@ -169,7 +169,7 @@ impl DeviceExecutor for BoxExecutor {
         (self.link)()?.request(box_methods::FsRm, params, BoxRequestOptions::default()).await
     }
     async fn rename(&self, from: &str, to: &str) -> rt::Result<()> {
-        let params = BoxFsRenameParams { from: from.to_owned(), to: to.to_owned() };
+        let params = BoxFsRenameParams { from: from.to_owned(), to: to.to_owned(), ..Default::default() };
         (self.link)()?.request(box_methods::FsRename, params, BoxRequestOptions::default()).await
     }
     async fn list(&self, path: &str) -> rt::Result<Vec<String>> {

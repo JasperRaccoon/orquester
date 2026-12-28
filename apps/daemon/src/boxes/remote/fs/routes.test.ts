@@ -350,6 +350,29 @@ test("write, create, rename and delete act in the box", async (t) => {
   await hostStubIsEmpty(h);
 });
 
+test("deleting a symlink removes the link, never what it points to", async (t) => {
+  const h = await harness(t);
+  await h.put("releases/v2/a.txt", "kept");
+  await symlink("releases/v2", h.local("latest"));
+  const inBox = await h.inject({ method: "DELETE", url: `/api/fs?path=${q(join(h.projectPath, "latest"))}` });
+  assert.equal(inBox.statusCode, 200, inBox.body);
+  assert.equal((await h.get("releases/v2/a.txt")).toString(), "kept");
+  assert.deepEqual(await readdir(h.local()), ["releases"]);
+  assert.deepEqual(new Set(h.closed), new Set([join(h.projectPath, "latest")]), "sessions in the target stay open");
+
+  const host = join(h.workspacesDir, "acme", "host");
+  await mkdir(join(host, "releases", "v2"), { recursive: true });
+  await writeFile(join(host, "releases", "v2", "a.txt"), "kept");
+  await symlink("releases/v2", join(host, "latest"));
+  const onHost = await h.inject({ method: "DELETE", url: `/api/fs?path=${q(join(host, "latest"))}` });
+  assert.equal(onHost.statusCode, 200, onHost.body);
+  assert.equal(await readFile(join(host, "releases", "v2", "a.txt"), "utf8"), "kept");
+  assert.deepEqual(await readdir(host), ["releases"]);
+  const root = await h.inject({ method: "DELETE", url: `/api/fs?path=${q(h.workspacesDir)}` });
+  assert.equal(root.statusCode, 400);
+  assert.ok(existsSync(host), "the workspaces root is never deleted");
+});
+
 // --- upload, download ----------------------------------------------------------------
 
 test("POST /api/fs/upload streams a multi-MB body into the box, with conflicts", async (t) => {
@@ -387,6 +410,43 @@ test("POST /api/fs/upload streams a multi-MB body into the box, with conflicts",
   assert.deepEqual((await readdir(h.local("assets"))).sort(), ["data (1).bin", "data.bin"]);
   assert.deepEqual((await readdir(h.local())).filter((name) => name.startsWith(".orq-upload-")), []);
   await hostStubIsEmpty(h);
+});
+
+test("an upload or a create never replaces an entry that appeared meanwhile", async (t) => {
+  const h = await harness(t);
+  const request = h.connection.request.bind(h.connection);
+  let rival: string | null = null;
+  h.connection.request = (async (method: string, params: unknown, options?: unknown) => {
+    // The rival's file lands after every check, right before the rename.
+    if (method === "fs.rename" && rival !== null) {
+      await h.put(rival, "rival");
+      rival = null;
+    }
+    return (request as (m: string, p: unknown, o?: unknown) => Promise<unknown>)(method, params, options);
+  }) as typeof h.connection.request;
+  const upload = async (onConflict: string): Promise<FsUploadResponse> => {
+    const res = await h.inject({
+      method: "POST",
+      url: `/api/fs/upload?destDir=${q(h.projectPath)}&relativePath=data.csv&onConflict=${onConflict}`,
+      headers: { "content-type": "application/octet-stream" },
+      payload: Buffer.from("mine")
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json();
+  };
+
+  rival = "data.csv";
+  assert.deepEqual(await upload("error"), { path: "", name: "data.csv", size: 0, conflict: true, conflictKind: "file" });
+  rival = "data (1).csv";
+  assert.equal((await upload("rename")).path, join(h.projectPath, "data (2).csv"));
+  rival = "new.txt";
+  const created = await h.inject({ method: "POST", url: "/api/fs/create", payload: { path: join(h.projectPath, "new.txt"), kind: "file" } });
+  assert.equal(created.statusCode, 400);
+  assert.match(created.json().message, /EEXIST/);
+
+  for (const name of ["data.csv", "data (1).csv", "new.txt"]) assert.equal((await h.get(name)).toString(), "rival", name);
+  assert.equal((await h.get("data (2).csv")).toString(), "mine");
+  assert.deepEqual((await readdir(h.local())).sort(), ["data (1).csv", "data (2).csv", "data.csv", "new.txt"], "no temp files left behind");
 });
 
 test("GET /api/fs/download streams a file and zips a folder in the box", async (t) => {
@@ -660,11 +720,14 @@ test("a Windows box: every path in and out is a host path", async (t) => {
 
   h.connection.request = (async (method: string, params: { path?: string }, options?: unknown) => {
     // Real agent errors name Windows box paths, rather than this fixture's Linux disk path.
-    if (method === "fs.stat" && params.path?.endsWith("nope.txt")) throw { code: "EACCES", message: `Cannot read '${params.path}'.` };
+    if (method === "fs.stat" && params.path?.endsWith("nope.txt")) {
+      throw Object.assign(new Error(`rename ${params.path} ${params.path}.bak: Access is denied.`), { code: "EACCES" });
+    }
     return (request as (m: string, p: unknown, o?: unknown) => Promise<unknown>)(method, params, options);
   }) as typeof h.connection.request;
-  const missing = await h.inject({ method: "GET", url: `/api/fs/read?path=${q(join(h.projectPath, "nope.txt"))}` });
+  const denied = join(h.projectPath, "Bob's Docs, old", "nope.txt");
+  const missing = await h.inject({ method: "GET", url: `/api/fs/read?path=${q(denied)}` });
   assert.equal(missing.statusCode, 400);
-  assert.doesNotMatch(missing.json().message, /C:\\orq/i, "error messages name host paths");
+  assert.equal(missing.json().message, `rename ${denied} ${denied}.bak: Access is denied.`, "error messages name host paths");
   await hostStubIsEmpty(h);
 });

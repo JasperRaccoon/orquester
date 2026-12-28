@@ -45,10 +45,12 @@ import { fsPathFromQuery } from "../../../fs-path-query.ts";
 import { ParquetRequestError, readParquetWindow } from "../../../parquet.ts";
 import { FsSearchError } from "../../../search.ts";
 import {
+  MAX_UPLOAD_RENAME_ATTEMPTS,
   UploadTooLargeError,
   cappedUploadBody,
   declaredLengthExceedsCap,
   isUploadTooLarge,
+  nextAvailableName,
   refuseUpload,
   uploadTempPath
 } from "../../../upload-stream.ts";
@@ -103,7 +105,8 @@ function hostMessage(fs: BoxProjectFs, message: string): string {
   const map = fs.connection.paths;
   if (map.kind !== "windows-prefix") return message;
   const prefix = map.prefix.replace(/[\\/]+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return message.replace(new RegExp(`${prefix}(?:[\\\\/][^'"\\s,]*)?`, "gi"), (boxPath) => fs.paths.toHost(boxPath) ?? boxPath);
+  // A path may hold spaces, commas and apostrophes: it runs to a character no Windows path has, or to the next path.
+  return message.replace(new RegExp(`${prefix}(?:[\\\\/](?:(?!${prefix})[^:"<>|?*\\r\\n])*)?`, "gi"), (boxPath) => fs.paths.toHost(boxPath) ?? boxPath);
 }
 
 function sendError(reply: FastifyReply, error: unknown, fallback: string, fs?: BoxProjectFs): FastifyReply {
@@ -469,9 +472,15 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
             await fs.mkdir(safe, { recursive: true });
           } else {
             await fs.mkdir(posix.dirname(safe), { recursive: true });
-            // The box link has no exclusive create: check, then write (a race can only meet an empty file).
-            if (await fs.stat(safe, { followSymlinks: false })) throw fsError("EEXIST", `file already exists, open '${safe}'`);
-            await fs.writeFile(safe, "");
+            // The box link has no exclusive create: an empty temp file takes the name.
+            const tmp = uploadTempPath(posix.dirname(safe));
+            try {
+              await fs.writeFile(tmp, "");
+              if (!(await placeExclusive(fs, tmp, safe))) throw fsError("EEXIST", `file already exists, open '${safe}'`);
+            } catch (error) {
+              await fs.rm(tmp, { force: true }).catch(() => undefined);
+              throw error;
+            }
           }
           await reply.send({ ok: true });
         } catch (error) {
@@ -596,21 +605,23 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           }
 
           if (onConflict === "error") {
-            const existing = await fs.stat(target);
-            if (existing) {
+            if (!(await placeExclusive(fs, tmp, target))) {
+              const existing = await fs.stat(target);
               await fs.rm(tmp, { force: true }).catch(() => undefined);
-              await reply.send({ ...fileConflict, conflictKind: existing.kind === "dir" ? "dir" : "file" });
+              await reply.send({ ...fileConflict, conflictKind: existing?.kind === "dir" ? "dir" : "file" });
               return;
             }
-            await fs.rename(tmp, target);
             await reply.send({ path: target, name: leaf, size });
             return;
           }
           if (onConflict === "rename") {
-            const renamed = await nextAvailableName(fs, target);
-            await fs.rename(tmp, renamed);
-            await reply.send({ path: renamed, name: posix.basename(renamed), size });
-            return;
+            for (let attempt = 0; attempt < MAX_UPLOAD_RENAME_ATTEMPTS; attempt += 1) {
+              const renamed = await nextAvailableName(target, async (path) => (await fs.stat(path, { followSymlinks: false })) === null);
+              if (!(await placeExclusive(fs, tmp, renamed))) continue;
+              await reply.send({ path: renamed, name: posix.basename(renamed), size });
+              return;
+            }
+            throw new Error("No free name for the uploaded file.");
           }
           // "overwrite": the rename replaces a file; a directory there fails (FS_ERROR below).
           await fs.rename(tmp, target);
@@ -642,17 +653,19 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
     },
 
     // Delete a file or folder (and close what runs under it). The box project's own folder goes only with the project.
+    // A symlink is deleted itself, never what it points to: see the host route for the parent-only realpath.
     "DELETE /api/fs": {
       target: (request) => queryOf(request).path || undefined,
       async serve({ request, reply, fs, projectRoot, contain }) {
         const path = queryOf(request).path!;
         try {
-          const safe = await contain(path);
-          if (safe === projectRoot) {
+          const resolvedPath = posix.resolve(path);
+          if (resolvedPath === projectRoot) {
             await reply.code(400).send({ code: "FS_ERROR", message: "Delete the project to remove a box project's folder." });
             return;
           }
-          await deps.closeUnder(safe, posix.resolve(path));
+          const safe = posix.join(await contain(posix.dirname(resolvedPath)), posix.basename(resolvedPath));
+          await deps.closeUnder(safe, resolvedPath);
           await fs.rm(safe, { recursive: true, force: false });
           await reply.send({ ok: true });
         } catch (error) {
@@ -663,16 +676,16 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
   };
 }
 
-/** The next free `name (n).ext` beside `desired` in the box (the host route's keep-both rule). */
-async function nextAvailableName(fs: BoxProjectFs, desired: string): Promise<string> {
-  const dir = posix.dirname(desired);
-  const base = posix.basename(desired);
-  const dot = base.lastIndexOf(".");
-  const stem = dot > 0 ? base.slice(0, dot) : base;
-  const ext = dot > 0 ? base.slice(dot) : "";
-  for (let n = 1; ; n++) {
-    const candidate = posix.join(dir, `${stem} (${n})${ext}`);
-    if ((await fs.stat(candidate, { followSymlinks: false })) === null) return candidate;
+/** Move the written `tmp` to `target` only while nothing is there. False when the name is taken (`tmp` is then left for the caller). */
+async function placeExclusive(fs: BoxProjectFs, tmp: string, target: string): Promise<boolean> {
+  // An older `orq-agent` ignores `noReplace`: the check keeps it from replacing what is already there.
+  if (await fs.stat(target, { followSymlinks: false })) return false;
+  try {
+    await fs.rename(tmp, target, { noReplace: true });
+    return true;
+  } catch (error) {
+    if (errnoOf(error) === "EEXIST") return false;
+    throw error;
   }
 }
 

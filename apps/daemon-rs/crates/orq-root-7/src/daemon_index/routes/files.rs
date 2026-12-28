@@ -3,7 +3,7 @@
 use super::{answer, body, fs_error, on, path_argument, refuse, text};
 use crate::daemon_index::RAW_MAX_BYTES;
 use crate::daemon_index::server::ServerContext;
-use crate::daemon_index::uploads::{MAX_UPLOAD_RENAME_ATTEMPTS, file_on_folder_path, list_files, next_available_name, place_exclusive};
+use crate::daemon_index::uploads::{file_on_folder_path, list_files, place_exclusive};
 use fastify::{Payload, Reply, Request};
 use orq_api_5::api_pkg::{FsCapabilitiesResponse, FsReadResponse, FsUploadConflictKind, FsUploadResponse};
 use orq_boxes_remote_2::boxes::remote::fs::routes::{BoxFsRoutingDeps, register_box_fs_routing};
@@ -15,7 +15,8 @@ use orq_root_2::zip::resolve_zip_tool;
 use orq_root_5::fs_path_query::fs_path_from_query;
 use orq_root_5::parquet::{ParquetWindowOptions, read_parquet_window};
 use orq_root_5::upload_stream::{
-    UploadTooLargeError, accept_raw_body, declared_length_exceeds_cap, discard_upload, receive_upload, refuse_upload, upload_temp_path,
+    MAX_UPLOAD_RENAME_ATTEMPTS, UploadTooLargeError, accept_raw_body, declared_length_exceeds_cap, discard_upload, next_available_name, receive_upload,
+    refuse_upload, upload_temp_path,
 };
 use rt::abort::{AbortController, AbortSignal};
 use rt::http::HeaderValue;
@@ -438,7 +439,8 @@ async fn store_upload(ctx: &ServerContext, request: &Request, reply: &Reply, upl
         }
         "rename" => {
             for _ in 0..MAX_UPLOAD_RENAME_ATTEMPTS {
-                let renamed = next_available_name(&target).await;
+                // No entry (a dangling link is one): free.
+                let renamed = next_available_name(&target, async |path| Ok(fs::lstat(path).await.is_err())).await?;
                 if place_exclusive(tmp, &renamed).await? {
                     let name = basename(&renamed);
                     return Ok(placed(renamed, name));
@@ -456,20 +458,23 @@ async fn store_upload(ctx: &ServerContext, request: &Request, reply: &Reply, upl
 }
 
 /// Delete a file or directory from the project tree: a non-empty dir too, but a missing path is an error, and so is the sandbox root itself.
+/// Like rename, only the PARENT is realpath'd: deleting a symlink removes the link, never the file or folder it points to.
 async fn delete(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let query = request.query();
     let Some(path) = json::non_empty(query.get("path")) else { return path_required(&reply) };
     let deleted = async {
-        let safe = checked(&ctx, path).await?;
         let fs_root = ctx.resolved.fs_root();
-        // The realpath on both sides, so a symlinked root can't be matched away.
+        // The root in its configured or its real spelling.
         let real_root = fs::realpath(&fs_root).await.unwrap_or_else(|_| resolve(&[&fs_root]));
-        if safe == real_root {
+        let resolved_path = resolve(&[path]);
+        if resolved_path == real_root || resolved_path == resolve(&[&fs_root]) {
             return refuse(&reply, 400, "FS_ERROR", "Cannot delete the workspaces root.").map(Some);
         }
-        ctx.close_tree_users(&safe, &resolve(&[path])).await?;
+        let parent = checked(&ctx, &dirname(&resolved_path)).await?;
+        let safe = join(&[&parent, &basename(&resolved_path)]);
+        ctx.close_tree_users(&safe, &resolved_path).await?;
         fs::rm(&safe, RmOptions::RECURSIVE).await?;
-        ctx.notify_workspaces_changed(&dirname(&safe)).await;
+        ctx.notify_workspaces_changed(&parent).await;
         Ok(None)
     };
     done(&reply, deleted.await)

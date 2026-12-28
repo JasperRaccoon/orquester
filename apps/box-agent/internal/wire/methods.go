@@ -202,8 +202,9 @@ type MkdirParams struct {
 }
 
 type RenameParams struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	NoReplace *bool  `json:"noReplace,omitempty"`
 }
 
 type RmParams struct {

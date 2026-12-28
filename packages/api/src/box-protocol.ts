@@ -474,7 +474,11 @@ export interface BoxHostToBoxMethods {
   "fs.readdir": [{ path: string }, BoxFsDirEntry[]];
   "fs.realpath": [{ path: string }, string];
   "fs.mkdir": [{ path: string; recursive?: boolean; mode?: number }, void];
-  "fs.rename": [{ from: string; to: string }, void];
+  /**
+   * Replaces a file at `to`. `noReplace` (files only) fails with `EEXIST` on anything there; an
+   * older agent ignores it, so the caller also checks `to` first.
+   */
+  "fs.rename": [{ from: string; to: string; noReplace?: boolean }, void];
   "fs.rm": [{ path: string; recursive?: boolean; force?: boolean }, void];
   "fs.chmod": [{ path: string; mode: number }, void];
   "fs.symlink": [{ target: string; path: string }, void];

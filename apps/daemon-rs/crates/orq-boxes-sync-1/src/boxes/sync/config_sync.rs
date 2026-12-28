@@ -1658,7 +1658,7 @@ impl BoxConfigSyncService {
                     if there.is_none() {
                         let params = BoxAgentEnsurePathsParams { paths: vec![box_path_of(connection_ref, &path::dirname(target))?] };
                         connection.request(box_methods::AgentEnsurePaths, params, aborting(signal)).await?;
-                        let params = BoxFsRenameParams { from: box_path.clone(), to: box_path_of(connection_ref, target)? };
+                        let params = BoxFsRenameParams { from: box_path.clone(), to: box_path_of(connection_ref, target)?, ..Default::default() };
                         moved = connection.request(box_methods::FsRename, params, aborting(signal)).await.is_ok();
                     }
                     if !moved {

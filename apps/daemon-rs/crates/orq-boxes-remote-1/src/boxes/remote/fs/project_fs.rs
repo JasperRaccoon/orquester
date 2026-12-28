@@ -112,6 +112,13 @@ pub struct ProjectFsMkdirOptions {
     pub recursive: bool,
 }
 
+/// Options of [`ProjectFs::rename`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProjectFsRenameOptions {
+    /// Fail with `EEXIST` on anything at the target (files only); an older `orq-agent` ignores it.
+    pub no_replace: bool,
+}
+
 /// Options of [`ProjectFs::rm`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProjectFsRmOptions {
@@ -148,8 +155,8 @@ pub trait ProjectFs {
     async fn write_file(&self, path: &str, data: ProjectFsData, options: ProjectFsWriteOptions) -> Result<()>;
     /// Make a directory.
     async fn mkdir(&self, path: &str, options: ProjectFsMkdirOptions) -> Result<()>;
-    /// Move `from` to `to`.
-    async fn rename(&self, from: &str, to: &str) -> Result<()>;
+    /// Move `from` to `to`, replacing a file there.
+    async fn rename(&self, from: &str, to: &str, options: ProjectFsRenameOptions) -> Result<()>;
     /// Remove a path.
     async fn rm(&self, path: &str, options: ProjectFsRmOptions) -> Result<()>;
 }
@@ -284,7 +291,7 @@ impl ProjectFs for HostProjectFs {
         fs::mkdir(path, MkdirOptions::new().recursive(options.recursive)).await?;
         Ok(())
     }
-    async fn rename(&self, from: &str, to: &str) -> Result<()> {
+    async fn rename(&self, from: &str, to: &str, _: ProjectFsRenameOptions) -> Result<()> {
         fs::rename(from, to).await
     }
     async fn rm(&self, path: &str, options: ProjectFsRmOptions) -> Result<()> {
@@ -445,9 +452,9 @@ impl ProjectFs for BoxProjectFs {
         })
         .await
     }
-    async fn rename(&self, from: &str, to: &str) -> Result<()> {
+    async fn rename(&self, from: &str, to: &str, options: ProjectFsRenameOptions) -> Result<()> {
         self.call(async {
-            let params = BoxFsRenameParams { from: self.to_box(from)?, to: self.to_box(to)? };
+            let params = BoxFsRenameParams { from: self.to_box(from)?, to: self.to_box(to)?, no_replace: options.no_replace.then_some(true) };
             self.connection.request(box_methods::FsRename, params, Default::default()).await
         })
         .await

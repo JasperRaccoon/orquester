@@ -372,7 +372,7 @@ impl BoxTranscriptSyncService {
 
     /// `fs.rename` between two host-shaped paths.
     async fn box_rename(&self, connection: &Connection, from: &str, to: &str, signal: &AbortSignal) -> Result<()> {
-        let params = BoxFsRenameParams { from: box_path_of(&**connection, from)?, to: box_path_of(&**connection, to)? };
+        let params = BoxFsRenameParams { from: box_path_of(&**connection, from)?, to: box_path_of(&**connection, to)?, ..Default::default() };
         connection.request(box_methods::FsRename, params, aborting(signal)).await
     }
 

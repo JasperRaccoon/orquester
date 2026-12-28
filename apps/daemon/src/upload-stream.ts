@@ -19,7 +19,7 @@ import { once } from "node:events";
 import { createWriteStream } from "node:fs";
 import { unlink } from "node:fs/promises";
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -85,6 +85,26 @@ export function uploadTempPath(dir: string): string {
 /** Best-effort removal of a temp/partial upload; a missing file is not an error. */
 export async function discardUpload(path: string): Promise<void> {
   await unlink(path).catch(() => undefined);
+}
+
+/** How often "rename" (keep both) looks for a free name when uploads race for each one it finds. */
+export const MAX_UPLOAD_RENAME_ATTEMPTS = 100;
+
+/**
+ * The next `name (n).ext` beside `desired` (n = 1, 2, …) that `isFree` accepts. Backs
+ * the upload routes' "rename" (keep-both) conflict resolution. A leading-dot name
+ * (".env") is kept whole — its dot is not an extension.
+ */
+export async function nextAvailableName(desired: string, isFree: (path: string) => Promise<boolean>): Promise<string> {
+  const dir = dirname(desired);
+  const base = basename(desired);
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot) : "";
+  for (let n = 1; ; n++) {
+    const candidate = join(dir, `${stem} (${n})${ext}`);
+    if (await isFree(candidate)) return candidate;
+  }
 }
 
 /**

@@ -311,7 +311,7 @@ async fn install_staged(
         connection.request(box_methods::FsMkdir, versions, BoxRequestOptions::default()).await?;
         // A dir of this version without a matching marker is an older or broken install.
         remove(connection, &version_dir).await?;
-        let rename = BoxFsRenameParams { from: install_dir.clone(), to: version_dir.clone() };
+        let rename = BoxFsRenameParams { from: install_dir.clone(), to: version_dir.clone(), ..Default::default() };
         connection.request(box_methods::FsRename, rename, BoxRequestOptions::default()).await
     })
     .await

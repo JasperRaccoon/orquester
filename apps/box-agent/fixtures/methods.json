@@ -83,6 +83,13 @@
           "from": "/srv/p/a",
           "to": "/srv/p/b"
         }
+      },
+      {
+        "params": {
+          "from": "/srv/p/a",
+          "to": "/srv/p/b",
+          "noReplace": true
+        }
       }
     ],
     "fs.rm": [

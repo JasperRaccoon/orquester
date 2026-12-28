@@ -22,6 +22,7 @@ use rt::process::{SpawnSyncOptions, exec_file_sync};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Result, fs};
 use serde_json::json;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -401,6 +402,33 @@ async fn write_create_rename_and_delete_act_in_the_box() {
     h.app.close().await.unwrap();
 }
 
+/// deleting a symlink removes the link, never what it points to
+#[rt::test]
+async fn deleting_a_symlink_removes_the_link_never_what_it_points_to() {
+    let h = harness(Options::default()).await;
+    h.put("releases/v2/a.txt", "kept").await;
+    fs::symlink("releases/v2", &h.local("latest")).await.unwrap();
+    let in_box = h.delete(&h.host("latest")).await;
+    assert_eq!(in_box.status_code, 200, "{}", in_box.body());
+    assert_eq!(h.read_box("releases/v2/a.txt").await, b"kept");
+    assert_eq!(fs::readdir(&h.box_project).await.unwrap(), ["releases"]);
+    let closed: BTreeSet<_> = h.sessions.closed.borrow().iter().cloned().collect();
+    assert_eq!(closed, BTreeSet::from([h.host("latest")]), "sessions in the target stay open");
+
+    let host = join(&[&h.workspaces_dir, "acme", "host"]);
+    let kept = join(&[&host, "releases", "v2", "a.txt"]);
+    fs::mkdir(&dirname(&kept), MkdirOptions::RECURSIVE).await.unwrap();
+    fs::write_file(&kept, "kept").await.unwrap();
+    fs::symlink("releases/v2", &join(&[&host, "latest"])).await.unwrap();
+    let on_host = h.delete(&join(&[&host, "latest"])).await;
+    assert_eq!(on_host.status_code, 200, "{}", on_host.body());
+    assert_eq!(fs::read_file(&kept).await.unwrap(), "kept");
+    assert_eq!(fs::readdir(&host).await.unwrap(), ["releases"]);
+    assert_eq!(h.delete(&h.workspaces_dir).await.status_code, 400);
+    assert!(fs::exists(&host).await, "the workspaces root is never deleted");
+    h.app.close().await.unwrap();
+}
+
 // --- upload, download ---
 
 /// POST /api/fs/upload streams a multi-MB body into the box, with conflicts
@@ -431,6 +459,49 @@ async fn post_fs_upload_streams_a_multi_mb_body_into_the_box_with_conflicts() {
     assert_eq!(names, ["data (1).bin", "data.bin"]);
     assert!(!fs::readdir(&h.box_project).await.unwrap().iter().any(|name| name.starts_with(".orq-upload-")));
     h.host_stub_is_empty().await;
+    h.app.close().await.unwrap();
+}
+
+/// an upload or a create never replaces an entry that appeared meanwhile
+#[rt::test]
+async fn an_upload_or_a_create_never_replaces_an_entry_that_appeared_meanwhile() {
+    let h = harness(Options::default()).await;
+    let rival: Rc<RefCell<Option<String>>> = Rc::default();
+    let next = rival.clone();
+    h.wrap_requests(|below| {
+        Rc::new(move |method, params, options| {
+            // The rival's file lands after every check, right before the rename.
+            if method == "fs.rename"
+                && let Some(path) = next.take()
+            {
+                fs::sync::write_file(&path, "rival").unwrap();
+            }
+            below(method, params, options)
+        })
+    });
+    let race = |name: &str| rival.replace(Some(h.local(name)));
+    let upload = async |on_conflict: &str| {
+        let res = h.upload(&h.project_path, "data.csv", Some(on_conflict), "mine").await;
+        assert_eq!(res.status_code, 200, "{}", res.body());
+        json_of(&res)
+    };
+
+    race("data.csv");
+    assert_eq!(upload("error").await, json!({ "path": "", "name": "data.csv", "size": 0, "conflict": true, "conflictKind": "file" }));
+    race("data (1).csv");
+    assert_eq!(upload("rename").await["path"], h.host("data (2).csv"));
+    race("new.txt");
+    let created = send(&h.app, "POST", "/api/fs/create", &json!({ "path": h.host("new.txt"), "kind": "file" })).await;
+    assert_eq!(created.status_code, 400);
+    assert!(json_of(&created)["message"].as_str().unwrap().contains("EEXIST"));
+
+    for name in ["data.csv", "data (1).csv", "new.txt"] {
+        assert_eq!(h.read_box(name).await, b"rival", "{name}");
+    }
+    assert_eq!(h.read_box("data (2).csv").await, b"mine");
+    let mut names = fs::readdir(&h.box_project).await.unwrap();
+    names.sort();
+    assert_eq!(names, ["data (1).csv", "data (2).csv", "data.csv", "new.txt"], "no temp files left behind");
     h.app.close().await.unwrap();
 }
 
@@ -718,17 +789,17 @@ async fn a_windows_box_has_a_host_path_in_and_out() {
             // Real agent errors name Windows box paths, rather than this fixture's Linux disk path.
             match params["path"].as_str() {
                 Some(path) if method == "fs.stat" && path.ends_with("nope.txt") => {
-                    let error = Error::new(format!("Cannot read '{path}'.")).with_code("EACCES");
+                    let error = Error::new(format!("rename {path} {path}.bak: Access is denied.")).with_code("EACCES");
                     Box::pin(async move { Err(error) })
                 }
                 _ => below(method, params, options),
             }
         })
     });
-    let missing = h.get("/api/fs/read", &h.host("nope.txt"), "").await;
+    let denied = h.host("Bob's Docs, old/nope.txt");
+    let missing = h.get("/api/fs/read", &denied, "").await;
     assert_eq!(missing.status_code, 400);
-    let message = json_of(&missing)["message"].as_str().unwrap().to_lowercase();
-    assert!(!message.contains("c:\\orq"), "error messages name host paths: {message}");
+    assert_eq!(json_of(&missing)["message"], format!("rename {denied} {denied}.bak: Access is denied."), "error messages name host paths");
     h.host_stub_is_empty().await;
     h.app.close().await.unwrap();
 }

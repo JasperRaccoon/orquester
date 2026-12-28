@@ -279,7 +279,10 @@ const hostToBox: MethodSamples<BoxHostToBoxMethods> = {
     { params: { path: "/srv/p/new" }, result: undefined },
     { params: { path: "/srv/p/a/b", recursive: true, mode: 0o755 }, result: undefined }
   ],
-  "fs.rename": [{ params: { from: "/srv/p/a", to: "/srv/p/b" }, result: undefined }],
+  "fs.rename": [
+    { params: { from: "/srv/p/a", to: "/srv/p/b" }, result: undefined },
+    { params: { from: "/srv/p/a", to: "/srv/p/b", noReplace: true }, result: undefined }
+  ],
   "fs.rm": [{ params: { path: "/srv/p/b", recursive: true, force: true }, result: undefined }],
   "fs.chmod": [{ params: { path: "/srv/p/run.sh", mode: 0o755 }, result: undefined }],
   "fs.symlink": [{ params: { target: "../a", path: "/srv/p/link" }, result: undefined }],
