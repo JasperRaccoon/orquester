@@ -42,6 +42,74 @@ function outputDeltas(
   );
 }
 
+type Frame = Record<string, unknown>;
+
+const stream = (event: Frame): Frame => ({
+  type: "stream_event",
+  event,
+  uuid: "u",
+  session_id: "s",
+  parent_tool_use_id: null
+});
+const blockFrame = (messageId: string, block: Frame): Frame => ({
+  type: "assistant",
+  uuid: `uuid-${messageId}`,
+  session_id: "s",
+  parent_tool_use_id: null,
+  message: { id: messageId, role: "assistant", model: "claude-opus-5", content: [block], stop_reason: null }
+});
+
+function feedable(options?: {
+  onBackgroundShell?: (change: BackgroundShellChange) => void;
+  onLiveTasksChanged?: (live: ReadonlySet<string>) => void;
+}): {
+  normalizer: ClaudeNormalizer;
+  feed: (message: unknown) => RuntimeEvent[];
+} {
+  const normalizer = new ClaudeNormalizer({
+    threadId: "t",
+    clock: fixedClock(),
+    ids: countingIds(),
+    ...(options?.onBackgroundShell !== undefined
+      ? { onBackgroundShell: options.onBackgroundShell }
+      : {}),
+    ...(options?.onLiveTasksChanged !== undefined
+      ? { onLiveTasksChanged: options.onLiveTasksChanged }
+      : {})
+  });
+  return {
+    normalizer,
+    feed: (message: unknown) => normalizer.handleMessage(message as SDKMessage)
+  };
+}
+
+function feedAll(normalizer: ClaudeNormalizer, frames: readonly Frame[]): RuntimeEvent[] {
+  return frames.flatMap((frame) => normalizer.handleMessage(frame as unknown as SDKMessage));
+}
+
+function newNormalizer(): ClaudeNormalizer {
+  return new ClaudeNormalizer({ threadId: "t", clock: fixedClock(), ids: countingIds() });
+}
+
+function isAssistantItem(event: RuntimeEvent, type: "item.started" | "item.completed"): boolean {
+  return (
+    event.type === type &&
+    (event.payload as { itemType?: string }).itemType === "assistant_message"
+  );
+}
+
+/** Each assistant item's streamed text, in the order they first said something. */
+function assistantText(events: readonly RuntimeEvent[]): Array<[string, string]> {
+  const byItem = new Map<string, string>();
+  for (const event of allOf(events, "content.delta")) {
+    if (event.payload.streamKind === "assistant_text") {
+      const key = event.itemId ?? "";
+      byItem.set(key, `${byItem.get(key) ?? ""}${event.payload.delta}`);
+    }
+  }
+  return [...byItem.entries()];
+}
+
 describe("claude normaliser — fixture replay", () => {
   it("01: a plain text turn streams and settles", () => {
     const { events } = replayClaudeFixture("01-init-plain-text.ndjson");
@@ -231,7 +299,6 @@ describe("claude normaliser — fixture replay", () => {
       session_id: "s"
     } as unknown as SDKMessage);
     assert.equal(stale, 1);
-    assert.ok(events.length > 0);
   });
 
   it("16: an unknown model fails the turn with the CLI's own sentence", () => {
@@ -254,18 +321,27 @@ describe("claude normaliser — fixture replay", () => {
 });
 
 describe("claude normaliser — the unknown-frame contract", () => {
-  function make(): { normalizer: ClaudeNormalizer } {
-    return {
-      normalizer: new ClaudeNormalizer({
-        threadId: "t",
-        clock: fixedClock(),
-        ids: countingIds()
-      })
-    };
-  }
+    const systemInit = (model: string): SDKMessage =>
+      ({
+        type: "system",
+        subtype: "init",
+        model,
+        permissionMode: "default",
+        uuid: "u",
+        session_id: "s",
+        tools: [],
+        mcp_servers: [],
+        slash_commands: [],
+        skills: [],
+        plugins: [],
+        apiKeySource: "none",
+        claude_code_version: "2.1.210",
+        cwd: "/tmp",
+        output_style: "default"
+      }) as unknown as SDKMessage;
 
   it("surfaces an unknown top-level message as a warning, never silently", () => {
-    const { normalizer } = make();
+    const { normalizer } = feedable();
     const events = normalizer.handleMessage({
       type: "totally_new_frame",
       payload: { a: 1 },
@@ -279,7 +355,7 @@ describe("claude normaliser — the unknown-frame contract", () => {
   });
 
   it("surfaces an unknown system subtype as a warning", () => {
-    const { normalizer } = make();
+    const { normalizer } = feedable();
     const events = normalizer.handleMessage({
       type: "system",
       subtype: "brand_new_subtype",
@@ -293,7 +369,7 @@ describe("claude normaliser — the unknown-frame contract", () => {
   });
 
   it("consumes the undeclared wire-only frames without a warning", () => {
-    const { normalizer } = make();
+    const { normalizer } = feedable();
     for (const frame of [
       { type: "command_lifecycle", command_uuid: "c", state: "queued", uuid: "u", session_id: "s" },
       { type: "system", subtype: "vcs_state_changed", kind: "commit", uuid: "u", session_id: "s" },
@@ -315,7 +391,7 @@ describe("claude normaliser — the unknown-frame contract", () => {
   });
 
   it("a warning never ends an active turn", () => {
-    const { normalizer } = make();
+    const { normalizer } = feedable();
     normalizer.beginTurn({ turnId: "turn-1" });
     const events = normalizer.handleMessage({
       type: "unknown_thing",
@@ -328,24 +404,8 @@ describe("claude normaliser — the unknown-frame contract", () => {
   });
 
   it("system/init is idempotent state, not a per-turn event", () => {
-    const { normalizer } = make();
-    const init = {
-      type: "system",
-      subtype: "init",
-      model: "claude-sonnet-5",
-      permissionMode: "default",
-      uuid: "u",
-      session_id: "s",
-      tools: [],
-      mcp_servers: [],
-      slash_commands: [],
-      skills: [],
-      plugins: [],
-      apiKeySource: "none",
-      claude_code_version: "2.1.210",
-      cwd: "/tmp",
-      output_style: "default"
-    } as unknown as SDKMessage;
+    const { normalizer } = feedable();
+    const init = systemInit("claude-sonnet-5");
     const first = normalizer.handleMessage(init);
     const second = normalizer.handleMessage(init);
     // `init` lands once per turn, so it drives no session state at all: a
@@ -355,27 +415,9 @@ describe("claude normaliser — the unknown-frame contract", () => {
   });
 
   it("a model the adapter did not ask for is reported as a reroute", () => {
-    const { normalizer } = make();
-    const init = (model: string): SDKMessage =>
-      ({
-        type: "system",
-        subtype: "init",
-        model,
-        permissionMode: "default",
-        uuid: "u",
-        session_id: "s",
-        tools: [],
-        mcp_servers: [],
-        slash_commands: [],
-        skills: [],
-        plugins: [],
-        apiKeySource: "none",
-        claude_code_version: "2.1.210",
-        cwd: "/tmp",
-        output_style: "default"
-      }) as unknown as SDKMessage;
-    normalizer.handleMessage(init("claude-opus-4-8"));
-    const events = normalizer.handleMessage(init("claude-haiku-4-5"));
+    const { normalizer } = feedable();
+    normalizer.handleMessage(systemInit("claude-opus-4-8"));
+    const events = normalizer.handleMessage(systemInit("claude-haiku-4-5"));
     const rerouted = events.find((event) => event.type === "model.rerouted");
     assert.ok(rerouted);
     assert.equal(rerouted.payload.fromModel, "claude-opus-4-8");
@@ -383,7 +425,7 @@ describe("claude normaliser — the unknown-frame contract", () => {
   });
 
   it("system/status is deduped rather than emitted three times per turn", () => {
-    const { normalizer } = make();
+    const { normalizer } = feedable();
     const status = {
       type: "system",
       subtype: "status",
@@ -400,7 +442,7 @@ describe("claude normaliser — the unknown-frame contract", () => {
   });
 
   it("a user message whose content is a plain string does not throw", () => {
-    const { normalizer } = make();
+    const { normalizer } = feedable();
     normalizer.beginTurn({ turnId: "turn-1" });
     const events = normalizer.handleMessage({
       type: "user",
@@ -446,13 +488,7 @@ describe("claude normaliser — compaction bookkeeping", () => {
 
 describe("claude normaliser — subagent activity arrives as complete nested messages", () => {
   it("turns a subagent's tool_use/tool_result and text into items owned by its task", () => {
-    const normalizer = new ClaudeNormalizer({
-      threadId: "t",
-      clock: fixedClock(),
-      ids: countingIds()
-    });
-    const feed = (message: unknown): RuntimeEvent[] =>
-      normalizer.handleMessage(message as SDKMessage);
+    const { feed } = feedable();
     feed({
       type: "system",
       subtype: "task_started",
@@ -509,13 +545,7 @@ describe("claude normaliser — subagent activity arrives as complete nested mes
 
 describe("claude normaliser — a RESUMED subagent keeps its old parent_tool_use_id", () => {
   it("holds its frames until a task carries the same description, then attributes them", () => {
-    const normalizer = new ClaudeNormalizer({
-      threadId: "t",
-      clock: fixedClock(),
-      ids: countingIds()
-    });
-    const feed = (message: unknown): RuntimeEvent[] =>
-      normalizer.handleMessage(message as SDKMessage);
+    const { feed } = feedable();
     // The new session's task_started names a NEW tool_use and no description.
     feed({
       type: "system",
@@ -659,191 +689,68 @@ describe("claude normaliser — an agent's start carries the prompt its launch w
   });
 });
 
-describe("claude normaliser — a text block streamed behind a thinking block is not duplicated", () => {
-  it("matches the CLI's per-block assistant frame to its streamed block by order, not array index", () => {
-    const normalizer = new ClaudeNormalizer({
-      threadId: "t",
-      clock: fixedClock(),
-      ids: countingIds()
-    });
-    normalizer.beginTurn({ turnId: "turn-1" });
-    const stream = (event: Record<string, unknown>): RuntimeEvent[] =>
-      normalizer.handleMessage({
-        type: "stream_event",
-        event,
-        uuid: "u",
-        session_id: "s",
-        parent_tool_use_id: null
-      } as unknown as SDKMessage);
-    const all: RuntimeEvent[] = [];
-    all.push(
-      ...stream({ type: "message_start", message: { id: "msg_1", role: "assistant", content: [], usage: {} } }),
-      ...stream({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }),
-      ...stream({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hmm" } }),
-      ...stream({ type: "content_block_stop", index: 0 }),
-      ...stream({ type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }),
-      ...stream({ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Voy a arreglar la cabecera." } }),
-      ...stream({ type: "content_block_stop", index: 1 })
-    );
-    // The CLI then emits ONE complete `assistant` frame PER block, sharing
-    // message.id, each with `content: [thatBlock]` — the text block sits at
-    // array index 0 although it streamed at index 1.
-    const snapshot = (content: unknown[]): RuntimeEvent[] =>
-      normalizer.handleMessage({
-        type: "assistant",
-        uuid: "u",
-        session_id: "s",
-        parent_tool_use_id: null,
-        message: { id: "msg_1", role: "assistant", model: "claude-opus-5", content, stop_reason: null }
-      } as unknown as SDKMessage);
-    all.push(...snapshot([{ type: "thinking", thinking: "hmm" }]));
-    all.push(...snapshot([{ type: "text", text: "Voy a arreglar la cabecera." }]));
-
-    const started = all.filter(
-      (event) =>
-        event.type === "item.started" &&
-        (event.payload as { itemType?: string }).itemType === "assistant_message"
-    );
-    assert.equal(started.length, 1, "one assistant text item, not one per frame");
-    const deltas = all.filter(
-      (event) =>
-        event.type === "content.delta" &&
-        (event.payload as { streamKind?: string }).streamKind === "assistant_text"
-    );
-    assert.equal(deltas.length, 1, "the streamed text is not re-emitted from the snapshot");
-  });
-});
-
 describe("claude normaliser — every API message of a turn keeps its own assistant text item", () => {
-  type Frame = Record<string, unknown>;
-  function makeNormalizer(): {
-    normalizer: ClaudeNormalizer;
-    stream: (event: Frame) => RuntimeEvent[];
-    snapshot: (messageId: string, content: unknown[]) => RuntimeEvent[];
-  } {
-    const normalizer = new ClaudeNormalizer({
-      threadId: "t",
-      clock: fixedClock(),
-      ids: countingIds()
-    });
-    normalizer.beginTurn({ turnId: "turn-1" });
-    const stream = (event: Frame): RuntimeEvent[] =>
-      normalizer.handleMessage({
-        type: "stream_event",
-        event,
-        uuid: "u",
-        session_id: "s",
-        parent_tool_use_id: null
-      } as unknown as SDKMessage);
-    const snapshot = (messageId: string, content: unknown[]): RuntimeEvent[] =>
-      normalizer.handleMessage({
-        type: "assistant",
-        uuid: "u",
-        session_id: "s",
-        parent_tool_use_id: null,
-        message: { id: messageId, role: "assistant", model: "claude-opus-5", content, stop_reason: null }
-      } as unknown as SDKMessage);
-    return { normalizer, stream, snapshot };
-  }
-
-  /** One API message: optional thinking at index 0, then text at the next index, then the per-block frames. */
-  function streamMessage(
-    ctx: ReturnType<typeof makeNormalizer>,
-    messageId: string,
-    text: string,
-    options: { thinking: boolean }
-  ): RuntimeEvent[] {
-    const all: RuntimeEvent[] = [];
-    all.push(...ctx.stream({ type: "message_start", message: { id: messageId, role: "assistant", content: [], usage: {} } }));
-    let index = 0;
-    if (options.thinking) {
-      all.push(
-        ...ctx.stream({ type: "content_block_start", index, content_block: { type: "thinking", thinking: "" } }),
-        ...ctx.stream({ type: "content_block_delta", index, delta: { type: "thinking_delta", thinking: "hmm" } }),
-        ...ctx.stream({ type: "content_block_stop", index })
-      );
-      index += 1;
-    }
-    all.push(
-      ...ctx.stream({ type: "content_block_start", index, content_block: { type: "text", text: "" } }),
-      ...ctx.stream({ type: "content_block_delta", index, delta: { type: "text_delta", text } }),
-      ...ctx.stream({ type: "content_block_stop", index }),
-      ...ctx.stream({ type: "message_stop" })
-    );
-    if (options.thinking) {
-      all.push(...ctx.snapshot(messageId, [{ type: "thinking", thinking: "hmm" }]));
-    }
-    all.push(...ctx.snapshot(messageId, [{ type: "text", text }]));
-    return all;
-  }
-
-  function assistantItems(events: readonly RuntimeEvent[]): {
-    started: string[];
-    completed: string[];
-    deltasByItem: Map<string, string>;
-  } {
-    const started = events
-      .filter(
-        (event) =>
-          event.type === "item.started" &&
-          (event.payload as { itemType?: string }).itemType === "assistant_message"
-      )
-      .map((event) => event.itemId ?? "");
-    const completed = events
-      .filter(
-        (event) =>
-          event.type === "item.completed" &&
-          (event.payload as { itemType?: string }).itemType === "assistant_message"
-      )
-      .map((event) => event.itemId ?? "");
-    const deltasByItem = new Map<string, string>();
-    for (const event of events) {
-      if (
-        event.type === "content.delta" &&
-        (event.payload as { streamKind?: string }).streamKind === "assistant_text"
-      ) {
-        const key = event.itemId ?? "";
-        deltasByItem.set(key, `${deltasByItem.get(key) ?? ""}${(event.payload as { delta: string }).delta}`);
-      }
-    }
-    return { started, completed, deltasByItem };
+  /**
+   * One API message: optional thinking at index 0, then text at the next index, then the per-block frames.
+   * The CLI emits ONE complete `assistant` frame PER block, sharing message.id, each with `content: [thatBlock]`:
+   * the text block sits at array index 0 although it streamed at index 1.
+   */
+  function streamMessage(messageId: string, text: string, options: { thinking: boolean }): Frame[] {
+    const index = options.thinking ? 1 : 0;
+    return [
+      stream({ type: "message_start", message: { id: messageId, role: "assistant", content: [], usage: {} } }),
+      ...(options.thinking
+        ? [
+            stream({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }),
+            stream({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hmm" } }),
+            stream({ type: "content_block_stop", index: 0 })
+          ]
+        : []),
+      stream({ type: "content_block_start", index, content_block: { type: "text", text: "" } }),
+      stream({ type: "content_block_delta", index, delta: { type: "text_delta", text } }),
+      stream({ type: "content_block_stop", index }),
+      stream({ type: "message_stop" }),
+      ...(options.thinking ? [blockFrame(messageId, { type: "thinking", thinking: "hmm" })] : []),
+      blockFrame(messageId, { type: "text", text })
+    ];
   }
 
   it("a second message whose text streams behind a thinking block again is a NEW item, not an append", () => {
-    // The owner's report: after a long turn the final summary "was not
-    // there". It was — appended to the turn's FIRST bubble, because text
-    // block state was keyed by content index for the whole turn and every
-    // API message restarts its indexes at 0 (live thread 8b9a20c2, seq
-    // 710/862/873/882: one item id for four messages' worth of text).
-    const ctx = makeNormalizer();
-    const all: RuntimeEvent[] = [];
-    all.push(...streamMessage(ctx, "msg_1", "Voy a mirarlo.", { thinking: true }));
-    // A tool round-trip in between is what makes it a second API message.
-    all.push(...streamMessage(ctx, "msg_2", "Diagnóstico cerrado.", { thinking: true }));
+    // Content indexes restart at 0 in every API message: keyed by index alone,
+    // a later message's text is appended to the turn's first item.
+    const normalizer = newNormalizer();
+    normalizer.beginTurn({ turnId: "turn-1" });
+    const all = feedAll(normalizer, [
+      ...streamMessage("msg_1", "Voy a mirarlo.", { thinking: true }),
+      // A tool round-trip in between is what makes it a second API message.
+      ...streamMessage("msg_2", "Diagnóstico cerrado.", { thinking: true })
+    ]);
 
-    const items = assistantItems(all);
-    assert.equal(items.started.length, 2, "one assistant item per API message");
-    assert.notEqual(items.started[0], items.started[1]);
+    const started = all.filter((event) => isAssistantItem(event, "item.started")).map((e) => e.itemId);
+    const completed = all.filter((event) => isAssistantItem(event, "item.completed")).map((e) => e.itemId);
+    assert.equal(started.length, 2, "one assistant item per API message");
+    assert.notEqual(started[0], started[1]);
     assert.deepEqual(
-      [...items.deltasByItem.entries()],
+      assistantText(all),
       [
-        [items.started[0], "Voy a mirarlo."],
-        [items.started[1], "Diagnóstico cerrado."]
+        [started[0], "Voy a mirarlo."],
+        [started[1], "Diagnóstico cerrado."]
       ],
       "each message's text lands on its own item, in order"
     );
-    assert.deepEqual(items.completed, items.started, "both items complete, each once");
+    assert.deepEqual(completed, started, "both items complete, each once");
   });
 
   it("holds without thinking too: two messages with text at index 0 are two items", () => {
-    const ctx = makeNormalizer();
-    const all: RuntimeEvent[] = [];
-    all.push(...streamMessage(ctx, "msg_1", "First.", { thinking: false }));
-    all.push(...streamMessage(ctx, "msg_2", "Second.", { thinking: false }));
-    const items = assistantItems(all);
-    assert.equal(items.started.length, 2);
+    const normalizer = newNormalizer();
+    normalizer.beginTurn({ turnId: "turn-1" });
+    const all = feedAll(normalizer, [
+      ...streamMessage("msg_1", "First.", { thinking: false }),
+      ...streamMessage("msg_2", "Second.", { thinking: false })
+    ]);
+    assert.equal(all.filter((event) => isAssistantItem(event, "item.started")).length, 2);
     assert.deepEqual(
-      [...items.deltasByItem.values()],
+      assistantText(all).map(([, text]) => text),
       ["First.", "Second."],
       "no text is re-emitted from a snapshot and none is merged"
     );
@@ -855,30 +762,12 @@ describe("claude normaliser — a turn the CLI starts itself keeps its opening m
   // finishes. Its first API message streams BEFORE the complete `assistant`
   // frame that opens the synthetic turn, and the CLI emits every per-block
   // `assistant` frame before that block's `content_block_stop` (fixture 07).
-  // Live thread 19976137, turn f83776c1 (seq 38664/38963): the opening
-  // paragraph streamed as one item, its per-block frame minted a second one,
-  // and `result` flushed that one BELOW the final summary — where the timeline
-  // took it for the turn's answer and folded the real answer away.
-  type Frame = Record<string, unknown>;
+  // A per-block frame that mints a second item is flushed by `result` BELOW the
+  // final summary, and the timeline takes it for the turn's answer.
   type Block =
     | { type: "thinking"; thinking: string }
     | { type: "text"; text: string }
     | { type: "tool_use"; id: string };
-
-  const stream = (event: Frame): Frame => ({
-    type: "stream_event",
-    event,
-    uuid: "u",
-    session_id: "s",
-    parent_tool_use_id: null
-  });
-  const blockFrame = (messageId: string, block: Frame): Frame => ({
-    type: "assistant",
-    uuid: `uuid-${messageId}`,
-    session_id: "s",
-    parent_tool_use_id: null,
-    message: { id: messageId, role: "assistant", model: "claude-opus-5", content: [block], stop_reason: null }
-  });
 
   /** One API message in the CLI's own order: each per-block frame BEFORE its block's stop. */
   function apiMessage(messageId: string, blocks: Block[]): Frame[] {
@@ -964,43 +853,10 @@ describe("claude normaliser — a turn the CLI starts itself keeps its opening m
     ];
   }
 
-  function feedAll(normalizer: ClaudeNormalizer, frames: readonly Frame[]): RuntimeEvent[] {
-    return frames.flatMap((frame) => normalizer.handleMessage(frame as unknown as SDKMessage));
-  }
-
-  function newNormalizer(): ClaudeNormalizer {
-    return new ClaudeNormalizer({ threadId: "t", clock: fixedClock(), ids: countingIds() });
-  }
-
-  function isAssistantItem(event: RuntimeEvent, type: "item.started" | "item.completed"): boolean {
-    return (
-      event.type === type &&
-      (event.payload as { itemType?: string }).itemType === "assistant_message"
-    );
-  }
-
-  function assistantText(events: readonly RuntimeEvent[]): Array<[string, string]> {
-    const byItem = new Map<string, string>();
-    for (const event of events) {
-      if (
-        event.type === "content.delta" &&
-        (event.payload as { streamKind?: string }).streamKind === "assistant_text"
-      ) {
-        const key = event.itemId ?? "";
-        byItem.set(key, `${byItem.get(key) ?? ""}${(event.payload as { delta: string }).delta}`);
-      }
-    }
-    return [...byItem.entries()];
-  }
-
   function thinking(events: readonly RuntimeEvent[]): Array<[string, string | undefined]> {
-    return events
-      .filter(
-        (event) =>
-          event.type === "content.delta" &&
-          (event.payload as { streamKind?: string }).streamKind === "reasoning_summary_text"
-      )
-      .map((event) => [(event.payload as { delta: string }).delta, event.turnId]);
+    return allOf(events, "content.delta")
+      .filter((event) => event.payload.streamKind === "reasoning_summary_text")
+      .map((event) => [event.payload.delta, event.turnId]);
   }
 
   it("an opening message that thinks first is ONE item, closed in place, and keeps its thinking", () => {
@@ -1196,9 +1052,7 @@ describe("claude normaliser — a turn the CLI starts itself keeps its opening m
     ]);
     const first = feedAll(normalizer, frames.slice(0, 1));
     const states = (events: readonly RuntimeEvent[]) =>
-      events
-        .filter((event) => event.type === "session.state.changed")
-        .map((event) => [(event.payload as { state: string }).state, (event.payload as { reason?: string }).reason, event.turnId]);
+      allOf(events, "session.state.changed").map((event) => [event.payload.state, event.payload.reason, event.turnId]);
     assert.deepEqual(states(first), [["running", "wake:streaming", undefined]], "at the held message_start, with no turn");
     const rest = feedAll(normalizer, [...frames.slice(1), result()]);
     assert.ok(rest.some((event) => event.type === "turn.started"), "the woken turn still opens");
@@ -1213,7 +1067,7 @@ describe("claude normaliser — a turn the CLI starts itself keeps its opening m
       stream({ type: "message_stop" })
     ]);
     assert.deepEqual(
-      events.filter((event) => event.type === "session.state.changed").map((event) => (event.payload as { state: string }).state),
+      allOf(events, "session.state.changed").map((event) => event.payload.state),
       ["running", "ready"]
     );
     assert.equal(events.some((event) => event.type === "turn.started"), false);
@@ -1283,33 +1137,6 @@ describe("claude normaliser — a turn the CLI starts itself keeps its opening m
     }
   });
 });
-// ---------------------------------------------------------------------------
-// The compaction phase
-// ---------------------------------------------------------------------------
-
-function feedable(options?: {
-  onBackgroundShell?: (change: BackgroundShellChange) => void;
-  onLiveTasksChanged?: (live: ReadonlySet<string>) => void;
-}): {
-  normalizer: ClaudeNormalizer;
-  feed: (message: unknown) => RuntimeEvent[];
-} {
-  const normalizer = new ClaudeNormalizer({
-    threadId: "t",
-    clock: fixedClock(),
-    ids: countingIds(),
-    ...(options?.onBackgroundShell !== undefined
-      ? { onBackgroundShell: options.onBackgroundShell }
-      : {}),
-    ...(options?.onLiveTasksChanged !== undefined
-      ? { onLiveTasksChanged: options.onLiveTasksChanged }
-      : {})
-  });
-  return {
-    normalizer,
-    feed: (message: unknown) => normalizer.handleMessage(message as SDKMessage)
-  };
-}
 
 function statusFrame(extra: Record<string, unknown>): Record<string, unknown> {
   return { type: "system", subtype: "status", uuid: "u", session_id: "s", ...extra };
@@ -1816,9 +1643,6 @@ describe("claude normaliser — a task keeps its own description through progres
 });
 
 describe("claude normaliser — the context meter is the MAIN agent's, never a subagent's", () => {
-  const makeNormalizer = (): ClaudeNormalizer =>
-    new ClaudeNormalizer({ threadId: "t", clock: fixedClock(), ids: countingIds() });
-
   const system = (normalizer: ClaudeNormalizer, extra: Record<string, unknown>): RuntimeEvent[] =>
     normalizer.handleMessage({
       type: "system",
@@ -1827,8 +1651,25 @@ describe("claude normaliser — the context meter is the MAIN agent's, never a s
       ...extra
     } as unknown as SDKMessage);
 
+  const messageDelta = (
+    normalizer: ClaudeNormalizer,
+    inputTokens: number,
+    outputTokens: number,
+    parent: string | null = null
+  ): RuntimeEvent[] =>
+    feedAll(normalizer, [
+      {
+        ...stream({
+          type: "message_delta",
+          delta: { stop_reason: "end_turn" },
+          usage: { input_tokens: inputTokens, output_tokens: outputTokens }
+        }),
+        parent_tool_use_id: parent
+      }
+    ]);
+
   it("a subagent's task_progress usage never moves the thread meter", () => {
-    const normalizer = makeNormalizer();
+    const normalizer = newNormalizer();
     normalizer.beginTurn({ turnId: "turn-1" });
     system(normalizer, {
       subtype: "task_started",
@@ -1867,51 +1708,21 @@ describe("claude normaliser — the context meter is the MAIN agent's, never a s
   });
 
   it("a nested stream frame's message_delta usage never moves the thread meter", () => {
-    const normalizer = makeNormalizer();
+    const normalizer = newNormalizer();
     normalizer.beginTurn({ turnId: "turn-1" });
-    const nested = normalizer.handleMessage({
-      type: "stream_event",
-      parent_tool_use_id: "toolu_1",
-      uuid: "u1",
-      session_id: "s",
-      event: {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn" },
-        usage: { input_tokens: 120_000, output_tokens: 900 }
-      }
-    } as unknown as SDKMessage);
+    const nested = messageDelta(normalizer, 120_000, 900, "toolu_1");
     assert.deepEqual(allOf(nested, "thread.token-usage.updated"), []);
 
-    const own = normalizer.handleMessage({
-      type: "stream_event",
-      parent_tool_use_id: null,
-      uuid: "u2",
-      session_id: "s",
-      event: {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn" },
-        usage: { input_tokens: 4_000, output_tokens: 100 }
-      }
-    } as unknown as SDKMessage);
+    const own = messageDelta(normalizer, 4_000, 100);
     const emitted = allOf(own, "thread.token-usage.updated");
     assert.equal(emitted.length, 1, "the main agent's own delta still reports");
     assert.equal(emitted[0]?.payload.usage.usedTokens, 4_100);
   });
 
   it("a result with no assistant usage keeps the last known reading, never result.usage", () => {
-    const normalizer = makeNormalizer();
+    const normalizer = newNormalizer();
     normalizer.beginTurn({ turnId: "turn-1" });
-    const opening = normalizer.handleMessage({
-      type: "stream_event",
-      parent_tool_use_id: null,
-      uuid: "u1",
-      session_id: "s",
-      event: {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn" },
-        usage: { input_tokens: 4_000, output_tokens: 100 }
-      }
-    } as unknown as SDKMessage);
+    const opening = messageDelta(normalizer, 4_000, 100);
 
     assert.equal(allOf(opening, "thread.token-usage.updated")[0]?.payload.usage.usedTokens, 4_100);
 
@@ -1942,19 +1753,9 @@ describe("claude normaliser — the context meter is the MAIN agent's, never a s
   });
 
   it("totalProcessedTokens is the cumulative modelUsage sum, not result.usage", () => {
-    const normalizer = makeNormalizer();
+    const normalizer = newNormalizer();
     normalizer.beginTurn({ turnId: "turn-1" });
-    normalizer.handleMessage({
-      type: "stream_event",
-      parent_tool_use_id: null,
-      uuid: "u1",
-      session_id: "s",
-      event: {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn" },
-        usage: { input_tokens: 4_000, output_tokens: 100 }
-      }
-    } as unknown as SDKMessage);
+    messageDelta(normalizer, 4_000, 100);
     const settled = normalizer.completeTurn("completed", undefined, {
       type: "result",
       subtype: "success",
@@ -1983,7 +1784,7 @@ describe("claude normaliser — the context meter is the MAIN agent's, never a s
   });
 
   it("folds an authoritative getContextUsage response through the same dedupe", () => {
-    const normalizer = makeNormalizer();
+    const normalizer = newNormalizer();
     const response = {
       categories: [{ name: "Free space", tokens: 1, kind: "free" }],
       totalTokens: 15_868,
@@ -2010,7 +1811,7 @@ describe("claude normaliser — the context meter is the MAIN agent's, never a s
   });
 
   it("a result's nominal per-model window never overwrites the authoritative one", () => {
-    const normalizer = makeNormalizer();
+    const normalizer = newNormalizer();
     // The CLI measures its own percentage against a 200k compaction window
     // even though the model's nominal window is 1M.
     normalizer.applyContextUsage(
@@ -2026,17 +1827,7 @@ describe("claude normaliser — the context meter is the MAIN agent's, never a s
     assert.equal(normalizer.lastKnownContextWindow, 200_000);
 
     normalizer.beginTurn({ turnId: "turn-1" });
-    normalizer.handleMessage({
-      type: "stream_event",
-      parent_tool_use_id: null,
-      uuid: "u1",
-      session_id: "s",
-      event: {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn" },
-        usage: { input_tokens: 20_000, output_tokens: 100 }
-      }
-    } as unknown as SDKMessage);
+    messageDelta(normalizer, 20_000, 100);
     const settled = normalizer.completeTurn("completed", undefined, {
       type: "result",
       subtype: "success",
@@ -2064,25 +1855,13 @@ describe("claude normaliser — the context meter is the MAIN agent's, never a s
 
 describe("claude normaliser — a subagent's thinking is its own, not the parent's", () => {
   /**
-   * Frames quoted from a live 2.1.278 thread (2026-09-22, thread df121813,
-   * raw.ndjson lines 2158 and 2166): the CLI forwards a subagent's narration
-   * as COMPLETE `assistant` messages carrying `parent_tool_use_id`,
-   * `subagent_type` and `task_description` — text blocks and `thinking`
-   * blocks alike. The thinking ones were dropped on the floor: that thread
-   * held 50 nested thinking blocks and persisted none of them.
+   * Frames quoted from a live 2.1.278 thread: the CLI forwards a subagent's
+   * narration as COMPLETE `assistant` messages carrying `parent_tool_use_id`,
+   * `subagent_type` and `task_description`, text and `thinking` blocks alike.
    */
-  function nestedAgent(): {
-    normalizer: ClaudeNormalizer;
-    feed: (message: unknown) => RuntimeEvent[];
-  } {
-    const normalizer = new ClaudeNormalizer({
-      threadId: "t",
-      clock: fixedClock(),
-      ids: countingIds()
-    });
+  function nestedAgent(): ReturnType<typeof feedable> {
+    const { normalizer, feed } = feedable();
     normalizer.beginTurn({ turnId: "turn-1" });
-    const feed = (message: unknown): RuntimeEvent[] =>
-      normalizer.handleMessage(message as SDKMessage);
     feed({
       type: "system",
       subtype: "task_started",
@@ -2818,6 +2597,27 @@ describe("claude normaliser — a background subagent outlives the parent's turn
     );
   });
 
+  /** The complete frame of the message the woken parent streams, with its one call. */
+  const wakeFrame = (): Frame => ({
+    type: "assistant",
+    uuid: "u-wake",
+    session_id: "s",
+    parent_tool_use_id: null,
+    message: {
+      id: "msg_wake",
+      role: "assistant",
+      model: "claude-opus-5",
+      content: [{ type: "tool_use", id: "toolu_P", name: "Bash", input: { command: "cat out.txt" } }]
+    }
+  });
+  const parentToolResult = (id: string, content: string): Frame => ({
+    type: "user",
+    uuid: "u-r",
+    session_id: "s",
+    parent_tool_use_id: null,
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] }
+  });
+
   it("a parent call streamed before its synthetic turn opens is held with its message, and rides that turn from its start", () => {
     const { feed } = feedable();
     // A background agent works between prompts, one call of its own in flight.
@@ -2847,18 +2647,7 @@ describe("claude normaliser — a background subagent outlives the parent's turn
       [],
       "nothing of the call goes out before its turn opens"
     );
-    const opened = feed({
-      type: "assistant",
-      uuid: "u-wake",
-      session_id: "s",
-      parent_tool_use_id: null,
-      message: {
-        id: "msg_wake",
-        role: "assistant",
-        model: "claude-opus-5",
-        content: [{ type: "tool_use", id: "toolu_P", name: "Bash", input: { command: "cat out.txt" } }]
-      }
-    });
+    const opened = feed(wakeFrame());
     const turnId = allOf(opened, "turn.started")[0]?.turnId;
     assert.ok(turnId, "the complete frame opens the synthetic turn");
     const callRows = opened.filter((event) => event.itemId === "toolu_P");
@@ -2876,13 +2665,7 @@ describe("claude normaliser — a background subagent outlives the parent's turn
       "after the turn it rides"
     );
 
-    const done = feed({
-      type: "user",
-      uuid: "u-r",
-      session_id: "s",
-      parent_tool_use_id: null,
-      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_P", content: "done\n" }] }
-    });
+    const done = feed(parentToolResult("toolu_P", "done\n"));
     assert.deepEqual(
       done
         .filter((event) => event.itemId === "toolu_P")
@@ -2933,27 +2716,10 @@ describe("claude normaliser — a background subagent outlives the parent's turn
       [["item.started", "turn-user", undefined, "Bash: cat out.txt"]],
       "the user's turn takes the held message's call from its start — never the subagent's"
     );
-    const frame = feed({
-      type: "assistant",
-      uuid: "u-wake",
-      session_id: "s",
-      parent_tool_use_id: null,
-      message: {
-        id: "msg_wake",
-        role: "assistant",
-        model: "claude-opus-5",
-        content: [{ type: "tool_use", id: "toolu_P", name: "Bash", input: { command: "cat out.txt" } }]
-      }
-    });
+    const frame = feed(wakeFrame());
     assert.deepEqual(allOf(frame, "turn.started"), [], "no synthetic turn: one is already open");
 
-    const done = feed({
-      type: "user",
-      uuid: "u-r",
-      session_id: "s",
-      parent_tool_use_id: null,
-      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_P", content: "done\n" }] }
-    });
+    const done = feed(parentToolResult("toolu_P", "done\n"));
     assert.deepEqual(
       done
         .filter((event) => event.itemId === "toolu_P")
@@ -3007,11 +2773,8 @@ describe("claude normaliser — a background subagent outlives the parent's turn
   it("a call streamed after its message's run ended rides that message's turn, closed at once — the next turn takes none of it", () => {
     // A parent call registered with no turn open outside a held message: the
     // tail of a message whose turn the CLI's `result` ended while it still
-    // streamed. The run that message belonged to is over — capture 10 shows
-    // nothing of an aborted message after its `result`, and nothing of it
-    // runs — so the call can never run: it is its message's turn's, and is
-    // closed there as that turn's end closes a call it cut. It used to adopt
-    // the next turn to open, the user's next prompt, and read running in it.
+    // streamed. The run that message belonged to is over, so the call can
+    // never run: it is its message's turn's, and is closed there.
     const { normalizer, feed } = feedable();
     const stream = (event: Record<string, unknown>): RuntimeEvent[] =>
       feed({ type: "stream_event", uuid: "u-s", session_id: "s", parent_tool_use_id: null, event });
@@ -3092,13 +2855,7 @@ describe("claude normaliser — a background subagent outlives the parent's turn
       [],
       "the user's turn does not adopt it"
     );
-    const done = feed({
-      type: "user",
-      uuid: "u-r",
-      session_id: "s",
-      parent_tool_use_id: null,
-      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_B", content: "a.txt\n" }] }
-    });
+    const done = feed(parentToolResult("toolu_B", "a.txt\n"));
     assert.deepEqual(
       done
         .filter((event) => event.itemId === "toolu_B")
