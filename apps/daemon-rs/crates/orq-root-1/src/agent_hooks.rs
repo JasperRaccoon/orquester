@@ -9,13 +9,6 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Bump when the script body changes so existing installs get rewritten.
-macro_rules! script_version {
-    () => {
-        "2"
-    };
-}
-
 /// POSIX single-quote: safe against every shell metacharacter, embedded quotes included.
 fn shell_quote_posix(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
@@ -46,11 +39,8 @@ pub fn is_managed_group(group: &Value) -> bool {
 /// POSIX hook transport: no-op without a session id (agent launched outside Orquester), otherwise POSTs the stdin payload to
 /// the daemon's unix socket. Always exits 0: a hook failure must never surface inside the agent.
 pub fn agent_hook_script() -> &'static str {
-    concat!(
-        r##"#!/bin/sh
-# orquester-managed agent hook v"##,
-        script_version!(),
-        r##" — do not edit (rewritten by the daemon)
+    r##"#!/bin/sh
+# orquester-managed agent hook v2 — do not edit (rewritten by the daemon)
 [ -n "$ORQUESTER_SESSION_ID" ] || exit 0
 [ -n "$ORQUESTER_DAEMON_SOCK" ] || exit 0
 command -v curl >/dev/null 2>&1 || exit 0
@@ -66,7 +56,6 @@ printf '{"source":"%s","event":"%s","payload":%s}' "$source" "$event" "$payload"
     "http://localhost/api/sessions/$ORQUESTER_SESSION_ID/agent-event" >/dev/null 2>&1
 exit 0
 "##
-    )
 }
 
 /// The managed hook script every agent's managed hooks run (`<daemonDir>/hooks/agent-hook.sh`).
@@ -547,10 +536,7 @@ pub const OPENCODE_STATUS_PLUGIN_FILE: &str = "orquester-status.js";
 ///  - child-session guard: a tool-spawned child session's busy/idle must not flip the pane; the parent lookup fails CLOSED;
 ///  - no message-part subscription at all (state transitions only).
 pub fn open_code_status_plugin_source() -> &'static str {
-    concat!(
-        r##"// orquester-managed status plugin v"##,
-        script_version!(),
-        r##" — do not edit (rewritten by the daemon)
+    r##"// orquester-managed status plugin v2 — do not edit (rewritten by the daemon)
 import http from "node:http";
 
 const SESSION_ID = process.env.ORQUESTER_SESSION_ID || "";
@@ -634,7 +620,6 @@ export const OrquesterStatusPlugin = async (ctx) => {
   };
 };
 "##
-    )
 }
 
 #[cfg(test)]

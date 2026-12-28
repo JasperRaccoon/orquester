@@ -1,13 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { stableStringify } from "./agent-profile/infra/hash.ts";
 
 interface Logger {
   error(...args: unknown[]): void;
 }
-
-/** Bump when the script body changes so existing installs get rewritten. */
-const SCRIPT_VERSION = 2;
 
 /** POSIX single-quote: safe against every shell metacharacter, incl. embedded quotes. */
 function shellQuotePosix(value: string): string {
@@ -60,7 +58,7 @@ export function isManagedGroup(group: unknown): boolean {
  */
 export function agentHookScript(): string {
   return `#!/bin/sh
-# orquester-managed agent hook v${SCRIPT_VERSION} — do not edit (rewritten by the daemon)
+# orquester-managed agent hook v2 — do not edit (rewritten by the daemon)
 [ -n "$ORQUESTER_SESSION_ID" ] || exit 0
 [ -n "$ORQUESTER_DAEMON_SOCK" ] || exit 0
 command -v curl >/dev/null 2>&1 || exit 0
@@ -355,14 +353,7 @@ export class AgentHooks {
     // multiline string's content can contain table-header-looking lines.
     // Guarding up front leaves BOTH files untouched (no half-installed inert
     // hooks, no error-log churn from rewriting an already-current hooks.json).
-    let toml = "";
-    try {
-      toml = await readFile(configTomlPath, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error;
-      }
-    }
+    const toml = await readIfPresent(configTomlPath);
     if (toml.includes('"""') || toml.includes("'''")) {
       throw new Error(
         "config.toml contains multiline strings; skipping managed hooks (run /hooks in Codex to approve manually)"
@@ -391,48 +382,42 @@ export class AgentHooks {
         throw error; // malformed user file — do not clobber
       }
     }
-    const docHooks = (doc.hooks as Record<string, unknown> | undefined) ?? {};
+    const docHooks = (doc.hooks as Record<string, unknown[]> | undefined) ?? {};
     for (const event of CODEX_MANAGED_HOOK_EVENTS) {
       if (docHooks[event.name] !== undefined && !Array.isArray(docHooks[event.name])) {
         throw new Error(`hooks.json hooks.${event.name} is not an array; leaving it untouched`);
       }
     }
-    const hooksDoc = { hooks: docHooks as Record<string, unknown[]> };
 
-    const managedFor = (event: CodexManagedHookEvent) => codexManagedHookGroup(this.scriptPath, event);
     let changed = false;
     // Trust identity depends on the group index — compute AFTER the final
     // array shape is known.
     const trustTargets: Array<{ label: string; matcher?: string; groupIndex: number; command: string }> = [];
     for (const event of CODEX_MANAGED_HOOK_EVENTS) {
-      const managed = managedFor(event);
-      const groups = Array.isArray(hooksDoc.hooks[event.name])
-        ? hooksDoc.hooks[event.name]
-        : [];
-      const withoutOurs = groups.filter((g) => !isManagedGroup(g));
+      const managed = codexManagedHookGroup(this.scriptPath, event);
+      const groups = docHooks[event.name] ?? [];
       const current = groups.find(isManagedGroup);
-      const next = [...withoutOurs, managed]; // append: user group indices stay stable
-      if (JSON.stringify(current) !== JSON.stringify(managed) || groups.length !== next.length) {
-        hooksDoc.hooks[event.name] = next;
+      const next = [...groups.filter((g) => !isManagedGroup(g)), managed]; // append: user group indices stay stable
+      const stale = JSON.stringify(current) !== JSON.stringify(managed) || groups.length !== next.length;
+      const finalGroups = stale ? next : groups;
+      if (stale) {
+        docHooks[event.name] = next;
         changed = true;
-      } else {
-        hooksDoc.hooks[event.name] = groups;
       }
       // Key the trust block to the managed group's ACTUAL position in the final
-      // array. The `changed` branch appends managed (last), but the else branch
-      // preserves the user's original order, where the managed group can sit
+      // array. A stale event gets managed appended (last), but a current one
+      // keeps the user's original order, where the managed group can sit
       // anywhere — a length-1 assumption would trust the wrong index and Codex
       // would silently drop the hook.
-      const finalGroups = hooksDoc.hooks[event.name] as unknown[];
       trustTargets.push({
         label: event.label,
         matcher: event.matcher,
         groupIndex: finalGroups.findIndex(isManagedGroup),
-        command: (managed.hooks[0] as { command: string }).command
+        command: managed.hooks[0].command
       });
     }
     if (changed) {
-      doc.hooks = hooksDoc.hooks;
+      doc.hooks = docHooks;
       await writeFileAtomic(hooksJsonPath, `${JSON.stringify(doc, null, 2)}\n`, 0o600);
     }
 
@@ -453,18 +438,7 @@ export class AgentHooks {
 
   private async installOpenCode(configDir: string): Promise<void> {
     const pluginPath = join(configDir, "plugin", OPENCODE_STATUS_PLUGIN_FILE);
-    const source = openCodeStatusPluginSource();
-    let current = "";
-    try {
-      current = await readFile(pluginPath, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error;
-      }
-    }
-    if (current !== source) {
-      await writeFileAtomic(pluginPath, source, 0o644);
-    }
+    await writeIfDifferent(pluginPath, openCodeStatusPluginSource());
   }
 
   // --- grok: solely-owned hook file in <grokHome>/hooks -------------------
@@ -476,19 +450,26 @@ export class AgentHooks {
   // classification.
 
   private async installGrok(grokHome: string): Promise<void> {
-    const hookPath = join(grokHome, "hooks", "orquester.json");
-    const content = grokHookDocument(this.scriptPath);
-    let current = "";
-    try {
-      current = await readFile(hookPath, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error;
-      }
+    await writeIfDifferent(join(grokHome, "hooks", "orquester.json"), grokHookDocument(this.scriptPath));
+  }
+}
+
+/** The file's text, or "" when it does not exist. */
+async function readIfPresent(path: string): Promise<string> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
     }
-    if (current !== content) {
-      await writeFileAtomic(hookPath, content, 0o644);
-    }
+    return "";
+  }
+}
+
+/** Writes a file that is ours alone when it does not hold `content` already. */
+async function writeIfDifferent(path: string, content: string): Promise<void> {
+  if ((await readIfPresent(path)) !== content) {
+    await writeFileAtomic(path, content, 0o644);
   }
 }
 
@@ -525,24 +506,9 @@ function grokHookDocument(scriptPath: string): string {
   return `${JSON.stringify({ hooks }, null, 2)}\n`;
 }
 
-/** Recursively sort object keys (Codex's canonical_json); arrays keep order. */
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(canonicalize);
-  }
-  if (value && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      sorted[key] = canonicalize((value as Record<string, unknown>)[key]);
-    }
-    return sorted;
-  }
-  return value;
-}
-
 /**
- * Mirrors codex-rs command_hook_hash: sha256 over canonical JSON of
- * { event_name, hooks: [handler], matcher? }. Codex drops matchers on
+ * Mirrors codex-rs command_hook_hash: sha256 over canonical JSON
+ * (object keys sorted, arrays in order) of { event_name, hooks: [handler], matcher? }. Codex drops matchers on
  * user_prompt_submit/stop before hashing (codex-rs matcher_pattern_for_event),
  * so including one there would yield a hash Codex never writes.
  */
@@ -554,7 +520,7 @@ export function codexTrustHash(eventLabel: string, command: string, matcher?: st
   if (effectiveMatcher !== undefined) {
     identity.matcher = effectiveMatcher;
   }
-  const serialized = JSON.stringify(canonicalize(identity));
+  const serialized = stableStringify(identity);
   return `sha256:${createHash("sha256").update(serialized).digest("hex")}`;
 }
 
@@ -626,7 +592,7 @@ export const OPENCODE_STATUS_PLUGIN_FILE = "orquester-status.js";
  *  - no message-part subscription at all (state transitions only).
  */
 export function openCodeStatusPluginSource(): string {
-  return `// orquester-managed status plugin v${SCRIPT_VERSION} — do not edit (rewritten by the daemon)
+  return `// orquester-managed status plugin v2 — do not edit (rewritten by the daemon)
 import http from "node:http";
 
 const SESSION_ID = process.env.ORQUESTER_SESSION_ID || "";
