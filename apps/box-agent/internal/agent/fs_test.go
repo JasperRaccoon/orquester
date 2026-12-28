@@ -38,3 +38,21 @@ func TestRenameNoReplace(t *testing.T) {
 		t.Fatalf("the source is still there: %v", err)
 	}
 }
+
+func TestChmodAppliesTheSpecialBits(t *testing.T) {
+	if isWindows {
+		t.Skip("Windows has no such mode bits")
+	}
+	dir := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{"path": dir, "mode": 0o7755})
+	if _, err := handleFsChmod(t.Context(), nil, nil, raw); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nodeMode(info) & 0o7777; got != 0o7755 {
+		t.Fatalf("mode = %o; want 7755", got)
+	}
+}

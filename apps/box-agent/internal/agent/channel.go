@@ -31,7 +31,6 @@ type Channel struct {
 	changed chan struct{} // closed and replaced on every state change
 	done    chan struct{} // closed once the channel is dead (either side)
 	dead    bool
-	sentEnd bool // we sent `close`
 
 	credit int64   // outbound window left
 	ended  [3]bool // outbound streams we sent `eof` for (guarded by sendMu)
@@ -47,7 +46,6 @@ type Channel struct {
 
 	// Box-opened channels: resolved by `opened` / `open-failed`.
 	openWait chan struct{}
-	openInfo *wire.OpenedInfo
 	openErr  *wire.RPCError
 	openOnce sync.Once
 }
@@ -68,9 +66,8 @@ func (c *Channel) bump() {
 	c.changed = make(chan struct{})
 }
 
-func (c *Channel) resolveOpen(info *wire.OpenedInfo, err *wire.RPCError) {
+func (c *Channel) resolveOpen(err *wire.RPCError) {
 	c.openOnce.Do(func() {
-		c.openInfo = info
 		c.openErr = err
 		if c.openWait != nil {
 			close(c.openWait)
@@ -146,13 +143,12 @@ func (c *Channel) peerClosed(err *wire.RPCError) {
 		return
 	}
 	c.dead = true
-	c.sentEnd = true
 	c.peerError = err
 	c.bump()
 	close(c.done)
 	fn := c.onClose
 	c.mu.Unlock()
-	c.resolveOpen(nil, &wire.RPCError{Code: "CLOSED", Message: "channel closed before it opened"})
+	c.resolveOpen(&wire.RPCError{Code: "CLOSED", Message: "channel closed before it opened"})
 	if fn != nil {
 		fn(err)
 	}
@@ -282,7 +278,6 @@ func (c *Channel) OpenFailed(err error) {
 		return
 	}
 	c.dead = true
-	c.sentEnd = true
 	c.bump()
 	close(c.done)
 	c.mu.Unlock()
@@ -324,7 +319,6 @@ func (c *Channel) Close(err error) {
 		return
 	}
 	c.dead = true
-	c.sentEnd = true
 	c.bump()
 	close(c.done)
 	c.mu.Unlock()
@@ -334,10 +328,10 @@ func (c *Channel) Close(err error) {
 		msg.Error = toRPCError(err)
 	}
 	_ = c.link.sendJSON(msg)
-	c.resolveOpen(nil, &wire.RPCError{Code: "CLOSED", Message: "channel closed"})
+	c.resolveOpen(&wire.RPCError{Code: "CLOSED", Message: "channel closed"})
 }
 
-// ReadCloser adapts the inbound stream to io.Reader for io.Copy.
+// Reader adapts the inbound stream to io.Reader for io.Copy.
 func (c *Channel) Reader() io.Reader { return channelReader{c} }
 
 type channelReader struct{ c *Channel }

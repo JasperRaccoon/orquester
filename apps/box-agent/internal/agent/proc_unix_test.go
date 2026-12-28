@@ -60,7 +60,7 @@ func newTestDaemon(t *testing.T, setup ...func(*Agent)) *testDaemon {
 			return
 		}
 		conn.SetReadLimit(-1)
-		newLink(a, conn, "box-test", wire.AgentConfig{}).serve()
+		newLink(a, conn, wire.AgentConfig{}).serve()
 	}))
 	ctx, cancel := context.WithCancel(context.Background())
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)

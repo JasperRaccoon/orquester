@@ -122,11 +122,9 @@ func handleFsMkdir(_ context.Context, a *Agent, _ *Link, raw json.RawMessage) (a
 		mode = os.FileMode(*p.Mode) & os.ModePerm
 	}
 	if p.Recursive != nil && *p.Recursive {
-		err = os.MkdirAll(p.Path, mode)
-	} else {
-		err = os.Mkdir(p.Path, mode)
+		return nil, a.ensurePath(p.Path, mode)
 	}
-	if err != nil {
+	if err := os.Mkdir(p.Path, mode); err != nil {
 		return nil, err
 	}
 	return nil, a.giveToWorkUser(p.Path)
@@ -210,7 +208,18 @@ func handleFsChmod(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) (a
 	if err := requireAbs(p.Path); err != nil {
 		return nil, err
 	}
-	return nil, os.Chmod(p.Path, os.FileMode(p.Mode)&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky))
+	mode := os.FileMode(p.Mode) & os.ModePerm
+	// Go keeps the special bits elsewhere than the Unix mode the wire carries.
+	if p.Mode&0o4000 != 0 {
+		mode |= os.ModeSetuid
+	}
+	if p.Mode&0o2000 != 0 {
+		mode |= os.ModeSetgid
+	}
+	if p.Mode&0o1000 != 0 {
+		mode |= os.ModeSticky
+	}
+	return nil, os.Chmod(p.Path, mode)
 }
 
 func handleFsSymlink(_ context.Context, a *Agent, _ *Link, raw json.RawMessage) (any, error) {

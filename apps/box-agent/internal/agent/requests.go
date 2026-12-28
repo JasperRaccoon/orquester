@@ -148,7 +148,7 @@ func handleEnsurePaths(_ context.Context, a *Agent, _ *Link, raw json.RawMessage
 		if !filepath.IsAbs(path) {
 			return nil, rpcErr("BAD_REQUEST", "not an absolute path: "+path)
 		}
-		if err := a.ensurePath(path); err != nil {
+		if err := a.ensurePath(path, 0o755); err != nil {
 			return nil, err
 		}
 	}
@@ -158,7 +158,7 @@ func handleEnsurePaths(_ context.Context, a *Agent, _ *Link, raw json.RawMessage
 // ensurePath creates `path` with parents; as root with a working user, the
 // directories it created (and `path` itself) are given to that user. Never
 // through a symlink: one the work user planted must not give it the target.
-func (a *Agent) ensurePath(path string) error {
+func (a *Agent) ensurePath(path string, mode os.FileMode) error {
 	path = filepath.Clean(path)
 	var created []string
 	for dir := path; ; dir = filepath.Dir(dir) {
@@ -170,7 +170,7 @@ func (a *Agent) ensurePath(path string) error {
 			break
 		}
 	}
-	if err := os.MkdirAll(path, 0o755); err != nil {
+	if err := os.MkdirAll(path, mode); err != nil {
 		return err
 	}
 	if a.work == nil {
@@ -204,12 +204,12 @@ func handleAgentUpdate(ctx context.Context, a *Agent, _ *Link, raw json.RawMessa
 		a.updateMu.Unlock()
 		return nil, rpcErr("BUSY", fmt.Sprintf("%d detached processes running; the update is applied once they end", running))
 	}
-	path, err := a.downloadUpdate(ctx, p.URL, p.SHA256)
+	path, err := a.stageUpdate(ctx, p.URL, p.SHA256)
 	if err != nil {
 		return nil, err
 	}
 	// Answer first, then restart: the daemon sees the link drop and come back.
-	return thenRun{nil, func() { a.installAndRestart(path) }}, nil
+	return thenRun{nil, func() { a.updateFailed(p, a.installAndRestart(path)) }}, nil
 }
 
 func handleAgentShutdown(_ context.Context, a *Agent, _ *Link, raw json.RawMessage) (any, error) {

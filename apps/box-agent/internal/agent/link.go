@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -24,7 +23,6 @@ type Link struct {
 	conn   *websocket.Conn
 	ctx    context.Context
 	cancel context.CancelFunc
-	boxID  string
 	config wire.AgentConfig
 
 	writeMu sync.Mutex
@@ -44,14 +42,13 @@ type Link struct {
 	sentNics []wire.Nic // the NIC list the daemon last heard (hello, then sys.nics)
 }
 
-func newLink(agent *Agent, conn *websocket.Conn, boxID string, config wire.AgentConfig) *Link {
+func newLink(agent *Agent, conn *websocket.Conn, config wire.AgentConfig) *Link {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &Link{
 		agent:    agent,
 		conn:     conn,
 		ctx:      ctx,
 		cancel:   cancel,
-		boxID:    boxID,
 		config:   config,
 		channels: map[uint32]*Channel{},
 		nextCh:   1,
@@ -62,9 +59,6 @@ func newLink(agent *Agent, conn *websocket.Conn, boxID string, config wire.Agent
 	l.lastRecv.Store(time.Now().UnixMilli())
 	return l
 }
-
-// Done is closed once the link is gone.
-func (l *Link) Done() <-chan struct{} { return l.ctx.Done() }
 
 func (l *Link) sendJSON(v any) error {
 	data, err := json.Marshal(v)
@@ -127,6 +121,19 @@ func (l *Link) heartbeat() {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	// Pings have their own goroutine: a write the peer does not read blocks, and the silence
+	// check below must keep running then.
+	pings := make(chan struct{}, 1)
+	go func() {
+		for {
+			select {
+			case <-l.ctx.Done():
+				return
+			case <-pings:
+				_ = l.sendJSON(wire.Ping{T: "ping", ID: l.pingID.Add(1)})
+			}
+		}
+	}()
 	for {
 		select {
 		case <-l.ctx.Done():
@@ -139,9 +146,18 @@ func (l *Link) heartbeat() {
 				l.cancel()
 				return
 			}
-			_ = l.sendJSON(wire.Ping{T: "ping", ID: l.pingID.Add(1)})
+			select {
+			case pings <- struct{}{}:
+			default:
+			}
 		}
 	}
+}
+
+// stop closes the link because orq-agent is ending.
+func (l *Link) stop() {
+	_ = l.conn.Close(websocket.StatusNormalClosure, "shutting down")
+	l.cancel()
 }
 
 func (l *Link) teardown() {
@@ -215,12 +231,12 @@ func (l *Link) handleControl(msg any) {
 		go l.agent.handleOpen(l, ch, m.Spec)
 	case *wire.Opened:
 		if ch := l.channel(m.Ch); ch != nil {
-			ch.resolveOpen(m.Info, nil)
+			ch.resolveOpen(nil)
 		}
 	case *wire.OpenFailed:
 		if ch := l.channel(m.Ch); ch != nil {
 			err := m.Error
-			ch.resolveOpen(nil, &err)
+			ch.resolveOpen(&err)
 		}
 	case *wire.Eof:
 		if ch := l.channel(m.Ch); ch != nil && m.Stream == wire.StreamToBox {
@@ -356,5 +372,3 @@ func (l *Link) SendEvent(name string, data any) error {
 	}
 	return l.sendJSON(wire.Event{T: "event", Name: name, Data: raw})
 }
-
-var errBadParams = errors.New("bad params")

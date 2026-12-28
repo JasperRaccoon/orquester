@@ -12,7 +12,52 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"orquester/box-agent/internal/wire"
 )
+
+// beginUpdate waits until no other update runs and claims the executable, so a slow download never
+// competes with copies of itself. endUpdate gives it back; an installed update keeps it, since
+// orq-agent stops then.
+func (a *Agent) beginUpdate(ctx context.Context) error {
+	for {
+		a.updateMu.Lock()
+		running := a.updating
+		if running == nil {
+			a.updating = make(chan struct{})
+		}
+		a.updateMu.Unlock()
+		if running == nil {
+			return nil
+		}
+		select {
+		case <-running:
+		case <-ctx.Done():
+			return rpcErr("TIMEOUT", "another update is still running")
+		case <-a.stop:
+			return rpcErr("SHUTDOWN", "orq-agent is shutting down")
+		}
+	}
+}
+
+func (a *Agent) endUpdate() {
+	a.updateMu.Lock()
+	close(a.updating)
+	a.updating = nil
+	a.updateMu.Unlock()
+}
+
+// stageUpdate downloads a build as the only running update; installAndRestart ends it.
+func (a *Agent) stageUpdate(ctx context.Context, url, sha string) (string, error) {
+	if err := a.beginUpdate(ctx); err != nil {
+		return "", err
+	}
+	staged, err := a.downloadUpdate(ctx, url, sha)
+	if err != nil {
+		a.endUpdate()
+	}
+	return staged, err
+}
 
 // downloadUpdate fetches a build from the daemon with the box's own
 // authentication, verifies its sha256 (`expected`, or the daemon's
@@ -106,33 +151,47 @@ func executablePath() (string, error) {
 	return exe, nil
 }
 
+// errUpdateBusy: restarting would orphan detached processes' output.
+var errUpdateBusy = errors.New("detached processes are running; not updating now")
+
 // installAndRestart moves the staged build over the executable and stops the
-// agent with a restart request (main re-executes it).
-func (a *Agent) installAndRestart(staged string) {
+// agent with a restart request (main re-executes it). It refuses with
+// errUpdateBusy when a detached process started during the download.
+func (a *Agent) installAndRestart(staged string) (err error) {
+	defer func() {
+		if err != nil {
+			a.endUpdate()
+		}
+	}()
+	a.startMu.Lock()
+	defer a.startMu.Unlock()
+	if a.procs.runningCount() > 0 {
+		os.Remove(staged)
+		return errUpdateBusy
+	}
 	exe, err := executablePath()
 	if err == nil {
 		err = replaceExecutable(staged, exe)
 	}
 	if err != nil {
 		os.Remove(staged)
-		a.log.Printf("installing the update failed: %v", err)
-		return
+		return fmt.Errorf("installing the update: %w", err)
 	}
 	a.log.Printf("update installed; restarting")
 	a.stopWith(0, true)
+	return nil
 }
 
 // selfUpdate downloads, installs and restarts in one go.
 func (a *Agent) selfUpdate(ctx context.Context, url, sha string) error {
 	if a.procs.runningCount() > 0 {
-		return errors.New("detached processes are running; not updating now")
+		return errUpdateBusy
 	}
-	staged, err := a.downloadUpdate(ctx, url, sha)
+	staged, err := a.stageUpdate(ctx, url, sha)
 	if err != nil {
 		return err
 	}
-	a.installAndRestart(staged)
-	return nil
+	return a.installAndRestart(staged)
 }
 
 // applyPendingUpdate runs an update deferred by BUSY once nothing would be orphaned.
@@ -146,10 +205,27 @@ func (a *Agent) applyPendingUpdate() {
 	a.pendingUpdate = nil
 	a.updateMu.Unlock()
 	go func() {
-		if err := a.selfUpdate(context.Background(), pending.URL, pending.SHA256); err != nil {
-			a.log.Printf("deferred update failed: %v", err)
-		}
+		a.updateFailed(pending, a.selfUpdate(context.Background(), pending.URL, pending.SHA256))
 	}()
+}
+
+// updateFailed defers `update` again when `err` is errUpdateBusy (unless the daemon asked for
+// a newer one meanwhile) and logs any other failure; nil is no failure.
+func (a *Agent) updateFailed(update *wire.UpdateParams, err error) {
+	if err == nil {
+		return
+	}
+	if !errors.Is(err, errUpdateBusy) {
+		a.log.Printf("update failed: %v", err)
+		return
+	}
+	a.updateMu.Lock()
+	if a.pendingUpdate == nil {
+		a.pendingUpdate = update
+	}
+	a.updateMu.Unlock()
+	// The process may have ended before the update was put back.
+	a.applyPendingUpdate()
 }
 
 // RestartEnv is the environment for the re-executed agent: the current one

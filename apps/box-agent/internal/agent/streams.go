@@ -71,16 +71,26 @@ func bridge(ch *Channel, conn io.ReadWriteCloser) {
 	abort()
 }
 
+func dialTCP(host string, port int) (net.Conn, error) {
+	return net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 15*time.Second)
+}
+
 func openTCP(ch *Channel, spec *wire.TCPSpec) {
-	host := spec.Host
-	if host == "" {
-		host = "127.0.0.1"
-	}
 	if spec.Port <= 0 || spec.Port > 65535 {
 		ch.OpenFailed(rpcErr("BAD_REQUEST", "port out of range"))
 		return
 	}
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(spec.Port)), 15*time.Second)
+	host := spec.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	conn, err := dialTCP(host, spec.Port)
+	if err != nil && spec.Host == "" {
+		// A dev server on "localhost" may listen on the IPv6 loopback alone.
+		if conn6, err6 := dialTCP("::1", spec.Port); err6 == nil {
+			conn, err = conn6, nil
+		}
+	}
 	if err != nil {
 		ch.OpenFailed(err)
 		return
@@ -162,7 +172,7 @@ func (a *Agent) openFileWrite(ch *Channel, spec *wire.FileWriteSpec) {
 	}
 	dir := filepath.Dir(spec.Path)
 	if spec.Mkdirs != nil && *spec.Mkdirs {
-		if err := a.ensurePath(dir); err != nil {
+		if err := a.ensurePath(dir, 0o755); err != nil {
 			ch.OpenFailed(err)
 			return
 		}
@@ -229,7 +239,7 @@ func (a *Agent) openFileWrite(ch *Channel, spec *wire.FileWriteSpec) {
 			return err
 		}
 		if tmpName != "" {
-			if err := renameReplacing(tmpName, spec.Path); err != nil {
+			if err := os.Rename(tmpName, spec.Path); err != nil {
 				return err
 			}
 			tmpName = ""
@@ -392,7 +402,7 @@ func (a *Agent) openTarWrite(ch *Channel, spec *wire.TarWriteSpec) {
 		ch.OpenFailed(rpcErr("BAD_REQUEST", "unknown compression: "+spec.Compression))
 		return
 	}
-	if err := a.ensurePath(spec.Path); err != nil {
+	if err := a.ensurePath(spec.Path, 0o755); err != nil {
 		ch.OpenFailed(err)
 		return
 	}
@@ -428,7 +438,8 @@ func (a *Agent) openTarWrite(ch *Channel, spec *wire.TarWriteSpec) {
 	if spec.Compression == "gzip" {
 		source = &sourceReader{r: &lazyGzip{src: channelSource}}
 	}
-	_, copyErr := io.Copy(stdin, source)
+	// When tar stops reading, its exit status below says why.
+	_, _ = io.Copy(stdin, source)
 	if errors.Is(channelSource.err, errChannelClosed) {
 		// The host went away mid-stream: nothing to confirm.
 		cancel()
@@ -441,10 +452,6 @@ func (a *Agent) openTarWrite(ch *Channel, spec *wire.TarWriteSpec) {
 		_ = cmd.Wait()
 		ch.Close(rpcErr("TAR_FAILED", "cannot inflate the stream: "+source.err.Error()))
 		return
-	}
-	if copyErr != nil {
-		// tar stopped reading (it failed); its exit status says why.
-		copyErr = nil
 	}
 	_ = stdin.Close()
 	if err := cmd.Wait(); err != nil {
