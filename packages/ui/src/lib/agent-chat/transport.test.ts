@@ -824,6 +824,19 @@ describe("attachments", () => {
     assert.deepEqual(attachmentRefFromUpload(fromHost, { name: "q3.xlsx" }), fromHost);
   });
 
+  it("shows the daemon's own reason when it refuses an upload with a flat error", async () => {
+    const transporter = new FakeTransporter();
+    transporter.responses.push({
+      status: 503,
+      ok: false,
+      data: { code: "HOST_UNAVAILABLE", message: "The agent host is restarting." }
+    });
+    await assert.rejects(
+      () => createAgentChatTransport(transporter).upload("s1", new Blob(["x"]), { name: "a.txt" }),
+      { name: "AgentChatCommandError", status: 503, code: "HOST_UNAVAILABLE", message: "The agent host is restarting." }
+    );
+  });
+
   it("reads an attachment's bytes back over requestBytes, and refuses where the transporter has none", async () => {
     const plain = new FakeTransporter();
     await assert.rejects(

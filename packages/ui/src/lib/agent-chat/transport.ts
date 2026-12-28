@@ -292,7 +292,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
 function commandErrorFrom(status: number, data: unknown, fallback: string): AgentChatCommandError {
-  const envelope = isRecord(data) && isRecord(data.error) ? data.error : null;
+  // The daemon's own refusals (an upload it did not take, a bearer it did not accept) are flat `{code, message}`.
+  const envelope = !isRecord(data) ? null : isRecord(data.error) ? data.error : data;
   const code =
     envelope && typeof envelope.code === "string"
       ? (envelope.code as AgentChatErrorCode)
