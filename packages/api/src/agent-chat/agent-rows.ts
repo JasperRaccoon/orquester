@@ -47,6 +47,7 @@ import {
   CALL_OPENER_KINDS
 } from "./open-work.ts";
 import type { ThreadFoldState } from "./fold.ts";
+import { utf8ByteLength } from "./handoff.ts";
 import {
   ACTIVE_SUBAGENT_STATUSES,
   type PendingRequests,
@@ -242,32 +243,17 @@ export function agentRowsFrameOf(input: {
   return input.maxBytes === undefined ? frame : withinBytes(frame, input.maxBytes);
 }
 
-/** UTF-8 bytes of `text`, without an encoder: `@orquester/api` is shared with the browser. */
-function utf8Bytes(text: string): number {
-  let bytes = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
-      bytes += 4;
-      index += 1;
-    } else bytes += 3;
-  }
-  return bytes;
-}
-
 /**
  * `frame` under `maxBytes` as one JSON line: whole, or its newest rows that
  * fit, `truncated`. The frame with no row at all always fits (its agents'
  * rows are then on no client, and its drill-in says so).
  */
 function withinBytes(frame: AgentRowsFrame, maxBytes: number): AgentRowsFrame {
-  const whole = utf8Bytes(JSON.stringify(frame));
+  const whole = utf8ByteLength(JSON.stringify(frame));
   if (whole <= maxBytes) return frame;
   // What each row adds to the line: its JSON, its placement's, two commas.
-  const costs = frame.items.map((item, index) => utf8Bytes(JSON.stringify(item)) + utf8Bytes(JSON.stringify(frame.after[index] ?? null)) + 2);
-  let size = utf8Bytes(JSON.stringify({ ...frame, items: [], after: [], truncated: true }));
+  const costs = frame.items.map((item, index) => utf8ByteLength(JSON.stringify(item)) + utf8ByteLength(JSON.stringify(frame.after[index] ?? null)) + 2);
+  let size = utf8ByteLength(JSON.stringify({ ...frame, items: [], after: [], truncated: true }));
   let start = frame.items.length;
   while (start > 0 && size + costs[start - 1]! <= maxBytes) {
     start -= 1;

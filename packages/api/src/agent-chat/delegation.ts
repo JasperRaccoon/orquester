@@ -159,14 +159,7 @@ export const STOP_CASCADED_ACTIVITY_KIND = "session.stop-cascaded";
 export function stopCascadedSummary(action: DelegateStopAction, title: string): string {
   const name = title.replace(/\s+/g, " ").trim() || "the chat that delegated this task";
   const quoted = title.trim() ? `“${name}”` : name;
-  switch (action) {
-    case "interrupted":
-      return `Stopped because ${quoted} was interrupted`;
-    case "stopped":
-      return `Stopped because ${quoted} was stopped`;
-    case "closed":
-      return `Stopped because ${quoted} was closed`;
-  }
+  return `Stopped because ${quoted} was ${action}`;
 }
 
 // ---------------------------------------------------------------------------

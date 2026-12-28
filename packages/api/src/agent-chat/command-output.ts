@@ -123,31 +123,17 @@ export function commandOutputText(data: unknown): string | undefined {
 
 /**
  * A command's output as its ITEM stores it (`GET …/items/:itemId`, the
- * unslimmed read), and whether that is all of it — the one rule both readers
- * of a row's whole output follow: the GUI's "Load full output"
- * (`readFullOutput`, `packages/ui/src/lib/agent-chat/full-output.ts`) and the
- * MCP's `read_tool_output` (`apps/daemon/src/mcp/tools/output.ts`).
+ * unslimmed read), and whether that is all of it.
  *
- * - An item stored whole holds its output whole ({@link commandOutputText} of
- *   its data): `whole: true`, answered first.
+ * - An item stored whole holds its output whole: `whole: true`.
  * - A COMPLETION stored cut (`payload.truncated`) holds only part of its
- *   output, and its adapter said so: Codex keeps the start of a long
- *   `aggregatedOutput`, its first 64 KiB (`COMMAND_OUTPUT_MAX_BYTES`,
- *   `apps/daemon/src/agent-host/adapters/codex/items.ts`); OpenCode's `bash`
- *   tool keeps the END of one past its limits, behind a note naming the file
- *   that holds all of it, and its generic cut — any other command-named tool's
- *   — the start, its note after it (`isCutFinalOutput`,
- *   `apps/daemon/src/agent-host/adapters/opencode/state.ts`). `whole: false`: a
- *   reader asks the call's streamed output first, which the host joins whole,
- *   and answers the kept part only when that comes back empty, saying it is
- *   only part of the output — never as JSON, and never as the whole output.
- *   (A host's first load closes a call a dead process left open with a
- *   completion that may carry an update's cut copy, marked the same way: its
- *   preview reads the same way, a part of the output.)
+ *   output: `whole: false`. A reader asks the call's streamed output first,
+ *   which the host joins whole, and answers the kept part only when that comes
+ *   back empty, saying it is only part of the output.
  * - An UPDATE stored cut holds no part of it: ingestion persists every
- *   `tool.updated` already slimmed, its data a one-line preview that is
- *   never labelled as the output — `undefined`, as for an item that is no
- *   command's, or whose data carries no output.
+ *   `tool.updated` already slimmed, its data a one-line preview that is never
+ *   labelled as the output. `undefined`, as for an item that is no command's,
+ *   or whose data carries no output.
  */
 export function storedCommandOutput(
   activityKind: string,

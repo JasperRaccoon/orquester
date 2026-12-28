@@ -58,9 +58,3 @@ export const BUSY_SWITCH_CONTINUE_MESSAGE =
 /** Sent after a busy switch into a Codex or Grok chat: no resumable subagents there. */
 export const BUSY_SWITCH_CONTINUE_MESSAGE_PLAIN =
   "This chat was moved to another account. Orquester stopped your subagents and background commands to do it; the user did not cancel them. Continue where you left off: relaunch the subagents and rerun the background commands whose results you still need; check before repeating anything that changes state.";
-
-/** Whether a prompt is one of the daemon's busy-switch continue messages. */
-export function isBusySwitchContinueMessage(text: string): boolean {
-  const trimmed = text.trim();
-  return trimmed === BUSY_SWITCH_CONTINUE_MESSAGE || trimmed === BUSY_SWITCH_CONTINUE_MESSAGE_PLAIN;
-}

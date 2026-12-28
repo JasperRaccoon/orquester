@@ -190,8 +190,7 @@ export interface ThreadTurnStartRequestedPayload {
    * the event that creates the row: the fold builds it settled rather than
    * `running`, and nothing else in the thread moves.
    *
-   * *Optional, for the history replay; an older build renders the
-   * row as `running`, a newer build tolerates its absence.*
+   * *An older build renders the row as `running`.*
    */
   settled?: {
     state: TurnState;
@@ -240,9 +239,6 @@ export interface ThreadSessionSetPayload {
    * without inventing a second settlement event that could disagree with this
    * one. Present only on the event that settles a named turn; the fold matches
    * it by `turnId` and never lets it resurrect an already-settled turn.
-   *
-   * *Optional; an older build ignores it, a newer build
-   * tolerates a row without it (rollback boundary).*
    */
   turn?: {
     turnId: string;

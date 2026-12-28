@@ -197,11 +197,7 @@ pub const STOP_CASCADED_ACTIVITY_KIND: &str = "session.stop-cascaded";
 pub fn stop_cascaded_summary(action: DelegateStopAction, title: &str) -> String {
     let name = one_line(title);
     let quoted = if name.is_empty() { "the chat that delegated this task".to_owned() } else { format!("“{name}”") };
-    match action {
-        DelegateStopAction::Interrupted => format!("Stopped because {quoted} was interrupted"),
-        DelegateStopAction::Stopped => format!("Stopped because {quoted} was stopped"),
-        DelegateStopAction::Closed => format!("Stopped because {quoted} was closed"),
-    }
+    format!("Stopped because {quoted} was {}", action.as_str())
 }
 
 // --- A child blocked on its user (the parent's attention notice) ---
