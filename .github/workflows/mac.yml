@@ -104,8 +104,9 @@ jobs:
           .github/scripts/cargo-cache.sh restored
           apps/daemon-rs/scripts/gate "$RUNNER_TEMP/compile" 4 --part ${{ matrix.part }}/4 --no-run $CRATES
           .github/scripts/cargo-cache.sh built
-      # Only a run of every crate: one of a few would leave the next without the rest.
-      - if: steps.compiled.outputs.cache-hit != 'true' && !inputs.crates
+      # Only a run of every crate: one of a few would leave the next without the rest. And only on main: what a
+      # branch saves no other branch can read, and it pushes main's own caches out of the repository's 10 GB.
+      - if: steps.compiled.outputs.cache-hit != 'true' && !inputs.crates && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
