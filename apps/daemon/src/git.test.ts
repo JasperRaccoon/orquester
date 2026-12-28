@@ -463,7 +463,8 @@ test("the /events filter routes by event TYPE, not by a substring of the payload
   assert.equal(passesGitEventFilter(change, null), false, "an unscoped stream does not");
 
   // The regression: an UNRELATED event whose payload merely quotes the literal.
-  const echo = event("session.output", { data: 'grep \'"project.git.changed"\' index.ts' });
+  // As an object key it stays unescaped in the JSON, so the substring test alone would match.
+  const echo = event("session.output", { "project.git.changed": 1 });
   assert.equal(passesGitEventFilter(echo, null), true, "must not be swallowed on a plain stream");
   assert.equal(passesGitEventFilter(echo, "/ws/proj"), true, "…nor on a scoped one");
 
