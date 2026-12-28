@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { connect } from "node:net";
+import { PassThrough } from "node:stream";
 import { finished } from "node:stream/promises";
 import { test } from "node:test";
+import { setImmediate as immediate } from "node:timers/promises";
 
 import {
   BOX_CHANNEL_WINDOW_BYTES,
@@ -235,4 +239,75 @@ test("an unwatch asked while the link is down is not undone by the next link's r
     requests.map((m) => [m.method, (m.params as { watchId: string }).watchId]).sort(),
     [["fs.unwatch", "w1"], ["fs.watch", "w2"]]
   );
+});
+
+test("an `exit` that arrives together with `opened` still comes after spawn", async () => {
+  const { connection, mux, sent, nextOpen } = linked();
+  const proc = connection.exec({ command: "x" });
+  const events: unknown[] = [];
+  proc.on("spawn", () => events.push(["spawn", proc.pid]));
+  proc.on("exit", (code, signal) => events.push(["exit", code, signal]));
+  proc.kill();
+  const { ch } = await nextOpen();
+  mux.receiveControl({ t: "opened", ch, info: { pid: 5 } });
+  mux.receiveControl({ t: "exit", ch, code: null, signal: "SIGTERM" });
+  mux.receiveControl({ t: "close", ch });
+  await immediate();
+  assert.deepEqual(events, [["spawn", 5], ["exit", null, "SIGTERM"]]);
+  assert.ok(sent.some((m) => m.t === "signal" && m.ch === ch && m.signal === "SIGTERM"));
+});
+
+test("an aborted process whose open fails reports one error", async () => {
+  for (const abortFirst of [true, false]) {
+    const away = new LinkedBoxConnection("b1", { sys: localSysInfo(), paths: { kind: "identity" }, agentVersion: "v", procs: [] });
+    const abort = new AbortController();
+    const proc = away.exec({ command: "x", signal: abort.signal });
+    const errors: string[] = [];
+    proc.on("error", (error) => errors.push((error as Error & { code: string }).code));
+    if (abortFirst) abort.abort();
+    away.rejectWaiters(Object.assign(new Error("gone"), { code: "BOX_REVOKED" }));
+    await immediate();
+    abort.abort();
+    assert.deepEqual(errors, [abortFirst ? "ABORT_ERR" : "BOX_REVOKED"]);
+  }
+});
+
+test("an upload whose source fails is given up, also before the channel opened", async () => {
+  for (const early of [true, false]) {
+    const { connection, mux, sent, nextOpen } = linked();
+    const source = new PassThrough();
+    const upload = connection.writeFile("/f", source);
+    upload.catch(() => undefined);
+    const { ch } = await nextOpen();
+    if (early) {
+      source.destroy(new Error("broken"));
+      await immediate();
+    }
+    mux.receiveControl({ t: "opened", ch });
+    await immediate();
+    source.destroy(new Error("broken"));
+    await assert.rejects(upload, { message: "broken" });
+    assert.deepEqual(sent.find((m) => m.t === "close"), { t: "close", ch, error: { code: "SOURCE_FAILED", message: "broken" } });
+  }
+});
+
+test("a forwarded client that is gone before the channel opens closes the channel", async () => {
+  for (const reset of [true, false]) {
+    const { connection, mux, sent, nextOpen } = linked();
+    const forward = await connection.forwardToHost(3000);
+    const client = connect(forward.hostPort, "127.0.0.1");
+    client.on("error", () => undefined);
+    client.resume();
+    const gone = once(client, "close");
+    const { ch } = await nextOpen();
+    if (reset) client.resetAndDestroy();
+    else await forward.close();
+    await gone;
+    // The server reads the reset in the next turn of the event loop.
+    await immediate();
+    mux.receiveControl({ t: "opened", ch });
+    await immediate();
+    assert.ok(sent.some((m) => m.t === "close" && m.ch === ch));
+    await forward.close();
+  }
 });

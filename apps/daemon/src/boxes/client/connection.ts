@@ -20,7 +20,6 @@ import {
   type BoxAgentCapability,
   type BoxChannelSpec,
   type BoxDetachedProcInfo,
-  type BoxForwardSpec,
   type BoxHostToBoxMethods,
   type BoxMethodName,
   type BoxMethodParams,
@@ -85,25 +84,18 @@ class ChannelReadable extends Readable {
 }
 
 /** A Writable that sends stream 0 of a channel (eof on end). */
-function channelWritable(channel: MuxChannel, ready: Promise<unknown>): Writable {
+function channelWritable(channel: MuxChannel): Writable {
   return new Writable({
     write(chunk: Buffer, _encoding, callback) {
-      ready
-        .then(() => channel.send(BOX_STREAM_TO_BOX, chunk))
-        .then(
-          () => callback(),
-          // Writing to a process that already ended is not an error the caller can act on.
-          () => callback()
-        );
-    },
-    final(callback) {
-      ready.then(
-        () => {
-          channel.sendEof(BOX_STREAM_TO_BOX);
-          callback();
-        },
+      channel.send(BOX_STREAM_TO_BOX, chunk).then(
+        () => callback(),
+        // Writing to a channel that already ended is not an error the caller can act on.
         () => callback()
       );
+    },
+    final(callback) {
+      channel.sendEof(BOX_STREAM_TO_BOX);
+      callback();
     }
   });
 }
@@ -198,6 +190,12 @@ export class RemoteBoxProcess extends EventEmitter implements BoxProcess {
 
   private channel: MuxChannel | null = null;
   private done = false;
+  /** `spawn` was emitted. */
+  private spawned = false;
+  /** The abort was reported as `error`. */
+  private aborted = false;
+  /** Takes the abort listener off the signal. */
+  private offAbort: (() => void) | null = null;
   private pendingSize: { cols: number; rows: number } | null = null;
   private pendingSignals: string[] = [];
 
@@ -236,26 +234,21 @@ export class RemoteBoxProcess extends EventEmitter implements BoxProcess {
     });
     if (signal) {
       const onAbort = (): void => {
+        if (this.done) return;
+        this.aborted = true;
         this.kill("SIGTERM");
         this.emit("error", Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" }));
       };
       if (signal.aborted) queueMicrotask(onAbort);
       else signal.addEventListener("abort", onAbort, { once: true });
-      this.once("exit", () => signal.removeEventListener("abort", onAbort));
+      this.offAbort = () => signal.removeEventListener("abort", onAbort);
     }
     connection.openMuxChannel(spec, CHANNEL_OPEN_TIMEOUT_MS).then(
       (channel) => {
         this.wire(channel);
         resolveChannel(channel);
         channel.opened.then(
-          (info) => {
-            this.pid = info.pid ?? null;
-            if (info.droppedBytes) this.outputOffset += info.droppedBytes;
-            if (this.pendingSize) channel.resize(this.pendingSize.cols, this.pendingSize.rows);
-            for (const name of this.pendingSignals) channel.signal(name);
-            this.pendingSignals = [];
-            this.emit("spawn");
-          },
+          () => this.reportOpen(),
           (error: Error) => this.failOrDetach(error)
         );
       },
@@ -264,6 +257,23 @@ export class RemoteBoxProcess extends EventEmitter implements BoxProcess {
         this.failOrDetach(error);
       }
     );
+  }
+
+  /**
+   * Reports the open once. Frames that came in the same chunk as `opened` are handled before
+   * `channel.opened` calls back, so they call it too: a short process spawns before it exits.
+   */
+  private reportOpen(): void {
+    const channel = this.channel;
+    const info = channel?.openedInfo;
+    if (this.spawned || !channel || !info) return;
+    this.spawned = true;
+    this.pid = info.pid ?? null;
+    if (info.droppedBytes) this.outputOffset += info.droppedBytes;
+    if (this.pendingSize) channel.resize(this.pendingSize.cols, this.pendingSize.rows);
+    for (const name of this.pendingSignals) channel.signal(name);
+    this.pendingSignals = [];
+    this.emit("spawn");
   }
 
   /** A failure before the channel opened: a lost link only detaches a detached process. */
@@ -277,24 +287,29 @@ export class RemoteBoxProcess extends EventEmitter implements BoxProcess {
 
   private detach(): void {
     if (this.done) return;
-    this.endStreams();
-    this.done = true;
+    this.end();
     this.emit("detached");
   }
 
   private wire(channel: MuxChannel): void {
     this.channel = channel;
     channel.onData = (stream, chunk) => {
+      this.reportOpen();
       this.outputOffset += chunk.byteLength;
       if (stream === BOX_STREAM_FROM_BOX) this.stdout.feed(chunk);
       else if (stream === BOX_STREAM_STDERR) this.stderr.feed(chunk);
     };
     channel.onEof = (stream) => {
+      this.reportOpen();
       if (stream === BOX_STREAM_FROM_BOX) this.stdout.finish();
       else if (stream === BOX_STREAM_STDERR) this.stderr.finish();
     };
-    channel.onExit = (code, signal) => this.finishWith(code, (signal as NodeJS.Signals | null) ?? null);
+    channel.onExit = (code, signal) => {
+      this.reportOpen();
+      this.finishWith(code, (signal as NodeJS.Signals | null) ?? null);
+    };
     channel.onClose = (error) => {
+      this.reportOpen();
       if (this.done) return;
       if (error && error.code !== BOX_DISCONNECTED && error.code !== "CLOSED") {
         this.fail(error);
@@ -305,32 +320,34 @@ export class RemoteBoxProcess extends EventEmitter implements BoxProcess {
         this.detach();
         return;
       }
-      this.endStreams();
-      this.done = true;
+      this.end();
       this.signalCode = "SIGHUP";
       this.emit("exit", null, "SIGHUP");
     };
   }
 
-  private endStreams(): void {
+  /** Nothing more comes from the box: no abort is reported from here on. */
+  private end(): void {
+    this.done = true;
+    this.offAbort?.();
+    this.offAbort = null;
     this.stdout.finish();
     this.stderr.finish();
   }
 
   private finishWith(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.done) return;
-    this.done = true;
     this.exitCode = code;
     this.signalCode = signal;
-    this.endStreams();
+    this.end();
     this.emit("exit", code, signal);
   }
 
   private fail(error: Error): void {
     if (this.done) return;
-    this.done = true;
-    this.endStreams();
-    this.emit("error", error);
+    this.end();
+    // An aborted process already said why it ends; a listener taken with `once` is gone.
+    if (!this.aborted) this.emit("error", error);
   }
 
   kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
@@ -351,7 +368,7 @@ export class RemoteBoxProcess extends EventEmitter implements BoxProcess {
 type Waiter = { resolve: (mux: BoxMux) => void; reject: (error: Error) => void; cleanup: () => void };
 
 export interface LinkedBoxConnectionOptions {
-  /** Re-issue active `fs.watch` / `forward.listen` requests on every new link. */
+  /** Re-issue active `fs.watch` requests on every new link. */
   replay?: boolean;
 }
 
@@ -364,7 +381,6 @@ export class LinkedBoxConnection implements BoxConnection {
   private readonly status = new EventEmitter();
   private readonly anyEvent = new Set<(name: string, data: unknown) => void>();
   private readonly watches = new Map<string, BoxMethodParams<BoxHostToBoxMethods, "fs.watch">>();
-  private readonly forwards = new Map<number, BoxForwardSpec>();
   private readonly replay: boolean;
 
   constructor(boxId: string, info: LinkInfo, options: LinkedBoxConnectionOptions = {}) {
@@ -411,7 +427,7 @@ export class LinkedBoxConnection implements BoxConnection {
     return this.connected ? this.mux : null;
   }
 
-  /** A link is up. `replay` re-issues active watches/forwards on it. */
+  /** A link is up. `replay` re-issues active watches on it. */
   attachLink(mux: BoxMux, info: LinkInfo, options: { replay?: boolean } = {}): void {
     this.mux = mux;
     this.info = info;
@@ -440,9 +456,6 @@ export class LinkedBoxConnection implements BoxConnection {
   private replayState(mux: BoxMux): void {
     for (const params of this.watches.values()) {
       mux.request("fs.watch", params, { timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS }).catch(() => undefined);
-    }
-    for (const spec of this.forwards.values()) {
-      mux.request("forward.listen", spec, { timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS }).catch(() => undefined);
     }
   }
 
@@ -530,12 +543,6 @@ export class LinkedBoxConnection implements BoxConnection {
       case "fs.unwatch":
         this.watches.delete(String(p.watchId));
         break;
-      case "forward.listen":
-        this.forwards.set(Number(p.boxPort), params as BoxForwardSpec);
-        break;
-      case "forward.unlisten":
-        this.forwards.delete(Number(p.boxPort));
-        break;
     }
   }
 
@@ -603,13 +610,18 @@ export class LinkedBoxConnection implements BoxConnection {
     const server: Server = createServer({ allowHalfOpen: true }, (client) => {
       sockets.add(client);
       client.once("close", () => sockets.delete(client));
+      // A reset, also before the channel opened: `close` follows and does the rest.
+      client.on("error", () => undefined);
       client.pause();
       this.openTcp(boxPort).then(
         (upstream) => {
+          if (client.destroyed) {
+            upstream.destroy();
+            return;
+          }
           client.pipe(upstream).pipe(client);
           client.resume();
           upstream.on("error", () => client.destroy());
-          client.on("error", () => upstream.destroy());
           client.once("close", () => upstream.destroy());
           upstream.once("close", () => client.end());
         },
@@ -701,6 +713,8 @@ export class LinkedBoxConnection implements BoxConnection {
     const staged = new PassThrough();
     source.once("error", (error) => staged.destroy(error));
     source.pipe(staged);
+    // A source that fails before the channel opened is told below.
+    staged.on("error", () => undefined);
     let channel: MuxChannel;
     try {
       channel = await this.openMuxChannel(spec, CHANNEL_OPEN_TIMEOUT_MS);
@@ -729,12 +743,17 @@ export class LinkedBoxConnection implements BoxConnection {
       staged.destroy();
       throw error;
     }
-    const sink = channelWritable(channel, Promise.resolve());
-    staged.once("error", (error) => {
+    const sink = channelWritable(channel);
+    const sourceFailed = (error: Error): void => {
       // Nothing was committed: the box drops its temp file on close.
       channel.close({ code: "SOURCE_FAILED", message: error.message });
       fail(error);
-    });
+    };
+    if (staged.errored) {
+      sourceFailed(staged.errored);
+      throw staged.errored;
+    }
+    staged.once("error", sourceFailed);
     staged.pipe(sink);
     try {
       await done;
