@@ -273,7 +273,7 @@ pub trait BoxConnection {
 
     fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>>;
     fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>>;
-    /// A TCP stream to `host:port` as seen from the box (default host 127.0.0.1).
+    /// A TCP stream to `host:port` as seen from the box (default: loopback, 127.0.0.1 then ::1).
     async fn open_tcp(&self, port: u16, host: Option<&str>) -> Result<Duplex>;
     /// Listen on a host loopback port and pipe each connection to the box port (dev servers, OpenCode).
     async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>>;

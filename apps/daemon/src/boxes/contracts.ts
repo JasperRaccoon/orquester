@@ -135,7 +135,7 @@ export interface BoxConnection {
 
   exec(options: BoxExecOptions): BoxProcess;
   attach(procId: string, fromOffset: number): BoxProcess;
-  /** A TCP stream to `host:port` as seen from the box. */
+  /** A TCP stream to `host:port` as seen from the box (default: loopback, 127.0.0.1 then ::1). */
   openTcp(port: number, host?: string): Promise<Duplex>;
   /** Listen on a host loopback port and pipe each connection to the box port (dev servers, OpenCode). */
   forwardToHost(boxPort: number, options?: { hostPort?: number }): Promise<BoxHostForward>;
