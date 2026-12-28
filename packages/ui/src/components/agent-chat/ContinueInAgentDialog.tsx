@@ -1,7 +1,14 @@
 import React from "react";
 import { ArrowRightLeft, GitFork, LoaderCircle } from "lucide-react";
 import { SYSTEM_ACCOUNT_ID, type ForkSessionRequest } from "@orquester/api";
-import type { ForkHandoffSummary, ModelSelection, ProviderModel } from "@orquester/api/agent-chat";
+import {
+  currentOptionValue,
+  optionDescriptors,
+  resolveSelectedModel,
+  type ForkHandoffSummary,
+  type ModelSelection,
+  type ProviderModel
+} from "@orquester/api/agent-chat";
 
 import { cn } from "../../lib/cn";
 import { getRegistryIcon } from "../../icons";
@@ -22,13 +29,7 @@ import {
   type ContinueSource
 } from "../../lib/agent-chat/continue-in.logic";
 import { Button, Input, Modal, ModalCloseButton } from "../ui";
-import {
-  applyModelSelection,
-  applyOptionSelection,
-  currentOptionValue,
-  optionDescriptors,
-  resolveSelectedModel
-} from "./composer/composer-model";
+import { applyModelSelection, applyOptionSelection } from "./composer/composer-model";
 
 /** Stable while a provider has published no catalogue. */
 const NO_MODELS: readonly ProviderModel[] = [];

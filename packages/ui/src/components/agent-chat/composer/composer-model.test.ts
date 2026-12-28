@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ModelSelection, ProviderModel } from "@orquester/api/agent-chat";
-
 import {
-  applyEffortArgument,
-  applyModelSelection,
   currentOptionValue,
   findReasoningDescriptor,
-  resolveSelectedModel
-} from "./composer-model.ts";
+  resolveSelectedModel,
+  type ModelSelection,
+  type ProviderModel
+} from "@orquester/api/agent-chat";
+
+import { applyEffortArgument, applyModelSelection } from "./composer-model.ts";
 
 const EFFORT = {
   id: "effort",
@@ -65,7 +65,8 @@ test("the selected model falls back to the provider default, then to the first",
   assert.equal(resolveSelectedModel([], null), null);
 });
 
-test("an unset option reads the descriptor's default, then its currentValue", () => {
+test("an unset option reads the descriptor's currentValue, then its default choice", () => {
+  assert.equal(currentOptionValue(null, { ...EFFORT, currentValue: "low" }), "low");
   assert.equal(currentOptionValue(null, EFFORT), "high");
   assert.equal(currentOptionValue({ model: "x", options: [{ id: "effort", value: "low" }] }, EFFORT), "low");
   assert.equal(currentOptionValue(null, { ...FAST, currentValue: true }), true);

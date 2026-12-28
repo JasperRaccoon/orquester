@@ -16,20 +16,6 @@ import {
   type SelectProviderOptionDescriptor
 } from "@orquester/api/agent-chat";
 
-/**
- * The picker's read-side logic lives in `@orquester/api` (`agent-chat/model-selection.ts`) so
- * `list_agents` reports exactly what the composer shows.
- */
-export {
-  REASONING_OPTION_IDS,
-  currentOptionValue,
-  findReasoningDescriptor,
-  modelChipLabel,
-  optionChoiceLabel,
-  optionDescriptors,
-  resolveSelectedModel
-} from "@orquester/api/agent-chat";
-
 function sameSelection(left: ModelSelection, right: ModelSelection): boolean {
   if (left.model !== right.model || left.instanceId !== right.instanceId) return false;
   const leftOptions = left.options ?? [];

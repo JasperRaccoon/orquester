@@ -26,7 +26,15 @@ import {
   type AgentChainEntry,
   type WorkflowProblem
 } from "@orquester/api";
-import type { ProviderModel, ProviderOptionDescriptor, ProviderSnapshot } from "@orquester/api/agent-chat";
+import {
+  currentOptionValue,
+  findReasoningDescriptor,
+  optionDescriptors,
+  resolveSelectedModel,
+  type ProviderModel,
+  type ProviderOptionDescriptor,
+  type ProviderSnapshot
+} from "@orquester/api/agent-chat";
 
 import { useApi } from "../../../context/orquester-context";
 import { cn } from "../../../lib/cn";
@@ -36,7 +44,6 @@ import { accountName, choiceLine, decisionReasonText, policySummary, skipLine, t
 import { defaultAgentLabel, defaultModelLabel } from "../../../lib/workflows/catalog-ui";
 import { accountFamily } from "../../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../../store/app";
-import { currentOptionValue, findReasoningDescriptor, optionDescriptors, resolveSelectedModel } from "../../agent-chat/composer/composer-model";
 import { Callout, Disclosure, Field, ProblemBadge, SelectInput, SmallButton, TextInput, ToggleRow } from "../ui/controls";
 import { AccountPolicyEditor, allowedCounts, useManagedAccounts } from "./AccountPolicyEditor";
 import { GroupLabel, Hint, Item, ItemIndex, ItemList, Messages, useMoveFocus } from "./form";

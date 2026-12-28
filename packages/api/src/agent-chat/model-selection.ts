@@ -1,11 +1,10 @@
 /**
- * Agent chat — the composer picker's model logic
- * (moved from `packages/ui`'s `composer-model.ts`).
+ * Agent chat — the composer picker's model logic.
  *
  * One source for what the composer's model chip shows and what `list_agents` reports to agents:
  * which model a launch naming none gets, a model's chip label and picker hint, and each option's
- * current value. The UI re-exports these; {@link providerPickerView} is the catalogue as the
- * picker presents it, which `list_agents` reports.
+ * current value. {@link providerPickerView} is the catalogue as the picker presents it, which
+ * `list_agents` reports.
  */
 
 import type {

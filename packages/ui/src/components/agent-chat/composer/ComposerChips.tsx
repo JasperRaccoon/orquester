@@ -19,7 +19,16 @@ import type {
   RuntimeMode,
   SelectProviderOptionDescriptor
 } from "@orquester/api/agent-chat";
-import { RUNTIME_MODE_LABELS, RUNTIME_MODE_SHORT_HINTS as RUNTIME_MODE_HINTS, RUNTIME_MODES } from "@orquester/api/agent-chat";
+import {
+  currentOptionValue,
+  modelChipLabel,
+  optionChoiceLabel,
+  optionDescriptors,
+  REASONING_OPTION_IDS,
+  RUNTIME_MODE_LABELS,
+  RUNTIME_MODE_SHORT_HINTS as RUNTIME_MODE_HINTS,
+  RUNTIME_MODES
+} from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
 import { forgeLinksInText } from "../../../lib/github-links/text-links";
@@ -30,7 +39,7 @@ import { loginExpiryWarning } from "../../../lib/login-expiry";
 import type { ChatAccountOption } from "../../../lib/agent-chat/account-switch";
 import { Glide } from "../../ui/glide";
 import { ForgeLinkPill } from "../forge-links/ForgeLinkPill";
-import { Kbd } from "../primitives";
+import { Kbd } from "../../ui/kbd";
 import {
   ComposerMenuLabel,
   ComposerMenuNote,
@@ -39,16 +48,9 @@ import {
   ComposerPopover
 } from "../primitives/ComposerPopover";
 import { COMPOSER_CHIP, COMPOSER_CHIP_ON, COMPOSER_CHIP_WIDE_ONLY, COMPOSER_CHIP_WORD } from "./chip";
-import {
-  applyModelSelection,
-  applyOptionSelection,
-  currentOptionValue,
-  modelChipLabel,
-  optionChoiceLabel,
-  optionDescriptors,
-  REASONING_OPTION_IDS
-} from "./composer-model";
-import { shortcutLabelFor, type ComposerShortcutCommand } from "./composer-shortcuts";
+import { applyModelSelection, applyOptionSelection } from "./composer-model";
+import type { ComposerControlCommand } from "../../../lib/agent-chat/keybindings.logic";
+import { shortcutLabelFor } from "./composer-shortcuts";
 
 /**
  * The composer's controls that say how the next message runs: the
@@ -68,7 +70,7 @@ import { shortcutLabelFor, type ComposerShortcutCommand } from "./composer-short
  */
 
 /** What `openControl` is opening right now; null for a click. Read in the click it causes. */
-export type RequestedControl = React.MutableRefObject<ComposerShortcutCommand | null>;
+export type RequestedControl = React.MutableRefObject<ComposerControlCommand | null>;
 
 export interface ModelChipProps {
   models: readonly ProviderModel[];

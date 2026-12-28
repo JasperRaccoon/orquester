@@ -27,16 +27,14 @@
  * text — and a draft over the attachment limit is held at the send gate
  * (`attachmentCountBlockSend`) until the user removes enough.
  *
- * Pure and component-free on purpose: the component is untestable here (the
- * package's test glob only walks `*.test.ts`), so everything that can be
- * decided without React is decided in this file.
+ * Pure and component-free: everything that can be decided without React is
+ * decided here.
  */
 
 import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
 
 import {
   attachmentPathOf,
-  EMPTY_DRAFT,
   type ComposerDraft,
   type ComposerQuote
 } from "../../../lib/agent-chat/composer.logic";
@@ -52,9 +50,6 @@ import {
   type ComposerSendOutcome
 } from "./composer-submission";
 import type { StagedAttachment } from "./ComposerAttachments";
-
-/** The persisted spelling of "nothing to send", re-exported for the composer. */
-export const EMPTY_PERSISTED_DRAFT: ComposerDraft = EMPTY_DRAFT;
 
 /** The minimum a live chip has to look like to be narrowed for persistence. */
 export interface PersistableAttachment {
@@ -160,27 +155,17 @@ export function readyChip(
 /**
  * Turn a persisted draft back into a live one.
  *
- * It reuses {@link decideStagedAttachmentForRef}, so a reloaded chip obeys the
- * bounds a live drop does (one chip per ref, the MIME and size bounds) — but
- * it deliberately does **not** go through the composer's `stageAttachment`:
- * that one also writes an `[Image #N]` placeholder at the caret, and the text
- * being restored alongside already contains the placeholders the user saw.
- * Staging through it would duplicate every one of them. The same holds for a
- * file's path: the restored text already carries it.
+ * Chips obey the bounds a live drop does (one per ref, MIME and size), but not
+ * through the composer's `stageAttachment`: that one also writes an image's
+ * placeholder or a file's path into the text, which already holds them.
  *
- * **Never the count** (`enforceCount: false`): every file here was in a
- * message once — a failed send restored ahead of the files staged while it was
- * in flight, two queued messages a Stop returned — and a load that kept the
- * first eight dropped the rest without a word while the text still named
- * them. A draft over the attachment limit loads whole and is held at the send gate
- * (`attachmentCountBlockSend`), which the composer's status line names.
+ * The count limit is not applied (`enforceCount: false`): every file was in a
+ * message once, so a draft over it loads whole and is held at the send gate.
  *
- * Every write of a persisted draft stages only what the MIME and size bounds
- * accept — a returned file they refuse goes into the text as its path
- * ({@link persistedDraftAfterReturn}) — so an entry they refuse here is one a
- * draft written before that rule carried. It is dropped rather than reported:
- * there is no composer notice to render into yet at load time, and the file
- * itself is still on the daemon.
+ * A ref the bounds refuse can only come from an older draft (a returned file
+ * they refuse is stored as its path in the text). It is dropped silently:
+ * there is no composer notice to render into at load time, and the file is
+ * still on the daemon.
  */
 export function loadComposerDraft(persisted: ComposerDraft): LoadedComposerDraft {
   const attachments: StagedAttachment[] = [];
