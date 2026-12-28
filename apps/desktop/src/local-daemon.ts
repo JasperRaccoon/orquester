@@ -25,14 +25,19 @@ export interface LocalDaemonOptions {
 
 const STDERR_TAIL = 2000;
 
-/** Whether a daemon answers on the socket. */
-export function daemonAnswers(socketPath: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const req = http.request({ socketPath, path: "/api/config/daemon", method: "GET" }, (res) => {
+const START_TIMEOUT_MS = 60_000;
+
+/** Whether a daemon answers on the socket; rejects when it accepts the connection and has not answered by `deadline`. */
+export function daemonAnswers(socketPath: string, deadline = AbortSignal.timeout(START_TIMEOUT_MS)): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ socketPath, path: "/api/config/daemon", method: "GET", signal: deadline }, (res) => {
       res.resume();
       resolve(res.statusCode !== undefined && res.statusCode >= 200 && res.statusCode < 300);
     });
-    req.on("error", () => resolve(false));
+    req.on("error", () => {
+      if (deadline.aborted) reject(new Error("The Orquester daemon does not answer on its socket."));
+      else resolve(false);
+    });
     req.end();
   });
 }
@@ -69,13 +74,14 @@ export async function startLocalDaemon(options: LocalDaemonOptions): Promise<Loc
     });
   });
 
-  const deadline = Date.now() + (options.startTimeoutMs ?? 60_000);
-  while (!gone && !(await daemonAnswers(options.socketPath))) {
-    if (Date.now() > deadline) {
+  const deadline = AbortSignal.timeout(options.startTimeoutMs ?? START_TIMEOUT_MS);
+  const answers = () =>
+    daemonAnswers(options.socketPath, deadline).catch(() => {
       stopping = true;
       child.kill("SIGKILL");
       throw new Error("The Orquester daemon did not start: it does not answer on its socket.");
-    }
+    });
+  while (!gone && !(await answers())) {
     await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 50))]);
   }
   if (gone) throw new Error(`The Orquester daemon did not start: ${await ended}`);
