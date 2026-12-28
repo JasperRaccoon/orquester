@@ -21,9 +21,8 @@ export interface ConfirmDialogProps {
 }
 
 /**
- * Confirmation dialog built on Modal (no confirm primitive exists). Optional
- * `confirmText` adds a typed-name gate for irreversible actions (e.g. deleting
- * a workspace, which rm -rf's all its projects). Layout mirrors AuthModal.
+ * Confirmation dialog. `confirmText` adds a typed-name gate for irreversible
+ * actions (deleting a workspace removes all its projects).
  */
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   open,

@@ -101,6 +101,19 @@ describe("Modal's Escape", () => {
     item.remove();
     assert.equal(closes, 0);
   });
+
+  it("stays open when the same key opens a layer over it", () => {
+    let confirm: { release: () => void } | null = null;
+    const item = document.createElement("button");
+    document.body.appendChild(item);
+    item.addEventListener("keydown", () => {
+      confirm = openTrackedLayer();
+    });
+    pressEscape(item);
+    item.remove();
+    confirm!.release();
+    assert.equal(closes, 0);
+  });
 });
 
 describe("Modal's portal", () => {

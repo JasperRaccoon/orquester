@@ -71,13 +71,7 @@ export function ContextMeter({
       align="right"
       width="w-64"
       className="p-0"
-      // Reading the remaining context is a glance, not a decision — T3 opens
-      // this one on hover and holds it open long enough to reach the Compact
-      // button inside it. Click still works, and touch is click-only.
-      // *T3: `ContextWindowMeter.tsx:39-42`.*
       openOnHover
-      hoverOpenDelay={150}
-      hoverCloseDelay={150}
       // The repo's focus ring on the trigger `<button>` itself.
       triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       // Its Compact button is bound to this thread: close when the tab is left.
