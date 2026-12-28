@@ -12,9 +12,9 @@
 import {
   downstreamOf,
   isLoopEdge,
+  loopResetSet as loopResetIds,
   WORKFLOW_LIMITS,
   withoutLoopEdges,
-  workflowHandleLabel,
   type Workflow,
   type WorkflowEdge,
   type WorkflowEdgeLoop,
@@ -195,34 +195,6 @@ export function convertToOrdinary<W extends Graph>(workflow: W, edgeId: string):
   };
 }
 
-/** A loop edge as the editor shows it. */
-export interface LoopEdgeView {
-  edgeId: string;
-  sourceId: string;
-  sourceName: string;
-  handle: string;
-  handleLabel: string;
-  targetId: string;
-  targetName: string;
-  loop: WorkflowEdgeLoop;
-}
-
-export function loopEdgeView(workflow: Graph, edge: WorkflowEdge): LoopEdgeView | null {
-  if (!edge.loop) return null;
-  const source = workflow.nodes.find((node) => node.id === edge.source);
-  const target = workflow.nodes.find((node) => node.id === edge.target);
-  return {
-    edgeId: edge.id,
-    sourceId: edge.source,
-    sourceName: source?.name ?? edge.source,
-    handle: edge.sourceHandle,
-    handleLabel: source ? workflowHandleLabel(source, edge.sourceHandle) : edge.sourceHandle,
-    targetId: edge.target,
-    targetName: target?.name ?? edge.target,
-    loop: edge.loop
-  };
-}
-
 /**
  * `nodeId` is run again by some loop: it is a loop's target or downstream of
  * one through ordinary edges (its reset set) — `{{ loop.* }}` means
@@ -240,6 +212,6 @@ export function inLoopBody(workflow: Graph, nodeId: string): boolean {
  * block downstream of the target through ordinary edges, in definition order.
  */
 export function loopResetSet(workflow: Graph, edge: Pick<WorkflowEdge, "target">): Workflow["nodes"] {
-  const below = downstreamOf(withoutLoopEdges(workflow), edge.target);
-  return workflow.nodes.filter((node) => node.type !== "note" && (node.id === edge.target || below.has(node.id)));
+  const ids = loopResetIds(workflow, edge);
+  return workflow.nodes.filter((node) => ids.has(node.id));
 }

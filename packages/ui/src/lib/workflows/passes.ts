@@ -18,11 +18,6 @@ export function latestPassOf(block: Pick<WorkflowBlockRun, "pass" | "passes"> | 
   return Math.max(block.pass ?? 1, kept + 1);
 }
 
-/** How many passes the block has had (1 when no loop ran it again). */
-export function passCountOf(block: Pick<WorkflowBlockRun, "pass" | "passes"> | undefined): number {
-  return latestPassOf(block);
-}
-
 /** One earlier pass as a block record (the block's identity, the pass's state); no `passes` of its own. */
 function asBlock(block: WorkflowBlockRun, pass: WorkflowBlockPass): WorkflowBlockRun {
   return { ...pass, nodeId: block.nodeId, name: block.name, type: block.type };

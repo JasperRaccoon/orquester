@@ -189,14 +189,11 @@ export function notifyPrefsForRun(run: Pick<WorkflowRunSummary, "id" | "workflow
 }
 
 /** Record a finished run: raise its toast and attention entry per the rules. */
-export function notifyWorkflowRunFinished(
-  run: WorkflowRunSummary,
-  context: { prefs?: WorkflowNotifyPrefs; viewing?: boolean } = {}
-): void {
+export function notifyWorkflowRunFinished(run: WorkflowRunSummary): void {
   if (runOutcomeKind(run.status) === "quiet") return;
   if (!remember(run.id)) return;
-  const viewing = context.viewing === true || viewed.has(run.id) || isRunOnScreen(run.id);
-  const prefs = context.prefs ?? notifyPrefsForRun(run);
+  const viewing = viewed.has(run.id) || isRunOnScreen(run.id);
+  const prefs = notifyPrefsForRun(run);
   const toast = finishedRunNotice(run, { prefs, viewing });
   const entry = attentionEntryFor(run, { prefs, viewing });
   if (!toast && !entry) return;
@@ -215,14 +212,11 @@ export function notifyWorkflowRunFinished(
  * screen is read from the run views' own reports (`setRunOnScreen`): a tab
  * in Editor mode, hidden, or a hidden document shows nothing.
  */
-export function observeWorkflowRunEvent(
-  event: { type: string; payload: unknown },
-  context: { viewingRunId?: string | null } = {}
-): void {
+export function observeWorkflowRunEvent(event: { type: string; payload: unknown }): void {
   if (event.type !== "workflowRun.finished" || !isRecord(event.payload)) return;
   const run = sanitizeRunSummary(event.payload.run);
   if (run === null) return;
-  notifyWorkflowRunFinished(run, { viewing: context.viewingRunId === run.id });
+  notifyWorkflowRunFinished(run);
 }
 
 /** Close the toasts (the newest and the ones behind it). */

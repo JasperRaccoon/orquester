@@ -11,7 +11,6 @@ import {
   loopCounterOf,
   loopEdgeDescription,
   loopEdgeLabel,
-  loopEdgeView,
   loopResetSet,
   loopRowText,
   setLoopSettings
@@ -51,14 +50,6 @@ describe("loop words", () => {
       loopEdgeDescription("Review", null, "Fix", { maxLoops: 2, session: "continue" }, { used: 2, max: 3, exhausted: false }),
       "Review loops back to Fix, at most 3 times, in the same chat; used 2 of 3"
     );
-  });
-
-  it("the edge view names both ends and the handle", () => {
-    const view = loopEdgeView(wf, loop as never)!;
-    assert.equal(view.sourceName, "Review");
-    assert.equal(view.targetName, "Fix");
-    assert.equal(view.handleLabel, "false");
-    assert.equal(loopEdgeView(wf, wf.edges[0]!), null);
   });
 });
 

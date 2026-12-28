@@ -197,6 +197,15 @@ export function useWorkflowRun(runId: string | null): WorkflowRunEntry | null {
   return entry;
 }
 
+/** Why a run this client holds nothing of could not be loaded (`null`: it was not tried, or is loading). */
+export function useWorkflowRunError(runId: string | null): string | null {
+  return useSyncExternalStore(
+    workflowsStore.subscribe,
+    () => (runId ? (workflowsStore.getState().runErrors[runId] ?? null) : null),
+    () => null
+  );
+}
+
 export interface WorkflowSecretsView {
   secrets: readonly WorkflowSecretName[];
   status: Exclude<WorkflowsLoadStatus, "idle">;
@@ -205,25 +214,24 @@ export interface WorkflowSecretsView {
 }
 
 /** Secret names: the global ones, plus `workflowId`'s own when given. */
-export function useWorkflowSecrets(workflowId?: string | null, options?: { enabled?: boolean }): WorkflowSecretsView {
+export function useWorkflowSecrets(workflowId?: string | null): WorkflowSecretsView {
   const api = useApi();
   const connected = useConnected();
   const key = workflowSecretsKey(workflowId);
   const state = useWorkflowsState();
   const list = state.secrets[key];
   const stale = list?.stale ?? false;
-  const enabled = options?.enabled ?? true;
 
   useEffect(() => {
     watchConnection();
   }, []);
 
   useEffect(() => {
-    if (!connected || !enabled) return;
+    if (!connected) return;
     void loadWorkflowSecrets(api, workflowId ?? null);
     // `key` stands for `workflowId`; `stale` re-runs it after a change was announced.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, connected, key, stale, enabled]);
+  }, [api, connected, key, stale]);
 
   const status = !list || list.status === "idle" ? "loading" : list.status;
   return useMemo(

@@ -20,7 +20,6 @@ describe("deriveRunOverlay", () => {
     const now = Date.parse("2026-09-28T10:10:00.000Z");
     const overlay = deriveRunOverlay(
       {
-        status: "running",
         blocks: {
           t: block("t", "succeeded", { startedAt: "2026-09-28T10:00:00.000Z", endedAt: "2026-09-28T10:00:01.500Z" }),
           i: block("i", "succeeded", { handle: "true" }),
@@ -40,7 +39,6 @@ describe("deriveRunOverlay", () => {
       def,
       now
     );
-    assert.equal(overlay.runStatus, "running");
     assert.equal(overlay.nodes.t?.durationMs, 1500);
     assert.equal(overlay.nodes.a?.durationMs, 8 * 60_000);
     assert.equal(overlay.nodes.a?.attempt, 2);
@@ -54,7 +52,6 @@ describe("deriveRunOverlay", () => {
   it("edges: taken, active into a running block, dead, idle — read off the source when the lists lag", () => {
     const overlay = deriveRunOverlay(
       {
-        status: "running",
         blocks: {
           t: block("t", "succeeded"),
           i: block("i", "succeeded", { handle: "true" }),
@@ -74,7 +71,6 @@ describe("deriveRunOverlay", () => {
 
   it("a failed block takes its error edge unless the run records another path", () => {
     const failed = {
-      status: "failed" as const,
       blocks: {
         a: block("a", "failed", { error: { kind: "agent_error", message: "Boom" } }),
         s: block("s", "succeeded")
@@ -101,7 +97,7 @@ describe("deriveRunOverlay", () => {
 
     it("a loop edge not used yet is idle, its counter 0/max", () => {
       const overlay = deriveRunOverlay(
-        { status: "running", blocks: { t: block("t", "succeeded"), fix: block("fix", "running") }, takenEdges: ["t-success-fix"], deadEdges: [] },
+        { blocks: { t: block("t", "succeeded"), fix: block("fix", "running") }, takenEdges: ["t-success-fix"], deadEdges: [] },
         looped
       );
       assert.equal(overlay.edges[LOOP], "idle");
@@ -112,7 +108,6 @@ describe("deriveRunOverlay", () => {
     it("taken once used — active while its target runs again — whatever the source's latest handle", () => {
       const running = deriveRunOverlay(
         {
-          status: "running",
           blocks: {
             t: block("t", "succeeded"),
             fix: block("fix", "running", { pass: 2, passes: [{ ...block("fix", "succeeded"), pass: 1 }] }),
@@ -133,7 +128,6 @@ describe("deriveRunOverlay", () => {
 
       const approved = deriveRunOverlay(
         {
-          status: "succeeded",
           blocks: {
             t: block("t", "succeeded"),
             fix: block("fix", "succeeded", { pass: 3 }),
@@ -154,7 +148,6 @@ describe("deriveRunOverlay", () => {
     it("never used and its source left by another handle: dead", () => {
       const overlay = deriveRunOverlay(
         {
-          status: "succeeded",
           blocks: { t: block("t", "succeeded"), fix: block("fix", "succeeded"), rev: block("rev", "succeeded", { handle: "true" }) },
           takenEdges: [],
           deadEdges: []
@@ -166,7 +159,7 @@ describe("deriveRunOverlay", () => {
 
     it("a limit raised by Allow one more loop replaces maxLoops", () => {
       const overlay = deriveRunOverlay(
-        { status: "running", blocks: {}, takenEdges: [], deadEdges: [], loopCounters: { [LOOP]: 2 }, loopLimits: { [LOOP]: 3 } },
+        { blocks: {}, takenEdges: [], deadEdges: [], loopCounters: { [LOOP]: 2 }, loopLimits: { [LOOP]: 3 } },
         looped
       );
       assert.deepEqual(overlay.loops[LOOP], { used: 2, max: 3, exhausted: false });
@@ -183,16 +176,16 @@ describe("deriveRunOverlay: agent outcomes", () => {
   const report = { summary: "x", sessionId: "s1", reportedAt: "2026-11-10T10:00:00.000Z" };
 
   it("a finished block's outcome chip is its handle's label; the other outcome's edge is dead", () => {
-    const overlay = deriveRunOverlay({ status: "succeeded", blocks: { r: block("r", "succeeded", { handle: "outcome:approved", report: { ...report, outcome: "approved" } }) }, takenEdges: [], deadEdges: [] }, graph);
+    const overlay = deriveRunOverlay({ blocks: { r: block("r", "succeeded", { handle: "outcome:approved", report: { ...report, outcome: "approved" } }) }, takenEdges: [], deadEdges: [] }, graph);
     assert.deepEqual(overlay.nodes.r?.outcome, { id: "approved", label: "Approved", final: true });
     assert.equal(overlay.edges["r-outcome:approved-s"], "taken");
     assert.equal(overlay.edges["r-outcome:changes_requested-f"], "dead");
   });
 
   it("a running block shows the outcome reported so far; a label-less outcome reads as its id", () => {
-    const overlay = deriveRunOverlay({ status: "running", blocks: { r: block("r", "running", { report: { ...report, outcome: "changes_requested" } }) }, takenEdges: [], deadEdges: [] }, graph);
+    const overlay = deriveRunOverlay({ blocks: { r: block("r", "running", { report: { ...report, outcome: "changes_requested" } }) }, takenEdges: [], deadEdges: [] }, graph);
     assert.deepEqual(overlay.nodes.r?.outcome, { id: "changes_requested", label: "changes_requested", final: false });
-    const failed = deriveRunOverlay({ status: "failed", blocks: { r: block("r", "failed", { handle: "error", error: { kind: "no_report", message: "m" } }) }, takenEdges: [], deadEdges: [] }, graph);
+    const failed = deriveRunOverlay({ blocks: { r: block("r", "failed", { handle: "error", error: { kind: "no_report", message: "m" } }) }, takenEdges: [], deadEdges: [] }, graph);
     assert.equal(failed.nodes.r?.outcome, undefined);
   });
 });
