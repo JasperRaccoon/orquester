@@ -397,6 +397,42 @@ test("watcher polls only while subscribed, and only emits on a real change", asy
   watcher.stop();
 });
 
+test("watcher emits on recovery what changed while the status read failed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let files: string[] | null = ["a.txt"];
+  const git = {
+    status: async () => {
+      if (!files) throw new GitError(409, "box unreachable");
+      return { isRepo: true, files: files.map((path) => ({ path })) };
+    }
+  } as unknown as GitService;
+  const seen: string[][] = [];
+  const watcher = new GitWatcher(git, (_path, s) => seen.push(s.files.map((f) => f.path)));
+  t.after(() => watcher.stop());
+  const settle = async () => { t.mock.timers.tick(2_000); await nextTurn(); };
+
+  watcher.subscribe("/repo");
+  await settle();
+  files = null;
+  await settle();
+  files = ["a.txt"];
+  await settle();
+  assert.deepEqual(seen, [], "nothing changed meanwhile");
+  files = null;
+  await settle();
+  files = ["b.txt"];
+  await settle();
+  assert.deepEqual(seen, [["b.txt"]]);
+
+  files = null;
+  watcher.subscribe("/unread"); // its first read fails
+  await settle();
+  watcher.unsubscribe("/repo");
+  files = ["c.txt"];
+  await settle();
+  assert.deepEqual(seen, [["b.txt"], ["c.txt"]], "with no baseline, recovery emits");
+});
+
 test("the /events filter routes by event TYPE, not by a substring of the payload", () => {
   const event = (type: string, payload: unknown) =>
     JSON.stringify({ id: "1", channel: "projects", type, createdAt: "now", payload });

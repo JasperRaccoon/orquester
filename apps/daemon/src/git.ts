@@ -1422,8 +1422,9 @@ export class GitWatcher {
       }
       entry.previous = serialized;
     } catch {
-      // Repo vanished / git unavailable: forget the baseline so recovery emits.
-      entry.previous = null;
+      // Git unavailable: the baseline stays, so recovery emits what changed
+      // meanwhile. Without one, "" equals no status and recovery emits.
+      entry.previous ??= "";
     }
     if (entry.stopped || this.watched.get(path) !== entry) return;
     entry.timer = setTimeout(() => void this.poll(path), WATCH_INTERVAL_MS);

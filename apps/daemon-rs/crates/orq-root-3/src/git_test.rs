@@ -396,11 +396,15 @@ async fn stash_refuses_a_gone_index() {
 struct FakeStatus {
     status: RefCell<GitStatusResponse>,
     reads: Cell<usize>,
+    failing: Cell<bool>,
 }
 #[async_trait(?Send)]
 impl GitStatusReader for FakeStatus {
     async fn status(&self, _: &str) -> Result<GitStatusResponse> {
         self.reads.set(self.reads.get() + 1);
+        if self.failing.get() {
+            return Err(GitError::new(409, "box unreachable").into());
+        }
         Ok(self.status.borrow().clone())
     }
 }
@@ -444,6 +448,36 @@ async fn watcher_polls_while_subscribed() {
     advance(2_000).await;
     assert_eq!(git.reads.get(), reads_at_stop, "the last unsubscribe stops polling entirely");
     assert_eq!(seen.borrow().len(), 2);
+}
+
+/// watcher emits on recovery what changed while the status read failed
+#[rt::test(paused)]
+async fn watcher_emits_on_recovery() {
+    let (git, watcher, seen) = watch();
+    git.set_files(&["a.txt"]);
+    watcher.subscribe("/repo");
+    advance(2_000).await;
+    git.failing.set(true);
+    advance(2_000).await;
+    git.failing.set(false);
+    advance(2_000).await;
+    assert_eq!(seen.borrow().len(), 0, "nothing changed meanwhile");
+    git.failing.set(true);
+    advance(2_000).await;
+    git.failing.set(false);
+    git.set_files(&["b.txt"]);
+    advance(2_000).await;
+    assert_eq!(*seen.borrow(), [["b.txt"]]);
+
+    git.failing.set(true);
+    watcher.subscribe("/unread"); // its first read fails
+    advance(2_000).await;
+    watcher.unsubscribe("/repo");
+    git.failing.set(false);
+    git.set_files(&["c.txt"]);
+    advance(2_000).await;
+    assert_eq!(*seen.borrow(), [["b.txt"], ["c.txt"]], "with no baseline, recovery emits");
+    watcher.stop();
 }
 
 /// the /events filter routes by event TYPE, not by a substring of the payload

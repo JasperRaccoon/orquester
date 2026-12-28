@@ -1343,8 +1343,11 @@ impl GitWatcher {
                 }
                 *entry.previous.borrow_mut() = Some(serialized);
             }
-            // Repo vanished / git unavailable: forget the baseline so recovery emits.
-            Err(_) => *entry.previous.borrow_mut() = None,
+            // Git unavailable: the baseline stays, so recovery emits what changed
+            // meanwhile. Without one, "" equals no status and recovery emits.
+            Err(_) => {
+                entry.previous.borrow_mut().get_or_insert_default();
+            }
         }
         let current = self.watched.borrow().get(&path).is_some_and(|other| Rc::ptr_eq(other, &entry));
         if entry.stopped.get() || !current {
