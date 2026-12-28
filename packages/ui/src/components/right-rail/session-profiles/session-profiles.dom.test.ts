@@ -346,13 +346,8 @@ describe("Agent Profiles panel", () => {
 
   it("the MCP editor shows a secret only as set, and keeps it unless replaced", async () => {
     await openDeveloper();
-    const menu = [...document.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("More actions for jira")
-    );
-    await click(menu);
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === "Edit"));
+    await openJiraEditor();
     const dialog = document.querySelector('[role="dialog"]');
-    assert.ok(dialog, "the editor opened");
     const row = dialog!.querySelector('[data-secret-row="existing"]');
     assert.ok(row, "the env entry is listed");
     assert.match(row!.textContent ?? "", /JIRA_TOKEN/);
