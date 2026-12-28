@@ -179,3 +179,25 @@ async fn a_changed_logs_directory_takes_effect_at_the_next_rollover() {
     assert_eq!(read(&dir.join("2026-10-21.log")), "one\n");
     assert_eq!(read(&dir.join("moved/2026-10-22.log")), "two\n");
 }
+
+/// "a file that failed is opened again after a while, without waiting for midnight"
+#[rt::test]
+async fn a_failed_file_is_opened_again_after_a_while() {
+    let dir = temp_dir("orq-daily-log-");
+    let file = dir.join("2026-10-22.log");
+    sync::mkdir(&file, MkdirOptions::RECURSIVE).unwrap(); // cannot be opened for writing
+    let clock = FakeClock::new(local(2026, 10, 22, 12, 0));
+    let failed = Deferred::new();
+    let told = failed.clone();
+    let on_error: DailyLogErrorHandler = Rc::new(move |_| {
+        told.resolve(());
+    });
+    let log = DailyLogStream::new(DailyLogOptions { on_error: Some(on_error), ..options(&dir, &clock) });
+    failed.promise().await;
+    fs::rmdir(&file).await.unwrap();
+    log.write("dropped\n"); // too soon for another open
+    clock.ms.set(clock.ms.get() + 30_000);
+    log.write("back\n");
+    log.close().await;
+    assert_eq!(read(&file), "back\n");
+}

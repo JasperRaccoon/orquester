@@ -15,6 +15,8 @@ import { DAILY_LOG_RETENTION_DAYS, dailyLogFile, localDateStamp, parseDailyLogFi
 
 /** A day's file is cut at this size and continued in `<day>.<n>.log`. */
 const DAILY_LOG_MAX_BYTES = 64 * 1024 * 1024;
+/** A failed file is opened again this long after its last open; lines in between are dropped. */
+const DAILY_LOG_REOPEN_MS = 30_000;
 
 export interface DailyLogClock {
   now(): number;
@@ -57,6 +59,7 @@ export class DailyLogStream {
   private day = "";
   private part = 0;
   private bytes = 0;
+  private openedAt = 0;
   private dayEndsAt = 0;
   private timer: unknown = null;
   private closed = false;
@@ -83,7 +86,11 @@ export class DailyLogStream {
     const now = this.clock.now();
     const size = Buffer.byteLength(chunk);
     if (now >= this.dayEndsAt) this.rollover(now, false);
-    else if (this.bytes > 0 && this.bytes + size > this.maxBytes) this.rollover(now, true);
+    else if (this.stream!.destroyed) {
+      // An error destroys the stream. Either way of a clock that jumps counts as time passed.
+      if (Math.abs(now - this.openedAt) < DAILY_LOG_REOPEN_MS) return false;
+      this.open(now, false);
+    } else if (this.bytes > 0 && this.bytes + size > this.maxBytes) this.rollover(now, true);
     this.bytes += size;
     return this.stream!.write(chunk);
   }
@@ -152,6 +159,7 @@ export class DailyLogStream {
     this.day = day;
     this.part = part;
     this.bytes = bytes;
+    this.openedAt = now;
     this.dayEndsAt = nextLocalMidnight(now);
   }
 
