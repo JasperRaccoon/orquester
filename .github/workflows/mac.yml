@@ -12,6 +12,8 @@ on:
         options: [macos-26, macos-26-intel]
       crates:
         description: Only these crates' tests, separated by spaces. Empty for all.
+  push:
+    branches: [mac-try]
 
 concurrency:
   group: mac-${{ github.ref }}
@@ -49,7 +51,7 @@ jobs:
       - name: Test
         working-directory: apps/daemon-rs
         env:
-          CRATES: ${{ inputs.crates }}
+          CRATES: rt-fs orq-agent-chat-2 orq-session-profiles-3 orq-desktops-1 orq-knowledge-linking-2 rt-http orq-devices-hosts-1 orq-boxes-remote-2 mcp-sdk orq-adapter-codex-7 orq-agent-host-support-1 orq-agent-host-support-2 rt-js orq-workflows-testing-1 orq-root-5 orq-root-6 orq-devices-1 orq-root-7 orq-devices-hosts-3 orq-boxes-service-1 orq-boxes-service-2 orq-boxes-client-1 orq-machines-1 orq-mcp-3 rt-process orq-root-8 orq-desktops-x11-1 orq-agent-profile-1 orq-agent-profile-import-1
         run: |
           # As scripts/x does on Linux: a test never sees this machine's home. A short TMPDIR, for the
           # sockets the tests make: macOS allows 104 bytes for a socket's path. And in memory: macOS
