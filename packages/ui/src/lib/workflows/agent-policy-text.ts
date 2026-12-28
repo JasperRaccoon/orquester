@@ -21,7 +21,7 @@
 
 import { SYSTEM_ACCOUNT_ID, type AccountPolicy, type AccountSelectionDecision, type AccountSkip } from "@orquester/api";
 
-import { formatResetIn } from "./inspector-usage";
+import { resetCell } from "../../components/topbar/usage-format";
 
 type ScopedRule = NonNullable<AccountPolicy["scoped"]>[number];
 
@@ -216,7 +216,7 @@ function choiceText(reason: string): string | null {
  */
 export function decisionReasonText(decision: AccountSelectionDecision, names: DecisionNames, now: number): string {
   if (!decision.chosen) {
-    const frees = decision.earliestResetAt ? formatResetIn(decision.earliestResetAt, now) : "";
+    const frees = resetCell(decision.earliestResetAt, "relative", now);
     if (!/^No eligible account/.test(decision.reason) && !/^No chain entry/.test(decision.reason)) return decision.reason;
     if (/^No chain entry/.test(decision.reason)) return "There is no agent to choose from.";
     return `No account can run it right now.${frees && frees !== "now" ? ` The first one frees up in ${frees}.` : ""}`;

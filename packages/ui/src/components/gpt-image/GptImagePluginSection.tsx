@@ -12,8 +12,9 @@ import type { GptImageSettingsResponse } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
 import { useNow } from "../../lib/boxes/hooks";
-import { accountUsageRows, formatResetIn, usageTone, type UsageBar } from "../../lib/workflows/inspector-usage";
+import { accountUsageRows, type UsageBar } from "../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../store/app";
+import { barClass, resetCell } from "../topbar/usage-format";
 import { Button, Input, Segmented, SkeletonRows } from "../ui";
 import { Badge, EmptyState, InfoRow, Notice, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
 import {
@@ -343,13 +344,6 @@ const AccountPicker: React.FC<{
   </div>
 );
 
-const TONE_VAR: Record<ReturnType<typeof usageTone>, string> = {
-  ok: "var(--usage-ok)",
-  med: "var(--usage-med)",
-  high: "var(--usage-high)",
-  crit: "var(--usage-crit)"
-};
-
 /** The account's Codex 5-hour and weekly usage, from the usage the app already holds. */
 const QuotaSection: React.FC<{ settings: GptImageSettingsResponse }> = ({ settings }) => {
   const usage = useAppStore((s) => s.usage);
@@ -394,7 +388,7 @@ const QuotaSection: React.FC<{ settings: GptImageSettingsResponse }> = ({ settin
 const QuotaRow: React.FC<{ name: string; bar: UsageBar | null; now: number }> = ({ name, bar, now }) => {
   if (!bar) return <InfoRow label={name} value={<span className="text-neutral-500">No reading</span>} />;
   const percent = Math.max(0, Math.min(100, bar.percent));
-  const reset = formatResetIn(bar.resetsAt, now);
+  const reset = resetCell(bar.resetsAt, "relative", now);
   return (
     // A phone wraps the reading under the meter instead of squeezing the meter to nothing.
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5">
@@ -407,7 +401,7 @@ const QuotaRow: React.FC<{ name: string; bar: UsageBar | null; now: number }> = 
         aria-valuenow={Math.round(percent)}
         className="relative h-1.5 min-w-[6rem] flex-1 overflow-hidden rounded-full bg-neutral-800"
       >
-        <span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300 ease-out-expo motion-reduce:transition-none" style={{ width: `${percent}%`, background: TONE_VAR[usageTone(bar.percent)] }} />
+        <span className={cn("absolute inset-y-0 left-0 rounded-full transition-[width] duration-300 ease-out-expo motion-reduce:transition-none", barClass(bar.percent))} style={{ width: `${percent}%` }} />
       </span>
       <span className="ml-auto min-w-0 text-right text-ui tabular-nums text-neutral-200">
         {Math.round(bar.percent)}% used

@@ -298,25 +298,3 @@ export function scopedLimitRows(scoped: AccountPolicy["scoped"], usageLabels: re
   });
   return rows;
 }
-
-/** "4d 2h", "3h 10m", "12m", "now" — until `iso`. */
-export function formatResetIn(iso: string | undefined, now: number): string {
-  if (!iso) return "";
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const minutes = Math.round((at - now) / 60_000);
-  if (minutes <= 0) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
-  const days = Math.floor(hours / 24);
-  return hours % 24 === 0 ? `${days}d` : `${days}d ${hours % 24}h`;
-}
-
-/** The colour step of a usage percentage, the Settings overview's (`--usage-*`). */
-export function usageTone(percent: number): "ok" | "med" | "high" | "crit" {
-  if (percent >= 90) return "crit";
-  if (percent >= 75) return "high";
-  if (percent >= 50) return "med";
-  return "ok";
-}
