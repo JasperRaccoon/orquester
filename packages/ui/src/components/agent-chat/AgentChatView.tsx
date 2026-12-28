@@ -7,7 +7,6 @@ import type { GoalAction } from "@orquester/api/agent-chat";
 import type { ScheduledPrompt, ScheduledPromptTurn } from "@orquester/api/agent-chat";
 import type { ForkSessionRequest } from "@orquester/api";
 
-import { shortAccountLabel } from "../../lib/account-label";
 import {
   buildChatAccountOptions,
   busySwitchInFlight,
@@ -1104,8 +1103,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
           boxAccountOptions(
             buildChatAccountOptions({
               refId: session.refId,
-              accounts: agentAccounts?.accounts,
-              shortLabel: shortAccountLabel
+              accounts: agentAccounts?.accounts
             }),
             isBoxChat
           )
@@ -1117,8 +1115,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     accountOptions !== undefined || session.accountId
       ? chatAccountLabel({
           accountId: threadAccountId,
-          accounts: agentAccounts?.accounts,
-          shortLabel: shortAccountLabel
+          accounts: agentAccounts?.accounts
         })
       : null;
   // The goal the status-line chip renders.
@@ -1188,7 +1185,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const accountSwitchEnabled = accountGate.kind === "idle" || accountGate.kind === "busy";
   const switchingToAccountId = inFlightSwitch?.toAccountId ?? busySwitchRequest;
   const accountLabelFor = (accountId: string | undefined): string =>
-    chatAccountLabel({ accountId, accounts: agentAccounts?.accounts, shortLabel: shortAccountLabel });
+    chatAccountLabel({ accountId, accounts: agentAccounts?.accounts });
   const accountSwitchRefusal =
     accountGate.kind === "refused"
       ? accountGate.reason

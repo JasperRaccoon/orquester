@@ -5,7 +5,6 @@ import { stopCascadedSummary } from "@orquester/api/agent-chat";
 import type { RuntimeSubagent } from "@orquester/api";
 
 import { cn } from "../../../../lib/cn";
-import { shortAccountLabel } from "../../../../lib/account-label";
 import { identityChangeSummary } from "../../../../lib/agent-chat/account-switch";
 import { profileChangeSummary } from "../../../../lib/session-profiles/logic";
 import type { AgentChatTimelineRow, WorkLogEntry } from "../../../../lib/agent-chat/contracts";
@@ -257,11 +256,7 @@ function RerouteNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElemen
 function IdentityNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElement {
   const useAccounts = useChatHost().useAgentAccounts ?? useNoAccounts;
   const accounts = useAccounts();
-  const label = identityChangeSummary({
-    payload: entry.accountSwitch,
-    accounts,
-    shortLabel: shortAccountLabel
-  });
+  const label = identityChangeSummary({ accountSwitch: entry.accountSwitch, accounts });
   return (
     <NoticeLine id={entry.id} icon={<UserRound size={14} strokeWidth={1.8} aria-hidden />}>
       {label}

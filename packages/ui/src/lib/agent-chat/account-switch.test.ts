@@ -13,17 +13,16 @@ import {
 buildChatAccountOptions,
 busySwitchInFlight,
 canSwitchChatAccount,
+chatAccountLabel,
 chatAccountSwitchGate,
 chatAccountSelectionId,
 chatAccountSwitchRefusal,
 chatAccountSwitchSupported,
+identityChangeSummary,
 isGoalContinuing,
 type ChatAccountSwitchState
 } from "./account-switch.ts";
 import { isGoalHeldForUpdate } from "./goal.logic.ts";
-
-const shortLabel = (label: string | undefined): string | undefined =>
-  label === undefined ? undefined : label.split("@")[0];
 
 function account(overrides: Partial<AgentAccount> & Pick<AgentAccount, "id" | "agent">): AgentAccount {
   return {
@@ -58,8 +57,7 @@ describe("the option list", () => {
   it("offers System plus the launcher's OWN family", () => {
     const options = buildChatAccountOptions({
       refId: "claude",
-      accounts: ACCOUNTS,
-      shortLabel
+      accounts: ACCOUNTS
     });
     assert.deepEqual(
       options.map((option) => option.id),
@@ -361,6 +359,14 @@ describe("a continuing goal closes the gate", () => {
 });
 
 describe("labels", () => {
+  it("an account the list does not hold reads as its id, never as an empty label", () => {
+    assert.equal(chatAccountLabel({ accountId: "cla-1", accounts: ACCOUNTS }), "cla-1");
+    assert.equal(chatAccountLabel({ accountId: "gone", accounts: ACCOUNTS }), "gone");
+    assert.equal(chatAccountLabel({ accountId: "cla-1", accounts: undefined }), "cla-1");
+    assert.equal(chatAccountLabel({ accountId: "", accounts: ACCOUNTS }), "System");
+    assert.equal(identityChangeSummary({ accountSwitch: { accountId: "gone" }, accounts: ACCOUNTS }), "Switched to gone");
+    assert.equal(identityChangeSummary({ accountSwitch: undefined, accounts: ACCOUNTS }), "Switched account");
+  });
 
   it("the system identity's two spellings map onto the menu's one id", () => {
     // The head and the tab record say `""`/`undefined`; the menu says `system`.
@@ -368,7 +374,7 @@ describe("labels", () => {
     assert.equal(chatAccountSelectionId(""), "system");
     assert.equal(chatAccountSelectionId(undefined), "system");
     assert.equal(chatAccountSelectionId("cla-1"), "cla-1");
-    const options = buildChatAccountOptions({ refId: "claude", accounts: ACCOUNTS, shortLabel });
+    const options = buildChatAccountOptions({ refId: "claude", accounts: ACCOUNTS });
     assert.ok(options.some((option) => option.id === chatAccountSelectionId("")));
   });
 });

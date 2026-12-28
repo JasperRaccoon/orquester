@@ -13,7 +13,6 @@ import {
 import { cn } from "../../lib/cn";
 import { getRegistryIcon } from "../../icons";
 import { useAppStore } from "../../store/app";
-import { shortAccountLabel } from "../../lib/account-label";
 import { buildChatAccountOptions, chatAccountSwitchSupported } from "../../lib/agent-chat/account-switch";
 import { useProviderSnapshots } from "../../lib/agent-chat/hooks";
 import { providerForRefId } from "../../lib/agent-chat/providers";
@@ -173,7 +172,7 @@ function ContinueInAgentPanel({
     () =>
       !chatAccountSwitchSupported({ refId, adapterId: agent?.adapter })
         ? []
-        : buildChatAccountOptions({ refId, accounts: agentAccounts?.accounts, shortLabel: shortAccountLabel }),
+        : buildChatAccountOptions({ refId, accounts: agentAccounts?.accounts }),
     [agent?.adapter, refId, agentAccounts?.accounts]
   );
   const defaultAccount = (() => {

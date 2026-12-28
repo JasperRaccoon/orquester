@@ -19,6 +19,9 @@ import type {
   ThreadSessionStatus
 } from "@orquester/api/agent-chat";
 
+import { shortAccountLabel } from "../account-label";
+import type { WorkLogEntry } from "./contracts";
+
 /**
  * Whether this thread can switch accounts at all.
  *
@@ -52,15 +55,13 @@ export interface ChatAccountOption {
 export function buildChatAccountOptions(input: {
   refId: string;
   accounts: readonly AgentAccount[] | undefined;
-  /** How a label is shortened for a chip (`shortAccountLabel`). */
-  shortLabel: (label: string | undefined) => string | undefined;
 }): ChatAccountOption[] {
   const managed = (input.accounts ?? []).filter((account) => account.agent === input.refId);
   return [
     { id: SYSTEM_ACCOUNT_ID, label: "System", needsReauth: false },
     ...managed.map((account) => ({
       id: account.id,
-      label: input.shortLabel(account.label) ?? account.id,
+      label: shortAccountLabel(account.label) || account.id,
       needsReauth: account.needsReauth === true,
       ...(account.loginExpiresAt ? { loginExpiresAt: account.loginExpiresAt } : {})
     }))
@@ -92,8 +93,6 @@ export interface ChatAccountSwitchState {
   /**
    * The thread's goal is continuing — {@link isGoalContinuing},
    * a goal a deploy holds included. Absent reads as no.
-   *
-   * *Added with agent goals; additive.*
    */
   goalContinuing?: boolean;
   /**
@@ -102,31 +101,23 @@ export interface ChatAccountSwitchState {
    * closes the chip like a continuing goal, but its pause is the deploy's,
    * so the reason names the hold instead of asking for a pause. Absent reads
    * as no.
-   *
-   * *Added with the held goal's own refusal; additive.*
    */
   goalHeldForUpdate?: boolean;
   /**
    * The provider is compacting the conversation (the store's
    * `isCompacting`). The host refuses a switch for it first, ahead of a
    * continuing goal. Absent reads as no.
-   *
-   * *Added with agent goals; additive.*
    */
   compacting?: boolean;
   /**
    * The provider session is `starting` (the head's session status). The host
    * refuses a switch then, busy switch or not. Absent reads as no.
-   *
-   * *Added with the busy switch; additive.*
    */
   sessionStarting?: boolean;
   /**
    * A busy switch is in flight on this chat: the tab summary's
    * `accountSwitch`, or this client's own `whileBusy` request still open.
    * Nothing else switches meanwhile. Absent reads as no.
-   *
-   * *Added with the busy switch; additive.*
    */
   busySwitchInFlight?: boolean;
 }
@@ -175,8 +166,6 @@ export function isGoalContinuing(input: {
   /**
    * The head carries `goalHeldForHandover` (a deploy's drain
    * holds the goal between its turns, and the next host resumes it).
-   *
-   * *Added with the deploy hold; additive.*
    */
   goalHeldForHandover?: boolean;
 }): boolean {
@@ -366,17 +355,19 @@ export function chatAccountSelectionId(accountId: string | undefined): string {
   return accountId ? accountId : SYSTEM_ACCOUNT_ID;
 }
 
-/** The chip's own label: the account's short name, or "System". */
+/**
+ * The chip's own label: the account's short name, or "System". An account the list
+ * does not hold (removed, or the list not loaded) reads as its id.
+ */
 export function chatAccountLabel(input: {
   accountId: string | undefined;
   accounts: readonly AgentAccount[] | undefined;
-  shortLabel: (label: string | undefined) => string | undefined;
 }): string {
   if (!input.accountId || input.accountId === SYSTEM_ACCOUNT_ID) {
     return "System";
   }
   const account = (input.accounts ?? []).find((candidate) => candidate.id === input.accountId);
-  return input.shortLabel(account?.label) ?? "System";
+  return shortAccountLabel(account?.label) || input.accountId;
 }
 
 /**
@@ -387,24 +378,10 @@ export function chatAccountLabel(input: {
  * account list to write one from.
  */
 export function identityChangeSummary(input: {
-  payload: unknown;
+  accountSwitch: WorkLogEntry["accountSwitch"];
   accounts: readonly AgentAccount[] | undefined;
-  shortLabel: (label: string | undefined) => string | undefined;
 }): string {
-  const payload =
-    typeof input.payload === "object" && input.payload !== null
-      ? (input.payload as { accountId?: unknown; home?: unknown })
-      : null;
-  if (payload === null) {
-    return "Switched account";
-  }
-  const accountId = typeof payload.accountId === "string" ? payload.accountId : undefined;
-  if (accountId === undefined) {
-    return "Switched account";
-  }
-  return `Switched to ${chatAccountLabel({
-    accountId,
-    accounts: input.accounts,
-    shortLabel: input.shortLabel
-  })}`;
+  return input.accountSwitch
+    ? `Switched to ${chatAccountLabel({ accountId: input.accountSwitch.accountId, accounts: input.accounts })}`
+    : "Switched account";
 }
