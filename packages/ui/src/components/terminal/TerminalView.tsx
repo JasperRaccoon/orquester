@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { TERMINAL_SCROLLBACK_LINES } from "@orquester/api";
 import { useApi } from "../../context/orquester-context";
-import { useIsDesktop, useMediaQuery } from "../../hooks";
+import { useTouchLayout } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
 import { useAppStore, useTerminalFontSize } from "../../store/app";
 import { uploadFilesToSession, type UploadStatus } from "../../lib/session-upload";
@@ -158,9 +158,7 @@ export const TerminalView: React.FC<{
   // "Soft keyboard" means the touch key bar is up (MobileKeyBar: the phone
   // layout, or any coarse-pointer device such as a phone in landscape), since
   // its ↵ key is how such a user submits.
-  const isDesktop = useIsDesktop();
-  const coarse = useMediaQuery("(pointer: coarse)");
-  const softKeys = !isDesktop || coarse;
+  const softKeys = useTouchLayout();
   const softKeysRef = useRef(softKeys);
   softKeysRef.current = softKeys;
   const fitRef = useRef<FitAddon | null>(null);

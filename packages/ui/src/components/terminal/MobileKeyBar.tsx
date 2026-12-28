@@ -3,7 +3,7 @@ import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, CornerDownLeft, Loader2, Paperclip, Search
 } from "lucide-react";
 import { useApi } from "../../context/orquester-context";
-import { useIsDesktop, useMediaQuery } from "../../hooks";
+import { useTouchLayout } from "../../hooks/use-media-query";
 import { useActiveTabId, useAppStore, useProjectTabs, useTerminalFontSize } from "../../store/app";
 import { openTerminalFind } from "./TerminalFind";
 import { uploadFilesToSession, type UploadStatus } from "../../lib/session-upload";
@@ -124,9 +124,7 @@ async function readClipboard(): Promise<{ text: string; images: File[] }> {
  */
 export const MobileKeyBar: React.FC = () => {
   const api = useApi();
-  const isDesktop = useIsDesktop();
-  const coarse = useMediaQuery("(pointer: coarse)");
-  const showBar = !isDesktop || coarse;
+  const showBar = useTouchLayout();
   const tabs = useProjectTabs();
   const activeId = useActiveTabId();
   const fontSize = useTerminalFontSize();
