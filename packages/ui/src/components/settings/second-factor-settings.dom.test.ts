@@ -163,6 +163,17 @@ describe("two-step sign-in settings", () => {
     ]);
     const shown = [...doc().querySelectorAll('[aria-label="Recovery codes"] li')].map((li) => li.textContent);
     assert.deepEqual(shown, CODES);
+    // No `navigator.clipboard` here, as on a server reached over plain http.
+    let copied: string | undefined;
+    Object.assign(doc(), {
+      execCommand: () => {
+        copied = (doc().activeElement as HTMLTextAreaElement).value;
+        return true;
+      }
+    });
+    await click(button("Copy all"));
+    assert.equal(copied, CODES.join("\n"));
+    assert.ok(button("Copied"));
     await act(async () => {
       doc().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
@@ -274,5 +285,21 @@ describe("two-step sign-in settings", () => {
 
     assert.ok(listed > listedBefore, "the device list reloaded after the other devices were signed out");
     assert.equal(doc().querySelector('[data-testid="issued-token"]')?.textContent, "orq_secret_token");
+  });
+
+  it("keeps why a revoke failed after the list reloads", async () => {
+    let listed = 0;
+    await render(AuthSessionsSettings, { remoteAccessOn: true }, {
+      listAuthSessions: async () => {
+        listed += 1;
+        return { sessions: [{ id: "s1", kind: "api", label: "laptop", createdAt: "2026-11-22T10:00:00.000Z", current: false }] };
+      },
+      revokeAuthSession: async () => {
+        throw new ApiError(502, "DELETE", authRoutes.sessions, undefined, undefined);
+      }
+    });
+    await click(button("Revoke"));
+    assert.equal(listed, 2, "the list reloaded");
+    assert.match(text(), /Could not revoke it\./);
   });
 });
