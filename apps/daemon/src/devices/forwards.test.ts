@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { duplexPair, type Duplex } from "node:stream";
 import test from "node:test";
+import { setImmediate as immediate } from "node:timers/promises";
 
-import type { DeviceForwardLink, DeviceListener, DeviceMachine } from "./forwards.ts";
+import { createDeviceForwardLink, type DeviceForwardLink, type DeviceListener, type DeviceMachine } from "./forwards.ts";
 import { FakeDeviceHost, FakeHostFactory, startTestDeviceService } from "./testing.ts";
 
 const signal = () => new AbortController().signal;
@@ -107,5 +110,31 @@ test("a device on its project's machine needs no forward; one whose host goes lo
     assert.equal(other.listens[0]!.closed, true);
   } finally {
     await u.cleanup();
+  }
+});
+
+test("a client of a loopback listener that is gone before the upstream opened closes the upstream", async () => {
+  const link = createDeviceForwardLink({ boxes: () => null, threadProject: () => null });
+  for (const reset of [true, false]) {
+    let asked!: () => void;
+    const opening = new Promise<void>((resolve) => (asked = resolve));
+    let open!: (stream: Duplex) => void;
+    const upstream = new Promise<Duplex>((resolve) => (open = resolve));
+    const listener = await link.listen({ kind: "host" }, 0, () => (asked(), upstream), { exact: false });
+    const client = connect(listener.port, "127.0.0.1");
+    client.on("error", () => undefined);
+    client.resume();
+    const gone = once(client, "close");
+    await opening;
+    if (reset) client.resetAndDestroy();
+    else await listener.close();
+    await gone;
+    // The listener reads the reset in the next turn of the event loop.
+    await immediate();
+    const [mine] = duplexPair();
+    const closed = once(mine, "close");
+    open(mine);
+    await closed;
+    await listener.close();
   }
 });

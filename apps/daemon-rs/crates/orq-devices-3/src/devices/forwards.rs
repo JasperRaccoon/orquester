@@ -611,17 +611,20 @@ async fn listen_loopback(port: u16, upstream: DeviceUpstream, options: DeviceLis
             };
             drop(gone);
         });
+        // A reset, also before the upstream opened: `close` follows and does the rest.
+        client.on_error(|_| {});
         client.pause();
         let client = client.clone();
         let opening = upstream();
         rt::spawn(async move {
             let Ok(stream) = opening.await else { return client.destroy() };
+            if client.destroyed() {
+                return stream.destroy();
+            }
             client.pipe(&stream).pipe(client.as_duplex());
             client.resume();
             let failing = client.clone();
             stream.on_error(move |_| failing.destroy());
-            let failing = stream.clone();
-            client.on_error(move |_| failing.destroy());
             let closing = stream.clone();
             client.once_close(move || closing.destroy());
             stream.once_close(move || client.end());

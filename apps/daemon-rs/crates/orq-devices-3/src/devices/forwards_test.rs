@@ -220,3 +220,43 @@ async fn a_loopback_listener_pipes_and_closes() {
     assert!(refused, "a closed listener takes no connection");
     project.close().await.ok();
 }
+
+/// a client of a loopback listener that is gone before the upstream opened closes the upstream
+#[rt::test]
+async fn a_loopback_client_gone_before_the_upstream_opened_closes_it() {
+    let link = create_device_forward_link(DeviceForwardLinkInput { boxes: Rc::new(|| None), thread_project: Rc::new(|_| None) });
+    for reset in [true, false] {
+        let (asked, opened): (Deferred<()>, Deferred<Duplex>) = (Deferred::new(), Deferred::new());
+        let (asking, opening) = (asked.clone(), opened.promise());
+        let upstream: DeviceUpstream = Rc::new(move || {
+            asking.resolve(());
+            let opening = opening.clone();
+            Box::pin(async move { Ok(opening.await) })
+        });
+        let listener = link.listen(&DeviceMachine::Host, 0, upstream, DeviceListenOptions { exact: false }).await.unwrap();
+        let client = net::create_connection((listener.port(), "127.0.0.1"));
+        client.on_error(|_| {});
+        client.resume();
+        let gone: Deferred<()> = Deferred::new();
+        let went = gone.clone();
+        client.once_close(move || {
+            went.resolve(());
+        });
+        asked.promise().await;
+        if reset {
+            client.reset_and_destroy();
+        } else {
+            listener.close().await.unwrap();
+        }
+        gone.promise().await;
+        let (mine, _theirs) = Duplex::pair();
+        let closed: Deferred<()> = Deferred::new();
+        let ended = closed.clone();
+        mine.once_close(move || {
+            ended.resolve(());
+        });
+        opened.resolve(mine);
+        closed.promise().await;
+        listener.close().await.unwrap();
+    }
+}

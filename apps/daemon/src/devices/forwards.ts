@@ -401,13 +401,18 @@ async function listenLoopback(port: number, upstream: () => Promise<Duplex>, opt
   const server: Server = createServer({ allowHalfOpen: true }, (client) => {
     sockets.add(client);
     client.once("close", () => sockets.delete(client));
+    // A reset, also before the upstream opened: `close` follows and does the rest.
+    client.on("error", () => undefined);
     client.pause();
     upstream().then(
       (stream) => {
+        if (client.destroyed) {
+          stream.destroy();
+          return;
+        }
         client.pipe(stream).pipe(client);
         client.resume();
         stream.on("error", () => client.destroy());
-        client.on("error", () => stream.destroy());
         client.once("close", () => stream.destroy());
         stream.once("close", () => client.end());
       },
