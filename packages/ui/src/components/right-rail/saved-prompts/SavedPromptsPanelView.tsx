@@ -27,11 +27,8 @@ import {
   RailSegmented,
   type RailSegmentOption
 } from "../primitives";
-import {
-  SavedPromptItem,
-  type SavedPromptDeliveryAction,
-  type SavedPromptFeedback
-} from "./SavedPromptItem";
+import type { SavedPromptDeliveryAction } from "./deliver";
+import { SavedPromptItem, type SavedPromptFeedback } from "./SavedPromptItem";
 
 /** What the list does with a prompt; the container wires each to the store, the chat or the editor. */
 export interface SavedPromptListActions {

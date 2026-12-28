@@ -36,9 +36,10 @@ import { Button } from "../../ui/button";
 import { DropdownItem, DropdownSeparator } from "../../ui/dropdown";
 import { IconButton } from "../../ui/icon-button";
 import { SkeletonRows } from "../../ui/skeleton";
+import { Switch } from "../../ui/switch";
 import { startedByText, StatusGlyph } from "../../workflows/runs/shared";
 import { Popover } from "../../workflows/ui/Popover";
-import { RailNotice, RailSectionLabel, RailSwitch, RailUnfold, railCardClass } from "../primitives";
+import { RailNotice, RailSectionLabel, RailUnfold, railCardClass } from "../primitives";
 
 export interface WorkflowCardProps {
   workflow: WorkflowSummary;
@@ -178,13 +179,12 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
                 {runIcon}
               </IconButton>
             ) : null}
-            <RailSwitch
+            <Switch
               checked={workflow.enabled}
-              sheet={sheet}
               label={`Enable ${workflow.name}`}
               title={workflow.enabled ? "On: its triggers start it" : "Off: it runs only from Run now, or when another workflow calls it"}
               onChange={props.onToggleEnabled}
-              className={cn("relative z-10 -mr-1", sheet ? "-my-2.5" : "-my-1 coarse:-my-2.5")}
+              className="z-10"
             />
           </div>
 
@@ -402,8 +402,7 @@ const ProblemsChip: React.FC<{
   sheet: boolean;
   editDisabledReason: string | null;
   onEdit: () => void;
-  className?: string;
-}> = ({ workflow, sheet, editDisabledReason, onEdit, className }) => {
+}> = ({ workflow, sheet, editDisabledReason, onEdit }) => {
   const [open, setOpen] = React.useState(false);
   const chipRef = React.useRef<HTMLButtonElement | null>(null);
   const editRef = React.useRef<HTMLButtonElement | null>(null);
@@ -448,8 +447,7 @@ const ProblemsChip: React.FC<{
           "relative z-10 -ml-1 inline-flex max-w-full items-center gap-1.5 truncate rounded-md px-1 text-xs leading-5 text-danger",
           "transition-colors duration-150 can-hover:hover:bg-danger-soft/40",
           FOCUS_RING,
-          sheet ? "-my-1.5 min-h-10" : "coarse:-my-1.5 coarse:min-h-10",
-          className
+          sheet ? "-my-1.5 min-h-10" : "coarse:-my-1.5 coarse:min-h-10"
         )}
       >
         <AlertCircle size={12} aria-hidden className="shrink-0" />

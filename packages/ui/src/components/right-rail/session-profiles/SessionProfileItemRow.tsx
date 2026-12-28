@@ -19,10 +19,10 @@ import { cn } from "../../../lib/cn";
 import { agentLabel, scopeLabel } from "../../../lib/session-profiles/logic";
 import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { DropdownItem, DropdownSeparator } from "../../ui/dropdown";
+import { Switch } from "../../ui/switch";
+import { FOCUS_RING } from "../agent-profile/editor/fields";
 import { WarningLine } from "../agent-profile/InstructionsCard";
-import { RailSwitch, railCardClass } from "../primitives";
-
-const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+import { railCardClass } from "../primitives";
 
 export const SessionProfileItemRow: React.FC<{
   item: SessionProfileItem;
@@ -93,9 +93,8 @@ export const SessionProfileItemRow: React.FC<{
             </span>
           ) : null}
         </button>
-        <RailSwitch
+        <Switch
           checked={item.enabled}
-          sheet={sheet}
           label={`${item.name} ${item.enabled ? "on" : "off"}`}
           title={item.enabled ? "On — click to turn it off for this profile" : "Off — click to turn it on"}
           busy={busy}

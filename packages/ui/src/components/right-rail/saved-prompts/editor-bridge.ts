@@ -35,7 +35,7 @@ const listeners = new Set<Listener>();
 
 /**
  * Ask the mounted editor to open. `false` when no editor host is mounted, so
- * the caller can open its own editor instead.
+ * the caller can say it is unavailable.
  */
 export function openSavedPromptEditor(request: SavedPromptEditorRequest): boolean {
   if (listeners.size === 0) return false;
