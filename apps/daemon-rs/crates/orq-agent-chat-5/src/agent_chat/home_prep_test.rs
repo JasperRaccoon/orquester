@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/home-prep.test.ts
 //!
-//! Claude project trust: the write lands on the user's own credential-bearing `~/.claude.json`, so the *how* matters as much as the *what*.
+//! The write lands on the user's own credential-bearing `~/.claude.json`, so mode, symlinks and other keys must survive it.
 use super::*;
 use rt::testing::temp_dir;
 use serde_json::json;
@@ -92,8 +92,28 @@ impl HomePrepLogger for Warnings {
 #[rt::test]
 async fn an_unwritable_config_never_fails_a_launch() {
     let warnings = Warnings::default();
-    // A directory where a file is expected: the write fails, the launch does not.
+    // No file there, and no room in the name for the temporary file's suffix: the write fails, the launch does not.
     let dir = temp_dir("orq-home-prep-");
-    assert!(!mark_claude_project_trusted(dir.path(), "/w/p", Some(&warnings)).await);
+    assert!(!mark_claude_project_trusted(&dir.join(&"c".repeat(250)), "/w/p", Some(&warnings)).await);
     assert_eq!(warnings.0.borrow().len(), 1);
+}
+
+/// "a config that does not parse or cannot be read is left as it is, and the warning quotes none of it"
+#[rt::test]
+async fn a_config_that_does_not_parse_or_cannot_be_read_is_left_as_it_is() {
+    let warnings = Warnings::default();
+    let dir = temp_dir("orq-home-prep-");
+    let file = dir.join(".claude.json");
+    for text in [r#"{"mcpServers":{"m":{"env":{"KEY":"s3cret"}}},}"#, r#"["s3cret"]"#] {
+        fs::write_file(&file, text).await.unwrap();
+        assert!(!mark_claude_project_trusted(&file, "/w/p", Some(&warnings)).await);
+        assert_eq!(fs::read_file_to_string(&file).await.unwrap(), text);
+    }
+    // A directory where the file is expected: the read fails with something else than "no such file".
+    assert!(!mark_claude_project_trusted(dir.path(), "/w/p", Some(&warnings)).await);
+    assert_eq!(warnings.0.borrow().len(), 3);
+    assert!(!warnings.0.borrow().join("\n").contains("s3cret"));
+    // An empty file holds nothing to lose.
+    fs::write_file(&file, "").await.unwrap();
+    assert!(mark_claude_project_trusted(&file, "/w/p", Some(&warnings)).await);
 }
