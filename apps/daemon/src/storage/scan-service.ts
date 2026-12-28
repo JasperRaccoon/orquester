@@ -50,8 +50,6 @@ export interface StorageScanServiceOptions {
   /** The daemon Broadcaster's `publish`. */
   publish?: (channel: string, type: string, payload: unknown) => void;
   logger?: Pick<Console, "warn">;
-  /** Sessions' PATH for finding gdu (default: tmux.ts `sessionPath()`). */
-  path?: () => string;
   // Seams for tests; the defaults are the real host.
   supported?: boolean;
   listVolumes?: () => Promise<VolumeInfo[]>;
@@ -130,7 +128,7 @@ export class StorageScanService implements StorageTreeMutations {
   constructor(private readonly options: StorageScanServiceOptions) {
     this.dir = storageScansDir(options.baseDir);
     this.supported = options.supported ?? process.platform === "linux";
-    this.probe = new GduProbe({ baseDir: options.baseDir, path: options.path });
+    this.probe = new GduProbe({ baseDir: options.baseDir });
     this.ready = new Promise((resolve) => (this.markReady = resolve));
   }
 
@@ -215,7 +213,7 @@ export class StorageScanService implements StorageTreeMutations {
   }
 
   /** Start a manual scan of `volume`; resolves once it is running, with the status. */
-  async startScan(volume: string, trigger: StorageScanTrigger = "manual"): Promise<StorageStatusResponse> {
+  async startScan(volume: string): Promise<StorageStatusResponse> {
     if (!this.supported) throw storageErrors.unsupported();
     await this.ready;
     if (this.running) throw storageErrors.running(this.running.state.volume);
@@ -226,7 +224,7 @@ export class StorageScanService implements StorageTreeMutations {
     await this.checkFreeSpace(target);
     if (this.running) throw storageErrors.running((this.running as RunningScan).state.volume);
     if (this.disposed) throw storageErrors.os("The daemon is shutting down.");
-    this.begin([target], trigger, scanner);
+    this.begin([target], "manual", scanner);
     return this.status();
   }
 

@@ -2,7 +2,7 @@
 use super::super::store::{encode_saved_scan, scan_file_name};
 use super::super::types::StorageGuardPort;
 use super::*;
-use orq_api_5::api_pkg::{StorageErrorCode, StorageNodeActions, StorageNodeKind, StorageNodeProject};
+use orq_api_5::api_pkg::{StorageErrorCode, StorageNodeActions, StorageNodeProject};
 use rt::stream::Readable;
 use rt::testing::{TempDir, temp_dir};
 
@@ -10,7 +10,7 @@ const GB: i64 = 1_000_000_000;
 
 struct Allowed;
 impl StorageGuardPort for Allowed {
-    fn actions_for(&self, _path: &str, _kind: StorageNodeKind) -> StorageNodeActions {
+    fn actions_for(&self, _path: &str) -> StorageNodeActions {
         StorageNodeActions::default()
     }
     fn project_for(&self, _path: &str) -> Option<StorageNodeProject> {
@@ -181,7 +181,7 @@ impl Harness {
     /// Scans `/` to its end; the status published then.
     async fn scan_root(&self) -> StorageStatusResponse {
         let next_run = self.next_run();
-        self.service.start_scan("/", None).await.unwrap();
+        self.service.start_scan("/").await.unwrap();
         let finished = self.next_event(idle);
         next_run.await.finish().await;
         finished.await
@@ -206,7 +206,7 @@ async fn a_manual_scan_runs_then_its_saved_tree_survives_a_restart() {
     let base_dir = temp_dir("storage-service-");
     let h = Harness::started(&base_dir, HarnessOptions::default()).await;
     let next_run = h.next_run();
-    let started = h.service.start_scan("/", None).await.unwrap();
+    let started = h.service.start_scan("/").await.unwrap();
     let StorageScanState::Scanning { volume, trigger, expected_duration_ms, queued, .. } = started.scan else { panic!("idle") };
     assert_eq!((&*volume, trigger, expected_duration_ms, queued.len()), ("/", StorageScanTrigger::Manual, None, 0));
     let pending = next_run.await;
@@ -237,15 +237,15 @@ async fn a_second_start_is_refused_until_the_first_is_cancelled() {
     let base_dir = temp_dir("storage-service-");
     let h = Harness::started(&base_dir, HarnessOptions::default()).await;
     let next_run = h.next_run();
-    h.service.start_scan("/", None).await.unwrap();
+    h.service.start_scan("/").await.unwrap();
     let pending = next_run.await;
-    assert_refused(h.service.start_scan("/data", None).await, StorageErrorCode::StorageScanRunning, 409);
+    assert_refused(h.service.start_scan("/data").await, StorageErrorCode::StorageScanRunning, 409);
     let status = h.service.cancel_scan().await.unwrap();
     assert!(pending.run.signal.aborted());
     assert_eq!((&status.scan, &status.last_error), (&StorageScanState::Idle, &None));
     assert_eq!(status.volumes[0].last_scan, None);
     let restarted = h.next_run();
-    h.service.start_scan("/data", None).await.unwrap();
+    h.service.start_scan("/data").await.unwrap();
     assert_eq!(restarted.await.run.volume.id, "/data");
     h.service.dispose().await;
 }
@@ -256,7 +256,7 @@ async fn a_failed_scan_is_the_last_error_until_that_volume_scans() {
     let base_dir = temp_dir("storage-service-");
     let h = Harness::started(&base_dir, HarnessOptions::default()).await;
     let next_run = h.next_run();
-    h.service.start_scan("/", None).await.unwrap();
+    h.service.start_scan("/").await.unwrap();
     let finished = h.next_event(idle);
     next_run.await.settle.reject(rt::Error::new("gdu exited with code 1: open /x: no space left on device"));
     let failure = finished.await.last_error.unwrap();
@@ -272,7 +272,7 @@ async fn a_failed_scan_is_the_last_error_until_that_volume_scans() {
 async fn a_scan_does_not_start_when_the_export_would_not_fit() {
     let base_dir = temp_dir("storage-service-");
     let h = Harness::started(&base_dir, HarnessOptions { work_dir_free: 100 * 1024 * 1024, ..HarnessOptions::default() }).await;
-    let error = h.service.start_scan("/", None).await.unwrap_err();
+    let error = h.service.start_scan("/").await.unwrap_err();
     assert_eq!(error.code(), Some("STORAGE_ERROR"));
     assert!(error.message().contains("Not enough free disk space"));
     assert_eq!(h.seen.runs.get(), 0);
@@ -291,7 +291,7 @@ async fn requests_made_before_start_finishes_wait_for_the_saved_scans() {
     let service = h.service.clone();
     let early = rt::spawn(async move { service.status().await });
     let service = h.service.clone();
-    let scanning = rt::spawn(async move { service.start_scan("/", None).await });
+    let scanning = rt::spawn(async move { service.start_scan("/").await });
     h.service.start().await.unwrap();
     let expected = Some(finished_at.to_iso_string().unwrap());
     assert_eq!(early.await.unwrap().volumes[0].last_scan.as_ref().map(|scan| scan.finished_at.clone()), expected);
@@ -391,7 +391,7 @@ async fn deletes_and_renames_update_the_saved_tree() {
 
     // gdu may already have walked a path deleted while it runs: the result is corrected.
     let next_run = again.next_run();
-    again.service.start_scan("/", None).await.unwrap();
+    again.service.start_scan("/").await.unwrap();
     let pending = next_run.await;
     again.service.apply_delete("/swap").await.unwrap();
     let finished = again.next_event(idle);
@@ -432,7 +432,7 @@ async fn a_delete_made_mid_scan_leaves_used_and_unaccounted_as_reported() {
     let base_dir = temp_dir("storage-service-");
     let h = Harness::started(&base_dir, HarnessOptions { used_after, ..HarnessOptions::default() }).await;
     let next_run = h.next_run();
-    h.service.start_scan("/", None).await.unwrap();
+    h.service.start_scan("/").await.unwrap();
     let pending = next_run.await;
     h.service.apply_delete("/var/lib/blob").await.unwrap();
     let finished = h.next_event(idle);

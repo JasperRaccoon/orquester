@@ -82,7 +82,7 @@ fn host() -> Host {
 }
 
 fn actions(guard: &Rc<dyn StorageGuard>, path: &str) -> StorageNodeActions {
-    guard.actions_for(path, StorageNodeKind::Dir)
+    guard.actions_for(path)
 }
 /// The status and code of a refusal.
 fn refusal(check: &StorageGuardCheck) -> Option<(u16, StorageErrorCode)> {
@@ -168,7 +168,7 @@ fn download_refuses_the_kernel_trees_and_the_home_outside_the_workspaces() {
         h.p("proc/self/environ"),
         h.p("proc"),
     ] {
-        assert!(h.guard.actions_for(&path, StorageNodeKind::File).download.is_some(), "download {path}");
+        assert!(h.guard.actions_for(&path).download.is_some(), "download {path}");
     }
     for path in [h.p("var/lib"), h.p("etc"), h.root.clone()] {
         assert!(actions(&h.guard, &path).download.unwrap().contains("contains"), "download {path}");
@@ -246,7 +246,6 @@ async fn check_judges_a_path_through_a_symlinked_parent_where_it_really_is() {
     let forbidden = Some((403, StorageErrorCode::StorageForbidden));
 
     let through = h.guard.check(StorageAction::Delete, &format!("{link}/agent-accounts")).await.unwrap();
-    assert!(!through.ok());
     assert_eq!(refusal(&through), forbidden);
     // `..` is resolved before the symlink is judged too.
     let dotdot = h.guard.check(StorageAction::Rename, &format!("{}/data/foo/../foo/link/agent-accounts", h.root)).await.unwrap();

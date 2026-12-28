@@ -89,7 +89,7 @@ function toStorageNode(node: ScanNode, name: string, path: string, depthLeft: nu
     apparentBytes: node.apparent,
     items: node.items,
     hasChildren: hasChildren(node),
-    actions: context.guard.actionsFor(path, kind)
+    actions: context.guard.actionsFor(path)
   };
   if (node.unreadable) out.unreadable = true;
   // The guard reads any second level under the workspaces root as a project: a loose file
@@ -243,19 +243,12 @@ export function removeFromScan(scan: SavedScan, path: string): boolean {
 
 /**
  * `from` was renamed to `to` (same directory): rename its node (an entry it
- * replaced is dropped first). A move to another directory is not tracked and
- * drops the node. False when the scan does not hold `from`.
+ * replaced is dropped first). False when the scan does not hold `from`.
  */
 export function renameInScan(scan: SavedScan, from: string, to: string): boolean {
   const found = findNode(scan, from);
   if (!found || found.ancestors.length === 0) return false;
-  const slash = to.lastIndexOf("/");
-  const toParent = slash <= 0 ? "/" : to.slice(0, slash);
-  const fromSlash = from.lastIndexOf("/");
-  const fromParent = fromSlash <= 0 ? "/" : from.slice(0, fromSlash);
-  const newName = to.slice(slash + 1);
-  if (toParent !== fromParent || newName === "") return removeFromScan(scan, from);
   if (findNode(scan, to)) removeFromScan(scan, to);
-  found.node.name = newName;
+  found.node.name = to.slice(to.lastIndexOf("/") + 1);
   return true;
 }

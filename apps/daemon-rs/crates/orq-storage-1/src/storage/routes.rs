@@ -43,7 +43,7 @@ fn volume_of(value: Option<&str>) -> Result<&str> {
 async fn start_scan(service: &StorageScanService, request: &Request) -> Result<StorageStatusResponse> {
     let body = request.body();
     let volume = volume_of(body.get("volume").and_then(|volume| volume.as_str()))?;
-    service.start_scan(volume, None).await
+    service.start_scan(volume).await
 }
 
 async fn tree(deps: &StorageRoutesDeps, query: &Query) -> Result<StorageTreeResponse> {

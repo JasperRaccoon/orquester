@@ -95,7 +95,7 @@ test("delete and rename refuse the system skeleton, mount points and Orquester's
     h.p("srv", "ro", "x") // on a read-only mount
   ];
   for (const path of refused) {
-    const actions = h.guard.actionsFor(path, "dir");
+    const actions = h.guard.actionsFor(path);
     assert.equal(typeof actions.delete, "string", `delete ${path}`);
     assert.ok(actions.delete, `delete ${path} has a reason`);
     assert.equal(typeof actions.rename, "string", `rename ${path}`);
@@ -122,7 +122,7 @@ test("caches, project contents, top-level folders of a data volume and look-alik
     h.p("srv", "ro", "rw", "x")
   ];
   for (const path of allowed) {
-    const actions = h.guard.actionsFor(path, "dir");
+    const actions = h.guard.actionsFor(path);
     assert.equal(actions.delete, null, `delete ${path}: ${actions.delete}`);
     assert.equal(actions.rename, null, `rename ${path}: ${actions.rename}`);
   }
@@ -145,13 +145,13 @@ test("download refuses the kernel trees and the home outside the workspaces, and
     h.p("proc")
   ];
   for (const path of refused) {
-    assert.ok(h.guard.actionsFor(path, "file").download, `download ${path}`);
+    assert.ok(h.guard.actionsFor(path).download, `download ${path}`);
   }
   for (const path of [h.p("var", "lib"), h.p("etc"), h.root]) {
-    assert.match(h.guard.actionsFor(path, "dir").download ?? "", /contains/, `download ${path}`);
+    assert.match(h.guard.actionsFor(path).download ?? "", /contains/, `download ${path}`);
   }
   for (const path of [h.workspaces, join(h.workspaces, "acme", "game"), h.p("usr"), h.p("data")]) {
-    assert.equal(h.guard.actionsFor(path, "dir").download, null, `download ${path}`);
+    assert.equal(h.guard.actionsFor(path).download, null, `download ${path}`);
   }
 
   // A file browser rooted at the home opens it to download, but never the daemon's state.
@@ -165,8 +165,8 @@ test("download refuses the kernel trees and the home outside the workspaces, and
     daemonCheckoutDir: h.p("opt", "orquester"),
     toolDirs: []
   });
-  assert.equal(wide.actionsFor(join(h.appdir, ".cache"), "dir").download, null);
-  assert.ok(wide.actionsFor(join(h.appdir, "daemon", "agent-accounts"), "dir").download);
+  assert.equal(wide.actionsFor(join(h.appdir, ".cache")).download, null);
+  assert.ok(wide.actionsFor(join(h.appdir, "daemon", "agent-accounts")).download);
 });
 
 test("on the real root, /proc/self/environ (the daemon's env) is refused for every action", async (t) => {
@@ -189,9 +189,9 @@ test("on the real root, /proc/self/environ (the daemon's env) is refused for eve
 
 test("only deletes outside the workspaces root need the typed name", async (t) => {
   const h = await host(t);
-  assert.equal(h.guard.actionsFor(join(h.workspaces, "acme", "game"), "dir").confirmDelete, false);
-  assert.equal(h.guard.actionsFor(h.p("data", "foo"), "dir").confirmDelete, true);
-  assert.equal(h.guard.actionsFor(join(h.appdir, ".cache"), "dir").confirmDelete, true);
+  assert.equal(h.guard.actionsFor(join(h.workspaces, "acme", "game")).confirmDelete, false);
+  assert.equal(h.guard.actionsFor(h.p("data", "foo")).confirmDelete, true);
+  assert.equal(h.guard.actionsFor(join(h.appdir, ".cache")).confirmDelete, true);
 });
 
 test("projectFor names the project a path is in", async (t) => {

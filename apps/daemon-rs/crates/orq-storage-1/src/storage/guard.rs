@@ -16,7 +16,7 @@ use super::gdu::KERNEL_TREES;
 use super::types::StorageGuardPort;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{StorageErrorCode, StorageNodeActions, StorageNodeKind, StorageNodeProject};
+use orq_api_5::api_pkg::{StorageErrorCode, StorageNodeActions, StorageNodeProject};
 use orq_config_3::config_pkg::{app_config_dir, daemon_config_dir};
 use rt::Result;
 use rt::fs::{self, Stats};
@@ -80,12 +80,6 @@ pub enum StorageGuardCheck {
         code: StorageErrorCode,
         message: String,
     },
-}
-impl StorageGuardCheck {
-    /// TS `check.ok`.
-    pub fn ok(&self) -> bool {
-        matches!(self, Self::Allowed { .. })
-    }
 }
 
 /// The guard. `Rc<dyn StorageGuard>` coerces to `Rc<dyn StorageGuardPort>`.
@@ -247,7 +241,7 @@ impl HostGuard {
     }
 }
 impl StorageGuardPort for HostGuard {
-    fn actions_for(&self, path: &str, _kind: StorageNodeKind) -> StorageNodeActions {
+    fn actions_for(&self, path: &str) -> StorageNodeActions {
         self.actions(path, false)
     }
 

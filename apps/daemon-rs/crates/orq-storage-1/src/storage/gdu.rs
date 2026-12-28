@@ -11,8 +11,9 @@
 use indexmap::IndexSet;
 use orq_config_3::config_pkg::app_bin_dir;
 use orq_desktops_1::desktops::host_status::resolve_tool;
+use orq_desktops_1::desktops::voxl::executable;
 use rt::abort::AbortSignal;
-use rt::fs::{self, RmOptions, WriteFileOptions, constants};
+use rt::fs::{self, RmOptions, WriteFileOptions};
 use rt::json::Value;
 use rt::process::{self, ExecFileOptions, SIGKILL, SIGTERM, Signal, SpawnOptions, SpawnSyncOptions, Stdio};
 use rt::time::Timer;
@@ -34,21 +35,17 @@ const STDERR_TAIL: i64 = 2_000;
 /// gdu's default `-i` list, which any explicit `-i` replaces.
 pub const KERNEL_TREES: [&str; 4] = ["/proc", "/dev", "/sys", "/run"];
 
-fn executable(path: &str) -> bool {
-    fs::sync::access(path, constants::X_OK).and_then(|()| fs::sync::stat(path)).is_ok_and(|stats| stats.is_file())
-}
-
 fn tool_env() -> Env {
     Env::from([("PATH".to_owned(), SYSTEM_PATH.to_owned()), ("LC_ALL".to_owned(), "C".to_owned())])
 }
 
-/// `<appdir>/bin/gdu`, then the sessions' PATH (`path`, default tmux's `session_path()`), then `/usr/local/bin/gdu`: as voxl is found.
-pub fn resolve_gdu_binary(base_dir: &str, path: Option<&str>) -> Option<String> {
+/// `<appdir>/bin/gdu`, then the sessions' PATH, then `/usr/local/bin/gdu`: as voxl is found.
+pub fn resolve_gdu_binary(base_dir: &str) -> Option<String> {
     let in_appdir = rt::path::join(&[&app_bin_dir(base_dir), "gdu"]);
     if executable(&in_appdir) {
         return Some(in_appdir);
     }
-    if let Some(on_path) = resolve_tool("gdu", path).filter(|found| executable(found)) {
+    if let Some(on_path) = resolve_tool("gdu", None).filter(|found| executable(found)) {
         return Some(on_path);
     }
     executable(DEPLOY_LINK).then(|| DEPLOY_LINK.to_owned())
@@ -72,14 +69,6 @@ pub struct GduScanner {
     pub version: Option<String>,
 }
 
-/// [`GduProbe::new`]'s options.
-#[derive(Clone, Default)]
-pub struct GduProbeOptions {
-    pub base_dir: String,
-    /// The PATH to look on, asked on every call; the sessions' one when `None`.
-    pub path: Option<Rc<dyn Fn() -> String>>,
-}
-
 /// The last `--version` asked: `key` is the path and its mtime.
 struct CachedVersion {
     key: String,
@@ -88,20 +77,19 @@ struct CachedVersion {
 
 /// Resolved on every call (installing gdu lights the view up without a restart); `--version` once per path + mtime.
 pub struct GduProbe {
-    options: GduProbeOptions,
+    base_dir: String,
     /// Shared with the task that forgets a `--version` that failed; compared by `Rc::ptr_eq`.
     cached: Rc<RefCell<Option<Rc<CachedVersion>>>>,
 }
 impl GduProbe {
     /// Nothing asked yet.
-    pub fn new(options: GduProbeOptions) -> Self {
-        Self { options, cached: Rc::default() }
+    pub fn new(base_dir: String) -> Self {
+        Self { base_dir, cached: Rc::default() }
     }
 
     /// The gdu on this host now, or `None`. A `--version` that failed (a timeout, a spawn error) is asked again next time.
     pub async fn locate(&self) -> Option<GduScanner> {
-        let path = self.options.path.as_ref().map(|path| path());
-        let path = resolve_gdu_binary(&self.options.base_dir, path.as_deref())?;
+        let path = resolve_gdu_binary(&self.base_dir)?;
         // Raced with a removal: --version fails and says so.
         let mtime = fs::sync::stat(&path).map_or(0.0, |stats| stats.mtime_ms());
         let key = format!("{path}\0{}", rt::num::to_string(mtime));
@@ -153,17 +141,15 @@ pub struct GduExportRun {
     /// Working directory for gdu (must exist).
     pub cwd: String,
     pub signal: Option<AbortSignal>,
-    /// Defaults to half the cores.
-    pub cores: Option<i64>,
     /// Written while gdu runs (see [`kill_leftover_scan`]), removed when it exits.
     pub pid_file: Option<String>,
 }
 
 /// What [`gdu_export_command`] answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GduExportCommand {
-    pub command: String,
-    pub args: Vec<String>,
+struct GduExportCommand {
+    command: String,
+    args: Vec<String>,
 }
 
 thread_local!(static SETPRIV_PROBE: RefCell<Option<Option<String>>> = const { RefCell::new(None) });
@@ -183,10 +169,10 @@ fn setpriv_with_pdeathsig() -> Option<String> {
 }
 
 /// The command line for a run.
-pub fn gdu_export_command(run: &GduExportRun) -> GduExportCommand {
+fn gdu_export_command(run: &GduExportRun) -> GduExportCommand {
     let ignore: IndexSet<&str> = KERNEL_TREES.into_iter().chain(run.ignore.iter().map(String::as_str)).collect();
     let ignore: Vec<Cow<'_, str>> = ignore.into_iter().map(csv_field).collect();
-    let cores = run.cores.unwrap_or_else(|| (rt::os::available_parallelism() / 2).max(1));
+    let cores = (rt::os::available_parallelism() / 2).max(1);
     let mut line: Vec<String> = Vec::new();
     let mut add = |parts: &[&str]| line.extend(parts.iter().map(|part| (*part).to_owned()));
     if let Some(setpriv) = setpriv_with_pdeathsig() {

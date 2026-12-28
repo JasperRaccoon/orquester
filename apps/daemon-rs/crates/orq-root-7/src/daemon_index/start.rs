@@ -1686,7 +1686,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             ..Default::default()
         })
     };
-    let gdu_at_boot = resolve_gdu_binary(&base, None).and_then(|bin| fs::sync::realpath(&bin).ok()).map(|bin| dirname(&bin));
+    let gdu_at_boot = resolve_gdu_binary(&base).and_then(|bin| fs::sync::realpath(&bin).ok()).map(|bin| dirname(&bin));
     let storage_guard = create_storage_guard(StorageGuardConfig {
         root_dir: "/".into(),
         mount_points: Rc::new(|| read_mount_points(None)),

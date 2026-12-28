@@ -3,16 +3,16 @@
 //! Seams between the storage scan service (`scan_service`, `tree`, `routes`) and the storage action guard / action routes (`guard`,
 //! `action_routes`). The daemon's index wires one to the other; neither side imports the other's modules.
 use async_trait::async_trait;
-use orq_api_5::api_pkg::{StorageNodeActions, StorageNodeKind, StorageNodeProject};
+use orq_api_5::api_pkg::{StorageNodeActions, StorageNodeProject};
 use rt::{LocalBoxFuture, Result};
 use std::rc::Rc;
 
 /// What the tree query needs from the guard to annotate the nodes it returns.
 pub trait StorageGuardPort {
-    /// Action availability for a scanned `dir` or `file` node (`kind` is one of those two). Pure path logic on the scanned (already
+    /// Action availability for a scanned `dir` or `file` node. Pure path logic on the scanned (already
     /// canonical: gdu does not follow symlinks) path: no I/O, so annotating hundreds of nodes per response is cheap. The action routes
     /// re-check every request against the real filesystem.
-    fn actions_for(&self, path: &str, kind: StorageNodeKind) -> StorageNodeActions;
+    fn actions_for(&self, path: &str) -> StorageNodeActions;
     /// The project a path is inside, if any (for the UI's "Open in Files").
     fn project_for(&self, path: &str) -> Option<StorageNodeProject>;
 }

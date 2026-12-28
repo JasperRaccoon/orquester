@@ -218,7 +218,8 @@ pub fn voxl_healthz(stream: Duplex, port: u16, timeout_ms: i64) -> Promise<bool>
 /// Where `/usr/local/bin` is not on the sessions' PATH, deploy's symlink is still found.
 const DEPLOY_LINK: &str = "/usr/local/bin/voxl";
 
-fn executable(path: &str) -> bool {
+/// Whether `path` is a file this process may execute.
+pub fn executable(path: &str) -> bool {
     sync::access(path, constants::X_OK).is_ok() && sync::stat(path).is_ok_and(|stat| stat.is_file())
 }
 

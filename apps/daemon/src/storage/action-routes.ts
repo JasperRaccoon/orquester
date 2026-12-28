@@ -122,7 +122,7 @@ export function registerStorageActionRoutes(app: FastifyInstance, deps: StorageA
       if (newName === basename(source)) return { ok: true, path: source };
       const parent = dirname(source);
       const target = join(parent, newName);
-      const targetActions = guard.actionsFor(target, checked.stats.isDirectory() ? "dir" : "file");
+      const targetActions = guard.actionsFor(target);
       if (targetActions.rename) {
         return fail(reply, 403, "STORAGE_FORBIDDEN", `Can't rename it to "${newName}": ${targetActions.rename}`);
       }

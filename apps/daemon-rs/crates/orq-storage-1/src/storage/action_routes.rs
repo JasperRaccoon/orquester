@@ -9,7 +9,7 @@ use super::errors::format_bytes;
 use super::guard::{StorageAction, StorageGuard, StorageGuardCheck};
 use super::types::{PathExists, StorageTreeMutations};
 use fastify::{Fastify, Fields, Logger, Payload, Reply, Request};
-use orq_api_5::api_pkg::{StorageDeleteResponse, StorageErrorCode, StorageNodeKind, StorageRenameResponse, storage_routes};
+use orq_api_5::api_pkg::{StorageDeleteResponse, StorageErrorCode, StorageRenameResponse, storage_routes};
 use orq_config_3::config_pkg::fs::rename_target_taken;
 use orq_root_2::download::{send_file_download, send_folder_zip};
 use orq_root_5::fs_path_query::fs_path_from_query;
@@ -135,8 +135,8 @@ async fn rename(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply)
     if new_name.contains(['\\', '/']) || new_name == "." || new_name == ".." {
         return fail(reply, 400, StorageErrorCode::InvalidRequest, "newName must be a plain file or folder name.");
     }
-    let (source, stats, actions) = match deps.guard.check(StorageAction::Rename, path).await? {
-        StorageGuardCheck::Allowed { path, stats, actions } => (path, stats, actions),
+    let (source, actions) = match deps.guard.check(StorageAction::Rename, path).await? {
+        StorageGuardCheck::Allowed { path, actions, .. } => (path, actions),
         StorageGuardCheck::Refused { status, code, message } => return fail(reply, status, code, &message),
     };
     if new_name == basename(&source) {
@@ -144,8 +144,7 @@ async fn rename(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply)
     }
     let parent = dirname(&source);
     let target = join(&[&parent, new_name]);
-    let kind = if stats.is_directory() { StorageNodeKind::Dir } else { StorageNodeKind::File };
-    let target_actions = deps.guard.actions_for(&target, kind);
+    let target_actions = deps.guard.actions_for(&target);
     if let Some(reason) = &target_actions.rename {
         return fail(reply, 403, StorageErrorCode::StorageForbidden, &format!("Can't rename it to \"{new_name}\": {reason}"));
     }

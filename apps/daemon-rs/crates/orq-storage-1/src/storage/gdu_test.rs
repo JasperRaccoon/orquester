@@ -7,14 +7,14 @@ use super::super::tree::SubtreeQuery;
 use super::super::types::StorageGuardPort;
 use super::super::volumes::{VolumeInfo, VolumeSpace, volume_space};
 use super::*;
-use orq_api_5::api_pkg::{StorageNodeActions, StorageNodeKind, StorageNodeProject, StorageScanState, StorageStatusResponse};
+use orq_api_5::api_pkg::{StorageNodeActions, StorageNodeProject, StorageScanState, StorageStatusResponse};
 use orq_config_3::config_pkg::storage_scans_dir;
 use rt::abort::AbortController;
 use rt::testing::{TempDir, temp_dir};
 
 struct Allowed;
 impl StorageGuardPort for Allowed {
-    fn actions_for(&self, _path: &str, _kind: StorageNodeKind) -> StorageNodeActions {
+    fn actions_for(&self, _path: &str) -> StorageNodeActions {
         StorageNodeActions::default()
     }
     fn project_for(&self, _path: &str) -> Option<StorageNodeProject> {
@@ -71,7 +71,7 @@ fn first_status(matches: fn(&StorageStatusResponse) -> bool) -> (Option<Rc<dyn F
 #[rt::test]
 async fn gdu_scans_a_directory_end_to_end() {
     let (base_dir, root) = fixture();
-    if resolve_gdu_binary(&base_dir, None).is_none() {
+    if resolve_gdu_binary(&base_dir).is_none() {
         return;
     }
     let as_root = process::getuid() == 0;
@@ -97,7 +97,7 @@ async fn gdu_scans_a_directory_end_to_end() {
         ..StorageScanServiceOptions::default()
     });
     service.start().await.unwrap();
-    let started = service.start_scan(&root, None).await.unwrap();
+    let started = service.start_scan(&root).await.unwrap();
     assert!(rt::re!(r"^v\d+\.\d+").test(started.scanner.version.as_deref().unwrap_or_default()));
     let status = idle.await;
     assert_eq!(status.last_error, None);
@@ -134,7 +134,7 @@ async fn gdu_scans_a_directory_end_to_end() {
 #[rt::test]
 async fn an_aborted_gdu_run_rejects_as_cancelled() {
     let (base_dir, root) = fixture();
-    let Some(bin) = resolve_gdu_binary(&base_dir, None) else { return };
+    let Some(bin) = resolve_gdu_binary(&base_dir) else { return };
     let controller = AbortController::new();
     let run = rt::spawn(run_gdu_export(GduExportRun {
         bin,
@@ -158,7 +158,7 @@ async fn a_gdu_version_that_failed_is_asked_again() {
     let bin_dir = app_bin_dir(&base_dir);
     fs::sync::mkdir(&bin_dir, fs::MkdirOptions::RECURSIVE).unwrap();
     install(&rt::path::join(&[&bin_dir, "gdu"]), &script);
-    let probe = GduProbe::new(GduProbeOptions { base_dir: base_dir.path().to_owned(), path: None });
+    let probe = GduProbe::new(base_dir.path().to_owned());
     assert_eq!(probe.locate().await.unwrap().version, None);
     assert_eq!(probe.locate().await.unwrap().version.as_deref(), Some("v5.39.0"));
 }
@@ -200,7 +200,7 @@ async fn a_gdu_a_dead_daemon_left_running_is_killed_when_the_next_starts() {
     let crashed = StorageScanService::new(StorageScanServiceOptions { publish, ..options.clone() });
     crashed.start().await.unwrap();
     let gdu_running = rt::spawn(async move { fs::read_file_to_string(&running).await });
-    crashed.start_scan(&root, None).await.unwrap();
+    crashed.start_scan(&root).await.unwrap();
     gdu_running.await.unwrap();
 
     // The first daemon never stopped its scan (as after a SIGKILL); the next one starts.

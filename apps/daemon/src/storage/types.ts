@@ -2,7 +2,7 @@
 // and the storage action guard / action routes (guard.ts, action-routes.ts).
 // index.ts wires one to the other; neither side imports the other's modules.
 
-import type { StorageNodeActions, StorageNodeKind, StorageNode } from "@orquester/api";
+import type { StorageNodeActions, StorageNode } from "@orquester/api";
 
 /** What the tree query needs from the guard to annotate the nodes it returns. */
 export interface StorageGuardPort {
@@ -12,7 +12,7 @@ export interface StorageGuardPort {
    * so annotating hundreds of nodes per response is cheap. The action routes
    * re-check every request against the real filesystem.
    */
-  actionsFor(path: string, kind: Extract<StorageNodeKind, "dir" | "file">): StorageNodeActions;
+  actionsFor(path: string): StorageNodeActions;
   /** The project a path is inside, if any (for the UI's "Open in Files"). */
   projectFor(path: string): StorageNode["project"] | undefined;
 }

@@ -206,7 +206,7 @@ export function voxlHealthz(stream: Duplex, port: number, timeoutMs: number): Pr
 /** Where `/usr/local/bin` is not on the sessions' PATH, deploy's symlink is still found. */
 const DEPLOY_LINK = "/usr/local/bin/voxl";
 
-function executable(path: string): boolean {
+export function executable(path: string): boolean {
   try {
     accessSync(path, constants.X_OK);
     return statSync(path).isFile();
