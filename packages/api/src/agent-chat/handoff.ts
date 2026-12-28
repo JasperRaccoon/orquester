@@ -255,7 +255,8 @@ export function latestContextWindowTokens(items: readonly ThreadItem[]): number 
   return undefined;
 }
 
-function sameModelSelection(a: ModelSelection, b: ModelSelection): boolean {
+/** Same model and options, whatever order the options are listed in. */
+export function sameModelSelection(a: ModelSelection, b: ModelSelection): boolean {
   const options = (selection: ModelSelection) =>
     JSON.stringify([...(selection.options ?? [])].sort((x, y) => x.id.localeCompare(y.id)).map((o) => [o.id, o.value]));
   return a.model === b.model && options(a) === options(b);

@@ -17,6 +17,7 @@ import {
   handoffMessagesOf,
   handoffSummaryOf,
   retainedTurnsForFork,
+  sameModelSelection,
   selectHandoffMessages,
   type ForkHandoffSummary,
   type ModelSelection,
@@ -73,10 +74,7 @@ export interface ContinueSource {
 }
 
 function sameSelection(a: ModelSelection | null, b: ModelSelection | null): boolean {
-  if (a === null || b === null) return a === b;
-  const norm = (selection: ModelSelection) =>
-    JSON.stringify([...(selection.options ?? [])].sort((x, y) => x.id.localeCompare(y.id)));
-  return a.model === b.model && norm(a) === norm(b);
+  return a === null || b === null ? a === b : sameModelSelection(a, b);
 }
 
 /** The source's account as a chip id. */
