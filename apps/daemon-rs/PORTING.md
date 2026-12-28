@@ -1,21 +1,23 @@
 # Porting guide: `apps/daemon` (TypeScript) → `apps/daemon-rs` (Rust)
 
-The Rust daemon REPLACES the TypeScript one: same appdir, same files on disk, same HTTP/WS/unix-socket
+The Rust daemon can stand in for the TypeScript one at any time: same appdir, same files on disk, same HTTP/WS/unix-socket
 wire, same child processes, same log lines, same error strings. It must read what the TS daemon wrote and
 the TS daemon must be able to read what it wrote. This is a literal port, not a redesign. When unsure,
 the TypeScript source is the spec: read it, never guess from a name. An odd behaviour is kept.
 
-Both daemons stay in use, so a change of behaviour goes into both, with its tests, in the same change.
+Hosts and the packaged desktop app run the Rust daemon; `apps/daemon` stays the specification. A change of behaviour goes into
+both daemons, with its tests, in the same change.
 
 ## Where things are
 - Time zones: `rt::date`/`rt::intl` (or `node-tz` under them, Node 24's own tzdata). Never chrono-tz.
-- `plan/PORTMAP.tsv`: every TS file → its crate and Rust module. One TS module = one Rust module, path mirrored
+- `plan/PORTMAP.tsv`: every ported TS file → its crate and Rust module. One TS module = one Rust module, path mirrored
   (`src/boxes/hub/hub.ts` → `crates/orq-…/src/boxes/hub/hub.rs`; `index.ts` → `mod.rs`; `-`/`.` → `_`;
   packages live under `api_pkg/`, `config_pkg/`, `registry_pkg/`). First line of each module: `//! Port of <ts path>`.
 - `plan/units.json`: per crate, its TS files and TS tests; `typescript-only` lists what has no Rust side (benchmarks, evals, hand-run
   integration checks, `fixture-redaction.test.ts`, which checks the shared fixtures). A new, moved or deleted TS file changes this
   file and `PORTMAP.tsv`. The crate graph is acyclic; never add an edge that closes a cycle. A type an *upstream* TS file
-  only `import type`s from downstream (the `DaemonApi` family) is declared in the contracts crate (`mcp/daemon_api_contract.rs`) and re-exported by the module that owned it in TS.
+  only `import type`s from downstream (the `DaemonApi` family) is declared in the contracts crate
+  (`mcp/daemon_api_contract.rs`) and re-exported by the module that owned it in TS.
 - `crates/rt*`: Node/JS semantics. `crates/{zod,fastify,mcp-sdk,claude-sdk,toml-patch,jsonc,yaml-js,croner-js,…}`: ports
   of the npm libraries. Use them; do not reach for another crate that behaves "about the same", and do not
   re-implement a helper that is there. Missing something? Add it there, additively, with a test.
