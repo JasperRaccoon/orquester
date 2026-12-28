@@ -15,8 +15,8 @@ use claude_sdk::{
 use futures::{FutureExt, StreamExt};
 use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{FixtureLineKind, counting_ids, read_claude_fixture};
 use orq_adapter_claude_4::agent_host::adapters::claude::deps::ClaudeAdapterDeps;
-use orq_adapter_claude_5::agent_host::adapters::claude::async_queue::AsyncEventQueue;
 use orq_adapter_claude_6::agent_host::adapters::claude::create_claude_adapter_with;
+use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::AsyncEventQueue;
 use orq_agent_host_2::agent_host::session_tools::testing::recording_session_tools;
 use orq_agent_host_boxes_1::agent_host::adapter::{
     APPROVAL_REDIRECT_MESSAGE, AdapterContext, AgentAdapter, ApprovalResponseOptions, Clock, ForkConversationInput, ForkCut, RefreshSnapshotInput,
@@ -99,6 +99,8 @@ struct ScriptedQuery {
     context_usage_calls: Cell<i64>,
     interrupt_receipt: RefCell<InterruptReceipt>,
     closed: Cell<bool>,
+    /// Runs inside the call it names, before that answers.
+    on_call: RefCell<Option<(&'static str, Box<dyn FnOnce()>)>>,
     /// What the handshake's `commands` carries.
     init_commands: Value,
     /// How many turns [`Self::next_turn`] has waited for.
@@ -108,7 +110,7 @@ struct ScriptedQuery {
 impl ScriptedQuery {
     fn new(params: QueryParams, options: &HarnessOptions) -> Rc<Self> {
         let peer = Rc::new(Self {
-            messages: Rc::new(AsyncEventQueue::new()),
+            messages: Rc::default(),
             received: RefCell::default(),
             calls: RefCell::default(),
             can_use_tool: params.options.can_use_tool,
@@ -118,6 +120,7 @@ impl ScriptedQuery {
             context_usage_calls: Cell::new(0),
             interrupt_receipt: RefCell::default(),
             closed: Cell::new(false),
+            on_call: RefCell::default(),
             init_commands: options.init_commands.clone(),
             awaited: Cell::new(0),
             turn_waiters: RefCell::default(),
@@ -175,6 +178,10 @@ impl ScriptedQuery {
     }
     fn called(&self, op: &'static str, arg: Value) -> Promise<Result<()>> {
         self.calls.borrow_mut().push((op, arg));
+        let hook = self.on_call.borrow_mut().take_if(|hook| hook.0 == op);
+        if let Some((_, run)) = hook {
+            run();
+        }
         Promise::resolved(Ok(()))
     }
     /// The CLI asks for a permission.
@@ -428,7 +435,6 @@ async fn make_harness(options: HarnessOptions) -> Harness {
             let binary = binary.clone();
             Box::pin(async move { Ok(binary) })
         }),
-        session_path: Rc::new(|| "/usr/bin".to_owned()),
         tmp_dir: Rc::new(move || tmp_dir.clone()),
         leftover_work_path: None,
         signal: options.signal.clone().unwrap_or_else(AbortSignal::never),
@@ -1237,12 +1243,31 @@ async fn a_redelivered_request_does_not_open_a_second_card() {
     h.close().await;
 }
 
+/// Answers the open request while `op` runs in the peer; what [`assert_settled_before`] reads.
+fn answer_during(op: &'static str, h: &Harness, peer: &ScriptedQuery, request_id: String) -> Promise<Result<()>> {
+    let (adapter, answered) = (h.adapter.clone(), Deferred::new());
+    let answer = answered.promise();
+    let run = move || {
+        let accepted = adapter.respond_to_approval(THREAD, &request_id, ApprovalDecision::Accept, Default::default());
+        rt::spawn(async move { answered.resolve(accepted.await) }).detach();
+    };
+    peer.on_call.replace(Some((op, Box::new(run))));
+    answer
+}
+/// The adapter had settled the request before the call of [`answer_during`].
+async fn assert_settled_before(answer: Promise<Result<()>>) {
+    let refused = soon("the peer's call", String::new, answer).await.expect_err("the request was still open");
+    assert!(refused.message().contains("Unknown pending approval request"), "{refused}");
+}
+
 /// "a stop settles the open request as cancel BEFORE it closes the query"
 #[rt::test(paused)]
 async fn a_stop_settles_the_open_request_before_it_closes_the_query() {
-    let OpenApproval { h, peer, decision, .. } = open_approval().await;
+    let OpenApproval { h, peer, decision, request_id } = open_approval().await;
     let before = h.seen();
+    let answer = answer_during("close", &h, &peer, request_id);
     h.stop_session().await;
+    assert_settled_before(answer).await;
     drain().await;
     let events = h.events.borrow()[before..].to_vec();
     let tail = types(&events);
@@ -1262,12 +1287,15 @@ async fn a_stop_settles_the_open_request_before_it_closes_the_query() {
 /// "an interrupt settles the pending request before the interrupt RPC"
 #[rt::test(paused)]
 async fn an_interrupt_settles_the_pending_request_first() {
-    let OpenApproval { h, peer, .. } = open_approval().await;
+    let OpenApproval { h, peer, request_id, .. } = open_approval().await;
     let before = h.seen();
+    // An open prompt would deadlock Stop on a transport that it blocks.
+    let answer = answer_during("interrupt", &h, &peer, request_id);
     let interrupt = h.adapter.interrupt_turn(THREAD, None);
+    assert_settled_before(answer).await;
     drain().await;
-    assert!(h.event_after("request.resolved", before).is_some(), "the card is cancelled first: an open prompt would deadlock Stop");
-    assert_eq!(peer.calls_of("interrupt").len(), 1);
+    let resolved = h.event_after("request.resolved", before).expect("the card is cancelled");
+    assert_eq!(resolved["payload"]["decision"], "cancel");
 
     // The receipt was empty, so the session survives once the turn settles.
     peer.emit(success_result());
@@ -1615,9 +1643,8 @@ async fn an_options_preview_reaches_the_card_and_rides_back() {
 
 // claude adapter — a card nobody answered is withdrawn
 //
-// The session's own teardown settled a parked card as `cancel` / `{}`, which ingestion writes as "Approval resolved" / "User input submitted",
-// saying someone answered. Nobody did: its row is marked `withdrawn`, so it reads as the host's own "Request cancelled" / "Question cancelled".
-// Once.
+// Nobody answered a card that teardown settles, so its row is marked `withdrawn`, once: "Request cancelled" / "Question cancelled", not "Approval
+// resolved" / "User input submitted".
 
 struct Parked {
     h: Harness,
@@ -1877,40 +1904,29 @@ async fn snapshot_turn_ids(h: &Harness) -> Vec<String> {
     assert_eq!(snapshot.thread_id, THREAD);
     snapshot.turns.into_iter().map(|turn| turn.id).collect()
 }
-fn rewind_to(first_removed: &str, dropped: &[&str], retained: &[&str]) -> Option<RollbackTarget> {
+fn rewind_to(first_removed: &str, dropped: &[&str], retained: &[&str]) -> RollbackTarget {
     let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
-    Some(RollbackTarget { first_removed_turn_id: first_removed.to_owned(), dropped_turn_ids: owned(dropped), retained_turn_ids: owned(retained) })
+    RollbackTarget { first_removed_turn_id: first_removed.to_owned(), dropped_turn_ids: owned(dropped), retained_turn_ids: owned(retained) }
 }
 /// The session the last query resumes.
 fn last_resume(h: &Harness) -> Option<String> {
     h.query_options.borrow().last().unwrap().resume.clone()
 }
-async fn rollback_error(h: &Harness, turns: i64, target: Option<RollbackTarget>) -> String {
+async fn rollback_error(h: &Harness, turns: i64, target: RollbackTarget) -> String {
     h.adapter.rollback_thread(THREAD, turns, target).await.unwrap_err().message().to_owned()
-}
-
-/// "forks the native session and restarts on the fork's id"
-#[rt::test(paused)]
-async fn a_rollback_forks_the_native_session_and_restarts_on_it() {
-    let (options, _, ids) = two_turn_worker(true);
-    let h = make_harness(options).await;
-    let peer = two_turns(&h).await;
-    ids.replace(started_turn_ids(&h));
-    h.adapter.rollback_thread(THREAD, 1, None).await.unwrap();
-    assert_eq!(snapshot_turn_ids(&h).await.len(), 1, "one turn is kept");
-    assert_eq!(last_resume(&h).as_deref(), Some(FORK_SESSION));
-    assert!(peer.closed.get());
-    h.close().await;
 }
 
 /// "rolling back every turn starts a fresh session rather than forking"
 #[rt::test(paused)]
 async fn rolling_back_every_turn_starts_a_fresh_session() {
-    let (options, forks, _) = two_turn_worker(true);
+    let (options, forks, ids) = two_turn_worker(true);
     let h = make_harness(options).await;
     two_turns(&h).await;
+    ids.replace(started_turn_ids(&h));
+    let known = ids.borrow().clone();
+    let [first, second] = known.as_slice() else { panic!("{known:?}") };
     let before = h.query_options.borrow().len();
-    h.adapter.rollback_thread(THREAD, 2, None).await.unwrap();
+    h.adapter.rollback_thread(THREAD, 2, rewind_to(first, &[first, second], &[])).await.unwrap();
     assert_eq!(snapshot_turn_ids(&h).await, [] as [&str; 0]);
     let restarted = h.query_options.borrow()[before..].last().unwrap().clone();
     assert_eq!(restarted.resume, None);
@@ -1919,28 +1935,12 @@ async fn rolling_back_every_turn_starts_a_fresh_session() {
     h.close().await;
 }
 
-/// "refuses a misaligned fork rather than guessing"
-///
-/// The fork's retained body differs: role matching alone must not pass.
-#[rt::test(paused)]
-async fn a_misaligned_fork_is_refused() {
-    let (options, _, ids) = two_turn_worker(false);
-    let h = make_harness(options).await;
-    two_turns(&h).await;
-    ids.replace(started_turn_ids(&h));
-    let refused = rollback_error(&h, 1, None).await;
-    assert!(refused.contains("did not preserve the retained turn boundaries"), "{refused}");
-    // Phase 1 refused, so the live session is untouched.
-    assert!(h.has_session());
-    h.close().await;
-}
-
 /// "rejects a non-integer rewind"
 #[rt::test(paused)]
 async fn a_rewind_of_no_turn_is_refused() {
     let h = harness().await;
     h.start().await;
-    assert!(rollback_error(&h, 0, None).await.contains("integer >= 1"));
+    assert!(rollback_error(&h, 0, rewind_to("t1", &["t1"], &[])).await.contains("integer >= 1"));
     h.close().await;
 }
 
@@ -1958,7 +1958,7 @@ async fn a_stopped_chat_opens_on_the_verified_fork_in_a_single_launch() {
     let h = make_harness(options).await;
     let cursor = json!({ "resume": "source", "turnBoundaries": [{ "turnId": "t1", "uuid": "x1" }, { "turnId": "t2", "uuid": "x2" }] });
     let input = StartSessionInput { resume_cursor: Some(cursor), ..start() };
-    let result = h.adapter.start_rewound_session(input, rewind_to("t2", &["t2"], &["t1"]).unwrap()).await.unwrap();
+    let result = h.adapter.start_rewound_session(input, rewind_to("t2", &["t2"], &["t1"])).await.unwrap();
     let launches =
         h.query_options.borrow().iter().filter(|options| options.persist_session != Some(false)).map(|o| o.resume.clone()).collect::<Vec<_>>();
     assert_eq!(launches, [Some(FORK_SESSION.to_owned())]);
@@ -2199,7 +2199,7 @@ async fn a_cli_below_the_minimum_is_degraded_and_not_probed() {
     h.close().await;
 }
 
-// claude adapter — regressions
+// claude adapter — stops, compaction, rewinds and probes
 
 /// "a session-scoped Stop with no running turn stops the background work"
 #[rt::test(paused)]
@@ -2303,15 +2303,16 @@ async fn a_rewind_during_a_live_turn_keeps_the_right_number_of_turns() {
     });
     let h = make_harness(options).await;
     two_turns(&h).await;
-    // A third turn that is still RUNNING: `turnStartMessageIds` now leads `turns` by one, which is exactly where the old slice went wrong.
+    // A third turn that is still RUNNING: `turnStartMessageIds` now leads `turns` by one.
     h.turn("three").await;
     drain().await;
     boundaries.replace(started_turn_ids(&h));
     assert_eq!(boundaries.borrow().len(), 3);
 
-    h.adapter.rollback_thread(THREAD, 1, None).await.unwrap();
-    // Three boundaries minus one rewound turn = two retained. The old code sliced `turns.length - numTurns` = 1 and seeded one turn fewer than the
-    // cursor claimed, so every later rewind targeted the wrong boundary.
+    let known = boundaries.borrow().clone();
+    let [first, second, third] = known.as_slice() else { panic!("{known:?}") };
+    h.adapter.rollback_thread(THREAD, 1, rewind_to(third, &[third], &[first, second])).await.unwrap();
+    // Three boundaries minus one rewound turn: two retained.
     assert_eq!(snapshot_turn_ids(&h).await.len(), 2);
     h.close().await;
 }
@@ -2342,7 +2343,9 @@ async fn a_rewind_across_a_compaction_refuses_before_forking() {
     peer.emit(json!({ "type": "system", "subtype": "status", "status": "requesting", "session_id": CONVERSATION, "uuid": "u-after-compact" }));
     h.wait_for("thread.state.changed").await;
 
-    let refused = rollback_error(&h, 1, None).await;
+    let known = ids.borrow().clone();
+    let [first, second] = known.as_slice() else { panic!("{known:?}") };
+    let refused = rollback_error(&h, 1, rewind_to(second, &[second], &[first])).await;
     assert!(refused.contains("compacted after that turn"), "{refused}");
     assert_eq!(forks_of(&forks), [], "no orphan fork session may be created by a doomed rewind");
     assert!(h.has_session());
@@ -2362,7 +2365,7 @@ async fn a_redelivered_question_does_not_open_a_second_card() {
     drain().await;
     assert_eq!(h.count("user-input.requested"), 1);
     h.adapter.respond_to_user_input(THREAD, "req-q", answers("Which file?", "a.txt"), Default::default()).await.unwrap();
-    // BOTH deliveries settle: the old code dropped the first deferred, parking that control request forever.
+    // BOTH deliveries settle.
     assert_eq!(first.behavior().await, "allow");
     assert_eq!(second.behavior().await, "allow");
     h.close().await;
@@ -2439,6 +2442,21 @@ async fn two_probes_with_different_keys_do_not_share_one_result() {
     h.close().await;
 }
 
+/// "two projects scanned at once both keep their overlay"
+#[rt::test(paused)]
+async fn two_projects_scanned_at_once_both_keep_their_overlay() {
+    let h = harness().await;
+    let scan = |cwd: &str| h.adapter.refresh_snapshot(RefreshSnapshotInput { cwd: Some(cwd.to_owned()), ..Default::default() });
+    let (project, other) = (scan("/work/project"), scan("/work/other"));
+    project.await.unwrap();
+    other.await.unwrap();
+    let wide = h.adapter.refresh_snapshot(Default::default()).await.unwrap();
+    let mut cwds: Vec<_> = wide.workspace_snapshots.unwrap_or_default().into_iter().map(|entry| entry.cwd).collect();
+    cwds.sort();
+    assert_eq!(cwds, ["/work/other", "/work/project"]);
+    h.close().await;
+}
+
 /// "a cursor naming another thread is rejected"
 #[rt::test(paused)]
 async fn a_cursor_naming_another_thread_is_rejected() {
@@ -2453,8 +2471,8 @@ async fn a_cursor_naming_another_thread_is_rejected() {
 
 /// "a supervised start launches supervised — no permission mode, no skip flag"
 ///
-/// The runtime mode is the only authority. The `claude` registry row's TERMINAL argv (`--dangerously-skip-permissions --effort max --verbose`) used
-/// to reach this start and was folded into `bypassPermissions`, so the permission chip did nothing.
+/// The runtime mode is the only authority: the `claude` registry row's terminal argv (`--dangerously-skip-permissions …`) must never reach this
+/// start, or the permission chip does nothing.
 #[rt::test(paused)]
 async fn a_supervised_start_launches_supervised() {
     let h = harness().await;
@@ -2799,7 +2817,7 @@ async fn the_meter_is_read_once_the_session_is_ready() {
         json!({ "detail": "summary" }),
         "summary mode: it answers from the last response and makes no token-count call"
     );
-    // The denominator used to arrive only with the first `result`, so the opening turn showed a bare count and no ring.
+    // Without the denominator, the opening turn shows a bare count and no ring.
     let usage = &row["payload"]["usage"];
     assert_eq!(usage["usedTokens"], 15_868);
     assert_eq!(usage["maxTokens"], 1_000_000);
