@@ -85,7 +85,6 @@ before(async () => {
       accountLabel: null,
       isTurnActive: false,
       hasPendingRequest: false,
-      pendingRequests: { approvalIds: [], respondingRequestIds: [], hasQuestion: false },
       pendingRequests: NO_PENDING_REQUESTS,
       queue: [],
       activePlan: null,
