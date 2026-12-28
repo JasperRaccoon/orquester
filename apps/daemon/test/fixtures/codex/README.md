@@ -233,7 +233,7 @@ be rendered by joining on `itemId`, not from the request alone:
 {"method":"thread/status/changed","params":{"threadId":"…","status":{"type":"active","activeFlags":["waitingOnApproval"]}}}
 ```
 
-…and clears it the instant the request is answered. the design says `waiting` "is derived from an
+…and clears it the instant the request is answered. The design says `waiting` "is derived from an
 unresolved request, never emitted" — for Codex it *is* emitted, and it is more reliable than a
 derivation because it also covers server-side waits the client never sees a request for. The
 status union observed: `{"type":"idle"}` and `{"type":"active","activeFlags":[…]}`.
@@ -283,7 +283,7 @@ Three things follow:
 
 `turn/interrupt` requires both `threadId` **and** `turnId` (`missing field \`turnId\`` otherwise),
 and a stale turn id is a hard error, not a no-op: `{"code":-32600,"message":"no active turn to
-interrupt"}` (`13-…`). the design's "interrupt is turn-scoped and a no-op when that turn is no longer
+interrupt"}` (`13-…`). The design's "interrupt is turn-scoped and a no-op when that turn is no longer
 active" must therefore be enforced **client-side**; the server answers with an error.
 
 `serverRequest/resolved` itself is worth wiring up: it is the server's acknowledgement that a
@@ -292,7 +292,7 @@ in T3's notification catalogue but has no mapping.
 
 ## 6. Token usage already carries the per-turn delta — the baseline diff T3 does is unnecessary
 
-the design says `thread/tokenUsage/updated` "carries *cumulative thread* totals, so the adapter keeps a
+The design says `thread/tokenUsage/updated` "carries *cumulative thread* totals, so the adapter keeps a
 baseline and diffs per turn". In 0.154.0 the notification carries **both**:
 
 ```json
@@ -381,7 +381,7 @@ remains entirely Orquester's job.
 
 ## 9. Plan mode is thread state, not per-turn — and the server writes the developer instructions
 
-the design says "Plan mode is per turn: … Codex `collaborationMode: {mode: "plan"}` per turn". In
+The design says "Plan mode is per turn: … Codex `collaborationMode: {mode: "plan"}` per turn". In
 0.154.0 it is sticky. `09-…` sends `collaborationMode` on turn A only; turn B sends none, and:
 
 ```json
@@ -478,7 +478,7 @@ and is untested here.
 
 ## 12. `mcpServer/elicitation/request` is far richer than `{decision}` — and fires only for non-read-only tools
 
-`15-…`. the design says this handler answers `{decision}` with an `accept|decline|cancel` enum. The real
+`15-…`. The design says this handler answers `{decision}` with an `accept|decline|cancel` enum. The real
 response type is `{action, content, _meta}` (`McpServerElicitationRequestResponse`), and the
 params are a rendered form:
 

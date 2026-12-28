@@ -23,7 +23,7 @@ Contracts live outside this directory:
 
 ## Files
 
-Foundation (shared seams; change them only with the other work packages in mind):
+Foundation (shared by every module below):
 
 | File | What it is |
 |---|---|
@@ -62,10 +62,9 @@ Foundation (shared seams; change them only with the other work packages in mind)
 | `hosts/box/remote.ts`, `simctl.ts`, `rental.ts`, `agent-device-config.ts` | Box layout and the commands run there (the probe also reads `xcode-select -p`, `DevToolsSecurity`, CPUs, `vm_stat` free memory and free disk); `simctl` parsing, profile → device type, simulator names (`orq-<leaseId>`, `orq-pool-*`, `orq-poolprep-*`), the boot-frame heuristic; rental spec and approval; the agent-device config file. `testing.ts`: `FakeMacBox` (simslim emulated with `{ simslim: true }`). |
 | `hosts/box/simslim.ts`, `simslim-capacity.ts`, `sim-pool.ts` | simslim (pin and install script in `boxes/github/device-cache.ts`): the Orquester slim profile, command builders, `--json` parsers (fixtures: `fixtures/simslim/`), the iOS 18.5 gate, the device-set decision (default set, `orq-*` names: serve-sim reads only the default set); capacity math; the pre-slimmed pool (N per profile, one refill at a time in the boot slot, preempted by lease boots). `simslim.it.ts` generates the Mac integration run's script. |
 
-Seams owned by the parallel work packages (each file states its contract; replace the stand-in
-inside it, keep the exported signature `wiring.ts` calls):
+Seams (each file states its contract; keep the exported signature `wiring.ts` calls):
 
-| File | Owner | Stand-in today |
+| File | What it is | State |
 |---|---|---|
 | `toolchain/` (`index.ts`, `../tool-versions.json`) | toolchain: pinned npm tools, Android SDK, AVDs | implemented (below) |
 | `hosts/local-android.ts` | local Android host: emulators, supervised hub, capacity, readiness with fix actions | implemented (below) |

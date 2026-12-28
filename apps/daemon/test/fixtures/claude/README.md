@@ -87,7 +87,7 @@ nested-session variables (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_S
 plus `CLAUDE_CODE_AUTO_CONNECT_IDE=0`, `CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL=1`,
 `ENABLE_CLAUDEAI_MCP_SERVERS=false`. `CLAUDE_CONFIG_DIR` was inherited, never set by the harness.
 
-> **Deliberate deviation from the adapter's real config:** the spec's adapter sets
+> **Deliberate deviation from the adapter's real config:** the real adapter sets
 > `settingSources: ["user","project","local"]`. The captures drop `"user"` so the host's own
 > user-level `settings.json` — which carries a `SessionStart` hook that reaps processes — could not
 > run on a capture. Hook coverage was obtained instead from a project-level `.claude/settings.json`
@@ -256,7 +256,7 @@ Other notes on this group:
   it must NOT be correlated with the `task_started`/`task_notification` edges. See observation 18.
 - The subagent's own narration arrives on the main stream stamped
   `parent_tool_use_id: "toolu_018p31…"` — on `assistant` messages **and** on a leading `user`
-  message that is plain `text`, not a `tool_result`. the design's "subagent narration is dropped from the
+  message that is plain `text`, not a `tool_result`. The design's "subagent narration is dropped from the
   parent transcript while its tool blocks are kept" is a T3 *policy*, not something the provider does.
 - **A subagent is never STREAMED, and its `thinking` is forwarded like its prose.** Every nested
   frame is a COMPLETE `assistant`/`user` message (a live 2.1.278 thread: 882 nested `tool_use`
@@ -541,7 +541,7 @@ Three things follow.
   sentence: `"There's an issue with the selected model (claude-does-not-exist-9). It may not exist
   or you may not have access to it."` This generalises the trap about 529s arriving as a
   success result: **always branch on `is_error` and `api_error_status`, never on `subtype`.**
-- **The `[ede_diagnostic]` trap is real but the reason differs.** the design says interrupting mid-tool
+- **The `[ede_diagnostic]` trap is real but the reason differs.** The design says interrupting mid-tool
   yields `terminal_reason:"aborted_tools"`. The capture yields **`"aborted_streaming"`**, with:
   ```json
   "errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"]
@@ -574,7 +574,7 @@ result instead of a manifest.
 ```
 
 `still_queued` is the `interrupt_receipt_v1` contract: the uuids of async user messages that
-**will still run unless cancelled first**. the design says Stop should close the query rather than call
+**will still run unless cancelled first**. The design says Stop should close the query rather than call
 `interrupt()` "because `interrupt()` can acknowledge while resumed background tasks keep the CLI
 alive" — this receipt is how you *detect* that case, and it was empty here. The capture also shows
 `q.return()` completing in 157 ms with `{done:true}`, and that the interrupt itself produces a

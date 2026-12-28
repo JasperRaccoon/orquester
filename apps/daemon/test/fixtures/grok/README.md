@@ -265,8 +265,8 @@ each server's environment**:
           {"name":"JIRA_HOST","value":"<redacted>"}]}]}}
 ```
 
-In the original capture those values were the real Atlassian token, password and e-mail. Spec
-the design says `raw.ndjson` holds "untranslated provider frames"; for Grok that is a credential sink.
+In the original capture those values were the real Atlassian token, password and e-mail. The design
+says `raw.ndjson` holds "untranslated provider frames"; for Grok that is a credential sink.
 **The raw writer must redact `mcpServers[].env[].value` before the line is written**, not after.
 Nothing in T3 does this — it has no handler for the method at all, so the frame is dropped at the
 adapter, but a raw logger sitting below the adapter would still persist it.
@@ -399,7 +399,7 @@ The four buttons map cleanly: Approve → `allow-once`, Always allow this sessio
 
 ### 9. `session/load` answers its RPC — the 2 s replay-idle race is no longer needed
 
-Spec the design describes a 2 s replay-idle gate and a synthetic `LoadSessionResponse` because *"the CLI
+The design describes a 2 s replay-idle gate and a synthetic `LoadSessionResponse` because *"the CLI
 replays history as notifications and may never answer the RPC"*. Here the RPC answered in **266 ms**,
 after 5 replayed notifications:
 
@@ -619,7 +619,7 @@ observed gap is ~19 % of the 10-minute budget on a *trivial* prompt — do not s
 
 ### 18. `session/prompt` always returned, and `prompt_complete` always arrived first
 
-Spec the design says *"`session/prompt` may never return"*. Across 14 turns it always did. Where a
+The design says *"`session/prompt` may never return"*. Across 14 turns it always did. Where a
 `_x.ai/session/prompt_complete` was emitted it preceded the RPC result by 1–3 ms, carrying the same
 stop reason:
 
@@ -647,7 +647,7 @@ Two overlapping `session/prompt` requests both succeeded, in order, each with it
 ```
 
 The second prompt did **not** interrupt the first; the model finished counting to 20 and only then
-answered. So "steering" in the sense is not available over ACP: a mid-turn message is a queued
+answered. So "steering" is not available over ACP: a mid-turn message is a queued
 follow-up turn. If the UI promises interruption it must send `session/cancel` first. `_x.ai/queue/changed`
 is the wire signal for the queued-message UI.
 
@@ -772,7 +772,7 @@ one `"agentVersion":"1.0.34"`, with different models (`grok-4.5` → `grok-4.6` 
 `authMethods`, a new `xhigh` reasoning effort and an extra `feedbackTraceOffer` flag. `~/.grok/bin/`
 holds both binaries and `grok -> grok-1.0.34` is a symlink.
 
-Spec the design says each adapter "pins the CLI version range it was validated against". For Grok the
+The design says each adapter "pins the CLI version range it was validated against". For Grok the
 version can change **between two spawns of the same thread**. The adapter must read
 `initialize._meta.agentVersion` on every handshake — not cache it per host — and the deployment
 guidance should recommend `auto_update = false` for the managed account home.
@@ -919,7 +919,7 @@ turn*, ending with:
 157 tools from 4 servers, and the servers are discovered from the host's Claude Code configuration
 (`~/.claude.json`) via `[compat.claude]`, not just from `~/.grok/`. That is why T3's provider probe
 deliberately stops at `initialize`. Orquester's probe must do the same, and the launch environment
-of the design should decide explicitly which MCP servers a chat thread inherits rather than getting the
+should decide explicitly which MCP servers a chat thread inherits rather than getting the
 user's whole Claude Code fleet by default.
 
 ### 31. Odds and ends worth knowing
@@ -927,7 +927,7 @@ user's whole Claude Code fleet by default.
 - `initialize` returns `agentCapabilities._meta["x.ai/hooks"]`:
   `{"blockingEvents":["pre_tool_use","stop","subagent_stop"],"decisions":["deny","block"],"stopSignals":["continue","stopReason","additionalContext"]}`.
   The user's own hooks then run inside the turn and report as `hook_run_started` / `hook_execution`
-  on the private channel. the design says managed hooks are not installed into chat sessions; the user's
+  on the private channel. The design said managed hooks are not installed into chat sessions; the user's
   own still are, and their failures are visible only there.
 - `agentCapabilities.mcpCapabilities` advertises `{"http":true,"sse":true}` — **no `stdio`** — even
   though every server it actually runs is stdio. Do not gate on that field.
