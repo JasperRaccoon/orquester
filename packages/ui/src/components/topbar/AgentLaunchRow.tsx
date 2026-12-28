@@ -12,7 +12,7 @@ import { resumeAccountId } from "../../lib/resume-account";
 import { isResumableByAgent } from "../../lib/session-kind";
 import { runtimeModeForAgent } from "../../lib/chat-prefs";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
-import { launchModelList, resolveLaunchModel } from "../../lib/launch-models";
+import { launchModelList, modelDisplayName, resolveLaunchModel } from "../../lib/launch-models";
 // boxes:
 import { BOX_MANAGED_ACCOUNTS_NOTE, boxAccountOptions, launchAccountFor } from "../boxes/surfaces/box-surfaces.logic";
 import { Choice, ChoiceGroup, LaunchRow } from "./launch-parts";
@@ -194,11 +194,8 @@ export const AgentLaunchRow: React.FC<{
   // Chips are offered wherever there is more than one thing to pick.
   const showModelChips = catalogModelsForAgent.length > 1;
   const runtimeMode = runtimeModeForAgent(chatPrefs, agent.id);
-  const selectedModelLabel = selectedModel
-    ? (catalogModelsForAgent.find((m) => m.slug === selectedModel)?.shortName ??
-      catalogModelsForAgent.find((m) => m.slug === selectedModel)?.name ??
-      selectedModel)
-    : null;
+  const selectedEntry = catalogModelsForAgent.find((m) => m.slug === selectedModel);
+  const selectedModelLabel = selectedEntry ? modelDisplayName(selectedEntry) : null;
 
   // The launch block, shared by the row's own click and its resume rows so
   // a resumed thread starts under exactly the settings the row advertises.
@@ -235,8 +232,6 @@ export const AgentLaunchRow: React.FC<{
       return;
     }
     launchWithNotice(
-      // Agent tabs are chat only: the terminal launch path for agents
-      // is gone, and a row without an adapter is never rendered.
       openTab({
         kind: "agent-chat",
         refId: agent.id,
@@ -315,10 +310,7 @@ export const AgentLaunchRow: React.FC<{
           ) : null}
           {showModelChips ? (
             <ChoiceGroup label="Model">
-              {/* A catalogue is not a picker: OpenCode reports 378 models, and
-                  rendering them inline made this menu a multi-screen wall that
-                  every open paid for. Search appears only once there is more than
-                  a screenful to search. */}
+              {/* Search only once there is more than a screenful of models. */}
               {catalogList.searchable ? (
                 <Input
                   type="search"

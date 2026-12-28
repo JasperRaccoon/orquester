@@ -36,7 +36,6 @@ import { bestEntry, filterEntries, type LaunchEntry } from "./new-tab.logic";
 /** An entry of the launcher that is not an agent (those carry their own row). */
 interface PlainEntry extends LaunchEntry {
   icon: React.ReactNode;
-  title?: string;
   run: () => void;
 }
 
@@ -306,7 +305,7 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
     }
   };
   const plain = (entry: PlainEntry) => (
-    <LaunchRow key={entry.id} id={entry.id} icon={entry.icon} label={entry.label} title={entry.title ?? entry.label} onLaunch={entry.run} />
+    <LaunchRow key={entry.id} id={entry.id} icon={entry.icon} label={entry.label} title={entry.label} onLaunch={entry.run} />
   );
   const twoColumns = (shownAgents.length > 0 || !filtering) && (side.length > 0 || !filtering);
 

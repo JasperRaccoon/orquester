@@ -130,7 +130,7 @@ export function killErrorMessage(code: KillProcessErrorCode | null, label: strin
   }
 }
 
-/** "node dev.mjs --port 3000" → the row's title attribute; empty stays empty. */
+/** "node (PID 1234)": how a process is named in labels and messages. */
 export function processLabel(proc: SystemProcessInfo): string {
   return `${proc.name} (PID ${proc.pid})`;
 }
