@@ -293,7 +293,11 @@ test("an upload whose source fails is given up, also before the channel opened",
 
 test("a forwarded client that is gone before the channel opens closes the channel", async () => {
   for (const reset of [true, false]) {
-    const { connection, mux, sent, nextOpen } = linked();
+    let onClosed!: (ch: number) => void;
+    const closed = new Promise<number>((resolve) => (onClosed = resolve));
+    const { connection, mux, nextOpen } = linked((message) => {
+      if (message.t === "close") onClosed(message.ch);
+    });
     const forward = await connection.forwardToHost(3000);
     const client = connect(forward.hostPort, "127.0.0.1");
     client.on("error", () => undefined);
@@ -306,8 +310,7 @@ test("a forwarded client that is gone before the channel opens closes the channe
     // The server reads the reset in the next turn of the event loop.
     await immediate();
     mux.receiveControl({ t: "opened", ch });
-    await immediate();
-    assert.ok(sent.some((m) => m.t === "close" && m.ch === ch));
+    assert.equal(await closed, ch);
     await forward.close();
   }
 });
