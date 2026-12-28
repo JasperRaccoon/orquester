@@ -187,13 +187,13 @@ export function msSince(iso: string | null | undefined, now: number): number {
   return Number.isNaN(at) ? 0 : Math.max(0, now - at);
 }
 
-/** An uptime: "<1m", "42m", "3h 5m", "2d 4h". */
+/** An uptime: "<1m", "42m", "3h 05m", "2d 4h". */
 export function formatUptime(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return "<1m";
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 

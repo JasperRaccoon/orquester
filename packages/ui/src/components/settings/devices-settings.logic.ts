@@ -22,6 +22,7 @@ import {
 } from "@orquester/api";
 
 import { costForMinutes, formatCountdown, formatHourlyRate, formatUsd } from "../../lib/boxes/format";
+import { formatUptime } from "../devices-fleet/fleet.logic";
 
 // ---------------------------------------------------------------------------
 // Number fields
@@ -157,15 +158,6 @@ export function setupJobView(job: DeviceSetupJob | undefined): SetupJobView | nu
 // ---------------------------------------------------------------------------
 // Mac hosts
 // ---------------------------------------------------------------------------
-
-/** "45m", "2h 05m", "1d 3h". */
-function formatUptime(ms: number): string {
-  const minutes = Math.max(0, Math.floor(ms / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-}
 
 export interface MacHostView {
   rate: string | null;
