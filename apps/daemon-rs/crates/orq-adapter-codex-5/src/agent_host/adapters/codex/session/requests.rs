@@ -61,9 +61,9 @@ impl CodexSession {
         (pending.settle)(Settlement::Answered(answers));
     }
 
-    /// The five server→client requests handled here, and nothing else.
+    /// The server→client requests handled here: approvals, questions and MCP elicitations, plus `account/chatgptAuthTokens/refresh` in a box.
     ///
-    /// Everything unhandled, `item/fileRead/requestApproval` and (on the host) `account/chatgptAuthTokens/refresh` included, is refused `-32601`, which
+    /// Everything else, `item/fileRead/requestApproval` and that refresh on the host included, is refused `-32601`, which
     /// the server treats as "the model was refused", never as a protocol violation (fixtures README observation 14).
     pub(super) async fn handle_server_request(self: Rc<Self>, request: CodexServerRequest) -> Result<Value> {
         self.note_activity();
