@@ -1827,7 +1827,7 @@ export interface AgentChatGoalSummary {
 }
 
 /**
- * The seven fields `SessionSummary` gains for chat sessions
+ * The derived fields `SessionSummary` gains for chat sessions
  * (`goal` included). **This list is the contract read, and
  * no surface may invent a name for one of them.** The first six names are
  * T3's (`orchestration.ts:860-919`, `OrchestrationThreadShell`).

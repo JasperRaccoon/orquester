@@ -2191,7 +2191,7 @@ pub enum ReplyWaitResponse {
     Closed,
 }
 
-// --- The seven derived `SessionSummary` fields ---
+// --- The derived `SessionSummary` fields ---
 
 rt::string_enum! {
     /// Native background work alive after the turn settles; null when there is none. Deliberately not persisted: after a

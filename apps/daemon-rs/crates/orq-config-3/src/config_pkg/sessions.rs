@@ -428,7 +428,7 @@ pub struct SessionChatRecord {
     pub thread_id: String,
     pub account_id: String,
     pub home: AgentChatHome,
-    /// Last sequence this tab is known to have been rendered at.
+    /// Read by nothing: a stored value is written back as it was, for the versions that keep a cursor here.
     #[serde(with = "rt::serde_ext::int")]
     pub last_seq: i64,
     /// A fork tab opened under a `commandId`: the fork point that key asked for, so a repeat after a restart is told from a

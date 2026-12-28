@@ -2186,7 +2186,7 @@ export const sessionChatRecordSchema = z.object({
   threadId: z.string().min(1),
   accountId: z.string(),
   home: agentChatHomeSchema,
-  /** Last sequence this tab is known to have been rendered at. */
+  /** Read by nothing: a stored value is written back as it was, for the versions that keep a cursor here. */
   lastSeq: z.number().int().nonnegative().default(0),
   /**
    * A fork tab opened under a `commandId`: the fork point that key asked
