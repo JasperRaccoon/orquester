@@ -313,4 +313,25 @@ describe("session profiles store", () => {
     await loadSessionProfiles(other.api);
     assert.deepEqual(state().list.profiles, []);
   });
+
+  it("a load left over from the previous connection does not swallow the new one's queued refresh", async () => {
+    const answers: ((revision: string) => void)[] = [];
+    const held = () => new Promise<{ profiles: SessionProfileSummary[]; errors: [] }>((resolve) => {
+      answers.push((revision) => resolve({ profiles: [summary("p1", revision)], errors: [] }));
+    });
+    const changed = (revision: string) => applySessionProfileEvent({ type: "sessionProfile.changed", payload: { profileId: "p1", revision } });
+    void loadSessionProfiles(fakeApi({ listSessionProfiles: held }).api);
+    void loadSessionProfiles(fakeApi({ connection: { id: "c2" }, listSessionProfiles: held }).api);
+    answers[1]!("1");
+    await settle();
+    changed("2"); // the reload starts
+    changed("3"); // one more is queued behind it
+    answers[0]!("9");
+    await settle();
+    answers[2]!("2");
+    await settle();
+    answers[3]?.("3");
+    await settle();
+    assert.equal(state().list.profiles?.[0]?.revision, "3");
+  });
 });

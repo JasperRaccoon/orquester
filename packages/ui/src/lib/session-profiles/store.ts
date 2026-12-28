@@ -170,14 +170,12 @@ function singleFlight(key: string, force: boolean, run: () => Promise<void>): Pr
     queued.add(key);
     return current;
   }
-  const started = (async () => {
-    try {
-      await run();
-    } finally {
-      inFlight.delete(key);
-      if (queued.delete(key)) void singleFlight(key, false, run);
-    }
-  })();
+  const started: Promise<void> = run().finally(() => {
+    // A load a reset left behind owns neither the key nor the reload queued for it.
+    if (inFlight.get(key) !== started) return;
+    inFlight.delete(key);
+    if (queued.delete(key)) void singleFlight(key, false, run);
+  });
   inFlight.set(key, started);
   return started;
 }
