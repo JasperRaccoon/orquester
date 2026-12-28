@@ -4,6 +4,7 @@
  * Inc.): apps/web/src/components/device/deviceFold.ts.
  */
 
+import type { DuoPose } from "./stream/types";
 import type { AndroidFoldPosture } from "./three/DeviceAndroidFoldControls";
 
 export interface AndroidFoldState {
@@ -13,6 +14,12 @@ export interface AndroidFoldState {
 }
 
 const POSTURES: readonly AndroidFoldPosture[] = ["closed", "half_opened", "opened", "flipped", "tent"];
+
+/** The posture as the fold controls name it; null while unknown. */
+export function androidFoldPose(posture: AndroidFoldPosture | null): DuoPose | null {
+  if (posture === null) return null;
+  return posture === "closed" ? "closed" : posture === "opened" ? "open" : "book";
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 

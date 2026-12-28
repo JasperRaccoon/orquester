@@ -18,7 +18,7 @@ import {
   type Camera,
   type Texture,
 } from "three";
-import type { PhoneDisplayLayout } from "./phoneScene.ts";
+import { roundedPath, type PhoneDisplayLayout } from "./phoneScene.ts";
 
 const HEIGHT = 2.2;
 const DEPTH = 0.075;
@@ -63,23 +63,8 @@ function panelPath(
   return path;
 }
 
-function roundedRectPath(width: number, height: number, radius: number) {
-  const path = new Shape();
-  path.moveTo(-width / 2 + radius, -height / 2);
-  path.lineTo(width / 2 - radius, -height / 2);
-  path.quadraticCurveTo(width / 2, -height / 2, width / 2, -height / 2 + radius);
-  path.lineTo(width / 2, height / 2 - radius);
-  path.quadraticCurveTo(width / 2, height / 2, width / 2 - radius, height / 2);
-  path.lineTo(-width / 2 + radius, height / 2);
-  path.quadraticCurveTo(-width / 2, height / 2, -width / 2, height / 2 - radius);
-  path.lineTo(-width / 2, -height / 2 + radius);
-  path.quadraticCurveTo(-width / 2, -height / 2, -width / 2 + radius, -height / 2);
-  path.closePath();
-  return path;
-}
-
 function coverPath(halfWidth: number) {
-  return roundedRectPath(halfWidth - INSET * 2 - 0.02, HEIGHT - INSET * 2 - 0.04, 0.07);
+  return roundedPath(halfWidth - INSET * 2 - 0.02, HEIGHT - INSET * 2 - 0.04, 0.07);
 }
 
 export function createAndroidFoldScene(
@@ -252,7 +237,7 @@ export function createAndroidFoldScene(
   right.add(rearCamera);
   const plateDepth = 0.02;
   const plate = new Mesh(
-    new ExtrudeGeometry(roundedRectPath(islandWidth, islandHeight, 0.07), {
+    new ExtrudeGeometry(roundedPath(islandWidth, islandHeight, 0.07), {
       depth: plateDepth,
       bevelEnabled: true,
       bevelSize: 0.008,

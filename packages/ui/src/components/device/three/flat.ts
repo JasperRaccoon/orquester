@@ -54,16 +54,7 @@ export function flatMediaRotation(
   orientation: DeviceOrientation,
 ): 0 | 90 | -90 | 180 {
   if (platform !== "ios" || !usable(frame) || frame.width > frame.height) return 0;
-  switch (orientation) {
-    case "landscape_left":
-      return 90;
-    case "landscape_right":
-      return -90;
-    case "portrait_upside_down":
-      return 180;
-    default:
-      return 0;
-  }
+  return bodyTurn(orientation);
 }
 
 /** Places the raw frame so that, after `rotation`, it fills a screen of `screen` CSS pixels. */

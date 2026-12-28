@@ -51,8 +51,6 @@ export function mountDeviceViewer<V extends MountableViewer>(
     readonly onFrameListener: (listener: (() => void) | null) => void;
     readonly onUnavailable: (failure: DeviceViewerFailure) => void;
     readonly cancelInput?: (viewer: V) => void;
-    /** Desktop shells that see the end of a trackpad scroll (momentum included) report it here. */
-    readonly subscribeTrackpadScrollEnd?: (listener: () => void) => () => void;
     readonly ready: (context: {
       readonly viewer: V;
       readonly cancelTrackpad: () => void;
@@ -62,7 +60,6 @@ export function mountDeviceViewer<V extends MountableViewer>(
   const { viewerRef, interactionRef } = options;
   let disposed = false;
   let trackpad: ReturnType<typeof bindPhoneTrackpad> | null = null;
-  let stopTrackpadEnd: (() => void) | undefined;
   let mounted: DeviceViewerReady | null = null;
   const resize = () => {
     const { width, height } = host.getBoundingClientRect();
@@ -102,7 +99,6 @@ export function mountDeviceViewer<V extends MountableViewer>(
       options.onFrameListener(mounted.frame);
       mounted.frame();
       trackpad = bindPhoneTrackpad(canvas, interaction, mounted.pinch);
-      stopTrackpadEnd = options.subscribeTrackpadScrollEnd?.(() => trackpad?.endOrbit());
     },
     () => {
       if (!disposed) options.onUnavailable("load-failed");
@@ -110,7 +106,6 @@ export function mountDeviceViewer<V extends MountableViewer>(
   );
   return () => {
     disposed = true;
-    stopTrackpadEnd?.();
     trackpad?.dispose();
     mounted?.dispose?.();
     interactionRef.current?.end();

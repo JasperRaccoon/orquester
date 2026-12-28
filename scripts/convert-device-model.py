@@ -43,7 +43,7 @@ if Path(source).suffix.lower() in (".glb", ".gltf"):
 else:
     bpy.ops.wm.usd_import(filepath=source, import_materials=True)
 if "bodyNode" in model:
-    body = bpy.data.objects[model.get("accessoryNode", model["bodyNode"])]
+    body = bpy.data.objects[model["bodyNode"]]
     objects = [o for o in body.children_recursive if o.type == "MESH"]
     if body.type == "MESH":
         objects.append(body)

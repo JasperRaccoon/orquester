@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { AlertTriangle, Check, ChevronsUpDown, Loader2, Plus, Settings2, Smartphone, Tablet, TabletSmartphone, Unplug, WifiOff, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronsUpDown, Loader2, Plus, Settings2, Unplug, WifiOff, X } from "lucide-react";
 
 import type { DeviceFormFactor, DeviceLeaseSummary, DevicePlatform, DeviceProfile } from "@orquester/api";
 
@@ -32,11 +32,6 @@ export function PlatformGlyph({ platform, className }: { platform: DevicePlatfor
       <path d="M17.6 9.48l1.84-3.18a.38.38 0 00-.66-.38l-1.86 3.22a11.4 11.4 0 00-9.84 0L5.22 5.92a.38.38 0 10-.66.38L6.4 9.48A10.78 10.78 0 001 18h22a10.78 10.78 0 00-5.4-8.52zM7 15.25a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5zm10 0a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5z" />
     </svg>
   );
-}
-
-export function FormFactorIcon({ formFactor, size = 16, className }: { formFactor: DeviceFormFactor; size?: number; className?: string }) {
-  const Icon = formFactor === "tablet" ? Tablet : formFactor === "foldable" ? TabletSmartphone : Smartphone;
-  return <Icon size={size} strokeWidth={1.6} aria-hidden className={className} />;
 }
 
 function Spinner({ className }: { className?: string }) {

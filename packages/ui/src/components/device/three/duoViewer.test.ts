@@ -69,7 +69,6 @@ function fixture() {
           translate() {},
           rotate() {},
           drawImage,
-          getImageData: () => ({ data: new Uint8ClampedArray(8 * 8 * 4).fill(255) }),
         }),
       }),
     },
@@ -77,10 +76,6 @@ function fixture() {
   const canvas = new EventTarget() as HTMLCanvasElement;
   const viewer = createDuoViewer({
     canvas,
-    sources: {
-      1: { width: 1398, height: 2034 } as HTMLCanvasElement,
-      3: { width: 2007, height: 2853 } as HTMLCanvasElement,
-    },
     model: { id: "iphone-duo", url: "/duo.glb" },
     onUnavailable: mock.fn(),
     createRenderer: () => new FakeRenderer() as unknown as DeviceRenderer,
@@ -132,7 +127,26 @@ it("cancels loading and disposes a late model after unmount without installing o
   assert.equal(state.frames, 0);
 });
 
-it("uses the elected primary frame during handoff and never lets a stale fixed-panel feed overwrite it", async () => {
+it("places the phone by the first screen it learns, also when it was mounted before one", async () => {
+  // Where the frame's top left shows, on a phone held upright (the inner display then reads landscape).
+  const upright = { width: 2007, height: 2853, orientation: "landscape_left" as const, screenId: 3 };
+  const touched = async (...screens: (typeof upright | null)[]) => {
+    const { viewer } = fixture();
+    viewer.resize(700, 700, 1);
+    models.resolve({ asset: asset(), dispose() {} });
+    await Promise.resolve();
+    for (const screen of screens) viewer.setScreen(screen);
+    viewer.frameUpdated(3, { width: 2007, height: 2853 } as HTMLCanvasElement);
+    const point = viewer.screenPoint(0.35, 0.4);
+    viewer.dispose();
+    return point;
+  };
+  const expected = await touched(upright);
+  assert.ok(expected, "the point is on the display");
+  assert.deepEqual(await touched(null, upright), expected);
+});
+
+it("draws only a frame of the display the phone shows, never one left over from the other", async () => {
   const { viewer, drawImage } = fixture();
   const cover = {
     width: 1398,
@@ -142,20 +156,16 @@ it("uses the elected primary frame during handoff and never lets a stale fixed-p
     hingeAngle: 90,
   };
   viewer.setScreen(cover);
-  const primary = { width: 1398, height: 2034 } as HTMLCanvasElement;
-  viewer.frameUpdated(1, primary);
-  assert.equal(drawImage.mock.calls.at(-1)?.arguments[0], primary);
+  const closed = { width: 1398, height: 2034 } as HTMLCanvasElement;
+  viewer.frameUpdated(1, closed);
+  assert.equal(drawImage.mock.calls.at(-1)?.arguments[0], closed);
   const uploads = drawImage.mock.callCount();
-  viewer.frameUpdated(1);
-  assert.equal(drawImage.mock.callCount(), uploads);
-  viewer.frameUpdated(3, primary);
-  assert.equal(drawImage.mock.callCount(), uploads);
+  viewer.frameUpdated(3, closed);
   viewer.setScreen({ ...cover, width: 2007, height: 2853, screenId: 3 });
+  viewer.frameUpdated(3, closed);
+  assert.equal(drawImage.mock.callCount(), uploads);
   const inner = { width: 2007, height: 2853 } as HTMLCanvasElement;
   viewer.frameUpdated(3, inner);
   assert.equal(drawImage.mock.calls.at(-1)?.arguments[0], inner);
-  viewer.setScreen(cover);
-  viewer.frameUpdated(1);
-  assert.ok(drawImage.mock.callCount() > uploads + 1);
   viewer.dispose();
 });

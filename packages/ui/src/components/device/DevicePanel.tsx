@@ -23,6 +23,7 @@ import { DEVICE_PROFILES, deviceRoutes, isActiveDeviceLease, VPHONE_HOST_PREFIX,
 
 import { useBackClose } from "../../hooks/use-back-close";
 import { useIsDesktop } from "../../hooks/use-media-query";
+import { boxesErrorText } from "../../lib/boxes/errors";
 import { loadBoxOffers } from "../../lib/boxes/store";
 import { cn } from "../../lib/cn";
 import { readDevicePanelPrefs, writeDevicePanelPrefs } from "../../lib/devices/device-view-prefs";
@@ -44,12 +45,6 @@ const STREAM_HINTS: Readonly<Partial<Record<string, string>>> = {
   transport: "Connect to this server over HTTP (the web app, or a remote connection in the desktop app) to watch and drive it. Its actions still show below.",
   daemon: "The Orquester service still running is older than this app, so it can't show devices here yet. Quit it and start Orquester again, or connect over HTTP. Its actions still show below."
 };
-
-function errorText(err: unknown): string {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : "The request failed.";
-}
 
 /** A display tick for elapsed times (not a wait). */
 function useNow(active: boolean, intervalMs = 1000): number {
@@ -144,7 +139,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
     loadDeviceActions(api, activeId, abort.signal).then(
       () => setLogState({ leaseId: activeId, loading: false, error: null }),
       (err) => {
-        if (!abort.signal.aborted) setLogState({ leaseId: activeId, loading: false, error: errorText(err) });
+        if (!abort.signal.aborted) setLogState({ leaseId: activeId, loading: false, error: boxesErrorText(err) });
       }
     );
     return () => abort.abort();
@@ -178,7 +173,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
         if (replacing) void releaseDevice(api, replacing.id).catch(() => undefined);
       })
       .catch((err) => {
-        const text = errorText(err);
+        const text = boxesErrorText(err);
         if (replacing) setNotice({ text, tone: "danger" });
         else setPickError(text);
       })
@@ -193,7 +188,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
     setBusy(true);
     releaseDevice(api, leaseId, shutdown)
       .then(() => setNotice({ text: shutdown ? "Device powered off and released" : "Device released", tone: "info" }))
-      .catch((err) => setNotice({ text: errorText(err), tone: "danger" }))
+      .catch((err) => setNotice({ text: boxesErrorText(err), tone: "danger" }))
       .finally(() => setBusy(false));
   };
 
@@ -267,7 +262,6 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
           name={nameOf(view.lease)}
           agentName={agentName}
           sessionId={sessionId!}
-          visible
           layout={layout}
           actions={actions}
           logRows={logRows}

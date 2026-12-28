@@ -25,7 +25,7 @@ import { IOS_PHONE_SHAPE, type DeviceShapeProfile } from "./shapeProfile.ts";
 
 const SCREEN_HEIGHT = 2.2;
 
-function roundedPath(width: number, height: number, radius: number, path = new Shape()) {
+export function roundedPath(width: number, height: number, radius: number, path = new Shape()) {
   const x = -width / 2;
   const y = -height / 2;
   path.moveTo(x + radius, y);
@@ -47,8 +47,6 @@ export function phoneDisplayLayout(
 ) {
   const width = rawWidth || screen?.width || 900;
   const height = rawHeight || screen?.height || 1950;
-  const landscape =
-    screen?.orientation === "landscape_left" || screen?.orientation === "landscape_right";
   const rotation =
     screen?.orientation === "landscape_left"
       ? -Math.PI / 2
@@ -60,7 +58,6 @@ export function phoneDisplayLayout(
   return {
     aspect: Math.min(width, height) / Math.max(width, height),
     rotation,
-    landscape,
     rawLandscape: width > height,
   };
 }

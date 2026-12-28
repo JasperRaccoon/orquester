@@ -73,28 +73,6 @@ function fixture() {
   };
 }
 
-it("rejects incompatible accessories and releases an accessory that finishes after detaching", async () => {
-  const { viewer } = fixture();
-  const keyboard = {
-    id: "ipad-pro-13-m5-magic-keyboard",
-    modelId: "ipad-pro-13-m5",
-    url: "/keyboard.glb",
-  } as const;
-  viewer.setAccessory(keyboard);
-  assert.equal(models.pending.length, 0);
-  viewer.setModel({ id: "ipad-pro-13-m5", url: "/ipad.glb" });
-  viewer.setAccessory(keyboard);
-  viewer.setAccessory(null);
-  assert.equal(models.pending[1]!.signal.aborted, true);
-  const dispose = mock.fn();
-  const asset = new Group();
-  models.pending[1]!.resolve({ asset, dispose });
-  await Promise.resolve();
-  assert.equal(asset.parent, null);
-  assert.equal(dispose.mock.callCount(), 1);
-  viewer.dispose();
-});
-
 it("folds a foldable model to the reported hinge angle; a slab model ignores it", async () => {
   const { viewer, draw, onUnavailable } = fixture();
   viewer.setModel({ id: "galaxy-z-fold8", url: "/fold.glb" });

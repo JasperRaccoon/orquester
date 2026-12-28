@@ -249,7 +249,7 @@ describe("DevicePanel", () => {
         rotate: { ...rotate, onRotate: () => pressed.push("rotate") },
         screenshot: { enabled: true, pending: false, onShot: () => undefined },
         keyboard: { enabled: true, active: false, onToggle: () => undefined },
-        view: { mode: "flat", unavailable: null, enabled: true, onMode: () => undefined },
+        view: { mode: "flat", unavailable: null, onMode: () => undefined },
         more: { releasing: false, restarting: false, onRestartApp: () => pressed.push("restart"), onRelease: () => undefined, onPowerOff: () => undefined, onCopyKey: () => undefined }
       });
     await act(async () => root.render(toolbar({ enabled: true, reason: null })));

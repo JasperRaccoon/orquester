@@ -20,7 +20,6 @@ import {
   createDuoScene,
   duoDisplayKey,
   duoFrameMatches,
-  type DuoPanelId,
   type DuoHingeLeaf,
 } from "./duoScene.ts";
 import { loadDeviceModel } from "./modelScene.ts";
@@ -30,14 +29,15 @@ import { createDeviceMotion } from "./deviceMotion.ts";
 import { duoViewSnaps, nearestDuoView, type DuoRestFace } from "./duoSnap.ts";
 import { createRenderScheduler } from "./renderScheduler.ts";
 import type { DeviceRenderer, DeviceScreenSize } from "./types.ts";
-import { duoScreenSettled, type DuoPose } from "./duoControl.ts";
+import type { DuoPose } from "../stream/types.ts";
+import { duoScreenSettled, type DuoPanelId } from "./duoControl.ts";
 
 export interface DuoViewer {
   readonly setScreen: (screen: DeviceScreenSize | null) => void;
   readonly setHingePreview: (angle: number | null, pinch?: boolean) => void;
   readonly setInteractionActive: (active: boolean, mode?: "touch" | "orbit") => void;
   readonly rejectOrientation: () => void;
-  readonly frameUpdated: (panel: DuoPanelId, primary?: HTMLCanvasElement) => void;
+  readonly frameUpdated: (panel: DuoPanelId, source: HTMLCanvasElement) => void;
   readonly resize: (width: number, height: number, pixelRatio: number) => void;
   readonly screenPoint: (
     x: number,
@@ -64,7 +64,6 @@ function roomEnvironment(renderer: DeviceRenderer) {
 
 export function createDuoViewer(options: {
   canvas: HTMLCanvasElement;
-  sources: Record<DuoPanelId, HTMLCanvasElement>;
   model: DeviceModelSource;
   onUnavailable: () => void;
   onModelError?: (cause: unknown) => void;
@@ -123,8 +122,6 @@ export function createDuoViewer(options: {
   let model: ReturnType<typeof createDuoScene> | null = null;
   let screen: DeviceScreenSize | null = null;
   let readyKey = "";
-  let primaryKey = "";
-  let activationAt = 0;
   let disposed = false;
   let viewport = { width: 0, height: 0, ratio: 1 };
   let buffer = { width: 0, height: 0, ratio: 0 };
@@ -328,7 +325,6 @@ export function createDuoViewer(options: {
       const wasMoving = moving() || orbit.needsFrame();
       if (duoDisplayKey(screen) !== duoDisplayKey(next)) {
         readyKey = "";
-        activationAt = performance.now();
         model?.cancelInput();
       }
       const previous = screen;
@@ -402,7 +398,8 @@ export function createDuoViewer(options: {
         if (firstPose) angle = targetAngle;
         restFace = next?.screenId === 1 ? "cover" : physicalPose === "laptop" ? "right" : "inside";
         orbit.setPose(targetPresentation, performance.now(), firstPose);
-        firstPose = false;
+        // Without a screen the phone only waits: the first one to come places it.
+        firstPose = !next;
       } else if (
         next &&
         changedDisplay &&
@@ -473,31 +470,10 @@ export function createDuoViewer(options: {
       }
       scheduler.invalidate();
     },
-    frameUpdated(id, primary) {
-      if (disposed || screen?.screenId !== id) return;
-      const key = duoDisplayKey(screen);
-      // The elected native feed is authoritative during handoff. Fixed-panel
-      // encoders can retain an inactive blank until that surface changes again.
-      if (!primary && primaryKey === key) return;
-      const source = primary ?? options.sources[id];
-      if (!duoFrameMatches(source, screen)) return;
+    frameUpdated(id, source) {
+      if (disposed || screen?.screenId !== id || !duoFrameMatches(source, screen)) return;
       const surface = surfaces[id === 1 ? 0 : 1]!;
       const { context, canvas } = surface;
-      // Ignore native shutdown blanks only while waiting for an activation. Steady black application content remains valid.
-      if (!primary && !readyKey && performance.now() - activationAt < 1500) {
-        const probe = document.createElement("canvas");
-        probe.width = probe.height = 8;
-        const probeContext = probe.getContext("2d", { willReadFrequently: true });
-        if (probeContext) {
-          probeContext.drawImage(source, 0, 0, 8, 8);
-          if (
-            !probeContext
-              .getImageData(0, 0, 8, 8)
-              .data.some((value, index) => index % 4 !== 3 && value > 3)
-          )
-            return;
-        }
-      }
       context.save();
       context.fillStyle = "#080a10";
       context.fillRect(0, 0, canvas.width, canvas.height);
@@ -519,7 +495,6 @@ export function createDuoViewer(options: {
       context.restore();
       surface.texture.needsUpdate = true;
       readyKey = duoDisplayKey(screen);
-      if (primary) primaryKey = readyKey;
       scheduler.invalidate();
     },
     resize(width, height, ratio) {
@@ -574,7 +549,7 @@ export function createDuoViewer(options: {
         requestedOrientation = snap.orientation;
         options.onOrientationRequested(snap.orientation);
       }
-      orbit.reset(snap?.rotation ?? targetPresentation, performance.now());
+      orbit.setPose(snap?.rotation ?? targetPresentation, performance.now());
       applyPose();
       fit();
       scheduler.invalidate();

@@ -49,11 +49,12 @@ export function DeviceActionLog(props: {
   const stick = React.useRef(true);
   const maxHeight = props.maxHeight ?? 184;
 
-  // New rows keep the list pinned to the bottom unless the user scrolled up.
+  // New rows keep the list pinned to the bottom unless the user scrolled up; the drawn window is
+  // where the list really is (a reopened one starts at its top).
   React.useLayoutEffect(() => {
     const node = listRef.current;
-    if (!open || !node || !stick.current) return;
-    node.scrollTop = node.scrollHeight;
+    if (!open || !node) return;
+    if (stick.current) node.scrollTop = node.scrollHeight;
     setScroll({ top: node.scrollTop, height: node.clientHeight });
   }, [rows.length, open]);
 

@@ -17,14 +17,12 @@ const loadPhoneViewer = () =>
 export function DevicePhoneViewport(props: {
   readonly profile: DeviceShapeProfile;
   readonly modelId: DeviceModelId | null;
-  readonly keyboardAttached: boolean;
   readonly source: HTMLCanvasElement;
   readonly screen: DeviceScreenSize | null;
   readonly foldAngle: number | null;
   readonly onTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
   readonly onUnavailable: (failure: DeviceViewerFailure) => void;
   readonly bindings: DeviceViewerBindings;
-  readonly subscribeTrackpadScrollEnd?: (listener: () => void) => () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<PhoneViewer | null>(null);
@@ -32,7 +30,7 @@ export function DevicePhoneViewport(props: {
   const interactionRef = useRef<ReturnType<typeof createPhoneInteraction> | null>(null);
   const latest = useRef(props);
   latest.current = props;
-  const { source, foldAngle, screen, profile, modelId, keyboardAttached } = props;
+  const { source, foldAngle, screen, profile, modelId } = props;
 
   useEffect(() => {
     viewerRef.current?.setFoldAngle(foldAngle);
@@ -41,14 +39,10 @@ export function DevicePhoneViewport(props: {
   useEffect(() => {
     const registry = registryRef.current;
     interactionRef.current?.end();
-    if (registry) {
+    if (registry)
       viewerRef.current?.setModel(modelId ? registry.deviceModelSource(modelId) : null);
-      viewerRef.current?.setAccessory(
-        keyboardAttached ? registry.deviceKeyboardSource(modelId) : null,
-      );
-    }
     viewerRef.current?.setScreen(screen, profile);
-  }, [screen, profile, modelId, keyboardAttached]);
+  }, [screen, profile, modelId]);
 
   // The 3D viewer lives as long as its canvas and source; later prop changes are pushed above.
   useEffect(() => {
@@ -68,9 +62,6 @@ export function DevicePhoneViewport(props: {
             onModelError: (cause) => console.warn("Device 3D asset could not load", cause),
             profile: current.profile,
             model: current.modelId ? registry.deviceModelSource(current.modelId) : null,
-            accessory: current.keyboardAttached
-              ? registry.deviceKeyboardSource(current.modelId)
-              : null,
             foldAngle: current.foldAngle,
           });
         }),
@@ -82,8 +73,6 @@ export function DevicePhoneViewport(props: {
       onProjectReady: bindings.onProjectReady,
       onFrameListener: bindings.onFrameListener,
       onUnavailable: (failure) => latest.current.onUnavailable(failure),
-      subscribeTrackpadScrollEnd: (listener) =>
-        latest.current.subscribeTrackpadScrollEnd?.(listener) ?? (() => {}),
       ready: ({ viewer }) => {
         viewer.setScreen(latest.current.screen);
         return { frame: viewer.frameUpdated };

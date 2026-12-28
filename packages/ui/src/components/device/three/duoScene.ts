@@ -16,10 +16,10 @@ import {
   type PerspectiveCamera,
   type Texture,
 } from "three";
+import type { DuoPanelId } from "./duoControl.ts";
 import type { DuoRestFrame } from "./duoSnap.ts";
 import type { DeviceScreenSize } from "./types.ts";
 
-export type DuoPanelId = 1 | 3;
 export type DuoHingeLeaf = "left" | "right";
 export type DuoFrameLayout = { width: number; height: number };
 
