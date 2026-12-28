@@ -1,20 +1,19 @@
 /**
- * Agent chat — status labels, sidebar receding and context-window activity
- * selection.
+ * Agent chat — the status label, sidebar receding, the compaction phase,
+ * context-window activity selection and the gone-thread watch. The activity
+ * ladder is the daemon's (`activity-ladder.ts`).
  *
- * Ported from T3 Code (MIT): `packages/shared/src/agentAwareness.ts:76-113`
- * (the ladder and both race fallbacks), `apps/web/src/lib/contextWindow.ts`
+ * Ported in part from T3 Code (MIT): `apps/web/src/lib/contextWindow.ts`
  * (`deriveLatestContextWindowSnapshot`) and
- * `apps/web/src/components/Sidebar.logic.ts` (unread, recede).
- *
- * The ladder lives here **once**: this ladder, and no per-surface
- * variant of it. Every ambient surface reads it off `SessionSummary`.
+ * `apps/web/src/components/Sidebar.logic.ts` (recede).
  *
  * No React import.
  */
 
 import {
   SETTLED_TURN_STATES,
+  compactionMarkerState,
+  isCompactionActivity,
   promptCacheExpiryOf,
   type BackgroundLiveness,
   type ThreadActivityItem,
@@ -22,8 +21,6 @@ import {
   type ThreadTokenUsage,
   type TurnState
 } from "@orquester/api/agent-chat";
-
-import { compactionMarkerState, isCompactionActivity } from "./entries.logic";
 
 // ---------------------------------------------------------------------------
 // Recede

@@ -236,19 +236,14 @@ fn a_resolved_request_goes_as_a_pair() {
     assert!(!has(&kept, &asked) && !has(&kept, &answered));
 }
 
-/// "keeps the newest plan proposal only while nothing implemented it, with the deltas that hold its text"
+/// "keeps the newest plan proposal only while nothing implemented it"
 #[test]
 fn keeps_the_newest_plan_proposal_only_while_nothing_implemented_it() {
     let t = thread(15);
-    let plan = row("plan-2", "t-2", "turn.proposed.completed", json!({}));
-    let deltas = [
-        row("delta-a", "t-2", "turn.proposed.delta", json!({ "delta": "# Plan\n" })),
-        row("delta-b", "t-2", "turn.proposed.delta", json!({ "delta": "step one" })),
-    ];
-    let with_plan = insert(&t.items, 8, deltas.iter().cloned().chain([plan.clone()]));
+    let plan = row("plan-2", "t-2", "turn.proposed.completed", json!({ "planMarkdown": "# Plan\nstep one" }));
+    let with_plan = insert(&t.items, 8, [plan.clone()]);
     let open = trim(&t, &with_plan, every_row_below).unwrap();
     assert!(has(&open, &plan), "not implemented: the composer still offers it");
-    assert!(deltas.iter().all(|delta| has(&open, delta)), "its text streamed: its deltas stay with it");
     // The next turn's prompt implemented it: kept, the plan would read as not implemented.
     let implementing =
         prompt_with(3, json!({ "text": "PLEASE IMPLEMENT THIS PLAN:\n# Plan\nstep one", "createdAt": "2026-10-24T00:00:01.000Z" }));
@@ -256,7 +251,6 @@ fn keeps_the_newest_plan_proposal_only_while_nothing_implemented_it() {
         with_plan.iter().map(|item| if item.id() == "user:t-3" { implementing.clone() } else { item.clone() }).collect();
     let gone = trim(&t, &implemented, every_row_below).unwrap();
     assert!(!has(&gone, &plan) && !has(&gone, &implementing));
-    assert!(!deltas.iter().any(|delta| has(&gone, delta)));
 }
 
 /// "drops a call whole or keeps it whole"

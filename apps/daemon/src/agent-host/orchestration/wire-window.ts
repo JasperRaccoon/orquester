@@ -183,8 +183,8 @@ export function trimToWireWindow(
   }
   // The newest parent row of each kind and the newest parent message of each role — but
   // never a request row (the rule above decides those as a pair: a lone `*.requested` would
-  // reopen as pending on the client) nor a plan's streamed delta (it is read only with its
-  // plan, below).
+  // reopen as pending on the client) nor a proposal still streaming (the client draws
+  // only a completed one).
   const newest = new Set<ThreadItem>();
   const seen = new Set<string>();
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -205,8 +205,7 @@ export function trimToWireWindow(
   // The newest plan proposal is kept only while nothing implemented it: the client retires a
   // plan by the first later prompt that implements it, which a trimmed turn takes with it, and
   // a kept plan without it would offer "Implement" again. Implemented, it goes with its turn
-  // like any row; the composer then offers nothing, as it does for an implemented plan. A
-  // plan that streamed its text keeps its turn's deltas, which hold it.
+  // like any row; the composer then offers nothing, as it does for an implemented plan.
   for (const item of newest) {
     if (item.kind !== "activity" || item.activityKind !== PLAN_COMPLETED_KIND) continue;
     const implemented = items.some(
@@ -219,10 +218,6 @@ export function trimToWireWindow(
     );
     if (implemented) {
       newest.delete(item);
-    } else if (typeof asRecord(item.payload)?.planMarkdown !== "string") {
-      for (const delta of activities) {
-        if (delta.activityKind === PLAN_DELTA_KIND && delta.turnId === item.turnId) newest.add(delta);
-      }
     }
   }
   const isProtected = (item: ThreadItem): boolean => {

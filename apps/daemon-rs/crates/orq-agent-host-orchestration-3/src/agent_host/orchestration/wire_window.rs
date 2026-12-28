@@ -143,7 +143,7 @@ pub fn trim_to_wire_window(
     let resolved: HashSet<&str> =
         activities.iter().filter(|activity| activity.activity_kind.ends_with(".resolved")).filter_map(|activity| request_id_of(activity)).collect();
     // The newest parent row of each kind and the newest parent message of each role, but never a request row (the rule above decides those as a pair: a
-    // lone `*.requested` would reopen as pending on the client) nor a plan's streamed delta (it is read only with its plan, below).
+    // lone `*.requested` would reopen as pending on the client) nor a proposal still streaming (the client draws only a completed one).
     let mut newest: HashSet<RowId> = HashSet::new();
     let mut newest_plan = None;
     let (mut seen_kinds, mut seen_roles) = (HashSet::new(), HashSet::new());
@@ -171,7 +171,7 @@ pub fn trim_to_wire_window(
     }
     // The newest plan proposal is kept only while nothing implemented it: the client retires a plan by the first later prompt that implements it, which a
     // trimmed turn takes with it, and a kept plan without it would offer "Implement" again. Implemented, it goes with its turn like any row; the composer
-    // then offers nothing, as it does for an implemented plan. A plan that streamed its text keeps its turn's deltas, which hold it.
+    // then offers nothing, as it does for an implemented plan.
     if let Some(plan) = newest_plan {
         let implemented = items.iter().any(|other| {
             !owned_by_agent(other)
@@ -183,8 +183,6 @@ pub fn trim_to_wire_window(
         });
         if implemented {
             newest.remove(&activity_id(plan));
-        } else if json::get_str(&plan.payload, &["planMarkdown"]).is_none() {
-            newest.extend(activities.iter().filter(|delta| delta.activity_kind == PLAN_DELTA_KIND && delta.turn_id == plan.turn_id).map(activity_id));
         }
     }
     let is_protected = |item: &ThreadItem| {

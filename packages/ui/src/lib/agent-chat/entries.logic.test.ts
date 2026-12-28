@@ -42,11 +42,11 @@ describe("workLogEntryFromActivity", () => {
   it("promotes an Agent Profile switch as IDS (null = Global), never a name", () => {
     assert.deepEqual(
       workLogEntryFromActivity(activity("session.profile-changed", { profileId: "p-dev", previousProfileId: null })).profileSwitch,
-      { profileId: "p-dev", previousProfileId: null }
+      { profileId: "p-dev" }
     );
     assert.deepEqual(
       workLogEntryFromActivity(activity("session.profile-changed", { profileId: null, previousProfileId: "p-dev" })).profileSwitch,
-      { profileId: null, previousProfileId: "p-dev" }
+      { profileId: null }
     );
     assert.equal(workLogEntryFromActivity(activity("session.profile-changed", { profileId: 5 })).profileSwitch, undefined);
     assert.equal(workLogEntryFromActivity(activity("tool.completed", { profileId: "p-dev" })).profileSwitch, undefined);
@@ -61,7 +61,7 @@ describe("workLogEntryFromActivity", () => {
           previousAccountId: "acc-1"
         })
       ).accountSwitch,
-      { accountId: "acc-2", previousAccountId: "acc-1" }
+      { accountId: "acc-2" }
     );
     // The system identity is an EMPTY id, not an absent one.
     assert.deepEqual(
@@ -309,6 +309,7 @@ describe("a started call's own row", () => {
     const [, titled] = deriveWorkLogEntries([start, output]);
     assert.deepEqual([titled?.id, titled?.command, titled?.toolTitle, titled?.detail], [output.id, "npm test", "npm test", "PASS a.test.ts\n"]);
     // The same object on every derivation that names the same call, so a settled group's rows keep their memos.
+    assert.equal(deriveWorkLogEntries([start, output])[1], titled);
     // A chunk whose call has no row in the input is headed "Tool output" (its own summary), never with its text.
     const [orphan] = deriveWorkLogEntries([output]);
     assert.deepEqual([orphan?.command, orphan?.toolTitle, orphan && workEntryDisplayLabel(orphan)], [undefined, undefined, "Tool output"]);
@@ -438,19 +439,6 @@ describe("deriveTimelineEntriesFromItems", () => {
     assert.ok(!messageIds.includes("async-answer:r1"), "the answer renders as an activity row");
   });
 
-  it("folds a proposed plan out of the activity stream into its own entry", () => {
-    const projection = deriveTimelineEntriesFromItems(
-      [
-        activity("turn.proposed.delta", { delta: "# Plan\n" }, { turnId: "t1", createdAt: stamp(1) }),
-        activity("turn.proposed.completed", {}, { turnId: "t1", createdAt: stamp(2) })
-      ],
-      EMPTY_TIMELINE_PROJECTION
-    );
-    assert.equal(projection.proposedPlans.length, 1);
-    assert.equal(projection.proposedPlans[0]?.planMarkdown, "# Plan");
-    assert.equal(projection.proposedPlans[0]?.implementedAt, null);
-  });
-
   it("retires a proposal by the turn that implements it, not by a click", () => {
     const projection = deriveTimelineEntriesFromItems(
       [
@@ -470,11 +458,7 @@ describe("deriveTimelineEntriesFromItems", () => {
           { planMarkdown: "# Cut\n\nstep 1…", truncated: true },
           { id: "p-cut", createdAt: stamp(1) }
         ),
-        activity("turn.proposed.completed", { planMarkdown: "# Whole" }, { id: "p-whole", createdAt: stamp(2) }),
-        // Rebuilt from its deltas: the cut was some other field, and the row
-        // read back would carry no markdown to replace this one with.
-        activity("turn.proposed.delta", { delta: "# From deltas" }, { turnId: "t3", createdAt: stamp(3) }),
-        activity("turn.proposed.completed", { truncated: true }, { id: "p-deltas", turnId: "t3", createdAt: stamp(4) })
+        activity("turn.proposed.completed", { planMarkdown: "# Whole" }, { id: "p-whole", createdAt: stamp(2) })
       ],
       EMPTY_TIMELINE_PROJECTION
     );
@@ -482,8 +466,7 @@ describe("deriveTimelineEntriesFromItems", () => {
       projection.proposedPlans.map((plan) => [plan.id, plan.truncated === true]),
       [
         ["p-cut", true],
-        ["p-whole", false],
-        ["p-deltas", false]
+        ["p-whole", false]
       ]
     );
   });
@@ -812,25 +795,6 @@ describe("session tools", () => {
     assert.deepEqual(row({ ...marked("control_desktop"), result: { structuredContent: { closed: true, desktopId: "d2" } } }).desktopLink, { desktopId: "d2" });
     assert.equal(row({ toolName: "mcp__orquester__desktop_action", result: { structuredContent: { desktopRef } } }).desktopLink, undefined);
     assert.equal(row({ ...marked("desktop_action"), result: { structuredContent: { desktopRef: { ...desktopRef, desktopId: "../x" } } } }).desktopLink, undefined);
-  });
-
-  it("labels the visual-replies tools in words: a preview, and a render while it runs or when it failed", () => {
-    for (const [name, label, status] of [
-      ["html_preview", "Previewed HTML", "completed"],
-      ["html_render", "Rendered HTML", "failed"]
-    ] as const) {
-      const entry = workLogEntryFromActivity(
-        activity("tool.completed", {
-          itemType: "mcp_tool_call",
-          status,
-          title: "MCP tool call",
-          detail: `mcp__orquester__${name}: {"html":"<!doctype html>…"}`,
-          data: { toolName: `mcp__orquester__${name}`, sessionTool: { name } }
-        })
-      );
-      assert.equal(entry.sessionTool, name);
-      assert.equal(workEntryDisplayLabel(entry), label);
-    }
   });
 
   it("a gated call's row reads its toolApproval reference; an unmarked row never does", () => {
