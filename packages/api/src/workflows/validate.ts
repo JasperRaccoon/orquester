@@ -1,7 +1,8 @@
 // Automated workflows — validation. One function for the daemon (on every write), the
-// editor (continuously) and the MCP (`validate_workflow`). Errors block ENABLING, not saving — except
-// schema errors, which the daemon cannot store. Warnings (a secret in a prompt, untrusted trigger text
-// in a prompt) never block. Codes are stable: clients key help text and UI on them.
+// editor (continuously) and the MCP (`create_workflow` and `update_workflow` with `dryRun`). Errors block
+// ENABLING, not saving — except schema errors, which the daemon cannot store. Warnings (a secret in a
+// prompt, untrusted trigger text in a prompt) never block. Codes are stable: clients key help text and UI
+// on them.
 //
 // The definition is parsed piecewise — the record, then each node, then each edge — so one broken
 // block reports its own problem while every other block is still checked.
@@ -14,6 +15,7 @@ import {
   type WorkflowNode
 } from "@orquester/config";
 
+import { utf8ByteLength } from "../agent-chat/handoff.ts";
 import { UNSET_SUBWORKFLOW_ID } from "./block-types.ts";
 import { parseTemplate, templateReferences, hasTemplate, type TemplateReference } from "./expressions.ts";
 import { nodeTemplateFields } from "./fields.ts";
@@ -95,24 +97,6 @@ export interface ValidateWorkflowResult {
 /** True when any problem is an error (enabling is refused). */
 export function hasWorkflowErrors(problems: readonly WorkflowProblem[]): boolean {
   return problems.some((problem) => problem.severity === "error");
-}
-
-/** UTF-8 byte length without allocating. */
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const next = text.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i += 1;
-      } else bytes += 3;
-    } else bytes += 3;
-  }
-  return bytes;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -253,16 +237,14 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
   }
   const nodes: WorkflowNode[] = [];
   const allIds = new Set<string>();
-  const seenIds = new Set<string>();
-  const seenNames = new Map<string, string>();
+  const seenNames = new Set<string>();
   rawNodes.forEach((raw, index) => {
     const rawId = isRecord(raw) && typeof raw.id === "string" && raw.id.length > 0 ? raw.id : undefined;
     const rawName = isRecord(raw) && typeof raw.name === "string" ? raw.name : undefined;
     if (rawId !== undefined) {
-      if (seenIds.has(rawId)) {
+      if (allIds.has(rawId)) {
         push({ severity: "error", code: "duplicate_node_id", message: `Two blocks share the id "${rawId}"`, nodeId: rawId });
       }
-      seenIds.add(rawId);
       allIds.add(rawId);
     }
     if (rawName !== undefined && rawName.length > 0) {
@@ -274,7 +256,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
           nodeId: rawId,
           field: "name"
         });
-      } else seenNames.set(rawName, rawId ?? "");
+      } else seenNames.add(rawName);
       if (!WORKFLOW_NODE_NAME_PATTERN.test(rawName)) {
         push({
           severity: "error",
@@ -423,24 +405,16 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
   const backEdges = forwardBackEdges(forward);
   for (const cycle of findCycles(forward)) {
     const members = new Set(cycle);
-    const back = backEdges.find((edge) => members.has(edge.source) && members.has(edge.target));
+    // A whole cycle was walked depth first, so one of its edges led back to a block still on the path.
+    const back = backEdges.find((edge) => members.has(edge.source) && members.has(edge.target))!;
     const path = [...cycle, cycle[0]!].map(label).join(" → ");
-    push(
-      back
-        ? {
-            severity: "error",
-            code: "cycle",
-            message: `${label(back.source)} → ${label(back.target)} goes back to an earlier block (${path}): make it a loop edge with a limit (\`loop: { maxLoops: 1–${WORKFLOW_LIMITS.loops.max} }\`), or remove it`,
-            nodeId: back.target,
-            edgeId: back.id
-          }
-        : {
-            severity: "error",
-            code: "cycle",
-            message: `These blocks form a loop: ${path} — connections run one way; to repeat steps, make the connection back to the earlier block a loop edge with a limit`,
-            nodeId: cycle[0]
-          }
-    );
+    push({
+      severity: "error",
+      code: "cycle",
+      message: `${label(back.source)} → ${label(back.target)} goes back to an earlier block (${path}): make it a loop edge with a limit (\`loop: { maxLoops: 1–${WORKFLOW_LIMITS.loops.max} }\`), or remove it`,
+      nodeId: back.target,
+      edgeId: back.id
+    });
   }
   const handleEdgeCount = new Map<string, number>();
   for (const edge of edges) {

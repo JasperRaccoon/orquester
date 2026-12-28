@@ -1,8 +1,8 @@
 //! Port of packages/api/src/workflows/validate.ts
 //!
-//! Automated workflows, validation. One function for the daemon (on every write) and the MCP (`validate_workflow`).
-//! Errors block ENABLING, not saving, except schema errors, which the daemon cannot store. Warnings (a secret in a prompt,
-//! untrusted trigger text in a prompt) never block. Codes are stable: clients key help text and UI on them.
+//! Automated workflows, validation. One function for the daemon (on every write) and the MCP (`create_workflow` and
+//! `update_workflow` with `dryRun`). Errors block ENABLING, not saving, except schema errors, which the daemon cannot store.
+//! Warnings (a secret in a prompt, untrusted trigger text in a prompt) never block. Codes are stable: clients key help text and UI on them.
 //!
 //! The definition is parsed piecewise (the record, then each node, then each edge), so one broken block reports its own problem
 //! while every other block is still checked.
@@ -363,10 +363,12 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
     let back_edges = forward_back_edges(forward.nodes(), forward.edges());
     for cycle in find_cycles(&forward) {
         let members: HashSet<&str> = cycle.iter().map(String::as_str).collect();
+        // A whole cycle was walked depth first, so one of its edges led back to a block still on the path.
         let back = back_edges.iter().find(|edge| members.contains(edge.source.as_str()) && members.contains(edge.target.as_str()));
+        let Some(back) = back else { continue };
         let path = cycle.iter().chain(cycle.first()).map(|id| label(&by_id, id)).collect::<Vec<_>>().join(" → ");
-        problems.push(match back {
-            Some(back) => error(
+        problems.push(
+            error(
                 "cycle",
                 format!(
                     "{} → {} goes back to an earlier block ({path}): make it a loop edge with a limit (`loop: {{ maxLoops: 1–{} }}`), or remove it",
@@ -377,14 +379,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
             )
             .node(back.target.as_str())
             .edge(back.id.as_str()),
-            None => error(
-                "cycle",
-                format!(
-                    "These blocks form a loop: {path} — connections run one way; to repeat steps, make the connection back to the earlier block a loop edge with a limit"
-                ),
-            )
-            .node(cycle.first().map(String::as_str)),
-        });
+        );
     }
     let mut handle_edge_count: HashMap<(&str, &str), usize> = HashMap::new();
     for edge in &edges {
