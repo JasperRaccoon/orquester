@@ -10,7 +10,7 @@ Only what the ACP adapters use is here: the roots listed in `trim.mjs`, and the 
 |---|---|---|
 | `meta.ts` | `ACP_PROTOCOL_VERSION` | `meta.unstable.json`, then `trim.mjs` |
 | `schema.ts` | One type alias per kept `$defs` entry, alphabetical | `schema.unstable.json`, then `trim.mjs` |
-| `xai.ts` | The `x.ai/*` extension surface: method names in both spellings, a catalog with an `observed` flag per entry, and the payload types | **hand-written** from the captures + T3 Code |
+| `xai.ts` | The `x.ai/*` extension surface: method names in both spellings, with what the captures showed of each, and the payload types | **hand-written** from the captures + T3 Code |
 | `trim.mjs` | The roots, and the filter that writes `meta.ts` and `schema.ts` from the generator's full output | hand-written |
 
 ## Source and ref
@@ -58,14 +58,13 @@ To use a type that is not here, add it to `ROOTS` and repeat from step 5. For v0
 `schema.ts` and `meta.ts` are also in this repository's history: `git show 0cbae3120:<path>`.
 
 `xai.ts` is **not** regenerable — xAI publishes no schema. Re-derive it from a fresh capture and
-keep the `observed` / `observedSpelling` / `observedWrapped` flags honest: `observed: false` means
-"T3 registers it, we have never seen it", and nothing should depend on such an entry.
+say so in the comment of a method T3 registers and no capture shows: nothing should depend on one.
 
 ## Using it
 
 The types describe what the adapters read; they validate nothing. A method or an update that has no
 type here still arrives, and must take the documented fallback (surface it plus a `runtime.warning`),
-never silent loss. `XAI_EXTENSION_CATALOG` lists the `x.ai/*` methods seen in the captures.
+never silent loss.
 
 Read `../../../../../../test/fixtures/grok/README.md` ("Protocol observations") before writing the
 client. Several of the shapes here are advertised by the protocol but never used by Grok, and

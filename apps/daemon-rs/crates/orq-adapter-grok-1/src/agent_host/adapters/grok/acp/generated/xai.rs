@@ -15,7 +15,11 @@ pub fn xai_method_spellings(bare: &str) -> [String; 2] {
 /// The type of [`XAI_EXTENSION_REQUESTS`].
 #[derive(Clone, Copy, Debug)]
 pub struct XaiExtensionRequests {
+    /// Only fires when `GROK_ASK_USER_QUESTION=1` is in the child environment. A question carries no
+    /// `id`, so answers must be keyed by question text.
     pub ask_user_question: &'static str,
+    /// Fires when the model calls the `exit_plan_mode` tool. `planContent` was populated with the full
+    /// plan markdown.
     pub exit_plan_mode: &'static str,
 }
 /// Agent -> client extension REQUESTS (they expect a JSON-RPC result).
@@ -27,36 +31,59 @@ pub const XAI_EXTENSION_REQUESTS: XaiExtensionRequests = XaiExtensionRequests {
 /// The type of [`XAI_EXTENSION_NOTIFICATIONS`].
 #[derive(Clone, Copy, Debug)]
 pub struct XaiExtensionNotifications {
-    /// Races the `session/prompt` RPC; carries the authoritative stop reason.
+    /// Races the `session/prompt` RPC; carries the authoritative stop reason. Always arrived 1-3 ms
+    /// BEFORE the RPC's result, never instead of it.
     pub prompt_complete: &'static str,
-    /// Live private session events (see `XaiSessionUpdate`).
+    /// Live private session events (see `XaiSessionUpdate`). A subagent's child session speaks on it
+    /// too, under the child's own sessionId. `retry_state` and `compaction_checkpoint` were read off
+    /// 1.0.3 sessions and are named by the 1.0.34 binary (observations 57-58).
     pub session_notification: &'static str,
-    /// The same payload shape as `session_notification`, used only during `session/load` replay.
+    /// The same payload shape as `session_notification`, used only for `_meta.isReplay` frames during
+    /// `session/load`.
     pub session_update: &'static str,
-    /// A `{sessionId, update, _meta}` frame of its own when a shell command — or
-    /// a monitor — is backgrounded.
+    /// A `{sessionId, update, _meta}` frame of its own when a shell command, or a monitor, is
+    /// backgrounded. Ties `tool_call_id` to `task_id`, and names the on-disk `output_file`. A
+    /// monitor's also carries `monitor_description`. Never sent for a subagent.
     pub task_backgrounded: &'static str,
-    /// A background shell's or monitor's end, as its own `{sessionId, update,
-    /// _meta}` frame: `update.task_snapshot` is the task's final state (fixtures
-    /// README observation 39). Never sent for a subagent.
+    /// A background shell's or monitor's end: `{update: {sessionUpdate, task_snapshot, will_wake}}`,
+    /// the snapshot with its final output, exit_code, signal and explicitly_killed (observation 39).
+    /// Sent in the session that owns the task: a subagent's own shell ends in the child's. Never sent
+    /// for a subagent.
     pub task_completed: &'static str,
-    /// One line a monitor's command printed, as its own frame (observation 41).
+    /// One line a monitor's command printed: `{update: {sessionUpdate, task_id, description,
+    /// event_text}}` (observation 41). The CLI then wakes the agent with it as a prompt of its own.
     pub monitor_event: &'static str,
-    /// The scheduler's own reports (`/loop`, `scheduler_create`), each a
-    /// `{sessionId, update, _meta}` frame of its own (fixture 29, observation 52):
-    /// a scheduled prompt created, fired — naming the subagent its fire runs in —
-    /// and deleted.
+    /// A scheduled prompt (`/loop`, `scheduler_create`) created: `{update: {sessionUpdate, task_id,
+    /// prompt, human_schedule, next_fire_at}}`; `_meta` adds `x.ai/schedulerGeneration` and
+    /// `x.ai/schedulerRevision` (fixture 29, observation 52).
     pub scheduled_task_created: &'static str,
+    /// One fire of it: the same fields and `subagent_id`, the detached background subagent the CLI
+    /// spawns itself to run it; its `subagent_spawned` follows (fixture 29).
     pub scheduled_task_fired: &'static str,
+    /// `{update: {sessionUpdate, task_id, reason}}`, `reason: "deleted"` after `scheduler_delete`
+    /// (fixture 29). Expiry after seven days is read off the docs, not captured.
     pub scheduled_task_deleted: &'static str,
+    /// A `SessionModelState`, identical in shape to `initialize`'s `_meta.modelState`.
     pub models_update: &'static str,
+    /// Server-pushed product settings: tips, announcements, campaigns, gating, permission_mode
+    /// (observed null).
     pub settings_update: &'static str,
+    /// Marketing announcements keyed by `gen`. Never surface these in the timeline.
     pub announcements_update: &'static str,
+    /// DANGER: echoes every configured MCP server INCLUDING its env values, i.e. the host's real
+    /// credentials. Must never be written to raw.ndjson unredacted.
     pub mcp_servers_updated: &'static str,
+    /// `{total, connected, sessionId}` while MCP servers boot after `session/new`.
     pub mcp_init_progress: &'static str,
+    /// `{sessionId, name, source, status, reason, tools}`.
     pub mcp_server_status: &'static str,
+    /// `{sessionId, mcpToolCount, elapsedMs}`. Fires AFTER the first turn may already have completed.
     pub mcp_initialized: &'static str,
+    /// The prompt queue: how a steering prompt is visible before it starts running. A client's prompt
+    /// is listed in `entries` before it runs; a prompt the CLI starts on its own (a wake:
+    /// subagent-completed-*, task-completed-*, notifications-*) appears only as `runningPromptId`.
     pub queue_changed: &'static str,
+    /// `{upserted: SessionRow\[], removed: \[]}` with activity working|idle and a resident flag.
     pub sessions_changed: &'static str,
 }
 /// Agent -> client extension NOTIFICATIONS (no result).
@@ -82,195 +109,6 @@ pub const XAI_EXTENSION_NOTIFICATIONS: XaiExtensionNotifications = XaiExtensionN
 };
 
 rt::string_enum! {
-    /// Whether an extension expects a JSON-RPC result.
-    pub enum XaiExtensionKind { Request = "request", Notification = "notification" }
-}
-rt::string_enum! {
-    /// The spelling the CLI used.
-    pub enum XaiObservedSpelling { Bare = "bare", Underscore = "underscore" }
-}
-
-/// One row of [`XAI_EXTENSION_CATALOG`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct XaiExtensionEntry {
-    /// The bare spelling; `_` + this is the other legal spelling.
-    pub method: &'static str,
-    pub kind: XaiExtensionKind,
-    /// True when this build's capture actually contains the frame.
-    pub observed: bool,
-    /// The spelling the CLI actually used, when we saw it.
-    pub observed_spelling: Option<XaiObservedSpelling>,
-    /// True when params were seen wrapped as `{ method, params }`. Never observed on
-    /// 1.0.34 — every frame arrived unwrapped — but T3 unwraps defensively and so must we.
-    pub observed_wrapped: bool,
-    pub note: &'static str,
-}
-
-/// The extension surface: every method, and what the captures showed of it.
-pub const XAI_EXTENSION_CATALOG: &[XaiExtensionEntry] = &[
-    XaiExtensionEntry {
-        method: "x.ai/exit_plan_mode",
-        kind: XaiExtensionKind::Request,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Fires when the model calls the `exit_plan_mode` tool. `planContent` was populated with the full plan markdown.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/ask_user_question",
-        kind: XaiExtensionKind::Request,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Only fires when GROK_ASK_USER_QUESTION=1 is in the child environment. Question carries no `id`, so answers must be keyed by question text.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/session/prompt_complete",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Always arrived 1-3 ms BEFORE the session/prompt result, never instead of it.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/session_notification",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "The private live event channel. Carries turn_completed, response_completed, hook_*, pending_interaction, background_tasks, tool_call_delta_chunk, model_changed, auto_compact_completed, last_turn_summary, session_summary_generated, (2026-09-25) subagent_spawned / subagent_progress / subagent_finished, (2026-09-26) goal_updated, and — read off 1.0.3 sessions, named by the 1.0.34 binary — retry_state and compaction_checkpoint (README 57-58). A subagent's child session speaks on it too, under the child's own sessionId.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/session/update",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Same payload as session_notification but used only for `_meta.isReplay` frames during session/load.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/task_backgrounded",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Its own method rather than a session_notification variant. Ties tool_call_id to task_id, and names the on-disk output_file. A monitor's also carries monitor_description. Never sent for a subagent.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/task_completed",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: task_completed, task_snapshot, will_wake } } — a background shell's or monitor's end, with its final output, exit_code, signal and explicitly_killed. Sent in the session that owns the task (a subagent's own shell ends in the child's session).",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/monitor_event",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: monitor_event, task_id, description, event_text } } — one line of a monitor's output; the CLI then wakes the agent with it as a prompt of its own.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/scheduled_task_created",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: scheduled_task_created, task_id, prompt, human_schedule, next_fire_at } } — a scheduled prompt (`/loop`, `scheduler_create`) created; `_meta` adds `x.ai/schedulerGeneration` and `x.ai/schedulerRevision` (fixture 29).",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/scheduled_task_fired",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: scheduled_task_fired, task_id, prompt, human_schedule, next_fire_at, subagent_id } } — one fire, run in a detached background subagent the CLI spawns itself; its `subagent_spawned` follows (fixture 29).",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/scheduled_task_deleted",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ update: { sessionUpdate: scheduled_task_deleted, task_id, reason } } — `reason: \"deleted\"` after `scheduler_delete` (fixture 29); expiry after seven days is read off the docs, not captured.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/models/update",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "A SessionModelState, identical in shape to initialize._meta.modelState.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/settings/update",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Server-pushed product settings: tips, announcements, campaigns, gating, permission_mode (observed null).",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/announcements/update",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "Marketing announcements keyed by `gen`. Never surface these in the timeline.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/mcp/servers_updated",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "DANGER: echoes every configured MCP server INCLUDING its env values, i.e. the host's real credentials. Must never be written to raw.ndjson unredacted.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/mcp/init_progress",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ total, connected, sessionId } while MCP servers boot after session/new.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/mcp/server_status",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ sessionId, name, source, status, reason, tools }.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/mcp_initialized",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ sessionId, mcpToolCount, elapsedMs } — fires AFTER the first turn may already have completed.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/queue/changed",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "The prompt queue. This is how a steering prompt is visible before it starts running. A client's prompt is listed in `entries` before it runs; a prompt the CLI starts on its own (a wake: subagent-completed-*, task-completed-*, notifications-*) appears only as `runningPromptId`.",
-    },
-    XaiExtensionEntry {
-        method: "x.ai/sessions/changed",
-        kind: XaiExtensionKind::Notification,
-        observed: true,
-        observed_spelling: Some(XaiObservedSpelling::Underscore),
-        observed_wrapped: false,
-        note: "{ upserted: SessionRow[], removed: [] } with activity working|idle and a resident flag.",
-    },
-];
-
-rt::string_enum! {
     /// `XaiAskUserQuestionParams.mode`.
     pub enum XaiAskUserQuestionParamsMode {
         Default = "default",
@@ -285,7 +123,7 @@ impl Default for XaiAskUserQuestionParamsMode {
 }
 
 /// `x.ai/ask_user_question` params. Observed verbatim on 1.0.34 (gated behind
-/// `GROK_ASK_USER_QUESTION=1`); see the catalog entry above and README 16.
+/// `GROK_ASK_USER_QUESTION=1`); see README 16.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct XaiAskUserQuestionParams {

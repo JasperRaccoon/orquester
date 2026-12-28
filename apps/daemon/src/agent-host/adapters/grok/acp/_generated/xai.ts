@@ -5,8 +5,8 @@
 // `apps/daemon/test/fixtures/grok/` (CLI 1.0.34: 2026-09-21, and the subagent,
 // background-task and monitor captures of 2026-09-25) or is registered by T3 Code
 // and kept here so the adapter tolerates it if this CLI starts sending it.
-// `observed: false` means "T3 registers it, we never saw it" — treat those as
-// speculative and do not build behaviour that *requires* them.
+// Every method below was observed, always in the underscore spelling and with its
+// params unwrapped; T3 also accepts them wrapped as `{ method, params }`.
 //
 // See ../../../../../test/fixtures/grok/README.md ("Protocol observations").
 
@@ -25,237 +25,107 @@ export function xaiMethodSpellings(bare: string): readonly [string, string] {
 
 /** Agent -> client extension REQUESTS (they expect a JSON-RPC result). */
 export const XAI_EXTENSION_REQUESTS = {
+  /**
+   * Only fires when `GROK_ASK_USER_QUESTION=1` is in the child environment. A question carries no
+   * `id`, so answers must be keyed by question text.
+   */
   ask_user_question: "x.ai/ask_user_question",
+  /**
+   * Fires when the model calls the `exit_plan_mode` tool. `planContent` was populated with the full
+   * plan markdown.
+   */
   exit_plan_mode: "x.ai/exit_plan_mode",
 } as const;
 
 /** Agent -> client extension NOTIFICATIONS (no result). */
 export const XAI_EXTENSION_NOTIFICATIONS = {
-  /** Races the `session/prompt` RPC; carries the authoritative stop reason. */
+  /**
+   * Races the `session/prompt` RPC; carries the authoritative stop reason. Always arrived 1-3 ms
+   * BEFORE the RPC's result, never instead of it.
+   */
   prompt_complete: "x.ai/session/prompt_complete",
-  /** Live private session events (see `XaiSessionUpdate`). */
+  /**
+   * Live private session events (see `XaiSessionUpdate`). A subagent's child session speaks on it
+   * too, under the child's own sessionId. `retry_state` and `compaction_checkpoint` were read off
+   * 1.0.3 sessions and are named by the 1.0.34 binary (observations 57-58).
+   */
   session_notification: "x.ai/session_notification",
-  /** The same payload shape as `session_notification`, used only during `session/load` replay. */
+  /**
+   * The same payload shape as `session_notification`, used only for `_meta.isReplay` frames during
+   * `session/load`.
+   */
   session_update: "x.ai/session/update",
   /**
-   * A `{sessionId, update, _meta}` frame of its own when a shell command — or
-   * a monitor — is backgrounded.
+   * A `{sessionId, update, _meta}` frame of its own when a shell command, or a monitor, is
+   * backgrounded. Ties `tool_call_id` to `task_id`, and names the on-disk `output_file`. A
+   * monitor's also carries `monitor_description`. Never sent for a subagent.
    */
   task_backgrounded: "x.ai/task_backgrounded",
   /**
-   * A background shell's or monitor's end, as its own `{sessionId, update,
-   * _meta}` frame: `update.task_snapshot` is the task's final state (fixtures
-   * README observation 39). Never sent for a subagent.
+   * A background shell's or monitor's end: `{update: {sessionUpdate, task_snapshot, will_wake}}`,
+   * the snapshot with its final output, exit_code, signal and explicitly_killed (observation 39).
+   * Sent in the session that owns the task: a subagent's own shell ends in the child's. Never sent
+   * for a subagent.
    */
   task_completed: "x.ai/task_completed",
-  /** One line a monitor's command printed, as its own frame (observation 41). */
+  /**
+   * One line a monitor's command printed: `{update: {sessionUpdate, task_id, description,
+   * event_text}}` (observation 41). The CLI then wakes the agent with it as a prompt of its own.
+   */
   monitor_event: "x.ai/monitor_event",
   /**
-   * The scheduler's own reports (`/loop`, `scheduler_create`), each a
-   * `{sessionId, update, _meta}` frame of its own (fixture 29, observation 52):
-   * a scheduled prompt created, fired — naming the subagent its fire runs in —
-   * and deleted.
+   * A scheduled prompt (`/loop`, `scheduler_create`) created: `{update: {sessionUpdate, task_id,
+   * prompt, human_schedule, next_fire_at}}`; `_meta` adds `x.ai/schedulerGeneration` and
+   * `x.ai/schedulerRevision` (fixture 29, observation 52).
    */
   scheduled_task_created: "x.ai/scheduled_task_created",
+  /**
+   * One fire of it: the same fields and `subagent_id`, the detached background subagent the CLI
+   * spawns itself to run it; its `subagent_spawned` follows (fixture 29).
+   */
   scheduled_task_fired: "x.ai/scheduled_task_fired",
+  /**
+   * `{update: {sessionUpdate, task_id, reason}}`, `reason: "deleted"` after `scheduler_delete`
+   * (fixture 29). Expiry after seven days is read off the docs, not captured.
+   */
   scheduled_task_deleted: "x.ai/scheduled_task_deleted",
+  /** A `SessionModelState`, identical in shape to `initialize`'s `_meta.modelState`. */
   models_update: "x.ai/models/update",
+  /**
+   * Server-pushed product settings: tips, announcements, campaigns, gating, permission_mode
+   * (observed null).
+   */
   settings_update: "x.ai/settings/update",
+  /** Marketing announcements keyed by `gen`. Never surface these in the timeline. */
   announcements_update: "x.ai/announcements/update",
+  /**
+   * DANGER: echoes every configured MCP server INCLUDING its env values, i.e. the host's real
+   * credentials. Must never be written to raw.ndjson unredacted.
+   */
   mcp_servers_updated: "x.ai/mcp/servers_updated",
+  /** `{total, connected, sessionId}` while MCP servers boot after `session/new`. */
   mcp_init_progress: "x.ai/mcp/init_progress",
+  /** `{sessionId, name, source, status, reason, tools}`. */
   mcp_server_status: "x.ai/mcp/server_status",
+  /**
+   * `{sessionId, mcpToolCount, elapsedMs}`. Fires AFTER the first turn may already have completed.
+   */
   mcp_initialized: "x.ai/mcp_initialized",
+  /**
+   * The prompt queue: how a steering prompt is visible before it starts running. A client's prompt
+   * is listed in `entries` before it runs; a prompt the CLI starts on its own (a wake:
+   * subagent-completed-*, task-completed-*, notifications-*) appears only as `runningPromptId`.
+   */
   queue_changed: "x.ai/queue/changed",
+  /** `{upserted: SessionRow[], removed: []}` with activity working|idle and a resident flag. */
   sessions_changed: "x.ai/sessions/changed",
 } as const;
-
-/* ------------------------------------------------------------- the catalog */
-
-export interface XaiExtensionEntry {
-  /** The bare spelling; `_` + this is the other legal spelling. */
-  readonly method: string;
-  readonly kind: "request" | "notification";
-  /** True when this build's capture actually contains the frame. */
-  readonly observed: boolean;
-  /** The spelling the CLI actually used, when we saw it. */
-  readonly observedSpelling: "bare" | "underscore" | null;
-  /**
-   * True when params were seen wrapped as `{ method, params }`. Never observed on
-   * 1.0.34 — every frame arrived unwrapped — but T3 unwraps defensively and so must we.
-   */
-  readonly observedWrapped: boolean;
-  readonly note: string;
-}
-
-export const XAI_EXTENSION_CATALOG: ReadonlyArray<XaiExtensionEntry> = [
-  {
-    method: "x.ai/exit_plan_mode",
-    kind: "request",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "Fires when the model calls the `exit_plan_mode` tool. `planContent` was populated with the full plan markdown.",
-  },
-  {
-    method: "x.ai/ask_user_question",
-    kind: "request",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "Only fires when GROK_ASK_USER_QUESTION=1 is in the child environment. Question carries no `id`, so answers must be keyed by question text.",
-  },
-  {
-    method: "x.ai/session/prompt_complete",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "Always arrived 1-3 ms BEFORE the session/prompt result, never instead of it.",
-  },
-  {
-    method: "x.ai/session_notification",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "The private live event channel. Carries turn_completed, response_completed, hook_*, pending_interaction, background_tasks, tool_call_delta_chunk, model_changed, auto_compact_completed, last_turn_summary, session_summary_generated, (2026-09-25) subagent_spawned / subagent_progress / subagent_finished, (2026-09-26) goal_updated, and — read off 1.0.3 sessions, named by the 1.0.34 binary — retry_state and compaction_checkpoint (README 57-58). A subagent's child session speaks on it too, under the child's own sessionId.",
-  },
-  {
-    method: "x.ai/session/update",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "Same payload as session_notification but used only for `_meta.isReplay` frames during session/load.",
-  },
-  {
-    method: "x.ai/task_backgrounded",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "Its own method rather than a session_notification variant. Ties tool_call_id to task_id, and names the on-disk output_file. A monitor's also carries monitor_description. Never sent for a subagent.",
-  },
-  {
-    method: "x.ai/task_completed",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ update: { sessionUpdate: task_completed, task_snapshot, will_wake } } — a background shell's or monitor's end, with its final output, exit_code, signal and explicitly_killed. Sent in the session that owns the task (a subagent's own shell ends in the child's session).",
-  },
-  {
-    method: "x.ai/monitor_event",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ update: { sessionUpdate: monitor_event, task_id, description, event_text } } — one line of a monitor's output; the CLI then wakes the agent with it as a prompt of its own.",
-  },
-  {
-    method: "x.ai/scheduled_task_created",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ update: { sessionUpdate: scheduled_task_created, task_id, prompt, human_schedule, next_fire_at } } — a scheduled prompt (`/loop`, `scheduler_create`) created; `_meta` adds `x.ai/schedulerGeneration` and `x.ai/schedulerRevision` (fixture 29).",
-  },
-  {
-    method: "x.ai/scheduled_task_fired",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ update: { sessionUpdate: scheduled_task_fired, task_id, prompt, human_schedule, next_fire_at, subagent_id } } — one fire, run in a detached background subagent the CLI spawns itself; its `subagent_spawned` follows (fixture 29).",
-  },
-  {
-    method: "x.ai/scheduled_task_deleted",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ update: { sessionUpdate: scheduled_task_deleted, task_id, reason } } — `reason: \"deleted\"` after `scheduler_delete` (fixture 29); expiry after seven days is read off the docs, not captured.",
-  },
-  {
-    method: "x.ai/models/update",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "A SessionModelState, identical in shape to initialize._meta.modelState.",
-  },
-  {
-    method: "x.ai/settings/update",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "Server-pushed product settings: tips, announcements, campaigns, gating, permission_mode (observed null).",
-  },
-  {
-    method: "x.ai/announcements/update",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "Marketing announcements keyed by `gen`. Never surface these in the timeline.",
-  },
-  {
-    method: "x.ai/mcp/servers_updated",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "DANGER: echoes every configured MCP server INCLUDING its env values, i.e. the host's real credentials. Must never be written to raw.ndjson unredacted.",
-  },
-  {
-    method: "x.ai/mcp/init_progress",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ total, connected, sessionId } while MCP servers boot after session/new.",
-  },
-  {
-    method: "x.ai/mcp/server_status",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ sessionId, name, source, status, reason, tools }.",
-  },
-  {
-    method: "x.ai/mcp_initialized",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ sessionId, mcpToolCount, elapsedMs } — fires AFTER the first turn may already have completed.",
-  },
-  {
-    method: "x.ai/queue/changed",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "The prompt queue. This is how a steering prompt is visible before it starts running. A client's prompt is listed in `entries` before it runs; a prompt the CLI starts on its own (a wake: subagent-completed-*, task-completed-*, notifications-*) appears only as `runningPromptId`.",
-  },
-  {
-    method: "x.ai/sessions/changed",
-    kind: "notification",
-    observed: true,
-    observedSpelling: "underscore",
-    observedWrapped: false,
-    note: "{ upserted: SessionRow[], removed: [] } with activity working|idle and a resident flag.",
-  },
-];
 
 /* -------------------------------------------------------------- the shapes */
 
 /**
  * `x.ai/ask_user_question` params. Observed verbatim on 1.0.34 (gated behind
- * `GROK_ASK_USER_QUESTION=1`); see the catalog entry above and README 16.
+ * `GROK_ASK_USER_QUESTION=1`); see README 16.
  */
 export interface XaiAskUserQuestionParams {
   readonly sessionId: SessionId;

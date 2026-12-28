@@ -138,7 +138,6 @@ function declare(name, d) {
 }
 
 const constOf = (f, name) => { const d = sources[f].statements.filter(ts.isVariableStatement).flatMap(s => [...s.declarationList.declarations].map(d => [s, d])).find(([, d]) => d.name.text === name); let e = d[1].initializer; while (ts.isAsExpression(e)) e = e.expression; return { doc: docs(d[0]), e }; };
-const rust = e => e.kind === K.NullKeyword ? null : e.kind === K.TrueKeyword ? "true" : e.kind === K.FalseKeyword ? "false" : ts.isStringLiteral(e) ? JSON.stringify(e.text) : (() => { throw new Error(e.getText()); })();
 const str = s => JSON.stringify(s);
 function names(f, name) { // `{ key: "method" } as const`
   const { doc, e } = constOf(f, name), type = pascal(name.toLowerCase()), ps = [...e.properties];
@@ -161,11 +160,5 @@ write("schema", "");
 
 push(`/// Every extension method may exist in a bare (\`x.ai/…\`) and an underscore-prefixed (\`_x.ai/…\`) spelling. Dispatch is an exact\n/// string match, so BOTH must be registered for each entry.\npub fn xai_method_spellings(bare: &str) -> [String; 2] {\n    [bare.to_owned(), format!("_{bare}")]\n}\n`);
 names("xai", "XAI_EXTENSION_REQUESTS"); names("xai", "XAI_EXTENSION_NOTIFICATIONS");
-{
-  const d = declared.get("XaiExtensionEntry"), doc = k => docs(d.members.find(m => keyOf(m) === k), "    ");
-  push(`rt::string_enum! {\n    /// Whether an extension expects a JSON-RPC result.\n    pub enum XaiExtensionKind { Request = "request", Notification = "notification" }\n}\nrt::string_enum! {\n    /// The spelling the CLI used.\n    pub enum XaiObservedSpelling { Bare = "bare", Underscore = "underscore" }\n}\n\n/// One row of [\`XAI_EXTENSION_CATALOG\`].\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct XaiExtensionEntry {\n${doc("method")}    pub method: &'static str,\n    pub kind: XaiExtensionKind,\n${doc("observed")}    pub observed: bool,\n${doc("observedSpelling")}    pub observed_spelling: Option<XaiObservedSpelling>,\n${doc("observedWrapped")}    pub observed_wrapped: bool,\n    pub note: &'static str,\n}\n`);
-  const cell = (k, e) => k === "kind" ? `XaiExtensionKind::${pascal(e.text)}` : k === "observedSpelling" ? (e.kind === K.NullKeyword ? "None" : `Some(XaiObservedSpelling::${pascal(e.text)})`) : rust(e);
-  push(`/// The extension surface: every method, and what the captures showed of it.\npub const XAI_EXTENSION_CATALOG: &[XaiExtensionEntry] = &[\n${constOf("xai", "XAI_EXTENSION_CATALOG").e.elements.map(o => `    XaiExtensionEntry {\n${o.properties.map(p => `        ${snake(keyOf(p))}: ${cell(keyOf(p), p.initializer)},\n`).join("")}    },\n`).join("")}];\n`);
-}
-for (const s of sources.xai.statements) if ((ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && s.name.text !== "XaiExtensionEntry") declare(s.name.text, s);
+for (const s of sources.xai.statements) if (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) declare(s.name.text, s);
 write("xai", "use super::schema::{SessionId, StopReason, ToolCallId};\n");
