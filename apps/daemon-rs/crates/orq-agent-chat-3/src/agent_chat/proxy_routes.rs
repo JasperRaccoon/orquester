@@ -8,17 +8,18 @@
 //! Registered on BOTH transports, inheriting their auth unchanged: bearer on HTTP, none on the unix socket. The chat stream does **not**
 //! get the `?token=` carve-out `/ws` and `/api/fs/download` have: nothing here is fetched by a bare browser navigation.
 use super::busy_switch::CommandRefusal;
-use super::ndjson_forward::{DAEMON_STREAM_HEARTBEAT_MS, NdjsonForwarder, accepts_gzip, create_streaming_gzip};
+use super::ndjson_forward::{NdjsonForwarder, accepts_gzip, create_streaming_gzip};
 use super::provider_auth_overlay::overlay_managed_account_auth;
 use super::visual_urls::{VISUAL_PAGE_HEADERS, VisualUrlSigner};
 use fastify::{Fastify, Payload, Query, Reply, Request};
 use orq_agent_chat_1::agent_chat::delegates::DelegateStopCommand;
 use orq_agent_chat_2::agent_chat::host_client::{HostClient, HostJsonInit, HostJsonResponse, HostOpenInit, HostUnavailableError};
 use orq_agent_host_index_1::agent_host::server::extra_routes::agent_host_extra_routes;
+use orq_agent_host_orchestration_1::agent_host::orchestration::errors::status_for_code;
 use orq_agent_host_support_1::agent_host::host_protocol::agent_host_routes;
 use orq_api_5::api_pkg::{AgentAccountsResponse, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AGENT_CHAT_COMMAND_NAMES, AGENT_ROWS_QUERY_PARAM, AccountCommandBody, AgentChatCommandName, AgentChatErrorCode, AgentChatErrorEnvelope,
+    AGENT_CHAT_COMMAND_NAMES, AGENT_CHAT_DAEMON_HEARTBEAT_MS, AGENT_ROWS_QUERY_PARAM, AccountCommandBody, AgentChatCommandName, AgentChatErrorCode, AgentChatErrorEnvelope,
     AgentHostStatusResponse, CommandReceiptResponse, McpAppOperation, Skill, SlashCommand, THREAD_SEARCH_MAX_QUERY_CHARS, ThreadCatalogResponse,
     ThreadCatalogSource, ThreadSearchResponse, ThreadSnapshotPayload, agent_chat_command_path, agent_chat_routes, agent_rows_mode_of,
     is_html_render_attachment_id, thread_head_of, thread_head_query_of, thread_head_query_params, thread_head_query_problem,
@@ -138,24 +139,6 @@ pub struct AgentChatRouteDeps {
 /// How long an MCP App's request may wait on the host: the host bounds the provider call itself at two minutes; this lets that answer through.
 const MCP_APP_PROXY_TIMEOUT_MS: i64 = 130_000;
 
-/// The status of every code. Total by construction: a code added to [`AgentChatErrorCode`] without a status here does not compile.
-/// `limit_recovery_routes.rs`, `lineage_routes.rs` and `scheduled_prompt_routes.rs` answer by it too.
-pub fn chat_error_status(code: AgentChatErrorCode) -> i64 {
-    match code {
-        AgentChatErrorCode::InvalidCommand => 400,
-        AgentChatErrorCode::ThreadNotFound | AgentChatErrorCode::ItemNotFound | AgentChatErrorCode::PromptNotFound | AgentChatErrorCode::StreamNotFound => {
-            404
-        }
-        AgentChatErrorCode::CommandIdConflict
-        | AgentChatErrorCode::CommandRejected
-        | AgentChatErrorCode::CompactionUnavailable
-        | AgentChatErrorCode::TurnNotIdle
-        | AgentChatErrorCode::ThreadNotOwned
-        | AgentChatErrorCode::HostRetiring => 409,
-        AgentChatErrorCode::HostUnavailable | AgentChatErrorCode::IndexUnavailable => 503,
-    }
-}
-
 /// Build a Fastify path pattern from the shared route builders, so the daemon and the client can never drift on a path. The builders
 /// percent-encode their arguments (correct for a real id), which turns `:id` into `%3Aid`; decode it back so Fastify sees a parameter.
 pub fn pattern(path: &str) -> String {
@@ -244,13 +227,8 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
         }),
     );
 
-    // The streamed output of the tool call an item belongs to, joined by the host from the log: one window of it when `?offset=`/`?maxBytes=`
-    // ask for one, forwarded verbatim and never interpreted. The host owns their rules (`parse_item_output_window`), so an empty or a repeated
-    // value crosses as it came and gets the host's own answer (a 400 for `?offset=`); dropping it here turned `?offset=` into the whole join
-    // and `?offset=1&offset=2` into a window from 0. Passed through verbatim, 404s included: the host's own is `ITEM_NOT_FOUND`, and a
-    // surviving older host's route miss is its generic `THREAD_NOT_FOUND`, so a caller can tell them apart (the MCP's `read_tool_output` takes
-    // either as "no streamed output" and answers the item's own text). Unlike `/search`, nothing is synthesised here: no answer of this route
-    // could stand for an older host's, and a host that predates windows answers the whole join, which the reader tells apart itself.
+    // A tool call's streamed output, whole or one window. The query crosses as sent (`with_query` would drop an empty value): the host owns its
+    // rules (`parse_item_output_window`). Both 404s pass through: `ITEM_NOT_FOUND`, and an older host's `THREAD_NOT_FOUND` route miss.
     app.get(
         &pattern(&agent_chat_routes::item_output(":id", ":itemId")),
         on(deps, |deps, request, reply| async move {
@@ -280,9 +258,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
     );
 
     // A page of turns older than the client's window. Forwarded, never interpreted: the host
-    // owns the cursor format and the `turns` clamp, and a host without a usable index answers 503 `INDEX_UNAVAILABLE` itself. The page's `seq`
-    // is deliberately NOT noted: it names the thread's current sequence while the page carries only old turns, so moving the tab's reconnect
-    // cursor to it would let a reconnect skip live events the client was never sent.
+    // owns the cursor format and the `turns` clamp, and a host without a usable index answers 503 `INDEX_UNAVAILABLE` itself.
     app.get(
         &pattern(&agent_chat_routes::history(":id")),
         on(deps, |deps, request, reply| async move {
@@ -422,7 +398,7 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
 
     // Attachment read-back. `/api/fs/download` cannot serve these: it is confined to `fsRoot` and the thread's attachments live under the
     // appdir's `daemon/agent/threads/<id>/attachments`. The host resolves the id (it owns the namespace and its traversal guard) and the daemon
-    // streams the file, carrying the same `?token=` carve-out a native `<a download>` needs.
+    // streams the file.
     app.get(
         &pattern(&agent_chat_routes::attachment(":id", ":attachmentId")),
         on(deps, |deps, request, reply| async move {
@@ -540,13 +516,13 @@ async fn command(deps: Deps, name: AgentChatCommandName, request: Request, reply
     let body = body_of(&request);
     // A busy account switch in flight takes no other agent work.
     if let Some(fenced) = deps.command_refusal.as_ref().and_then(|refusal| refusal(id, name, &body)) {
-        return refuse_with(&reply, chat_error_status(fenced.code), fenced.code, &fenced.message);
+        return refuse_with(&reply, status_for_code(fenced.code), fenced.code, &fenced.message);
     }
     // boxes: a turn in a chat whose box is gone would wait for a CLI that can never start.
     let runs_agent = matches!(name, AgentChatCommandName::Turn | AgentChatCommandName::Compact);
     if let Some(refusal) = deps.agent_run_refusal.as_ref().filter(|_| runs_agent).and_then(|refusal| refusal(id)) {
         let code = AgentChatErrorCode::CommandRejected;
-        return refuse_with(&reply, chat_error_status(code), code, &refusal);
+        return refuse_with(&reply, status_for_code(code), code, &refusal);
     }
     let stop = match name {
         AgentChatCommandName::Interrupt => Some(DelegateStopCommand::Interrupt),
@@ -579,7 +555,7 @@ fn body_string(body: &Value, name: &str) -> String {
 /// `COMMAND_REJECTED`, the same shape the client's command-rejection banner already understands.
 fn refuse_switch(reply: &Reply, error: &Error) -> Result<Payload> {
     let code = error.code().and_then(|code| AgentChatErrorCode::from_name(&code)).unwrap_or(AgentChatErrorCode::CommandRejected);
-    refuse_with(reply, chat_error_status(code), code, &error.message())
+    refuse_with(reply, status_for_code(code), code, &error.message())
 }
 
 async fn switch_account(deps: Deps, request: Request, reply: Reply) -> Result<Payload> {
@@ -982,7 +958,7 @@ async fn pipe_stream(deps: &AgentChatRouteDeps, request: &Request, reply: &Reply
     socket.write_head(200, headers)?;
     let forwarder = NdjsonForwarder::new();
     let quiet = forwarder.clone();
-    let heartbeat = set_interval(DAEMON_STREAM_HEARTBEAT_MS, move || _ = quiet.heartbeat_if_idle(DAEMON_STREAM_HEARTBEAT_MS / 2));
+    let heartbeat = set_interval(AGENT_CHAT_DAEMON_HEARTBEAT_MS, move || _ = quiet.heartbeat_if_idle(AGENT_CHAT_DAEMON_HEARTBEAT_MS / 2));
     let finished = Rc::new(Cell::new(false));
     let abort = upstream.abort.clone();
     let teardown = move || {

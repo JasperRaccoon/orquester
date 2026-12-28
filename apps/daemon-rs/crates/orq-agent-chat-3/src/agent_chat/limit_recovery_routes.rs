@@ -5,8 +5,9 @@
 //! so the client's command error handling reads them as every chat route. Registered on BOTH transports, inheriting their auth unchanged
 //! (bearer on HTTP, none on the unix socket).
 use super::limit_recovery::{ChatLimitRecovery, SwitchAndContinueInput, UsageLimitError};
-use super::proxy_routes::{chat_error_status, pattern};
+use super::proxy_routes::pattern;
 use fastify::{Fastify, Payload, Reply};
+use orq_agent_host_orchestration_1::agent_host::orchestration::errors::status_for_code;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentChatErrorCode, AgentChatErrorEnvelope, UsageLimitAction, UsageLimitActionResponse, agent_chat_routes,
 };
@@ -25,7 +26,7 @@ pub struct UsageLimitRouteDeps {
 }
 
 fn answer(reply: &Reply, code: AgentChatErrorCode, message: &str) -> Result<Payload> {
-    reply.code(chat_error_status(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
+    reply.code(status_for_code(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
 }
 
 fn refuse(reply: &Reply, error: &Error) -> Result<Payload> {

@@ -149,7 +149,7 @@ impl Harness {
                     if let Some(code) = account_id.strip_prefix("throw:") {
                         return Err(Error::new(format!("Refused with {account_id}.")).with_code(code));
                     }
-                    Ok(CommandReceiptResponse { seq: 7, ..receipt() })
+                    Ok(CommandReceiptResponse { seq: 7 })
                 })
             }),
             command_refusal: None,
@@ -198,10 +198,6 @@ impl Harness {
         self.app.close().await.unwrap();
         self.host.server.close().await.unwrap();
     }
-}
-
-fn receipt() -> CommandReceiptResponse {
-    from_value(json!({ "seq": 0 })).unwrap()
 }
 
 fn tab(id: &str) -> SessionSummary {
@@ -772,8 +768,7 @@ async fn the_account_route_is_404_for_an_unknown_tab_and_503_while_the_host_is_d
 /// a daemon-side refusal answers the status of its code, INDEX_UNAVAILABLE included
 #[rt::test]
 async fn a_daemon_side_refusal_answers_the_status_of_its_code() {
-    // The account route is the one place the daemon maps a code onto a status itself; a code must never fall through to a 409 it was not
-    // documented as.
+    // A code must never fall through to a 409 it was not documented as.
     let h = Harness::new().await;
     let expected = [
         ("INVALID_COMMAND", 400),
@@ -812,7 +807,7 @@ async fn the_profile_route_is_daemon_owned_like_the_accounts() {
                 match input.profile_id.as_ref().and_then(Value::as_str) {
                     Some("not-ready") => Err(Error::new("Preparing Codex failed.").with_code("PROFILE_NOT_READY")),
                     Some("conflict") => Err(Error::new("Send a new commandId.").with_code("COMMAND_ID_CONFLICT")),
-                    _ => Ok(CommandReceiptResponse { seq: 9, ..receipt() }),
+                    _ => Ok(CommandReceiptResponse { seq: 9 }),
                 }
             })
         }));
