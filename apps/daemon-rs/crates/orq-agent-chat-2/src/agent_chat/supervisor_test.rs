@@ -1502,7 +1502,7 @@ fn the_launch_environment_is_built_explicitly_never_from_the_process_environment
     }
 }
 
-// Pending wakes (thread bbd7145a): a background task that ends while no turn runs is handed to the agent by the provider, in a
+// Pending wakes (2026-10-23, thread bbd7145a): a background task that ends while no turn runs is handed to the agent by the provider, in a
 // turn it starts by itself a second or so later. A restart in that gap lost the result. The host reports the gap (`pendingWakes`); the
 // drain waits on it, for at most the cap, and an older host gets a grace after background work ends instead.
 

@@ -152,7 +152,7 @@ export interface KnowledgeVectorHit {
  * The in-process implementation (`search/vector-index.ts`) is the only
  * one today; a Qdrant-backed one can implement the same port later. Every
  * call is synchronous except embedding a query, so a caller can scope
- * with a predicate while ranking (spec goal: visibility inside search).
+ * with a predicate while ranking.
  */
 export interface KnowledgeVectorIndex {
   /** The model the current vectors come from; null while no embedder is usable. */

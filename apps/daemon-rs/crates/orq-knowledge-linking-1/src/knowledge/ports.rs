@@ -173,7 +173,7 @@ pub struct KnowledgeVectorHit {
 /// Vector storage and nearest-neighbour search over entry chunks. The
 /// in-process implementation (`search/vector_index.rs`) is the only one today.
 /// Every call is synchronous except embedding a query, so a caller can scope
-/// with a predicate while ranking (spec goal: visibility inside search).
+/// with a predicate while ranking.
 #[async_trait(?Send)]
 pub trait KnowledgeVectorIndex {
     /// The model the current vectors come from; `None` while no embedder is usable.

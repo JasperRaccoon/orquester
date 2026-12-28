@@ -1,7 +1,7 @@
 /**
  * Pending wakes (`pending-wake.ts`) and real background liveness, headlessly.
  *
- * The owner's incident (thread bbd7145a): a Claude chat's last
+ * The owner's incident (2026-10-23, thread bbd7145a): a Claude chat's last
  * background subagent finished at 09:20:10.905, the CLI began the parent's wake
  * at 09:20:11.005 (session running, no turn yet), and a deploy's pending
  * drain-restart stopped the host at 09:20:12.409 — the result was never handed

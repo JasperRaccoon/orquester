@@ -3,8 +3,8 @@
  * resource, and the client→agent extension requests that reach the thread's
  * MCP servers through the CLI's own MCP client. Pure; `session.ts` drives it.
  *
- * Evidence (Grok CLI 1.0.46, probed 2026-10-14 against a stub MCP Apps server,
- * recorded in the spec's appendix; xAI publishes no schema):
+ * Evidence (Grok CLI 1.0.46, probed 2026-10-14 against a stub MCP Apps server;
+ * xAI publishes no schema):
  *
  * - The CLI's MCP client always declares `extensions:
  *   {"io.modelcontextprotocol/ui": {mimeTypes: ["text/html;profile=mcp-app"]}}`

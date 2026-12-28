@@ -2064,7 +2064,7 @@ describe("claude normaliser — the context meter is the MAIN agent's, never a s
 
 describe("claude normaliser — a subagent's thinking is its own, not the parent's", () => {
   /**
-   * Frames quoted from a live 2.1.278 thread (thread df121813,
+   * Frames quoted from a live 2.1.278 thread (2026-09-22, thread df121813,
    * raw.ndjson lines 2158 and 2166): the CLI forwards a subagent's narration
    * as COMPLETE `assistant` messages carrying `parent_tool_use_id`,
    * `subagent_type` and `task_description` — text blocks and `thinking`

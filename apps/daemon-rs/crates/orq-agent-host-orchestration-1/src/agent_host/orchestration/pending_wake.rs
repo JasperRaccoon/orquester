@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/pending-wake.ts
 //!
-//! Pending wakes: what keeps a background task's result from being lost to an agent-host restart (thread bbd7145a).
+//! Pending wakes: what keeps a background task's result from being lost to an agent-host restart (2026-10-23, thread bbd7145a).
 //!
 //! A background task the parent launched (a subagent, a background shell) that ends while no turn runs is handed to the agent by the
 //! PROVIDER, which starts a turn by itself for it: Claude about a second after the end, Grok and OpenCode likewise

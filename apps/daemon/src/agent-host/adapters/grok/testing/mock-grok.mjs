@@ -1254,7 +1254,7 @@ async function runPrompt(id, params) {
     const appTool = promptSeq === 2 && process.env.GROK_MOCK_SECOND_TOOL ? process.env.GROK_MOCK_SECOND_TOOL : "show_widget";
     const appCallId = `call-app-${promptSeq}`;
     // A `use_tool` call of an MCP Apps tool, as Grok 1.0.46 streams it (the
-    // 2026-10-14 probe, spec appendix): its completed update carries the TOOL
+    // 2026-10-14 probe): its completed update carries the TOOL
     // definition's `_meta` (`ui.resourceUri`) and an MCP `rawOutput`.
     const vendor = {
       "x.ai/tool": { version: 1, name: "use_tool", kind: "use_tool", namespace: "grok_build", label: "Use Tool", read_only: false }

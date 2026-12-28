@@ -2,8 +2,8 @@
  * MCP Apps (https://github.com/modelcontextprotocol/ext-apps, spec
  * 2026-01-26): an MCP tool can name a `ui://` HTML
  * resource that hosts render as an interactive view of its result. The
- * adapter whose provider exposes that resource (Codex, Grok — see the spec's
- * appendix for the evidence) snapshots it when the call completes, stores it
+ * adapter whose provider exposes that resource (Codex,
+ * Grok) snapshots it when the call completes, stores it
  * as a thread attachment (id suffix `-html`, served by the agent-visuals
  * route), and writes an {@link McpAppReference} on the completed tool row as
  * `data.mcpApp`. The client frames the snapshot and speaks the MCP Apps
