@@ -42,7 +42,6 @@
 import { AGENT_HOST_DEADLINES } from "../../../support/deadline.ts";
 import {
   ACP_ERROR_CODES,
-  AcpProtocolError,
   AcpRpcError,
   AcpTransportClosedError,
   type AcpErrorPayload
@@ -52,15 +51,8 @@ import { xaiMethodSpellings } from "./_generated/xai.ts";
 /** Which way a frame travelled. Stamped onto the raw log. */
 export type AcpFrameDirection = "send" | "recv";
 
-type AcpRequestHandler = (params: unknown, context: AcpRequestContext) => Promise<unknown>;
+type AcpRequestHandler = (params: unknown) => Promise<unknown>;
 type AcpNotificationHandler = (params: unknown) => void;
-
-interface AcpRequestContext {
-  /** The method name as it arrived — which spelling, for the raw log. */
-  readonly method: string;
-  /** The JSON-RPC id, echoed verbatim on the reply. */
-  readonly id: string | number;
-}
 
 export interface AcpPeerOptions {
   /** Write one already-serialised NDJSON line (no trailing newline needed). */
@@ -102,7 +94,6 @@ interface JsonRpcFrame {
 
 interface AcpRequestOptions {
   timeoutMs?: number;
-  signal?: AbortSignal;
 }
 
 export class AcpPeer {
@@ -153,14 +144,7 @@ export class AcpPeer {
         if (entry.timer !== null) {
           clearTimeout(entry.timer);
         }
-        options.signal?.removeEventListener("abort", onAbort);
         fn();
-      };
-
-      const onAbort = (): void => {
-        finish(() => {
-          reject(options.signal?.reason ?? new Error("Aborted"));
-        });
       };
 
       const timer =
@@ -183,14 +167,6 @@ export class AcpPeer {
         fail: (error) => finish(() => reject(error)),
         timer
       });
-
-      if (options.signal !== undefined) {
-        if (options.signal.aborted) {
-          onAbort();
-          return;
-        }
-        options.signal.addEventListener("abort", onAbort, { once: true });
-      }
 
       this.write({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
     });
@@ -223,9 +199,7 @@ export class AcpPeer {
    */
   registerExtension(bareMethod: string, handler: AcpRequestHandler): void {
     for (const spelling of xaiMethodSpellings(bareMethod)) {
-      this.requestHandlers.set(spelling, (params, context) =>
-        handler(unwrapExtensionParams(params, bareMethod), context)
-      );
+      this.requestHandlers.set(spelling, (params) => handler(unwrapExtensionParams(params, bareMethod)));
     }
   }
 
@@ -250,7 +224,7 @@ export class AcpPeer {
     try {
       const parsed: unknown = JSON.parse(trimmed);
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new AcpProtocolError("frame is not a JSON-RPC object", trimmed);
+        throw new Error("frame is not a JSON-RPC object");
       }
       frame = parsed as JsonRpcFrame;
     } catch (error) {
@@ -307,12 +281,8 @@ export class AcpPeer {
     // per-request `finish`, which looks the id up and is what actually
     // rejects. Clearing first would settle nothing and hang every caller.
     for (const entry of [...this.pending.values()]) {
-      if (entry.timer !== null) {
-        clearTimeout(entry.timer);
-      }
       entry.fail(this.closedReason);
     }
-    this.pending.clear();
   }
 
   // --------------------------------------------------------------- internals
@@ -345,7 +315,7 @@ export class AcpPeer {
       return;
     }
     try {
-      const result = await handler(params, { method, id });
+      const result = await handler(params);
       this.respondResult(id, result === undefined ? {} : result);
     } catch (error) {
       if (error instanceof AcpRpcError) {

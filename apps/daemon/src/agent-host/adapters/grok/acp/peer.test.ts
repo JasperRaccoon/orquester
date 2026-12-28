@@ -282,18 +282,6 @@ test("transport death fails every in-flight request exactly once, then fails fas
   h.peer.close("second");
 });
 
-test("an aborted request rejects with the signal's reason", async () => {
-  const h = harness();
-  const controller = new AbortController();
-  const promise = h.peer.request("session/prompt", {}, { signal: controller.signal });
-  controller.abort(new Error("stopping"));
-  const error = await promise.then(
-    () => null,
-    (reason: unknown) => reason
-  );
-  assert.equal((error as Error).message, "stopping");
-});
-
 function tick(): Promise<void> {
   return new Promise((resolve) => {
     setImmediate(resolve);

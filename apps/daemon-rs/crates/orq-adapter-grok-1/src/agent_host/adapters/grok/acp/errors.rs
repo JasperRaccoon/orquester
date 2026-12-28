@@ -9,7 +9,7 @@
 //! - **`-32601 Method not found` carries no `data`** and never names the offending method, so the caller has to remember what it
 //!   sent.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountFailureReason, RuntimeErrorClass};
-use rt::{Error, ErrorClass, str16};
+use rt::{Error, ErrorClass};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -136,38 +136,10 @@ impl ErrorClass for AcpTransportClosedError {
     }
 }
 
-/// A line arrived that is not a JSON-RPC frame. Surfaced, never swallowed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AcpProtocolError {
-    pub message: String,
-    /// Bounded: a malformed line can be a whole file's worth of bytes.
-    pub line: String,
-}
-
-impl AcpProtocolError {
-    /// `new AcpProtocolError(message, line)`: keeps the line's first 512 characters.
-    pub fn new(message: impl Into<String>, line: &str) -> Self {
-        let line = if str16::len(line) > 512 { format!("{}…", str16::slice(line, 0, 512)) } else { line.to_owned() };
-        Self { message: message.into(), line }
-    }
-}
-
-impl ErrorClass for AcpProtocolError {
-    fn name(&self) -> Cow<'static, str> {
-        "AcpProtocolError".into()
-    }
-    fn message(&self) -> String {
-        self.message.clone()
-    }
-    fn props(&self) -> Map<String, Value> {
-        [("line".to_owned(), self.line.clone().into())].into_iter().collect()
-    }
-}
-
-/// The  `runtime.error` class for a failure that reached the adapter: `ProviderError`, `TransportError`, `ValidationError`
+/// The `runtime.error` class for a failure that reached the adapter: `ProviderError`, `TransportError`, `ValidationError`
 /// or `Unknown`.
 pub fn classify_acp_error(error: &Error) -> RuntimeErrorClass {
-    if error.is::<AcpTransportClosedError>() || error.is::<AcpProtocolError>() {
+    if error.is::<AcpTransportClosedError>() {
         return RuntimeErrorClass::TransportError;
     }
     match error.downcast_ref::<AcpRpcError>() {

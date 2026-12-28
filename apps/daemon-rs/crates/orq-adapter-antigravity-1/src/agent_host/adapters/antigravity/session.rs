@@ -249,7 +249,7 @@ impl AntigravitySession {
             ..AcpConnectionOptions::new(command, args, env, session.input.cwd.clone(), CLIENT_INFO.clone())
         })?;
         let weak = Rc::downgrade(&session);
-        connection.peer.on_request("session/request_permission", move |params, _| {
+        connection.peer.on_request("session/request_permission", move |params| {
             let session = weak.upgrade().filter(|session| !session.interrupted.get() && !session.is_stopping());
             let answer = session.map_or_else(
                 || Promise::resolved(RequestPermissionResponse { outcome: RequestPermissionOutcome::Cancelled, ..Default::default() }),

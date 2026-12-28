@@ -87,23 +87,11 @@ export class AcpTransportClosedError extends Error {
   }
 }
 
-/** A line arrived that is not a JSON-RPC frame. Surfaced, never swallowed. */
-export class AcpProtocolError extends Error {
-  readonly line: string;
-
-  constructor(message: string, line: string) {
-    super(message);
-    this.name = "AcpProtocolError";
-    // Bounded: a malformed line can be a whole file's worth of bytes.
-    this.line = line.length > 512 ? `${line.slice(0, 512)}…` : line;
-  }
-}
-
-/** The  `runtime.error` class for a failure that reached the adapter. */
+/** The `runtime.error` class for a failure that reached the adapter. */
 export function classifyAcpError(
   error: unknown
 ): "provider_error" | "transport_error" | "validation_error" | "unknown" {
-  if (error instanceof AcpTransportClosedError || error instanceof AcpProtocolError) {
+  if (error instanceof AcpTransportClosedError) {
     return "transport_error";
   }
   if (error instanceof AcpRpcError) {
