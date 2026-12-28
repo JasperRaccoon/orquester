@@ -71,6 +71,9 @@ async fn round_trips_through_a_private_file() {
 
     let reread = create_file_launch_config_store(dir.path());
     assert_eq!(reread.load("t1").await.unwrap(), Some(config));
+    reread.remove("t1").await.unwrap();
+    reread.remove("t1").await.unwrap();
+    assert_eq!(reread.load("t1").await.unwrap(), None, "removed, and nothing to remove is fine");
 }
 
 /// "degrades to no launcher env on an unreadable file rather than failing the thread"

@@ -221,17 +221,17 @@ async fn append(store: &TestStore, events: Vec<AppendableDomainEvent>) -> Append
     appending(store, events).await.unwrap()
 }
 async fn read_whole(store: &TestStore, item_id: &str) -> Whole {
-    store.read_tool_output("t1", item_id).unwrap().await.unwrap()
+    store.read_tool_output("t1", item_id).await.unwrap()
 }
 async fn read_window(store: &TestStore, item_id: &str, window: ThreadItemOutputWindowQuery) -> Window {
-    store.read_tool_output_window("t1", item_id, window).unwrap().await.unwrap()
+    store.read_tool_output_window("t1", item_id, window).await.unwrap()
 }
 /// The text of the window at the start.
 async fn read_text(store: &TestStore, item_id: &str) -> String {
     read_window(store, item_id, query(None, None)).await.unwrap().text
 }
 async fn read_item(store: &TestStore, item_id: &str) -> Option<ThreadItem> {
-    store.read_item("t1", item_id).unwrap().await.unwrap()
+    store.read_item("t1", item_id).await.unwrap()
 }
 async fn read_activity(store: &TestStore, item_id: &str) -> Rc<ThreadActivityItem> {
     match read_item(store, item_id).await {
@@ -485,7 +485,7 @@ async fn concurrent_windows_join_each_chunk_once() {
     let lines: Vec<String> = (0..30).map(|i| format!("line {i}\n")).collect();
     let events = lines.iter().enumerate().flat_map(|(i, line)| [streamed(&format!("o{i}"), SHELL, line), noise(&format!("n{i}"))]);
     append(&store, events.collect()).await;
-    let started_at = |offset| store.read_tool_output_window("t1", "start", query(offset, 1_000)).unwrap();
+    let started_at = |offset| store.read_tool_output_window("t1", "start", query(offset, 1_000));
     let windows: Vec<_> = (0..6).map(|i| started_at(i * 7)).collect();
     let whole = lines.concat();
     for (i, window) in windows.into_iter().enumerate() {
@@ -660,7 +660,7 @@ async fn deletion_during_a_read_answers_the_recreated_thread() {
             Ok(())
         })
     });
-    let pending = store.read_tool_output_window("t1", "start", query(None, None)).unwrap();
+    let pending = store.read_tool_output_window("t1", "start", query(None, None));
     is_reading.await;
     store.delete_thread("t1").await.unwrap();
     append(&store, vec![created(), bare(), streamed("o1", SHELL, "new\n")]).await;
@@ -706,8 +706,8 @@ async fn rolled_back_append_never_reaches_the_cache() {
         }
         let (reader, seen) = (reader.clone(), seen.clone());
         Box::pin(async move {
-            let window = reader.read_tool_output_window("t1", "start", query(None, None)).unwrap().await?;
-            let whole = reader.read_tool_output("t1", "start").unwrap().await?;
+            let window = reader.read_tool_output_window("t1", "start", query(None, None)).await?;
+            let whole = reader.read_tool_output("t1", "start").await?;
             seen.replace(Some((window, whole)));
             Err(Error::new("EIO: fsync failed").with_code("EIO"))
         })

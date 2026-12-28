@@ -13,8 +13,7 @@
  * wire caps every string, history pages are slimmed), so the log is read.
  *
  * Pure over the decoded events, two ways: {@link joinToolOutput} over a whole
- * log (the store runs it after its one `readLog` for the whole join, the
- * orchestrator over `readAll` for a store without it), and
+ * log (the store runs it after its one `readLog` for the whole join), and
  * {@link ToolOutputJoin} + {@link nextItemWrite}, the same join and the same
  * call built one event at a time — what the store's cache
  * (`tool-output-cache.ts`) keeps and extends by the log's tail, so a window

@@ -20,6 +20,10 @@ import type {
   ProviderSessionBindingPatch,
   ThreadFoldState,
   ThreadHead,
+  ThreadItem,
+  ThreadItemOutputResponse,
+  ThreadItemOutputWindowQuery,
+  ThreadItemOutputWindowResponse,
   AttachmentRef,
   AgentAdapterId
 } from "@orquester/api/agent-chat";
@@ -45,6 +49,7 @@ import type {
 } from "../../services.ts";
 import type { AdapterLogger } from "../../adapter.ts";
 import { mergeSessionBinding } from "../../store/binding.ts";
+import { joinToolOutput, toolOutputWindow } from "../../store/tool-output.ts";
 import type { LaunchConfigStore, ThreadLaunchConfig } from "../launch-config.ts";
 
 // ---------------------------------------------------------------------------
@@ -62,6 +67,14 @@ export interface FakeThreadStore extends ThreadStore {
   truncateAt(threadId: string, index: number): void;
   /** Host updates: another host's thread, read with no write. */
   readThreadReadOnly(threadId: string): Promise<ForeignThreadRead | null>;
+  /** An activity's newest write. A message is not looked for: the fold holds those here. */
+  readItem(threadId: string, itemId: string): Promise<ThreadItem | null>;
+  readToolOutput(threadId: string, itemId: string): Promise<ThreadItemOutputResponse | null>;
+  readToolOutputWindow(
+    threadId: string,
+    itemId: string,
+    window: ThreadItemOutputWindowQuery
+  ): Promise<ThreadItemOutputWindowResponse | null>;
   /**
    * `state.json` per thread, as `saveFoldSnapshot` wrote it. Plant a
    * stale or broken snapshot here to drive the fallback: `loadFoldSnapshot`
@@ -149,6 +162,29 @@ export function createFakeThreadStore(): FakeThreadStore {
 
     async readAll(threadId: string): Promise<ThreadTail> {
       return store.readTail(threadId, 0);
+    },
+
+    async readItem(threadId: string, itemId: string): Promise<ThreadItem | null> {
+      const { events } = await store.readAll(threadId);
+      for (const event of [...events].reverse()) {
+        if (event.type === "thread.activity-appended" && event.payload.activity.id === itemId) {
+          return event.payload.activity;
+        }
+      }
+      return null;
+    },
+
+    async readToolOutput(threadId: string, itemId: string): Promise<ThreadItemOutputResponse | null> {
+      return joinToolOutput((await store.readAll(threadId)).events, itemId);
+    },
+
+    async readToolOutputWindow(
+      threadId: string,
+      itemId: string,
+      window: ThreadItemOutputWindowQuery
+    ): Promise<ThreadItemOutputWindowResponse | null> {
+      const joined = await store.readToolOutput(threadId, itemId);
+      return joined === null ? null : toolOutputWindow(joined, window);
     },
 
     /**
@@ -607,6 +643,9 @@ export function createMemoryLaunchConfigStore(): LaunchConfigStore & {
     },
     async save(threadId: string, config: ThreadLaunchConfig): Promise<void> {
       entries.set(threadId, config);
+    },
+    async remove(threadId: string): Promise<void> {
+      entries.delete(threadId);
     }
   };
 }

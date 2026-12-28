@@ -305,6 +305,9 @@ mod teardown {
             .map(|payload| json!([payload["status"], payload["leftRunning"]]))
             .collect();
         assert_eq!(closing, [json!(["stopped", true])], "the shell's closing row reaches the log, saying where to stop it");
+        let warnings = activities_of(&log, "runtime.warning");
+        let ended = warnings.iter().filter(|activity| activity["summary"].as_str().unwrap().starts_with("Background work stopped"));
+        assert_eq!(ended.count(), 0, "nothing says that the shell ended");
         assert_eq!(session_sets(&log).last().unwrap()["session"]["status"], "stopped", "and so does the session's own stop");
         let remembered = read_json(&agent_chat_thread_leftover_work_path(&rig.appdir, &rig.thread_id));
         assert_eq!(remembered["launches"].as_array().unwrap().len(), 1, "the work it left running is remembered for the user's end");

@@ -200,9 +200,12 @@ impl Core {
             }
             Err(error) => {
                 *runtime.launch.borrow_mut() = previous_launch.clone();
-                if let Some(previous) = previous_launch
-                    && let Err(write_error) = self.launch_configs.save(&runtime.id, &previous).await
-                {
+                // A thread that had no readable launch.json is left without one.
+                let rolled_back = match &previous_launch {
+                    Some(previous) => self.launch_configs.save(&runtime.id, previous).await,
+                    None => self.launch_configs.remove(&runtime.id).await,
+                };
+                if let Err(write_error) = rolled_back {
                     let message = format!("agent-host: failed to roll the launch config back for {}", runtime.id);
                     self.logger.warn(&message, Some((&write_error).into()));
                 }

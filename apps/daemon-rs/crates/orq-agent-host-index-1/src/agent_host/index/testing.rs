@@ -487,6 +487,9 @@ impl ThreadIndex for OverriddenThreadIndex {
             None => self.target.available(),
         }
     }
+    fn read_failures(&self) -> u64 {
+        self.target.read_failures()
+    }
     fn observe(&self, input: ObserveInput) {
         let set = self.observe.borrow().clone();
         match set {

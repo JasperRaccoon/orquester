@@ -747,10 +747,10 @@ async fn read_item_serves_the_full_payload() {
     append(&store, "t1", noise()).await;
     store.drain().await.unwrap();
 
-    let item = store.read_item("t1", "a-old").unwrap().await.unwrap();
+    let item = store.read_item("t1", "a-old").await.unwrap();
     let Some(ThreadItem::Activity(item)) = item else { panic!("{item:?} is no activity") };
     assert_eq!(item.payload["data"]["rawOutput"]["stdout"], big_output);
-    assert_eq!(store.read_item("t1", "never-written").unwrap().await.unwrap(), None);
+    assert_eq!(store.read_item("t1", "never-written").await.unwrap(), None);
 }
 
 // --- regressions ---

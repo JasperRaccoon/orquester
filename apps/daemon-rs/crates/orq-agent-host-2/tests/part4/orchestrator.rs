@@ -2651,6 +2651,34 @@ async fn an_unindexed_snapshot_says_so_and_history_is_refused() {
     }
 }
 
+/// "a failed index read is INDEX_UNAVAILABLE, never the end of the history or an empty search"
+#[rt::test]
+async fn a_failed_index_read_is_index_unavailable() {
+    let indexed = indexed_host();
+    let host = &indexed.host;
+    let id = thread(host).await;
+    seed_turn(host, "d-1", SETTLED).await;
+    bulk_activities(host, Some("d-1"), 600, &id, 0).await;
+    let bounds = snapshot(host, &id).await["history"].clone();
+    assert_eq!(bounds["hasOlder"], true);
+    let page = history(host, &id, Default::default()).await;
+
+    // Another connection takes the index's tables away under it: its reads fail, the file stays open.
+    let damaging = Database::new(&indexed.dir.join("index.sqlite")).unwrap();
+    damaging.exec("ALTER TABLE items RENAME TO lost_items; ALTER TABLE threads RENAME TO lost_threads;").unwrap();
+    assert!(indexed.index.available());
+    assert_eq!(snapshot(host, &id).await["history"]["indexed"], false);
+    let refusal = refused(host.orchestrator.read_history(&id, Default::default()).await, "INDEX_UNAVAILABLE");
+    assert_eq!(refusal.status(), 503);
+    assert_eq!(search(host, "hello", 5, None)["indexed"], false);
+
+    damaging.exec("ALTER TABLE lost_items RENAME TO items; ALTER TABLE lost_threads RENAME TO threads;").unwrap();
+    damaging.close().unwrap();
+    assert_eq!(snapshot(host, &id).await["history"], bounds);
+    assert_eq!(history(host, &id, Default::default()).await, page, "the same request answers again");
+    indexed.finish().await;
+}
+
 /// "walks one monster turn back in blocks of 400 — contiguous, lossless, no row twice"
 #[rt::test]
 async fn walks_one_monster_turn_back_in_blocks_of_400() {

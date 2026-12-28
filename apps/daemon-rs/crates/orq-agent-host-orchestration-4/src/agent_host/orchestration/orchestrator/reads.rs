@@ -17,7 +17,6 @@ use orq_agent_host_index_1::agent_host::server::extra_routes::{
 use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{project_snapshot_activities, slim_activity_event};
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;
 use orq_agent_host_orchestration_3::agent_host::orchestration::wire_window::{trim_to_wire_window, wire_window_cut};
-use orq_agent_host_store_1::agent_host::store::tool_output::{join_tool_output, tool_output_window};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AGENT_CHAT_REPLAY_MAX_EVENTS, AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES, AGENT_ROWS_FRAME_MAX_BYTES, AgentChatErrorCode, AgentChatGoalSummary,
@@ -45,17 +44,20 @@ impl Core {
 
     /// Where the retained window begins, and whether anything older exists.
     pub(crate) fn history_bounds_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> ThreadHistoryBounds {
-        let Some(index) = self.index().filter(|index| index.available()) else {
-            return ThreadHistoryBounds { indexed: Some(false), ..Default::default() };
-        };
-        // TS answers the bounds of no index when a read throws: `ThreadIndex`'s methods never fail.
+        let unindexed = || ThreadHistoryBounds { indexed: Some(false), ..Default::default() };
+        let Some(index) = self.index().filter(|index| index.available()) else { return unindexed() };
+        let failures = index.read_failures();
         let total_turns = index.total_turns(&runtime.id);
         let boundary = window_boundary(&runtime.state.borrow(), &*index, &runtime.id);
         let anchored = boundary.and_then(|boundary| Some((boundary, anchor_turn_of(&*index, &runtime.id, boundary.end.seq)?)));
+        let has_older = anchored.as_ref().is_some_and(|(boundary, _)| index.has_items_before(&runtime.id, boundary.end.seq));
+        // Bounds off a failed read would say "nothing older" of a thread that may have it.
+        if index.read_failures() != failures {
+            return unindexed();
+        }
         let Some((boundary, anchor)) = anchored else {
             return ThreadHistoryBounds { indexed: Some(true), total_turns, ..Default::default() };
         };
-        let has_older = index.has_items_before(&runtime.id, boundary.end.seq);
         ThreadHistoryBounds {
             indexed: Some(true),
             has_older,
@@ -151,8 +153,11 @@ impl Core {
             return ThreadSearchResponse { query: query_text, hits: Vec::new(), truncated: false, indexed: true };
         }
         let limit = query.limit.unwrap_or(THREAD_SEARCH_MAX_RESULTS).clamp(1, THREAD_SEARCH_MAX_RESULTS);
+        let failures = index.read_failures();
         let hits = index.search(SearchInput { q: query_text.clone(), limit: limit as f64, project_path: query.project_path });
-        ThreadSearchResponse { query: query_text, truncated: hits.len() as i64 >= limit, hits, indexed: true }
+        // A search that could not read is no "nothing found".
+        let indexed = index.read_failures() == failures;
+        ThreadSearchResponse { query: query_text, truncated: hits.len() as i64 >= limit, hits, indexed }
     }
 
     pub(crate) fn read_prompts(self: &Rc<Self>, thread_id: &str, query: ThreadPromptsQuery) -> Promise<Result<ThreadPromptsResponse>> {
@@ -415,19 +420,7 @@ impl Core {
             // Retention drops the oldest 500 activities from the fold, and a `tool.updated` row is persisted already slimmed while its `tool.completed`
             // carries the full payload, so the LOG, read backwards, is the authoritative answer, not the projection. So is it for a message
             // retention dropped from the fold.
-            if let Some(reading) = core.store.read_item(&thread_id, &item_id) {
-                return reading.await;
-            }
-            if in_fold.is_some() {
-                return Ok(in_fold);
-            }
-            let log = core.store.read_all(&thread_id).await?;
-            Ok(log.events.iter().rev().find_map(|event| match &event.body {
-                DomainEventBody::ThreadActivityAppended(payload) if payload.activity.id == item_id => {
-                    Some(ThreadItem::Activity(payload.activity.clone()))
-                }
-                _ => None,
-            }))
+            core.store.read_item(&thread_id, &item_id).await
         })
     }
 
@@ -437,10 +430,7 @@ impl Core {
             let runtime = core.load_runtime(&thread_id).await?;
             core.require_head(&runtime)?;
             // The LOG, as for `read_item`: a call's streamed chunks are the rows the per-agent windows evict first, and the wire caps each one.
-            if let Some(reading) = core.store.read_tool_output(&thread_id, &item_id) {
-                return reading.await;
-            }
-            Ok(join_tool_output(&core.store.read_all(&thread_id).await?.events, &item_id))
+            core.store.read_tool_output(&thread_id, &item_id).await
         })
     }
 
@@ -454,12 +444,7 @@ impl Core {
         self.when_ready(move || async move {
             let runtime = core.load_runtime(&thread_id).await?;
             core.require_head(&runtime)?;
-            // The store's cache extends the join by the log's tail alone; a store without one windows the whole join, the same bytes either way.
-            if let Some(reading) = core.store.read_tool_output_window(&thread_id, &item_id, window) {
-                return reading.await;
-            }
-            let joined = join_tool_output(&core.store.read_all(&thread_id).await?.events, &item_id);
-            Ok(joined.map(|joined| tool_output_window(&joined, window)))
+            core.store.read_tool_output_window(&thread_id, &item_id, window).await
         })
     }
 

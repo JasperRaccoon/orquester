@@ -25,7 +25,7 @@
  * directory, so it needs no cascade of its own.
  */
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../host-protocol.ts";
@@ -70,6 +70,8 @@ export interface ThreadLaunchConfig {
 export interface LaunchConfigStore {
   load(threadId: string): Promise<ThreadLaunchConfig | null>;
   save(threadId: string, config: ThreadLaunchConfig): Promise<void>;
+  /** The thread is left with no launch config; fine when it had none. */
+  remove(threadId: string): Promise<void>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -255,6 +257,10 @@ export function createFileLaunchConfigStore(options: { rootDir: string }): Launc
         mode: 0o600
       });
       await rename(tmp, path);
+    },
+
+    async remove(threadId: string): Promise<void> {
+      await rm(pathFor(threadId), { force: true });
     }
   };
 }

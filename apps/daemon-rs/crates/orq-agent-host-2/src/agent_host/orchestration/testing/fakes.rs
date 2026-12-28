@@ -18,10 +18,12 @@ use orq_agent_host_ingestion_2::agent_host::ingestion::IngestionSink;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::{LaunchConfigStore, ThreadLaunchConfig};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::HostThreadStore;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentAdapterId, AttachmentRef, CheckpointStatus, CommandReceipt, DomainEvent, FOLD_SNAPSHOT_VERSION, FileAttachmentRef, FileType, FoldSnapshotFile,
-    ProviderSessionBinding, RuntimeEvent, ThreadHead, parse_fold_snapshot_file, serialize_fold_state,
+    AgentAdapterId, AttachmentRef, CheckpointStatus, CommandReceipt, DomainEvent, DomainEventBody, FOLD_SNAPSHOT_VERSION, FileAttachmentRef, FileType,
+    FoldSnapshotFile, ProviderSessionBinding, RuntimeEvent, ThreadHead, ThreadItem, ThreadItemOutputResponse, ThreadItemOutputWindowQuery,
+    ThreadItemOutputWindowResponse, parse_fold_snapshot_file, serialize_fold_state,
 };
 use orq_agent_host_store_1::agent_host::store::binding::{MergeSessionBindingInput, merge_session_binding};
+use orq_agent_host_store_1::agent_host::store::tool_output::{join_tool_output, tool_output_window};
 use rt::date::Date;
 use rt::{Error, Promise, Result};
 use serde_json::Value;
@@ -353,6 +355,31 @@ impl ThreadStore for FakeThreadStore {
 }
 
 impl HostThreadStore for FakeThreadStore {
+    /// An activity's newest write. A message is not looked for: the fold holds those here.
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItem>>> {
+        let (reading, item_id) = (self.read_all(thread_id), item_id.to_owned());
+        rt::spawn(async move {
+            Ok(reading.await?.events.iter().rev().find_map(|event| match &event.body {
+                DomainEventBody::ThreadActivityAppended(payload) if payload.activity.id == item_id => {
+                    Some(ThreadItem::Activity(payload.activity.clone()))
+                }
+                _ => None,
+            }))
+        })
+    }
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItemOutputResponse>>> {
+        let (reading, item_id) = (self.read_all(thread_id), item_id.to_owned());
+        rt::spawn(async move { Ok(join_tool_output(&reading.await?.events, &item_id)) })
+    }
+    fn read_tool_output_window(
+        &self,
+        thread_id: &str,
+        item_id: &str,
+        window: ThreadItemOutputWindowQuery,
+    ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>> {
+        let reading = self.read_tool_output(thread_id, item_id);
+        rt::spawn(async move { Ok(reading.await?.map(|joined| tool_output_window(&joined, window))) })
+    }
     /// Host updates: another host's thread, read with no write.
     fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
         let head = self.heads.borrow().get(thread_id).cloned();
@@ -695,6 +722,10 @@ impl LaunchConfigStore for MemoryLaunchConfigStore {
     }
     async fn save(&self, thread_id: &str, config: &ThreadLaunchConfig) -> Result<()> {
         self.entries.borrow_mut().insert(thread_id.to_owned(), config.clone());
+        Ok(())
+    }
+    async fn remove(&self, thread_id: &str) -> Result<()> {
+        self.entries.borrow_mut().shift_remove(thread_id);
         Ok(())
     }
 }

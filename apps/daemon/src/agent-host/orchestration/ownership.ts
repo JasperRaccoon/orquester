@@ -236,8 +236,9 @@ const THREAD_WRITES: Readonly<Record<string, (args: readonly unknown[]) => unkno
   deleteThread: (args) => args[0],
   copyPages: (args) => args[1],
   logRawFrame: (args) => args[0],
-  // `launch.json` and `fork-handoff.json` (`LaunchConfigStore`, `ForkHandoffStore`): `save(threadId, …)`.
-  save: (args) => args[0]
+  // `launch.json` and `fork-handoff.json` (`LaunchConfigStore`, `ForkHandoffStore`): `save(threadId, …)`, `remove(threadId)`.
+  save: (args) => args[0],
+  remove: (args) => args[0]
 };
 
 /**

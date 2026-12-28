@@ -39,10 +39,9 @@ pub(super) fn binding_status(status: ProviderSessionStatus) -> ProviderSessionBi
 
 impl Core {
     /// Set (or drop) the marker and rewrite the head.
-    pub(crate) async fn write_marker(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, marker: Option<ContinueAfterRestart>) -> Result<()> {
+    pub(crate) async fn write_marker(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, marker: Option<ContinueAfterRestart>) {
         runtime.continue_after_restart.replace(marker);
         self.save_head_now(runtime).await;
-        Ok(())
     }
 
     /// The thread moved on from the turn a `/stop` marked: the user ended its session, or a new turn started. Best-effort: a failure is logged.
@@ -50,9 +49,7 @@ impl Core {
         if runtime.continue_after_restart.borrow().is_none() {
             return;
         }
-        if let Err(error) = self.write_marker(runtime, None).await {
-            self.logger.warn(&format!("agent-host: failed to clear the continuation marker on {}", runtime.id), Some((&error).into()));
-        }
+        self.write_marker(runtime, None).await;
     }
 
     /// The crash-resumed turn is behind the thread: the next unexpected stop counts from one. Best-effort.
@@ -228,7 +225,7 @@ impl Core {
         }
         // No marker can name anything here: any turn after the wake consumed it.
         if runtime.continue_after_restart.borrow().is_some() {
-            self.write_marker(runtime, None).await?;
+            self.write_marker(runtime, None).await;
         }
         // What the dead process still ran is closed and named before anything is continued, and is listed to the agent below.
         self.repair_leftovers(runtime, None).await;
@@ -360,7 +357,8 @@ impl Core {
         let stopped: Vec<StoppedWorkTask> = {
             let state = runtime.state.borrow();
             let rows = state.roster.iter().filter(|row| {
-                if row.status != RuntimeSubagentStatus::Interrupted || row.parent_agent_id.is_some() {
+                // A row its adapter closed as LEFT RUNNING (a Grok shell) did not stop.
+                if row.status != RuntimeSubagentStatus::Interrupted || row.left_running == Some(true) || row.parent_agent_id.is_some() {
                     return false;
                 }
                 let ended = row.completed_at.as_deref().map_or(f64::NAN, date::parse);
@@ -489,7 +487,7 @@ impl Core {
             Some(mark) => Some(ContinueAfterRestart { marked_at: Some(self.clock.now_iso()), ..mark.into() }),
             None => runtime.continue_after_restart.borrow().clone(),
         };
-        self.write_marker(&runtime, marker).await?;
+        self.write_marker(&runtime, marker).await;
         Ok(true)
     }
 
@@ -504,9 +502,7 @@ impl Core {
                 let Some(runtime) = core.runtime(&thread_id) else { continue };
                 // Both kinds: a cancelled restart must not resume anything next boot.
                 runtime.resume_goal_after_restart.set(false);
-                if let Err(error) = core.write_marker(&runtime, None).await {
-                    core.logger.warn(&format!("agent-host: failed to clear the continuation marker on {thread_id}"), Some((&error).into()));
-                }
+                core.write_marker(&runtime, None).await;
             }
             // A deploy's hold is not one of this stop's markers; it has its own lease, which the stop only suspended. This host lives on, so the
             // lease counts again: re-armed, or released at once if it ran out while the stop was under way.
@@ -552,7 +548,7 @@ impl Core {
     pub(crate) async fn cancel_waiting_continuation(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<bool> {
         let Some(timer) = self.continuation_retry_timers.borrow_mut().shift_remove(&runtime.id) else { return Ok(false) };
         timer.clear();
-        self.write_marker(runtime, None).await?;
+        self.write_marker(runtime, None).await;
         self.upsert_binding(runtime, binding_status(ProviderSessionStatus::Stopped)).await;
         let session = ThreadSessionState { status: ThreadSessionStatus::Stopped, active_turn_id: None, ..self.current_session(runtime) };
         self.persist_session(runtime, session, PersistSessionOptions::default()).await?;

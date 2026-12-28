@@ -199,6 +199,25 @@ describe("switching a thread's account", () => {
     await host.stop();
   });
 
+  it("a switch the log refuses leaves no launch.json on a thread that had none", async () => {
+    const { host: first, threadId } = await idleThreadWithACursor();
+    await first.stop();
+    first.launchConfigs.entries.delete(threadId);
+    const host = createTestHost({ store: first.store, launchConfigs: first.launchConfigs });
+    await host.orchestrator.readThread(threadId);
+    const append = host.store.append;
+    host.store.append = async () => {
+      throw new Error("disk is full");
+    };
+    await assert.rejects(host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...switchToAcc2 }), /disk is full/);
+    host.store.append = append;
+
+    assert.equal(host.launchConfigs.entries.has(threadId), false, "the next host would launch under it");
+    assert.equal(host.orchestrator.launchConfig(threadId), null);
+    assert.equal(host.store.heads.get(threadId)?.accountId, "acc1");
+    await host.stop();
+  });
+
   it("refuses while a turn is running, and the thread keeps its account", async () => {
     const host = createTestHost();
     void host.orchestrator.consume(host.adapter);

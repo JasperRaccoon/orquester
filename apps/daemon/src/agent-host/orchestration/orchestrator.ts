@@ -67,6 +67,7 @@ import {
   type AgentChatGoalSummary,
   type AgentGoal,
   type AttachmentRef,
+  type CommandReceipt,
   type ComposerContextRecord,
   type DomainEvent,
   type HistoryCursor,
@@ -187,7 +188,6 @@ import { referencedTurnId } from "../index/turn-reference.ts";
 import { slimActivityEvent } from "../ingestion/coalesce.ts";
 import type { AgentThreadStore } from "../store/index.ts";
 import { bindingResumeCursor } from "../store/binding.ts";
-import { joinToolOutput, toolOutputWindow } from "../store/tool-output.ts";
 import { projectSnapshotActivities } from "../ingestion/index.ts";
 import {
   AGENT_HOST_DEADLINES,
@@ -340,22 +340,12 @@ type HostProviderSnapshotRegistry = ProviderSnapshotRegistry &
   Partial<Pick<ManagedProviderSnapshotRegistry, "applyAuthStatus" | "changeCount" | "refreshDetailed">>;
 
 /**
- * The store plus members of `AgentThreadStore` a test's store may lack. Without `readItem`,
- * `readToolOutput` or `readToolOutputWindow` the orchestrator reads `readAll` itself; without
+ * The store plus members of `AgentThreadStore`, some of which a test's store may lack: without
  * `readThreadReadOnly` a read of another host's thread is refused.
  */
 export type HostThreadStore = ThreadStore &
-  Partial<
-    Pick<
-      AgentThreadStore,
-      | "threadError"
-      | "readItem"
-      | "readToolOutput"
-      | "readToolOutputWindow"
-      | "readThreadReadOnly"
-      | "refreshReceipts"
-    >
-  >;
+  Pick<AgentThreadStore, "readItem" | "readToolOutput" | "readToolOutputWindow"> &
+  Partial<Pick<AgentThreadStore, "threadError" | "readThreadReadOnly" | "refreshReceipts">>;
 
 /** How one thread read is projected (`readThread`). */
 export interface ThreadReadOptions {
@@ -1446,7 +1436,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // A resumed thread with no timeline of its own still owes its history —
       // including after a host restart, when nothing replayed it the first time.
       historyPending:
-        (state.items ?? []).length === 0 &&
+        state.items.length === 0 &&
         (bindingResumeCursor(binding) ?? state.head?.session.resumeCursor) !== undefined,
       historyBuffer: null,
       historyImport: null,
@@ -1714,7 +1704,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (session.status !== "ready" || session.activeTurnId !== null) {
       return session;
     }
-    const hasUnstartedTurn = (runtime.state.turns ?? []).some(
+    const hasUnstartedTurn = runtime.state.turns.some(
       (turn) => turn.state === "pending" && turn.startedAt === null
     );
     return hasUnstartedTurn ? { ...session, status: "starting" } : session;
@@ -1891,7 +1881,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   /** When the thread's latest turn settled (epoch ms), or null — none, or still running. */
   const lastTurnSettledAt = (runtime: ThreadRuntime): number | null => {
-    const turns = runtime.state.turns ?? [];
+    const turns = runtime.state.turns;
     const settledAt = Date.parse(turns[turns.length - 1]?.completedAt ?? "");
     return Number.isFinite(settledAt) ? settledAt : null;
   };
@@ -2617,8 +2607,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    */
   const settlePendingRequests = async (runtime: ThreadRuntime): Promise<void> => {
     const pending = runtime.state.pending;
-    const approvals = pending?.approvals ?? [];
-    const userInputs = pending?.userInputs ?? [];
+    const { approvals, userInputs } = pending;
     if (approvals.length === 0 && userInputs.length === 0) {
       return;
     }
@@ -2690,7 +2679,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   ): Promise<void> => {
     if (turnId === null) return;
     await ingestion.drain();
-    const stranded = (runtime.state.pending?.userInputs ?? []).filter(
+    const stranded = runtime.state.pending.userInputs.filter(
       (question) => question.responseMode !== "message" && question.turnId === turnId
     );
     if (stranded.length === 0) return;
@@ -2800,8 +2789,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       waitingOnUser: () => {
         const pending = runtime.state.pending;
         return (
-          (pending?.approvals.length ?? 0) > 0 ||
-          (pending?.userInputs ?? []).some((question) => question.responseMode !== "message")
+          pending.approvals.length > 0 ||
+          pending.userInputs.some((question) => question.responseMode !== "message")
         );
       },
       // For every adapter: an active goal can be silent far past a
@@ -2949,7 +2938,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (record === null) return null;
     const delivered = record.deliveredTurnId;
     if (delivered === undefined) return record.transcript;
-    const carrier = (runtime.state.turns ?? []).find((turn) => turn.turnId === delivered);
+    const carrier = runtime.state.turns.find((turn) => turn.turnId === delivered);
     if (carrier?.state !== "failed") return null;
     const { deliveredTurnId: _failed, ...owed } = record;
     await saveForkHandoff(runtime, owed);
@@ -3265,7 +3254,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * row that cannot be found is treated as the user's, and protected.
    */
   const isProviderInitiatedTurn = (runtime: ThreadRuntime, turnId: string): boolean => {
-    const turn = (runtime.state.turns ?? []).find((entry) => entry.turnId === turnId);
+    const turn = runtime.state.turns.find((entry) => entry.turnId === turnId);
     return turn !== undefined && turn.userMessageId === undefined;
   };
 
@@ -3563,7 +3552,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * fallback still read it.
    */
   const maxCheckpointTurnCount = (runtime: ThreadRuntime): number =>
-    (runtime.state.checkpoints ?? []).reduce(
+    runtime.state.checkpoints.reduce(
       (max, checkpoint) => Math.max(max, checkpoint.checkpointTurnCount),
       0
     );
@@ -3603,7 +3592,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // Before anything on disk, in the ref store or in the
       // provider is touched.
       checkpoints.assertRollbackSupported(head.adapter);
-      const started = startedTurns(runtime.state.turns ?? []);
+      const started = startedTurns(runtime.state.turns);
       const dropped = started.slice(targetTurnCount);
       const retained = started.slice(0, targetTurnCount);
       const droppedTurnIds = dropped.map((turn) => turn.turnId);
@@ -3618,7 +3607,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       await rearmRewoundForkHandoff(runtime, head, droppedIds);
       const droppedTurnCounts = [
         ...new Set(
-          (runtime.state.checkpoints ?? [])
+          runtime.state.checkpoints
             .filter(
               (checkpoint) => checkpoint.turnId !== null && droppedIds.has(checkpoint.turnId)
             )
@@ -3678,7 +3667,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (listed === undefined) return [];
     const seen = new Set(listed);
     const answered = runtime.state.answeredApprovals;
-    const open = (runtime.state.pending?.approvals ?? []).filter(
+    const open = runtime.state.pending.approvals.filter(
       (approval) => answered?.has(approval.requestId) !== true
     );
     if (open.some((approval) => !seen.has(approval.requestId))) {
@@ -3703,7 +3692,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
     const listed = new Set(declined);
     return new Set(
-      (runtime.state.pending?.approvals ?? [])
+      runtime.state.pending.approvals
         .filter((approval) => listed.has(approval.requestId) && approval.requestingAgentId !== undefined)
         .map((approval) => approval.requestId)
     );
@@ -3712,7 +3701,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const turnIsActive = (runtime: ThreadRuntime): boolean => {
     const session = currentSession(runtime);
     if (session.activeTurnId !== null) return true;
-    return (runtime.state.turns ?? []).some((turn: Turn) => !SETTLED_TURN_STATES.has(turn.state));
+    return runtime.state.turns.some((turn: Turn) => !SETTLED_TURN_STATES.has(turn.state));
   };
 
   /**
@@ -3725,7 +3714,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if ((!allowSteer || session.activeTurnId === null) && (turnIsActive(runtime) || session.status === "running")) return false;
     if (runtime.compacting !== null || runtime.queuedTurns.length > 0) return false;
     const pending = runtime.state.pending;
-    return (pending?.approvals.length ?? 0) === 0 && (pending?.userInputs.length ?? 0) === 0;
+    return pending.approvals.length === 0 && pending.userInputs.length === 0;
   };
 
   /**
@@ -3742,7 +3731,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     commandId: string,
     idle: { turnId: string }
   ): Decision => {
-    const latest = (runtime.state.turns ?? []).at(-1);
+    const latest = runtime.state.turns.at(-1);
     if (latest === undefined || latest.turnId !== idle.turnId || latest.state !== "completed") {
       throw new IdleCompactionRefusal("The chat moved on since this idle compaction was scheduled.");
     }
@@ -3765,7 +3754,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     sentBy?: ThreadMessageSentBy
   ): Decision => {
     const session = currentSession(runtime);
-    const userMessages = (runtime.state.items ?? []).filter(
+    const userMessages = runtime.state.items.filter(
       (item) => item.kind === "message" && item.role === "user"
     );
     if (userMessages.length === 0) {
@@ -4212,7 +4201,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           body.attachmentsByQuestionId
         );
         // Persisted so an answered card renders without the original request.
-        const question = (runtime.state.pending?.userInputs ?? []).find(
+        const question = runtime.state.pending.userInputs.find(
           (entry) => entry.requestId === requestId
         );
         const questionTextById: Record<string, string> = {};
@@ -4261,8 +4250,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           // An answer has no mode of its own: it keeps the thread in the mode the log says it is in.
           const interactionMode = currentInteractionMode({
             head,
-            turns: runtime.state.turns ?? [],
-            items: runtime.state.items ?? []
+            turns: runtime.state.turns,
+            items: runtime.state.items
           });
           // Deterministic, like the activity's own id (T3 mints
           // `async-answer:<requestId>` for both): a replayed command writes the
@@ -4343,7 +4332,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
       case "dismiss": {
         const requestId = parseRequestId(body);
-        const question = (runtime.state.pending?.userInputs ?? []).find(
+        const question = runtime.state.pending.userInputs.find(
           (entry) => entry.requestId === requestId
         );
         if (!question) {
@@ -4385,7 +4374,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         const targetTurnCount = parseTargetTurnCount(body.targetTurnCount);
         // Turns count by ORDER — never by the checkpoint list, which a
         // non-git project, a failed capture or a resumed history leaves sparse.
-        const current = startedTurns(runtime.state.turns ?? []).length;
+        const current = startedTurns(runtime.state.turns).length;
         if (targetTurnCount > current) {
           throw commandRejected(
             `Cannot rewind to turn ${targetTurnCount}: this thread has ` +
@@ -4687,6 +4676,60 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
   };
 
+  /** The receipt a command id already has; `COMMAND_ID_CONFLICT` when it is another thread's. */
+  const receiptOf = async (threadId: string, commandId: string): Promise<CommandReceipt | null> => {
+    const receipt = await store.getReceipt(commandId);
+    if (receipt && receipt.threadId !== threadId) {
+      throw new AgentChatCommandError(
+        "COMMAND_ID_CONFLICT",
+        `commandId '${commandId}' is already recorded against another thread.`,
+        { threadId: receipt.threadId }
+      );
+    }
+    return receipt;
+  };
+
+  /**
+   * How a command id was already answered: its `seq`, or its recorded rejection
+   * thrown again. Null: a new command.
+   */
+  const recordedAnswer = async (threadId: string, commandId: string): Promise<number | null> => {
+    const receipt = await receiptOf(threadId, commandId);
+    if (!receipt) return null;
+    if (receipt.status === "accepted") return receipt.seq;
+    throw replayRecordedRejection(
+      receipt.error ?? { code: "COMMAND_REJECTED", message: "Previously rejected." }
+    );
+  };
+
+  /**
+   * Records a rejection a retry is answered again with. Nothing for an error that
+   * is not a recorded `AgentChatCommandError`; a failed write is logged.
+   */
+  const recordRejection = async (
+    runtime: ThreadRuntime,
+    commandId: string,
+    error: unknown
+  ): Promise<void> => {
+    if (!isAgentChatCommandError(error) || !error.recorded) return;
+    try {
+      await store.putReceipt({
+        commandId,
+        threadId: runtime.id,
+        seq: runtime.state.seq,
+        status: "rejected",
+        acceptedAt: clock.nowIso(),
+        error: {
+          code: error.code,
+          message: error.message,
+          ...(error.detail !== undefined ? { detail: error.detail } : {})
+        }
+      });
+    } catch (writeError) {
+      logger.warn("agent-host: failed to record a rejected receipt", writeError);
+    }
+  };
+
   const command = async (
     threadId: string,
     name: AgentChatCommandName,
@@ -4699,45 +4742,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         const commandId = requireCommandId(body);
 
         // Receipt first: a receipt only proves that exact command was handled.
-        const receipt = await store.getReceipt(commandId);
-        if (receipt) {
-          if (receipt.threadId !== threadId) {
-            throw new AgentChatCommandError(
-              "COMMAND_ID_CONFLICT",
-              `commandId '${commandId}' is already recorded against another thread.`,
-              { threadId: receipt.threadId }
-            );
-          }
-          if (receipt.status === "accepted") {
-            return { seq: receipt.seq };
-          }
-          throw replayRecordedRejection(
-            receipt.error ?? { code: "COMMAND_REJECTED", message: "Previously rejected." }
-          );
-        }
+        const answered = await recordedAnswer(threadId, commandId);
+        if (answered !== null) return { seq: answered };
 
         let decision: Decision;
         try {
           decision = await decide(runtime, name, body, commandId);
         } catch (error) {
-          if (isAgentChatCommandError(error) && error.recorded) {
-            await store
-              .putReceipt({
-                commandId,
-                threadId,
-                seq: runtime.state.seq,
-                status: "rejected",
-                acceptedAt: clock.nowIso(),
-                error: {
-                  code: error.code,
-                  message: error.message,
-                  ...(error.detail !== undefined ? { detail: error.detail } : {})
-                }
-              })
-              .catch((writeError: unknown) => {
-                logger.warn("agent-host: failed to record a rejected receipt", writeError);
-              });
-          }
+          await recordRejection(runtime, commandId, error);
           throw error;
         }
 
@@ -5561,7 +5573,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     const session = currentSession(runtime);
-    const pending = runtime.state.pending ?? { approvals: [], userInputs: [] };
+    const pending = runtime.state.pending;
     const adapter = options.adapters.get(head.adapter);
     const refusal = identitySwitchRefusal({
       status: session.status,
@@ -5679,14 +5691,17 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return { seq: result.seq };
     } catch (error) {
       runtime.launch = previousLaunch;
-      if (previousLaunch !== null) {
-        await launchConfigs.save(runtime.id, previousLaunch).catch((writeError: unknown) => {
-          logger.warn(
-            `agent-host: failed to roll the launch config back for ${runtime.id}`,
-            writeError
-          );
-        });
-      }
+      // A thread that had no readable launch.json is left without one.
+      const rollback =
+        previousLaunch !== null
+          ? launchConfigs.save(runtime.id, previousLaunch)
+          : launchConfigs.remove(runtime.id);
+      await rollback.catch((writeError: unknown) => {
+        logger.warn(
+          `agent-host: failed to roll the launch config back for ${runtime.id}`,
+          writeError
+        );
+      });
       throw error;
     }
   };
@@ -5704,43 +5719,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         const commandId = requireCommandId(body);
         // Receipt first, exactly as `command` does: a receipt only ever proves
         // that one command was handled.
-        const receipt = await store.getReceipt(commandId);
-        if (receipt) {
-          if (receipt.threadId !== threadId) {
-            throw new AgentChatCommandError(
-              "COMMAND_ID_CONFLICT",
-              `commandId '${commandId}' is already recorded against another thread.`,
-              { threadId: receipt.threadId }
-            );
-          }
-          if (receipt.status === "accepted") {
-            return answer(receipt.seq);
-          }
-          throw replayRecordedRejection(
-            receipt.error ?? { code: "COMMAND_REJECTED", message: "Previously rejected." }
-          );
-        }
+        const answered = await recordedAnswer(threadId, commandId);
+        if (answered !== null) return answer(answered);
         try {
           return answer((await applyIdentity(runtime, request, commandId)).seq);
         } catch (error) {
-          if (isAgentChatCommandError(error) && error.recorded) {
-            await store
-              .putReceipt({
-                commandId,
-                threadId,
-                seq: runtime.state.seq,
-                status: "rejected",
-                acceptedAt: clock.nowIso(),
-                error: {
-                  code: error.code,
-                  message: error.message,
-                  ...(error.detail !== undefined ? { detail: error.detail } : {})
-                }
-              })
-              .catch((writeError: unknown) => {
-                logger.warn("agent-host: failed to record a rejected receipt", writeError);
-              });
-          }
+          await recordRejection(runtime, commandId, error);
           throw error;
         }
       });
@@ -5755,17 +5739,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return runtime.commands.run(async () => {
         const body = requireBody(request);
         const commandId = requireCommandId(body);
-        const receipt = await store.getReceipt(commandId);
-        if (receipt) {
-          if (receipt.threadId !== threadId) {
-            throw new AgentChatCommandError(
-              "COMMAND_ID_CONFLICT",
-              `commandId '${commandId}' is already recorded against another thread.`,
-              { threadId: receipt.threadId }
-            );
-          }
-          return { seq: receipt.seq };
-        }
+        const receipt = await receiptOf(threadId, commandId);
+        if (receipt) return { seq: receipt.seq };
         requireHead(runtime);
         const summary = typeof request.summary === "string" ? request.summary.trim() : "";
         if (summary.length === 0) throw invalidCommand("summary is required.");
@@ -5823,11 +5798,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // The index's rows are a cache of a log that no longer exists (C). The
       // `thread.deleted` above already reached it through `commit`; this is
       // the idempotent backstop for a thread whose head could not be read.
-      try {
-        options.index?.deleteThread(threadId);
-      } catch (error) {
-        logger.warn(`agent-host: the thread index could not drop ${threadId}`, error);
-      }
+      options.index?.deleteThread(threadId);
       // The `thread.deleted` event above is the last frame every open stream
       // gets; detach them so a stream that outlives this call cannot be
       // published into, and free the per-thread ingestion state — nothing else
@@ -5879,50 +5850,37 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    */
   const historyBoundsOf = (runtime: ThreadRuntime): ThreadHistoryBounds => {
     const index = options.index;
+    const unindexed: ThreadHistoryBounds = {
+      indexed: false,
+      hasOlder: false,
+      beforeCursor: null,
+      oldestRetainedOrdinal: null,
+      totalTurns: 0
+    };
     if (index === undefined || !index.available) {
-      return {
-        indexed: false,
-        hasOlder: false,
-        beforeCursor: null,
-        oldestRetainedOrdinal: null,
-        totalTurns: 0
-      };
+      return unindexed;
     }
-    try {
-      const totalTurns = index.totalTurns(runtime.id);
-      const boundary = windowBoundary(runtime.state, index, runtime.id);
-      const anchor = boundary === null ? null : anchorTurnOf(index, runtime.id, boundary.seq);
-      if (boundary === null || anchor === null) {
-        return {
-          indexed: true,
-          hasOlder: false,
-          beforeCursor: null,
-          oldestRetainedOrdinal: anchor?.ordinal ?? null,
-          totalTurns
-        };
-      }
-      const hasOlder = index.hasItemsBefore(runtime.id, boundary.seq);
-      return {
-        indexed: true,
-        hasOlder,
-        // A boundary no cursor can name: the client asks without one.
-        beforeCursor:
-          hasOlder && boundary.named
-            ? encodeHistoryCursor(blockCursor(runtime.id, anchor, boundary.seq))
-            : null,
-        oldestRetainedOrdinal: anchor.ordinal,
-        totalTurns
-      };
-    } catch (error) {
-      logger.warn(`agent-host: the thread index could not bound ${runtime.id}'s history`, error);
-      return {
-        indexed: false,
-        hasOlder: false,
-        beforeCursor: null,
-        oldestRetainedOrdinal: null,
-        totalTurns: 0
-      };
+    const failures = index.readFailures();
+    const totalTurns = index.totalTurns(runtime.id);
+    const boundary = windowBoundary(runtime.state, index, runtime.id);
+    const anchor = boundary === null ? null : anchorTurnOf(index, runtime.id, boundary.seq);
+    const hasOlder =
+      boundary !== null && anchor !== null && index.hasItemsBefore(runtime.id, boundary.seq);
+    // Bounds off a failed read would say "nothing older" of a thread that may have it.
+    if (index.readFailures() !== failures) {
+      return unindexed;
     }
+    return {
+      indexed: true,
+      hasOlder,
+      // A boundary no cursor can name: the client asks without one.
+      beforeCursor:
+        hasOlder && boundary.named
+          ? encodeHistoryCursor(blockCursor(runtime.id, anchor, boundary.seq))
+          : null,
+      oldestRetainedOrdinal: anchor?.ordinal ?? null,
+      totalTurns
+    };
   };
 
   /**
@@ -5945,25 +5903,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (index === undefined || !index.available) {
       return snapshotOf(runtime);
     }
-    let coverage: Awaited<ReturnType<ThreadIndex["coverage"]>>;
-    try {
-      coverage = await index.coverage(runtime.id, runtime.state.seq);
-    } catch (error) {
-      logger.warn(`agent-host: the thread index could not say whether it holds ${runtime.id}`, error);
-      coverage = "failed";
-    }
+    const coverage = await index.coverage(runtime.id, runtime.state.seq);
     // Read after the wait: the snapshot is never newer than the coverage it is judged by, bar
     // rows landed since, which the index may not place yet and so stay.
     const snapshot = snapshotOf(runtime);
     if (coverage !== "complete" || snapshot.history?.indexed !== true) {
       return snapshot;
     }
-    try {
-      return boundedSnapshot(runtime, index, snapshot) ?? snapshot;
-    } catch (error) {
-      logger.warn(`agent-host: the thread index could not bound ${runtime.id}'s snapshot`, error);
-      return snapshot;
-    }
+    return boundedSnapshot(runtime, index, snapshot) ?? snapshot;
   };
 
   const boundedSnapshot = (
@@ -6074,18 +6021,19 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         page: { beforeCursor: null },
         seq
       };
-      let end: BlockEnd | null;
-      let plan: HistoryBlock | null;
-      try {
-        end = historyBlockEnd(runtime, index, query);
-        plan =
-          end === null
-            ? null
-            : planHistoryBlock(index, threadId, end, query, HISTORY_PAGE_ACTIVITIES);
-      } catch (error) {
-        logger.warn(`agent-host: the thread index could not page ${threadId}`, error);
-        throw indexUnavailable();
-      }
+      const failures = index.readFailures();
+      // A failed read, or an index closed meanwhile, answers like "nothing there": never a page.
+      const assertRead = (): void => {
+        if (!index.available || index.readFailures() !== failures) {
+          throw indexUnavailable();
+        }
+      };
+      const end = historyBlockEnd(runtime, index, query);
+      const plan =
+        end === null
+          ? null
+          : planHistoryBlock(index, threadId, end, query, HISTORY_PAGE_ACTIVITIES);
+      assertRead();
       if (end === null || plan === null) {
         return empty;
       }
@@ -6114,17 +6062,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       let served = plan;
       let block = whole;
       if (whole.gapActivities.size > 0) {
-        let narrower: HistoryBlock | null;
-        try {
-          const count = indexedActivityBudget(index, threadId, end, whole.gapActivities);
-          narrower =
-            count < HISTORY_PAGE_ACTIVITIES
-              ? planHistoryBlock(index, threadId, end, query, count)
-              : null;
-        } catch (error) {
-          logger.warn(`agent-host: the thread index could not page ${threadId}`, error);
-          throw indexUnavailable();
-        }
+        const count = indexedActivityBudget(index, threadId, end, whole.gapActivities);
+        const narrower =
+          count < HISTORY_PAGE_ACTIVITIES
+            ? planHistoryBlock(index, threadId, end, query, count)
+            : null;
         // The same end, fewer activities: a tail of the block already read.
         if (narrower !== null && narrower.fromByte > plan.fromByte) {
           const from = narrower.startSeq;
@@ -6151,19 +6093,21 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         gapTurns = [];
         state = await applyEventsChunked(createEmptyThreadState(), whole.inRange);
       }
-      return {
+      const page: ThreadHistoryPage = {
         threadId,
         turns: withGapTurns(served.turns, gapTurns).map((turn) =>
           historyTurnOf(index, threadId, turn)
         ),
-        items: slimItemsForRead(state.items ?? []),
-        checkpoints: state.checkpoints ?? [],
+        items: slimItemsForRead(state.items),
+        checkpoints: state.checkpoints,
         page: {
           beforeCursor: served.beforeCursor,
           endItemId: await rowAtSeq(threadId, index, served.endSeq)
         },
         seq
       };
+      assertRead();
+      return page;
     });
 
   /**
@@ -6311,25 +6255,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     index: ThreadIndex,
     threadId: string,
     turn: IndexedTurn
-  ): ThreadHistoryTurn => {
-    let rewindable = false;
-    try {
-      rewindable = index.rewindable(threadId, turn);
-    } catch (error) {
-      // Withheld, never offered: a rewind across a compaction is one the
-      // provider cannot honour.
-      logger.warn(`agent-host: the thread index could not judge a rewind on ${threadId}`, error);
-    }
-    return {
-      turnId: turn.turnId,
-      ordinal: turn.ordinal,
-      userMessageId: turn.userMessageId,
-      requestedAt: turn.requestedAt,
-      startedAt: turn.startedAt,
-      completedAt: turn.completedAt,
-      rewindable
-    };
-  };
+  ): ThreadHistoryTurn => ({
+    turnId: turn.turnId,
+    ordinal: turn.ordinal,
+    userMessageId: turn.userMessageId,
+    requestedAt: turn.requestedAt,
+    startedAt: turn.startedAt,
+    completedAt: turn.completedAt,
+    rewindable: index.rewindable(threadId, turn)
+  });
 
   const searchThreads = (query: {
     q: string;
@@ -6348,17 +6282,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       THREAD_SEARCH_MAX_RESULTS,
       Math.max(1, Number.isFinite(query.limit) ? Math.floor(query.limit) : THREAD_SEARCH_MAX_RESULTS)
     );
-    try {
-      const hits = index.search({
-        q: text,
-        limit,
-        ...(query.projectPath !== undefined ? { projectPath: query.projectPath } : {})
-      });
-      return { query: text, hits, truncated: hits.length >= limit, indexed: true };
-    } catch (error) {
-      logger.warn("agent-host: a thread search failed", error);
-      return { query: text, hits: [], truncated: false, indexed: false };
-    }
+    const failures = index.readFailures();
+    const hits = index.search({
+      q: text,
+      limit,
+      ...(query.projectPath !== undefined ? { projectPath: query.projectPath } : {})
+    });
+    // A search that could not read is no "nothing found".
+    const indexed = index.readFailures() === failures;
+    return { query: text, hits, truncated: hits.length >= limit, indexed };
   };
 
   /**
@@ -6397,16 +6329,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         case "complete":
           break;
       }
-      let page: ReturnType<ThreadIndex["prompts"]>;
-      try {
-        page = index.prompts(threadId, {
-          ...(query.before !== undefined ? { before: query.before } : {}),
-          limit: query.limit ?? THREAD_PROMPTS_DEFAULT_LIMIT
-        });
-      } catch (error) {
-        logger.warn(`agent-host: the thread index could not list ${threadId}'s prompts`, error);
-        page = null;
-      }
+      const page = index.prompts(threadId, {
+        ...(query.before !== undefined ? { before: query.before } : {}),
+        limit: query.limit ?? THREAD_PROMPTS_DEFAULT_LIMIT
+      });
       if (page === null) {
         throw promptsUnreadable();
       }
@@ -6578,8 +6504,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // The snapshot's own projection of the window, so the rows are exactly the ones a
     // full snapshot at this sequence carries.
     return agentRowsFrameOf({
-      items: slimItemsForRead(runtime.state.items ?? []),
-      roster: runtime.state.roster ?? [],
+      items: slimItemsForRead(runtime.state.items),
+      roster: runtime.state.roster,
       seq: runtime.state.seq,
       agentIds,
       // One stream line each, under the cap the stream paces frames by (`stream.ts`).
@@ -6669,7 +6595,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     whenReady(async () => {
       const runtime = await loadRuntime(threadId);
       requireHead(runtime);
-      const inFold = (runtime.state.items ?? []).find((item) => item.id === itemId);
+      const inFold = runtime.state.items.find((item) => item.id === itemId);
       // A message the resident fold still holds is answered from it: the fold
       // merges a message's deltas exactly as the store's whole-log fold does
       // (the snapshot's own invariant: snapshot + tail folds to the whole log),
@@ -6684,20 +6610,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // `tool.completed` carries the full payload — so the LOG, read
       // backwards, is the authoritative answer, not the projection.
       // So is it for a message retention dropped from the fold.
-      if (store.readItem) {
-        return store.readItem(threadId, itemId);
-      }
-      if (inFold) {
-        return inFold;
-      }
-      const tail = await store.readAll(threadId);
-      for (let index = tail.events.length - 1; index >= 0; index -= 1) {
-        const event = tail.events[index]!;
-        if (event.type === "thread.activity-appended" && event.payload.activity.id === itemId) {
-          return event.payload.activity;
-        }
-      }
-      return null;
+      return store.readItem(threadId, itemId);
     });
 
   const readToolOutput = async (
@@ -6709,10 +6622,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       requireHead(runtime);
       // The LOG, as for `readItem`: a call's streamed chunks are the rows the
       // per-agent windows evict first, and the wire caps each one.
-      if (store.readToolOutput) {
-        return store.readToolOutput(threadId, itemId);
-      }
-      return joinToolOutput((await store.readAll(threadId)).events, itemId);
+      return store.readToolOutput(threadId, itemId);
     });
 
   const readToolOutputWindow = async (
@@ -6723,13 +6633,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     whenReady(async () => {
       const runtime = await loadRuntime(threadId);
       requireHead(runtime);
-      // The store's cache extends the join by the log's tail alone; a store
-      // without one windows the whole join — the same bytes either way.
-      if (store.readToolOutputWindow) {
-        return store.readToolOutputWindow(threadId, itemId, window);
-      }
-      const joined = joinToolOutput((await store.readAll(threadId)).events, itemId);
-      return joined === null ? null : toolOutputWindow(joined, window);
+      return store.readToolOutputWindow(threadId, itemId, window);
     });
 
   const readTurnDiff = async (
@@ -6773,8 +6677,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const runtime = runtimes.get(threadId);
     const head = runtime ? headOf(runtime) : null;
     if (!runtime || !head) return null;
-    const pending = runtime.state.pending ?? { approvals: [], userInputs: [] };
-    const turns = runtime.state.turns ?? [];
+    const pending = runtime.state.pending;
+    const turns = runtime.state.turns;
     const latest = turns.length > 0 ? turns[turns.length - 1]! : null;
     return {
       hasPendingApprovals: pending.approvals.length > 0,
@@ -6814,15 +6718,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         ? {
             delegateView: {
               model: head.modelSelection?.model ?? null,
-              preview: delegatePreviewOf(runtime.state.items ?? [], turns)
+              preview: delegatePreviewOf(runtime.state.items, turns)
             }
           }
         : {}),
       usageLimits: liveUsageLimits.get(threadId) ?? null,
       // Usage-limit recovery (`usage-limit.ts`): the limit the thread stopped on, if it still is.
-      usageLimit: usageLimitNoticeOf(runtime.state.items ?? [], turns),
+      usageLimit: usageLimitNoticeOf(runtime.state.items, turns),
       // Idle compaction (`idle-compaction.ts`): the prompt cache the latest completed turn left.
-      idleCompaction: idleCompactionCandidateOf(runtime.state.items ?? [], turns)
+      idleCompaction: idleCompactionCandidateOf(runtime.state.items, turns)
     };
   };
 
@@ -6869,7 +6773,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (currentSession(runtime).activeTurnId !== input.turnId) {
       return null;
     }
-    const existing = (runtime.state.checkpoints ?? []).find(
+    const existing = runtime.state.checkpoints.find(
       (checkpoint) => checkpoint.turnId === input.turnId
     );
     if (existing) {
@@ -6999,7 +6903,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   /** A turn's 1-based position among the thread's started turns, or null. */
   const turnOrdinalOf = (runtime: ThreadRuntime, turnId: string | null): number | null =>
-    turnId === null ? null : turnOrdinal(runtime.state.turns ?? [], turnId);
+    turnId === null ? null : turnOrdinal(runtime.state.turns, turnId);
 
   /**
    * The dispatch-time baseline's count: the ordinal of the turn
@@ -7011,7 +6915,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    */
   const dispatchBaselineTurnCount = (runtime: ThreadRuntime): number => {
     const running = turnOrdinalOf(runtime, currentSession(runtime).activeTurnId);
-    return running !== null ? running - 1 : startedTurns(runtime.state.turns ?? []).length;
+    return running !== null ? running - 1 : startedTurns(runtime.state.turns).length;
   };
 
   /**
@@ -7037,7 +6941,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         const result = await checkpoints.captureBaseline({
           threadId: runtime.id,
           cwd: head.cwd,
-          checkpoints: runtime.state.checkpoints ?? [],
+          checkpoints: runtime.state.checkpoints,
           ...(turnId === undefined ? {} : { turnId }),
           ...(typeof turnCount === "number" ? { turnCount } : {})
         });
@@ -7072,13 +6976,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (!head) return;
     void runtime.captures
       .run(async () => {
-        const turn = (runtime.state.turns ?? []).find((entry) => entry.turnId === turnId);
+        const turn = runtime.state.turns.find((entry) => entry.turnId === turnId);
         const summary = await checkpoints.captureTurnEnd({
           threadId: runtime.id,
           cwd: head.cwd,
           turnId,
           assistantMessageId: turn?.assistantMessageId ?? null,
-          checkpoints: runtime.state.checkpoints ?? [],
+          checkpoints: runtime.state.checkpoints,
           activeTurnId: currentSession(runtime).activeTurnId,
           ...(turnCount !== null ? { turnCount } : {})
         });
@@ -7370,18 +7274,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   /**
    * The thread moved on from the turn a `/stop` marked: the user ended
    * its session, or a new turn started. The marker goes, so no later
-   * reconcile can continue the old turn — a stale one used to survive every
-   * path but a continuation, a settle and a failed stop.
-   * Best-effort: a failure is logged, and the reconcile's own checks
-   * still refuse a marker whose turn is not the latest.
+   * reconcile can continue the old turn. Best-effort: a failed write is
+   * logged, and the reconcile's own checks still refuse a marker whose turn
+   * is not the latest.
    */
   const dropContinuationMarker = async (runtime: ThreadRuntime): Promise<void> => {
     if (runtime.continueAfterRestart === undefined) return;
-    try {
-      await writeMarker(runtime, undefined);
-    } catch (error) {
-      logger.warn(`agent-host: failed to clear the continuation marker on ${runtime.id}`, error);
-    }
+    await writeMarker(runtime, undefined);
   };
 
   /**
@@ -7393,11 +7292,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const dropCrashResume = async (runtime: ThreadRuntime): Promise<void> => {
     if (runtime.crashResumedTurn === undefined) return;
     runtime.crashResumedTurn = undefined;
-    try {
-      await saveHeadNow(runtime);
-    } catch (error) {
-      logger.warn(`agent-host: failed to clear the crash-resume record on ${runtime.id}`, error);
-    }
+    await saveHeadNow(runtime);
   };
 
   // -------------------------------------------------------------------------
@@ -7693,8 +7588,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const noteWorkTheTeardownStopped = async (runtime: ThreadRuntime): Promise<void> => {
     if (teardownStartedAt === null || runtime.deleted || !runtime.state.head) return;
     const since = Date.parse(teardownStartedAt);
-    const stoppedRows = (runtime.state.roster ?? []).filter((row) => {
-      if (row.status !== "interrupted" || row.parentAgentId !== null) return false;
+    const stoppedRows = runtime.state.roster.filter((row) => {
+      // A row its adapter closed as LEFT RUNNING (a Grok shell) did not stop.
+      if (row.status !== "interrupted" || row.leftRunning === true || row.parentAgentId !== null) return false;
       const ended = row.completedAt !== null ? Date.parse(row.completedAt) : Number.NaN;
       return Number.isFinite(ended) && ended >= since;
     });
@@ -7722,22 +7618,17 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     teardownStartedAt ??= clock.nowIso();
     const marked: string[] = [];
     // `/stop` is the deploy handover's critical path. Most production threads
-    // are idle and some have 40-100 MB histories, so loading all of them here
-    // folded every log on disk before the host could acknowledge its stop —
-    // the cost the lazy boot took out of startup, moved to shutdown,
-    // where a deploy's drain-restart waits on it. Only a thread that can be
+    // are idle and some have 40-100 MB histories, so only a thread that can be
     // running is loaded: every thread this host serves, every thread with a
     // live provider session, and an unloaded thread only when its `meta.json`
-    // (read alone, never the log) says a turn is running — and the project
-    // opted in, and a cursor exists, the two predicates repeated after the
-    // load — or when it cannot be read at all, the same rule the reconcile
-    // applies. `binding.json` is small too and stays the cursor authority, so
-    // a head written by an older version still works. A continuing goal
-    // needs no rule of its own here: it has a live session, so
-    // its thread is a candidate already. Nor does a goal a deploy HOLDS:
-    // its `goalHeldForHandover` is on `meta.json` since the pause
-    // landed, it IS the resume mark the next host acts on, and it is left as
-    // it is — every head rewrite below carries it (`withHeadOnlyState`).
+    // (read alone, never the log) says a turn is running, the project opted in
+    // and a cursor exists (the last two repeated after the load), or when it
+    // cannot be read at all. `binding.json` is small too and stays the cursor
+    // authority, so a head written by an older version still works. A
+    // continuing goal has a live session, so its thread is a candidate
+    // already. A goal a deploy HOLDS has its resume mark on `meta.json` since
+    // the pause landed, and every head rewrite below carries it
+    // (`withHeadOnlyState`).
     const candidates = new Set<string>(runtimes.keys());
     const liveSessions = new Set<string>();
     for (const adapter of options.adapters.values()) {
@@ -7850,13 +7741,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     for (const threadId of threadIds) {
       const runtime = runtimes.get(threadId);
       if (!runtime) continue;
-      try {
-        // Both kinds: a cancelled restart must not resume anything next boot.
-        runtime.resumeGoalAfterRestart = undefined;
-        await writeMarker(runtime, undefined);
-      } catch (error) {
-        logger.warn(`agent-host: failed to clear the continuation marker on ${threadId}`, error);
-      }
+      // Both kinds: a cancelled restart must not resume anything next boot.
+      runtime.resumeGoalAfterRestart = undefined;
+      await writeMarker(runtime, undefined);
     }
     // A deploy's hold is not one of this stop's markers — it has
     // its own lease, which the stop only suspended. This host lives on, so
@@ -7899,7 +7786,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const crashSettleAt = (runtime: ThreadRuntime): string => {
     let settleAt = lastWriteAt(runtime);
     let settleMs = Date.parse(settleAt);
-    for (const turn of runtime.state.turns ?? []) {
+    for (const turn of runtime.state.turns) {
       // The turns the settle ends: every one still unsettled.
       if (SETTLED_TURN_STATES.has(turn.state)) continue;
       for (const began of [turn.startedAt, turn.requestedAt]) {
@@ -7972,7 +7859,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const head = headOf(runtime);
     if (!head) return;
     const now = clock.now().getTime();
-    const stale = (runtime.state.turns ?? []).some((turn) => {
+    const stale = runtime.state.turns.some((turn) => {
       if (turn.state !== "pending") return false;
       const requestedAt = Date.parse(turn.requestedAt);
       return !Number.isFinite(requestedAt) || now - requestedAt > PENDING_TURN_GRACE_MS;
@@ -9786,10 +9673,9 @@ function priorCrashAttempts(head: ThreadHead, turns: readonly Turn[] | undefined
  * it, even one only requested. Positional, as the latest-turn summary reads
  * turns; false for a turn the fold does not list.
  */
-function hasLaterTurn(turns: readonly Turn[] | undefined, turnId: string): boolean {
-  const list = turns ?? [];
-  for (let index = list.length - 1; index >= 0; index -= 1) {
-    if (list[index]!.turnId === turnId) return index < list.length - 1;
+function hasLaterTurn(turns: readonly Turn[], turnId: string): boolean {
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    if (turns[index]!.turnId === turnId) return index < turns.length - 1;
   }
   return false;
 }
@@ -10017,7 +9903,7 @@ function windowBoundary(
   index: ThreadIndex,
   threadId: string
 ): WindowBoundary | null {
-  const activities = state.activities ?? [];
+  const activities = state.activities;
   const parentRows: ThreadActivityItem[] = [];
   const agentRows: ThreadActivityItem[] = [];
   const rowsByAgent = new Map<string, ThreadActivityItem[]>();
@@ -10539,7 +10425,7 @@ function clampHistoryTurns(turns: number | undefined): number {
  * the ranking puts it above Monitoring forever.
  */
 function hasActionableProposedPlan(runtime: ThreadRuntime): boolean {
-  const items = runtime.state.items ?? [];
+  const items = runtime.state.items;
   let latestPlanIndex = -1;
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!;

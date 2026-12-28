@@ -125,6 +125,27 @@ async fn replays_the_same_receipt_for_a_retried_command_id() {
     host.stop().await.unwrap();
 }
 
+/// "a switch the log refuses leaves no launch.json on a thread that had none"
+#[rt::test]
+async fn a_switch_the_log_refuses_leaves_no_launch_json_on_a_thread_that_had_none() {
+    let first = idle_thread_with_a_cursor().await;
+    first.stop().await.unwrap();
+    first.launch_configs.entries.borrow_mut().shift_remove(THREAD);
+    let options =
+        TestHostOptions { store: Some(first.store.clone()), launch_configs: Some(first.launch_configs.clone()), ..Default::default() };
+    let host = create_test_host(options);
+    snapshot(&host, THREAD).await;
+    host.store.overrides.append.set(Rc::new(|_| Promise::resolved(Err(Error::new("disk is full")))));
+    let error = set_identity(&host, THREAD, switch_to_acc2()).await.unwrap_err();
+    assert!(error.to_string().contains("disk is full"), "{error}");
+    host.store.overrides.append.clear();
+
+    assert!(!host.launch_configs.entries.borrow().contains_key(THREAD), "the next host would launch under it");
+    assert!(host.orchestrator.launch_config(THREAD).is_none());
+    assert_eq!(head(&host, THREAD).account_id, "acc1");
+    host.stop().await.unwrap();
+}
+
 /// "refuses while a turn is running, and the thread keeps its account"
 #[rt::test]
 async fn refuses_while_a_turn_is_running() {

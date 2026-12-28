@@ -1020,6 +1020,7 @@ function deferredThreadIndex(): ThreadIndex & { open(index: ThreadIndex): void; 
     get available() {
       return target.available;
     },
+    readFailures: () => target.readFailures(),
     open(index: ThreadIndex): void {
       if (opened || closed) {
         index.close();

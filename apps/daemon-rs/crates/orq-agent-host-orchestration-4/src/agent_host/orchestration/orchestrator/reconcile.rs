@@ -66,7 +66,7 @@ impl Core {
     /// Settle the thread's turn as failed: an error row and an `error` session. `settled_at`: `None` is now.
     pub(crate) async fn settle_as_error(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, message: &str, settled_at: Option<&str>) -> Result<()> {
         runtime.crash_resumed_turn.replace(None);
-        self.write_marker(runtime, None).await?;
+        self.write_marker(runtime, None).await;
         // The binding follows the session (`status`), never the cursor: a thread that could not be continued is still resumable by hand from the same cursor,
         // so clearing it here would throw away the conversation the user is about to send into (*T3: `serverRuntimeStartup.ts:588-604`*).
         self.upsert_binding(runtime, binding_status(ProviderSessionStatus::Stopped)).await;
@@ -305,7 +305,7 @@ impl Core {
             // A marker that names nothing to continue (its turn ended on its own, or is no longer the latest) is stale: it goes, so it can never continue an
             // old turn later (`marker_matches` below).
             if marker.is_some() {
-                self.write_marker(runtime, None).await?;
+                self.write_marker(runtime, None).await;
             }
             // Threads without an active turn are not resumed eagerly; the first `send_turn` re-adopts them (lazy recovery). One folded here all the same
             // (its head could not be read, or it was already in memory) is owed what `settle_on_first_load` does: no live session serves it (`live`, above),
@@ -372,7 +372,7 @@ impl Core {
                 if settled_by_teardown && !looping && !exhausted {
                     // The teardown's rows already said what happened (the turn interrupted, the session stopped) and the thread cannot be continued (its tab
                     // closed, its cursor gone): the marker goes, nothing else is written.
-                    self.write_marker(runtime, None).await?;
+                    self.write_marker(runtime, None).await;
                     self.repair_leftovers(runtime, None).await;
                     return Ok(());
                 }
@@ -433,7 +433,7 @@ impl Core {
                 request_cancelled,
                 origin: rt::Origin::new(),
             };
-            self.write_marker(runtime, Some(marker)).await?;
+            self.write_marker(runtime, Some(marker)).await;
             self.upsert_binding(runtime, binding_status(ProviderSessionStatus::Starting)).await;
             let session = ThreadSessionState { status: ThreadSessionStatus::Starting, active_turn_id: None, ..session.clone() };
             self.persist_session(runtime, session, PersistSessionOptions::default()).await
@@ -534,7 +534,8 @@ impl Core {
         // And the loop cap's count onto it, in the same write.
         let continues = with_auto_continue(&continuation.chain, AutoContinue { turn_id, at: self.clock.now_iso(), origin: rt::Origin::new() });
         runtime.auto_continues.replace(Some(continues));
-        self.write_marker(runtime, None).await
+        self.write_marker(runtime, None).await;
+        Ok(())
     }
 }
 

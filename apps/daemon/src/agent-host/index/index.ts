@@ -183,6 +183,11 @@ export interface ThreadIndex {
   /** False when the driver could not be loaded or the file could not be opened/rebuilt. */
   readonly available: boolean;
   /**
+   * How many reads have failed so far. A failed read answers the same empty fallback as "none", so
+   * a caller for whom the two differ compares this before and after its reads.
+   */
+  readFailures(): number;
+  /**
    * Feed appended events (with the positions the store returned). Never throws,
    * never blocks the caller: applied in order per thread on an internal queue.
    * Events with seq <= the thread's cursor are ignored (idempotent). A batch
@@ -444,6 +449,7 @@ function createOpenThreadIndex(input: {
   const catchUpsInFlight = new Map<string, number>();
   /** Threads whose catch-up has settled, whatever it reached. */
   const caughtUp = new Set<string>();
+  let readFailures = 0;
   /** Boot catch-up sweeps under way (`beginCatchUpSweep`). */
   let sweeps = 0;
 
@@ -593,6 +599,8 @@ function createOpenThreadIndex(input: {
     get available() {
       return serving();
     },
+
+    readFailures: () => readFailures,
 
     observe(request) {
       if (!serving()) {
@@ -832,6 +840,7 @@ function createOpenThreadIndex(input: {
     try {
       return query();
     } catch (error) {
+      readFailures += 1;
       logger.warn("agent-host: thread index read failed", { error: describeError(error) });
       return fallback;
     }
@@ -851,6 +860,7 @@ function createOpenThreadIndex(input: {
 export function createUnavailableThreadIndex(): ThreadIndex {
   return {
     available: false,
+    readFailures: () => 0,
     observe: () => undefined,
     drain: async () => undefined,
     catchUp: async () => undefined,

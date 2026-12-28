@@ -393,10 +393,10 @@ impl AgentThreadStore for Guarded<dyn AgentThreadStore> {
     fn pending_attachments_dir(&self) -> Option<String> {
         self.store.pending_attachments_dir()
     }
-    fn read_item(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItem>>>> {
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItem>>> {
         self.store.read_item(thread_id, item_id)
     }
-    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItemOutputResponse>>>> {
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItemOutputResponse>>> {
         self.store.read_tool_output(thread_id, item_id)
     }
     fn read_tool_output_window(
@@ -404,7 +404,7 @@ impl AgentThreadStore for Guarded<dyn AgentThreadStore> {
         thread_id: &str,
         item_id: &str,
         window: ThreadItemOutputWindowQuery,
-    ) -> Option<Promise<Result<Option<ThreadItemOutputWindowResponse>>>> {
+    ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>> {
         self.store.read_tool_output_window(thread_id, item_id, window)
     }
     fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
@@ -432,6 +432,10 @@ impl LaunchConfigStore for Guarded<dyn LaunchConfigStore> {
     async fn save(&self, thread_id: &str, config: &ThreadLaunchConfig) -> Result<()> {
         self.check(thread_id)?;
         self.store.save(thread_id, config).await
+    }
+    async fn remove(&self, thread_id: &str) -> Result<()> {
+        self.check(thread_id)?;
+        self.store.remove(thread_id).await
     }
 }
 

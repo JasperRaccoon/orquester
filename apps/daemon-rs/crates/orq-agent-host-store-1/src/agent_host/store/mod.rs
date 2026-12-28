@@ -109,8 +109,8 @@ pub struct ThreadStoreOptions {
 
 /// The store, plus the members beyond [`ThreadStore`] that the host reads. Used as `Rc<dyn AgentThreadStore>`.
 ///
-/// It is also TS's `HostThreadStore` (`orchestrator.ts`) and the HTTP server's store, which are the seam with these members optional: every
-/// one has a default, "a store without it", which a test's store keeps. The store [`create_thread_store`] makes has them all.
+/// It is also TS's `HostThreadStore` (`orchestrator.ts`) and the HTTP server's store, which are the seam with some members optional: each of
+/// those has a default, "a store without it", which a test's store keeps. The store [`create_thread_store`] makes has them all.
 pub trait AgentThreadStore: ThreadStore {
     /// The parse message for a thread marked `error`, or `None`.
     fn thread_error(&self, _thread_id: &str) -> Option<String> {
@@ -126,30 +126,18 @@ pub trait AgentThreadStore: ThreadStore {
     /// the fold's activity window is exactly the kind of row a "load full output" click asks for. The tool-output cache's item cursor
     /// says where that write is, so an activity costs the log's tail and one read of its own line; a message (a body only its deltas folded
     /// rebuild) and a line that no longer checks out are read from the whole log.
-    ///
-    /// Optional: `None` from a store without it; the caller then folds [`ThreadStore::read_all`].
-    fn read_item(&self, _thread_id: &str, _item_id: &str) -> Option<Promise<Result<Option<ThreadItem>>>> {
-        None
-    }
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItem>>>;
     /// `GET …/items/:itemId/output`: the streamed output of the tool call the item belongs to, every `tool.output` chunk of its
     /// `payload.toolUseId` joined in log order (`tool_output`), or null when the item names no call. One whole read of the log per call.
-    ///
-    /// Optional: `None` from a store without it; the caller then joins [`ThreadStore::read_all`].
-    fn read_tool_output(&self, _thread_id: &str, _item_id: &str) -> Option<Promise<Result<Option<ThreadItemOutputResponse>>>> {
-        None
-    }
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItemOutputResponse>>>;
     /// `GET …/items/:itemId/output?offset=&maxBytes=`: one window of the same join, served from the tool-output cache
     /// (`tool_output_cache`), built once per call, then extended by the log's tail alone.
-    ///
-    /// Optional: `None` from a store without it; the caller then cuts the whole join (`tool_output_window`).
     fn read_tool_output_window(
         &self,
-        _thread_id: &str,
-        _item_id: &str,
-        _window: ThreadItemOutputWindowQuery,
-    ) -> Option<Promise<Result<Option<ThreadItemOutputWindowResponse>>>> {
-        None
-    }
+        thread_id: &str,
+        item_id: &str,
+        window: ThreadItemOutputWindowQuery,
+    ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>>;
     /// Host updates: a thread another host serves, read off disk without a write and without a cache entry: its
     /// head, its binding and every complete line of its log (a trailing line still being written is left out; no torn tail is cut). `None`
     /// when it does not exist, which a store without this answers for every thread.
@@ -1794,24 +1782,24 @@ impl AgentThreadStore for FileThreadStore {
     fn pending_attachments_dir(&self) -> Option<String> {
         Some(self.0.pending_dir.clone())
     }
-    fn read_item(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItem>>>> {
-        Some(run!(self, |files, thread_id, item_id| files.read_item(&thread_id, &item_id).await))
+    fn read_item(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItem>>> {
+        run!(self, |files, thread_id, item_id| files.read_item(&thread_id, &item_id).await)
     }
-    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Option<Promise<Result<Option<ThreadItemOutputResponse>>>> {
-        Some(run!(self, |files, thread_id, item_id| {
+    fn read_tool_output(&self, thread_id: &str, item_id: &str) -> Promise<Result<Option<ThreadItemOutputResponse>>> {
+        run!(self, |files, thread_id, item_id| {
             assert_safe_thread_id(&thread_id)?;
             // One whole read of the log, the route's answer when no window is asked for: the item's newest write names the call, and every
             // chunk of it is joined from the same events.
             Ok(join_tool_output(&files.read_log(&thread_id).await?.events, &item_id))
-        }))
+        })
     }
     fn read_tool_output_window(
         &self,
         thread_id: &str,
         item_id: &str,
         window: ThreadItemOutputWindowQuery,
-    ) -> Option<Promise<Result<Option<ThreadItemOutputWindowResponse>>>> {
-        Some(match assert_safe_thread_id(thread_id) {
+    ) -> Promise<Result<Option<ThreadItemOutputWindowResponse>>> {
+        match assert_safe_thread_id(thread_id) {
             Ok(()) => {
                 let files = self.0.clone();
                 let answer = files.tool_output_cache.window(thread_id, item_id, window);
@@ -1823,7 +1811,7 @@ impl AgentThreadStore for FileThreadStore {
                 })
             }
             Err(error) => Promise::resolved(Err(error)),
-        })
+        }
     }
     fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
         run!(self, |files, thread_id| files.read_thread_read_only(&thread_id).await)

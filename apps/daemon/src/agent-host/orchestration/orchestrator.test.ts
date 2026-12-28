@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it, mock, type TestContext } from "node:test";
@@ -25,6 +26,7 @@ import {
   type ThreadItem
 } from "@orquester/api/agent-chat";
 
+import type BetterSqlite3 from "better-sqlite3";
 import type { SendTurnInput } from "../adapter.ts";
 import { createLivenessRegistry } from "./liveness.ts";
 import { createIngestion } from "../ingestion/index.ts";
@@ -3137,7 +3139,7 @@ async function indexedHost(t: TestContext) {
     await index.stop();
     await rm(dir, { recursive: true, force: true });
   });
-  return { host, index };
+  return { host, index, filePath: join(dir, "index.sqlite") };
 }
 
 describe("orchestrator — the thread index", () => {
@@ -3239,6 +3241,33 @@ describe("orchestrator — the thread index", () => {
       });
       await host.stop();
     }
+  });
+
+  it("a failed index read is INDEX_UNAVAILABLE, never the end of the history or an empty search", async (t) => {
+    const { index, host, filePath } = await indexedHost(t);
+    const threadId = await host.createThread();
+    await seedTurn(host, "d-1");
+    await bulkActivities(host, "d-1", 600, threadId);
+    const { history } = await snapshotRead(host, threadId);
+    assert.equal(history?.hasOlder, true);
+    const page = await host.orchestrator.readHistory(threadId, {});
+
+    // Another connection takes the index's tables away under it: its reads fail, the file stays open.
+    const Database = createRequire(import.meta.url)("better-sqlite3") as typeof BetterSqlite3;
+    const damaging = new Database(filePath);
+    damaging.exec("ALTER TABLE items RENAME TO lost_items; ALTER TABLE threads RENAME TO lost_threads;");
+    assert.equal(index.available, true);
+    assert.equal((await snapshotRead(host, threadId)).history?.indexed, false);
+    await assert.rejects(
+      host.orchestrator.readHistory(threadId, {}),
+      (error: unknown) => isAgentChatCommandError(error) && error.code === "INDEX_UNAVAILABLE" && error.status === 503
+    );
+    assert.equal(host.orchestrator.searchThreads({ q: "hello", limit: 5 }).indexed, false);
+
+    damaging.exec("ALTER TABLE lost_items RENAME TO items; ALTER TABLE lost_threads RENAME TO threads;");
+    damaging.close();
+    assert.deepEqual((await snapshotRead(host, threadId)).history, history);
+    assert.deepEqual(await host.orchestrator.readHistory(threadId, {}), page, "the same request answers again");
   });
 
   it("walks one monster turn back in blocks of 400 — contiguous, lossless, no row twice", async (t) => {

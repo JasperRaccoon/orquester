@@ -248,6 +248,9 @@ pub struct PromptsInput {
 pub trait ThreadIndex {
     /// False when the driver could not be loaded or the file could not be opened/rebuilt.
     fn available(&self) -> bool;
+    /// How many reads have failed so far. A failed read answers the same empty fallback as "none", so a caller for whom the two differ
+    /// compares this before and after its reads.
+    fn read_failures(&self) -> u64;
     /// Feed appended events (with the positions the store returned). Never fails, never blocks the caller: applied in order per thread on
     /// an internal queue. Events with seq <= the thread's cursor are ignored (idempotent). A batch that does not continue the cursor (the
     /// index is behind the log, e.g. before its boot catch-up) is dropped: only `catch_up` can fill a hole.
@@ -409,6 +412,7 @@ pub fn create_thread_index(options: ThreadIndexOptions) -> Rc<dyn ThreadIndex> {
             catch_ups_in_flight: RefCell::default(),
             caught_up: RefCell::default(),
             sweeps: Rc::default(),
+            read_failures: Cell::new(0),
         })));
     }
     create_unavailable_thread_index()
@@ -445,6 +449,8 @@ struct OpenIndex {
     caught_up: RefCell<IndexSet<String>>,
     /// Boot catch-up sweeps under way (`begin_catch_up_sweep`).
     sweeps: Rc<Cell<i64>>,
+    /// [`ThreadIndex::read_failures`].
+    read_failures: Cell<u64>,
 }
 
 impl OpenIndex {
@@ -614,6 +620,7 @@ impl OpenIndex {
         match query() {
             Ok(answer) => Some(answer),
             Err(error) => {
+                self.read_failures.set(self.read_failures.get() + 1);
                 self.read_failed(&error);
                 None
             }
@@ -668,6 +675,9 @@ struct OpenThreadIndex(Rc<OpenIndex>);
 impl ThreadIndex for OpenThreadIndex {
     fn available(&self) -> bool {
         self.0.serving()
+    }
+    fn read_failures(&self) -> u64 {
+        self.0.read_failures.get()
     }
     fn observe(&self, input: ObserveInput) {
         let this = &self.0;
@@ -849,6 +859,9 @@ struct UnavailableThreadIndex;
 impl ThreadIndex for UnavailableThreadIndex {
     fn available(&self) -> bool {
         false
+    }
+    fn read_failures(&self) -> u64 {
+        0
     }
     fn observe(&self, _input: ObserveInput) {}
     fn drain(&self) -> Promise<()> {

@@ -108,13 +108,16 @@ impl Core {
                 page: ThreadHistoryPageBounds::default(),
                 seq,
             };
-            // TS answers 503 when an index read throws here: `ThreadIndex`'s methods never fail.
-            let Some(end) = core.history_block_end(&runtime, &index, &query) else {
-                return Ok(empty);
+            let failures = index.read_failures();
+            // A failed read, or an index closed meanwhile, answers like "nothing there": never a page.
+            let assert_read = || {
+                if index.available() && index.read_failures() == failures { Ok(()) } else { Err(index_unavailable()) }
             };
-            let Some(plan) = plan_history_block(&*index, &thread_id, end, query.turns, HISTORY_PAGE_ACTIVITIES) else {
-                return Ok(empty);
-            };
+            let planned = core
+                .history_block_end(&runtime, &index, &query)
+                .and_then(|end| Some((end, plan_history_block(&*index, &thread_id, end, query.turns, HISTORY_PAGE_ACTIVITIES)?)));
+            assert_read()?;
+            let Some((end, plan)) = planned else { return Ok(empty) };
             let range = core.store.read_event_range(&thread_id, EventByteRange { from_byte: plan.from_byte, to_byte: plan.to_byte }).await?;
             if range.truncated {
                 // Positions the log no longer honours: an index behind a rewritten log, or a line that does not decode. Nothing is served rather than a
@@ -160,7 +163,7 @@ impl Core {
                 state = apply_events_chunked(create_empty_thread_state(), &whole.in_range).await;
             }
             let turns = with_gap_turns(served.turns.clone(), gap_turns);
-            Ok(ThreadHistoryPage {
+            let page = ThreadHistoryPage {
                 turns: turns.iter().map(|turn| history_turn_of(&*index, &thread_id, turn)).collect(),
                 items: slim_items_for_read(&state.items),
                 checkpoints: state.checkpoints.to_vec(),
@@ -170,7 +173,9 @@ impl Core {
                 },
                 thread_id: thread_id.clone(),
                 seq,
-            })
+            };
+            assert_read()?;
+            Ok(page)
         })
     }
 

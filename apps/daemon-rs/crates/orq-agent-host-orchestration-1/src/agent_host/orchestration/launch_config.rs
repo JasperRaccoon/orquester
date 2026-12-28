@@ -21,7 +21,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
     CreateHostThreadRequest, ForkHostThreadRequest, HostThreadBox, HostThreadCreateFields, HostThreadProfile, HostThreadServerPool, SetThreadIdentityRequest,
     ThreadLaunchProfileResponse,
 };
-use rt::fs::{self, MkdirOptions, WriteFileOptions};
+use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::serde_ext::is_false;
 use rt::{Result, path};
 use serde::Serialize;
@@ -70,6 +70,8 @@ pub trait LaunchConfigStore {
     /// The thread's configuration, or `None` when it has none or the file does not read.
     async fn load(&self, thread_id: &str) -> Result<Option<ThreadLaunchConfig>>;
     async fn save(&self, thread_id: &str, config: &ThreadLaunchConfig) -> Result<()>;
+    /// The thread is left with no launch config; fine when it had none.
+    async fn remove(&self, thread_id: &str) -> Result<()>;
 }
 
 /// Field-wise with a fallback: the file outlives the build that wrote it, so an unreadable or half-understood one degrades to "no
@@ -209,6 +211,9 @@ impl LaunchConfigStore for FileLaunchConfigStore {
         let tmp = format!("{path}.tmp");
         fs::write_file_with(&tmp, rt::json::stringify_pretty(config, 2), WriteFileOptions::new().mode(0o600)).await?;
         fs::rename(&tmp, &path).await
+    }
+    async fn remove(&self, thread_id: &str) -> Result<()> {
+        fs::rm(&self.path_for(thread_id), RmOptions::FORCE).await
     }
 }
 

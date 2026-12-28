@@ -60,6 +60,9 @@ describe("thread launch config", () => {
 
       const reread = createFileLaunchConfigStore({ rootDir: dir });
       assert.deepEqual(await reread.load("t1"), config);
+      await reread.remove("t1");
+      await reread.remove("t1");
+      assert.equal(await reread.load("t1"), null, "removed, and nothing to remove is fine");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

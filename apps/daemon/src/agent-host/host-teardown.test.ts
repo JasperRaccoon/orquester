@@ -312,6 +312,11 @@ test(
         [["stopped", true]],
         "the shell's closing row reaches the log, saying where to stop it"
       );
+      assert.deepEqual(
+        activitiesOf(log, "runtime.warning").map((activity) => activity.summary).filter((summary) => summary.startsWith("Background work stopped")),
+        [],
+        "nothing says that the shell ended"
+      );
       assert.equal(sessionSets(log).at(-1)?.payload.session.status, "stopped", "and so does the session's own stop");
       const remembered = JSON.parse(await readFile(agentChatThreadLeftoverWorkPath(rig.appdir, rig.threadId), "utf8")) as {
         launches: unknown[];
