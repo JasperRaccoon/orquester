@@ -2,7 +2,7 @@
  * The MCP server editor: name, transport, the
  * command and its arguments (a pasted command line is split into them), or
  * the URL; env and headers as key/value rows whose values on disk show only
- * as "••• set" with Replace and Remove; and an Advanced disclosure of the
+ * as "Value set" with Replace and Remove; and an Advanced disclosure of the
  * agent's own extra fields. The rules are `mcp.logic.ts`.
  */
 
@@ -34,6 +34,7 @@ import {
 } from "./fields";
 import { kindTitle } from "./layout.logic";
 import {
+  argRows,
   hasAdvancedValues,
   initialMcpForm,
   mcpAdvancedFields,
@@ -45,6 +46,7 @@ import {
   parsePastedCommandLine,
   saveGlobalRunInBox,
   validateMcpForm,
+  type ArgRow,
   type McpForm,
   type McpValidation,
   type SecretRow,
@@ -88,7 +90,7 @@ export const McpEditor: React.FC<{ detail?: McpDetail; onReload?: () => void }> 
       setShowErrors(true);
       return;
     }
-    const mcp = mcpDraftFromForm(agent, form, origin);
+    const mcp = mcpDraftFromForm(agent, form, origin, { nullCleared: true });
     // Only a switch that was read and shown is written.
     const settings = boxesOn ? runInBox.settings : null;
     void submit.run(async (onConflict) => {
@@ -206,7 +208,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
     event.preventDefault();
     onChange({
       command: parsed.command,
-      args: parsed.args,
+      args: argRows(parsed.args),
       env: [...form.env, ...parsed.env.map((entry) => newSecretRow(entry.key, entry.value))]
     });
   };
@@ -357,7 +359,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
   );
 };
 
-const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: string[]) => void }> = ({
+const ArgsEditor: React.FC<{ idPrefix: string; args: ArgRow[]; onChange: (args: ArgRow[]) => void }> = ({
   idPrefix,
   args,
   onChange
@@ -365,7 +367,7 @@ const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: 
   <div className="space-y-1.5">
     <SectionHeading
       aside={
-        <SmallButton tone="ghost" className="-mr-2" onClick={() => onChange([...args, ""])}>
+        <SmallButton tone="ghost" className="-mr-2" onClick={() => onChange([...args, { value: "", emptyKept: false }])}>
           <Plus size={13} aria-hidden /> Add argument
         </SmallButton>
       }
@@ -382,8 +384,9 @@ const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: 
             id={`${idPrefix}-${index}`}
             mono
             aria-label={`Argument ${index + 1}`}
-            value={arg}
-            onChange={(event) => onChange(args.map((entry, at) => (at === index ? event.target.value : entry)))}
+            value={arg.value}
+            placeholder={arg.emptyKept ? "(empty)" : undefined}
+            onChange={(event) => onChange(args.map((entry, at) => (at === index ? { ...entry, value: event.target.value } : entry)))}
           />
           <IconAction label={`Remove argument ${index + 1}`} tone="danger" onClick={() => onChange(args.filter((_, at) => at !== index))}>
             <RemoveIcon />
@@ -411,7 +414,7 @@ const SECRET_COPY: Record<SecretRowsKind, { heading: string; add: string; keyLab
 
 /**
  * Key/value rows. A value on disk is never shown or prefilled: its row says
- * "••• set" and offers Replace (an empty input for the new value) and Remove.
+ * "Value set" and offers Replace (an empty input for the new value) and Remove.
  * Side by side when the editor is wide, stacked when narrow.
  */
 const SecretRowsEditor: React.FC<{

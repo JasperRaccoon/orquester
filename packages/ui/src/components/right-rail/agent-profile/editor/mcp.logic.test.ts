@@ -147,9 +147,27 @@ test("advanced fields are coerced by type; unknown keys on disk pass through; bl
     bearer_token_env_var: "TOKEN_VAR"
   });
   assert.equal(
-    mcpDraftFromForm("codex", { ...initialMcpForm("codex"), advanced: { required: false } }, { name: "x", advanced: { required: true } }).advanced?.required,
+    mcpDraftFromForm("codex", { ...initialMcpForm("codex"), advanced: { required: false } }, { advanced: { required: true } }).advanced?.required,
     false
   );
+});
+
+test("clearing an advanced field that is on disk sends null, so an agent that keeps unmentioned keys drops it", () => {
+  const view: McpServerView = { name: "s", transport: "stdio", command: "srv", advanced: { startup_timeout_sec: 45, bearer_token_env_var: "TOKEN_VAR" } };
+  const form = initialMcpForm("grok", view);
+  form.advanced.startup_timeout_sec = "";
+  assert.deepEqual(mcpDraftFromForm("grok", form, mcpFormOrigin(view), { nullCleared: true }).advanced, {
+    startup_timeout_sec: null,
+    bearer_token_env_var: "TOKEN_VAR"
+  });
+  assert.deepEqual(mcpDraftFromForm("grok", form, mcpFormOrigin(view)).advanced, { bearer_token_env_var: "TOKEN_VAR" });
+});
+
+test("empty arguments on disk are saved again; a blank added row is not an argument", () => {
+  const view: McpServerView = { name: "s", transport: "stdio", command: "srv", args: ["--prefix", "", "--port", "3"] };
+  const form = initialMcpForm("codex", view);
+  form.args = [...form.args, { value: "", emptyKept: false }, { value: "--fast", emptyKept: false }];
+  assert.deepEqual(mcpDraftFromForm("codex", form, mcpFormOrigin(view)).args, ["--prefix", "", "--port", "3", "--fast"]);
 });
 
 test("validation: stdio needs a command, http a real http(s) URL, numbers must parse", () => {

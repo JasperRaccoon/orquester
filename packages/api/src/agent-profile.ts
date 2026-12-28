@@ -222,6 +222,7 @@ export interface McpServerDraft {
   env?: SecretEntryDraft[];
   url?: string;
   headers?: SecretEntryDraft[];
+  /** On update, `null` removes a key; Grok keeps the ones left out as they are on disk. */
   advanced?: Record<string, unknown>;
   /** boxes: see {@link McpServerView.runInBox}. Absent: unchanged on update, false on create. */
   runInBox?: boolean;
