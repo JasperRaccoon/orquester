@@ -3,6 +3,7 @@ import React from "react";
 import { useIsDesktop } from "../../hooks";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { cn } from "../../lib/cn";
+import { reducedMotion } from "../../lib/reduced-motion";
 import { serverViewOpen, useAppStore, useCurrentContext, type TabContext } from "../../store/app";
 import { RightRail } from "./RightRail";
 import { RightRailDock } from "./RightRailDock";
@@ -68,19 +69,13 @@ export interface RightRailRowProps {
  * A string, so the row re-renders only when the answer changes, never on
  * every pixel of a window resize.
  */
-const FLOATING_PANELS: readonly DockPanelId[] = ["prompts", "history", "device", "secrets"];
 const floatingPanelsAt = (rowWidth: number): string =>
-  FLOATING_PANELS.filter((panel) => rightRailDockFloats(rowWidth, panel)).join(" ");
+  RIGHT_RAIL_PANEL_ORDER.filter((panel) => rightRailDockFloats(rowWidth, panel)).join(" ");
 
 const closeDock = (): void => setRightRailOpen(null);
 
 /** How long a closed dock stays drawn, sliding away over the content (`RightRailDock`'s exit). */
 export const DOCK_EXIT_MS = 160;
-
-/** Whether the user asked for less motion (or there is no way to know: no motion). */
-function reducedMotion(): boolean {
-  return typeof window === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches !== false;
-}
 
 /**
  * What the row draws of the dock, a moment behind what is open: a panel that
