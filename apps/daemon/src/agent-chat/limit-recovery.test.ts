@@ -345,6 +345,26 @@ test("failover with every other account cooling down falls back to the resume at
   assert.equal(h.api.turns().length, 1);
 });
 
+test("a chat that moved but could not be told to continue is told once the host is back, under the same command id", async () => {
+  const h = harness({ prefs: { switchAccount: true, autoResume: false } });
+  h.accounts.push(account("acc3"));
+  h.api.onAccount = (accountId) => h.chat.setAccount("s1", { accountId, home: "account" });
+  h.api.turnAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+  await report(h, notice());
+  assert.equal(h.chat.get("s1")?.accountId, "acc2");
+  h.api.turnAnswer = { status: 200, body: { seq: 9 } };
+  await advance(h, 30_000);
+  assert.equal(h.api.posts.filter((post) => post.path.endsWith("/account")).length, 1, "the account is switched once");
+  const turns = h.api.turns();
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0]?.commandId, turns[1]?.commandId);
+  assert.equal(turns[1]?.input, continueMessage(false, "usage_limit"));
+  const moved = h.chat.get("s1")?.limitFailover;
+  assert.deepEqual([moved?.fromAccountId, moved?.toAccountId], ["acc1", "acc2"]);
+  await advance(h, HOUR);
+  assert.equal(h.api.turns().length, 2, "sent once the host took it, and not again");
+});
+
 test("never fails over for OpenCode: it only resumes", async () => {
   const h = harness({ refId: "opencode", accountId: "", prefs: { switchAccount: true } });
   await report(h, notice());
@@ -402,8 +422,10 @@ test("manual switch and resume now: idempotent by the client's command id, refus
 test("a parked turn is interrupted, and the resume waits for it to settle on the bus", async () => {
   const h = harness();
   h.chat.applyFields("s1", { latestTurn: { turnId: "turn-1", state: "running", startedAt: iso(T0), completedAt: null }, chatSessionStatus: "running" });
+  let turnsBeforeSettling: number | undefined;
   h.api.onInterrupt = () => {
-    queueMicrotask(() => {
+    setImmediate(() => {
+      turnsBeforeSettling = h.api.turns().length;
       h.chat.applyFields("s1", { latestTurn: { turnId: "turn-1", state: "interrupted", startedAt: iso(T0), completedAt: iso(T0) }, chatSessionStatus: "ready" });
       h.api.emit("s1");
     });
@@ -413,6 +435,7 @@ test("a parked turn is interrupted, and the resume waits for it to settle on the
   const interrupt = h.api.posts.find((post) => post.path.endsWith("/interrupt"));
   assert.equal(interrupt?.body.commandId, "c3:interrupt");
   assert.equal(interrupt?.body.turnId, "turn-1");
+  assert.equal(turnsBeforeSettling, 0, "nothing was sent before the turn settled");
   assert.equal(h.api.turns()[0]?.commandId, "c3");
 });
 

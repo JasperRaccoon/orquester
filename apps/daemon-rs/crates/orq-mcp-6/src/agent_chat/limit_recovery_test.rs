@@ -481,6 +481,28 @@ async fn failover_with_every_account_cooling_down_falls_back() {
     assert_eq!(h.api.turns().len(), 1);
 }
 
+/// a chat that moved but could not be told to continue is told once the host is back, under the same command id
+#[rt::test]
+async fn a_chat_that_moved_but_was_not_told_is_told_once_the_host_is_back() {
+    let h = harness_with(chat_input("claude", "acc1"), LimitRecoveryPrefs { auto_resume: false, switch_account: true });
+    h.readers.accounts.borrow_mut().push(account("acc3", AgentAccountAgent::Claude));
+    h.switches_apply();
+    h.api.turn_answer.replace(refusal(503, "HOST_UNAVAILABLE", "restarting"));
+    h.report(Some(notice())).await;
+    assert_eq!(h.account().as_deref(), Some("acc2"));
+    h.api.turn_answer.replace(super::support::ok(9));
+    h.advance(30_000).await;
+    assert_eq!(h.api.sent("account").len(), 1, "the account is switched once");
+    let turns = h.api.turns();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["commandId"], turns[1]["commandId"]);
+    assert_eq!(turns[1]["input"], continue_message(false, Some(AgentFailureReason::UsageLimit)));
+    let moved = h.chat.get("s1").unwrap().limit_failover.flatten().unwrap();
+    assert_eq!((moved.from_account_id.as_str(), moved.to_account_id.as_str()), ("acc1", "acc2"));
+    h.advance(HOUR).await;
+    assert_eq!(h.api.turns().len(), 2, "sent once the host took it, and not again");
+}
+
 /// never fails over for OpenCode: it only resumes
 #[rt::test]
 async fn never_fails_over_for_opencode() {

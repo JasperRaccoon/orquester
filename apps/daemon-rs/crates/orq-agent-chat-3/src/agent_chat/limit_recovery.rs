@@ -642,10 +642,23 @@ impl ChatLimitRecovery {
 
     fn schedule(self: &Rc<Self>, id: &str, state: &ChatUsageLimitState) {
         self.cancel_timer(id);
-        let Some(resume_at) = state.resume_at.as_deref().filter(|_| !self.stopped.get() && state.auto_resume == ChatAutoResumeStatus::Armed) else {
-            return;
-        };
+        let Some(resume_at) = state.resume_at.as_deref().filter(|_| state.auto_resume == ChatAutoResumeStatus::Armed) else { return };
         let delay = date::parse_ms(resume_at).map_or(0, |due| (due - self.now_ms()).max(0));
+        self.wake_in(id, delay, "[limit-recovery] the automatic resume failed", |this, id| Box::pin(async move { this.fire(&id).await }));
+    }
+
+    /// The chat's one timer, set to run `task` in its lane; a failure is logged as `failure`.
+    fn wake_in(
+        self: &Rc<Self>,
+        id: &str,
+        delay: i64,
+        failure: &'static str,
+        task: impl FnOnce(Rc<Self>, String) -> LocalBoxFuture<'static, Result<()>> + 'static,
+    ) {
+        self.cancel_timer(id);
+        if self.stopped.get() {
+            return;
+        }
         let number = self.next_timer.get();
         self.next_timer.set(number + 1);
         let (this, chat) = (self.clone(), id.to_owned());
@@ -655,8 +668,8 @@ impl ChatLimitRecovery {
             }
             let (service, tab) = (this.clone(), chat.clone());
             let fired = async move {
-                if let Err(error) = service.fire(&tab).await {
-                    service.error("[limit-recovery] the automatic resume failed", &tab, "error", &error.to_string());
+                if let Err(error) = task(service.clone(), tab.clone()).await {
+                    service.error(failure, &tab, "error", &error.to_string());
                 }
             };
             this.lanes.run(&chat, fired).detach();
@@ -819,13 +832,7 @@ impl ChatLimitRecovery {
     /// user's fails.
     async fn resume(self: &Rc<Self>, id: &str, command_id: &str, automatic: bool) -> Result<()> {
         let Some(before) = self.opts.chat.usage_limit_of(id) else { return Ok(()) };
-        let Some(api) = self.api() else {
-            if !automatic {
-                return Err(still_starting().into());
-            }
-            self.retry_at(id, before, self.now_ms() + self.retry_ms());
-            return Ok(());
-        };
+        let Some(api) = self.api() else { return Err(still_starting().into()) };
         self.forget(id);
         let state = ChatUsageLimitState {
             auto_resume: ChatAutoResumeStatus::Resuming,
@@ -885,7 +892,6 @@ impl ChatLimitRecovery {
         if automatic && !self.box_allows(&tab, &target) {
             return Ok(FailoverOutcome { switched: false, decision, reason: Some(BOX_ACCOUNT_REFUSAL.to_owned()) });
         }
-        let from_account_id = tab.account_id.clone().unwrap_or_default();
         self.forget(id);
         let state = ChatUsageLimitState {
             auto_resume: ChatAutoResumeStatus::Resuming,
@@ -907,7 +913,8 @@ impl ChatLimitRecovery {
             return Ok(FailoverOutcome { switched: false, decision, reason: None });
         }
         let current = self.opts.chat.get(id).and_then(|tab| tab.account_id).unwrap_or_default();
-        if or_system(&current) != target {
+        let already_moved = or_system(&current) == target;
+        if !already_moved {
             let opts = SendCommandOptions { command_id: Some(format!("{command_id}:account")), ..SendCommandOptions::without_delay() };
             if let Err(error) = send_command(&*api, id, SendCommandName::Account, json!({"accountId": target}), opts).await {
                 let reason = error.message().to_owned();
@@ -918,8 +925,9 @@ impl ChatLimitRecovery {
             }
         }
         let failover = ChatLimitFailover {
-            from_account_id,
-            to_account_id: if target == SYSTEM_ACCOUNT_ID { String::new() } else { target },
+            // A repeat finds the chat on `target` already: it still came from the limited account.
+            from_account_id: if already_moved { before.account_id.clone() } else { tab.account_id.clone().unwrap_or_default() },
+            to_account_id: if target == SYSTEM_ACCOUNT_ID { String::new() } else { target.clone() },
             at: date::iso(self.now_ms()),
             automatic,
         };
@@ -927,14 +935,42 @@ impl ChatLimitRecovery {
         // The account moved: the turn goes out with the workflows' continue message (it names the move).
         let message = continue_message(false, Some(AgentFailureReason::UsageLimit));
         let outcome = self.post_continue(&*api, id, &format!("{command_id}:turn"), |_| message).await;
+        if automatic && matches!(outcome, PostOutcome::Unavailable) {
+            self.retry_switch(id, before, command_id, target);
+            return Ok(FailoverOutcome { switched: true, decision, reason: None });
+        }
         let switched = matches!(outcome, PostOutcome::Sent);
         self.settle(id, &before, outcome, mode)?;
         Ok(FailoverOutcome { switched, decision, reason: None })
     }
 
+    /// The chat moved, but the host could not take the continue turn: the switch stays the persisted action, and runs again later under
+    /// its own command ids (the account is not switched twice).
+    fn retry_switch(self: &Rc<Self>, id: &str, before: ChatUsageLimitState, command_id: String, account_id: String) {
+        let again = move |this: Rc<Self>, id: String| -> LocalBoxFuture<'static, Result<()>> {
+            Box::pin(async move {
+                let (Some(state), Some(tab)) = (this.opts.chat.usage_limit_of(&id), this.opts.chat.get(&id)) else { return Ok(()) };
+                if state.action.as_ref().is_none_or(|action| action.command_id != command_id) {
+                    return Ok(());
+                }
+                let restored =
+                    ChatUsageLimitState { auto_resume: before.auto_resume, resume_at: before.resume_at.clone(), action: None, ..state };
+                this.opts.chat.set_usage_limit(&id, Some(restored.clone()));
+                // Moved elsewhere meanwhile: that choice stands, and so does the schedule.
+                if account_key_of(&tab) != account_id {
+                    this.schedule(&id, &restored);
+                    return Ok(());
+                }
+                this.failover(&id, FailoverInput { command_id, automatic: true, account_id: Some(account_id) }).await.map(drop)
+            })
+        };
+        self.wake_in(id, self.retry_ms(), "[limit-recovery] the switched chat could not be continued", again);
+    }
+
     /// After an attempt: a sent turn is left to the notice clearing. Otherwise the state goes back to what it was before the attempt, and then:
     /// - a user's action fails with its refusal (its schedule, if any, stands);
-    /// - an automatic failover keeps the schedule (the resume at the reset is the fallback);
+    /// - an automatic failover keeps the schedule (the resume at the reset is the fallback), unless the chat already moved and only the turn
+    ///   is missing ([`Self::retry_switch`]);
     /// - an automatic resume retries later when the host was restarting, else disarms.
     fn settle(self: &Rc<Self>, id: &str, before: &ChatUsageLimitState, outcome: PostOutcome, mode: SettleMode) -> Result<()> {
         if matches!(outcome, PostOutcome::Sent) {
