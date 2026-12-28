@@ -1278,7 +1278,8 @@ export const CopyChip: React.FC<{ text: string; label?: string; className?: stri
       aria-label={label ?? `Copy ${text}`}
       title="Copy"
       onClick={() => {
-        void copyText(text).then(() => {
+        void copyText(text).then((ok) => {
+          if (!ok) return;
           setCopied(true);
           if (timer.current) clearTimeout(timer.current);
           timer.current = setTimeout(() => setCopied(false), 1200);
