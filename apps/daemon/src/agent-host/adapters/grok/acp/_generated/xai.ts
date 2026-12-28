@@ -10,7 +10,7 @@
 //
 // See ../../../../../test/fixtures/grok/README.md ("Protocol observations").
 
-import type { ContentBlock, SessionId, StopReason, ToolCallId } from "./schema";
+import type { SessionId, StopReason, ToolCallId } from "./schema";
 
 /* ------------------------------------------------------------------ names */
 
@@ -69,11 +69,6 @@ export const XAI_EXTENSION_NOTIFICATIONS = {
   queue_changed: "x.ai/queue/changed",
   sessions_changed: "x.ai/sessions/changed",
 } as const;
-
-export type XaiExtensionRequestName =
-  (typeof XAI_EXTENSION_REQUESTS)[keyof typeof XAI_EXTENSION_REQUESTS];
-export type XaiExtensionNotificationName =
-  (typeof XAI_EXTENSION_NOTIFICATIONS)[keyof typeof XAI_EXTENSION_NOTIFICATIONS];
 
 /* ------------------------------------------------------------- the catalog */
 
@@ -284,29 +279,11 @@ export interface XaiAskUserQuestionOption {
   readonly id?: string;
 }
 
-/** Keys of `answers`/`annotations` are the QUESTION TEXT, not the question id. */
-export type XaiAskUserQuestionResponse =
-  | {
-      readonly outcome: "accepted";
-      readonly answers: { readonly [questionText: string]: ReadonlyArray<string> };
-      readonly annotations?: {
-        readonly [questionText: string]: { readonly preview?: string; readonly notes?: string };
-      };
-    }
-  | { readonly outcome: "cancelled" };
-
 /** `x.ai/exit_plan_mode` params. Observed verbatim on 1.0.34. */
 export interface XaiExitPlanModeParams {
   readonly sessionId: SessionId;
   readonly toolCallId: ToolCallId;
   readonly planContent?: string | null;
-}
-
-export type XaiExitPlanModeOutcome = "approved" | "abandoned" | "request_changes";
-
-export interface XaiExitPlanModeResponse {
-  readonly outcome: XaiExitPlanModeOutcome;
-  readonly feedback?: string;
 }
 
 /** `_x.ai/session/prompt_complete` params. */
@@ -316,32 +293,6 @@ export interface XaiPromptCompleteParams {
   /** Observed values are the ACP `StopReason` set; `rate_limit` and `error` are T3's extras. */
   readonly stopReason?: StopReason | "rate_limit" | "error" | (string & {});
   readonly agentResult?: unknown;
-}
-
-/**
- * Wrapper for the private event channel. `update.sessionUpdate` is xAI's own
- * vocabulary and does NOT overlap the ACP `SessionUpdate` union.
- */
-export interface XaiSessionNotificationParams {
-  readonly sessionId: SessionId;
-  readonly update: XaiSessionUpdate;
-  readonly _meta?: XaiUpdateMeta;
-}
-
-/** `_meta` seen on both `session/update` and `_x.ai/session_notification`. */
-export interface XaiUpdateMeta {
-  readonly eventId?: string;
-  readonly agentTimestampMs?: number;
-  readonly promptId?: string;
-  readonly turnStartMs?: number;
-  readonly streamStartMs?: number;
-  readonly updateType?: string;
-  readonly chunkId?: number;
-  /** Running context size in tokens. Present on every streamed chunk. */
-  readonly totalTokens?: number;
-  /** `true` on every frame replayed by `session/load`. */
-  readonly isReplay?: boolean;
-  readonly [key: string]: unknown;
 }
 
 /** Per-turn token accounting, as it appears in several places. */
@@ -360,22 +311,7 @@ export interface XaiUsage {
   readonly numTurns?: number;
 }
 
-/** `session/prompt`'s own `_meta` — the richest usage report Grok emits. */
-export interface XaiPromptResponseMeta {
-  readonly sessionId: SessionId;
-  readonly requestId?: string;
-  readonly promptId?: string;
-  readonly modelId?: string;
-  /** Context size after the turn. 0 for locally-handled slash commands. */
-  readonly totalTokens?: number;
-  readonly inputTokens?: number;
-  readonly outputTokens?: number;
-  readonly cachedReadTokens?: number;
-  readonly reasoningTokens?: number;
-  readonly usage?: XaiUsage;
-  readonly [key: string]: unknown;
-}
-
+/** The private event channel's `update`: xAI's own vocabulary, which does NOT overlap the ACP `SessionUpdate` union. */
 export type XaiSessionUpdate =
   | { readonly sessionUpdate: "model_changed"; readonly model_id: string; readonly reasoning_effort?: string }
   | {
@@ -518,7 +454,7 @@ export interface XaiGoalUpdate {
 // host, and named by the 1.0.34 binary. The adapter reads each field by field
 // (`../../normalize.ts`), never through these types. The run's subagents and
 // shells are the captured vocabulary below (`XaiSubagent*Update`,
-// `XaiTaskCompletedParams`).
+// `XaiTaskSnapshot`).
 
 /** The CLI retrying a failed model request; `attempt` restarts at 1 for the next request. */
 export interface XaiRetryState {
@@ -542,21 +478,6 @@ export interface XaiCompactionCheckpoint {
   readonly created_at: string;
 }
 
-/** `_x.ai/task_backgrounded` params. */
-export interface XaiTaskBackgroundedParams {
-  readonly sessionId: SessionId;
-  readonly update: {
-    readonly sessionUpdate: "task_backgrounded";
-    readonly tool_call_id: string;
-    readonly task_id: string;
-    readonly command: string;
-    readonly cwd?: string;
-    readonly output_file?: string;
-    readonly description?: string;
-  };
-  readonly _meta?: XaiUpdateMeta;
-}
-
 export interface XaiBackgroundTask {
   readonly task_id: string;
   readonly command: string;
@@ -571,22 +492,6 @@ export interface XaiBackgroundTask {
   readonly ended_at?: string;
   readonly output_file?: string;
   readonly signal?: string | null;
-}
-
-/**
- * `_x.ai/task_completed` params (fixtures 16, 18, 20): a background shell's or
- * monitor's end, in the session that owns the task. Never sent for a subagent,
- * whose end is `subagent_finished`.
- */
-export interface XaiTaskCompletedParams {
-  readonly sessionId: SessionId;
-  readonly update: {
-    readonly sessionUpdate: "task_completed";
-    readonly task_snapshot: XaiTaskSnapshot;
-    /** The CLI will wake the agent with the end as a prompt of its own. */
-    readonly will_wake?: boolean;
-  };
-  readonly _meta?: XaiUpdateMeta;
 }
 
 /** The twenty-field `TaskSnapshot`, as captured (a shell's has no `display_command`). */
@@ -613,40 +518,6 @@ export interface XaiTaskSnapshot {
   readonly owner_session_id?: string;
   readonly description?: string;
   readonly is_backgrounded?: boolean;
-}
-
-/** `_x.ai/monitor_event` params (fixture 20): one line of a monitor's output. */
-export interface XaiMonitorEventParams {
-  readonly sessionId: SessionId;
-  readonly update: {
-    readonly sessionUpdate: "monitor_event";
-    readonly task_id: string;
-    readonly description?: string;
-    readonly event_text: string;
-  };
-  readonly _meta?: XaiUpdateMeta;
-}
-
-/**
- * `_x.ai/scheduled_task_created` / `_fired` / `_deleted` params (fixture 29):
- * the scheduler's reports of one scheduled prompt, keyed by its `task_id` (the
- * id `scheduler_create` answered and `scheduler_delete` takes).
- */
-export interface XaiScheduledTaskParams {
-  readonly sessionId: SessionId;
-  readonly update: {
-    readonly sessionUpdate: "scheduled_task_created" | "scheduled_task_fired" | "scheduled_task_deleted";
-    readonly task_id: string;
-    readonly prompt?: string;
-    /** `"every 1 minute"`. */
-    readonly human_schedule?: string;
-    readonly next_fire_at?: string;
-    /** A fire's: the subagent it runs in, whose `subagent_spawned` follows. */
-    readonly subagent_id?: string;
-    /** A deletion's: `"deleted"` after `scheduler_delete`. */
-    readonly reason?: string;
-  };
-  readonly _meta?: XaiUpdateMeta;
 }
 
 /**
@@ -734,27 +605,3 @@ export interface XaiToolMeta {
   readonly read_only: boolean;
   readonly input?: { readonly [key: string]: unknown };
 }
-
-/** `rawOutput` discriminants used to reconstruct background work. */
-export type XaiRawOutputType =
-  | "Bash"
-  | "BackgroundTaskStarted"
-  | "TaskOutput"
-  | "Monitor"
-  | "KillTask"
-  | (string & {});
-
-export interface XaiBackgroundTaskStartedRawOutput {
-  readonly type: "BackgroundTaskStarted";
-  readonly task_id: string;
-  readonly task_type: string;
-  readonly command: string;
-  readonly status: string;
-  readonly output_file?: string;
-  readonly summary?: string;
-  readonly retrieval_hint?: string;
-  readonly pid?: number;
-}
-
-/** The ONLY content block shape Grok streams in chunks. */
-export type GrokContentChunk = Extract<ContentBlock, { type: "text" }>;

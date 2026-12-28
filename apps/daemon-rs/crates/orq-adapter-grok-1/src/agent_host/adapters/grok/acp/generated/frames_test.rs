@@ -1,7 +1,8 @@
 //! No TypeScript counterpart: there the catalog is only types. The recorded frames read as the types name them.
-use super::*;
+use super::schema::*;
+use super::xai::XaiSessionUpdate;
 use rt::testing::fixture_path;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// every recorded session frame reads into a known variant, and what is handed on is kept as it came
 #[test]
@@ -25,8 +26,8 @@ fn recorded_frames_read_into_known_variants() {
                 }
                 acp += 1;
             } else if method.ends_with("x.ai/session_notification") {
-                let read: XaiSessionNotificationParams = serde_json::from_value(params.clone()).unwrap();
-                assert!(!matches!(read.update, XaiSessionUpdate::Unrecognized(_)), "{file}: {line}");
+                let update: XaiSessionUpdate = serde_json::from_value(params["update"].clone()).unwrap();
+                assert!(!matches!(update, XaiSessionUpdate::Unrecognized(_)), "{file}: {line}");
                 xai += 1;
             }
         }
