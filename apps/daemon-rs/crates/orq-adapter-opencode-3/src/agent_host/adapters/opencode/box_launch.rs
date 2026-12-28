@@ -19,8 +19,8 @@ use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpServerSpec,
 use orq_agent_host_store_1::agent_host::orchestration::version_gate::check_minimum_version;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AgentAdapterId};
-use rt::path::join;
-use rt::{Env, LocalBoxFuture, Result, fs, json};
+use rt::path::{dirname, join, resolve};
+use rt::{Env, LocalBoxFuture, Result, fs, json, str16};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
@@ -102,11 +102,40 @@ fn open_code_dirs(env: &Env, home: &str) -> OpenCodeDirs {
 
 /// The object in a JSONC file; `None` when it cannot be read or holds something else.
 async fn read_jsonc(path: &str) -> Option<Map<String, Value>> {
-    let text = fs::read_file_to_string(path).await.ok()?;
-    match jsonc::parse(&text, None, jsonc::ParseOptions::default()) {
+    parse_jsonc(&fs::read_file_to_string(path).await.ok()?)
+}
+
+fn parse_jsonc(text: &str) -> Option<Map<String, Value>> {
+    match jsonc::parse(text, None, jsonc::ParseOptions::default()) {
         Ok(Some(Value::Object(value))) => Some(value),
         _ => None,
     }
+}
+
+/// A config file whose `{env:VAR}` and `{file:path}` references are replaced in its text, as OpenCode itself does: a bridged server's
+/// definition never reaches it. A file that cannot be read keeps its reference.
+async fn read_config(path: &str, env: &Env, home: &str) -> Option<Map<String, Value>> {
+    let raw = fs::read_file_to_string(path).await.ok()?;
+    let text = rt::re!(r"\{env:([^}]+)\}", "g").replace_with(&raw, |found| env.get(found.str(1)).cloned().unwrap_or_default());
+    let (mut out, mut end) = (String::new(), 0);
+    for found in rt::re!(r"\{file:([^}]+)\}", "g").match_all(&text) {
+        let named = found.str(1);
+        let file = match named.strip_prefix("~/") {
+            Some(rest) => join(&[home, rest]),
+            None => resolve(&[&dirname(path), named]),
+        };
+        out.push_str(&text[end..found.start()]);
+        match fs::read_file_to_string(&file).await {
+            Ok(content) => {
+                let quoted = json::stringify(&str16::trim(&content));
+                out.push_str(&quoted[1..quoted.len() - 1]);
+            }
+            Err(_) => out.push_str(found.text()),
+        }
+        end = found.end();
+    }
+    out.push_str(&text[end..]);
+    parse_jsonc(&out)
 }
 
 /// The host's `auth.json`. No `Debug`: it holds API keys.
@@ -146,7 +175,8 @@ fn open_code_session_ref(cursor: Option<&Value>) -> Option<String> {
 /// with a `BoxLaunchError` the chat shows, or when the host has no box service.
 pub async fn prepare_open_code_box_server(input: PrepareOpenCodeBoxServerInput<'_>) -> Result<OpenCodeBoxServer> {
     let PrepareOpenCodeBoxServerInput { context, start, host_env } = input;
-    let dirs = open_code_dirs(&host_env, host_env.get("HOME").unwrap_or(&start.home.path));
+    let home = host_env.get("HOME").unwrap_or(&start.home.path).clone();
+    let dirs = open_code_dirs(&host_env, &home);
     let logins = open_code_box_logins(&dirs.data).await;
     if !logins.oauth.is_empty() {
         let (are, them) = if logins.oauth.len() == 1 { ("is", "it") } else { ("are", "them") };
@@ -172,7 +202,7 @@ pub async fn prepare_open_code_box_server(input: PrepareOpenCodeBoxServerInput<'
             ..BoxLaunchInput::new(start.thread_id, BoxLaunchAgent::Opencode, start.box_, start.home, start.cwd)
         })
         .await?;
-    let prepared = box_server(launch.clone(), &host_env, &dirs.config, logins.api_keys).await;
+    let prepared = box_server(launch.clone(), &host_env, &home, &dirs.config, logins.api_keys).await;
     if prepared.is_err() {
         launch.close().await;
     }
@@ -180,19 +210,25 @@ pub async fn prepare_open_code_box_server(input: PrepareOpenCodeBoxServerInput<'
 }
 
 /// The version gate, and what the server starts with, once the box is ready.
-async fn box_server(launch: Rc<BoxLaunch>, host_env: &Env, config_dir: &str, api_keys: IndexMap<String, String>) -> Result<OpenCodeBoxServer> {
+async fn box_server(
+    launch: Rc<BoxLaunch>,
+    host_env: &Env,
+    home: &str,
+    config_dir: &str,
+    api_keys: IndexMap<String, String>,
+) -> Result<OpenCodeBoxServer> {
     let BoxEnvResult { env, unset } = launch.env(host_env);
     let version_line = launch.version(&unset).await.unwrap_or_default();
     let version = rt::re!(r"(\d+\.\d+\.\d+[^\s]*)").exec(&version_line).and_then(|found| found.get(1));
     let gate = check_minimum_version(AgentAdapterId::Opencode, version);
     if !gate.ok {
         let message = gate.message.as_deref().unwrap_or("this OpenCode is too old for chat.");
-        return Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxCliVersion, format!("In the box: {message}")).into());
+        return Err(launch.version_refused(format!("In the box: {message}")).into());
     }
     // The global config's MCP servers (the project's own `opencode.json` lives in the box and runs there).
-    let mut config = read_jsonc(&join(&[config_dir, "opencode.json"])).await;
+    let mut config = read_config(&join(&[config_dir, "opencode.json"]), host_env, home).await;
     if config.is_none() {
-        config = read_jsonc(&join(&[config_dir, "opencode.jsonc"])).await;
+        config = read_config(&join(&[config_dir, "opencode.jsonc"]), host_env, home).await;
     }
     let servers = config.as_ref().and_then(|config| config.get("mcp")).and_then(Value::as_object);
     let specs: Rc<[McpServerSpec]> = servers.into_iter().flatten().filter_map(|(name, entry)| open_code_mcp_spec(name, entry)).collect();

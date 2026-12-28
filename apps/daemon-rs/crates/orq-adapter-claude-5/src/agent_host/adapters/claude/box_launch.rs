@@ -28,7 +28,9 @@ use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, StartSessionIn
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, BoxMcpBridgeOwner, require_boxes};
 use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchError, BoxLaunchErrorCode};
 use orq_agent_host_orchestration_1::agent_host::boxes::launch_info::join_box_path;
-use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgePlan, McpServerSpec, claude_mcp_spec};
+use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{
+    McpBridgePlan, McpServerSpec, claude_mcp_spec, expand_env_references, expand_mcp_spec,
+};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_agent_isolation_1::agent_isolation::claude_names::{ClaudeNamesFs, Doc};
 use orq_api_1::api_pkg::box_protocol::{BoxFsMkdirParams, BoxFsRmParams, box_methods};
@@ -108,7 +110,9 @@ fn in_box_entry(def: &Doc, index: usize, cli_env: &mut Env) -> Doc {
             let Some(value) = value.as_str() else { continue };
             let variable = format!("ORQ_MCP_{index}_{kind}_{}", rt::re!(r"[^A-Za-z0-9]", "g").replace(key, "_").to_uppercase());
             moved.insert(key.clone(), format!("${{{variable}}}").into());
-            cli_env.insert(variable, value.to_owned());
+            // The CLI expands the reference written above once: one inside the value is expanded here.
+            let value = expand_env_references(value, cli_env);
+            cli_env.insert(variable, value);
         }
         entry.insert(section.to_owned(), Value::Object(moved));
     }
@@ -253,7 +257,7 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
     let version = parse_claude_version(&launch.version(&env_unset).await.unwrap_or_default());
     if !meets_minimum_claude_version(version.as_deref()) {
         let message = format!("In the box: {}", claude_version_gate_message(version.as_deref()));
-        return Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxCliVersion, message).into());
+        return Err(launch.version_refused(message).into());
     }
     // The login: a refresh-token-free `.credentials.json` in the box's config dir (`CLAUDE_CODE_OAUTH_TOKEN` would silently
     // switch the default model to Sonnet). The running CLI re-reads the file, so it is rewritten whenever the token runs short.
@@ -290,8 +294,8 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
     if let Some(loaded) = loaded_profile {
         // A profile chat is strict: its `--mcp-config` is the whole set, rewritten in place.
         let defs = js_ordered(loaded.mcp_servers);
-        let specs: Vec<McpServerSpec> =
-            defs.iter().filter_map(|(name, def)| claude_mcp_spec(name, &Value::Object(def.clone()))).collect();
+        let specs = defs.iter().filter_map(|(name, def)| claude_mcp_spec(name, &Value::Object(def.clone())));
+        let specs: Vec<McpServerSpec> = specs.map(|spec| expand_mcp_spec(spec, &input.host_env)).collect();
         let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
         let plugins = loaded.plugins.iter().map(|plugin| SdkPluginConfig { path: launch.to_box(&plugin.path), ..plugin.clone() }).collect();
         let servers = rewrite_servers(&defs, &plan, &mut env);
@@ -301,7 +305,8 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
         // and so does each "Run in box" one: the copy has its env and header values blanked, so it is given again from the host's definition
         // with those values moved into the CLI's env (`${VAR}` in the entry).
         let account = account_mcp_servers(&claude_json_path(&input.host_env), &start.cwd).await;
-        let plan = launch.bridge_mcp_servers(&account.specs, BoxMcpBridgeOwner::Launch).await?;
+        let specs: Vec<McpServerSpec> = account.specs.into_iter().map(|spec| expand_mcp_spec(spec, &input.host_env)).collect();
+        let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
         let replaced: HashSet<&str> =
             plan.bridged.iter().map(|server| server.name.as_str()).chain(plan.in_box.iter().map(|server| server.name.as_str())).collect();
         let mut defs = account.defs;

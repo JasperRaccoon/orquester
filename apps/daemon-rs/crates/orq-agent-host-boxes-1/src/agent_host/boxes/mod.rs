@@ -38,13 +38,13 @@ use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{
 use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchErrorCode, describe_box_failure};
 use orq_agent_host_orchestration_1::agent_host::boxes::launch_info::map_host_value;
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::{
-    MCP_BRIDGE_ENTRY_VERSION, McpBridgeEntry, McpBridgeHttpTarget, McpBridgeHttpTransport, McpBridgeTarget, new_mcp_bridge_server_id,
-    remove_mcp_bridge_entries, write_mcp_bridge_entry,
+    MCP_BRIDGE_ENTRY_VERSION, McpBridgeEntry, McpBridgeHttpTarget, McpBridgeHttpTransport, McpBridgeTarget, clear_mcp_bridge_entries,
+    new_mcp_bridge_server_id, remove_mcp_bridge_entries, write_mcp_bridge_entry,
 };
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{
     McpBridgeArgv, McpBridgePlan, McpServerSpec, PlanMcpBridgesInput, mcp_bridge_argv, plan_mcp_bridges,
 };
-use orq_agent_host_orchestration_1::agent_host::boxes::remote_child::{SpawnBoxChildOptions, spawn_box_child};
+use orq_agent_host_orchestration_1::agent_host::boxes::remote_child::{BoxProviderChild, SpawnBoxChildOptions, spawn_box_child};
 use orq_agent_host_orchestration_1::agent_host::checkpoints::box_git::{BoxGitRunnerInput, create_box_git_runner};
 use orq_agent_host_orchestration_1::agent_host::checkpoints::git::GitRunner;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ProviderChild, SpawnProviderChildOptions};
@@ -74,9 +74,6 @@ use std::rc::Rc;
 
 pub use self::connections::BoxConnector;
 pub use orq_agent_host_orchestration_1::agent_host::boxes::errors::BoxLaunchError;
-/// A remote child's outcome is a local one's: re-exported for adapters that only import this module.
-pub use orq_agent_host_orchestration_1::agent_host::boxes::remote_child::BoxProviderChild;
-pub use orq_agent_host_session_tools_1::agent_host::support::spawn::ChildExitReason;
 
 /// How long a SIGKILLed leftover CLI may take to be reported gone before the start fails.
 const LEFTOVER_STOP_DEADLINE_MS: i64 = 15_000;
@@ -106,10 +103,6 @@ fn adapter_of(agent: BoxLaunchAgent) -> AgentAdapterId {
 /// A failure that only says the box's link went away: the daemon's (`BOX_NOT_READY`, `BOX_DISCONNECTED`) or this host's own.
 fn is_link_drop(error: Option<&Error>) -> bool {
     matches!(error.and_then(Error::code), Some(BOX_DISCONNECTED | "BOX_NOT_READY"))
-}
-
-fn launch_error(code: BoxLaunchErrorCode, message: impl Into<String>) -> BoxLaunchError {
-    BoxLaunchError::new(code, message)
 }
 
 /// `void promise.catch((error) => logger.warn(message, error))`.
@@ -178,8 +171,6 @@ rt::string_enum! {
 #[derive(Clone)]
 pub struct BoxMcpBridgeResult {
     pub plan: McpBridgePlan,
-    /// Names the owner switched to "Run in box" (for the adapter's in-box handling).
-    pub run_in_box: IndexSet<String>,
     /// What [`Self::release`] runs.
     pub release: Rc<dyn Fn() -> LocalBoxFuture<'static, ()>>,
 }
@@ -318,6 +309,11 @@ impl BoxLaunch {
             probe_box_version(&connection, ProbeBoxVersionInput { bin, env, env_unset, args: None }).await
         })
     }
+    /// The error for a CLI below its minimum version, which is asked again on the next start: it may be updated in place.
+    pub fn version_refused(&self, message: impl Into<String>) -> BoxLaunchError {
+        self.host.forget_version(&self.connection, &self.bin);
+        BoxLaunchError::new(BoxLaunchErrorCode::BoxCliVersion, message)
+    }
     /// A fresh access token for the launch's account, never a refresh token. `min_valid_seconds` defaults to
     /// `BOX_TOKEN_MIN_VALID_SECONDS`, `signal` to the launch's. Claude's expiry is tracked for the restart-before-expiry policy.
     /// `rejected_access_token`: the token the CLI was refused with, which the broker renews instead of answering again. Fails with a
@@ -329,7 +325,7 @@ impl BoxLaunch {
         rejected_access_token: Option<&str>,
     ) -> Result<AgentTokenGrant> {
         let Some(agent) = token_agent(self.input.agent) else {
-            return Err(launch_error(BoxLaunchErrorCode::BoxUnsupported, "This agent does not use Orquester-managed logins in a box.").into());
+            return Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxUnsupported, "This agent does not use Orquester-managed logins in a box.").into());
         };
         let request = BoxTokenRequest {
             box_id: self.box_.box_id.clone(),
@@ -340,7 +336,10 @@ impl BoxLaunch {
         };
         let grant = self.host.tokens.get_token(&request, signal.or(self.input.signal.as_ref())).await.map_err(|error| {
             let message = if error.is::<BoxDaemonCallError>() { error.message().to_owned() } else { describe_box_failure(&error) };
-            launch_error(BoxLaunchErrorCode::BoxTokenUnavailable, format!("Orquester could not hand the box a login for this account: {message}"))
+            BoxLaunchError::new(
+                BoxLaunchErrorCode::BoxTokenUnavailable,
+                format!("Orquester could not hand the box a login for this account: {message}"),
+            )
         })?;
         if agent == BoxAgentId::Claude {
             self.host.tracker.note(&self.input.thread_id, grant.expires_at);
@@ -551,18 +550,11 @@ impl BoxLaunch {
         let paths = host_paths.iter().map(|path| self.to_box(path)).collect();
         self.connection.request(box_methods::AgentEnsurePaths, BoxAgentEnsurePathsParams { paths }, Default::default()).await
     }
-    /// The server names the owner switched to "Run in box" for this agent (Agent config, and the chat's profile).
-    pub async fn run_in_box_names(&self) -> IndexSet<String> {
-        self.host.run_in_box_names(self.input.agent, self.input.profile.as_ref()).await
-    }
     /// Plan the launch's MCP servers (`mcp_plan.rs`) and register every bridged one, so the box's `orq-agent mcp-bridge <serverId>` reaches the
     /// real server here. The adapter writes the plan into its CLI's config.
     pub async fn bridge_mcp_servers(&self, servers: &[McpServerSpec], owner: BoxMcpBridgeOwner) -> Result<BoxMcpBridgeResult> {
-        let run_in_box = self.run_in_box_names().await;
+        let run_in_box = self.host.run_in_box_names(self.input.agent, self.input.profile.as_ref()).await;
         let plan = plan_mcp_bridges(servers, PlanMcpBridgesInput { run_in_box: &run_in_box, sys: self.sys() });
-        for server in &plan.bridged {
-            self.register(&server.name, &server.server_id, server.target.clone(), owner).await?;
-        }
         let release: Rc<dyn Fn() -> LocalBoxFuture<'static, ()>> = match owner {
             BoxMcpBridgeOwner::Launch => Rc::new(|| Box::pin(async {})),
             BoxMcpBridgeOwner::Caller => {
@@ -576,7 +568,13 @@ impl BoxLaunch {
                 })
             }
         };
-        Ok(BoxMcpBridgeResult { plan, run_in_box, release })
+        for server in &plan.bridged {
+            if let Err(error) = self.register(&server.name, &server.server_id, server.target.clone(), owner).await {
+                release().await;
+                return Err(error);
+            }
+        }
+        Ok(BoxMcpBridgeResult { plan, release })
     }
     /// Bridge one HTTP endpoint on this machine (Orquester's own session-tool endpoint) into the box: its credential stays here, in the
     /// bridge's request headers, and the box's CLI runs `orq-agent mcp-bridge <serverId>` as a stdio server. No box port, no Host-header
@@ -589,8 +587,9 @@ impl BoxLaunch {
     }
     async fn register(&self, name: &str, server_id: &str, target: McpBridgeTarget, owner: BoxMcpBridgeOwner) -> Result<()> {
         let owned = owner == BoxMcpBridgeOwner::Launch;
+        let ended = || Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxUnavailable, "This box launch has already ended.").into());
         if self.closed.get() && owned {
-            return Err(launch_error(BoxLaunchErrorCode::BoxUnavailable, "This box launch has already ended.").into());
+            return ended();
         }
         let entry = McpBridgeEntry {
             version: MCP_BRIDGE_ENTRY_VERSION,
@@ -602,9 +601,15 @@ impl BoxLaunch {
             created_at: date::iso((self.host.now)()),
         };
         write_mcp_bridge_entry(&self.host.appdir, &entry).await?;
-        if owned {
-            self.bridge_ids.borrow_mut().push(server_id.to_owned());
+        if !owned {
+            return Ok(());
         }
+        if self.closed.get() {
+            // Closed during the write: `close` did not know this entry.
+            remove_mcp_bridge_entries(&self.host.appdir, &self.box_.box_id, &[server_id.to_owned()]).await?;
+            return ended();
+        }
+        self.bridge_ids.borrow_mut().push(server_id.to_owned());
         Ok(())
     }
     /// The Grok `auth_provider_command` for this launch's account (`orq-agent token grok`).
@@ -649,7 +654,7 @@ impl BoxLaunch {
 /// What a launch fails with when the box cannot be synced.
 fn sync_failed(error: &Error) -> BoxLaunchError {
     let failure = describe_box_failure(error);
-    launch_error(
+    BoxLaunchError::new(
         BoxLaunchErrorCode::BoxSyncFailed,
         format!("The agent's configuration could not be synced into the box, so it was not started: {failure}"),
     )
@@ -726,8 +731,9 @@ pub struct AgentHostBoxesOptions {
     pub now: Option<Rc<dyn Fn() -> i64>>,
     /// Default `rt::time::set_timeout`, unref'd. Tests: a manual clock.
     pub schedule: Option<BoxSchedule>,
-    /// Default `BOX_CONNECT_DEADLINE_MS`.
-    pub connect_timeout_ms: Option<i64>,
+    /// True while another host still serves threads of this appdir (a host update): its MCP bridge entries are left alone. Otherwise every
+    /// entry found at the start is a dead host's, and goes.
+    pub other_host_serves: bool,
     /// Install commands by agent instead of the registry's (tests: a stand-in CLI, no network).
     pub install_commands: Option<IndexMap<AgentAdapterId, String>>,
     /// Default: the file system, for the accounts under `agent_accounts_dir(appdir)`.
@@ -750,7 +756,7 @@ impl AgentHostBoxesOptions {
             logger,
             now: None,
             schedule: None,
-            connect_timeout_ms: None,
+            other_host_serves: false,
             install_commands: None,
             login_files: None,
         }
@@ -801,6 +807,10 @@ struct LoginWatch {
     stop: Subscription,
 }
 
+fn version_key(connection: &Rc<dyn BoxConnection>, bin: &str) -> String {
+    format!("{}\0{bin}", connection.box_id())
+}
+
 /// The service behind [`create_agent_host_boxes`].
 struct AgentHostBoxesImpl {
     appdir: String,
@@ -811,7 +821,8 @@ struct AgentHostBoxesImpl {
     now: Rc<dyn Fn() -> i64>,
     schedule: BoxSchedule,
     pool: BoxConnectionPool,
-    connect_timeout_ms: Option<i64>,
+    /// The entries of hosts that died without closing their launches are gone; no launch starts before.
+    stale_bridges_cleared: Promise<()>,
     install_commands: Option<IndexMap<AgentAdapterId, String>>,
     /// One install (or lookup) of a CLI per box at a time.
     cli_lookups: RefCell<IndexMap<String, Promise<Result<BoxCli>>>>,
@@ -902,7 +913,7 @@ impl AgentHostBoxesImpl {
         bin: &str,
         probe: impl Future<Output = Option<String>> + 'static,
     ) -> Promise<Option<String>> {
-        let key = format!("{}\0{bin}", connection.box_id());
+        let key = version_key(connection, bin);
         if let Some(known) = self.versions.borrow().get(&key) {
             return known.clone();
         }
@@ -919,6 +930,10 @@ impl AgentHostBoxesImpl {
         entry
     }
 
+    fn forget_version(&self, connection: &Rc<dyn BoxConnection>, bin: &str) {
+        self.versions.borrow_mut().shift_remove(&version_key(connection, bin));
+    }
+
     async fn launch(self: Rc<Self>, input: BoxLaunchInput) -> Result<Rc<BoxLaunch>> {
         let account_id = match input.home.kind {
             AccountHomeKind::Account => input.home.account_id.clone().unwrap_or_default(),
@@ -927,12 +942,13 @@ impl AgentHostBoxesImpl {
         // The System account (the daemon user's own CLI logins) never runs in a box: its tokens are refreshed outside Orquester, so
         // the broker cannot hand one out safely.
         if token_agent(input.agent).is_some() && account_id.is_empty() {
-            return Err(launch_error(
+            return Err(BoxLaunchError::new(
                 BoxLaunchErrorCode::BoxSystemAccount,
                 "Chats in a box project run with an Orquester-managed account. Pick an account for this chat (Settings → Accounts adds one), then send the message again.",
             )
             .into());
         }
+        self.stale_bridges_cleared.clone().await;
         let error = match self.launch_once(&input, &account_id).await {
             Ok(launch) => return Ok(launch),
             Err(error) => error,
@@ -949,7 +965,7 @@ impl AgentHostBoxesImpl {
     }
 
     async fn launch_once(self: &Rc<Self>, input: &BoxLaunchInput, account_id: &str) -> Result<Rc<BoxLaunch>> {
-        let wait = WaitBoxConnectedOptions { timeout_ms: self.connect_timeout_ms, signal: input.signal.clone() };
+        let wait = WaitBoxConnectedOptions { timeout_ms: None, signal: input.signal.clone() };
         let connection = self.pool.get(&input.box_, wait).await?;
         // The live connection's facts win: a re-provisioned agent may report a new path.
         let box_ = HostThreadBox { sys: (*connection.sys()).clone(), paths: connection.paths(), ..input.box_.clone() };
@@ -1012,7 +1028,7 @@ impl AgentHostBoxesImpl {
         let prefix = Self::proc_id_prefix(input);
         let procs = connection.request(box_methods::ProcList, BoxNoParams {}, Default::default()).await.map_err(|error| {
             let failure = describe_box_failure(&error);
-            launch_error(
+            BoxLaunchError::new(
                 BoxLaunchErrorCode::BoxUnavailable,
                 format!("The box could not list its processes, so this chat could not make sure an earlier run of its agent has stopped: {failure}"),
             )
@@ -1066,7 +1082,7 @@ impl AgentHostBoxesImpl {
         if listed.is_ok_and(|listed| listed.iter().find(|entry| entry.proc_id == proc.proc_id).is_none_or(|entry| !entry.running)) {
             return Ok(());
         }
-        Err(launch_error(
+        Err(BoxLaunchError::new(
             BoxLaunchErrorCode::BoxUnavailable,
             "An earlier run of this chat's agent is still running in the box and could not be stopped. Try again in a moment, or restart the box.",
         )
@@ -1239,6 +1255,16 @@ pub fn create_agent_host_boxes(options: AgentHostBoxesOptions) -> Rc<dyn AgentHo
         })
     });
     let login_files = options.login_files.unwrap_or_else(|| Rc::new(node_credential_files(&agent_accounts_dir(&options.appdir))));
+    let stale_bridges_cleared = if options.other_host_serves {
+        Promise::resolved(())
+    } else {
+        let (appdir, logger) = (options.appdir.clone(), options.logger.clone());
+        rt::spawn(async move {
+            if let Err(error) = clear_mcp_bridge_entries(&appdir).await {
+                logger.warn("boxes: could not remove the MCP bridge entries an earlier host left", Some((&error).into()));
+            }
+        })
+    };
     Rc::new(Rc::new(AgentHostBoxesImpl {
         appdir: options.appdir,
         tokens: options.tokens,
@@ -1248,7 +1274,7 @@ pub fn create_agent_host_boxes(options: AgentHostBoxesOptions) -> Rc<dyn AgentHo
         now,
         schedule,
         pool: BoxConnectionPool::new(options.connector),
-        connect_timeout_ms: options.connect_timeout_ms,
+        stale_bridges_cleared,
         install_commands: options.install_commands,
         cli_lookups: RefCell::default(),
         versions: RefCell::default(),

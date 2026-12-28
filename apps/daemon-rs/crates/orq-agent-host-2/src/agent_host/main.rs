@@ -568,6 +568,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
     let boot = read_host_boot_inputs(&env, &appdir).await?;
     let token = read_or_create_token(&boot.token_path).await?;
     // Which threads this host owns: every guard below reads it.
+    let other_host_serves = !boot.foreign_thread_ids.is_empty();
     let ownership = create_thread_ownership(ThreadOwnershipInput { foreign_thread_ids: boot.foreign_thread_ids });
 
     let orchestrator_slot = OrchestratorSlot::default();
@@ -605,13 +606,16 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
     // connector, the token broker and the sync seams (both on the
     // daemon's socket, with this host's bearer).
     let daemon_call = DaemonCallOptions { socket_path: daemon_socket.clone(), token: token.clone() };
-    let boxes = create_agent_host_boxes(AgentHostBoxesOptions::new(
-        appdir.clone(),
-        options.box_connector,
-        create_daemon_box_token_source(daemon_call.clone().into()),
-        create_daemon_box_sync_client(daemon_call.into()),
-        logger.clone(),
-    ));
+    let boxes = create_agent_host_boxes(AgentHostBoxesOptions {
+        other_host_serves,
+        ..AgentHostBoxesOptions::new(
+            appdir.clone(),
+            options.box_connector,
+            create_daemon_box_token_source(daemon_call.clone().into()),
+            create_daemon_box_sync_client(daemon_call.into()),
+            logger.clone(),
+        )
+    });
 
     // Services
     let liveness = create_liveness_registry(LivenessRegistryOptions::default());
@@ -877,7 +881,6 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         snapshots: snapshots.clone(),
         adapters: adapters.clone(),
         logger: logger.clone(),
-        host_instance_id: host_instance_id.clone(),
         adapter_for_ref_id: {
             let ref_ids = ref_ids.clone();
             Rc::new(move |ref_id| ref_ids.get(ref_id).map(|entry| entry.adapter))

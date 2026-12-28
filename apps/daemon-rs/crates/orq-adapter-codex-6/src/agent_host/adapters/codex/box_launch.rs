@@ -15,7 +15,6 @@ use orq_adapter_codex_5::agent_host::adapters::codex::profile::CodexProfileLaunc
 use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{MINIMUM_CODEX_VERSION, meets_minimum_version};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, require_boxes};
-use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchError, BoxLaunchErrorCode};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::McpBridgeArgv;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_api_1::api_pkg::box_protocol::{BoxPathParams, box_methods};
@@ -52,13 +51,10 @@ pub async fn launch_codex_in_box(context: &AdapterContext, input: &StartSessionI
     if !meets_minimum_version(version.as_deref(), MINIMUM_CODEX_VERSION) {
         launch.close().await;
         let version = version.as_deref().unwrap_or("(version unreadable)");
-        return Err(BoxLaunchError::new(
-            BoxLaunchErrorCode::BoxCliVersion,
-            format!(
-                "In the box: codex {version} is below the required {MINIMUM_CODEX_VERSION}. Update it in the box's terminal (npm update -g @openai/codex), then send the message again."
-            ),
-        )
-        .into());
+        let message = format!(
+            "In the box: codex {version} is below the required {MINIMUM_CODEX_VERSION}. Update it in the box's terminal (npm update -g @openai/codex), then send the message again."
+        );
+        return Err(launch.version_refused(message).into());
     }
     Ok(launch)
 }

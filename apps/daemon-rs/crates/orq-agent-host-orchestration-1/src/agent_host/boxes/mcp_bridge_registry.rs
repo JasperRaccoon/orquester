@@ -80,13 +80,17 @@ pub fn new_mcp_bridge_server_id() -> String {
     rt::base64::encode_url(rt::crypto::random_bytes(24))
 }
 
+fn mcp_bridge_dir(appdir: &str) -> String {
+    path::join(&[&boxes_dir(appdir), "mcp-bridge"])
+}
+
 /// The directory of a box's entries. `Err` ("Not a box id.") for an id that is not one path segment.
 pub fn mcp_bridge_box_dir(appdir: &str, box_id: &str) -> Result<String> {
     // One path segment, never `.`/`..`: a box id names a directory.
     if !rt::re!(r"^[A-Za-z0-9._-]{1,128}$").test(box_id) || rt::re!(r"^\.+$").test(box_id) {
         return Err(Error::new("Not a box id."));
     }
-    Ok(path::join(&[&boxes_dir(appdir), "mcp-bridge", box_id]))
+    Ok(path::join(&[&mcp_bridge_dir(appdir), box_id]))
 }
 
 fn entry_path(appdir: &str, box_id: &str, server_id: &str) -> Result<String> {
@@ -164,4 +168,9 @@ pub async fn remove_mcp_bridge_entries(appdir: &str, box_id: &str, server_ids: &
     }))
     .await;
     Ok(())
+}
+
+/// Remove every box's entries.
+pub async fn clear_mcp_bridge_entries(appdir: &str) -> Result<()> {
+    fs::rm(&mcp_bridge_dir(appdir), RmOptions::RECURSIVE_FORCE).await
 }

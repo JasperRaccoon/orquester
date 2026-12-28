@@ -17,7 +17,6 @@
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
-import { BoxLaunchError } from "../../boxes/errors.ts";
 import { MINIMUM_CODEX_VERSION, meetsMinimumVersion } from "./probe.ts";
 import type { CodexProfileLaunch } from "./profile.ts";
 import { CODEX_SESSION_TOOLS_TOKEN_ENV } from "./session-tools.ts";
@@ -55,8 +54,7 @@ export async function launchCodexInBox(
   const version = parseCodexVersion((await launch.version()) ?? "");
   if (!meetsMinimumVersion(version, MINIMUM_CODEX_VERSION)) {
     await launch.close();
-    throw new BoxLaunchError(
-      "BOX_CLI_VERSION",
+    throw launch.versionRefused(
       `In the box: codex ${version ?? "(version unreadable)"} is below the required ${MINIMUM_CODEX_VERSION}. Update it in the box's terminal (npm update -g @openai/codex), then send the message again.`
     );
   }

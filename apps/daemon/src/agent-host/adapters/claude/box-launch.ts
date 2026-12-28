@@ -38,7 +38,7 @@ import type { ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
 import { BoxProjectFs } from "../../../boxes/remote/fs/project-fs.ts";
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
-import { claudeMcpSpec, type McpBridgePlan, type McpServerSpec } from "../../boxes/mcp-plan.ts";
+import { claudeMcpSpec, expandEnvReferences, expandMcpSpec, type McpBridgePlan, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
 import { joinBoxPath } from "../../boxes/launch-info.ts";
 import { claudeBoxCredentials, isOwnBoxLogin, NOT_OURS, readOwnBoxFile } from "../../../boxes/broker/credentials.ts";
@@ -125,7 +125,8 @@ function inBoxEntry(def: Doc, index: number, cliEnv: Record<string, string>): Do
     for (const [key, value] of Object.entries(section)) {
       if (typeof value !== "string") continue;
       const variable = `ORQ_MCP_${index}_${kind}_${key.replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}`;
-      cliEnv[variable] = value;
+      // The CLI expands the reference written below once: one inside the value is expanded here.
+      cliEnv[variable] = expandEnvReferences(value, cliEnv);
       out[key] = `\${${variable}}`;
     }
     return out;
@@ -222,7 +223,7 @@ export async function prepareClaudeBoxSession(input: {
     // The version gate runs against the BOX's CLI: never started and told to fail later.
     const version = parseClaudeVersion((await launch.version(unset)) ?? "");
     if (!meetsMinimumClaudeVersion(version)) {
-      throw new BoxLaunchError("BOX_CLI_VERSION", `In the box: ${claudeVersionGateMessage(version)}`);
+      throw launch.versionRefused(`In the box: ${claudeVersionGateMessage(version)}`);
     }
     // The login: a refresh-token-free `.credentials.json` in the box's config
     // dir — `CLAUDE_CODE_OAUTH_TOKEN` would silently switch the default model to Sonnet. The
@@ -265,7 +266,7 @@ export async function prepareClaudeBoxSession(input: {
       const servers = loadedProfile.mcpServers;
       const specs = Object.entries(servers).flatMap(([name, def]) => {
         const spec = claudeMcpSpec(name, def);
-        return spec === null ? [] : [spec];
+        return spec === null ? [] : [expandMcpSpec(spec, hostEnv)];
       });
       const plan = await launch.bridgeMcpServers(specs);
       profileLaunch = {
@@ -279,7 +280,7 @@ export async function prepareClaudeBoxSession(input: {
       // copy has its env and header values blanked, so it is given again from the host's
       // definition with those values moved into the CLI's env (`${VAR}` in the entry).
       const account = await accountMcpServers(claudeJsonPath(hostEnv), start.cwd);
-      const plan = await launch.bridgeMcpServers(account.specs);
+      const plan = await launch.bridgeMcpServers(account.specs.map((spec) => expandMcpSpec(spec, hostEnv)));
       const replaced = new Set([...plan.bridged, ...plan.inBox].map((server) => server.name));
       mcpServers = rewriteServers(
         Object.fromEntries(Object.entries(account.defs).filter(([name]) => replaced.has(name))),

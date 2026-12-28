@@ -13,6 +13,7 @@
 use super::mcp_bridge_registry::{McpBridgeHttpTarget, McpBridgeHttpTransport, McpBridgeStdioTarget, McpBridgeTarget, new_mcp_bridge_server_id};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::BoxSysInfo;
+use rt::Env;
 use rt::url::Url;
 use serde_json::Value;
 
@@ -198,6 +199,30 @@ pub fn toml_mcp_spec(name: &str, entry: &Value, process_env: &IndexMap<String, S
         cwd: string("cwd").map(str::to_owned),
         ..McpServerSpec::new(name, McpServerTransport::Stdio)
     })
+}
+
+/// `${VAR}` and `${VAR:-default}`, as the Claude and Grok CLIs expand them in an MCP definition: a bridged server's definition never reaches
+/// the CLI. A variable that is not set and has no default stays as written.
+pub fn expand_env_references(text: &str, env: &Env) -> String {
+    rt::re!(r"\$\{([^}]+)\}", "g").replace_with(text, |found| {
+        let reference = found.str(1);
+        let (name, default) = reference.split_once(":-").map_or((reference, None), |(name, default)| (name, Some(default)));
+        env.get(name).map(String::as_str).or(default).unwrap_or(found.text()).to_owned()
+    })
+}
+
+/// `spec` with the variable references of its command, args, env, URL and headers expanded from `env`.
+pub fn expand_mcp_spec(spec: McpServerSpec, env: &Env) -> McpServerSpec {
+    let expand = |text: String| expand_env_references(&text, env);
+    let values = |record: IndexMap<String, String>| record.into_iter().map(|(key, value)| (key, expand(value))).collect();
+    McpServerSpec {
+        command: spec.command.map(expand),
+        args: spec.args.map(|args| args.into_iter().map(expand).collect()),
+        env: spec.env.map(values),
+        url: spec.url.map(expand),
+        headers: spec.headers.map(values),
+        ..spec
+    }
 }
 
 /// An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`).

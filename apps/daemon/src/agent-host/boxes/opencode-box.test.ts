@@ -31,9 +31,10 @@ async function setup(t: TestContext, auth: Record<string, unknown>) {
   await mkdir(join(xdg, "data", "opencode"), { recursive: true });
   await writeFile(
     join(xdg, "config", "opencode", "opencode.json"),
-    JSON.stringify({ mcp: { github: { type: "local", command: ["gh-mcp", "--stdio"], environment: { GITHUB_TOKEN: "ghp_host_secret" } } } }),
+    JSON.stringify({ mcp: { github: { type: "local", command: ["gh-mcp", "--stdio"], environment: { GITHUB_TOKEN: "{env:GH_PAT}", KEY: "{file:./key.txt}" } } } }),
     "utf8"
   );
+  await writeFile(join(xdg, "config", "opencode", "key.txt"), 'a "quoted" key\n', "utf8");
   await writeFile(join(xdg, "data", "opencode", "auth.json"), JSON.stringify(auth), "utf8");
   const appdir = await mkdtemp(join(tmpdir(), "opencode-box-appdir-"));
   t.after(() => rm(appdir, { recursive: true, force: true }));
@@ -58,6 +59,7 @@ async function setup(t: TestContext, auth: Record<string, unknown>) {
     HOME: home,
     XDG_CONFIG_HOME: join(xdg, "config"),
     XDG_DATA_HOME: join(xdg, "data"),
+    GH_PAT: "ghp_host_secret",
     MOCK_REPORT_ENV: "OPENCODE_CONFIG_CONTENT"
   };
   return { peer, appdir, connection, fake, box, hostEnv };
@@ -118,9 +120,10 @@ test("opencode serve runs in the box, reached through a forwarded port; API keys
     const github = content.mcp?.github;
     assert.equal(github?.type, "local");
     assert.deepEqual(github?.command.slice(0, 2), ["/opt/orq-agent", "mcp-bridge"]);
-    assert.deepEqual(github?.environment, { GITHUB_TOKEN: "" });
+    assert.deepEqual(github?.environment, { GITHUB_TOKEN: "", KEY: "" });
+    // The bridge replaces the CLI that would have resolved the config's `{env:}` and `{file:}`.
     const entry = await readMcpBridgeEntry(appdir, connection.boxId, github!.command[2]!);
-    assert.deepEqual(entry?.target, { transport: "stdio", command: "gh-mcp", args: ["--stdio"], env: { GITHUB_TOKEN: "ghp_host_secret" } });
+    assert.deepEqual(entry?.target, { transport: "stdio", command: "gh-mcp", args: ["--stdio"], env: { GITHUB_TOKEN: "ghp_host_secret", KEY: 'a "quoted" key' } });
     handle.release();
     await pool.stopAll();
     // The server's bridge registrations went with it.

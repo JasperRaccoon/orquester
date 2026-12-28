@@ -31,7 +31,7 @@ import { parse as parseToml } from "@decimalturn/toml-patch";
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { runInBox } from "../../boxes/box-tools.ts";
-import { claudeMcpSpec, tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
+import { claudeMcpSpec, expandMcpSpec, tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { parsePluginNames, type GrokPluginNamesResult, type grokDiscoveredPluginNames } from "../../../agent-isolation/grok.ts";
 import type { McpServer } from "./acp/_generated/schema.ts";
 import type { GrokBoxMcpServers } from "./session-tools.ts";
@@ -214,7 +214,7 @@ export async function grokBoxMcpServers(input: {
     const text = texts.get(source.path) ?? null;
     if (text === null) continue;
     const spec = definitionIn(text, source.path, entry.name, input.cwd, input.env);
-    if (spec !== null) specs.push(spec);
+    if (spec !== null) specs.push(expandMcpSpec(spec, input.env));
   }
   const plan = await launch.bridgeMcpServers(specs);
   return [

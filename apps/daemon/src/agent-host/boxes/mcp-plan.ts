@@ -182,6 +182,34 @@ export function tomlMcpSpec(name: string, entry: unknown, processEnv: Readonly<R
   };
 }
 
+/**
+ * `${VAR}` and `${VAR:-default}`, as the Claude and Grok CLIs expand them in an MCP definition: a
+ * bridged server's definition never reaches the CLI. A variable that is not set and has no
+ * default stays as written.
+ */
+export function expandEnvReferences(text: string, env: Readonly<Record<string, string>>): string {
+  return text.replace(/\$\{([^}]+)\}/g, (whole, reference: string) => {
+    const at = reference.indexOf(":-");
+    const name = at === -1 ? reference : reference.slice(0, at);
+    return env[name] ?? (at === -1 ? whole : reference.slice(at + 2));
+  });
+}
+
+/** `spec` with the variable references of its command, args, env, URL and headers expanded from `env`. */
+export function expandMcpSpec(spec: McpServerSpec, env: Readonly<Record<string, string>>): McpServerSpec {
+  const expand = (text: string): string => expandEnvReferences(text, env);
+  const values = (record: Record<string, string>): Record<string, string> =>
+    Object.fromEntries(Object.entries(record).map(([key, value]) => [key, expand(value)]));
+  return {
+    ...spec,
+    ...(spec.command !== undefined ? { command: expand(spec.command) } : {}),
+    ...(spec.args !== undefined ? { args: spec.args.map(expand) } : {}),
+    ...(spec.env !== undefined ? { env: values(spec.env) } : {}),
+    ...(spec.url !== undefined ? { url: expand(spec.url) } : {}),
+    ...(spec.headers !== undefined ? { headers: values(spec.headers) } : {})
+  };
+}
+
 /** An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`). */
 export function openCodeMcpSpec(name: string, entry: unknown): McpServerSpec | null {
   if (!isRecord(entry) || entry.enabled === false) return null;

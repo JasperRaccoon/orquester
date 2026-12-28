@@ -17,7 +17,7 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
 
@@ -53,13 +53,34 @@ function openCodeDirs(env: Record<string, string>, home: string): { config: stri
   return { config: env.OPENCODE_CONFIG_DIR ?? join(configHome, "opencode"), data: join(dataHome, "opencode") };
 }
 
-async function readJsonc(path: string): Promise<Record<string, unknown> | null> {
+async function readJsonc(path: string, expand = async (text: string) => text): Promise<Record<string, unknown> | null> {
   try {
-    const value = parseJsonc(await readFile(path, "utf8")) as unknown;
+    const value = parseJsonc(await expand(await readFile(path, "utf8"))) as unknown;
     return isRecord(value) ? value : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * A config file whose `{env:VAR}` and `{file:path}` references are replaced in its text, as OpenCode
+ * itself does: a bridged server's definition never reaches it. A file that cannot be read keeps
+ * its reference.
+ */
+function readConfig(path: string, env: Record<string, string>, home: string): Promise<Record<string, unknown> | null> {
+  return readJsonc(path, async (raw) => {
+    const text = raw.replace(/\{env:([^}]+)\}/g, (_whole, name: string) => env[name] ?? "");
+    let out = "";
+    let end = 0;
+    for (const match of text.matchAll(/\{file:([^}]+)\}/g)) {
+      const named = match[1]!;
+      const file = named.startsWith("~/") ? join(home, named.slice(2)) : resolve(dirname(path), named);
+      const content = await readFile(file, "utf8").catch(() => null);
+      out += text.slice(end, match.index) + (content === null ? match[0] : JSON.stringify(content.trim()).slice(1, -1));
+      end = match.index + match[0].length;
+    }
+    return out + text.slice(end);
+  });
 }
 
 /**
@@ -93,7 +114,8 @@ export async function prepareOpenCodeBoxServer(input: {
   hostEnv: Record<string, string>;
 }): Promise<OpenCodeBoxServer> {
   const { context, start, hostEnv } = input;
-  const dirs = openCodeDirs(hostEnv, hostEnv.HOME ?? start.home.path);
+  const home = hostEnv.HOME ?? start.home.path;
+  const dirs = openCodeDirs(hostEnv, home);
   const logins = await openCodeBoxLogins(dirs.data);
   if (logins.oauth.length > 0) {
     throw new BoxLaunchError(
@@ -119,11 +141,13 @@ export async function prepareOpenCodeBoxServer(input: {
     const version = /(\d+\.\d+\.\d+[^\s]*)/.exec(versionLine)?.[1] ?? null;
     const gate = checkMinimumVersion({ adapter: "opencode", version });
     if (!gate.ok) {
-      throw new BoxLaunchError("BOX_CLI_VERSION", `In the box: ${gate.message ?? "this OpenCode is too old for chat."}`);
+      throw launch.versionRefused(`In the box: ${gate.message ?? "this OpenCode is too old for chat."}`);
     }
     // The global config's MCP servers (the project's own `opencode.json` lives in the box and runs there).
     const config =
-      (await readJsonc(join(dirs.config, "opencode.json"))) ?? (await readJsonc(join(dirs.config, "opencode.jsonc"))) ?? {};
+      (await readConfig(join(dirs.config, "opencode.json"), hostEnv, home)) ??
+      (await readConfig(join(dirs.config, "opencode.jsonc"), hostEnv, home)) ??
+      {};
     const servers = isRecord(config.mcp) ? config.mcp : {};
     const specs = Object.entries(servers).flatMap(([name, entry]) => {
       const spec = openCodeMcpSpec(name, entry);

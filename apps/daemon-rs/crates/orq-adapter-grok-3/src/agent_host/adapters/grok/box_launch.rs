@@ -24,7 +24,9 @@ use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::GrokBoxMcpSer
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, BoxMcpBridgeOwner, require_boxes};
 use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{RunInBoxInput, run_in_box};
-use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpServerSpec, McpServerTransport, claude_mcp_spec, toml_mcp_spec};
+use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{
+    McpServerSpec, McpServerTransport, claude_mcp_spec, expand_mcp_spec, toml_mcp_spec,
+};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_api_1::api_pkg::box_protocol::{BoxFsKind, BoxFsStatParams, BoxPathMap, box_methods, box_to_host_path};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions};
@@ -222,7 +224,7 @@ pub async fn grok_box_mcp_servers(input: GrokBoxMcpServersInput) -> Result<Vec<M
             texts.insert(path, read_config_source(launch.paths(), &launch.connection, path).await);
         }
         let Some(Some(text)) = texts.get(path) else { continue };
-        specs.extend(definition_in(text, path, name, &input.cwd, &input.env));
+        specs.extend(definition_in(text, path, name, &input.cwd, &input.env).map(|spec| expand_mcp_spec(spec, &input.env)));
     }
     let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
     let bridged = plan.bridged.iter().map(|server| {

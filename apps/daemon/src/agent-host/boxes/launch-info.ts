@@ -13,7 +13,7 @@ import { BOX_WINDOWS_PATH_PREFIX, hostToBoxPath, type BoxPathMap, type BoxSysInf
 import type { SessionToolingContribution } from "../../boxes/contracts.ts";
 import type { HostThreadBox } from "../host-protocol.ts";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -21,7 +21,7 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0) : [];
 }
 
-function stringRecord(value: unknown): Record<string, string> {
+export function stringRecord(value: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!isRecord(value)) return out;
   for (const [key, entry] of Object.entries(value)) {

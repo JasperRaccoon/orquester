@@ -43,8 +43,10 @@ fn setup(auth: Value) -> Setup {
     let xdg = temp_dir("opencode-box-xdg-");
     mkdirs(&xdg.join("config/opencode"));
     mkdirs(&xdg.join("data/opencode"));
-    let github = json!({ "type": "local", "command": ["gh-mcp", "--stdio"], "environment": { "GITHUB_TOKEN": "ghp_host_secret" } });
+    let github =
+        json!({ "type": "local", "command": ["gh-mcp", "--stdio"], "environment": { "GITHUB_TOKEN": "{env:GH_PAT}", "KEY": "{file:./key.txt}" } });
     write_json(&xdg.join("config/opencode/opencode.json"), &json!({ "mcp": { "github": github } }));
+    xdg.write("config/opencode/key.txt", "a \"quoted\" key\n");
     write_json(&xdg.join("data/opencode/auth.json"), &auth);
     let appdir = temp_dir("opencode-box-appdir-");
     let connection = box_connection(&home);
@@ -65,6 +67,7 @@ fn setup(auth: Value) -> Setup {
         ("HOME", home.to_string()),
         ("XDG_CONFIG_HOME", xdg.join("config")),
         ("XDG_DATA_HOME", xdg.join("data")),
+        ("GH_PAT", "ghp_host_secret".to_owned()),
         ("MOCK_REPORT_ENV", "OPENCODE_CONFIG_CONTENT".to_owned()),
     ];
     let host_env = host_env.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
@@ -133,12 +136,18 @@ async fn opencode_serve_runs_in_the_box() {
     let github = &content["mcp"]["github"];
     assert_eq!(github["type"], "local");
     assert_eq!(github["command"].as_array().unwrap()[..2], ["/opt/orq-agent", "mcp-bridge"]);
-    assert_eq!(github["environment"], json!({ "GITHUB_TOKEN": "" }));
+    assert_eq!(github["environment"], json!({ "GITHUB_TOKEN": "", "KEY": "" }));
     let server_id = github["command"][2].as_str().unwrap();
+    // The bridge replaces the CLI that would have resolved the config's `{env:}` and `{file:}`.
     let entry = read_mcp_bridge_entry(&s.appdir, s.connection.box_id(), server_id).await.unwrap();
     assert_eq!(
         json::to_value(&entry.target),
-        json!({ "transport": "stdio", "command": "gh-mcp", "args": ["--stdio"], "env": { "GITHUB_TOKEN": "ghp_host_secret" } })
+        json!({
+            "transport": "stdio",
+            "command": "gh-mcp",
+            "args": ["--stdio"],
+            "env": { "GITHUB_TOKEN": "ghp_host_secret", "KEY": "a \"quoted\" key" }
+        })
     );
     handle.release();
     pool.stop_all().await.unwrap();

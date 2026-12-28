@@ -41,7 +41,7 @@ import type { HostThreadBox, HostThreadProfile } from "../host-protocol.ts";
 import { createBoxGitRunner } from "../checkpoints/box-git.ts";
 import type { GitRunner } from "../checkpoints/git.ts";
 import { ACCOUNT_HOME_ENV_VAR } from "../support/env.ts";
-import type { ChildExitReason, ProviderChild } from "../support/spawn.ts";
+import type { ProviderChild } from "../support/spawn.ts";
 import { buildBoxProviderEnv, type BoxEnvResult } from "./box-env.ts";
 import { boxLoginPath, ensureBoxAgentCli, probeBoxVersion } from "./box-tools.ts";
 import { boxClaudeSpawner } from "./claude-process.ts";
@@ -50,6 +50,7 @@ import { BoxDaemonCallError, type BoxSyncClient, type BoxTokenSource } from "./d
 import { BoxLaunchError, describeBoxFailure } from "./errors.ts";
 import { mapHostValue } from "./launch-info.ts";
 import {
+  clearMcpBridgeEntries,
   MCP_BRIDGE_ENTRY_VERSION,
   removeMcpBridgeEntries,
   writeMcpBridgeEntry,
@@ -108,8 +109,6 @@ export interface BoxLaunchInput {
 
 /** The CLI configuration a launch's MCP servers came from. */
 export interface BoxMcpBridgeResult extends McpBridgePlan {
-  /** Names the owner switched to "Run in box" (for the adapter's in-box handling). */
-  runInBox: ReadonlySet<string>;
   /** Ends caller-owned registrations (`owner: "caller"`); a no-op for the launch's own. */
   release: () => Promise<void>;
 }
@@ -233,6 +232,12 @@ export class BoxLaunch {
     return this.host.cachedVersion(this.connection, this.bin, () =>
       probeBoxVersion(this.connection, { bin: this.bin, env: { PATH: this.boxPath }, envUnset })
     );
+  }
+
+  /** The error for a CLI below its minimum version, which is asked again on the next start: it may be updated in place. */
+  versionRefused(message: string): BoxLaunchError {
+    this.host.forgetVersion(this.connection, this.bin);
+    return new BoxLaunchError("BOX_CLI_VERSION", message);
   }
 
   /**
@@ -440,11 +445,6 @@ export class BoxLaunch {
     await this.connection.request("agent.ensurePaths", { paths: hostPaths.map((path) => this.toBox(path)) });
   }
 
-  /** The server names the owner switched to "Run in box" for this agent (Agent config, and the chat's profile). */
-  runInBoxNames(): Promise<Set<string>> {
-    return this.host.runInBoxNames(this.input.agent, this.input.profile);
-  }
-
   /**
    * Plan the launch's MCP servers (`mcp-plan.ts`) and register every bridged one, so the box's
    * `orq-agent mcp-bridge <serverId>` reaches the real server here. The adapter writes the plan
@@ -461,18 +461,20 @@ export class BoxLaunch {
       owner?: "launch" | "caller";
     } = {}
   ): Promise<BoxMcpBridgeResult> {
-    const runInBox = await this.runInBoxNames();
+    const runInBox = await this.host.runInBoxNames(this.input.agent, this.input.profile);
     const plan = planMcpBridges(servers, { runInBox, sys: this.sys });
     const owned = options.owner !== "caller";
-    const ids: string[] = [];
-    for (const server of plan.bridged) {
-      await this.register(server.name, server.serverId, server.target, owned);
-      ids.push(server.serverId);
-    }
+    const ids = plan.bridged.map((server) => server.serverId);
     const release = owned
       ? () => Promise.resolve()
       : () => removeMcpBridgeEntries(this.host.appdir, this.box.boxId, ids).catch(() => undefined);
-    return { ...plan, runInBox, release };
+    try {
+      for (const server of plan.bridged) await this.register(server.name, server.serverId, server.target, owned);
+    } catch (error) {
+      await release();
+      throw error;
+    }
+    return { ...plan, release };
   }
 
   /**
@@ -492,7 +494,8 @@ export class BoxLaunch {
     target: Parameters<typeof writeMcpBridgeEntry>[1]["target"],
     owned = true
   ): Promise<void> {
-    if (this.closed && owned) throw new BoxLaunchError("BOX_UNAVAILABLE", "This box launch has already ended.");
+    const ended = () => new BoxLaunchError("BOX_UNAVAILABLE", "This box launch has already ended.");
+    if (this.closed && owned) throw ended();
     await writeMcpBridgeEntry(this.host.appdir, {
       version: MCP_BRIDGE_ENTRY_VERSION,
       boxId: this.box.boxId,
@@ -502,7 +505,13 @@ export class BoxLaunch {
       target,
       createdAt: new Date(this.host.now()).toISOString()
     });
-    if (owned) this.bridgeIds.push(serverId);
+    if (!owned) return;
+    if (this.closed) {
+      // Closed during the write: close() did not know this entry.
+      await removeMcpBridgeEntries(this.host.appdir, this.box.boxId, [serverId]);
+      throw ended();
+    }
+    this.bridgeIds.push(serverId);
   }
 
   /** The Grok `auth_provider_command` for this launch's account (`orq-agent token grok`). */
@@ -596,7 +605,11 @@ export interface AgentHostBoxesOptions {
   now?: () => number;
   /** Run `callback` after `delayMs` (unref'd); answers its cancel. Tests: a manual clock. */
   schedule?: (callback: () => void, delayMs: number) => () => void;
-  connectTimeoutMs?: number;
+  /**
+   * True while another host still serves threads of this appdir (a host update): its MCP bridge
+   * entries are left alone. Otherwise every entry found at the start is a dead host's, and goes.
+   */
+  otherHostServes?: boolean;
   /** Install commands by agent instead of the registry's (tests: a stand-in CLI, no network). */
   installCommands?: Partial<Record<AgentAdapterId, string>>;
   /** Reads and watches the accounts' login files on this machine. Default: node:fs. */
@@ -623,6 +636,10 @@ export function boxConfigRootOf(input: {
   return input.launchEnv?.[ACCOUNT_HOME_ENV_VAR[input.adapter]] ?? input.homePath ?? null;
 }
 
+function versionKey(connection: BoxConnection, bin: string): string {
+  return `${connection.boxId}\u0000${bin}`;
+}
+
 class AgentHostBoxesImpl implements AgentHostBoxes {
   readonly appdir: string;
   readonly tokens: BoxTokenSource;
@@ -632,7 +649,8 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   readonly now: () => number;
   readonly schedule: (callback: () => void, delayMs: number) => () => void;
   private readonly pool: BoxConnectionPool;
-  private readonly connectTimeoutMs: number | undefined;
+  /** The entries of hosts that died without closing their launches are gone; no launch starts before. */
+  private readonly staleBridgesCleared: Promise<void>;
   private readonly installCommands: Partial<Record<AgentAdapterId, string>> | undefined;
   /** One install (or lookup) of a CLI per box at a time. */
   private readonly cliLookups = new Map<string, Promise<{ bin: string; path: string }>>();
@@ -662,7 +680,12 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
       });
     this.tracker = new BoxTokenTracker(this.now);
     this.pool = new BoxConnectionPool(options.connector);
-    this.connectTimeoutMs = options.connectTimeoutMs;
+    this.staleBridgesCleared =
+      options.otherHostServes === true
+        ? Promise.resolve()
+        : clearMcpBridgeEntries(options.appdir).catch((error: unknown) => {
+            this.logger.warn("boxes: could not remove the MCP bridge entries an earlier host left", error);
+          });
     this.installCommands = options.installCommands;
     this.loginFiles = options.loginFiles ?? nodeCredentialFiles(agentAccountsDir(options.appdir));
   }
@@ -724,7 +747,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   }
 
   cachedVersion(connection: BoxConnection, bin: string, probe: () => Promise<string | null>): Promise<string | null> {
-    const key = `${connection.boxId}\u0000${bin}`;
+    const key = versionKey(connection, bin);
     let entry = this.versions.get(key);
     if (entry === undefined) {
       entry = probe();
@@ -737,6 +760,10 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
     return entry;
   }
 
+  forgetVersion(connection: BoxConnection, bin: string): void {
+    this.versions.delete(versionKey(connection, bin));
+  }
+
   async launch(input: BoxLaunchInput): Promise<BoxLaunch> {
     const accountId = input.home.kind === "account" ? (input.home.accountId ?? "") : "";
     // The System account (the daemon user's own CLI logins) never runs in a box — its
@@ -747,6 +774,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
         "Chats in a box project run with an Orquester-managed account. Pick an account for this chat (Settings → Accounts adds one), then send the message again."
       );
     }
+    await this.staleBridgesCleared;
     try {
       return await this.launchOnce(input, accountId);
     } catch (error) {
@@ -760,10 +788,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   }
 
   private async launchOnce(input: BoxLaunchInput, accountId: string): Promise<BoxLaunch> {
-    const connection = await this.pool.get(input.box, {
-      ...(this.connectTimeoutMs !== undefined ? { timeoutMs: this.connectTimeoutMs } : {}),
-      ...(input.signal !== undefined ? { signal: input.signal } : {})
-    });
+    const connection = await this.pool.get(input.box, input.signal !== undefined ? { signal: input.signal } : {});
     // The live connection's facts win: a re-provisioned agent may report a new path.
     const box: HostThreadBox = { ...input.box, sys: connection.sys, paths: connection.paths };
 
@@ -1015,6 +1040,3 @@ export function requireBoxes(context: { boxes?: AgentHostBoxes }): AgentHostBoxe
   }
   return context.boxes;
 }
-
-/** A remote child's outcome is a local one's: re-exported for adapters that only import this module. */
-export type { ChildExitReason, BoxProviderChild };

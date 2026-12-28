@@ -22,6 +22,8 @@ import { join } from "node:path";
 
 import { boxesDir } from "@orquester/config";
 
+import { isRecord, stringRecord } from "./launch-info.ts";
+
 export const MCP_BRIDGE_ENTRY_VERSION = 1;
 
 /** A stdio server run on this machine, its stdio piped to the box. */
@@ -67,30 +69,21 @@ export function newMcpBridgeServerId(): string {
   return randomBytes(24).toString("base64url");
 }
 
+function mcpBridgeDir(appdir: string): string {
+  return join(boxesDir(appdir), "mcp-bridge");
+}
+
 export function mcpBridgeBoxDir(appdir: string, boxId: string): string {
   // One path segment, never `.`/`..`: a box id names a directory.
   if (!/^[A-Za-z0-9._-]{1,128}$/.test(boxId) || /^\.+$/.test(boxId)) {
     throw new Error("Not a box id.");
   }
-  return join(boxesDir(appdir), "mcp-bridge", boxId);
+  return join(mcpBridgeDir(appdir), boxId);
 }
 
 function entryPath(appdir: string, boxId: string, serverId: string): string {
   if (!isMcpBridgeId(serverId)) throw new Error("Not an MCP bridge server id.");
   return join(mcpBridgeBoxDir(appdir, boxId), `${serverId}.json`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function stringRecord(value: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!isRecord(value)) return out;
-  for (const [key, entry] of Object.entries(value)) {
-    if (key.length > 0 && typeof entry === "string") out[key] = entry;
-  }
-  return out;
 }
 
 /** An entry read back from disk, field-wise; null for anything else. */
@@ -153,4 +146,9 @@ export async function removeMcpBridgeEntries(appdir: string, boxId: string, serv
   await Promise.all(
     serverIds.filter(isMcpBridgeId).map((serverId) => rm(entryPath(appdir, boxId, serverId), { force: true }).catch(() => undefined))
   );
+}
+
+/** Remove every box's entries. */
+export async function clearMcpBridgeEntries(appdir: string): Promise<void> {
+  await rm(mcpBridgeDir(appdir), { recursive: true, force: true });
 }
