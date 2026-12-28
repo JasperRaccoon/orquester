@@ -28,8 +28,8 @@ export const PortsTable: React.FC<{ snapshot: SystemPortsResponse }> = ({ snapsh
     []
   );
 
-  const copy = (key: string, value: string) => {
-    void copyText(value);
+  const copy = async (key: string, value: string) => {
+    if (!(await copyText(value))) return;
     setCopied(key);
     if (timer.current) {
       clearTimeout(timer.current);
@@ -92,7 +92,7 @@ export const PortsTable: React.FC<{ snapshot: SystemPortsResponse }> = ({ snapsh
                   {entry.sessionId ? <SessionChip sessionId={entry.sessionId} /> : null}
                 </td>
                 <td className="w-0 px-1 py-1 text-right">
-                  <IconButton label={`Copy ${target}`} title={done ? "Copied" : `Copy ${target}`} onClick={() => copy(key, target)}>
+                  <IconButton label={`Copy ${target}`} title={done ? "Copied" : `Copy ${target}`} onClick={() => void copy(key, target)}>
                     <span key={String(done)} className={cn("inline-flex", done && "animate-pop-in motion-reduce:animate-none")}>
                       {done ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
                     </span>
