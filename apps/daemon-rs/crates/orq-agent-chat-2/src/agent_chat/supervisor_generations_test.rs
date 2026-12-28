@@ -11,7 +11,8 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
     agent_host_service_session,
 };
 use orq_config_3::config_pkg::{
-    AgentHostRegistryEntry, AgentHostRole, agent_host_foreign_threads_path, agent_host_registry_path, agent_host_token_path,
+    AgentHostRegistryEntry, AgentHostRole, agent_host_foreign_threads_path, agent_host_registry_path, agent_host_socket_path,
+    agent_host_token_path,
 };
 use rt::console::Logger;
 use rt::date::iso;
@@ -608,12 +609,17 @@ async fn a_retiring_host_that_owns_nothing_is_stopped_its_files_removed_and_its_
     let h = make_harness(false);
     h.stale_busy_primary(&["t-busy"]);
     h.init().await;
+    let (socket_path, foreign_path) = (agent_host_socket_path(&h.dir, "linux", 0), agent_host_foreign_threads_path(&h.dir, 0));
+    fs::sync::write_file(&socket_path, "").unwrap();
+    fs::sync::write_file(&foreign_path, "{}").unwrap();
     h.release_all(0);
     h.pass_time(RETIRING_HOST_POLL_MS).await;
 
     assert_eq!(*h.stops.borrow(), [0]);
     assert!(!h.has_session(0));
-    assert!(!exists(&h.token_path(0)).await);
+    for path in [socket_path, h.token_path(0), foreign_path] {
+        assert!(!exists(&path).await, "{path}");
+    }
     assert_eq!(h.adopted(), pairs(&[(1, "t-busy")]), "its last thread was released, then adopted");
     assert_eq!(h.listed(), [(1, true)]);
     assert_eq!(h.recorded().await, [(1, AgentHostRole::Primary)]);
@@ -755,6 +761,7 @@ async fn daemon_restart_a_dead_mid_update_host_is_discarded_its_retiring_predece
     let h = make_harness(false);
     h.seed(retiring_host(0, "t-a"));
     h.seed_registry(vec![retiring_entry(0, now_ms(), &["t-a"]), entry(1, AgentHostRole::Starting)], &[]).await;
+    fs::sync::write_file(&agent_host_foreign_threads_path(&h.dir, 1), "{}").unwrap();
     h.init().await;
 
     assert_eq!(h.spawn_list(), [(2, Some(ids(&["t-a"])))]);

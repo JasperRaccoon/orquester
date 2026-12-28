@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import {
   agentHostForeignThreadsPath,
   agentHostRegistryPath,
+  agentHostSocketPath,
   agentHostTokenPath,
   type AgentHostRegistryEntry
 } from "@orquester/config";
@@ -71,7 +72,6 @@ interface Harness {
   /** Awaited by the spawn of a new tmux session, after `onSpawnStart`. */
   spawnGate?: Promise<void>;
   onSpawnStart?: () => void;
-  logs: string[];
   /** Advance the mocked clock and fire due timers, then let the supervisor's queue drain. */
   passTime(ms: number): Promise<void>;
   registry(): Promise<AgentHostRegistryEntry[] | null>;
@@ -144,7 +144,6 @@ async function makeHarness(t: TestContext, opts: { direct?: boolean } = {}): Pro
     signals: [],
     directDiesOn: new Set(["SIGTERM", "SIGKILL"]),
     unretireFails: false,
-    logs: [],
     passTime: async (ms) => {
       t.mock.timers.tick(ms);
       // Queued behind whatever the timers started; a current, healthy primary does nothing more.
@@ -268,11 +267,7 @@ async function makeHarness(t: TestContext, opts: { direct?: boolean } = {}): Pro
       sleep: async (ms) => {
         t.mock.timers.tick(ms);
       },
-      logger: {
-        log: (...a) => h.logs.push(a.join(" ")),
-        warn: (...a) => h.logs.push(a.join(" ")),
-        error: (...a) => h.logs.push(a.join(" "))
-      }
+      logger: { log() {}, warn() {}, error() {} }
     }
   });
   return h;
@@ -455,6 +450,10 @@ test("exit: a retiring host that owns nothing is stopped, its session, socket, t
   const h = await makeHarness(t);
   await staleBusyPrimary(h);
   await h.supervisor.init();
+  const socketPath = agentHostSocketPath(h.dir, "linux", 0);
+  const foreignPath = agentHostForeignThreadsPath(h.dir, 0);
+  await writeFile(socketPath, "");
+  await writeFile(foreignPath, "{}");
   const old = h.hosts.get(0)!;
   old.owned = [];
   old.active = [];
@@ -462,7 +461,7 @@ test("exit: a retiring host that owns nothing is stopped, its session, socket, t
 
   assert.deepEqual(h.stops, [0]);
   assert.equal(h.sessions.has(agentHostServiceSession(0)), false);
-  assert.equal(await exists(agentHostTokenPath(h.dir, 0)), false);
+  for (const path of [socketPath, agentHostTokenPath(h.dir, 0), foreignPath]) assert.equal(await exists(path), false, path);
   assert.deepEqual(h.adoptions, [[1, "t-busy"]], "its last thread was released, then adopted");
   assert.deepEqual(h.supervisor.hosts().map((host) => host.generation), [1]);
   assert.deepEqual((await h.registry())?.map(({ generation, role }) => ({ generation, role })), [{ generation: 1, role: "primary" }]);
@@ -621,6 +620,7 @@ test("daemon restart: a dead mid-update host is discarded; its retiring predeces
     { generation: 0, role: "retiring", retiringSince: new Date().toISOString(), ownedThreadIds: ["t-a"] },
     { generation: 1, role: "starting" }
   ]);
+  await writeFile(agentHostForeignThreadsPath(h.dir, 1), "{}");
   await h.supervisor.init();
 
   assert.deepEqual(h.spawns.map((spawn) => [spawn.generation, spawn.foreign]), [[2, ["t-a"]]]);
