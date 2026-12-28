@@ -1,6 +1,6 @@
 import React from "react";
 import { FolderTree, GitBranch, Globe, ListTodo, Monitor, PenTool } from "lucide-react";
-import { EXCALIDRAW_PLUGIN_ID, RUNTIME_MODE_LABELS, type AgentConversationSummary, type RegistryEntry } from "@orquester/api";
+import { EXCALIDRAW_PLUGIN_ID, RUNTIME_MODE_LABELS, SYSTEM_ACCOUNT_ID, type AgentConversationSummary, type RegistryEntry } from "@orquester/api";
 import { CHROMIUM_FAMILY_IDS } from "@orquester/registry";
 import { getRegistryIcon } from "../../icons";
 import { useProjectBox } from "../boxes/surfaces/box-data";
@@ -25,11 +25,9 @@ import { MainRow, Section, ShowMore, VIEW_COLUMN } from "./parts";
 /**
  * The model a launch from this surface uses.
  *
- * **A launch must always name a model**: the host validates
- * `modelSelection.model` as a non-empty string at thread creation, so the
- * placeholder this surface used to send (`{ model: "" }`, "let the provider
- * decide") was refused and every one-click launcher here was dead. The
- * catalogue is on the client, so the client resolves the default.
+ * **A launch must always name a model**: the host refuses an empty
+ * `modelSelection.model` at thread creation, so the client resolves the
+ * default from its catalogue.
  *
  * Its own hook per row because `useProviderSnapshot` is keyed by registry id
  * and a row knows only its own.
@@ -122,8 +120,13 @@ const ResumeRow: React.FC<{
   const openTab = useAppStore((s) => s.openTab);
   const setNotice = useAppStore((s) => s.setNotice);
   const chatPrefs = useAppStore((s) => s.chatPrefs);
-  const preferredAccountByAgent = useAppStore((s) => s.preferredAccountByAgent);
   const refId = conversation.agentRefId;
+  const preferredAccount = useAppStore((s) => {
+    const preferred = s.preferredAccountByAgent[refId];
+    if (preferred === undefined || preferred === SYSTEM_ACCOUNT_ID || s.agentAccounts === null) return preferred;
+    // A remembered account that was deleted since is no choice any more: the daemon refuses it.
+    return s.agentAccounts.accounts.some((account) => account.id === preferred && account.agent === refId) ? preferred : undefined;
+  });
   const model = useLaunchModel(refId);
   const launchSelectionFor = useAppStore((s) => s.launchSelectionFor);
 
@@ -139,7 +142,7 @@ const ResumeRow: React.FC<{
     // Prefer the home the daemon read the row out of; otherwise fall back to the
     // same per-agent account the "+" menu would launch with (a bare launch would
     // take the daemon default instead, which may be a different home).
-    const accountId = resumeAccountId(conversation, preferredAccountByAgent[refId]);
+    const accountId = resumeAccountId(conversation, preferredAccount);
     const opened = openTab({
         kind: "agent-chat",
         refId,
@@ -154,9 +157,8 @@ const ResumeRow: React.FC<{
         }
       });
     launchWithNotice(opened, agentName);
-    // AFTER the resumed tab exists and is active — closing the empty tab first
-    // flashed the project overview between the two (owner, 2026-09-22). Only
-    // when a tab did open: a refused or duplicate launch keeps this one.
+    // Only after the resumed tab is active, or the project overview flashes between the
+    // two; and only when a tab did open: a refused or duplicate launch keeps this one.
     if (onPicked) void opened.then((session) => session && onPicked(), () => undefined);
   };
 
@@ -174,11 +176,9 @@ const ResumeRow: React.FC<{
 };
 
 /**
- * The resumable-conversation list on its own, so an EMPTY chat tab can offer
- * it too: a fresh thread has nothing to show, and "resume" otherwise lives
- * only in the project overview and the "+" menu (owner request, 2026-09-22).
- * `onPicked` fires after the resumed tab is requested — the empty chat uses it
- * to close itself, so the user is not left with two tabs.
+ * The resumable-conversation list, shared with an empty chat tab
+ * (`EmptyThreadPanel`). `onPicked` fires once the resumed tab is open; the
+ * empty chat uses it to close itself.
  */
 export const RecentConversationsList: React.FC<{
   projectPath: string;
