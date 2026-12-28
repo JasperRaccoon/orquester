@@ -9,15 +9,15 @@ import { useSettingsMachines } from "../../lib/machines/hooks";
 import { pairMachineOverSsh, removeMachine, restartMachine, updateMachine, useMachinesState, wakeMachine } from "../../lib/machines/store";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { useAppStore } from "../../store/app";
-import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton } from "../ui";
+import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton, Segmented } from "../ui";
 import {
   Badge,
   EmptyState,
   FormField,
   InfoRow,
   Notice,
+  ProblemNotice,
   RowsSkeleton,
-  SegmentedControl,
   SettingRow,
   SettingsCard,
   SettingsPage,
@@ -115,12 +115,6 @@ export const MachinesSettings: React.FC = () => {
     </SettingsPage>
   );
 };
-
-const ProblemNotice: React.FC<{ problem: MachineProblem; tone?: "warn" | "danger" }> = ({ problem, tone = "warn" }) => (
-  <Notice tone={tone} title={problem.message}>
-    {problem.fix && <span className="whitespace-pre-wrap break-words">Fix: {problem.fix}</span>}
-  </Notice>
-);
 
 /** One machine: who may use it on the row; what for, how to reach it and unpairing under it. */
 const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean; onServiceLeft: () => void }> = ({ machine, pairingOn, onServiceLeft }) => {
@@ -220,8 +214,9 @@ const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean; onServ
               <Terminal size={12} /> Pair
             </Button>
           )}
-          <SegmentedControl<MachineVisibility>
-            ariaLabel={`Who may use ${machine.name}`}
+          <Segmented<MachineVisibility>
+            wrap
+            label={`Who may use ${machine.name}`}
             value={machine.visibility}
             options={VISIBILITY_OPTIONS.map((option) => ({ value: option.value, label: option.label, title: option.explanation }))}
             onChange={(next) => {

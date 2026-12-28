@@ -1,14 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, Loader2, Square } from "lucide-react";
 import { useStore } from "zustand";
-import { encode } from "uqr";
 import type { MachineProblem, TailnetHttpsStatus, TailnetPreviewShare } from "@orquester/api";
 import { copyText } from "../../lib/clipboard";
 import { loadTailnet, setTailnetHttps, setTailnetPreviews, tailnetStore } from "../../lib/tailnet/store";
 import { confirmUsersOfError, problemOfError } from "../../lib/tailnet/validate";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input } from "../ui";
-import { Badge, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
+import { Badge, Notice, ProblemNotice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
+import { QrCode } from "./QrCode";
 
 /**
  * Settings → Server's tailnet part: the daemon's `https://<host>.ts.net:<port>` address with a
@@ -16,52 +16,6 @@ import { Badge, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./prim
  * their fixes, and the dev-server previews shared on the tailnet. Both transports: these are the
  * owner's settings, not local-socket-only ones.
  */
-
-/** `text` with its `backticked` parts as code (fixes name commands that way). */
-const withCode = (text: string): React.ReactNode =>
-  text.split(/(`[^`]+`)/).map((part, index) =>
-    part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-      <code key={index} className="rounded bg-neutral-800 px-1 py-px font-mono text-micro text-neutral-200">
-        {part.slice(1, -1)}
-      </code>
-    ) : (
-      <React.Fragment key={index}>{part}</React.Fragment>
-    )
-  );
-
-const ProblemNotice: React.FC<{ problem: MachineProblem; tone?: "warn" | "danger"; action?: React.ReactNode }> = ({ problem, tone = "warn", action }) => (
-  <Notice tone={tone} title={withCode(problem.message)} action={action}>
-    {problem.fix && <p>{withCode(problem.fix)}</p>}
-  </Notice>
-);
-
-/** A QR code of `value` as SVG modules (dark on a white quiet zone, so phones read it on any theme). */
-const QrCode: React.FC<{ value: string; size?: number }> = ({ value, size = 136 }) => {
-  const { path, modules } = useMemo(() => {
-    const qr = encode(value, { ecc: "M", border: 2 });
-    let d = "";
-    qr.data.forEach((row, y) =>
-      row.forEach((dark, x) => {
-        if (dark) d += `M${x} ${y}h1v1h-1z`;
-      })
-    );
-    return { path: d, modules: qr.size };
-  }, [value]);
-  return (
-    <svg
-      role="img"
-      aria-label={`QR code for ${value}`}
-      width={size}
-      height={size}
-      viewBox={`0 0 ${modules} ${modules}`}
-      shapeRendering="crispEdges"
-      className="shrink-0 rounded-md"
-    >
-      <rect width={modules} height={modules} fill="#fff" />
-      <path d={path} fill="#000" />
-    </svg>
-  );
-};
 
 const CopyButton: React.FC<{ text: string; label: string }> = ({ text, label }) => {
   const [copied, setCopied] = useState(false);
@@ -208,7 +162,7 @@ export const TailnetSettings: React.FC = () => {
 
             {serving && https.url && (
               <div className="flex flex-wrap items-center gap-4 px-4 py-3.5">
-                <QrCode value={https.url} />
+                <QrCode value={https.url} label={`QR code for ${https.url}`} />
                 <div className="min-w-0 flex-1 space-y-2">
                   <p className="select-text break-all font-mono text-ui text-neutral-100">{https.url}</p>
                   <p className="text-pretty text-xs leading-relaxed text-neutral-400">
