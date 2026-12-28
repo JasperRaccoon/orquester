@@ -1,6 +1,6 @@
 // Catalog family module `lineage` (fork_session, merge_back_session) (unified MCP).
 //
-// `fork_session` and `merge_back_session` (row 16: a FORK's result to its parent,
+// `fork_session` and `merge_back_session` (a FORK's result to its parent,
 // and deliver/discard of a queued delivery by its receiver or sender) for both audiences. A chat's
 // fork is marked `agentCreated` (the fork route honours it only from the forked chat's own agent)
 // and inherits workflow ownership through the service. Merge-back is for forks only:

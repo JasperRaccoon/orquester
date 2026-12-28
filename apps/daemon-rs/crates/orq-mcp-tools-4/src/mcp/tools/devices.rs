@@ -37,9 +37,9 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
     ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolResultKind, ToolRunResult, ToolSpec, define_tool,
 };
+use orq_mcp_tools_1::mcp::tools::boxes::money;
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
 use rt::json::{self, Map, Value};
-use orq_mcp_tools_1::mcp::tools::boxes::money;
 use rt::{Result, num, str16};
 use serde::Deserialize;
 use serde_json::json;

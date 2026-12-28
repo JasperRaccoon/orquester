@@ -815,7 +815,7 @@ function renderInsights(response: KnowledgeInsightsResponse, over: readonly stri
     ]),
     ...insightsSection("Bridges", "entries tying clusters together", response.bridges, totals?.bridges, (item) => [
       `${entryRef(item.entry)} · links ${item.clusters.map((cluster) => `${cluster.label ? `"${label(cluster.label)}"` : "unlabelled"} (${cluster.size})`).join(", ")}`,
-      ...(item.concepts.length > 0 ? [`   via: ${item.concepts.slice(0, INSIGHT_CONCEPTS_MAX).map(conceptName).join(", ")}${item.concepts.length > INSIGHT_CONCEPTS_MAX ? ` +${item.concepts.length - INSIGHT_CONCEPTS_MAX} more` : ""}`] : []),
+      ...(item.concepts.length > 0 ? [`   via: ${item.concepts.slice(0, INSIGHT_CONCEPTS_MAX).map(conceptName).join(", ")}${moreThan(item.concepts.length, INSIGHT_CONCEPTS_MAX, " ")}`] : []),
       `   cite: ${item.entry.citation}`
     ]),
     ...insightsSection("Single source", "claims its cluster discusses that only one entry backs", response.singleSource, totals?.singleSource, (item) => [

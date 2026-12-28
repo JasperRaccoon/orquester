@@ -898,8 +898,7 @@ async fn no_result_is_over_the_budget() {
         for instructions in [Some("I".repeat(6_000)), None] {
             let same = instructions.is_none().then(|| "t0".to_owned());
             let id = str16::pad_end(&format!("task-{i}"), 200, "0");
-            let task =
-                KnowledgeWorkerTask { task_id: id.clone(), instructions, same_instructions_as: same, ..worker_task(input.clone()) };
+            let task = KnowledgeWorkerTask { task_id: id.clone(), instructions, same_instructions_as: same, ..worker_task(input.clone()) };
             let api = post(&FakeDaemonApi::new(), knowledge_routes::WORKER_NEXT, next_task(&task));
             post(&api, knowledge_routes::WORKER_SUBMIT, accepted(&task));
             let first = ok(&api, "knowledge_worker_next_task", json!({})).await;
