@@ -40,6 +40,8 @@ import {
   type WorkflowRule
 } from "@orquester/api";
 
+import { formatMinutes } from "./durations";
+
 // ---------------------------------------------------------------------------
 // Categories, accents, icons
 // ---------------------------------------------------------------------------
@@ -322,16 +324,6 @@ function shortUrl(url: string): string {
   } catch {
     return truncate(trimmed.replace(/^https?:\/\//i, ""), 36);
   }
-}
-
-function formatMinutes(minutes: number): string {
-  if (minutes < 60) return `${Math.round(minutes * 10) / 10} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = Math.round(minutes % 60);
-  if (hours < 24) return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
-  const days = Math.floor(hours / 24);
-  const restHours = hours % 24;
-  return restHours === 0 ? `${days} d` : `${days} d ${restHours} h`;
 }
 
 /** Who decides a gate, in a few words: "You decide", "Claude decides", "The launching chat decides". */
