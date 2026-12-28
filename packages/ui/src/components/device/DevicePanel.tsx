@@ -67,7 +67,9 @@ function useMacHourlyUsd(provider: string | undefined, size: string | undefined,
     const abort = new AbortController();
     loadBoxOffers(api, provider as Parameters<typeof loadBoxOffers>[1], "macos", { signal: abort.signal }).then(
       (offers) => setHourly(offers.sizes.find((offer) => offer.id === size)?.hourlyUsd ?? null),
-      () => setHourly(null)
+      () => {
+        if (!abort.signal.aborted) setHourly(null);
+      }
     );
     return () => abort.abort();
   }, [api, provider, size, wanted]);

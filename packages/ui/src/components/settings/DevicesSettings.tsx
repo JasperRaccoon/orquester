@@ -702,7 +702,9 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
     const controller = new AbortController();
     void loadBoxOffers(api, providerId, "macos", { signal: controller.signal })
       .then((offers) => setSizes(offers.sizes))
-      .catch(() => setSizes(null));
+      .catch(() => {
+        if (!controller.signal.aborted) setSizes(null);
+      });
     return () => controller.abort();
   }, [api, providerReady, providerId]);
 
