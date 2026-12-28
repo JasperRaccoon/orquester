@@ -585,7 +585,7 @@ export interface ThreadPromptTextResponse {
   truncated: boolean;
 }
 
-/** The `name` accepted by `Transporter.agentChat.command(sessionId, name, body)`. */
+/** The `name` accepted by `AgentChatTransport.command(sessionId, name, body)`. */
 export type AgentChatCommandName =
   | "turn"
   | "interrupt"

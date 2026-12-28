@@ -690,7 +690,7 @@ pub struct ThreadPromptTextResponse {
 }
 
 rt::string_enum! {
-    /// A command: the `name` accepted by `Transporter.agentChat.command(sessionId, name, body)`.
+    /// A command: the `name` accepted by `AgentChatTransport.command(sessionId, name, body)`.
     pub enum AgentChatCommandName {
         Turn = "turn",
         Interrupt = "interrupt",
