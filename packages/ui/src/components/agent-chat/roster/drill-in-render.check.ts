@@ -46,8 +46,8 @@ const unused = async (): Promise<never> => {
 };
 const transport: AgentChatTransport = {
   stream(sessionId, _options, handlers) {
-    frameHandlers.set(sessionId, handlers.onFrame);
-    return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+    frameHandlers.set(sessionId, (frame) => handlers.onFrames([frame]));
+    return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
   },
   command: unused,
   switchAccount: unused,

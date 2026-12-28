@@ -104,7 +104,7 @@ function fakeHost(log: DomainEvent[]) {
     stream(_sessionId, options, next) {
       opened.push(options);
       handlers = next;
-      return { lastSeq: options.after ?? 0, hostInstanceId: options.hostInstanceId ?? null, resetCursor() {}, retry() {}, close() {} };
+      return { lastSeq: options.after ?? 0, hostInstanceId: options.hostInstanceId ?? null, retry() {}, close() {} };
     },
     async command(_sessionId, name, body) {
       commands.push({ name, body });
@@ -126,8 +126,7 @@ function fakeHost(log: DomainEvent[]) {
       return counters.reads;
     },
     push(...frames: AgentChatStreamFrame[]) {
-      if (handlers?.onFrames) handlers.onFrames(frames);
-      else for (const frame of frames) handlers?.onFrame(frame);
+      handlers?.onFrames(frames);
     },
     gone() {
       handlers?.onGone?.({ message: "no such thread" });

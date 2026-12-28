@@ -27,7 +27,7 @@ const unused = async (): Promise<never> => {
   throw new Error("Unexpected transport request");
 };
 const transport: AgentChatTransport = {
-  stream: () => ({ lastSeq: 0, hostInstanceId: null, resetCursor() {}, retry() {}, close() {} }),
+  stream: () => ({ lastSeq: 0, hostInstanceId: null, retry() {}, close() {} }),
   command: unused,
   switchAccount: unused,
   switchProfile: unused,

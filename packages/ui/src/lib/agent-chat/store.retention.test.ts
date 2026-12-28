@@ -38,13 +38,13 @@ function fakeTransport(): {
 } {
   const opened: AgentChatStreamOptions[] = [];
   const counters = { reads: 0 };
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
 
   const transport: AgentChatTransport = {
     stream(_sessionId, options, handlers) {
       opened.push(options);
-      onFrame = handlers.onFrame;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      onFrames = handlers.onFrames;
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     async command() {
       return { seq: 1 };
@@ -88,7 +88,7 @@ function fakeTransport(): {
 
   return {
     transport,
-    push: (frame) => onFrame?.(frame),
+    push: (frame) => onFrames?.([frame]),
     opened,
     get reads() {
       return counters.reads;

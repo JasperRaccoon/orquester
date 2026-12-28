@@ -83,7 +83,7 @@ function deferred<T>(): Deferred<T> {
 }
 
 function fakeTransport() {
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
   const historyCalls: Array<{ sessionId: string; query: ThreadHistoryQuery }> = [];
   const pending: Array<Deferred<ThreadHistoryPage>> = [];
   const posted: Array<{ name: string; body: Record<string, unknown> }> = [];
@@ -92,8 +92,8 @@ function fakeTransport() {
 
   const transport: AgentChatTransport = {
     stream(_sessionId, _options, handlers) {
-      onFrame = handlers.onFrame;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      onFrames = handlers.onFrames;
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     async command(_sessionId, name, body) {
       posted.push({ name, body: body as unknown as Record<string, unknown> });
@@ -142,7 +142,7 @@ function fakeTransport() {
     transport,
     posted,
     historyCalls,
-    push: (frame: AgentChatStreamFrame) => onFrame?.(frame),
+    push: (frame: AgentChatStreamFrame) => onFrames?.([frame]),
     /** Answer the oldest unanswered `GET …/history`. */
     answer(page: ThreadHistoryPage): void {
       const next = pending.shift();

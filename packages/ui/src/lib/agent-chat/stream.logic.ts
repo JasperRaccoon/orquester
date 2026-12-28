@@ -193,7 +193,7 @@ export function parseStreamLine(line: string): StreamLine {
 
 /** Attempt 0 is the first retry after a clean-ish drop. */
 export const RECONNECT_BASE_MS = 500;
-export const RECONNECT_MAX_MS = 15_000;
+const RECONNECT_MAX_MS = 15_000;
 
 /**
  * Exponential backoff with full jitter: the app's one reconnect policy

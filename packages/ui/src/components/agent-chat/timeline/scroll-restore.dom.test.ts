@@ -105,13 +105,13 @@ after(() => {
 
 /** A transport whose stream the test drives; every other call stays unanswered. */
 function scriptedTransport(): { transport: AgentChatTransport; push: (frame: AgentChatStreamFrame) => void } {
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
   const never = () => new Promise<never>(() => {});
   const transport = new Proxy(
     {
-      stream(_sessionId: string, _options: unknown, handlers: { onFrame: (frame: AgentChatStreamFrame) => void }) {
-        onFrame = handlers.onFrame;
-        return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      stream(_sessionId: string, _options: unknown, handlers: { onFrames: (frames: AgentChatStreamFrame[]) => void }) {
+        onFrames = handlers.onFrames;
+        return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
       },
       async providers() {
         return { providers: [], hostInstanceId: "h1" };
@@ -119,7 +119,7 @@ function scriptedTransport(): { transport: AgentChatTransport; push: (frame: Age
     } as Record<string, unknown>,
     { get: (target, key) => (key in target ? target[key as string] : never) }
   ) as unknown as AgentChatTransport;
-  return { transport, push: (frame) => onFrame?.(frame) };
+  return { transport, push: (frame) => onFrames?.([frame]) };
 }
 
 const AT = (second: number) => `2026-10-24T00:00:${String(second).padStart(2, "0")}.000Z`;

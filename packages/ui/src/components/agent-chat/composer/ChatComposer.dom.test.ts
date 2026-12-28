@@ -65,7 +65,7 @@ before(async () => {
 
   mount = async (sessionId, extra = {}) => {
     const agentChat = {
-      stream: () => ({ lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} }),
+      stream: () => ({ lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} }),
       command: pending,
       providers: async () => ({ providers: [], hostInstanceId: "h" }),
       ...extra

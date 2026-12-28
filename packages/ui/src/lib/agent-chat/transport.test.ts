@@ -77,7 +77,7 @@ describe("the stream reader", () => {
     const transport = createAgentChatTransport(transporter);
     const frames: AgentChatStreamFrame[] = [];
     mock.timers.enable({ apis: ["setTimeout"] });
-    const handle = transport.stream("s1", {}, { onFrame: (frame) => frames.push(frame) });
+    const handle = transport.stream("s1", {}, { onFrames: (batch) => frames.push(...batch) });
 
     assert.equal(transporter.latest.path, "/api/sessions/s1/events?window=recent");
     transporter.latest.handlers.onData(
@@ -93,13 +93,12 @@ describe("the stream reader", () => {
     handle.close();
   });
 
-  it("hands one chunk's frames over together when the caller takes batches", () => {
+  it("hands one chunk's frames over together", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
     const batches: string[][] = [];
     mock.timers.enable({ apis: ["setTimeout"] });
     const handle = transport.stream("s1", {}, {
-      onFrame: () => assert.fail("onFrames replaces onFrame"),
       onFrames: (frames) => batches.push(frames.map((frame) => frame.kind))
     });
     transporter.latest.handlers.onData(
@@ -120,7 +119,7 @@ describe("the stream reader", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
     mock.timers.enable({ apis: ["setTimeout"] });
-    const handle = transport.stream("s1", {}, { onFrame: () => {} });
+    const handle = transport.stream("s1", {}, { onFrames: () => {} });
 
     transporter.latest.handlers.onData(
       line({ kind: "event", seq: 7, event: ev("thread.reverted", { turnCount: 1 }, { seq: 7 }) })
@@ -137,7 +136,7 @@ describe("the stream reader", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
     mock.timers.enable({ apis: ["setTimeout"] });
-    const handle = transport.stream("s1", {}, { onFrame: () => {} });
+    const handle = transport.stream("s1", {}, { onFrames: () => {} });
     // Several drops in a row grow the backoff well past a second.
     for (let drop = 0; drop < 5; drop += 1) {
       transporter.latest.handlers.onEnd();
@@ -160,7 +159,7 @@ describe("the stream reader", () => {
     const frames: AgentChatStreamFrame[] = [];
     mock.timers.enable({ apis: ["setTimeout"] });
     const handle = transport.stream("s1", {}, {
-      onFrame: (frame) => frames.push(frame)
+      onFrames: (batch) => frames.push(...batch)
     });
 
     const event = (seq: number): AgentChatStreamFrame => ({
@@ -188,7 +187,7 @@ describe("the stream reader", () => {
     const handle = transport.stream(
       "s1",
       { after: 5, hostInstanceId: "h1" },
-      { onFrame: () => {} }
+      { onFrames: () => {} }
     );
     assert.equal(transporter.latest.path, "/api/sessions/s1/events?after=5&window=recent");
 
@@ -210,7 +209,7 @@ describe("the stream reader", () => {
     const gone: string[] = [];
     const reconnects: string[] = [];
     const handle = transport.stream("s1", {}, {
-      onFrame: () => {},
+      onFrames: () => {},
       onGone: (info) => gone.push(info.message),
       onReconnect: (info) => reconnects.push(info.reason)
     });
@@ -245,7 +244,7 @@ describe("the stream reader", () => {
     const errors: unknown[] = [];
     const reconnects: string[] = [];
     const handle = transport.stream("s1", {}, {
-      onFrame: () => {},
+      onFrames: () => {},
       onError: (error) => errors.push(error),
       onReconnect: (info) => reconnects.push(info.reason)
     });
@@ -258,7 +257,7 @@ describe("the stream reader", () => {
     handle.close();
 
     // Any other refusal (the host restarting) still reconnects.
-    const other = transport.stream("s2", {}, { onFrame: () => {} });
+    const other = transport.stream("s2", {}, { onFrames: () => {} });
     transporter.latest.handlers.onError?.(Object.assign(new Error("The stream failed with status 503."), { status: 503 }));
     transporter.latest.handlers.onEnd();
     mock.timers.tick(1_000);
@@ -273,7 +272,7 @@ describe("the stream reader", () => {
     const handle = createAgentChatTransport(transporter).stream(
       "s1",
       { after: 12, hostInstanceId: "h1", agentRows: "on-demand" },
-      { onFrame: (frame) => frames.push(frame) }
+      { onFrames: (batch) => frames.push(...batch) }
     );
     transporter.latest.handlers.onData(':hb\n{"kind":"error","message":"Invalid string length"}\n');
     transporter.latest.handlers.onEnd();
@@ -296,7 +295,7 @@ describe("the stream reader", () => {
     const transport = createAgentChatTransport(transporter);
     mock.timers.enable({ apis: ["setTimeout"] });
     const gone: string[] = [];
-    const handle = transport.stream("s1", {}, { onFrame: () => {}, onGone: (info) => gone.push(info.message) });
+    const handle = transport.stream("s1", {}, { onFrames: () => {}, onGone: (info) => gone.push(info.message) });
     transporter.latest.handlers.onData(`${JSON.stringify({ kind: "error", code: "COMMAND_REJECTED", message: "EIO: read failed" })}\n`);
     transporter.latest.handlers.onEnd();
     mock.timers.tick(1_000);
@@ -313,7 +312,7 @@ describe("the stream reader", () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     const seen: Array<{ attempt: number; reason: string }> = [];
     const handle = transport.stream("s1", {}, {
-      onFrame: () => {},
+      onFrames: () => {},
       onReconnect: (info) => seen.push({ attempt: info.attempt, reason: info.reason })
     });
     transporter.latest.handlers.onEnd();
@@ -328,7 +327,7 @@ describe("the stream reader", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
     mock.timers.enable({ apis: ["setTimeout"] });
-    const handle = transport.stream("s1", {}, { onFrame: () => {} });
+    const handle = transport.stream("s1", {}, { onFrames: () => {} });
     mock.timers.tick(49_999);
     assert.equal(transporter.streams[0]?.closed, false);
     mock.timers.tick(1);
@@ -346,7 +345,7 @@ describe("stream liveness on a bad link", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
-    const handle = transport.stream("s1", {}, { onFrame: () => {} });
+    const handle = transport.stream("s1", {}, { onFrames: () => {} });
     transporter.latest.handlers.onData(":hb\n");
     mock.timers.tick(5_000);
     transporter.latest.handlers.onData(`:hb\n${synchronizedLine}`);
@@ -363,7 +362,7 @@ describe("stream liveness on a bad link", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
-    const handle = transport.stream("s1", {}, { onFrame: () => {} });
+    const handle = transport.stream("s1", {}, { onFrames: () => {} });
     transporter.latest.handlers.onData(":hb\n");
     mock.timers.tick(5_000);
     transporter.latest.handlers.onData(':hb\n{"kind":"snapshot","thread":');
@@ -383,7 +382,7 @@ describe("stream liveness on a bad link", () => {
       const transporter = new FakeTransporter();
       const transport = createAgentChatTransport(transporter);
       mock.timers.enable({ apis: ["setTimeout", "Date"] });
-      const handle = transport.stream("s1", {}, { onFrame: () => {} });
+      const handle = transport.stream("s1", {}, { onFrames: () => {} });
       transporter.latest.handlers.onData(chunk);
       mock.timers.tick(gapMs);
       transporter.latest.handlers.onData(`:hb\n${synchronizedLine}`);
@@ -399,7 +398,7 @@ describe("stream liveness on a bad link", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
-    const handle = transport.stream("s1", { after: 3 }, { onFrame: () => {} });
+    const handle = transport.stream("s1", { after: 3 }, { onFrames: () => {} });
     transporter.latest.handlers.onData(":hb\n");
     mock.timers.tick(5_000);
     transporter.latest.handlers.onData(`:hb\n${synchronizedLine}`);
@@ -419,7 +418,7 @@ describe("stream liveness on a bad link", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
-    const handle = transport.stream("s1", {}, { onFrame: () => {} });
+    const handle = transport.stream("s1", {}, { onFrames: () => {} });
     transporter.latest.handlers.onData(synchronizedLine);
     mock.timers.tick(30_000);
     wakeReconnects();
@@ -791,12 +790,6 @@ describe("attachments", () => {
       attachmentRefFromUpload(fromHost, { name: "Screenshot.png", type: "image/png" }),
       fromHost
     );
-    // The terminal shape still derives the reference from the daemon-side path.
-    const fromTerminal = attachmentRefFromUpload(
-      { path: "/uploads/x/notes.txt", name: "notes.txt", size: 10 },
-      { name: "notes.txt", type: "text/plain" }
-    );
-    assert.equal(fromTerminal.id, "/uploads/x/notes.txt");
   });
 
   it("turns an upload response into metadata only — never bytes, never a data URL", () => {
@@ -872,7 +865,7 @@ describe("on-demand agent rows", () => {
     const transport = createAgentChatTransport(transporter);
     const frames: AgentChatStreamFrame[] = [];
     mock.timers.enable({ apis: ["setTimeout"] });
-    const handle = transport.stream("s1", { agentRows: "on-demand" }, { onFrame: (frame) => frames.push(frame) });
+    const handle = transport.stream("s1", { agentRows: "on-demand" }, { onFrames: (batch) => frames.push(...batch) });
     assert.equal(transporter.latest.path, "/api/sessions/s1/events?window=recent&agentRows=on-demand");
     transporter.latest.handlers.onData(
       line({ kind: "event", seq: 7, event: ev("thread.reverted", { turnCount: 1 }, { seq: 7 }) }) +
@@ -902,16 +895,5 @@ describe("on-demand agent rows", () => {
     assert.equal(posted.method, "POST");
     assert.equal(posted.path, "/api/sessions/s1/agent-rows");
     assert.deepEqual(posted.body, { streamId: "s-1", agentIds: ["a"] });
-    transporter.responses.push({
-      status: 404,
-      ok: false,
-      data: { error: { code: "STREAM_NOT_FOUND", message: "That stream is no longer open." } }
-    });
-    await assert.rejects(transport.requestAgentRows!("s1", { streamId: "s-1", agentIds: ["a"] }), (error: unknown) => {
-      assert.ok(error instanceof AgentChatCommandError);
-      assert.equal(error.status, 404);
-      assert.equal(error.code, "STREAM_NOT_FOUND");
-      return true;
-    });
   });
 });

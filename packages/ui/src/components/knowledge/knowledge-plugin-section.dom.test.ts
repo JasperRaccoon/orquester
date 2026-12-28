@@ -90,7 +90,7 @@ describe("the Knowledge Graph plugin section", () => {
   const agentChat = {
     stream: (sessionId: string) => {
       streamed.push(sessionId);
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     command: pending,
     switchAccount: pending,

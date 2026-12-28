@@ -1,5 +1,5 @@
 /**
- * Agent chat — `Transporter.agentChat` (client side).
+ * Agent chat — the client's transport for a thread's stream, commands and reads.
  *
  * The chat stream is a long-lived chunked NDJSON `GET`, so it needs nothing
  * the transporter layer does not already have: every runtime already exposes
@@ -9,8 +9,6 @@
  * alone and works unchanged on the HTTP transporter *and* on the desktop
  * unix-socket transporter the Electron host injects ("nothing in the
  * chat UI depends on WebSockets").
- *
- * A transporter may still override it by implementing `agentChat()`.
  */
 
 import {
@@ -51,7 +49,6 @@ import {
   isFastHeartbeatGap,
   NdjsonLineBuffer,
   parseStreamLine,
-  RECONNECT_MAX_MS,
   reconnectDelayMs,
   resumeCursorFor,
   stallTimeoutFor,
@@ -64,21 +61,16 @@ import {
 // ---------------------------------------------------------------------------
 
 export interface AgentChatStreamHandlers {
-  /** One decoded `snapshot` / `event` / `synchronized` frame, in wire order. */
-  onFrame(frame: AgentChatStreamFrame): void;
   /**
-   * Every frame one network chunk decoded to, in wire order. When given it
-   * replaces `onFrame`: a resumed conversation's history arrives as hundreds
-   * of events at once, and handing them over one by one made the store
-   * re-project the whole timeline once per event.
+   * Every frame one network chunk decoded to, in wire order. Together, since
+   * a resumed conversation's history arrives as hundreds of events at once
+   * and the store projects the whole timeline once per call.
    */
-  onFrames?(frames: AgentChatStreamFrame[]): void;
+  onFrames(frames: AgentChatStreamFrame[]): void;
   /** The underlying HTTP response opened. Fires again on every reconnect. */
   onOpen?(): void;
   /** The transport dropped; a reconnect is scheduled. `delayMs` is when. */
   onReconnect?(info: { attempt: number; delayMs: number; reason: string }): void;
-  /** The stream was closed by the caller, or gave up. */
-  onClose?(): void;
   /**
    * The host holds no such thread (its stream answered `THREAD_NOT_FOUND`):
    * terminal — no reconnect is scheduled until {@link AgentChatStreamHandle.retry}.
@@ -107,7 +99,7 @@ export interface AgentChatStreamOptions {
 
 /** A stream that reconnects itself; `close()` retires it for good. */
 export interface AgentChatStreamHandle extends StreamHandle {
-  /** The highest sequence handed to `onFrame`. */
+  /** The highest sequence handed to `onFrames`. */
   readonly lastSeq: number;
   /** The last `synchronized` instance id, or null before the first one. */
   readonly hostInstanceId: string | null;
@@ -117,15 +109,6 @@ export interface AgentChatStreamHandle extends StreamHandle {
    * A no-op on a stream that is not gone.
    */
   retry(): void;
-  /**
-   * Drop the sequence floor and ask for a snapshot on the next connection.
-   *
-   * The store calls this when it detects a changed `hostInstanceId` and
-   * re-reads. Without it the reader keeps its own `lastSeq` floor
-   * across the resync, so a host that restarted its sequence space *lower*
-   * would have its live frames silently suppressed.
-   */
-  resetCursor(): void;
 }
 
 export interface AgentChatUploadMeta {
@@ -134,9 +117,8 @@ export interface AgentChatUploadMeta {
 }
 
 /**
- * What `Transporter.agentChat` exposes. `stream`, `command` and `read` are the
- * three names; the rest are the remaining reads, kept here rather
- * than on `ApiClient` so the whole chat surface has one seam.
+ * What `ApiClient.agentChat` exposes: the stream, the commands and every read,
+ * kept here rather than on `ApiClient` so the whole chat surface has one seam.
  */
 export interface AgentChatTransport {
   stream(
@@ -178,10 +160,10 @@ export interface AgentChatTransport {
    * `STREAM_NOT_FOUND` for a stream that is gone (ask on the next one), the
    * generic 404 `THREAD_NOT_FOUND` route miss of a host that predates it.
    *
-   * Optional: a transport a runtime supplies itself (`Transporter.agentChat()`)
-   * may predate it, and the store then never asks for on-demand rows.
+   * Optional: without it the store never asks for on-demand rows.
    */
   requestAgentRows?(sessionId: string, body: AgentRowsRequest, signal?: AbortSignal): Promise<AgentRowsResponse>;
+  /** One activity item's full, unslimmed payload. */
   readItem(sessionId: string, itemId: string, signal?: AbortSignal): Promise<ThreadItemResponse>;
   /**
    * `GET …/items/:itemId/output`, whole — the streamed output of the tool
@@ -201,8 +183,7 @@ export interface AgentChatTransport {
    * neither shape, or windows that do not meet end to end, reject: a
    * stitched text would hold what the call never printed.
    *
-   * Optional: a transport a runtime supplies itself (`Transporter.agentChat()`)
-   * may predate it, and a caller then reads the item, as it always did.
+   * Optional: without it a caller reads the item.
    */
   readItemOutput?(
     sessionId: string,
@@ -225,6 +206,7 @@ export interface AgentChatTransport {
    * the host. Host-level, not per session.
    */
   search(query: ThreadSearchQuery, signal?: AbortSignal): Promise<ThreadSearchResponse>;
+  /** A turn's unified diff: every change, unless `ignoreWhitespace` hides the whitespace-only ones. */
   turnDiff(
     sessionId: string,
     turnCount: number,
@@ -354,24 +336,15 @@ export function createAgentChatTransport(transporter: Transporter): AgentChatTra
     },
 
     command(sessionId, name, body, signal) {
-      return send<CommandReceiptResponse>("POST", agentChatCommandPath(sessionId, name), {
-        body,
-        ...(signal === undefined ? {} : { signal })
-      });
+      return send<CommandReceiptResponse>("POST", agentChatCommandPath(sessionId, name), { body, signal });
     },
 
     switchAccount(sessionId, body, signal) {
-      return send<CommandReceiptResponse>("POST", agentChatRoutes.account(sessionId), {
-        body,
-        ...(signal === undefined ? {} : { signal })
-      });
+      return send<CommandReceiptResponse>("POST", agentChatRoutes.account(sessionId), { body, signal });
     },
 
     switchProfile(sessionId, body, signal) {
-      return send<CommandReceiptResponse>("POST", agentChatRoutes.profile(sessionId), {
-        body,
-        ...(signal === undefined ? {} : { signal })
-      });
+      return send<CommandReceiptResponse>("POST", agentChatRoutes.profile(sessionId), { body, signal });
     },
 
     read(sessionId, options) {
@@ -382,21 +355,16 @@ export function createAgentChatTransport(transporter: Transporter): AgentChatTra
       });
       return send<ThreadReadResponse>("GET", agentChatRoutes.thread(sessionId), {
         query: Object.keys(query).length === 0 ? undefined : query,
-        ...(options?.signal === undefined ? {} : { signal: options.signal })
+        signal: options?.signal
       });
     },
 
     requestAgentRows(sessionId, body, signal) {
-      return send<AgentRowsResponse>("POST", agentChatRoutes.agentRows(sessionId), {
-        body,
-        ...(signal === undefined ? {} : { signal })
-      });
+      return send<AgentRowsResponse>("POST", agentChatRoutes.agentRows(sessionId), { body, signal });
     },
 
     readItem(sessionId, itemId, signal) {
-      return send<ThreadItemResponse>("GET", agentChatRoutes.item(sessionId, itemId), {
-        ...(signal === undefined ? {} : { signal })
-      });
+      return send<ThreadItemResponse>("GET", agentChatRoutes.item(sessionId, itemId), { signal });
     },
 
     readItemOutput(sessionId, itemId, signal) {
@@ -405,7 +373,7 @@ export function createAgentChatTransport(transporter: Transporter): AgentChatTra
         try {
           return await send<unknown>("GET", path, {
             query: { offset, maxBytes },
-            ...(signal === undefined ? {} : { signal })
+            signal
           });
         } catch (error) {
           if (error instanceof AgentChatCommandError && error.status === 404) {
@@ -419,14 +387,14 @@ export function createAgentChatTransport(transporter: Transporter): AgentChatTra
     readHistory(sessionId, query, signal) {
       return send<ThreadHistoryPage>("GET", agentChatRoutes.history(sessionId), {
         query: definedQuery({ before: query.before, turns: query.turns, windowCut: query.windowCut }),
-        ...(signal === undefined ? {} : { signal })
+        signal
       });
     },
 
     search(query, signal) {
       return send<ThreadSearchResponse>("GET", agentChatRoutes.search, {
         query: definedQuery({ q: query.q, limit: query.limit, projectPath: query.projectPath }),
-        ...(signal === undefined ? {} : { signal })
+        signal
       });
     },
 
@@ -436,21 +404,16 @@ export function createAgentChatTransport(transporter: Transporter): AgentChatTra
         // whitespace-only ones. Always sent, so a host of either default
         // answers the same.
         query: { ignoreWhitespace: options?.ignoreWhitespace === true ? 1 : 0 },
-        ...(options?.signal === undefined ? {} : { signal: options.signal })
+        signal: options?.signal
       });
     },
 
     providers(signal) {
-      return send<AgentProvidersResponse>("GET", agentChatRoutes.providers, {
-        ...(signal === undefined ? {} : { signal })
-      });
+      return send<AgentProvidersResponse>("GET", agentChatRoutes.providers, { signal });
     },
 
     refreshProvider(adapterId, body, signal) {
-      return send<RefreshProviderResponse>("POST", agentChatRoutes.providerRefresh(adapterId), {
-        body: body ?? {},
-        ...(signal === undefined ? {} : { signal })
-      });
+      return send<RefreshProviderResponse>("POST", agentChatRoutes.providerRefresh(adapterId), { body: body ?? {}, signal });
     },
 
     async upload(sessionId, data, meta, onProgress) {
@@ -505,22 +468,11 @@ function definedQuery(
 }
 
 /**
- * The command wire takes metadata only — `{type, id, name, mimeType, sizeBytes}`,
- * never bytes and never a data URL.
+ * The reference a command carries for an uploaded file: metadata only, never bytes.
  *
- * Two upload shapes reach this: a CHAT session's upload is streamed through
- * the daemon to the agent host, which claims the file into the thread's
- * attachment namespace, mints the id and answers the finished `AttachmentRef`
- * itself (`agent-host/server/http-server.ts`, `sendJson(response, 200, ref)`)
- * — the server's word is final, as in T3 (`packages/contracts/src/assets.ts`,
- * the server-minted `attachmentId` the client carries verbatim). A TERMINAL
- * session's upload answers `{path, name, size}`, and there the daemon-side
- * path is the reference. Reading the terminal shape off a chat answer made
- * every chat upload an attachment without an `id` ("attachments[0].id is
- * required." on send, the chip gone) — 2026-09-22.
- *
- * The host's answer now also carries the absolute `path`; it rides the
- * ref verbatim — the host strips it from every command body.
+ * A chat upload answers the host's finished `AttachmentRef`, carried verbatim
+ * (its absolute `path` too: the host strips that from every command body). A
+ * terminal upload answers `{path, name, size}`, whose path is the reference.
  */
 export function attachmentRefFromUpload(
   response: SessionUploadResponse | AttachmentRef,
@@ -577,11 +529,7 @@ function openAgentChatStream(
   let attempt = 0;
   let lastSeq = options.after ?? 0;
   let hostInstanceId: string | null = options.hostInstanceId ?? null;
-  /**
-   * The instance id this reader last *connected under*, so a reconnect can
-   * compare it to the one it observes. Tracking only the caller's initial
-   * option made the resume-vs-resync check unreachable.
-   */
+  /** The instance id this reader last connected under; a reconnect compares it with the one it observes. */
   let knownHostInstanceId: string | null = options.hostInstanceId ?? null;
   let inner: StreamHandle | null = null;
   let retryTimer: PendingRetry | null = null;
@@ -635,7 +583,7 @@ function openAgentChatStream(
     attempt = Math.min(attempt + 1, 32);
     handlers.onReconnect?.({ attempt, delayMs, reason });
     // A wake (back online, page visible again) retries at once and starts over.
-    retryTimer = scheduleRetry(Math.min(delayMs, RECONNECT_MAX_MS), (woken) => {
+    retryTimer = scheduleRetry(delayMs, (woken) => {
       retryTimer = null;
       if (woken) attempt = 0;
       connect();
@@ -696,10 +644,7 @@ function openAgentChatStream(
             const dropped = inner;
             inner = null;
             dropped?.close();
-            if (frames.length > 0) {
-              if (handlers.onFrames) handlers.onFrames(frames);
-              else for (const frame of frames) handlers.onFrame(frame);
-            }
+            if (frames.length > 0) handlers.onFrames(frames);
             handlers.onGone?.({ message: parsed.error.message });
             return;
           }
@@ -735,14 +680,7 @@ function openAgentChatStream(
         // Re-armed for what this chunk showed: a stream that just went live
         // on a fast heartbeat gets the short window from here on.
         armStall();
-        if (frames.length === 0) {
-          return;
-        }
-        if (handlers.onFrames) {
-          handlers.onFrames(frames);
-        } else {
-          for (const frame of frames) handlers.onFrame(frame);
-        }
+        if (frames.length > 0) handlers.onFrames(frames);
       },
       onEnd: () => {
         if (closed || gone) {
@@ -774,10 +712,6 @@ function openAgentChatStream(
     get hostInstanceId() {
       return hostInstanceId;
     },
-    resetCursor() {
-      lastSeq = 0;
-      knownHostInstanceId = hostInstanceId;
-    },
     retry() {
       if (closed || !gone) {
         return;
@@ -799,7 +733,6 @@ function openAgentChatStream(
       }
       inner?.close();
       inner = null;
-      handlers.onClose?.();
     }
   };
 }
@@ -811,10 +744,6 @@ function openAgentChatStream(
 const transportCache = new WeakMap<Transporter, AgentChatTransport>();
 
 export function resolveAgentChatTransport(transporter: Transporter): AgentChatTransport {
-  const own = transporter.agentChat?.();
-  if (own) {
-    return own;
-  }
   const cached = transportCache.get(transporter);
   if (cached) {
     return cached;

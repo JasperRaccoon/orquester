@@ -20,9 +20,9 @@ const streamReady = new Promise<void>((resolve) => { opened = resolve; });
 const unused = async (): Promise<never> => { throw new Error("Unexpected transport request"); };
 const transport: AgentChatTransport = {
   stream(_sessionId, _options, handlers) {
-    push = handlers.onFrame;
+    push = (frame) => handlers.onFrames([frame]);
     opened();
-    return { lastSeq: 0, hostInstanceId: null, resetCursor() {}, retry() {}, close() {} };
+    return { lastSeq: 0, hostInstanceId: null, retry() {}, close() {} };
   },
   command: unused,
   switchAccount: unused,
