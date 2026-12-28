@@ -10,12 +10,7 @@
  * allow-list guarantees survive; nothing branches on the provider, and adding
  * a tool never adds a component.
  *
- * *differs from T3:* T3's `resolveT3McpToolPresentation` is a hard-coded table
- * of its own MCP tools (`link_pull_request`, `preview_click`, `device_open`…)
- * with the `pull-request` / `browser` / `device` action buckets that exist only
- * to serve them. Orquester has no such first-party MCP server, so that table
- * and those three buckets are dropped; everything derived from them degrades to
- * the generic tool path.
+ * Orquester's own MCP tools read by {@link SESSION_TOOL_LABELS}.
  *
  * No React import. Tested by `presentation.logic.test.ts`.
  */
@@ -219,8 +214,7 @@ export function toolGroupAction(entry: WorkLogEntry): ToolGroupAction {
     entry.sourceActivityKind === "approval.requested" ||
     entry.sourceActivityKind === "approval.resolved" ||
     entry.sourceActivityKind === "provider.approval.respond.failed" ||
-    // An answered question is not a tool call either. The union
-    // of the two arms is what T3 has.
+    // An answered question is not a tool call either.
     entry.sourceActivityKind === "user-input.requested" ||
     entry.sourceActivityKind === "user-input.resolved"
   ) {
@@ -339,8 +333,7 @@ export function omitSupersededLifecycleMarkers<T>(
 /**
  * A streamed output chunk of a tool call (`tool.output`) — the inside of its
  * call's row, not a call of its own: `joinLifecycleDetails` folds it onto the
- * row that owns the call. The one definition; `row-chrome.ts` re-exports it as
- * `isToolOutputRow`.
+ * row that owns the call.
  */
 export function isStreamedOutputEntry(entry: WorkLogEntry): boolean {
   return entry.sourceActivityKind === "tool.output";
@@ -482,8 +475,10 @@ function capitalize(value: string): string {
 /** Shorten a path for a label: `…/dir/file.ts`. */
 export function shortenPath(path: string, workspaceRoot?: string): string {
   let relative = path;
-  if (workspaceRoot && path.startsWith(workspaceRoot)) {
-    relative = path.slice(workspaceRoot.length).replace(/^[/\\]+/, "");
+  const root = workspaceRoot?.replace(/[/\\]+$/, "");
+  // Only whole segments: `/ws/app-old` is not inside `/ws/app`.
+  if (root && path.startsWith(root) && /^(?:[/\\]|$)/.test(path.slice(root.length))) {
+    relative = path.slice(root.length).replace(/^[/\\]+/, "");
   }
   const segments = relative.split(/[/\\]/).filter((segment) => segment.length > 0);
   if (segments.length <= 2) {
@@ -533,6 +528,7 @@ const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
   list_workflows: "Listed workflows",
   get_workflow: "Read a workflow",
   get_workflow_runs: "Checked workflow runs",
+  list_workflow_gates: "Listed workflow gates",
   get_agent_profile: "Read the agent config",
   list_saved_prompts: "Listed saved prompts",
   // notes
@@ -558,6 +554,7 @@ const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
   preview_expression: "Previewed a workflow expression",
   run_workflow: "Ran a workflow",
   cancel_workflow_run: "Cancelled a workflow run",
+  decide_workflow_gate: "Decided a workflow gate",
   list_workflow_secrets: "Listed workflow secrets",
   set_workflow_secret: "Set a workflow secret",
   // agent-profile-editing
@@ -602,6 +599,14 @@ const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
   // machines
   list_machines: "Listed the owner's machines",
   wake_machine: "Woke one of the owner's machines",
+  // secrets (Secrets management plugin)
+  list_secrets: "Listed secrets",
+  run_with_secrets: "Ran a command with secrets",
+  get_secret_run: "Checked a command run with secrets",
+  cancel_secret_run: "Cancelled a command run with secrets",
+  // tailnet
+  share_preview: "Shared a preview",
+  unshare_preview: "Stopped sharing a preview",
 
   // --- Legacy in-chat names ----------------------
   // Older builds' toolset request (every chat tool is on now).
@@ -774,9 +779,9 @@ export function sessionToolEntryLabel(
 }
 
 /** The label a settled single-tool row shows. *T3: `MessagesTimeline.logic.ts:46-53`.* */
-export function singleToolCallLabel(entry: WorkLogEntry, resolveDeviceName?: DeviceNameResolver, resolveDesktopTitle?: DesktopTitleResolver): string {
+export function singleToolCallLabel(entry: WorkLogEntry): string {
   if (entry.sessionTool !== undefined) {
-    return sessionToolEntryLabel({ ...entry, sessionTool: entry.sessionTool }, resolveDeviceName, resolveDesktopTitle);
+    return sessionToolEntryLabel({ ...entry, sessionTool: entry.sessionTool });
   }
   const command = entry.command?.trim();
   if (command) {
@@ -936,9 +941,7 @@ export function workEntryIconName(entry: WorkLogEntry): WorkEntryIconName {
  * A row that reads as *still happening* in the active run — what the activity
  * group picks its live row with.
  *
- * *T3: `MessagesTimeline.logic.ts:614-621`. It lives here rather than in
- * `rows.logic.ts` so the timeline components import it from the one
- * presentation resolver.*
+ * *T3: `MessagesTimeline.logic.ts:614-621`.*
  */
 export function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {
   return (
@@ -953,8 +956,7 @@ export function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {
  * mark: a failure that is either **severe** or not tool-like at all. A
  * non-zero command exit is a failure but never destructive.
  *
- * *T3: `MessagesTimeline.tsx:4837-4847`. One definition.
- * *
+ * *T3: `MessagesTimeline.tsx:4837-4847`.*
  */
 export function showDestructiveRowStyle(entry: WorkLogEntry): boolean {
   if (!workEntryIndicatesToolFailure(entry)) {

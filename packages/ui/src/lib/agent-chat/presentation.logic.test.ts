@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { describe,it } from "node:test";
 
+import { TOOLSETS } from "@orquester/api";
 import type { ToolApprovalReference } from "@orquester/api/agent-chat";
 
 import type { WorkLogEntry } from "./contracts";
 import {
+sessionToolLabel,
+shortenPath,
 workEntryDisplayIndicatesToolFailure,
 workEntryDisplayLabel
 } from "./presentation.logic";
@@ -34,7 +37,21 @@ describe("the output heuristic never judges a call still in progress", () => {
   });
 });
 
+describe("shortenPath", () => {
+  it("cuts the project off a path inside it, not off a sibling that shares its prefix", () => {
+    assert.equal(shortenPath("/ws/app/x.ts", "/ws/app"), "x.ts");
+    assert.equal(shortenPath("/ws/app/x.ts", "/ws/app/"), "x.ts");
+    assert.equal(shortenPath("/ws/app-old/x.ts", "/ws/app"), "…/app-old/x.ts");
+  });
+});
+
 describe("session tool labels", () => {
+  it("every tool a chat can be offered has a label of its own", () => {
+    const unlabelled = TOOLSETS.flatMap((toolset) => toolset.tools)
+      .map((tool) => tool.name)
+      .filter((name) => sessionToolLabel(name).startsWith("Orquester: "));
+    assert.deepEqual(unlabelled, []);
+  });
 
   it("a gated call's row says how its card ended", () => {
     const gated = (
