@@ -220,13 +220,19 @@ function sanitizeByoInfo(value: unknown, fallbackName: string): BoxByoInfo {
   return { name: nonEmpty(raw.name) ? raw.name : fallbackName, pairingExpiresAt: stringOrNull(raw.pairingExpiresAt) };
 }
 
+/** The two commands a daemon answers: Mac and Linux, and Windows. Each captures the pair route's URL. */
+const PAIRING_COMMANDS = [
+  /^curl -fsSL (https?:\/\/\S+\/api\/boxes\/pair\/[A-Za-z0-9_-]+) \| sh$/,
+  /^powershell -NoProfile -ExecutionPolicy Bypass -Command "\[Net\.ServicePointManager\]::SecurityProtocol = 'Tls12'; irm '(https?:\/\/\S+\/api\/boxes\/pair\/[A-Za-z0-9_-]+)' \| iex"$/
+];
+
 /** `POST boxRoutes.byoMachines` / `byoPairing(id)`; null when anything needed is missing. */
 export function sanitizeByoPairingResponse(value: unknown): ByoPairingResponse | null {
   if (!isRecord(value) || !nonEmpty(value.command) || !nonEmpty(value.expiresAt)) return null;
   const box = sanitizeBoxSummary(value.box);
-  // The URL is unquoted: shell operators and substitutions must never be offered for pasting.
-  const command = /^curl -fsSL (https?:\/\/\S+\/api\/boxes\/pair\/[A-Za-z0-9_-]+) \| sh$/.exec(value.command);
-  if (!box || !command || /[\s'"`\\$;&|<>()]/.test(command[1]!)) return null;
+  // The URL reaches a shell: operators, quotes and substitutions must never be offered for pasting.
+  const url = PAIRING_COMMANDS.map((form) => form.exec(value.command as string)?.[1]).find((match) => match !== undefined);
+  if (!box || !url || /[\s'"`\\$;&|<>()]/.test(url)) return null;
   return { box, command: value.command, expiresAt: value.expiresAt };
 }
 
@@ -409,7 +415,6 @@ export function sanitizeBoxOffersResponse(
 // Connection, Blacksmith
 // ---------------------------------------------------------------------------
 
-/** `GET/PUT boxRoutes.connection`, `POST connectionTest`; null when it is not a settings object. */
 /** Tailscale on the daemon's machine; null when absent (older daemons) or malformed. */
 function sanitizeLocalTailscale(value: unknown): BoxLocalTailscale | null {
   if (!isRecord(value) || typeof value.installed !== "boolean") return null;
@@ -427,6 +432,7 @@ function sanitizeLocalTailscale(value: unknown): BoxLocalTailscale | null {
   };
 }
 
+/** `GET/PUT boxRoutes.connection`, `POST connectionTest`; null when it is not a settings object. */
 export function sanitizeBoxConnectionSettings(value: unknown): BoxConnectionSettings | null {
   if (!isRecord(value)) return null;
   const tailscale = isRecord(value.tailscale) ? value.tailscale : {};
