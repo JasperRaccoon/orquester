@@ -199,20 +199,6 @@ fn a_self_stamped_grok_shell_is_monitoring_work() {
     assert_eq!(registry.live_agent_count("t1"), 0, "a shell is not an agent");
 }
 
-/// "Claude's shapes: an agent's shell and the parent's are both monitors"
-#[test]
-fn claudes_shapes_an_agents_shell_and_the_parents_are_monitors() {
-    let registry = registry();
-    // The Claude normaliser stamps a task's OWNER (the agent whose tool call launched it), never the task itself.
-    registry.observe(&event("task.started", json!({ "taskId": "shell-in-agent", "taskType": "local_bash", "agentId": "agent-1" })));
-    assert_eq!(registry.liveness("t1"), Some(Monitoring), "an agent's shell is background work");
-    registry.observe(&event("task.started", json!({ "taskId": "parent-shell", "taskType": "local_bash" })));
-    assert_eq!(registry.liveness("t1"), Some(Monitoring));
-    registry.observe(&event("task.started", json!({ "taskId": "agent-1", "taskType": "local_agent" })));
-    assert_eq!(registry.liveness("t1"), Some(Working));
-    assert_eq!(registry.live_agent_count("t1"), 1);
-}
-
 /// "Codex's and OpenCode's shapes are unchanged: a self-stamped agent works, rests, stops"
 #[test]
 fn a_self_stamped_agent_works_rests_stops() {

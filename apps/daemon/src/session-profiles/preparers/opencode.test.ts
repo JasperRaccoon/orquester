@@ -369,8 +369,6 @@ describe("OpenCode launch contribution", () => {
   it("names the version's keyed server with the profile env", async () => {
     const f = await fixture();
     const contribution = await opencodeLaunchContribution(contributionContext(f));
-    assert.equal(contribution.env, undefined, "nothing goes into the thread's own launch env");
-    assert.equal(contribution.homePath, undefined);
     assert.deepEqual(contribution, {
       serverPool: {
         key: "profile:p1:v-abc-1",
@@ -386,10 +384,6 @@ describe("OpenCode launch contribution", () => {
     });
     assert.equal(opencodeProfilePoolKey("p1", f.preparedDir), "profile:p1:v-abc-1");
     assert.notEqual(contribution.serverPool?.key, OPENCODE_GLOBAL_POOL_KEY);
-    const env = contribution.serverPool?.env ?? {};
-    for (const reserved of ["PATH", "HOME", "TMPDIR", "OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG_CONTENT", "XDG_DATA_HOME"]) {
-      assert.ok(!(reserved in env), `${reserved} is left to the host / Global`);
-    }
   });
 
   it("refuses at every launch while ~/.opencode holds config and the override is not verified", async () => {

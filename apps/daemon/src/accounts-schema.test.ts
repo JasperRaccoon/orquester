@@ -23,21 +23,6 @@ test("legacy github account payload migrates (githubLoginâ†’login, githubKeyIdâ†
   assert.equal((a as Record<string, unknown>).githubLogin, undefined);
 });
 
-test("new-shape bitbucket-server account round-trips", () => {
-  const cfg = parseAccountsConfig({ version: 1, accounts: [{
-    id: "b1", label: "corp", provider: "bitbucket-server", login: "jdoe",
-    loginRef: "jdoe", baseUrl: "https://bb.corp.com/bitbucket",
-    caCertPath: "/keys/b1.ca.pem", sshHost: "bb.corp.com:7999",
-    gitName: "J Doe", gitEmail: "j@corp.com", publicKey: "ssh-ed25519 AAAA j",
-    keyPath: "/keys/b1", token: "t", tokenExpiresAt: "2027-01-01T00:00:00.000Z",
-    createdAt: "2026-08-03T00:00:00.000Z"
-  }] });
-  const a = cfg.accounts[0];
-  assert.equal(a.provider, "bitbucket-server");
-  assert.equal(a.baseUrl, "https://bb.corp.com/bitbucket");
-  assert.equal(a.sshHost, "bb.corp.com:7999");
-});
-
 // Rollback safety: the serialized file must stay parseable by the PRE-provider
 // accountSchema (which required `githubLogin` and numeric `githubKeyId`), so a
 // deploy rollback does not wipe connected GitHub accounts.

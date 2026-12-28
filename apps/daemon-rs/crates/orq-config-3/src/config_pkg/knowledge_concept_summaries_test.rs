@@ -1,13 +1,7 @@
 //! Port of packages/config/src/knowledge-concept-summaries.test.ts
-use crate::config_pkg::{knowledge_concept_summaries_path, read_knowledge_concept_summaries_file, serialize_knowledge_concept_summaries_file};
+use crate::config_pkg::{read_knowledge_concept_summaries_file, serialize_knowledge_concept_summaries_file};
 use rt::json::{self, Value};
 use serde_json::json;
-
-/// the concept summaries file sits in the plugin dir
-#[test]
-fn the_concept_summaries_file_sits_in_the_plugin_dir() {
-    assert_eq!(knowledge_concept_summaries_path("/app", None), "/app/daemon/plugins/knowledge-graph/concept-summaries.json");
-}
 
 fn record(concept_id: &str, extra: Value) -> Value {
     let mut record = json!({

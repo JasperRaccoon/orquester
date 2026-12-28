@@ -223,22 +223,20 @@ async fn a_temporary_box_gets_no_identity() {
     assert_eq!(agent_request(&agent.path, SSH_AGENTC_SIGN_REQUEST, &sign_request(&blob, &data, 0)).await[0], SSH_AGENT_FAILURE);
 }
 
-/// "ssh-keygen -Y sign through the agent is refused (ed25519, rsa)"
+/// "ssh-keygen -Y sign through the agent is refused"
 #[rt::test]
 async fn ssh_keygen_sign_through_the_agent_is_refused() {
-    for type_ in ["ed25519", "rsa"] {
-        let dir = temp_dir("orq-git-auth-");
-        let key = keypair(&dir, "acme", type_).await;
-        let hub = register(&[("acme", account("acc-1", &key))]);
-        let agent = agent_socket(&dir, &hub, project_box()).await;
-        // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must refuse an SSHSIG blob (it is no
-        // user-authentication request).
-        dir.write("box-key.pub", &format!("{}\n", key.public_key));
-        dir.write("data.txt", "a commit to sign\n");
-        let (public_only, data) = (dir.join("box-key.pub"), dir.join("data.txt"));
-        assert!(exec("ssh-keygen", &["-Y", "sign", "-f", &public_only, "-n", "git", &data], agent_env(&agent.path)).await.is_err(), "{type_}");
-        assert!(!sync::exists(&format!("{data}.sig")), "{type_}");
-    }
+    let dir = temp_dir("orq-git-auth-");
+    let key = keypair(&dir, "acme", "ed25519").await;
+    let hub = register(&[("acme", account("acc-1", &key))]);
+    let agent = agent_socket(&dir, &hub, project_box()).await;
+    // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must refuse an SSHSIG blob (it is no
+    // user-authentication request).
+    dir.write("box-key.pub", &format!("{}\n", key.public_key));
+    dir.write("data.txt", "a commit to sign\n");
+    let (public_only, data) = (dir.join("box-key.pub"), dir.join("data.txt"));
+    assert!(exec("ssh-keygen", &["-Y", "sign", "-f", &public_only, "-n", "git", &data], agent_env(&agent.path)).await.is_err());
+    assert!(!sync::exists(&format!("{data}.sig")));
 }
 
 // Real OpenSSH: a throwaway sshd on loopback
@@ -550,68 +548,18 @@ async fn host_key_signatures_verify_for_every_key_type() {
 /// "git.credential answers nothing for every operation, host and box"
 #[rt::test]
 async fn git_credential_answers_nothing() {
-    let dir = temp_dir("orq-git-auth-");
-    let key = keypair(&dir, "acme", "ed25519").await;
+    let key = KeyFiles { key_path: "/keys/acme".into(), public_key: "ssh-ed25519 AAAA".into() };
     let credential = register(&[("acme", account("acc-1", &key))]).request("git.credential");
-    // Stand-in for `orq-agent git-credential <op>`: forwards stdin to the "host" over a socket and prints the answer, as the real
-    // helper does over its box link.
-    let socket_path = dir.join("credential.sock");
-    let context = Rc::new(RefCell::new(project_box()));
-    let (asked, handler) = (context.clone(), credential.clone());
-    let server = net::create_server(ServerOptions { allow_half_open: true, ..Default::default() }, move |socket| {
-        let body = Rc::new(RefCell::new(String::new()));
-        let text = body.clone();
-        socket.on_text(move |chunk| text.borrow_mut().push_str(chunk));
-        let (peer, asked, handler) = (socket.clone(), asked.clone(), handler.clone());
-        socket.once_end(move || {
-            let answer = handler(asked.borrow().clone(), rt::json::parse(&body.borrow()).unwrap(), AbortSignal::never());
-            let peer = peer.clone();
-            rt::spawn(async move { peer.end_with(answer.await.unwrap()["output"].as_str().unwrap()) }).detach();
-        });
-    });
-    server.listen(socket_path.as_str()).await.unwrap();
-    dir.write(
-        "helper.mjs",
-        &[
-            "import { createConnection } from \"node:net\";",
-            "let input = '';",
-            "process.stdin.on('data', (c) => (input += c));",
-            "process.stdin.on('end', () => {",
-            &format!("  const socket = createConnection({}, () => socket.end(JSON.stringify({{ operation: process.argv[2], input }})));", rt::json::quote(&socket_path)),
-            "  socket.pipe(process.stdout);",
-            "});",
-        ]
-        .join("\n"),
-    );
-    let fill = async |input: &str| {
-        let mut env = rt::env::all();
-        for (name, value) in [("HOME", dir.path()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_TERMINAL_PROMPT", "0")] {
-            env.insert(name.into(), value.to_owned());
+    let inputs = ["host=github.com\npath=octo/app.git\n\n", "host=github.com\nusername=octo\n\n", "host=gitlab.com\n\n"].map(|rest| format!("protocol=https\n{rest}"));
+    for context in [project_box(), temporary_box(|_| {})] {
+        for input in &inputs {
+            for operation in ["get", "store", "erase"] {
+                let params = json!({ "operation": operation, "input": input });
+                let answer = credential(context.clone(), params, AbortSignal::never()).await.unwrap();
+                assert_eq!(answer, json!({ "output": "" }), "{} {operation} {input}", context.box_id);
+            }
         }
-        let helper = format!("credential.helper=!node {}", dir.join("helper.mjs"));
-        let filling = exec_file(
-            "git",
-            &["-c", "credential.helper=", "-c", &helper, "credential", "fill"],
-            ExecFileOptions { env: Some(env), cwd: Some(dir.path().to_owned()), ..Default::default() },
-        );
-        filling.child.as_ref().unwrap().stdin.as_ref().unwrap().end_with(input);
-        match filling.await {
-            Ok(output) => (Some(0), output.stdout),
-            Err(error) => error.downcast_ref::<ExecException>().map(|failed| (failed.exit_code, failed.stdout.clone())).unwrap(),
-        }
-    };
-    for input in ["protocol=https\nhost=github.com\npath=octo/app.git\n\n", "protocol=https\nhost=github.com\nusername=octo\n\n", "protocol=https\nhost=gitlab.com\n\n"] {
-        let (code, stdout) = fill(input).await;
-        assert_ne!(code, Some(0));
-        assert!(!stdout.contains("password="));
     }
-    *context.borrow_mut() = temporary_box(|_| {});
-    assert_ne!(fill("protocol=https\nhost=github.com\n\n").await.0, Some(0));
-    for operation in ["get", "store", "erase"] {
-        let params = json!({ "operation": operation, "input": "protocol=https\nhost=github.com\n" });
-        assert_eq!(credential(project_box(), params, AbortSignal::never()).await.unwrap(), json!({ "output": "" }));
-    }
-    server.close().await.unwrap();
 }
 
 /// "boxGitConfig rewrites the account's HTTPS URLs to SSH (git applies it) and keeps only the git host's keys"

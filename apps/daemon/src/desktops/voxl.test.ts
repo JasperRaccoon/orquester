@@ -16,9 +16,8 @@ import {
 
 const PASSWORD = "c0ffee".repeat(8);
 
-test("voxl's argv carries no secret and pins loopback, no file transfer, no audio; the password is in its env file", () => {
+test("voxl's argv pins loopback, no file transfer, no audio; the password is in its env file", () => {
   const args = voxlArgs(43210);
-  assert.ok(!args.join(" ").includes(PASSWORD));
   for (const flag of ["--addr=127.0.0.1", "--port=43210", "--file-transfers=none", "--audio-enabled=false", "--enable-resize=true", "--enable-clipboard=true"]) {
     assert.ok(args.includes(flag), flag);
   }

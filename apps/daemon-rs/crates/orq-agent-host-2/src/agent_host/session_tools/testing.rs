@@ -250,7 +250,3 @@ pub fn recording_session_tools(chat_tools: Option<Rc<[AnyOrquesterTool]>>, optio
         sessions: Rc::new(Sessions { instructions, deny: options.deny, entries, known_names, launched: RefCell::default() }),
     })
 }
-
-#[cfg(test)]
-#[path = "testing_test.rs"]
-mod testing_test;

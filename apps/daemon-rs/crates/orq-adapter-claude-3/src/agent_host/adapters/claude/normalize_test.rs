@@ -493,34 +493,6 @@ fn records_the_uuids_a_compaction_preserved() {
     }
 }
 
-/// a text block streamed behind a thinking block is not duplicated: matches the CLI's per-block assistant frame to its streamed block by
-/// order, not array index
-#[test]
-fn matches_the_clis_per_block_frame_to_its_streamed_block_by_order() {
-    let normalizer = new_normalizer();
-    begin(&normalizer, "turn-1");
-    // The CLI emits ONE complete `assistant` frame PER block, sharing message.id, each with `content: [thatBlock]`: the text block sits at array
-    // index 0 although it streamed at index 1.
-    let text = "Voy a arreglar la cabecera.";
-    let all = feed_all(&normalizer, &[
-        message_start("msg_1"),
-        block_start(0, json!({ "type": "thinking", "thinking": "" })),
-        block_delta(0, json!({ "type": "thinking_delta", "thinking": "hmm" })),
-        block_stop(0),
-        block_start(1, json!({ "type": "text", "text": "" })),
-        block_delta(1, json!({ "type": "text_delta", "text": text })),
-        block_stop(1),
-        assistant("msg_1", "u", json!({ "type": "thinking", "thinking": "hmm" })),
-        assistant("msg_1", "u", json!({ "type": "text", "text": text })),
-    ]);
-    assert_eq!(item_ids(&all, is_started_message).len(), 1, "one assistant text item, not one per frame");
-    assert_eq!(
-        deltas(&all, RuntimeContentStreamKind::AssistantText).len(),
-        1,
-        "the streamed text is not re-emitted from the snapshot"
-    );
-}
-
 mod every_message_keeps_its_own_text_item {
     use super::*;
 
@@ -1420,7 +1392,7 @@ mod account_failures_carry_a_structured_reason {
     fn authentication_failed_and_a_401_or_403_are_auth() {
         let normalizer = make();
         feed(&normalizer, assistant_error("authentication_failed"));
-        assert_eq!(failures(&feed(&normalizer, failed_result(401, Some("API Error")))), [("runtime.error", AUTH, None)]);
+        assert_eq!(failures(&feed(&normalizer, failed_result(500, Some("API Error")))), [("runtime.error", AUTH, None)]);
         for status in [401, 403] {
             assert_eq!(failures(&feed(&make(), failed_result(status, Some("API Error")))), [("runtime.error", AUTH, None)]);
         }

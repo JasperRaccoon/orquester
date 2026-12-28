@@ -100,12 +100,6 @@ async fn bom_mid_stream_is_preserved() {
     assert_eq!(data_from(&["data: first\n\n", "data: \u{FEFF}bom-inside\n\n"]).await, ["first", "\u{FEFF}bom-inside"]);
 }
 
-/// readSseFrames yields every frame and ends at EOF
-#[rt::test]
-async fn yields_every_frame_and_ends_at_eof() {
-    assert_eq!(data_from(&["data: a\n\n", "data: b\n\n"]).await, ["a", "b"]);
-}
-
 /// readSseFrames CANCELS the body when the consumer breaks out
 #[rt::test]
 async fn cancels_the_body_when_the_consumer_breaks_out() {

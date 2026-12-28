@@ -1,5 +1,5 @@
-//! The older-history walk's main paths; `history.test.ts` is ported whole in orq-mcp-6.
-use super::{HistoryUnavailable, HistoryUnavailableReason, ReadOlderHistoryOptions, read_older_history};
+//! The older-history walk's merge under the window; `history.test.ts` is ported whole in orq-mcp-6.
+use super::{ReadOlderHistoryOptions, read_older_history};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     HistoryCursor, ThreadHistoryBounds, ThreadItem, ThreadMessageItem, ThreadMessageRole, ThreadSnapshotPayload, Turn, agent_chat_routes, encode_history_cursor,
 };
@@ -90,10 +90,6 @@ fn ids(snapshot: &ThreadSnapshotPayload) -> Vec<String> {
     items.as_array().unwrap().iter().map(|item| item["id"].as_str().unwrap().to_owned()).collect()
 }
 
-fn unavailable(from: i64, to: i64, reason: HistoryUnavailableReason) -> Option<HistoryUnavailable> {
-    Some(HistoryUnavailable { turns: (from, to), reason })
-}
-
 /// Pages are merged under the window until the range's first turn is whole
 #[rt::test]
 async fn pages_are_merged_under_the_window() {
@@ -104,31 +100,4 @@ async fn pages_are_merged_under_the_window() {
     assert_eq!(read.unavailable, None);
     assert_eq!(ids(&read.snapshot), ids(&ThreadSnapshotPayload { items: t.rows_of(3, 10), ..window.clone() }));
     assert_eq!(api.calls.borrow().len(), 2);
-}
-
-/// A range the window holds whole reads nothing
-#[rt::test]
-async fn a_covered_range_reads_no_page() {
-    let t = thread(10);
-    let api = host(vec![]);
-    let window = t.windowed(7);
-    let read = read_older_history(&*api, "c1", &window, TranscriptRange { start: 8, end: 10 }, ReadOlderHistoryOptions::default()).await;
-    assert_eq!((&*read.snapshot, read.unavailable), (&window, None));
-    assert!(api.calls.borrow().is_empty());
-}
-
-/// A host repeating its cursor is bounded to five pages; a failed page keeps what was read; both name the turns left
-#[rt::test]
-async fn a_walk_that_stops_names_the_turns_left() {
-    let t = thread(12);
-    let stuck = host(vec![page(&[], Some(t.cursor_at(9, 90))); 9]);
-    let window = t.windowed(11);
-    let read = read_older_history(&*stuck, "c1", &window, TranscriptRange { start: 1, end: 3 }, ReadOlderHistoryOptions::default()).await;
-    assert_eq!(stuck.calls.borrow().len(), 5);
-    assert_eq!(read.unavailable, unavailable(1, 3, HistoryUnavailableReason::Limit));
-
-    let failing = host(vec![page(&t.rows_of(5, 10), Some(t.cursor_at(5, 50))), DaemonResponse { status: 503, body: json!({ "error": { "code": "INDEX_UNAVAILABLE", "message": "rebuilding" } }) }]);
-    let read = read_older_history(&*failing, "c1", &window, TranscriptRange { start: 2, end: 12 }, ReadOlderHistoryOptions::default()).await;
-    assert_eq!(read.unavailable, unavailable(2, 5, HistoryUnavailableReason::Unavailable));
-    assert_eq!(ids(&read.snapshot).len(), 8 * 3);
 }

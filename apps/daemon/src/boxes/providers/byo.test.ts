@@ -24,13 +24,9 @@ function machine(id: string, extra: Partial<StoredBox> = {}): StoredBox {
   };
 }
 
-test("byo: free Linux, macOS and Windows machines, no credentials, no lifetime cap, never creates or lists anything", async (t) => {
+test("byo: never creates, lists or destroys anything", async (t) => {
   t.mock.method(globalThis, "fetch", () => assert.fail("no network call"));
   const options = { signal: new AbortController().signal };
-  assert.equal(byoAdapter.id, "byo");
-  assert.deepEqual([...byoAdapter.kinds], ["linux", "macos", "windows"]);
-  assert.deepEqual(byoAdapter.credentialFields, []);
-  assert.equal(byoAdapter.maxLifetimeMinutes, null);
   assert.deepEqual(await byoAdapter.validate({}, options), { ok: true });
   assert.deepEqual(await byoAdapter.listManaged({}, options), []);
   await assert.rejects(

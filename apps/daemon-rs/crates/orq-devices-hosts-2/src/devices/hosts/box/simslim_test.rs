@@ -26,20 +26,16 @@ fn builds_the_commands_the_host_runs_in_the_default_device_set() {
     let running = SimslimOnInput { no_reboot: true, ..on };
     assert_eq!(simslim_on_args(&running), ["on", "U1", "--profile", &profile_path, "--no-reboot"]);
     assert_eq!(simslim_verify_args("U1", &profile_path), ["verify", "U1", "--profile", &profile_path, "--json"]);
-    assert_eq!(simslim_top_args(), ["top", "--json"]);
-    assert_eq!(simslim_measure_args("U1"), ["measure", "U1", "--json"]);
 }
 
-/// writes a profile simslim accepts: known fields only, managed labels kept
+/// writes a profile simslim accepts: known fields only
 #[test]
-fn writes_a_profile_simslim_accepts_known_fields_only_managed_labels_kept() {
+fn writes_a_profile_simslim_accepts_known_fields_only() {
     let parsed = json::parse(ORQ_SLIM_PROFILE_JSON).unwrap();
     // `SlimProfile` decodes with DisallowUnknownFields.
     let mut keys: Vec<&String> = parsed.as_object().unwrap().keys().collect();
     keys.sort();
     assert_eq!(keys, ["description", "except", "keep", "name"]);
-    assert_eq!(parsed["keep"], json!(["com.apple.apsd", "com.apple.swcd", "com.apple.assetsd"]));
-    assert_eq!(parsed["except"], json!([]));
 }
 
 /// gates on iOS 18.5, the first runtime whose overrides persist

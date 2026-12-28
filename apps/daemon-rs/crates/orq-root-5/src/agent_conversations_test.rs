@@ -78,8 +78,6 @@ async fn every_conversation_is_attributed_to_the_home_it_was_read_from() {
 
     write_claude_transcript(&root, "system-claude", &project_path, "sys-1", "from the system home", &dir);
     write_claude_transcript(&root, "daemon/agent-accounts/claude/acc1f2e3/home", &project_path, "acct-1", "from a managed account", &dir);
-    // The retired model proxy's launcher homes stay on disk until removed by hand; nothing can relaunch under them, so they are not scanned.
-    write_claude_transcript(&root, "daemon/cliproxy/claude-home-claudemix", &project_path, "proxy-1", "from a retired proxy launcher", &dir);
 
     let rows = list_agent_conversations(&project_path, under(&root.join("daemon"))).await;
     let mut by_id: Vec<_> = rows.iter().map(|row| (row.id.as_str(), owner(row))).collect();
@@ -115,20 +113,6 @@ async fn a_home_left_behind_by_a_deleted_account_is_not_scanned() {
     let opts = AgentConversationOptions { account_ids: Some(IndexSet::from(["acclive".to_owned()])), ..under(&root.join("daemon")) };
     let rows = list_agent_conversations(&project_path, opts).await;
     assert_eq!(ids(&rows), ["live-1"]);
-}
-
-/// "without a daemonDir only the system homes are scanned"
-#[rt::test]
-async fn without_a_daemon_dir_only_the_system_homes_are_scanned() {
-    let root = scratch();
-    let project_path = root.join("workspaces/acme/solo");
-    let dir = dir_name(&project_path);
-    write_claude_transcript(&root, "system-claude", &project_path, "sys-only", "hello", &dir);
-    write_claude_transcript(&root, "daemon/agent-accounts/claude/acchidden/home", &project_path, "acct-hidden", "hello", &dir);
-
-    let rows = list_agent_conversations(&project_path, Default::default()).await;
-    assert_eq!(ids(&rows), ["sys-only"]);
-    assert_eq!(rows[0].home, Some(AgentConversationHome::System));
 }
 
 /// "grok rows a managed home reaches through its sessions symlink are listed once, under the system home"

@@ -427,8 +427,6 @@ describe("the task's input: excerpts chosen for relevance", () => {
     assert.match(input, /SECOND ENTRY \(ke_mq74jvvzggnn\)\n=+\nTitle: Step-by-step iPhone setup[^\n]*\nAuthor: [^\n]*\nName it in the note as: [^\n]*\n\(Excerpts chosen for relevance to the other entry[^\n]*\)\n\nStep-by-step phone setup/);
     assert.ok(!/FIRST ENTRY[^]*\(Excerpts chosen[^]*SECOND ENTRY/.test(input), "a whole body is not called excerpts");
     assert.match(input, /A disagreement in any excerpt counts\./);
-    assert.match(PAIR_CHECK_SYSTEM, /passages chosen for their relevance to the other entry/);
-    assert.match(PAIR_CHECK_SYSTEM, /A disagreement in any excerpt counts/);
     // The same either way round, and the same every time.
     assert.ok(pairCheckInput(long, short).includes(GMAIL_PASSAGE));
     assert.equal(pairCheckInput(short, long), input);

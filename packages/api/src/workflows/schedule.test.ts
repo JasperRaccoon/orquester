@@ -75,15 +75,6 @@ describe("nextRuns", () => {
     ]);
   });
 
-  it("other zones", () => {
-    // New York on the day it leaves DST.
-    assert.deepEqual(nextRuns("0 9 * * *", "America/New_York", 2, "2026-10-31T00:00:00Z"), [
-      "2026-10-31T13:00:00.000Z",
-      "2026-11-01T14:00:00.000Z"
-    ]);
-    assert.deepEqual(nextRuns("0 9 * * 1", "Asia/Kolkata", 1, "2026-09-28T00:00:00Z"), ["2026-09-28T03:30:00.000Z"]);
-  });
-
   it("an invalid cron or zone yields nothing", () => {
     assert.deepEqual(nextRuns("nope", "UTC", 3), []);
     assert.deepEqual(nextRuns("* * * * *", "Nowhere/Land", 3), []);

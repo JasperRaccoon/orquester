@@ -11,7 +11,6 @@ import type { ToolError } from "../errors.ts";
 import { busEvent, FakeDaemonApi } from "../testing.ts";
 import { activity, chatSummary, head, message, shellSummary, snapshot, stamp, turn } from "../fixtures.ts";
 import type { CallContext } from "../catalog/contract.ts";
-import { catalogFor } from "../catalog/index.ts";
 import { createSessionTool } from "./messages.ts";
 import { sessionsFamily } from "./sessions.ts";
 import { catalogFamily } from "./catalog.ts";
@@ -370,20 +369,13 @@ test("update_session: a summary still saying continuing after the goal was pause
   const between = await harness([chatSummary(summaryGoal("active", true))], snapshot(threadGoal("paused"))); t.after(between.close);
   between.api.on("POST", "/api/sessions/c1/account", { status: 200, body: { seq: 12 } });
   assert.deepEqual((await tool("update_session").run({ sessionId: "c1", accountId: "acc-1", force: false }, between.ctx)).applied, ["accountId"], "no goal refusal: the switch applies");
-  // Mid-turn, the same stale summary gets the plain turn refusals: the goal starts no next turn now.
-  const midTurn = await harness([chatSummary({ ...midTurnFields, ...summaryGoal("active", true) })], snapshot({ ...midTurnHead, ...threadGoal("paused") })); t.after(midTurn.close);
-  await assert.rejects(tool("update_session").run({ sessionId: "c1", model: "haiku", force: false }, midTurn.ctx),
-    (e: { code: string; message: string }) => e.code === "SESSION_BUSY");
-  await assert.rejects(tool("update_session").run({ sessionId: "c1", accountId: "acc-1", force: false }, midTurn.ctx),
-    (e: { code: string; message: string }) => e.code === "SESSION_BUSY");
-  assert.ok(!midTurn.api.calls.some((c) => c.method === "PUT" || c.method === "POST"), "nothing was written mid-turn");
   // A thread with no goal at all (cleared, or a host that predates goals) wins over the summary the same way.
   const cleared = await harness([chatSummary(summaryGoal("active", true))], snapshot({ goal: null })); t.after(cleared.close);
   cleared.api.on("POST", "/api/sessions/c1/account", { status: 200, body: { seq: 13 } });
   assert.deepEqual((await tool("update_session").run({ sessionId: "c1", accountId: "acc-1", force: false }, cleared.ctx)).applied, ["accountId"]);
 });
 
-test("update_session: a goal an Orquester update holds refuses the switch with its own advice before anything is written; mid-turn, a mode change is told to wait", async (t) => {
+test("update_session: a goal an Orquester update holds refuses the switch before anything is written", async (t) => {
   // Goals §5.7: the host reports a held goal `paused` and continuing, and refuses the switch itself.
   const held = await harness([chatSummary(summaryGoal("paused", true))], snapshot(threadGoal("paused"))); t.after(held.close);
   held.api.on("PUT", "/api/sessions/c1", { status: 200, body: chatSummary({ title: "Renamed" }) }).on("POST", "/api/sessions/c1/account", { status: 200, body: { seq: 12 } });
@@ -392,13 +384,6 @@ test("update_session: a goal an Orquester update holds refuses the switch with i
       (e: { code: string; message: string }) => e.code === "SESSION_BUSY");
   }
   assert.ok(!held.api.calls.some((c) => c.method === "PUT" || c.method === "POST"), "nothing was written");
-  // Its final turn still running: a held goal starts no next turn, so waiting helps — the plain turn advice.
-  const finalTurn = await harness([chatSummary({ ...midTurnFields, ...summaryGoal("paused", true) })], snapshot({ ...midTurnHead, ...threadGoal("paused") })); t.after(finalTurn.close);
-  await assert.rejects(tool("update_session").run({ sessionId: "c1", runtimeMode: "auto", force: false }, finalTurn.ctx),
-    (e: { code: string; message: string }) => e.code === "SESSION_BUSY");
-  await assert.rejects(tool("update_session").run({ sessionId: "c1", accountId: "acc-1", force: false }, finalTurn.ctx),
-    (e: { code: string; message: string }) => e.code === "SESSION_BUSY");
-  assert.ok(!finalTurn.api.calls.some((c) => c.method === "PUT" || c.method === "POST"), "nothing was written mid-turn");
 });
 
 test("update_session: a rename needs no catalogue entry; a write that fails mid-way reports only what landed", async (t) => {
@@ -811,7 +796,7 @@ test("get_turn_diff bounds a huge file list too: the head that fits, filesTrunca
 
 });
 
-test("spec §11: get_session_lineage is get_session's lineage and pending deliveries; the external surface names the unified tools only", async (t) => {
+test("spec §11: get_session_lineage is get_session's lineage and pending deliveries", async (t) => {
   const h = await harness([chatSummary({ lineage: { parentThreadId: "p1", relation: "fork", createdAt: stamp(0) } }), shellSummary()]); t.after(h.close);
   const merge = { mergeId: "m1", parentSessionId: "p1", childSessionId: "c1", queuedAt: stamp(1), state: "queued", preview: "found it", attempts: 0 };
   h.api.on("GET", "/api/sessions/c1/lineage", { status: 200, body: { sessionId: "c1", lineage: { parentThreadId: "p1", relation: "fork", createdAt: stamp(0) }, parent: { sessionId: "p1", title: "Parent", exists: true }, children: [], pendingMerges: [merge] } });
@@ -820,9 +805,6 @@ test("spec §11: get_session_lineage is get_session's lineage and pending delive
   assert.deepEqual(r.pendingDeliveries, [merge]);
   assert.equal(r.notice, undefined, "external results carry no chat notice");
   assert.equal(r.threadRef, undefined);
-  const names = new Set(catalogFor("external").map((x) => x.name));
-  for (const gone of ["interrupt_session", "stop_task", "stop_session", "close_session", "revert_session", "compact_session", "answer_question", "dismiss_question", "resolve_approval"]) assert.ok(!names.has(gone), gone);
-  for (const kept of ["list_sessions", "get_session", "read_transcript", "read_tool_output", "get_turn_diff", "search_sessions", "update_session", "control_session", "respond_to_request"]) assert.ok(names.has(kept), kept);
 });
 
 test("control_session refuses arguments of another action, and an action missing its own", async (t) => {

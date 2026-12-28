@@ -339,7 +339,7 @@ async fn status_run_reads_the_status_file() {
     // Cut off without an outcome (a reboot mid-run): failed, and no longer blocking a new request.
     dir.write("status.json", json::stringify(&json!({ "state": "running", "from": from(), "startedAt": "2026-11-13T07:00:00Z" })));
     assert_eq!(s.status().await.run.map(|run| run.state), Some(SelfUpdateRunState::Failed));
-    assert!(!matches!(s.request_update().await.unwrap(), SelfUpdateRequestResult::Unavailable), "started");
+    assert_eq!(s.request_update().await.unwrap(), started("2026-11-13T10:30:00.000Z"));
 
     let without = service(|_| {});
     assert!(!without.status().await.can_update);

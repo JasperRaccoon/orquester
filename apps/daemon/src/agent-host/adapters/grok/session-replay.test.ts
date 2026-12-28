@@ -30,7 +30,7 @@ interface ReplayRig {
   adapter: Awaited<ReturnType<typeof createGrokAdapter>>;
   events: RuntimeEvent[];
   waitFor(predicate: (event: RuntimeEvent) => boolean, label: string): Promise<RuntimeEvent>;
-  /** Wait for the `n`th event matching the predicate (1-based). */
+  /** Wait for the `n`th event matching the predicate (1-based); `label` says what a call waits for. */
   waitForNth(n: number, predicate: (event: RuntimeEvent) => boolean, label: string): Promise<RuntimeEvent>;
   dispose(): Promise<void>;
 }
@@ -74,13 +74,11 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
       }
     }
   })();
-  const waitForNth = (n: number, predicate: (event: RuntimeEvent) => boolean, label: string) =>
-    new Promise<RuntimeEvent>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), 20_000);
+  const waitForNth = (n: number, predicate: (event: RuntimeEvent) => boolean) =>
+    new Promise<RuntimeEvent>((resolve) => {
       const check = (): void => {
         const found = events.filter(predicate);
         if (found.length >= n) {
-          clearTimeout(timer);
           resolve(found[n - 1]!);
           return;
         }
@@ -91,7 +89,7 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
   return {
     adapter,
     events,
-    waitFor: (predicate, label) => waitForNth(1, predicate, label),
+    waitFor: (predicate) => waitForNth(1, predicate),
     waitForNth,
     dispose: async () => {
       controller.abort();

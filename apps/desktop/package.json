@@ -12,7 +12,7 @@
     "build:electron": "electron-builder",
     "build": "pnpm build:main && pnpm build:ui && pnpm build:daemon && pnpm build:electron",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "TSX_DISABLE_CACHE=1 node --import tsx --test $(find src -name '*.test.ts')"
+    "test": ". ../../scripts/test-env.sh && node --import tsx --test $(find src -name '*.test.ts')"
   },
   "dependencies": {
     "@orquester/api": "workspace:*",

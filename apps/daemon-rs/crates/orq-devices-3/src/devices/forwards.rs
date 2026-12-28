@@ -616,6 +616,10 @@ async fn listen_loopback(port: u16, upstream: DeviceUpstream, options: DeviceLis
         let opening = upstream();
         rt::spawn(async move {
             let Ok(stream) = opening.await else { return client.destroy() };
+            // Closed while the stream was opening: its `close` is over, and nobody else would end the stream.
+            if client.destroyed() {
+                return stream.destroy();
+            }
             client.pipe(&stream).pipe(client.as_duplex());
             client.resume();
             let failing = client.clone();

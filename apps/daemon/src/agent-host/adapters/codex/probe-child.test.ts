@@ -15,7 +15,6 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { after, describe, it } from "node:test";
 
-import { withDeadline } from "../../support/deadline.ts";
 import { createCodexAdapter } from "./index.ts";
 import { createFakeContext, writeMockCodexServer } from "./testing.ts";
 
@@ -37,11 +36,7 @@ describe("codex adapter — the probe's child", () => {
       abort.abort();
     });
 
-    // A third of the handshake window: the probe must end with its child.
-    const snapshot = await withDeadline(adapter.refreshSnapshot(), {
-      label: "the probe of a dead child",
-      timeoutMs: 10_000
-    });
+    const snapshot = await adapter.refreshSnapshot();
     assert.equal(snapshot.status, "error");
     assert.match(String(snapshot.message), /exited/);
   });

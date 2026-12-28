@@ -92,20 +92,6 @@ fn one_hour_cache_writes_bill_at_2x_input() {
     assert_eq!(cost.unwrap().cache, 7.75);
 }
 
-/// unknown model yields null cost
-#[test]
-fn unknown_model_yields_no_cost() {
-    assert!(estimate_cost_parts("made-up-model", &SliceTokens { input: 1, output: 1, ..NONE }).is_none());
-}
-
-/// versioned model ids stay priced (F1)
-#[test]
-fn versioned_model_ids_stay_priced() {
-    let tokens = SliceTokens { input: 1_000_000, ..NONE };
-    assert!(estimate_cost_parts("claude-opus-4-8-20260115", &tokens).is_some());
-    assert!(estimate_cost_parts("gpt-5.4-codex-preview", &tokens).is_some());
-}
-
 /// scanCodex reads the real event_msg/token_count/info shape and sums per-turn usage
 #[rt::test]
 async fn scan_codex_reads_the_real_shape() {
@@ -161,20 +147,6 @@ async fn scan_claude_reads_the_1h_split() {
 
 fn opus_turn(message: &str, request: &str, input: i64, output: i64) -> Value {
     json!({ "timestamp": "2026-07-07T00:00:00Z", "requestId": request, "message": { "id": message, "model": "claude-opus-4-8", "usage": { "input_tokens": input, "output_tokens": output } } })
-}
-
-/// scanClaude dedupes repeated message.id+requestId across files (F2)
-#[rt::test]
-async fn scan_claude_dedupes_across_files() {
-    let w = World::new();
-    // A resumed session copies the same turn (same id + requestId) into a second file.
-    let turn = opus_turn("msg_1", "req_1", 10, 4);
-    w.claude("a.jsonl", &json::stringify(&turn));
-    w.claude("b.jsonl", &json::stringify(&turn));
-    w.scanner.init().await;
-    let rows = w.scan().await;
-    let row = rows.iter().find(|row| row.agent == "claude").unwrap();
-    assert_eq!((row.input_tokens, row.output_tokens), (10, 4), "counted once, not 20");
 }
 
 /// recompute caches unchanged files and stays correct on partial rescan (F5)

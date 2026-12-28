@@ -18,9 +18,6 @@
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import { activitiesOf, orchestratedCodex } from "./seam-testing.ts";
 
@@ -32,7 +29,7 @@ afterEach(async () => {
 });
 
 describe("a collab child's question at the orchestrator seam (Task 3, fix round 2)", () => {
-  it("survives the parent's turn end with its card open, and the user's answer reaches the child", async (t) => {
+  it("survives the parent's turn end with its card open, and the user's answer reaches the child", async () => {
     const host = await orchestratedCodex(
       {
         kind: "child-approval",
@@ -83,8 +80,5 @@ describe("a collab child's question at the orchestrator seam (Task 3, fix round 
     assert.deepEqual((reply?.result as { answers: unknown }).answers, { branch: { answers: ["main"] } });
     await host.waitForHandled((event) => event.type === "user-input.resolved");
     assert.equal(orchestrator.summary("thread-1")?.hasPendingUserInput, false, "the card closed with the answer");
-    const artifact = join(mkdtempSync(join(tmpdir(), "codex-child-question-")), "answered-question.json");
-    writeFileSync(artifact, JSON.stringify({ events: host.log(), wire: host.received() }, null, 2));
-    t.diagnostic(`Question workflow evidence: ${artifact}`);
   });
 });

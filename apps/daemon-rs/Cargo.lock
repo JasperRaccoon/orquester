@@ -3214,6 +3214,7 @@ name = "orq-config-1"
 version = "0.0.0"
 dependencies = [
  "indexmap",
+ "nix",
  "rt",
  "serde",
  "serde_json",
@@ -3843,7 +3844,6 @@ dependencies = [
  "orq-mcp-2",
  "orq-mcp-3",
  "orq-mcp-catalog-1",
- "orq-mcp-catalog-2",
  "orq-mcp-tools-1",
  "orq-mcp-tools-3",
  "orq-mcp-tools-4",
@@ -4712,6 +4712,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

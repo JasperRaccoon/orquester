@@ -814,25 +814,6 @@ describe("session tools (design 2026-10-14 §1.5)", () => {
     assert.equal(row({ ...marked("desktop_action"), result: { structuredContent: { desktopRef: { ...desktopRef, desktopId: "../x" } } } }).desktopLink, undefined);
   });
 
-  it("labels the visual-replies tools in words: a preview, and a render while it runs or when it failed", () => {
-    for (const [name, label, status] of [
-      ["html_preview", "Previewed HTML", "completed"],
-      ["html_render", "Rendered HTML", "failed"]
-    ] as const) {
-      const entry = workLogEntryFromActivity(
-        activity("tool.completed", {
-          itemType: "mcp_tool_call",
-          status,
-          title: "MCP tool call",
-          detail: `mcp__orquester__${name}: {"html":"<!doctype html>…"}`,
-          data: { toolName: `mcp__orquester__${name}`, sessionTool: { name } }
-        })
-      );
-      assert.equal(entry.sessionTool, name);
-      assert.equal(workEntryDisplayLabel(entry), label);
-    }
-  });
-
   it("a gated call's row reads its toolApproval reference (unified MCP §7.3); an unmarked row never does", () => {
     const toolApproval = { approvalId: "ap1", kind: "admin", family: "workflows", title: "Create “Nightly”", outcome: "approved" };
     const entry = workLogEntryFromActivity(

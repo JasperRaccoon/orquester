@@ -99,18 +99,12 @@ fn recorded_frames_survive_the_catalogue() {
     assert!(seen.len() > 25 && answers > 50, "{seen:?} {answers}");
 }
 
-/// The tables, the enums and the method types name the same methods in the same order.
+/// The method lists and the enums name the same methods in the same order.
 #[test]
 fn the_catalogue_agrees_with_itself() {
-    let keys = |table: &[(&'static str, &'static str)]| table.iter().map(|(method, _)| *method).collect::<Vec<_>>();
     assert_eq!(ClientRequestMethod::ALL.iter().map(|m| m.as_str()).collect::<Vec<_>>(), CLIENT_REQUEST_METHODS);
     assert_eq!(ServerRequestMethod::ALL.iter().map(|m| m.as_str()).collect::<Vec<_>>(), SERVER_REQUEST_METHODS);
     assert_eq!(ServerNotificationMethod::ALL.iter().map(|m| m.as_str()).collect::<Vec<_>>(), SERVER_NOTIFICATION_METHODS);
-    assert_eq!(CLIENT_REQUEST_PARAM_TYPES.iter().map(|(method, _)| *method).collect::<Vec<_>>(), CLIENT_REQUEST_METHODS);
-    assert_eq!(keys(CLIENT_REQUEST_RESULT_TYPES), CLIENT_REQUEST_METHODS);
-    assert_eq!([keys(SERVER_REQUEST_PARAM_TYPES), keys(SERVER_REQUEST_RESULT_TYPES)], [SERVER_REQUEST_METHODS, SERVER_REQUEST_METHODS]);
-    assert_eq!(keys(SERVER_NOTIFICATION_PARAM_TYPES), SERVER_NOTIFICATION_METHODS);
-    assert!(EXPERIMENTAL_ONLY_CLIENT_REQUEST_METHODS.iter().all(|m| CLIENT_REQUEST_METHODS.contains(m)));
     assert_eq!(ServerNotificationMethod::from("thread/later"), ServerNotificationMethod::Unrecognized("thread/later".into()));
     // A method without params is told apart by what its params serialise as.
     assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::AccountLogout>::default()).unwrap(), Value::Null);

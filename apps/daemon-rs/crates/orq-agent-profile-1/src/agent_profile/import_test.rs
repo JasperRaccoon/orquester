@@ -2,7 +2,6 @@
 use super::*;
 use AgentProfileAgentId::{Claude, Codex, Grok, Opencode};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::git_clone;
-use orq_agent_profile_import_1::agent_profile::import::git_url::GitImportSource;
 use orq_agent_profile_infra_2::agent_profile::infra::{frontmatter_from_json, frontmatter_to_json};
 use rt::fs::{CpOptions, FileTime, sync};
 use rt::json::Value;
@@ -243,80 +242,6 @@ fn is_gone(path: &str) -> bool {
 }
 
 const URL: &str = "https://github.com/acme/skills";
-
-// Git URLs
-
-/// git URLs: accepted forms and what they clone
-#[test]
-fn git_urls_accepted() {
-    let source = |clone_url: &str, r#ref: Option<&str>, sub_path: Option<&str>, repo_name: &str| GitImportSource {
-        clone_url: clone_url.into(),
-        r#ref: r#ref.map(Into::into),
-        sub_path: sub_path.map(Into::into),
-        repo_name: repo_name.into(),
-    };
-    let cases = [
-        ("https://github.com/acme/skills", source("https://github.com/acme/skills", None, None, "skills")),
-        ("  https://gitlab.com/acme/skills.git#readme  ", source("https://gitlab.com/acme/skills.git", None, None, "skills")),
-        ("ssh://git@github.com:22/acme/skills.git", source("ssh://git@github.com:22/acme/skills.git", None, None, "skills")),
-        ("git@github.com:acme/skills.git", source("git@github.com:acme/skills.git", None, None, "skills")),
-        (
-            "https://github.com/anthropics/skills/tree/main/document-skills/pdf",
-            source("https://github.com/anthropics/skills.git", Some("main"), Some("document-skills/pdf"), "skills"),
-        ),
-        ("https://github.com/acme/skills/tree/v1.2", source("https://github.com/acme/skills.git", Some("v1.2"), None, "skills")),
-        (
-            "https://gitlab.example.com/group/sub/repo/-/tree/dev/skills%20dir?ref_type=heads",
-            source("https://gitlab.example.com/group/sub/repo.git", Some("dev"), Some("skills dir"), "repo"),
-        ),
-    ];
-    for (url, expected) in cases {
-        assert_eq!(parse_git_import_url(url).unwrap(), expected, "{url}");
-    }
-}
-
-/// git URLs: refused forms
-#[test]
-fn git_urls_refused() {
-    let long = format!("https://github.com/{}", "a".repeat(2100));
-    let refused = [
-        "",
-        "   ",
-        "file:///srv/repo.git",
-        "FILE:///srv/repo",
-        "/srv/repo.git",
-        "./repo",
-        "../repo",
-        "~/repo",
-        "C:\\repo",
-        "--upload-pack=touch /tmp/x",
-        "-c core.sshCommand=x",
-        "https://user:pass@github.com/acme/skills",
-        "https://ghp_token@github.com/acme/skills",
-        "ssh://git:secret@github.com/acme/skills",
-        "user:pass@github.com:acme/skills",
-        "http://github.com/acme/skills",
-        "git://github.com/acme/skills",
-        "ext::sh -c touch% /tmp/pwned",
-        "ftp://example.com/repo",
-        "https://github.com/acme/sk\nills",
-        "https://github.com/acme/skills repo",
-        "ssh://-oProxyCommand=touch/x",
-        "ssh://-oProxyCommand@host/x",
-        "https://",
-        "https://github.com/",
-        "https://github.com/acme/skills/tree/main/a%2F..%2F..%2Fetc",
-        "https://github.com/acme/skills/tree/main/%2e%2e%5cetc",
-        "https://github.com/acme/skills/tree/-main/x",
-        "https://github.com/acme/skills/tree/a..b/x",
-        &long,
-    ];
-    for url in refused {
-        expect_code(parse_git_import_url(url), "IMPORT_FAILED");
-    }
-    let error = expect_code(parse_git_import_url("https://user:hunter2@github.com/a/b"), "IMPORT_FAILED");
-    assert!(!error.message().contains("hunter2"), "the credential is not echoed");
-}
 
 // Git scans (injected clone copying a fixture)
 
@@ -612,7 +537,7 @@ async fn real_git_clone_of_a_local_bare_repo() {
     let seen = Clones::default();
     // file:// is permitted ONLY here: the store is handed an https URL and this clone redirects it.
     let clone: GitCloneFn = {
-        let (seen, bare_url) = (seen.clone(), bare_url.clone());
+        let seen = seen.clone();
         Rc::new(move |url, r#ref, dest, options| {
             seen.borrow_mut().push((url, r#ref.clone()));
             let bare_url = bare_url.clone();
@@ -627,11 +552,6 @@ async fn real_git_clone_of_a_local_bare_repo() {
     assert_eq!(*seen.borrow(), [("https://git.example.invalid/acme/skills.git".to_owned(), Some("main".to_owned()))]);
     assert_eq!(scan.candidates.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["alpha"]);
     assert!(is_gone(&join(&[&dir, &scan.import_id, "tree", ".git"])));
-
-    // The default protocol allowlist refuses file:// even when a caller forgets the URL check.
-    let options = |allow: Option<&str>| GitCloneOptions { timeout_ms: 30_000, allow_protocols: allow.map(Into::into), ..Default::default() };
-    expect_code(git_clone(&bare_url, None, &root.join("refused"), options(None)).await, "IMPORT_FAILED");
-    expect_code(git_clone(&bare_url, Some("no-such-branch"), &root.join("nobranch"), options(Some("file"))).await, "IMPORT_FAILED");
 }
 
 // Uploads

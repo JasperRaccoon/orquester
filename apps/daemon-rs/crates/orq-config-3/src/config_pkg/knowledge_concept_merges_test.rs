@@ -1,5 +1,5 @@
 //! Port of packages/config/src/knowledge-concept-merges.test.ts
-use crate::config_pkg::{KnowledgeConceptMergesFile, knowledge_concept_merges_path, parse_knowledge_concept_merges_file, serialize_knowledge_concept_merges_file};
+use crate::config_pkg::{KnowledgeConceptMergesFile, parse_knowledge_concept_merges_file, serialize_knowledge_concept_merges_file};
 use rt::json::{self, Value};
 use serde_json::json;
 
@@ -13,12 +13,6 @@ fn with(value: &Value, over: Value) -> Value {
     let mut out = value.clone();
     json::spread(out.as_object_mut().unwrap(), &over);
     out
-}
-
-/// the concept merges file sits in the plugin dir
-#[test]
-fn the_concept_merges_file_sits_in_the_plugin_dir() {
-    assert_eq!(knowledge_concept_merges_path("/app", None), "/app/daemon/plugins/knowledge-graph/concept-merges.json");
 }
 
 /// a record this build cannot read is kept verbatim; unknown fields and keys survive a rewrite

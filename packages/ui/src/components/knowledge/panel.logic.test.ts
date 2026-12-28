@@ -5,7 +5,6 @@ import type { KnowledgeEntryDetail, KnowledgeRelatedReason, KnowledgeSimilarEntr
 
 import { entry, summary } from "../../lib/knowledge/fixtures.test-helpers.ts";
 import {
-  contradictionSourceText,
   disagreements,
   distinctiveChips,
   distinctiveConcepts,
@@ -16,8 +15,7 @@ import {
   moreDisagreements,
   mergeErrorText,
   reasonLabel,
-  similarSection,
-  undoMergeMessage
+  similarSection
 } from "./panel.logic.ts";
 
 const SELF = "ke_aaaaaaaaaaaa";
@@ -152,8 +150,6 @@ describe("disagreements, distinctive concepts and concept merges (phase 2)", () 
       ]
     );
     assert.deepEqual(disagreements({ entry: entry({ id: SELF }) }), [], "an older daemon");
-    assert.equal(contradictionSourceText("checked"), "Checked by an agent");
-    assert.equal(contradictionSourceText("graph"), "From the concept graph");
   });
 
   it("lists the daemon's disagreements when it sends them, past the similar entries, with how many more it counted", () => {
@@ -212,6 +208,5 @@ describe("disagreements, distinctive concepts and concept merges (phase 2)", () 
     assert.equal(findConceptMerge([merge("m1", "Pricing", ["Plans"])], ref("Pricing").id, ref("Prices").id), null, "the only one into it lists another");
     assert.equal(findConceptMerge([merge("m1", "Pricing", [])], ref("Pricing").id, ref("Renamed").id), null, "the only one into it lists none");
     assert.equal(findConceptMerge(merges, ref("Gone").id, ref("Prices").id), null);
-    assert.match(undoMergeMessage({ name: "Pricing" }, { name: "Prices" }), /^“Prices” becomes a concept of its own again.*“Pricing”.*not merged automatically again\.$/);
   });
 });

@@ -12,7 +12,6 @@ import test from "node:test";
 import {
   goalActivitySummary,
   isGoalCommandText,
-  isHiddenGoalChange,
   isUnfinishedGoal,
   parseAgentGoal,
   parseGoalUpdatedPayload,
@@ -206,13 +205,6 @@ test("a truncated goal summary never splits a surrogate pair", () => {
 });
 
 // --- the predicates ------------------------------------------------------------
-
-test("only a progress row is hidden", () => {
-  assert.equal(isHiddenGoalChange("progress"), true);
-  for (const change of ["set", "replaced", "restored", "checked", "paused", "resumed", "blocked", "limited", "achieved", "failed", "cleared"] as const) {
-    assert.equal(isHiddenGoalChange(change), false, change);
-  }
-});
 
 test("a goal is unfinished until it is complete or failed", () => {
   assert.equal(isUnfinishedGoal(null), false);

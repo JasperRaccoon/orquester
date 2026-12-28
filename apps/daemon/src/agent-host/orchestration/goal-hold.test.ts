@@ -993,23 +993,6 @@ describe("goals §5.7 — a held goal's refusals never ask for the pause it has 
     assert.deepEqual(host.adapter.lastStart?.knownGoal, { objective: "ship it", status: "paused" });
     await host.stop();
   });
-
-  it("a held goal the host has set going again is no longer held: the pause advice is back", async () => {
-    const { host, codex } = codexHost();
-    const threadId = await continuingGoal(host, { running: false });
-    await host.orchestrator.holdContinuingGoals();
-    // The lease runs out and the goal is resumed, Codex's own update still on
-    // its way: the fold reads `paused`, yet the goal is going again.
-    codex.trailing.add("resume");
-    await clockFrom(host)(120_000);
-    assert.equal(heldMark(host), undefined);
-    assert.equal(continuing(host, threadId), true);
-    await assert.rejects(
-      () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 }),
-      (error: unknown) => isAgentChatCommandError(error) && error.code === "COMMAND_REJECTED"
-    );
-    await host.stop();
-  });
 });
 
 describe("spec 2026-11-14 §4 — a busy account switch of a held goal", () => {

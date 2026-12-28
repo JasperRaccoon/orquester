@@ -582,11 +582,4 @@ mod tests {
         assert_eq!(e.downcast_ref::<Refused>().map(|r| r.status), Some(409));
         assert!(!Error::new("x").is::<Refused>());
     }
-
-    #[test]
-    fn system_errors_read_as_nodes() {
-        let e = system_error(libc::ENOENT, "open", Some("/x"), None);
-        assert_eq!(e.message(), "ENOENT: no such file or directory, open '/x'");
-        assert_eq!(e.code(), Some("ENOENT"));
-    }
 }

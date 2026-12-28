@@ -186,22 +186,6 @@ test("concurrent writes retain the latest complete session index", async () => {
   }
 });
 
-test("an unreadable sessions index fails reattach, so nothing takes a missing tab for a deleted thread (D-M2)", async () => {
-  const h = await harness([], []);
-  await writeFile(h.indexPath, "{ torn", "utf8");
-  const errors: unknown[] = [];
-  const original = console.error;
-  console.error = (...args: unknown[]) => void errors.push(args);
-  try {
-    await assert.rejects(h.manager.reattach(), (error: unknown) => error instanceof SessionsIndexUnreadableError);
-  } finally {
-    console.error = original;
-  }
-  assert.ok(errors.length > 0, "logged");
-  h.manager.closeAll();
-  await h.cleanup();
-});
-
 test("the direct-PTY backend's reattach also fails on an unreadable index, and not on a missing one (D-M2)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-session-index-local-"));
   const indexPath = join(dir, "sessions.json");
@@ -256,7 +240,12 @@ test("tmux: an unreadable index is never written over — the chat tabs in it su
 test("tmux: a corrupt index is moved aside, kept whole, before anything new is written", async () => {
   const h = await harness([], []);
   await writeFile(h.indexPath, '{"version":1,"sessions":[{"id":"chat-1"', "utf8");
-  await quietly(() => assert.rejects(h.manager.reattach(), SessionsIndexUnreadableError));
+  const errors: unknown[] = [];
+  await quietly(async () => {
+    console.error = (...args: unknown[]) => void errors.push(args);
+    await assert.rejects(h.manager.reattach(), SessionsIndexUnreadableError);
+  });
+  assert.ok(errors.length > 0, "logged");
   await drainSessionIndexWrites(h.indexPath);
   const dir = dirname(h.indexPath);
   const aside = (await readdir(dir)).find((name) => name.startsWith("sessions.json.corrupt-"));

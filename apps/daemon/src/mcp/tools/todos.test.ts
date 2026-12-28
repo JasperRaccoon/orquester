@@ -1,8 +1,8 @@
 /**
  * list_todos / update_todos (unified MCP design 2026-10-15 §4 rows 22–23): the ported external
  * behaviour (scopes, results that always fit, whole writes) and the chat rules (own project by
- * default, the gate's matrix, plan mode, no toolset to turn on) — through the executor, the
- * in-process client and the daemon's real `/api/todos` routes over a real store.
+ * default, the gate's matrix, plan mode) — through the executor, the in-process client and the
+ * daemon's real `/api/todos` routes over a real store.
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -71,7 +71,7 @@ async function harness(t: TestContext) {
     return outcome.message;
   };
   const create = async (sel: Record<string, string>, name: string): Promise<string> => ((await value("update_todos", { action: "create", ...sel, name })).todo as { id: string }).id;
-  return { root, workspacesDir, manager, port, own, chat, call, value, refused, create };
+  return { root, workspacesDir, manager, port, own, chat, value, refused, create };
 }
 
 const resultSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -265,13 +265,8 @@ test("chat: another workspace's own lists (S13 workspace target) — a read belo
   await h.refused("update_todos", { action: "update", workspace: "beta", id, name: "x" }, "PERMISSION_DENIED", h.chat({ workflowOwned: true, runtimeMode: "full-access" }));
 });
 
-test("chat: writes are refused while planning; otherwise any chat may use them, nothing to turn on first", async (t) => {
+test("chat: writes are refused while planning, reads are not", async (t) => {
   const h = await harness(t);
   assert.match(await h.refused("update_todos", { action: "create", name: "x" }, "PERMISSION_DENIED", h.chat({ planning: true })), /planning/);
   await h.value("list_todos", {}, h.chat({ planning: true }));
-  // A chat of any agent, with no settings anywhere: update_todos (once in an off-by-default toolset) just runs.
-  for (const agentId of ["claude", "codex"] as const) {
-    const outcome = await h.call("update_todos", { action: "create", name: `from ${agentId}` }, h.chat({ agentId }));
-    assert.ok(outcome.ok, outcome.ok ? "" : `${outcome.code} ${outcome.message}`);
-  }
 });

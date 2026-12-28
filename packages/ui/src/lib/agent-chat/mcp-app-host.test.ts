@@ -237,11 +237,12 @@ test("an oversized message is refused and a disposed host posts nothing", async 
     params: { name: "x", arguments: { blob: "x".repeat(MCP_APP_MAX_MESSAGE_BYTES) } }
   });
   assert.equal((sent[0]!.error as { code: number }).code, -32600);
+  // Not JSON-RPC at all.
+  host.receive("hello");
+  assert.equal(sent.length, 1);
   host.dispose();
   host.receive({ jsonrpc: "2.0", id: 2, method: "ping" });
   assert.equal(sent.length, 1);
-  // Not JSON-RPC at all.
-  host.receive("hello");
 });
 
 test("teardown waits for the app's answer, or resolves at once before initialization", async () => {

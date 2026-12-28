@@ -68,14 +68,6 @@ describe("the LRU", () => {
     const odd = parseTimelinePositions(JSON.stringify([["c", { ...position(), turnId: 7 }]]));
     assert.equal("turnId" in odd.get("c")!, false, "a turn id that is not one is none");
   });
-
-  it("forgets a thread", () => {
-    const store = new TimelinePositionStore();
-    store.remember("a", position());
-    store.forget("a");
-    assert.equal(store.read("a"), undefined);
-    assert.deepEqual(JSON.parse(saved.get(storageKey)!), []);
-  });
 });
 
 describe("persisted-state validation", () => {

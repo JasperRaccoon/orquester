@@ -124,6 +124,7 @@ async fn http_server() -> (Server, String, Seen) {
                 }
                 // Never answers.
                 "/hang" => {}
+                "/drop" => res.destroy(),
                 "/echo" => {
                     res.write_head(201, JSON).unwrap();
                     let echo = json!({ "method": req_.method(), "body": *body.borrow(), "contentType": req_.header("content-type") });
@@ -228,11 +229,7 @@ async fn the_body_cap_the_timeout_and_a_network_error_fail_with_their_kind() {
     let run = async |config: Value, input: Value| run_http(config, input, &[]).await["error"]["kind"].take();
     assert_eq!(run(json!({ "url": format!("{base}/big") }), Value::Null).await, "limit_exceeded");
     assert_eq!(run(json!({ "url": format!("{base}/hang"), "timeoutSeconds": 0.2 }), Value::Null).await, "timeout");
-    let closed = create_server(|_, _| {});
-    closed.listen((0, "127.0.0.1")).await.unwrap();
-    let port = closed.port();
-    closed.close().await.unwrap();
-    assert_eq!(run(json!({ "url": format!("http://127.0.0.1:{port}/") }), Value::Null).await, "network");
+    assert_eq!(run(json!({ "url": format!("{base}/drop") }), Value::Null).await, "network");
     let rendered = run(json!({ "url": "{{ trigger.input }}" }), json!("ftp://example.test/")).await;
     assert_eq!(rendered, "validation", "a rendered URL is checked at run time");
     stop(server).await;

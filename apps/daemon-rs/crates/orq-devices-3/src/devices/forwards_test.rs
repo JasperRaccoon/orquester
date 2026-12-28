@@ -220,3 +220,31 @@ async fn a_loopback_listener_pipes_and_closes() {
     assert!(refused, "a closed listener takes no connection");
     project.close().await.ok();
 }
+
+/// a connection behind a loopback listener that closed while it was opening is closed too
+#[rt::test]
+async fn a_connection_that_opens_after_its_listener_closed_is_closed_too() {
+    let link = create_device_forward_link(DeviceForwardLinkInput { boxes: Rc::new(|| None), thread_project: Rc::new(|_| Some("/p".into())) });
+    let (asked, opened) = (Deferred::<()>::new(), Deferred::<Duplex>::new());
+    let (asking, opening) = (asked.clone(), opened.clone());
+    let upstream: DeviceUpstream = Rc::new(move || {
+        asking.resolve(());
+        let stream = opening.promise();
+        Box::pin(async move { Ok(stream.await) })
+    });
+    let listener = link.listen(&DeviceMachine::Host, 0, upstream, DeviceListenOptions { exact: false }).await.unwrap();
+    let client = link.connect(&DeviceMachine::Host, listener.port()).await.unwrap();
+    client.on_error(|_| {});
+    client.as_readable().resume();
+    asked.promise().await;
+    listener.close().await.unwrap();
+    let (stream, _far) = Duplex::pair();
+    let closed = Deferred::new();
+    let ended = closed.clone();
+    stream.once_close(move || {
+        ended.resolve(());
+    });
+    opened.resolve(stream.clone());
+    rt::time::timeout(10_000, closed.promise()).await.expect("nobody else would close it");
+    client.destroy();
+}

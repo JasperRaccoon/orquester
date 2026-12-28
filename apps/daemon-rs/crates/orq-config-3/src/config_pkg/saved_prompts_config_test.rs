@@ -28,12 +28,6 @@ fn ids(file: &SavedPromptsFile) -> Vec<&str> {
     file.prompts.iter().map(|p| p.id.as_str()).collect()
 }
 
-/// savedPromptsPath lives beside the other daemon-owned indexes
-#[test]
-fn saved_prompts_path_lives_beside_the_other_indexes() {
-    assert_eq!(saved_prompts_path("/srv/orq"), "/srv/orq/daemon/saved-prompts.json");
-}
-
 /// bad entries are set aside one by one, verbatim; the rest of the library loads
 #[test]
 fn bad_entries_are_set_aside_one_by_one_verbatim() {

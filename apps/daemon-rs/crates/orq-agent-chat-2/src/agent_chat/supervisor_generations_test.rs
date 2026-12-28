@@ -756,6 +756,7 @@ async fn daemon_restart_a_dead_mid_update_host_is_discarded_its_retiring_predece
     let h = make_harness(false);
     h.seed(retiring_host(0, "t-a"));
     h.seed_registry(vec![retiring_entry(0, now_ms(), &["t-a"]), entry(1, AgentHostRole::Starting)], &[]).await;
+    fs::write_file(&agent_host_foreign_threads_path(&h.dir, 1), "{}").await.unwrap();
     h.init().await;
 
     assert_eq!(h.spawn_list(), [(2, Some(ids(&["t-a"])))]);

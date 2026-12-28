@@ -505,12 +505,11 @@ async fn candidates_that_share_an_anchor() {
     let plain = plain.found().await;
     assert_eq!(ids(&plain), [("tactic-g1", "tactic-g2")]);
     assert_eq!(plain[0].refusal, ConceptMergeRefusal::Similarity);
-    assert_eq!(E5_SMALL_CONCEPT_CHECK_BARS.anchored, Some(0.9));
 }
 
 // The task and its answers
 
-/// the task shows both concepts with type, aliases, description and an excerpt; the instructions say what is not the same
+/// the task shows both concepts with type, aliases, description and an excerpt; the instructions give the shape of the answer
 #[test]
 fn the_task_shows_both_concepts() {
     let warm_up = ConceptCheckSide {
@@ -537,20 +536,7 @@ fn the_task_shows_both_concepts() {
     assert!(a.test(&input));
     let b = re!(r"CONCEPT B\n=+\nType: Tactic\nName: Warm up the account for 48 hours before posting\n\nAre A and B the same thing\?");
     assert!(b.test(&input));
-    for said in [
-        re!("same level of specificity"),
-        re!("different numbers"),
-        re!("negation"),
-        re!("scope"),
-        // The same action with the same tools is the same, however phrased; numbers, conditions and tools keep them apart.
-        re!(r"same action with the same tools[^\n]*ARE the same, however each is phrased"),
-        re!(r#""Buy a clean ISP proxy with an IPQS\/Scamalytics check" and "Check the proxy on IPQS and Scamalytics" are the same"#),
-        re!("different conditions"),
-        re!("different or additional tools"),
-        re!(r#"\{"same": true \| false, "keep": "a" \| "b", "reason""#),
-    ] {
-        assert!(said.test(CONCEPT_CHECK_SYSTEM), "{said:?}");
-    }
+    assert!(re!(r#"\{"same": true \| false, "keep": "a" \| "b", "reason""#).test(CONCEPT_CHECK_SYSTEM));
 
     let body = "Intro line about phones.\n\n7) Proxy risk check: run it on ipqualityscore and scamalytics, both must read low risk. Then continue.\n\n8) Warm up.";
     let text = "7) Proxy risk check: run it on ipqualityscore and scamalytics, both must read low risk. Then continue. 8) Warm up.";

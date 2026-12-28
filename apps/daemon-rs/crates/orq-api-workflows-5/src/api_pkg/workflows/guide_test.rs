@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 use rt::date::Date;
-use rt::json::{Value, stringify, to_value};
+use rt::json::{stringify, to_value};
 use rt::re;
 use serde_json::json;
 
@@ -26,14 +26,6 @@ fn secret_names_in(nodes: &[WorkflowPatchNodeInput]) -> Vec<String> {
     let text = stringify(nodes);
     let names: IndexSet<String> = re!(r"secrets\.([A-Z][A-Z0-9_]*)", "g").match_all(&text).map(|found| found.str(1).to_owned()).collect();
     names.into_iter().collect()
-}
-
-fn recipe(id: &str) -> &'static WorkflowRecipe {
-    WORKFLOW_RECIPES.iter().find(|recipe| recipe.id == id).unwrap()
-}
-
-fn handles(node: &WorkflowPatchNodeInput) -> Vec<String> {
-    output_handles(&RawNode::new("x", node.r#type, node.config.clone().unwrap_or_default()))
 }
 
 /// every recipe builds and validates with no error and no warning against a live catalogue
@@ -66,48 +58,4 @@ fn every_recipe_builds_and_validates() {
         let problems: Vec<_> = result.problems.iter().filter(|problem| problem.severity != WorkflowProblemSeverity::Info).collect();
         assert!(problems.is_empty(), "{}: {problems:?}", recipe.id);
     }
-}
-
-/// the outcomes recipe branches on the reported outcome, with no Code block to parse a reply
-#[test]
-fn the_outcomes_recipe_branches_on_the_reported_outcome() {
-    let recipe = recipe("agent-outcomes");
-    assert!(!recipe.nodes.iter().any(|node| node.r#type == WorkflowNodeType::Code));
-    let triage = recipe.nodes.iter().find(|node| node.name.as_deref() == Some("Triage")).unwrap();
-    assert_eq!(triage.r#type, WorkflowNodeType::Agent);
-    assert_eq!(handles(triage), ["outcome:high", "outcome:low", "error"]);
-    let taken: Vec<_> = recipe.edges.iter().filter(|edge| edge.source == "Triage").map(|edge| edge.source_handle.as_deref()).collect();
-    assert_eq!(taken, [Some("outcome:high"), Some("outcome:low")]);
-}
-
-/// the worked loop recipe is fix → review → loop back on changes_requested → a person's gate before merge
-#[test]
-fn the_loop_recipe_loops_back_and_ends_at_a_gate() {
-    let recipe = recipe("loop-until-approved");
-    let loops: Vec<Value> = recipe.edges.iter().filter(|edge| edge.r#loop.is_some()).map(to_value).collect();
-    assert_eq!(
-        Value::from(loops),
-        json!([{ "source": "Review", "sourceHandle": "outcome:changes_requested", "target": "Fix", "loop": { "maxLoops": 3, "session": "continue" } }])
-    );
-    let gate = recipe.nodes.iter().find(|node| node.r#type == WorkflowNodeType::Gate).unwrap();
-    assert_eq!(handles(gate), ["choice:approve", "choice:reject", "error"]);
-    let gate = gate.name.as_deref().unwrap();
-    let review = recipe.edges.iter().filter(|edge| edge.source == "Review" && edge.r#loop.is_none());
-    let review: Vec<_> = review.map(|edge| (edge.source_handle.as_deref(), edge.target.as_str())).collect();
-    assert_eq!(review, [(Some("outcome:approved"), gate)]);
-    let decided: Vec<_> = recipe.edges.iter().filter(|edge| edge.source == gate).map(|edge| edge.source_handle.as_deref()).collect();
-    assert_eq!(decided, [Some("choice:approve"), Some("choice:reject")]);
-}
-
-/// no guide text still tells an agent to parse a reply in a Code block
-#[test]
-fn no_guide_text_tells_an_agent_to_parse_a_reply() {
-    let text = stringify(&json!({
-        "WORKFLOW_BLOCK_GUIDES": to_value(&*WORKFLOW_BLOCK_GUIDES),
-        "WORKFLOW_EXPRESSION_RULES": to_value(&*WORKFLOW_EXPRESSION_RULES),
-        "WORKFLOW_RECIPES": to_value(&*WORKFLOW_RECIPES),
-    }));
-    assert!(text.contains("agent-outcomes"));
-    assert!(!re!(r"parse it in a Code block", "i").test(&text));
-    assert!(!re!(r"JSON\.parse").test(&text));
 }

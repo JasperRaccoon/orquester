@@ -75,6 +75,51 @@ jobs:
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
           npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
           ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --frozen-lockfile
+      # The libraries an earlier run compiled. Not the test programs: they are 30 GB, and each holds the
+      # libraries it uses, so a change makes most of them again.
+      - id: sources
+        run: echo "daemon=$(git rev-parse HEAD:apps/daemon-rs)" >> "$GITHUB_OUTPUT"
+      - id: compiled
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/daemon-rs/target/.built-from
+            apps/daemon-rs/target/debug/.fingerprint
+            apps/daemon-rs/target/debug/build
+            apps/daemon-rs/target/debug/deps/*.d
+            apps/daemon-rs/target/debug/deps/*.dylib
+            apps/daemon-rs/target/debug/deps/*.rlib
+            apps/daemon-rs/target/debug/deps/*.rmeta
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: mac-tests-${{ runner.arch }}-${{ matrix.part }}-${{ steps.sources.outputs.daemon }}
+          restore-keys: mac-tests-${{ runner.arch }}-${{ matrix.part }}-
+      # What Test runs, made with the same calls, so that Test has nothing left to compile.
+      - name: Compile
+        env:
+          CRATES: ${{ inputs.crates }}
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          .github/scripts/cargo-cache.sh restored
+          apps/daemon-rs/scripts/gate "$RUNNER_TEMP/compile" 4 --part ${{ matrix.part }}/4 --no-run $CRATES
+          .github/scripts/cargo-cache.sh built
+      # Only a run of every crate: one of a few would leave the next without the rest. And only on main: what a
+      # branch saves no other branch can read, and it pushes main's own caches out of the repository's 10 GB.
+      - if: steps.compiled.outputs.cache-hit != 'true' && !inputs.crates && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/daemon-rs/target/.built-from
+            apps/daemon-rs/target/debug/.fingerprint
+            apps/daemon-rs/target/debug/build
+            apps/daemon-rs/target/debug/deps/*.d
+            apps/daemon-rs/target/debug/deps/*.dylib
+            apps/daemon-rs/target/debug/deps/*.rlib
+            apps/daemon-rs/target/debug/deps/*.rmeta
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
       - name: Test
         working-directory: apps/daemon-rs
         env:
@@ -89,20 +134,9 @@ jobs:
           sudo diskutil enableOwnership /Volumes/o
           sudo install -d -o "$(id -u)" /Volumes/o/t /Volumes/o/t/home
           export HOME=/Volumes/o/t/home TMPDIR=/Volumes/o/t
-          index=0 failed=()
-          for crate in ${CRATES:-$(ls crates)}; do
-            index=$((index + 1))
-            [ $((index % 4)) -eq ${{ matrix.part }} ] || continue
-            log="$RUNNER_TEMP/logs/$crate.log"
-            # Its tests start a program of a crate that depends on it.
-            if [ "$crate" = orq-agent-host-support-1 ]; then cargo build -q --locked -p orq-agent-host-2 --bin two_hosts_fixture; fi
-            if ! { cargo test -q --locked -p "$crate" --no-run && perl -e 'alarm shift; exec @ARGV' 900 cargo test --locked -p "$crate" --no-fail-fast; } > "$log" 2>&1; then failed+=("$crate"); fi
-            awk -v n="$crate" -v t="$SECONDS" '/^test result/{p+=$4;f+=$6;i+=$8} END{printf "%5ds %s pass=%d fail=%d ignored=%d\n",t,n,p,f,i}' "$log"
-          done
-          for crate in ${failed[@]+"${failed[@]}"}; do
-            echo "::group::$crate failed"; tail -n 150 "$RUNNER_TEMP/logs/$crate.log"; echo "::endgroup::"
-          done
-          [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+          # One test program at a time: building is what takes long here, and several at once on four slow
+          # cores make tests that wait for a real program fail.
+          scripts/gate "$RUNNER_TEMP/logs" 1 --part ${{ matrix.part }}/4 $CRATES
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

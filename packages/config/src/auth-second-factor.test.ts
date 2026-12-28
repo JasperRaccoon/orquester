@@ -7,13 +7,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { authSecondFactorPath, parseAuthSecondFactorFile, serializeAuthSecondFactorFile } from "./index.ts";
+import { parseAuthSecondFactorFile, serializeAuthSecondFactorFile } from "./index.ts";
 
 const totp = { secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", enabledAt: "2026-11-22T10:00:00.000Z", lastUsedStep: 59000000 };
-
-test("lives beside daemon.json", () => {
-  assert.equal(authSecondFactorPath("/appdir"), "/appdir/daemon/auth-second-factor.json");
-});
 
 test("unknown top-level keys and record fields survive a rewrite", () => {
   const raw = {

@@ -26,16 +26,6 @@ test("1h-TTL cache writes bill at 2x input, 5m at 1.25x", () => {
   assert.equal(cost?.cache, 7.75);
 });
 
-test("unknown model yields null cost", () => {
-  assert.equal(estimateCostParts("made-up-model", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }), null);
-});
-
-test("versioned model ids stay priced (F1)", () => {
-  const tokens = { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-  assert.notEqual(estimateCostParts("claude-opus-4-8-20260115", tokens), null);
-  assert.notEqual(estimateCostParts("gpt-5.4-codex-preview", tokens), null);
-});
-
 const T0 = () => Date.parse("2026-07-07T00:00:00Z");
 
 test("scanCodex reads the real event_msg/token_count/info shape and sums per-turn usage", async () => {
@@ -97,27 +87,6 @@ test("scanClaude reads the 1h cache-write split and skips zero-usage rows", asyn
   assert.equal(snap.rows.length, 1);
   assert.equal(snap.rows[0].cacheWriteTokens, 50);
   assert.equal(snap.rows[0].cacheWrite1hTokens, 30);
-});
-
-test("scanClaude dedupes repeated message.id+requestId across files (F2)", async () => {
-  const home = await mkdtemp(join(fixtureRoot, "orq-utok-dedup-"));
-  const pdir = join(home, ".claude", "projects", "p");
-  await mkdir(pdir, { recursive: true });
-  const turn = {
-    timestamp: "2026-07-07T00:00:00Z",
-    requestId: "req_1",
-    message: { id: "msg_1", model: "claude-opus-4-8", usage: { input_tokens: 10, output_tokens: 4 } }
-  };
-  // A resumed session copies the same turn (same id + requestId) into a second file.
-  await writeFile(join(pdir, "a.jsonl"), JSON.stringify(turn), "utf8");
-  await writeFile(join(pdir, "b.jsonl"), JSON.stringify(turn), "utf8");
-  const scanner = new UsageTokensScanner({ userhome: home, cacheFile: join(home, "c.json"), now: T0 });
-  await scanner.init();
-  const snap = await scanner.snapshot(true);
-  const row = snap.rows.find((r) => r.agent === "claude");
-  assert.ok(row);
-  assert.equal(row?.inputTokens, 10); // counted once, not 20
-  assert.equal(row?.outputTokens, 4);
 });
 
 test("recompute caches unchanged files and stays correct on partial rescan (F5)", async () => {

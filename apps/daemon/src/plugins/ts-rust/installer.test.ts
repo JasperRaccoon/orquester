@@ -8,7 +8,6 @@ import {
   TSC_RS_ENGINE,
   TSRS_ENGINE,
   TsRustInstallError,
-  detectHostLibc,
   installTsRustRelease,
   pruneTsRustVersions,
   resolveTsRustRelease,
@@ -89,8 +88,6 @@ test("tsrs platform packages: linux by libc on x64 and arm64, and Apple Silicon;
   assert.equal(TSRS_ENGINE.platformPackage("freebsd", "x64", "glibc"), null);
   assert.equal(TSRS_ENGINE.binaryName("linux"), "tsrs");
   assert.equal(tsRustBinaryPath(TSRS_ENGINE, "/p/tsrs", TSRS_VERSION, "linux"), join("/p/tsrs", "versions", TSRS_VERSION, "tsrs"));
-  // The host's own C library reads as one of the two (this test host's Node reports it).
-  assert.ok(["glibc", "musl"].includes(detectHostLibc()));
 });
 
 

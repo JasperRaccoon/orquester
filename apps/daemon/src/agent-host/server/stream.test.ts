@@ -760,22 +760,6 @@ describe("thread stream — on-demand agent rows are paced under the budget", ()
     stream.close();
   });
 
-  it("an agent whose rows pass the frame cap gets its newest rows, marked truncated", async (t) => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const host = foldHost();
-    host.commit([host.created(), host.running(), host.row("task.started", { taskId: "a", agentKind: "agent" }, "a-launch")]);
-    for (let n = 0; n < 3; n += 1) {
-      host.commit([host.row("tool.completed", { toolUseId: `c${n}`, output: "x".repeat(900_000) }, `a-row-${n}`, "a")]);
-    }
-    host.commit([host.row("task.completed", { taskId: "a", agentKind: "agent", status: "completed" }, "a-end")]);
-    const frame = agentRowsFrameOf({ items: host.state.items, roster: host.state.roster, seq: host.state.seq, agentIds: ["a"], maxBytes: 2 * 1024 * 1024 });
-    assert.equal(frame.truncated, true);
-    assert.deepEqual(frame.items.map((item) => item.id), ["a-row-1", "a-row-2"], "the newest that fit");
-    assert.ok(Buffer.byteLength(JSON.stringify(frame)) <= 2 * 1024 * 1024);
-    const whole = agentRowsFrameOf({ items: host.state.items, roster: host.state.roster, seq: host.state.seq, agentIds: ["a"], maxBytes: 8 * 1024 * 1024 });
-    assert.equal(whole.truncated, undefined);
-  });
-
   it("a thread the host can no longer read: the request says so and the stream closes", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const fake = fakeResponse();

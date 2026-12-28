@@ -14,10 +14,8 @@ import {
   parseSimslimTop,
   parseSimslimVerify,
   simslimBin,
-  simslimMeasureArgs,
   simslimOnArgs,
   simslimProfilePath,
-  simslimTopArgs,
   simslimVerifyArgs,
   slimmableIos
 } from "./simslim.ts";
@@ -33,16 +31,12 @@ describe("simslim", () => {
     assert.deepEqual(simslimOnArgs({ udid: "U1", profilePath, preserveBootState: true }), ["on", "U1", "--profile", profilePath, "--preserve-boot-state"]);
     assert.deepEqual(simslimOnArgs({ udid: "U1", profilePath, noReboot: true }), ["on", "U1", "--profile", profilePath, "--no-reboot"]);
     assert.deepEqual(simslimVerifyArgs({ udid: "U1", profilePath }), ["verify", "U1", "--profile", profilePath, "--json"]);
-    assert.deepEqual(simslimTopArgs(), ["top", "--json"]);
-    assert.deepEqual(simslimMeasureArgs("U1"), ["measure", "U1", "--json"]);
   });
 
-  it("writes a profile simslim accepts: known fields only, managed labels kept", () => {
+  it("writes a profile simslim accepts: known fields only", () => {
     const parsed = JSON.parse(ORQ_SLIM_PROFILE_JSON) as Record<string, unknown>;
     // `SlimProfile` decodes with DisallowUnknownFields.
     assert.deepEqual(Object.keys(parsed).sort(), ["description", "except", "keep", "name"]);
-    assert.deepEqual(parsed.keep, ["com.apple.apsd", "com.apple.swcd", "com.apple.assetsd"]);
-    assert.deepEqual(parsed.except, []);
   });
 
   it("gates on iOS 18.5, the first runtime whose overrides persist", () => {

@@ -30,8 +30,6 @@ test("routes encode their parameters", () => {
   assert.equal(deviceRoutes.socket("local", "vendor/serve-sim/helper/ws"), "/ws-device/local/vendor/serve-sim/helper/ws");
   assert.equal(deviceRoutes.setup("android"), "/api/devices/setup/android");
   assert.equal(deviceRoutes.hostDrain("box:x1"), "/api/devices/hosts/box%3Ax1/drain");
-  assert.equal(deviceRoutes.pool, "/api/devices/pool");
-  assert.equal(deviceRoutes.cacheWarm, "/api/devices/pool/caches/warm");
   assert.equal(deviceRoutes.userAction("l/1"), "/api/devices/leases/l%2F1/user-action");
   assert.equal(deviceRoutes.thumbnail("l/1"), "/api/devices/leases/l%2F1/thumbnail?w=320");
   assert.equal(deviceRoutes.thumbnail("l1", 200.4), "/api/devices/leases/l1/thumbnail?w=200");

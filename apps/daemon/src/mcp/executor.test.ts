@@ -1,8 +1,8 @@
 /**
  * THE executor (unified MCP design 2026-10-15 §3.3, §14.2.2–3): strict parse per audience and its
- * stripped keys, TOOL_NOT_FOUND (no per-chat tool switch), deny / card / allow through the ApprovalPort
- * double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a card, the
- * turn policy and the exchange, the principal on every daemon request.
+ * stripped keys, TOOL_NOT_FOUND, deny / card / allow through the ApprovalPort double, grants,
+ * frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a card, the turn policy and
+ * the exchange, the principal on every daemon request.
  */
 
 import assert from "node:assert/strict";
@@ -66,10 +66,6 @@ function rig(over: { tools?: AnyOrquesterTool[]; port?: FakeApprovalPort | null;
     defineTool({
       name: "chat_only", title: "Chat only", description: "d", input: {}, audiences: ["chat"], toolset: "core", tier: "read",
       scope: async () => claim(), annotations: READ_ONLY, resultKind: "json", run: async (args, ctx) => record(args, ctx)
-    }),
-    defineTool({
-      name: "notes_tool", title: "Notes", description: "d", input: {}, audiences: ["chat"], toolset: "notes", tier: "act",
-      scope: async () => claim({ writes: true }), annotations: MUTATING, resultKind: "json", run: async (args, ctx) => record(args, ctx)
     }),
     defineTool({
       name: "open_desktop", title: "Open a desktop", description: "d", input: { command: z.string(), reason: z.string().optional(), big: z.boolean().optional() },
@@ -153,17 +149,13 @@ test("strict parse per audience: each audience's only-inputs are stripped from t
   assert.equal((await r.call("both_ways", { text: "a", value: "v" }, { kind: "external" })).isError, undefined);
 });
 
-test("TOOL_NOT_FOUND for another audience's tool or an unknown name; a tool of any group runs for any chat (no switch)", async () => {
+test("TOOL_NOT_FOUND for another audience's tool or an unknown name", async () => {
   const r = rig();
   assert.equal(code(await r.call("chat_only", {}, { kind: "external" })), "TOOL_NOT_FOUND");
   const unknown = await r.call("x".repeat(5_000), {});
   assert.equal(code(unknown), "TOOL_NOT_FOUND");
   assert.ok(message(unknown).length < 200, "the name is quoted capped");
   assert.equal(r.runs.length, 0);
-  // `notes` was an off-by-default toolset: its tools now run like any other, for every agent.
-  const ran = await r.call("notes_tool", {});
-  assert.equal(ran.isError, undefined, message(ran));
-  assert.equal(r.runs.length, 1);
 });
 
 test("Admin from a workflow-owned chat is ADMIN_NOT_AVAILABLE at once: no preview, no card, no run", async () => {

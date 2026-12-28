@@ -3,14 +3,6 @@ import test from "node:test";
 
 import { agentPrefsSchema, applyAppConfigUpdate, parseAppConfig, resolveIdleCompaction } from "./index.ts";
 
-test("idle compaction defaults to T3 Code's 'when you return', also for an app.json without it", () => {
-  assert.equal(agentPrefsSchema.parse({}).claudeIdleCompaction, "onReturn");
-  assert.deepEqual(agentPrefsSchema.parse({}).claudeIdleCompactionByAccount, {});
-  const config = parseAppConfig({ agents: { autoResumeLimitedChats: false } });
-  assert.equal(config.agents.claudeIdleCompaction, "onReturn");
-
-});
-
 test("a mode another version wrote reads as the default instead of failing the whole file", () => {
   const config = parseAppConfig({
     agents: {

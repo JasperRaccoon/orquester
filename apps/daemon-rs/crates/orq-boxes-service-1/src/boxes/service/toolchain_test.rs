@@ -7,7 +7,7 @@ use orq_root_4::boxes::service::toolchain::{
 };
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
-use rt::process::{ExecException, ExecFileOptions, exec_file};
+use rt::process::{ExecException, ExecFileOptions, SpawnSyncOptions, exec_file, exec_file_sync};
 use rt::re;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -82,11 +82,11 @@ fn nothing_to_do_and_windows_are_reported() {
     assert_eq!(plan_toolchain(&windows).mode, ToolchainPlanMode::Unsupported);
 }
 
-/// An executable `sh` stub `name` in `dir`.
-async fn stub(dir: &str, name: &str, body: &str) {
-    let path = join(&[dir, name]);
-    fs::write_file(&path, format!("#!/bin/sh\n{body}\n")).await.unwrap();
-    fs::chmod(&path, 0o755).await.unwrap();
+/// An executable `sh` stub `name` in `dir`. Another process writes it: a child forked by a parallel test would briefly hold our own write
+/// descriptor (ETXTBSY).
+fn stub(dir: &str, name: &str, body: &str) {
+    let write = SpawnSyncOptions { input: Some(format!("#!/bin/sh\n{body}\n").into_bytes()), ..Default::default() };
+    exec_file_sync("/bin/sh", &["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh", &join(&[dir, name])], write).unwrap();
 }
 
 /// How a script ended, and what it printed on both streams.
@@ -126,10 +126,10 @@ async fn git_stubs(options: GitStubsOptions) -> GitStubs {
     let bin = dir.path().to_owned();
     let log = join(&[&bin, "calls.log"]);
     fs::symlink("/usr/bin/env", &join(&[&bin, "env"])).await.unwrap();
-    stub(&bin, "true", "exit 0").await;
-    stub(&bin, "id", &format!("echo {}", options.uid)).await;
+    stub(&bin, "true", "exit 0");
+    stub(&bin, "id", &format!("echo {}", options.uid));
     if options.sudo {
-        stub(&bin, "sudo", r#"[ "$1" = -n ] && shift; exec "$@""#).await;
+        stub(&bin, "sudo", r#"[ "$1" = -n ] && shift; exec "$@""#);
     }
     if options.apt_get {
         // A successful install drops `git` and `ssh` stubs next to it, as a real one puts them on PATH.
@@ -138,7 +138,7 @@ async fn git_stubs(options: GitStubsOptions) -> GitStubs {
         } else {
             format!(r#"for tool in git ssh; do /usr/bin/printf '#!/bin/sh\n' > "{bin}/$tool"; /usr/bin/chmod 755 "{bin}/$tool"; done"#)
         };
-        stub(&bin, "apt-get", &format!("echo \"apt-get $*\" >> \"{log}\"\n[ \"$1\" = install ] || exit 0\n{install}")).await;
+        stub(&bin, "apt-get", &format!("echo \"apt-get $*\" >> \"{log}\"\n[ \"$1\" = install ] || exit 0\n{install}"));
     }
     GitStubs { bin: dir, log }
 }
@@ -217,9 +217,9 @@ async fn node_stubs(options: NodeStubsOptions) -> NodeStubs {
     let shims = join(&[&home, ".local", "share", "mise", "shims"]);
     fs::symlink("/usr/bin/env", &join(&[&bin, "env"])).await.unwrap();
     let libatomic = join(&[&home, "libatomic-installed"]);
-    stub(&bin, "id", "echo 0").await;
+    stub(&bin, "id", "echo 0");
     let apt = if options.apt_fails { "exit 100".to_owned() } else { format!(r#"[ "$1" != install ] || : > "{libatomic}""#) };
-    stub(&bin, "apt-get", &format!("echo \"apt-get $*\" >> \"{log}\"\n{apt}")).await;
+    stub(&bin, "apt-get", &format!("echo \"apt-get $*\" >> \"{log}\"\n{apt}"));
     let install = if options.mise_fails {
         "exit 1".to_owned()
     } else {
@@ -227,10 +227,10 @@ async fn node_stubs(options: NodeStubsOptions) -> NodeStubs {
         let tools = format!(r#"for tool in node npm; do /usr/bin/printf '#!/bin/sh\n' > "{shims}/$tool"; /bin/chmod 755 "{shims}/$tool"; done"#);
         format!(r#"{needs}/bin/mkdir -p "{shims}"; {tools}"#)
     };
-    stub(&bin, "mise", &format!("echo \"mise $*\" >> \"{log}\"\n{install}")).await;
+    stub(&bin, "mise", &format!("echo \"mise $*\" >> \"{log}\"\n{install}"));
     if options.node {
         for tool in ["node", "npm"] {
-            stub(&bin, tool, "exit 0").await;
+            stub(&bin, tool, "exit 0");
         }
     }
     NodeStubs { home: dir, bin, log }
@@ -271,14 +271,6 @@ async fn libatomic_goes_in_before_node() {
     let ran = stubs.run(true).await;
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert!(re!("^apt-get install .*libatomic1$", "m").test(&read(&stubs.log).await));
-}
-
-/// no Node.js and system packages off limits (the owner's own machine): the package manager is left alone
-#[rt::test]
-async fn system_packages_off_limits_leave_the_package_manager_alone() {
-    let stubs = node_stubs(NodeStubsOptions::default()).await;
-    assert_eq!(stubs.run(false).await.code, 0);
-    assert!(!read(&stubs.log).await.contains("apt-get"));
 }
 
 /// libatomic that cannot be installed does not stop the Node.js install: an image may have it already
@@ -328,13 +320,13 @@ async fn swap_stubs(uid: i64, avail_kib: i64) -> SwapStubs {
         let found = ["/usr/bin", "/bin"].map(|parent| join(&[parent, tool])).into_iter().find(|path| fs::sync::exists(path)).unwrap();
         fs::symlink(&found, &join(&[&bin, tool])).await.unwrap();
     }
-    stub(&bin, "id", &format!("echo {uid}")).await;
+    stub(&bin, "id", &format!("echo {uid}"));
     let df = format!(r#"echo 'Filesystem 1024-blocks Used Available Capacity Mounted'; echo "/dev/sda1 100 0 {avail_kib} 0% /""#);
-    stub(&bin, "df", &df).await;
+    stub(&bin, "df", &df);
     let listing = format!(r#"if [ "$1" = --noheadings ]; then [ -e "{on}" ] && echo "{dir}/swapfile file 8G 0B -2"; exit 0; fi"#);
-    stub(&bin, "swapon", &format!("echo \"swapon $*\" >> \"{log}\"\n{listing}\n: > \"{on}\"")).await;
-    stub(&bin, "fallocate", &format!("echo \"fallocate $*\" >> \"{log}\"\n: > \"$3\"")).await;
-    stub(&bin, "mkswap", &format!("echo \"mkswap $*\" >> \"{log}\"")).await;
+    stub(&bin, "swapon", &format!("echo \"swapon $*\" >> \"{log}\"\n{listing}\n: > \"{on}\""));
+    stub(&bin, "fallocate", &format!("echo \"fallocate $*\" >> \"{log}\"\n: > \"$3\""));
+    stub(&bin, "mkswap", &format!("echo \"mkswap $*\" >> \"{log}\""));
     SwapStubs { dir: temp, bin, log }
 }
 

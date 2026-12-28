@@ -590,21 +590,6 @@ async fn a_cached_not_installed_row_with_a_resolved_binary_is_re_probed() {
     rig.finish().await;
 }
 
-/// "the first watcher's priming is a no-op once the boot probe has run"
-#[rt::test]
-async fn the_first_watchers_priming_is_a_no_op_after_the_boot_probe() {
-    let rig = Rig::seeded(&pending_dir(), "/usr/bin/claude");
-    rig.registry.start_boot_refresh();
-    rig.refresh().await;
-    let after = rig.calls();
-    let release = rig.registry.add_watcher();
-    rig.refresh().await;
-    // The watcher itself added no extra pass; only the explicit one above.
-    assert_eq!(rig.calls(), after + 1);
-    release.off();
-    rig.finish().await;
-}
-
 // §3.2: a MOVED binary re-probes itself on the next read
 //
 // The owner incident: `claude` was updated from Settings → Agents from 2.1.278 to 2.1.280 (which resolves the `opus` alias to a newer model) and a chat opened

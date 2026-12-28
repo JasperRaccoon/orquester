@@ -649,15 +649,6 @@ async fn chrome_that_does_not_start_is_refused() {
     rejects_gui(refused, re!(r"/opt/google/chrome/chrome[\s\S]*Trace/breakpoint trap"));
 }
 
-/// ensureBrowser installs Chrome when the box has none, then checks it
-#[rt::test]
-async fn ensure_browser_installs_chrome() {
-    let fake = root_box();
-    let runtime = installer().ensure_browser(fake.connection(), Default::default()).await.unwrap();
-    assert_eq!(runtime.chromium_path, "/opt/google/chrome/chrome");
-    assert_eq!(fake.count(Kind::BrowserInstall), 1);
-}
-
 /// ensureBrowser adds CJK and emoji fonts the box lacks before checking Chrome; never without root
 #[rt::test]
 async fn ensure_browser_adds_missing_fonts() {

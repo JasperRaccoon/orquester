@@ -301,6 +301,8 @@ interface StartAgentHostOptions {
    * a stand-in provider for a host booted by a test fixture. Absent in production.
    */
   adapterFactories?: Partial<Record<AgentAdapterId, AdapterFactory>>;
+  /** Absent: `TEARDOWN_CONSUME_MS`. A test raises it, so a busy machine cannot cut the last rows. */
+  teardownConsumeMs?: number;
 }
 
 export async function startAgentHost(
@@ -914,7 +916,7 @@ export async function startAgentHost(
     await Promise.race([
       Promise.allSettled(consumers),
       new Promise<void>((resolve) => {
-        consumed = setTimeout(resolve, TEARDOWN_CONSUME_MS);
+        consumed = setTimeout(resolve, options.teardownConsumeMs ?? TEARDOWN_CONSUME_MS);
       })
     ]);
     clearTimeout(consumed);

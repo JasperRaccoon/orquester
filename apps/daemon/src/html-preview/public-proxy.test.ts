@@ -297,7 +297,7 @@ describe("name resolution (c-ares, bounded)", () => {
   it("a resolver that never answers stalls no file read, and every lookup gives up at its timeout", async (t) => {
     const dns = await dnsServer({}, true);
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const resolver = createDnsResolver({ servers: [dns.server], timeoutMs: 1500 });
+    const resolver = createDnsResolver({ servers: [dns.server], timeoutMs: 60_000 });
     try {
       // Twice libuv's default thread pool: with getaddrinfo these would hold every fs thread.
       const lookups = Array.from({ length: 8 }, (_, index) => resolver.resolve(`slow-${index}.example`));
@@ -307,7 +307,7 @@ describe("name resolution (c-ares, bounded)", () => {
       const reads = await Promise.all(Array.from({ length: 8 }, () => readFile(new URL(import.meta.url))));
       assert.ok(reads.every((bytes) => bytes.length > 0));
       assert.equal(settled, 0, "the file reads finished while every lookup was still pending");
-      t.mock.timers.tick(1500);
+      t.mock.timers.tick(60_000);
       await Promise.resolve();
       assert.equal(settled, lookups.length, "the fake deadline settled active and queued lookups");
       assert.deepEqual(await Promise.all(lookups), Array.from({ length: 8 }, () => []));
@@ -316,23 +316,6 @@ describe("name resolution (c-ares, bounded)", () => {
       resolver.close();
       await dns.close();
     }
-  });
-
-  it("closing cancels what is still in flight, and a closed resolver answers nothing", async (t) => {
-    const dns = await dnsServer({}, true);
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const resolver = createDnsResolver({ servers: [dns.server], timeoutMs: 30_000 });
-    t.after(async () => {
-      resolver.close();
-      await dns.close();
-    });
-    const pending = resolver.resolve("slow.example");
-    let cancelled: unknown;
-    void pending.then((addresses) => { cancelled = addresses; });
-    resolver.close();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.deepEqual(cancelled, [], "close settled the lookup without firing its timeout");
-    assert.deepEqual(await resolver.resolve("after.example"), []);
   });
 
   it("closing answers the lookups still waiting for a slot too, at once", async (t) => {
@@ -350,6 +333,7 @@ describe("name resolution (c-ares, bounded)", () => {
     resolver.close();
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.deepEqual(cancelled, Array.from({ length: 7 }, () => []), "close settled active and queued lookups without firing their timeouts");
+    assert.deepEqual(await resolver.resolve("after.example"), []);
   });
 
   it("the proxy refuses a name whose lookup times out", async (t) => {

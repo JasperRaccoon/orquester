@@ -9,9 +9,19 @@ fn plain(result: bool) -> RuleMatchAnswer {
     RuleMatchAnswer { result, warning: None }
 }
 
+/// Stops the clock of the deadline until dropped: a worker that waits for the CPU still answers. The paused clock does not run ahead
+/// while a blocking task does.
+fn without_deadline() -> std::sync::mpsc::Sender<()> {
+    let (hold, held) = std::sync::mpsc::channel();
+    rt::spawn(async move { _ = rt::runtime::blocking(move || Ok(held.recv().is_err())).await }).detach();
+    tokio::time::pause();
+    hold
+}
+
 /// "an ordinary pattern answers"
 #[rt::test]
 async fn an_ordinary_pattern_answers() {
+    let _hold = without_deadline();
     let matcher = shared_regex_matcher();
     assert_eq!(matcher.r#match(job("^fe(at)?", "i", "Feature/x")).await, plain(true));
     assert_eq!(matcher.r#match(job("^fix", "", "feature/x")).await, plain(false));
@@ -34,6 +44,7 @@ async fn a_catastrophic_pattern_is_stopped() {
     let warning = slow.warning.unwrap_or_default();
     assert!(rt::re!(r"pattern took longer than \d+ ms to search and was stopped").test(&warning), "{warning}");
     assert!(loop_progress.get(), "the event loop progresses before the search settles");
+    let _hold = without_deadline();
     assert_eq!(matcher.r#match(job("b$", "", "ab")).await, plain(true), "a fresh worker answers");
     matcher.close().await;
 }
@@ -41,6 +52,7 @@ async fn a_catastrophic_pattern_is_stopped() {
 /// Not in TS: the port's worker is a process that speaks in lines, and `readline` also ends one at U+2028 and U+2029.
 #[rt::test]
 async fn line_separators_reach_the_worker() {
+    let _hold = without_deadline();
     let matcher = shared_regex_matcher();
     assert_eq!(matcher.r#match(job("^a.b\u{2029}$", "s", "a\u{2028}b\u{2029}")).await, plain(true));
     let odd = matcher.r#match(job("(\u{2028}", "", "a")).await;
@@ -52,6 +64,7 @@ async fn line_separators_reach_the_worker() {
 /// Not in TS: a search asked for before a close still answers, on a fresh worker, even when nobody waits for the close to end.
 #[rt::test]
 async fn a_search_outlives_a_close_nobody_waits_for() {
+    let _hold = without_deadline();
     let matcher = shared_regex_matcher();
     let search = matcher.r#match(job("b$", "", "ab"));
     let mut closing = Box::pin(matcher.close());

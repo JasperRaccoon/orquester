@@ -77,6 +77,10 @@ esac
   chown: `#!/usr/bin/env bash
 exit 0
 `,
+  // The health wait counts its polls, not the clock.
+  sleep: `#!/usr/bin/env bash
+exit 0
+`,
   node: `#!/usr/bin/env bash
 if [ "$1" = "-v" ]; then echo v24.0.0; exit 0; fi
 echo "node $*" >> "$STUB_DIR/calls"

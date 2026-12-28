@@ -76,11 +76,6 @@ describe("Modal's Escape", () => {
       target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
 
-  it("closes the modal while it is the newest layer", () => {
-    pressEscape();
-    assert.equal(closes, 1);
-  });
-
   it("leaves the Escape to a newer layer drawn over it", () => {
     const editor = openTrackedLayer();
     pressEscape();

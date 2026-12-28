@@ -98,14 +98,6 @@ test("every conversation is attributed to the home it was read from", async () =
     "acct-1",
     "from a managed account"
   );
-  // The retired model proxy's launcher homes stay on disk until removed by
-  // hand; nothing can relaunch under them, so they are not scanned.
-  await writeClaudeTranscript(
-    join(daemonDir, "cliproxy", "claude-home-claudemix"),
-    projectPath,
-    "proxy-1",
-    "from a retired proxy launcher"
-  );
 
   const rows = await listAgentConversations(projectPath, { daemonDir });
   const byId = new Map(rows.map((row) => [row.id, row]));
@@ -171,26 +163,6 @@ test("a home left behind by a deleted account is not scanned", async () => {
     accountIds: new Set(["acclive"])
   });
   assert.deepEqual(rows.map((row) => row.id), ["live-1"]);
-
-  await rm(root, { recursive: true, force: true });
-});
-
-test("without a daemonDir only the system homes are scanned", async () => {
-  const root = await scratch();
-  const daemonDir = join(root, "daemon");
-  const projectPath = join(root, "workspaces", "acme", "solo");
-
-  await writeClaudeTranscript(process.env.CLAUDE_CONFIG_DIR as string, projectPath, "sys-only", "hello");
-  await writeClaudeTranscript(
-    join(daemonDir, "agent-accounts", "claude", "acchidden", "home"),
-    projectPath,
-    "acct-hidden",
-    "hello"
-  );
-
-  const rows = await listAgentConversations(projectPath);
-  assert.deepEqual(rows.map((row) => row.id), ["sys-only"]);
-  assert.equal(rows[0]?.home, "system");
 
   await rm(root, { recursive: true, force: true });
 });

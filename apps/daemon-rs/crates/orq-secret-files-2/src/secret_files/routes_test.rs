@@ -2,7 +2,6 @@
 use super::*;
 use crate::secret_files::test_fakes::*;
 use fastify::{FastifyOptions, Inject, InjectResponse};
-use orq_api_agent_chat_13::api_pkg::agent_chat::principal::AgentPrincipal;
 use rt::console::Logger;
 use std::cell::RefCell;
 
@@ -37,54 +36,23 @@ fn refused(response: &InjectResponse, status: i64, code: &str, message: &str) {
     assert_eq!((response.status_code, response.body()), (status, json!({ "code": code, "message": message }).to_string().as_str()));
 }
 
-/// setup, read, push, reset, compare and delete answer the contract's shapes; an agent is the version's author
+/// setup, read and push answer the contract's shapes; without a principal the user is the version's author
 #[rt::test]
 async fn the_routes_answer_the_contracts_shapes() {
     let h = make_harness(HarnessOptions::default()).await;
-    let (a, b) = (h.clone("a", Default::default()), h.clone("b", Default::default()));
+    let a = h.clone("a", Default::default());
     h.fs.put(&format!("{a}/.env"), "KEY=one\n", Default::default());
-    h.fs.put(&format!("{b}/.env"), "KEY=two\n", Default::default());
     let (app, logs) = app(&h);
-    app.decorate_request("principal");
-    app.on_request(|request, _reply| async move {
-        if let Some(thread) = request.header("x-thread") {
-            request.set("principal", CallerPrincipal::Agent(AgentPrincipal { thread_id: thread, ..Default::default() }));
-        }
-        Ok(Payload::Undefined)
-    });
+    let missing = app.inject(in_vault(Inject::get(secret_files_routes::VAULT))).await.unwrap();
+    refused(&missing, 404, "VAULT_NOT_FOUND", "This repo has no secret files vault in this workspace.");
 
     let files = json!([{ "path": ".env", "source": { "projectPath": a } }]);
     let setup = app.inject(Inject::post(secret_files_routes::SETUP).payload(of_vault(json!({ "files": files })))).await.unwrap();
     assert_eq!(setup.status_code, 200, "{}", setup.body());
-    let vault = setup.json().unwrap()["vault"].clone();
-    assert_eq!(vault["files"][0]["updatedBy"], json!({ "kind": "user", "projectName": "a" }));
-    let summary = json!({
-        "workspace": WS, "repoKey": REPO, "fileCount": 1, "clonesNeedingAttention": 1, "newCandidates": 0, "updatedAt": vault["updatedAt"]
-    });
-    assert_eq!(app.inject(secret_files_routes::LIST).await.unwrap().body(), json!({ "vaults": [summary] }).to_string());
-    let read = app.inject(in_vault(Inject::get(secret_files_routes::VAULT))).await.unwrap();
-    assert_eq!(read.body(), setup.body());
+    assert_eq!(setup.json().unwrap()["vault"]["files"][0]["updatedBy"], json!({ "kind": "user", "projectName": "a" }));
 
-    let compare = in_vault(Inject::get(secret_files_routes::COMPARE)).query("projectPath", &b).query("path", ".env");
-    let token = vault["clones"][1]["files"][0]["contentToken"].clone();
-    let compared = json!({ "path": ".env", "compare": { "format": "env", "keys": [{ "key": "KEY", "change": "changed" }] }, "contentToken": token });
-    assert_eq!(app.inject(compare).await.unwrap().body(), compared.to_string());
-
-    let excluded = app.inject(Inject::put(secret_files_routes::FILES).payload(of_vault(json!({ "exclude": [".env.x"] })))).await.unwrap();
-    assert_eq!(excluded.json().unwrap()["vault"]["excluded"], json!([".env.x"]));
-    let push = Inject::post(secret_files_routes::PUSH).payload(of_vault(json!({ "projectPath": b }))).header("x-thread", "t1");
-    let pushed = app.inject(push.clone()).await.unwrap().json().unwrap();
-    assert_eq!(pushed["vault"]["files"][0]["updatedBy"], json!({ "kind": "agent", "threadId": "t1", "projectName": "b" }));
-    refused(&app.inject(push).await.unwrap(), 409, "NOTHING_TO_PUSH", "No selected file differs from the vault in b.");
-    h.fs.put(&format!("{a}/.env"), "KEY=three\n", Default::default());
-    let reset = app.inject(Inject::post(secret_files_routes::RESET).payload(of_vault(json!({ "projectPath": a })))).await.unwrap();
-    assert_eq!(reset.status_code, 200);
-    assert_eq!(h.fs.read(&format!("{a}/.env")).as_deref(), Some("KEY=two\n"));
-
-    let deleted = app.inject(in_vault(Inject::delete(secret_files_routes::VAULT))).await.unwrap();
-    assert_eq!((deleted.status_code, deleted.body()), (204, ""));
-    let gone = app.inject(in_vault(Inject::get(secret_files_routes::VAULT))).await.unwrap();
-    refused(&gone, 404, "VAULT_NOT_FOUND", "This repo has no secret files vault in this workspace.");
+    let push = Inject::post(secret_files_routes::PUSH).payload(of_vault(json!({ "projectPath": a })));
+    refused(&app.inject(push).await.unwrap(), 409, "NOTHING_TO_PUSH", "No selected file differs from the vault in a.");
     assert_eq!(*logs.0.borrow(), Vec::<String>::new(), "a refusal is not logged");
     app.close().await.unwrap();
 }

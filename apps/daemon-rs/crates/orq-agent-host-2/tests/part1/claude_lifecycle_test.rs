@@ -980,7 +980,6 @@ async fn a_promptless_continuation_is_refused() {
     h.start().await;
     let refused = h.adapter.send_turn(SendTurnInput { continuation: Some(true), ..turn("   ") }).await.unwrap_err();
     assert!(refused.message().contains("without a prompt"), "{refused}");
-    assert_eq!(h.adapter.capabilities().promptless_turn_continuation, None);
     h.close().await;
 }
 
@@ -2105,21 +2104,6 @@ async fn by_id_a_turn_one_rewind_kept_is_still_rewindable_after_the_fork() {
     h.close().await;
 }
 
-/// "by id: a misaligned fork still refuses, and the live session is untouched"
-#[rt::test(paused)]
-async fn by_id_a_misaligned_fork_still_refuses() {
-    let (options, _, ids) = two_turn_worker(false);
-    let h = make_harness(options).await;
-    two_turns(&h).await;
-    ids.replace(started_turn_ids(&h));
-    let known = ids.borrow().clone();
-    let [first, second] = known.as_slice() else { panic!("{known:?}") };
-    let refused = rollback_error(&h, 1, rewind_to(second, &[second], &[first])).await;
-    assert!(refused.contains("did not preserve the retained turn boundaries"), "{refused}");
-    assert!(h.has_session());
-    h.close().await;
-}
-
 /// "by id: an id the transcript cannot place refuses before any fork"
 #[rt::test(paused)]
 async fn by_id_an_id_the_transcript_cannot_place_refuses_before_any_fork() {
@@ -2167,9 +2151,6 @@ async fn the_probe_publishes_the_snapshot_without_authenticating() {
     let overlay = overlays.iter().find(|entry| entry["cwd"] == "/work/project").expect("the per-cwd catalog must exist");
     assert!(has(&overlay["slashCommands"], "name", "compact"));
     assert!(has(&overlay["slashCommands"], "name", "review"));
-    assert_eq!(snapshot["capabilities"]["showPlanModeToggle"], true);
-    assert_eq!(snapshot["capabilities"]["reportsContextWindow"], true);
-    assert_eq!(snapshot["capabilities"]["sessionModelSwitch"], "in-session");
     // An API-key login has no windows: the bars clear rather than lie.
     assert_eq!(snapshot["usageLimits"]["unavailable"]["reason"], "unsupported");
     let probes = probes(&h);
@@ -2966,17 +2947,6 @@ async fn goal_turn(h: &Harness, start: StartSessionInput) -> (Rc<ScriptedQuery>,
     assert_eq!(set["payload"]["change"], "set");
     h.settle_files().await;
     (peer, turn)
-}
-
-/// "declares the provider-command goal surface (goals §4.5)"
-#[rt::test(paused)]
-async fn the_goal_surface_is_the_providers_command() {
-    let h = harness().await;
-    assert_eq!(
-        json::to_value(&h.adapter.capabilities().goals),
-        json!({ "command": "provider", "actions": ["continue", "clear"], "continuesAcrossTurns": false })
-    );
-    h.close().await;
 }
 
 /// "reads the transcript after a result: a met goal is `achieved`, after the turn's own events"

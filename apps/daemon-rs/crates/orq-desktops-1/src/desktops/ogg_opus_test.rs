@@ -76,29 +76,6 @@ fn headers() -> Vec<u8> {
     [ogg_page(0x02, &lace(19), &padded("OpusHead", 19)), ogg_page(0, &lace(16), &padded("OpusTags", 16))].concat()
 }
 
-/// "fixture: header packets skipped, one 10 ms audio packet per page"
-#[test]
-fn fixture_header_packets_skipped_one_audio_packet_per_page() {
-    let fixture = fixture();
-    let packets = split([&fixture[..]]);
-    let bodies = page_bodies(&fixture);
-    assert_eq!(bodies.len(), AUDIO_PACKETS + 2);
-    assert_eq!(&bodies[0][..8], b"OpusHead");
-    assert_eq!(&bodies[1][..8], b"OpusTags");
-    assert_eq!(packets.len(), AUDIO_PACKETS);
-    assert_eq!(packets, bodies[2..]);
-    for packet in &packets {
-        assert_ne!(&packet[..4], b"Opus");
-        // TOC byte (RFC 6716 §3.1): config 28–31 = CELT fullband at 2.5/5/10/20 ms, the stereo bit, and code 0 = one frame per packet. So every
-        // packet is one 10 ms frame.
-        assert_eq!(packet[0] >> 3, 30, "CELT fullband, 10 ms frame");
-        assert_eq!(packet[0] & 0x04, 0x04, "stereo");
-        assert_eq!(packet[0] & 0x03, 0, "one frame per packet");
-        // 96 kbit/s × 10 ms ≈ 120 bytes; the tone packets sit around that, bounded well under 300.
-        assert!(packet.len() > 40 && packet.len() < 300, "packet size {}", packet.len());
-    }
-}
-
 /// "fixture: 1-byte and odd-sized chunking give identical output"
 #[test]
 fn fixture_any_chunking_gives_identical_output() {

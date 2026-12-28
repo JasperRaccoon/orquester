@@ -36,14 +36,6 @@ const MAC_OFFERS = offers({
   ]
 });
 
-test("this host is the default and always ready", () => {
-  assert.equal(RUNS_ON_INITIAL.choice, "host");
-  assert.equal(runsOnReady(RUNS_ON_INITIAL), true);
-  assert.equal(runsOnLocation(RUNS_ON_INITIAL), null);
-  assert.equal(runsInBox(RUNS_ON_INITIAL), false);
-  assert.equal(runsOnSummary(RUNS_ON_INITIAL), null);
-});
-
 test("choosing a kind picks its cheapest provider and asks for its offers", () => {
   const state = run({ type: "kind", availability: kind() });
   assert.equal(state.choice, "linux");

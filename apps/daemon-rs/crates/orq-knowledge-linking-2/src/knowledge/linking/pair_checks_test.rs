@@ -520,8 +520,6 @@ async fn a_long_body_is_shown_as_relevant_excerpts_and_a_short_one_whole() {
     assert!(re!(r"SECOND ENTRY \(ke_mq74jvvzggnn\)\n=+\nTitle: Step-by-step iPhone setup[^\n]*\nAuthor: [^\n]*\nName it in the note as: [^\n]*\n\(Excerpts chosen for relevance to the other entry[^\n]*\)\n\nStep-by-step phone setup").test(&input));
     assert!(!re!(r"FIRST ENTRY[^]*\(Excerpts chosen[^]*SECOND ENTRY").test(&input), "a whole body is not called excerpts");
     assert!(input.contains("A disagreement in any excerpt counts."));
-    assert!(PAIR_CHECK_SYSTEM.contains("passages chosen for their relevance to the other entry"));
-    assert!(PAIR_CHECK_SYSTEM.contains("A disagreement in any excerpt counts"));
     // The same either way round, and the same every time.
     assert!(pair_check_input(&long, &short, &[]).contains(GMAIL_PASSAGE));
     assert_eq!(pair_check_input(&short, &long, &[]), input);

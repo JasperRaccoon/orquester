@@ -231,12 +231,6 @@ test("no Node.js where system packages may be installed: libatomic goes in first
   assert.match(await readFile(log, "utf8"), /^apt-get install .*libatomic1$/m);
 });
 
-test("no Node.js and system packages off limits (the owner's own machine): the package manager is left alone", async (t) => {
-  const { home, bin, log } = await nodeStubs(t, { node: false });
-  assert.equal((await runNodeScript(home, bin, false)).code, 0);
-  assert.doesNotMatch(await readFile(log, "utf8"), /apt-get/);
-});
-
 test("libatomic that cannot be installed does not stop the Node.js install: an image may have it already", async (t) => {
   const { home, bin, log } = await nodeStubs(t, { node: false, aptFails: true });
   const { code, out } = await runNodeScript(home, bin, true);

@@ -282,6 +282,8 @@ pub struct StartAgentHostOptions {
     /// The factory of each adapter id named here instead of the registry's (`adapters`): a stand-in provider for a host booted by a test fixture.
     /// Empty in production.
     pub adapter_factories: IndexMap<AgentAdapterId, AdapterFactory>,
+    /// `None`: [`TEARDOWN_CONSUME_MS`]. A test raises it, so a busy machine cannot cut the last rows.
+    pub teardown_consume_ms: Option<i64>,
 }
 
 /// Where the orchestrator is read from before it exists, and by what it holds itself: weak, or neither would ever go.
@@ -413,6 +415,7 @@ struct Running {
     ownership: Rc<ThreadOwnership>,
     shutdown: AbortController,
     consumers: RefCell<Vec<Promise<()>>>,
+    teardown_consume_ms: i64,
     stopping: Cell<bool>,
     intentional_stop_markers: RefCell<Vec<String>>,
 }
@@ -523,7 +526,7 @@ impl Running {
         // consumption at once, so a row still queued then never reached the log: each consumer reads its stream to the end first. Bounded: a stream
         // that never ends must not hold the stop.
         let consumers = self.consumers.borrow().clone();
-        time::timeout(TEARDOWN_CONSUME_MS, promise::all_settled(consumers)).await;
+        time::timeout(self.teardown_consume_ms, promise::all_settled(consumers)).await;
         if let Err(error) = self.orchestrator.stop().await {
             self.logger.warn("agent-host: orchestrator stop failed", Some((&error).into()));
         }
@@ -990,6 +993,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         ownership,
         shutdown,
         consumers: RefCell::default(),
+        teardown_consume_ms: options.teardown_consume_ms.unwrap_or(TEARDOWN_CONSUME_MS),
         stopping: Cell::new(false),
         intentional_stop_markers: RefCell::default(),
     });

@@ -238,7 +238,7 @@ test("status().run is the status file's run, null when missing or garbage", asyn
   // Cut off without an outcome (a reboot mid-run): failed, and no longer blocking a new request.
   await writeFile(statusPath, JSON.stringify({ state: "running", from: FROM, startedAt: "2026-11-13T07:00:00Z" }));
   assert.equal((await s.status()).run?.state, "failed");
-  assert.equal(typeof (await s.requestUpdate()), "object", "started");
+  assert.deepEqual(await s.requestUpdate(), { started: true, requestedAt: "2026-11-13T10:30:00.000Z" });
 
   const without = await service(t, { statusPath: null });
   assert.equal((await without.status()).canUpdate, false);

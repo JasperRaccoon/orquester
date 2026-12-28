@@ -158,28 +158,26 @@ test("an untracked symlink is rendered from its target, read in the box", async 
 });
 
 test("a box that is not connected is a 409 BOX_NOT_READY GitError; host projects keep the host runner", async () => {
-  const f = await fixture();
-  try {
-    f.connection.setConnected(false);
-    await assert.rejects(f.git.status(f.project), (error: unknown) => {
-      assert.ok(error instanceof GitError);
-      assert.equal(error.status, 409);
-      assert.equal(error.code, "BOX_NOT_READY");
-      return true;
-    });
-    const hostCalls: string[][] = [];
-    const host = new GitService({
-      runner: async (_file, args) => {
-        hostCalls.push(args);
-        return { stdout: "true\n", stderr: "" };
-      },
-      route: createBoxGitRouteResolver(f.boxes.registry)
-    });
-    assert.equal(await host.isRepo(join(f.root, "elsewhere")), true);
-    assert.deepEqual(hostCalls, [["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "rev-parse", "--is-inside-work-tree"]]);
-  } finally {
-    await rm(f.root, { recursive: true, force: true });
-  }
+  const connection = localBoxConnection({ boxId: "box-1" });
+  connection.setConnected(false);
+  const boxes = fakeBoxes();
+  boxes.add(boxRecord("box-1", { project: { workspace: "ws", name: "app", path: "/ws/app" } }), connection);
+  const hostCalls: string[][] = [];
+  const git = new GitService({
+    runner: async (_file, args) => {
+      hostCalls.push(args);
+      return { stdout: "true\n", stderr: "" };
+    },
+    route: createBoxGitRouteResolver(boxes.registry)
+  });
+  await assert.rejects(git.status("/ws/app"), (error: unknown) => {
+    assert.ok(error instanceof GitError);
+    assert.equal(error.status, 409);
+    assert.equal(error.code, "BOX_NOT_READY");
+    return true;
+  });
+  assert.equal(await git.isRepo("/elsewhere"), true);
+  assert.deepEqual(hostCalls, [["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "rev-parse", "--is-inside-work-tree"]]);
 });
 
 test("the watcher's polling reads status in the box and announces a change", async (t) => {

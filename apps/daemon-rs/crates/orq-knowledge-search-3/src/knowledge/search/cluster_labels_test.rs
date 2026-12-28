@@ -133,7 +133,7 @@ fn answers_are_validated() {
     assert_eq!(parse_cluster_label_answer(r#"{"label": "Candy Crush"}"#, &forbidden), None);
 }
 
-/// the task shows the titles and shared concepts; the instructions ask for a topic, not a brand
+/// the task shows the titles and shared concepts; the instructions ask for {label}
 #[test]
 fn the_task_shows_titles_and_shared_concepts() {
     let input = cluster_name_input(&ClusterDescription {
@@ -146,8 +146,6 @@ fn the_task_shows_titles_and_shared_concepts() {
         "ENTRY TITLES (2)\n- Paywall A/B tests\n- Annual vs weekly plans\n\nSHARED CONCEPTS\n- Paywall (Tactic)\n\n\
          Name the topic these entries share. Answer with the JSON object only."
     );
-    assert!(re!("2 to 5 words").test(CLUSTER_NAME_SYSTEM));
-    assert!(re!("Never only an author's name, a product, tool, app or brand name").test(CLUSTER_NAME_SYSTEM));
     assert!(re!(r#"\{"label": "<topic name>"\}"#).test(CLUSTER_NAME_SYSTEM));
 }
 

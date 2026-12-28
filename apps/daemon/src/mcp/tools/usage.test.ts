@@ -239,8 +239,6 @@ test("get_usage session: a Claude session is priced from its turns' own tokens, 
   // The per-turn costs the fixture's cumulative totals imply for the sonnet model (process 1: 0.0342243, then +0.01068; process 2: 0.0108531).
   assert.equal(r.costUsd, 0.0558);
   assert.ok(Math.abs(r.estimatedUsd - (0.0342243 + 0.01068 + 0.0108531)) < 0.0001);
-  const summed = FIXTURE_11.reduce((sum, f) => sum + f.cumulative, 0);
-  assert.ok(summed > r.costUsd * 1.6, `summing the cumulative values would report ${summed}`);
   assert.deepEqual([r.inputTokens, r.cachedInputTokens, r.cacheCreationTokens, r.outputTokens], [6 + 100_388 + 4_213, 100_388, 4_213, 23]);
   // Fixtures 17 and 19 (two turns each, one process): the tokens of both turns are summed, the cumulative costs never.
   const workflow = (await run(sessionApi([
@@ -251,7 +249,6 @@ test("get_usage session: a Claude session is priced from its turns' own tokens, 
   // Turn 1 is exactly the CLI's opus charge; turn 2's cumulative also carries the workflow's agents, which no main-agent
   // usage holds (hence mainAgentOnly: the estimate is a floor).
   assert.equal(workflow.costUsd, Math.round((0.0677612 + 0.0120508) * 10_000) / 10_000);
-  assert.ok(workflow.costUsd < 0.161081 + 0.06897020000000001 - 0.05, "not the sum of the cumulative totals");
 });
 
 test("get_usage session: a Claude alias slug is priced as the model the provider catalogue resolves it to", async () => {

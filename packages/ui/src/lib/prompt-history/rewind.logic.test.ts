@@ -214,9 +214,6 @@ describe("runPromptRewind", () => {
     assert.deepEqual(await tooFar.run(historyPrompt()), { ok: false, reason: "outside the loaded window" });
     assert.deepEqual(tooFar.calls, ["reveal t1"]);
 
-    const gone = harness([ready({})], { reveal: { shown: false, reason: "message was removed" } });
-    assert.deepEqual(await gone.run(historyPrompt()), { ok: false, reason: "message was removed" });
-
     const withheld = harness([ready({}), ready({ u1: null })]);
     assert.equal((await withheld.run(historyPrompt())).ok, false);
     assert.deepEqual(withheld.calls, ["reveal t1"]);

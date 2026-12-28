@@ -144,7 +144,7 @@ async fn the_local_file_is_read_at_the_repository_root_over_one_left_in_a_subdir
     let root = temp_root();
     let home = mkdir(&root, "home");
     let sub = mkdir(&root, "repo/packages/app");
-    git(&root.join("repo"), &["init", "-q"]).await;
+    mkdir(&root, "repo/.git");
 
     // The project file is the cwd's, not the root's.
     write_settings(&root, "repo", "settings.json", json!({ "ENABLE_TOOL_SEARCH": "auto" }));
@@ -185,7 +185,7 @@ async fn a_worktrees_local_file_is_its_main_checkouts() {
 async fn a_repository_rooted_at_the_home_keeps_its_local_file_in_the_cwd() {
     let home = temp_root();
     let cwd = mkdir(&home, "proj");
-    git(&home, &["init", "-q"]).await;
+    mkdir(&home, ".git");
     write_settings(&home, "", "settings.local.json", json!({ "ENABLE_TOOL_SEARCH": "auto" }));
     let config = home.join(".claude");
 
