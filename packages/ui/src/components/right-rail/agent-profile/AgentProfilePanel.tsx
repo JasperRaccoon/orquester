@@ -272,7 +272,9 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
       copyPath: (item) => {
         if (item.path === undefined) return;
         const path = item.path;
-        void copyText(path).then(() => setAgentProfileNotice({ tone: "ok", text: `Copied ${path}` }));
+        void copyText(path).then((ok) =>
+          setAgentProfileNotice(ok ? { tone: "ok", text: `Copied ${path}` } : { tone: "error", text: `Couldn't copy ${path}` })
+        );
       },
       remove: (item) => {
         if (sheet) setConfirming({ itemId: item.id, item, kind: "delete" });
