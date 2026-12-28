@@ -92,17 +92,35 @@ function useImportStep() {
       <SubmitStatus state={submit} onResolveConflict={submit.resolveConflict} onDismiss={submit.clear} />
     </>
   );
+  const setPicks = (picks: string[]) => {
+    if (!state) return;
+    setState({ ...state, picks });
+    if (pickedCollisions(state.scan.candidates, picks).length === 0) setAsking(false);
+  };
+  const importAction = state
+    ? {
+        label: importLabel(state.picks.length),
+        busyLabel: "Importing…",
+        busy: submit.busy,
+        disabled: state.picks.length === 0,
+        title: state.picks.length === 0 ? "Tick what to import" : undefined,
+        onClick: importSelected
+      }
+    : null;
+  const checklist = state ? (
+    <CandidateChecklist candidates={state.scan.candidates} picks={state.picks} notes={state.scan.notes} onChange={setPicks} />
+  ) : null;
   return {
     state,
-    setPicks: (picks: string[]) => setState((current) => (current ? { ...current, picks } : current)),
     reset: () => {
       setState(null);
       setAsking(false);
       submit.clear();
     },
     accept,
-    importSelected,
-    submit,
+    /** The primary action once something was scanned, else `null`. */
+    importAction,
+    checklist,
     status
   };
 }
@@ -263,18 +281,7 @@ export const GitSource: React.FC<{
       }
       summary={scanned ? stepSummary(scanned) : undefined}
       secondary={scanned ? <SmallButton tone="ghost" onClick={step.reset}>Scan another</SmallButton> : undefined}
-      primary={
-        scanned
-          ? {
-              label: importLabel(scanned.picks.length),
-              busyLabel: "Importing…",
-              busy: step.submit.busy,
-              disabled: scanned.picks.length === 0,
-              title: scanned.picks.length === 0 ? "Tick what to import" : undefined,
-              onClick: step.importSelected
-            }
-          : { label: "Scan", busyLabel: "Cloning…", busy: scanning, onClick: () => void scan() }
-      }
+      primary={step.importAction ?? { label: "Scan", busyLabel: "Cloning…", busy: scanning, onClick: () => void scan() }}
     >
       <Field
         id={`${ids}-url`}
@@ -290,7 +297,7 @@ export const GitSource: React.FC<{
           inputMode="url"
           value={url}
           placeholder="https://github.com/owner/repo"
-          readOnly={scanned !== null}
+          readOnly={scanning || scanned !== null}
           autoFocus={!touch}
           invalid={Boolean(urlMessage)}
           aria-required
@@ -308,14 +315,7 @@ export const GitSource: React.FC<{
         />
       </Field>
       {scanning ? <Progress label="Cloning and scanning…" /> : null}
-      {scanned ? (
-        <CandidateChecklist
-          candidates={scanned.scan.candidates}
-          picks={scanned.picks}
-          notes={scanned.scan.notes}
-          onChange={step.setPicks}
-        />
-      ) : null}
+      {step.checklist}
     </EditorShell>
   );
 };
@@ -375,18 +375,7 @@ export const UploadSource: React.FC<{
         </>
       }
       summary={scanned ? stepSummary(scanned) : undefined}
-      primary={
-        scanned
-          ? {
-              label: importLabel(scanned.picks.length),
-              busyLabel: "Importing…",
-              busy: step.submit.busy,
-              disabled: scanned.picks.length === 0,
-              title: scanned.picks.length === 0 ? "Tick what to import" : undefined,
-              onClick: step.importSelected
-            }
-          : { label: "Choose a file", busyLabel: "Uploading…", busy: uploading, onClick: pick }
-      }
+      primary={step.importAction ?? { label: "Choose a file", busyLabel: "Uploading…", busy: uploading, onClick: pick }}
     >
       <input
         ref={inputRef}
@@ -411,14 +400,7 @@ export const UploadSource: React.FC<{
         onFile={desktop ? (file) => void upload(file) : undefined}
       />
       {uploading ? <Progress label={`Uploading ${fileName ?? "file"}…`} value={progress} /> : null}
-      {scanned ? (
-        <CandidateChecklist
-          candidates={scanned.scan.candidates}
-          picks={scanned.picks}
-          notes={scanned.scan.notes}
-          onChange={step.setPicks}
-        />
-      ) : null}
+      {step.checklist}
     </EditorShell>
   );
 };

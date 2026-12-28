@@ -1,7 +1,7 @@
 /**
  * Settings → Agent config in a DOM: the per-agent
  * global config editor, moved out of the rail, renders as a Settings page —
- * reached by its own id and by the old panel's ids — and its editor opens over
+ * reached by its own id — and its editor opens over
  * Settings, where Escape closes the editor and leaves Settings open.
  */
 
@@ -10,7 +10,7 @@ import { after, afterEach, before, beforeEach, describe, it, mock } from "node:t
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AgentProfileAgentId, AgentProfileSnapshot, ProfileItem } from "@orquester/api";
+import type { AgentProfileAgentId, AgentProfileSnapshot, ProfileImportScanResponse, ProfileItem } from "@orquester/api";
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
@@ -24,11 +24,11 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let SettingsModal: typeof import("./SettingsModal").SettingsModal;
 
 let dom: JSDOM;
-const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
+const globals = ["window", "Window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "MutationObserver", "localStorage"] as const;
 const saved = new Map<string, PropertyDescriptor | undefined>();
 
 before(async () => {
-  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
+  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
   // A desktop viewport: `useIsDesktop` reads `(min-width: 768px)`.
   (dom.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
     matches: query === "(min-width: 768px)",
@@ -62,7 +62,8 @@ after(() => {
 
 const mcp: ProfileItem = {
   id: "mcp:jira", kind: "mcp", name: "jira", enabled: true, toggleable: true, editable: true, deletable: true,
-  locked: false, source: { type: "user", label: "User" }, revision: "r1", warnings: []
+  locked: false, source: { type: "user", label: "User" }, revision: "r1", path: "/h/.claude.json",
+  warnings: [{ code: "invalid", message: "The entry is not valid.", action: "open-file" }]
 };
 
 function snapshot(agent: AgentProfileAgentId): AgentProfileSnapshot {
@@ -73,7 +74,11 @@ function snapshot(agent: AgentProfileAgentId): AgentProfileSnapshot {
   };
 }
 
+/** Answers the Git scan in flight. */
+let answerGitScan: (scan: ProfileImportScanResponse) => void;
+
 const fakeApi = {
+  scanAgentProfileGitImport: () => new Promise<ProfileImportScanResponse>((resolve) => (answerGitScan = resolve)),
   getAgentProfileOverview: async () => ({
     agents: (["claude", "codex", "grok", "opencode"] as const).map((agent) => ({ agent, installed: agent === "claude", counts: {} }))
   }),
@@ -127,16 +132,14 @@ describe("Settings → Agent config", () => {
       (button) => button.textContent?.trim() === label
     );
 
-  for (const section of ["agent-config", "profile", "agent-profile"]) {
-    it(`opens on Agent config for "${section}", with the editor's list in it`, async () => {
-      await open(section);
-      const heading = document.querySelector("h2");
-      assert.equal(heading?.textContent, "Agent config");
-      assert.equal(navButton("Agent config")?.getAttribute("aria-current"), "page");
-      assert.ok(document.querySelector('[data-profile-item="mcp:jira"]'), "Claude's MCP server is listed");
-      assert.ok(document.querySelector('input[aria-label="Search Claude\'s config"]'), "the search names the config");
-    });
-  }
+  it("opens on Agent config, with the editor's list in it", async () => {
+    await open("agent-config");
+    const heading = document.querySelector("h2");
+    assert.equal(heading?.textContent, "Agent config");
+    assert.equal(navButton("Agent config")?.getAttribute("aria-current"), "page");
+    assert.ok(document.querySelector('[data-profile-item="mcp:jira"]'), "Claude's MCP server is listed");
+    assert.ok(document.querySelector('input[aria-label="Search Claude\'s config"]'), "the search names the config");
+  });
 
   it("goes to a requested section again after the user moved on inside the open modal", async () => {
     await open("agent-config");
@@ -165,6 +168,56 @@ describe("Settings → Agent config", () => {
       });
       assert.ok(navButton("Agent config"), `"${query}" finds it`);
     }
+  });
+
+  it("says a path was copied only when the copy went through", async () => {
+    await open("agent-config");
+    const copy = async (copied: boolean) => {
+      Object.assign(document, { execCommand: () => copied });
+      await act(async () => document.querySelector<HTMLButtonElement>('button[title="Copy /h/.claude.json"]')!.click());
+      return {
+        status: document.querySelector('[role="status"]')?.textContent,
+        alert: document.querySelector('[role="alert"]')?.textContent
+      };
+    };
+    assert.deepEqual(await copy(false), { status: "", alert: "Couldn't copy /h/.claude.json" });
+    assert.deepEqual(await copy(true), { status: "Copied /h/.claude.json", alert: "" });
+  });
+
+  it("a Git import: the URL is fixed while it is scanned, and unticking what exists withdraws the Replace question", async () => {
+    await open("agent-config");
+    await act(async () => {
+      openAgentProfileEditor({ mode: "create", agent: "claude", kind: "skill" });
+    });
+    const button = (label: string) => [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === label);
+    await act(async () => button("Git URL")!.click());
+    const url = document.querySelector<HTMLInputElement>('input[type="url"]')!;
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(url, "https://github.com/acme/a");
+      url.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(url.readOnly, false);
+    await act(async () => button("Scan")!.click());
+    assert.equal(url.readOnly, true, "while the clone runs");
+
+    await act(async () =>
+      answerGitScan({
+        importId: "i1",
+        candidates: [
+          { ref: "skills/old", kind: "skill", name: "old", exists: true },
+          { ref: "skills/new", kind: "skill", name: "new", exists: false }
+        ],
+        notes: []
+      })
+    );
+    const [old] = document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]');
+    if (!old!.checked) await act(async () => old!.click());
+    await act(async () => button("Import 2")!.click());
+    assert.ok(button("Keep both"), "a pick that exists asks first");
+    await act(async () => old!.click());
+    assert.ok(!button("Keep both"), "nothing left to replace");
+    assert.ok(button("Import 1"), "the rest can still be imported");
   });
 
   it("opens the editor over Settings; Escape closes the editor and leaves Settings open", async () => {
