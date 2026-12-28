@@ -7,7 +7,7 @@ declare const __ORQUESTER_BUILD__: string | undefined;
 export const CLIENT_BUILD: string =
   typeof __ORQUESTER_BUILD__ === "string" && __ORQUESTER_BUILD__ ? __ORQUESTER_BUILD__ : "unknown";
 
-/** "Desktop app", "Web app (installed)" or "Web browser", for the diagnostics report. */
+/** "Desktop app", "Web app (installed)" or "Web browser". */
 export function clientRuntimeLabel(runtime: Runtime): string {
   if (runtime === "desktop") return "Desktop app";
   if (typeof window === "undefined") return "Web browser";

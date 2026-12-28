@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useId, useState } from "react";
 import { Loader2, Plus } from "lucide-react";
 import { Button, Input } from "../ui";
 import { useAppStore } from "../../store/app";
+import { errorText } from "../../lib/error-text";
 import { Notice, SettingRow } from "./primitives";
-import { formatStamp, linkErrorMessage, LinkOpenUrl, LinkStep } from "./account-link-parts";
+import { formatStamp, LinkOpenUrl, LinkStep } from "./account-link-parts";
 
 /**
  * The Claude account's sign-in, as an alternative to importing
@@ -38,7 +39,7 @@ export const ClaudeOAuthLink: React.FC = () => {
         await fn();
         setCode("");
       } catch (e) {
-        setError(linkErrorMessage(e));
+        setError(errorText(e));
       } finally {
         setPending(null);
         await loadClaudeOAuthLink();

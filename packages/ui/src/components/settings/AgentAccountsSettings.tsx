@@ -5,7 +5,7 @@ import { Button, ConfirmDialog, IconButton, Input } from "../ui";
 import { getRegistryIcon } from "../../icons";
 import { cn } from "../../lib/cn";
 import { useApi } from "../../context/orquester-context";
-import { ApiError } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
 import { useAppStore } from "../../store/app";
 import { DeviceCodeLink } from "./DeviceCodeLink";
 import { ClaudeOAuthLink } from "./ClaudeOAuthLink";
@@ -56,7 +56,7 @@ export function AgentAccountsSettings() {
         return true;
       } catch (e) {
         // The daemon's own reason ("still in use by …"), not the request line.
-        setErr(e instanceof ApiError ? (e.serverMessage ?? e.message) : e instanceof Error ? e.message : String(e));
+        setErr(errorText(e));
         return false;
       } finally {
         setBusy(false);
