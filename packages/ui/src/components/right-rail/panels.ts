@@ -69,10 +69,9 @@ export const RIGHT_RAIL_PANEL_REGISTRY: RightRailPanelRegistry = {
     Component: WorkflowsPanel
   },
   /*
-   * The Agent Profiles library and editor, in the
-   * slot the old "Agent profile" panel held — that per-agent global config
-   * editor is Settings → Agent config. On desktop it lives in the left
-   * sidebar (`sidebar/sidebar-view.ts`, `sidebar/ActivityBar.tsx`).
+   * The Agent Profiles library and editor. On desktop it lives in the left
+   * sidebar (`sidebar/sidebar-view.ts`, `sidebar/ActivityBar.tsx`). The
+   * per-agent global config is Settings → Agent config.
    */
   profile: {
     title: "Agent Profiles",

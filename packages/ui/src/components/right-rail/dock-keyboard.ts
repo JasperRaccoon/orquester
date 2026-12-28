@@ -97,13 +97,6 @@ export function useDockKeyboardLayer(held: boolean): () => boolean {
   return React.useCallback(() => otherKeyboardLayerOpen(ours), []);
 }
 
-/** What {@link focusFellOut} needs of the element that last had focus in the dock. */
-interface LastFocused {
-  isConnected: boolean;
-  matches?: (selector: string) => boolean;
-  closest?: (selector: string) => unknown;
-}
-
 /**
  * Did focus fall out from under the user — the element it was on inside the
  * dock went away (removed: a card moved to the other section, a row deleted)
@@ -114,107 +107,10 @@ interface LastFocused {
  * running turn. A user who clicked away left behind an element that is still
  * there and still focusable, and the dock lets go.
  */
-function focusFellOut(input: {
-  /** `document.activeElement`. */
-  active: Element | null;
-  body: Element | null;
-  /** The element inside the dock that last took focus. */
-  last: LastFocused | null;
-}): boolean {
-  if (input.active !== null && input.active !== input.body) return false;
-  const last = input.last;
-  if (last === null) return false;
-  if (!last.isConnected) return true;
-  if (typeof last.matches === "function" && last.matches(":disabled")) return true;
-  return typeof last.closest === "function" && last.closest("[inert],[hidden]") !== null;
-}
-
-/** What the focus tracker reads and drives: the dock's root and the document. */
-interface FocusTrackerEnv {
-  node: LastFocused & {
-    contains(other: Element): boolean;
-    focus(options?: { preventScroll?: boolean }): void;
-  };
-  doc: { readonly activeElement: Element | null; readonly body: Element | null };
-  setInside(inside: boolean): void;
-}
-
-interface FocusTracker {
-  /** Decide from where focus is now: a DOM change, a deferred `focusout`, the first look. */
-  check(): void;
-  /** A `focusin` inside the dock; `target` is the element that took focus. */
-  focusIn(target: LastFocused | null): void;
-  /**
-   * A `focusout` from inside the dock: `true` when focus moved to another
-   * element inside it, `false` when it went to one outside, `null` when it
-   * went nowhere (`relatedTarget` null).
-   */
-  focusOut(nextInside: boolean | null): void;
-  /** Cancel a pending deferred check (the dock is going away). */
-  dispose(): void;
-}
-
-/**
- * The rules behind {@link useFocusInside}, over a DOM it is handed — so they
- * run as data. `last` is the element inside the dock that last had focus:
- * recorded on every `focusin` AND by any check that finds focus inside — the
- * first look included, because a field the panel focuses as it mounts does so
- * before a `focusin` listener exists, and without it that field's removal
- * would read as the user leaving.
- */
-function createFocusTracker(env: FocusTrackerEnv): FocusTracker {
-  let last: LastFocused | null = null;
-  let cancelDeferred: (() => void) | null = null;
-  const release = (): void => {
-    last = null;
-    env.setInside(false);
-  };
-  const check = (): void => {
-    const active = env.doc.activeElement;
-    if (active !== null && env.node.contains(active)) {
-      last = active;
-      env.setInside(true);
-      return;
-    }
-    if (focusFellOut({ active, body: env.doc.body, last })) {
-      env.node.focus({ preventScroll: true });
-      // The root itself may refuse focus (hidden, inert, gone): then the
-      // keyboard is nobody's in here, and the layer must go. (An identity
-      // check: the root is typed by what the rules read, not as an Element.)
-      if ((env.doc.activeElement as unknown) === env.node) {
-        last = env.node;
-        env.setInside(true);
-        return;
-      }
-    }
-    release();
-  };
-  return {
-    check,
-    focusIn(target) {
-      last = target;
-      env.setInside(true);
-    },
-    focusOut(nextInside) {
-      if (nextInside === true) return;
-      if (nextInside === false) {
-        release();
-        return;
-      }
-      // To nowhere: a click on nothing focusable, the window losing focus, or
-      // the focused element going away mid-commit. Decided once it is done.
-      cancelDeferred?.();
-      const timer = setTimeout(() => {
-        cancelDeferred = null;
-        check();
-      }, 0);
-      cancelDeferred = () => clearTimeout(timer);
-    },
-    dispose() {
-      cancelDeferred?.();
-      cancelDeferred = null;
-    }
-  };
+function focusFellOut(last: Element | null): boolean {
+  const active = document.activeElement;
+  if (last === null || (active !== null && active !== document.body)) return false;
+  return !last.isConnected || last.matches(":disabled") || last.closest("[inert],[hidden]") !== null;
 }
 
 /**
@@ -231,7 +127,7 @@ function createFocusTracker(env: FocusTrackerEnv): FocusTracker {
  * would keep the chat's Escape and `Ctrl+Shift+A` switched off with nothing on
  * screen that owns them. The first check runs as the listeners attach: a
  * panel that focuses its search field as it mounts does so before any
- * listener exists. The rules are {@link createFocusTracker}'s.
+ * listener exists.
  */
 export function useFocusInside(node: HTMLElement | null): boolean {
   const [inside, setInside] = React.useState(false);
@@ -240,22 +136,53 @@ export function useFocusInside(node: HTMLElement | null): boolean {
       setInside(false);
       return undefined;
     }
-    const tracker = createFocusTracker({
-      node,
-      doc: document,
-      setInside
-    });
-    const onFocusIn = (event: FocusEvent): void =>
-      tracker.focusIn(event.target instanceof Element ? event.target : null);
+    // The element inside the dock that last had focus. Any check that finds
+    // focus inside records it too: without that, the removal of a field focused
+    // before the listeners attached would read as the user leaving.
+    let last: Element | null = null;
+    let deferred: ReturnType<typeof setTimeout> | undefined;
+    const hold = (element: Element | null): void => {
+      last = element;
+      setInside(true);
+    };
+    const release = (): void => {
+      last = null;
+      setInside(false);
+    };
+    const check = (): void => {
+      const active = document.activeElement;
+      if (active !== null && node.contains(active)) {
+        hold(active);
+        return;
+      }
+      if (focusFellOut(last)) {
+        node.focus({ preventScroll: true });
+        // The root itself may refuse focus (hidden, inert, gone): then the
+        // keyboard is nobody's in here, and the layer must go.
+        if (document.activeElement === node) {
+          hold(node);
+          return;
+        }
+      }
+      release();
+    };
+    const onFocusIn = (event: FocusEvent): void => hold(event.target instanceof Element ? event.target : null);
     const onFocusOut = (event: FocusEvent): void => {
       const next = event.relatedTarget;
-      tracker.focusOut(next === null ? null : next instanceof Node && node.contains(next));
+      if (next !== null) {
+        if (!(next instanceof Node && node.contains(next))) release();
+        return;
+      }
+      // To nowhere: a click on nothing focusable, the window losing focus, or
+      // the focused element going away mid-commit. Decided once it is done.
+      clearTimeout(deferred);
+      deferred = setTimeout(check, 0);
     };
-    tracker.check();
+    check();
     node.addEventListener("focusin", onFocusIn);
     node.addEventListener("focusout", onFocusOut);
     const observer =
-      typeof MutationObserver === "undefined" ? null : new MutationObserver(() => tracker.check());
+      typeof MutationObserver === "undefined" ? null : new MutationObserver(check);
     observer?.observe(node, {
       childList: true,
       subtree: true,
@@ -265,7 +192,7 @@ export function useFocusInside(node: HTMLElement | null): boolean {
       node.removeEventListener("focusin", onFocusIn);
       node.removeEventListener("focusout", onFocusOut);
       observer?.disconnect();
-      tracker.dispose();
+      clearTimeout(deferred);
     };
   }, [node]);
   return inside;

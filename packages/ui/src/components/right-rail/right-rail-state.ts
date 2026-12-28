@@ -7,8 +7,7 @@
  * never synced through the daemon — the same mold as `lib/panel-sizes.ts` and
  * `lib/view-mode.ts`: SSR-safe, every storage error swallowed, and the payload
  * validated FIELD BY FIELD on load, with a fallback per field. A payload an
- * older or newer bundle wrote outlives every deploy (AGENTS.md, "Adapter/
- * localStorage loads must go through a schema…"), so one bad field costs only
+ * older or newer bundle wrote outlives every deploy, so one bad field costs only
  * itself and nothing here can throw on what it reads.
  *
  * Stored under `orquester:right-rail` as
@@ -152,7 +151,7 @@ export function clampRightRailWidth(px: number, rowWidth?: number | null, panel:
   return Math.min(max, Math.max(range.min, rounded));
 }
 
-/* ── Parse / serialize ──────────────────────────────────────────────────── */
+/* ── Storage ────────────────────────────────────────────────────────────── */
 
 /**
  * Any parsed value → a valid state, field by field. Only a finite positive
@@ -170,53 +169,10 @@ function sanitizeRightRailState(value: unknown): RightRailState {
   return { open, width: widthOf(record.width, "prompts"), deviceWidth: widthOf(record.deviceWidth, "device") };
 }
 
-/** The stored string → a valid state. Nothing stored, or anything unparsable, is the defaults. */
-function parseRightRailState(raw: string | null | undefined): RightRailState {
-  if (typeof raw !== "string" || raw.length === 0) {
-    return RIGHT_RAIL_DEFAULT_STATE;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return RIGHT_RAIL_DEFAULT_STATE;
-  }
-  return sanitizeRightRailState(parsed);
-}
-
-function serializeRightRailState(state: RightRailState): string {
-  return JSON.stringify({
-    v: RIGHT_RAIL_STATE_VERSION,
-    open: state.open,
-    width: state.width,
-    deviceWidth: state.deviceWidth
-  });
-}
-
-/* ── Storage ────────────────────────────────────────────────────────────── */
-
-/** The two browser storage methods this module uses. */
-interface RightRailStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-/**
- * The browser's `localStorage`, or `null` where there is none (SSR, node) —
- * or where merely touching it throws (a locked-down profile).
- */
-function defaultStorage(): RightRailStorage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
-/** Load the persisted state; the defaults on any failure. */
+/** Load the persisted state; the defaults when nothing is stored, on malformed JSON, or without a usable storage. */
 function loadRightRailState(): RightRailState {
   try {
-    return parseRightRailState(defaultStorage()?.getItem(RIGHT_RAIL_STORAGE_KEY));
+    return sanitizeRightRailState(JSON.parse(localStorage.getItem(RIGHT_RAIL_STORAGE_KEY) ?? "null"));
   } catch {
     return RIGHT_RAIL_DEFAULT_STATE;
   }
@@ -225,9 +181,9 @@ function loadRightRailState(): RightRailState {
 /** Persist the state; a storage failure is non-fatal (it stays in memory). */
 function saveRightRailState(state: RightRailState): void {
   try {
-    defaultStorage()?.setItem(RIGHT_RAIL_STORAGE_KEY, serializeRightRailState(state));
+    localStorage.setItem(RIGHT_RAIL_STORAGE_KEY, JSON.stringify({ v: RIGHT_RAIL_STATE_VERSION, ...state }));
   } catch {
-    /* ignore quota/availability errors — the state stays in memory only */
+    /* quota or availability: the state stays in memory only */
   }
 }
 
