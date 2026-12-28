@@ -117,24 +117,7 @@ afterEach(async () => {
 {
   const TOTALS = { activeCount: 1, hourlyUsd: 0.0119, monthEstimatedUsd: 1 };
 
-  const plugin = (enabled: boolean): PluginInfo => ({
-    id: "ephemeral-vms",
-    name: "Ephemeral AI VMs",
-    description: "",
-    source: { label: "Built in", url: "" },
-    provider: "Orquester",
-    scope: "global",
-    updates: false,
-    platform: "supported",
-    enabled,
-    enabledWorkspaces: [],
-    current: null,
-    previous: null,
-    skippedVersion: null,
-    lastCheckAt: null,
-    lastError: null,
-    job: "idle"
-  });
+  const plugin = (enabled: boolean): PluginInfo => ({ ...knowledgePlugin(enabled), id: "ephemeral-vms" });
 
   function fakeApi() {
     const calls: string[] = [];
@@ -149,20 +132,6 @@ afterEach(async () => {
   }
 
   describe("the app store wires the boxes store to the plugin", () => {
-    let saved: { api: ApiClient | null; plugins: PluginInfo[] | null };
-
-    beforeEach(() => {
-      const state = useAppStore.getState();
-      saved = { api: state.api, plugins: state.plugins };
-      useAppStore.setState({ plugins: null });
-      resetBoxes();
-    });
-
-    afterEach(() => {
-      useAppStore.setState(saved);
-      resetBoxes();
-    });
-
     it("ignores boxes events until the plugins list is known", () => {
       useAppStore.getState().applyEvent(event(BOXES_CHANNEL, BOXES_CHANGED_EVENT, { boxes: [box()], totals: TOTALS }));
       assert.equal(boxesStore.getState().boxes, null);
@@ -248,20 +217,6 @@ afterEach(async () => {
   }
 
   describe("the app store wires the knowledge store to the plugin", () => {
-    let saved: { api: ApiClient | null; plugins: PluginInfo[] | null };
-
-    beforeEach(() => {
-      const state = useAppStore.getState();
-      saved = { api: state.api, plugins: state.plugins };
-      useAppStore.setState({ plugins: null });
-      resetKnowledge();
-    });
-
-    afterEach(() => {
-      useAppStore.setState(saved);
-      resetKnowledge();
-    });
-
     it("ignores knowledge events while the plugin is off", () => {
       useAppStore.setState({ plugins: [knowledgePlugin(false)] });
       useAppStore.getState().applyEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_STATUS_EVENT, status()));
@@ -566,24 +521,7 @@ afterEach(async () => {
     clones: []
   };
 
-  const plugin = (enabled: boolean): PluginInfo => ({
-    id: "secret-files",
-    name: "Secret files",
-    description: "",
-    source: { label: "Built in", url: "" },
-    provider: "Orquester",
-    scope: "global",
-    updates: false,
-    platform: "supported",
-    enabled,
-    enabledWorkspaces: [],
-    current: null,
-    previous: null,
-    skippedVersion: null,
-    lastCheckAt: null,
-    lastError: null,
-    job: "idle"
-  });
+  const plugin = (enabled: boolean): PluginInfo => ({ ...knowledgePlugin(enabled), id: "secret-files" });
 
   function fakeApi() {
     const calls: string[] = [];
@@ -602,20 +540,6 @@ afterEach(async () => {
   }
 
   describe("the app store wires the secret-files store to the plugin", () => {
-    let saved: { api: ApiClient | null; plugins: PluginInfo[] | null };
-
-    beforeEach(() => {
-      const state = useAppStore.getState();
-      saved = { api: state.api, plugins: state.plugins };
-      useAppStore.setState({ plugins: null });
-      resetSecretFiles();
-    });
-
-    afterEach(() => {
-      useAppStore.setState(saved);
-      resetSecretFiles();
-    });
-
     it("ignores secret-files events while the plugin is off", () => {
       useAppStore.getState().applyEvent(event("secret-files", "secretFiles.changed", { vault }));
       assert.equal(getSecretVault(WS, KEY), undefined);
