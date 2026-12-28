@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/git.ts
 use crate::workflows::git_remote::remote_url::strip_url_credentials;
 use async_trait::async_trait;
+use futures::future::join_all;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     GIT_WORKING_DIFF_DEFAULT_MAX_BYTES, GIT_WORKING_DIFF_MAX_BYTES, GitBranch, GitBranchesResponse, GitCommitDetail, GitCommitFile, GitDiffResponse, GitFileChange,
@@ -180,6 +181,8 @@ pub struct GitService {
     /// read the same old ref and then race its compare-and-swap update. Keeping this in the shared daemon service serializes
     /// mutations across transports, browser tabs, and clients.
     mutation_tails: RefCell<IndexMap<String, Promise<()>>>,
+    /// `path_to_top` of the watched projects, whose polls would otherwise each ask git for it.
+    paths_to_top: RefCell<IndexMap<String, String>>,
     runner: GitRunner,
     route: Option<GitRouteResolver>,
 }
@@ -308,6 +311,15 @@ impl GitService {
         self.exec(cwd, strings(&["fetch", "--all", "--prune"]), REMOTE).await
     }
 
+    /// The path `file` was renamed from in what the diff `command` compares.
+    async fn renamed_from(&self, cwd: &str, command: &[String], file: &str, in_project: bool) -> Result<Option<String>> {
+        let relative: &[&str] = if in_project { &["--relative"] } else { &[] };
+        let args = [command, &strings(&["--name-status", "-z"]), &strings(relative)].concat();
+        let names = self.exec(cwd, args, ExecOptions::default()).await?.stdout;
+        let entry = parse_name_status_z(&names).into_iter().find(|entry| entry.status.starts_with('R') && entry.path == file);
+        Ok(entry.and_then(|entry| entry.old_path).map(str::to_owned))
+    }
+
     /// The way up from `cwd` to the repo's top directory ("../"), "" when `cwd` is that directory.
     async fn path_to_top(&self, cwd: &str) -> Result<String> {
         let read = self.exec(cwd, strings(&["rev-parse", "--show-cdup"]), ALLOW_FAIL).await?;
@@ -366,6 +378,7 @@ impl GitService {
         Rc::new(Self {
             home: rt::env::get("HOME").unwrap_or_else(rt::os::homedir),
             mutation_tails: RefCell::default(),
+            paths_to_top: RefCell::default(),
             runner: options.runner.unwrap_or_else(host_runner),
             route: options.route,
         })
@@ -445,7 +458,7 @@ impl GitService {
         // boxes: a box repo's FETCH_HEAD is in the box.
         let fetched = match self.route_for(cwd).await? {
             Some(route) => (route.mtime)(route.fs.join(&route.fs.join(cwd, ".git"), "FETCH_HEAD")).await,
-            None => rt::fs::stat(&path::join(&[cwd, ".git", "FETCH_HEAD"])).await.map(|stat| date::iso(stat.mtime.date())),
+            None => host_mtime(&path::join(&[cwd, ".git", "FETCH_HEAD"])).await,
         };
         // Never fetched (or .git is a file/worktree): left `None`.
         status.last_fetched = fetched.ok();
@@ -457,25 +470,33 @@ impl GitService {
     /// patch built from the file's own bytes, so the viewer shows every line as an addition exactly like a staged add. (`git diff
     /// --no-index -- /dev/null <file>` produces something similar but needs a platform-specific null device and mislabels the `a/`
     /// side.) `file` is relative to the repo's top directory, as `status` lists it, or with `in_project` to `cwd`.
+    /// A renamed file is compared with the file it was: git pairs the two only when it is asked for both.
     pub async fn diff(&self, cwd: &str, file: &str, opts: GitDiffOptions) -> Result<GitDiffResponse> {
-        let spec = &pathspec(file, if opts.in_project { "literal" } else { "top,literal" });
-        let args = if let Some(commit) = opts.commit.as_deref().filter(|commit| !commit.is_empty()) {
-            strings(&["show", FIRST_PARENT[0], FIRST_PARENT[1], "--no-color", "--format=", commit, "--", spec])
-        } else if opts.staged {
-            strings(&["diff", "--no-color", "--staged", "--", spec])
-        } else {
-            let diff = self.exec(cwd, strings(&["diff", "--no-color", "--", spec]), ExecOptions::default()).await?.stdout;
-            // Empty is the only case that can be an untracked file, so the extra
-            // status read never runs for the common (modified) path.
-            if diff.is_empty() && self.is_untracked(cwd, spec).await? {
-                let base = if opts.in_project { String::new() } else { self.path_to_top(cwd).await? };
-                // boxes: the untracked file is read on the machine that holds the repo.
-                let fs = self.route_for(cwd).await?.map_or_else(|| Rc::new(HostUntrackedFs) as Rc<dyn UntrackedFs>, |route| route.fs);
-                return Ok(untracked_diff(cwd, &base, file, &*fs).await);
-            }
-            return Ok(GitDiffResponse { binary: is_binary_diff(&diff), diff });
+        let magic = if opts.in_project { "literal" } else { "top,literal" };
+        let spec = &pathspec(file, magic);
+        let commit = opts.commit.as_deref().filter(|commit| !commit.is_empty());
+        let mut command = match commit {
+            Some(commit) => strings(&["show", FIRST_PARENT[0], FIRST_PARENT[1], "--no-color", "--format=", commit]),
+            None => strings(&["diff", "--no-color"]),
         };
-        let diff = self.exec(cwd, args, ExecOptions::default()).await?.stdout;
+        if commit.is_none() && opts.staged {
+            command.push("--staged".to_owned());
+        }
+        let mut diff = self.exec(cwd, [&command[..], &strings(&["--", spec])].concat(), ExecOptions::default()).await?.stdout;
+        if diff.split('\n').any(|line| line.starts_with("new file mode "))
+            && let Some(old_path) = self.renamed_from(cwd, &command, file, opts.in_project).await?
+        {
+            let old_spec = pathspec(&old_path, magic);
+            diff = self.exec(cwd, [&command[..], &strings(&["--", &old_spec, spec])].concat(), ExecOptions::default()).await?.stdout;
+        }
+        // Empty is the only case that can be an untracked file, so the extra
+        // status read never runs for the common (modified) path.
+        if commit.is_none() && !opts.staged && diff.is_empty() && self.is_untracked(cwd, spec).await? {
+            let base = if opts.in_project { String::new() } else { self.path_to_top(cwd).await? };
+            // boxes: the untracked file is read on the machine that holds the repo.
+            let fs = self.route_for(cwd).await?.map_or_else(|| Rc::new(HostUntrackedFs) as Rc<dyn UntrackedFs>, |route| route.fs);
+            return Ok(untracked_diff(cwd, &base, file, &*fs).await);
+        }
         Ok(GitDiffResponse { binary: is_binary_diff(&diff), diff })
     }
 
@@ -1153,6 +1174,11 @@ fn parse_stash_subject(subject: &str) -> (&str, &str) {
     (head.strip_prefix("WIP on ").or_else(|| head.strip_prefix("On ")).unwrap_or(head), message)
 }
 
+/// mtime (ISO) of a file on this host; rejects when it does not exist.
+async fn host_mtime(path: &str) -> Result<String> {
+    rt::fs::stat(path).await.map(|stat| date::iso(stat.mtime.date()))
+}
+
 // boxes: the host side of `UntrackedFs` (a box route brings its own).
 struct HostUntrackedFs;
 #[async_trait(?Send)]
@@ -1283,6 +1309,9 @@ pub fn passes_git_event_filter(data: &str, watched_project: Option<&str>) -> boo
 /// How often a WATCHED project's status is re-read.
 const WATCH_INTERVAL_MS: i64 = 2000;
 
+/// How many changed files' modification times a watcher's poll reads.
+const STAMPED_FILES_MAX: usize = 100;
+
 /// Change-detection key for a status snapshot. `last_fetched` is deliberately excluded: it is the mtime of .git/FETCH_HEAD, which the
 /// Git tab's own background auto-fetch bumps every 60s; keeping it in the key made an otherwise idle repo push a no-op "change" on that
 /// cadence to every subscriber.
@@ -1311,24 +1340,60 @@ impl Watched {
 /// `onChange(path, status)`.
 pub type GitStatusChanged = Rc<dyn Fn(&str, &GitStatusResponse)>;
 
+/// `Pick<GitService, "status" | "contentStamp">`: what a [`GitWatcher`] polls.
+#[async_trait(?Send)]
+pub trait WatchedGit: GitStatusReader {
+    /// Text that changes when one of `files` (as `status` lists them) is written again, which its status alone does not tell: the
+    /// modification times of the first `STAMPED_FILES_MAX`.
+    async fn content_stamp(&self, cwd: &str, files: &[GitFileChange]) -> Result<String>;
+}
+#[async_trait(?Send)]
+impl WatchedGit for GitService {
+    async fn content_stamp(&self, cwd: &str, files: &[GitFileChange]) -> Result<String> {
+        if files.is_empty() {
+            return Ok(String::new());
+        }
+        let known = self.paths_to_top.borrow().get(cwd).cloned();
+        let to_top = match known {
+            Some(to_top) => to_top,
+            None => {
+                let to_top = self.path_to_top(cwd).await?;
+                self.paths_to_top.borrow_mut().insert(cwd.to_owned(), to_top.clone());
+                to_top
+            }
+        };
+        let base = path::join(&[cwd, &to_top]);
+        let route = self.route_for(cwd).await?;
+        let times = files.iter().take(STAMPED_FILES_MAX).map(async |file| {
+            let time = match &route {
+                Some(route) => (route.mtime)(route.fs.join(&base, &file.path)).await,
+                None => host_mtime(&path::join(&[&base, &file.path])).await,
+            };
+            // A deleted file has no time, and its status says so.
+            time.unwrap_or_default()
+        });
+        Ok(join_all(times).await.join(","))
+    }
+}
+
 /// Refcounted per-project status poller behind the `project.git.changed` event. Shared as `Rc<GitWatcher>`.
 ///
 /// Two properties make this cheap enough to run in the daemon: it polls ONLY projects at least one `/events?project=…` client is
 /// currently looking at (subscribe/unsubscribe are refcounted, so several clients on one project cost one poll loop), and it emits
-/// only when the SERIALIZED status actually differs, so an idle repo is silent. Polling rather than `fs.watch` is deliberate:
+/// only when the SERIALIZED status or the content of a changed file actually differs, so an idle repo is silent. Polling rather than `fs.watch` is deliberate:
 /// recursive watches are unportable and a busy repo (a build writing into the tree) would fire thousands of times per second.
 ///
 /// Each loop is a self-rescheduling timeout, never an interval: a status read that takes longer than the period must not stack up
 /// behind itself. The timer is `unref`ed so a watcher can never hold the process open at shutdown.
 pub struct GitWatcher {
     watched: RefCell<IndexMap<String, Rc<Watched>>>,
-    git: Rc<dyn GitStatusReader>,
+    git: Rc<dyn WatchedGit>,
     on_change: GitStatusChanged,
 }
 
 impl GitWatcher {
     /// `git`: a [`GitService`], or a test's fake.
-    pub fn new(git: Rc<dyn GitStatusReader>, on_change: GitStatusChanged) -> Rc<Self> {
+    pub fn new(git: Rc<dyn WatchedGit>, on_change: GitStatusChanged) -> Rc<Self> {
         Rc::new(Self { watched: RefCell::default(), git, on_change })
     }
 
@@ -1337,9 +1402,13 @@ impl GitWatcher {
         if entry.stopped.get() {
             return;
         }
-        match self.git.status(&path).await {
-            Ok(status) => {
-                let serialized = watch_key(&status);
+        let read = async {
+            let status = self.git.status(&path).await?;
+            let serialized = watch_key(&status) + &self.git.content_stamp(&path, &status.files).await?;
+            Ok::<_, Error>((status, serialized))
+        };
+        match read.await {
+            Ok((status, serialized)) => {
                 // The first read only seeds the baseline: a subscriber has just fetched
                 // the status itself, so announcing it again would be pure noise.
                 let changed = entry.previous.borrow().as_ref().is_some_and(|previous| *previous != serialized);

@@ -103,6 +103,9 @@ export class GitService {
    */
   private readonly mutationTails = new Map<string, Promise<void>>();
 
+  /** {@link pathToTop} of the watched projects, whose polls would otherwise each ask git for it. */
+  private readonly pathsToTop = new Map<string, string>();
+
   private readonly runner: GitRunner;
   // boxes: per-cwd routing to a box (absent = every repo is on this host).
   private readonly route: GitRouteResolver | undefined;
@@ -315,7 +318,7 @@ export class GitService {
     try {
       lastFetched = route
         ? await route.mtime(route.fs.join(route.fs.join(cwd, ".git"), "FETCH_HEAD"))
-        : (await stat(join(cwd, ".git", "FETCH_HEAD"))).mtime.toISOString();
+        : await hostMtime(join(cwd, ".git", "FETCH_HEAD"));
     } catch {
       /* never fetched (or .git is a file/worktree) — leave null */
     }
@@ -353,7 +356,8 @@ export class GitService {
    * add. (`git diff --no-index -- /dev/null <file>` produces something similar
    * but needs a platform-specific null device and mislabels the `a/` side.)
    * `file` is relative to the repo's top directory, as `status` lists it, or
-   * with `relativeTo: "project"` to `cwd`.
+   * with `relativeTo: "project"` to `cwd`. A renamed file is compared with the
+   * file it was: git pairs the two only when it is asked for both.
    */
   async diff(
     cwd: string,
@@ -361,34 +365,53 @@ export class GitService {
     opts: { staged?: boolean; commit?: string; relativeTo?: "project" }
   ): Promise<GitDiffResponse> {
     const inProject = opts.relativeTo === "project";
-    const spec = pathspec(file, inProject ? "literal" : "top,literal");
-    let diff: string;
-    if (opts.commit) {
-      const { stdout } = await this.exec(cwd, [
-        "show",
-        ...FIRST_PARENT,
-        "--no-color",
-        "--format=",
-        opts.commit,
-        "--",
-        spec
-      ]);
-      diff = stdout;
-    } else if (opts.staged) {
-      const { stdout } = await this.exec(cwd, ["diff", "--no-color", "--staged", "--", spec]);
-      diff = stdout;
-    } else {
-      const { stdout } = await this.exec(cwd, ["diff", "--no-color", "--", spec]);
-      diff = stdout;
-      // Empty is the only case that can be an untracked file, so the extra
-      // status read never runs for the common (modified) path.
-      if (!diff && (await this.isUntracked(cwd, spec))) {
-        const base = inProject ? "" : await this.pathToTop(cwd);
-        // boxes: the untracked file is read on the machine that holds the repo.
-        return untrackedDiff(cwd, base, file, (await this.routeFor(cwd))?.fs ?? HOST_UNTRACKED_FS);
+    const magic = inProject ? "literal" : "top,literal";
+    const spec = pathspec(file, magic);
+    const command = opts.commit
+      ? ["show", ...FIRST_PARENT, "--no-color", "--format=", opts.commit]
+      : ["diff", "--no-color", ...(opts.staged ? ["--staged"] : [])];
+    let { stdout: diff } = await this.exec(cwd, [...command, "--", spec]);
+    if (/^new file mode /m.test(diff)) {
+      const oldPath = await this.renamedFrom(cwd, command, file, inProject);
+      if (oldPath) {
+        ({ stdout: diff } = await this.exec(cwd, [...command, "--", pathspec(oldPath, magic), spec]));
       }
     }
+    // Empty is the only case that can be an untracked file, so the extra
+    // status read never runs for the common (modified) path.
+    if (!opts.commit && !opts.staged && !diff && (await this.isUntracked(cwd, spec))) {
+      const base = inProject ? "" : await this.pathToTop(cwd);
+      // boxes: the untracked file is read on the machine that holds the repo.
+      return untrackedDiff(cwd, base, file, (await this.routeFor(cwd))?.fs ?? HOST_UNTRACKED_FS);
+    }
     return { diff, binary: isBinaryDiff(diff) };
+  }
+
+  /** The path `file` was renamed from in what the diff `command` compares, or null. */
+  private async renamedFrom(cwd: string, command: string[], file: string, inProject: boolean): Promise<string | null> {
+    const { stdout } = await this.exec(cwd, [...command, "--name-status", "-z", ...(inProject ? ["--relative"] : [])]);
+    const entry = parseNameStatusZ(stdout).find(({ status, path }) => status.startsWith("R") && path === file);
+    return entry?.oldPath || null;
+  }
+
+  /**
+   * Text that changes when one of `files` (as `status` lists them) is written again, which its
+   * status alone does not tell: the modification times of the first {@link STAMPED_FILES_MAX}.
+   */
+  async contentStamp(cwd: string, files: readonly GitFileChange[]): Promise<string> {
+    if (files.length === 0) return "";
+    let toTop = this.pathsToTop.get(cwd);
+    if (toTop === undefined) {
+      toTop = await this.pathToTop(cwd);
+      this.pathsToTop.set(cwd, toTop);
+    }
+    const base = join(cwd, toTop);
+    const route = await this.routeFor(cwd);
+    const times = await Promise.allSettled(
+      files.slice(0, STAMPED_FILES_MAX).map(({ path }) => (route ? route.mtime(route.fs.join(base, path)) : hostMtime(join(base, path))))
+    );
+    // A deleted file has no time, and its status says so.
+    return times.map((time) => (time.status === "fulfilled" ? time.value : "")).join();
   }
 
   /** The way up from `cwd` to the repo's top directory ("../"), "" when `cwd` is that directory. */
@@ -1198,6 +1221,9 @@ function parseStashSubject(subject: string): { branch: string; message: string }
  */
 const UNTRACKED_DIFF_CAP = 1024 * 1024;
 
+/** mtime (ISO) of a file on this host; rejects when it does not exist. */
+const hostMtime = async (path: string): Promise<string> => (await stat(path)).mtime.toISOString();
+
 // boxes: the host side of `UntrackedFs` (a box route brings its own).
 const HOST_UNTRACKED_FS: UntrackedFs = {
   sep,
@@ -1349,6 +1375,9 @@ export function passesGitEventFilter(data: string, watchedProject: string | null
 /** How often a WATCHED project's status is re-read. */
 const WATCH_INTERVAL_MS = 2000;
 
+/** How many changed files' modification times a watcher's poll reads. */
+const STAMPED_FILES_MAX = 100;
+
 /**
  * Change-detection key for a status snapshot. `lastFetched` is deliberately
  * excluded: it is the mtime of .git/FETCH_HEAD, which the Git tab's own
@@ -1365,8 +1394,8 @@ function watchKey(status: GitStatusResponse): string {
  * Two properties make this cheap enough to run in the daemon: it polls ONLY
  * projects at least one `/events?project=…` client is currently looking at
  * (subscribe/unsubscribe are refcounted, so several clients on one project cost
- * one poll loop), and it emits only when the SERIALIZED status actually
- * differs, so an idle repo is silent. Polling rather than `fs.watch` is
+ * one poll loop), and it emits only when the SERIALIZED status or the
+ * content of a changed file actually differs, so an idle repo is silent. Polling rather than `fs.watch` is
  * deliberate: recursive watches are unportable and a busy repo (a build writing
  * into the tree) would fire thousands of times per second.
  *
@@ -1381,7 +1410,7 @@ export class GitWatcher {
   >();
 
   constructor(
-    private readonly git: GitService,
+    private readonly git: Pick<GitService, "status" | "contentStamp">,
     private readonly onChange: (path: string, status: GitStatusResponse) => void
   ) {}
 
@@ -1422,7 +1451,7 @@ export class GitWatcher {
     if (!entry || entry.stopped) return;
     try {
       const status = await this.git.status(path);
-      const serialized = watchKey(status);
+      const serialized = watchKey(status) + (await this.git.contentStamp(path, status.files));
       // The first read only seeds the baseline: a subscriber has just fetched
       // the status itself, so announcing it again would be pure noise.
       if (entry.previous !== null && entry.previous !== serialized) {

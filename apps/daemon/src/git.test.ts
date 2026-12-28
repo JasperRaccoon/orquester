@@ -341,6 +341,30 @@ test("a merge commit's files and their diffs are its changes against the first p
   assert.match((await git.diff(dir, "new.txt", { commit: "HEAD" })).diff, /^\+new$/m);
 });
 
+test("a renamed file's diff is against the file it was", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const site = join(dir, "site");
+  await mkdir(site);
+  await writeFile(join(site, "old [a].txt"), "1\n2\n3\n4\n");
+  await exec("git", ["add", "-A"], { cwd: dir });
+  await exec("git", ["commit", "-qm", "site"], { cwd: dir });
+  await exec("git", ["mv", "old [a].txt", "new.txt"], { cwd: site });
+  await writeFile(join(site, "new.txt"), "1\n2\n3\n4\n5\n");
+  await exec("git", ["add", "-A"], { cwd: dir });
+
+  const git = new GitService();
+  const renamed = async (file: string, opts: Parameters<GitService["diff"]>[2]) => {
+    const { diff } = await git.diff(site, file, opts);
+    assert.match(diff, /^rename from site\/old \[a\]\.txt$/m);
+    assert.deepEqual(diff.match(/^[+-](?![+-]).*$/gm), ["+5"]);
+  };
+  await renamed("site/new.txt", { staged: true });
+  await renamed("new.txt", { staged: true, relativeTo: "project" });
+  await exec("git", ["commit", "-qm", "rename"], { cwd: dir });
+  await renamed("site/new.txt", { commit: "HEAD" });
+});
+
 test("stash list returns newest first with branch and named or default message", async (t) => {
   const dir = await tempRepo();
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -385,7 +409,7 @@ test("watcher polls only while subscribed, and only emits on a real change", asy
   let files: string[] = [];
   const status = () => ({ isRepo: true, files: files.map((path) => ({ path })) }) as unknown as GitStatusResponse;
   let reads = 0;
-  const git = { status: async () => { reads += 1; return status(); } } as unknown as GitService;
+  const git = { status: async () => { reads += 1; return status(); }, contentStamp: async () => "" } as unknown as GitService;
 
   const seen: string[][] = [];
   const watcher = new GitWatcher(git, (_path, s) => seen.push(s.files.map((f) => f.path)));
@@ -424,7 +448,8 @@ test("watcher emits on recovery what changed while the status read failed", asyn
     status: async () => {
       if (!files) throw new GitError(409, "box unreachable");
       return { isRepo: true, files: files.map((path) => ({ path })) };
-    }
+    },
+    contentStamp: async () => ""
   } as unknown as GitService;
   const seen: string[][] = [];
   const watcher = new GitWatcher(git, (_path, s) => seen.push(s.files.map((f) => f.path)));
@@ -453,6 +478,48 @@ test("watcher emits on recovery what changed while the status read failed", asyn
   assert.deepEqual(seen, [["b.txt"], ["c.txt"]], "with no baseline, recovery emits");
 });
 
+test("watcher emits when a changed file is written again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const site = join(dir, "site");
+  await mkdir(site);
+  await writeFile(join(dir, "kept.txt"), "two\n");
+
+  const service = new GitService();
+  let stamps = 0;
+  let stamped!: () => void;
+  const settled = async (count: number) => {
+    while (stamps < count) await new Promise<void>((resolve) => { stamped = resolve; });
+    await nextTurn();
+  };
+  const seen: string[][] = [];
+  const watcher = new GitWatcher(
+    {
+      status: (cwd) => service.status(cwd),
+      contentStamp: async (cwd, files) => {
+        const stamp = await service.contentStamp(cwd, files);
+        stamps += 1;
+        stamped?.();
+        return stamp;
+      }
+    },
+    (_path, s) => seen.push(s.files.map((f) => f.path))
+  );
+  t.after(() => watcher.stop());
+
+  watcher.subscribe(site); // below the repo's top directory
+  await settled(1);
+  t.mock.timers.tick(2_000);
+  await settled(2);
+  assert.deepEqual(seen, [], "nothing was written");
+  await writeFile(join(dir, "kept.txt"), "three\n");
+  await utimes(join(dir, "kept.txt"), new Date(0), new Date(0));
+  t.mock.timers.tick(2_000);
+  await settled(3);
+  assert.deepEqual(seen, [["kept.txt"]]);
+});
+
 test("the /events filter routes by event TYPE, not by a substring of the payload", () => {
   const event = (type: string, payload: unknown) =>
     JSON.stringify({ id: "1", channel: "projects", type, createdAt: "now", payload });
@@ -477,7 +544,8 @@ test("watcher ignores a lastFetched-only change (the background auto-fetch)", as
   let lastFetched = "2026-08-16T10:00:00.000Z";
   const git = {
     status: async () =>
-      ({ isRepo: true, files: [], lastFetched }) as unknown as GitStatusResponse
+      ({ isRepo: true, files: [], lastFetched }) as unknown as GitStatusResponse,
+    contentStamp: async () => ""
   } as unknown as GitService;
   const seen: number[] = [];
   const watcher = new GitWatcher(git, () => seen.push(1));

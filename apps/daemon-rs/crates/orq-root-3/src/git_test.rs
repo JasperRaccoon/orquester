@@ -374,6 +374,31 @@ async fn a_merge_commit_against_its_first_parent() {
     assert!(has_line(&diff, "+new"), "{diff}");
 }
 
+/// a renamed file's diff is against the file it was
+#[rt::test]
+async fn a_renamed_files_diff() {
+    let dir = temp_repo().await;
+    dir.write("site/old [a].txt", "1\n2\n3\n4\n");
+    run(&dir, &["add", "-A"]).await;
+    run(&dir, &["commit", "-qm", "site"]).await;
+    run(&dir, &["mv", "site/old [a].txt", "site/new.txt"]).await;
+    dir.write("site/new.txt", "1\n2\n3\n4\n5\n");
+    run(&dir, &["add", "-A"]).await;
+
+    let git = GitService::new();
+    let site = &dir.join("site");
+    let renamed = async |file: &str, options: GitDiffOptions| {
+        let diff = git.diff(site, file, options).await.unwrap().diff;
+        assert!(has_line(&diff, "rename from site/old [a].txt"), "{diff}");
+        let changed: Vec<&str> = diff.lines().filter(|line| line.starts_with(['+', '-']) && !line.starts_with("+++") && !line.starts_with("---")).collect();
+        assert_eq!(changed, ["+5"]);
+    };
+    renamed("site/new.txt", GitDiffOptions { staged: true, ..Default::default() }).await;
+    renamed("new.txt", GitDiffOptions { staged: true, in_project: true, ..Default::default() }).await;
+    run(&dir, &["commit", "-qm", "rename"]).await;
+    renamed("site/new.txt", GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await;
+}
+
 /// stash list returns newest first with branch and named or default message
 #[rt::test]
 async fn stash_list_newest_first() {
@@ -431,6 +456,12 @@ impl GitStatusReader for FakeStatus {
             return Err(GitError::new(409, "box unreachable").into());
         }
         Ok(self.status.borrow().clone())
+    }
+}
+#[async_trait(?Send)]
+impl WatchedGit for FakeStatus {
+    async fn content_stamp(&self, _: &str, _: &[GitFileChange]) -> Result<String> {
+        Ok(String::new())
     }
 }
 impl FakeStatus {
@@ -502,6 +533,52 @@ async fn watcher_emits_on_recovery() {
     git.set_files(&["c.txt"]);
     advance(2_000).await;
     assert_eq!(*seen.borrow(), [["b.txt"], ["c.txt"]], "with no baseline, recovery emits");
+    watcher.stop();
+}
+
+/// Reads a real repository and changes it by the poll: `kept.txt` is written again after the second one.
+struct Rewritten {
+    git: Rc<GitService>,
+    polls: Cell<u32>,
+    file: String,
+}
+#[async_trait(?Send)]
+impl GitStatusReader for Rewritten {
+    async fn status(&self, cwd: &str) -> Result<GitStatusResponse> {
+        self.git.status(cwd).await
+    }
+}
+#[async_trait(?Send)]
+impl WatchedGit for Rewritten {
+    async fn content_stamp(&self, cwd: &str, files: &[GitFileChange]) -> Result<String> {
+        let stamp = self.git.content_stamp(cwd, files).await?;
+        self.polls.set(self.polls.get() + 1);
+        if self.polls.get() == 2 {
+            rt::fs::sync::write_file(&self.file, "three\n")?;
+        }
+        Ok(stamp)
+    }
+}
+
+/// watcher emits when a changed file is written again
+///
+/// (The poll interval passes for real: a paused clock would run out while git's processes work.)
+#[rt::test]
+async fn watcher_emits_when_a_changed_file_is_written_again() {
+    let dir = temp_repo().await;
+    let site = dir.join("site"); // below the repo's top directory
+    rt::fs::sync::mkdir(&site, MkdirOptions::default()).unwrap();
+    dir.write("kept.txt", "two\n");
+    let reader = Rc::new(Rewritten { git: GitService::new(), polls: Cell::default(), file: dir.join("kept.txt") });
+    let changed: Deferred<Vec<String>> = Deferred::new();
+    let (announced, polled) = (changed.clone(), reader.clone());
+    let on_change: GitStatusChanged = Rc::new(move |_, status| {
+        assert_eq!(polled.polls.get(), 3, "nothing was written before");
+        announced.resolve(status.files.iter().map(|file| file.path.clone()).collect());
+    });
+    let watcher = GitWatcher::new(reader, on_change);
+    watcher.subscribe(&site);
+    assert_eq!(changed.promise().await, ["kept.txt"]);
     watcher.stop();
 }
 
