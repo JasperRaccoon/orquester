@@ -6,12 +6,10 @@
  *
  * `submit` clears the draft before a send leaves, so the draft cannot hold a
  * message that is on its way (a reload would resurrect it beside the post),
- * and a queued message lives in the thread store. Before this, a reload lost
- * both: a send came back only if its post had reached the host, and the queue
- * not at all. Now the thread store writes here as it sends and queues, and the
- * thread's first store after a reload takes what the previous page left for
- * its thread (`adoptOutboxLeftovers`): a send is re-posted under the SAME
- * `commandId` — the host's receipt makes a delivered one a no-op — or,
+ * and a queued message lives only in the thread store's memory. The thread
+ * store writes here as it sends and queues, and the thread's first store after
+ * a reload takes what the previous page left for its thread
+ * (`adoptOutboxLeftovers`): a send is re-posted under the SAME `commandId` — the host's receipt makes a delivered one a no-op — or,
  * past {@link OUTBOX_REPLAY_MAX_AGE_MS}, comes back to the draft; the queue
  * comes back as it was — held for the user's Send now when nobody has seen it
  * for {@link OUTBOX_QUEUE_ABSENCE_MAX_MS}.
@@ -66,7 +64,7 @@ import {
 import type { QueuedComposerMessage } from "../../../lib/agent-chat/contracts";
 
 /** The tab's `sessionStorage` key. */
-const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
+export const COMPOSER_OUTBOX_KEY = "orquester:agent-chat-outbox";
 
 /**
  * How long after its post a send may still be re-posted under its own

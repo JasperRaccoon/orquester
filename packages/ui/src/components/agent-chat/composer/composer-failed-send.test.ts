@@ -3,12 +3,10 @@
  * — whichever thread, if any, the composer that sent it shows by the
  * time it settles.
  *
- * The component is untestable here (no DOM), so the two things it contributes
- * at settle time are handed in: `liveThread`, the thread its live draft holds
- * (`null` once a project switch unmounted it), and `restoreLive`, its own
- * live restore. Everything else is the real thing: the composer bridge's
- * registry, the thread store's draft write and the persisted drafts in
- * (stubbed) `localStorage`.
+ * What the component contributes at settle time is handed in: `liveThread`,
+ * the thread its live draft holds (`null` once unmounted), and `restoreLive`,
+ * its own live restore. The composer bridge's registry, the thread store's
+ * draft write and the drafts in (stubbed) `localStorage` are the real ones.
  */
 
 import assert from "node:assert/strict";

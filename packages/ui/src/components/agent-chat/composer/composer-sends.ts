@@ -1,34 +1,16 @@
 /**
- * Which threads have a composer send in flight — kept OUTSIDE the
- * composer, because the send outlives it.
+ * Which threads have a composer send in flight. Module-level, because a post
+ * outlives both the composer that made it (a project switch unmounts it) and
+ * the thread store's generation (torn down 2 s after the unmount), while its
+ * retries go on: a remounted composer must still read "Sending", or the user
+ * sends the message again under a second `commandId`, which no receipt dedupes.
  *
- * `submit` clears the draft and posts the turn; the post settles whenever its
- * transport answers, retries included (`withCommandRetries` in the thread
- * store: the same `commandId`, backing off while the host restarts, and still
- * going after the store generation that posted it was torn down). A project
- * switch unmounts the composer meanwhile, and the composer that shows the
- * thread when its tab comes back is a new instance: a "sending" flag in
- * component state started out `false` there, and the user could send the same
- * message again — a second `commandId`, which no receipt dedupes, and a
- * duplicate turn.
+ * A send registers under the thread it left FROM, and nothing clears an entry
+ * but its own settle — not an unmount, not a tab close. In memory only: a
+ * reload goes through the tab's outbox (`composer-outbox.ts`), and the thread
+ * store that re-posts a send from it opens an entry here again.
  *
- * So every send registers here under the thread it left FROM, and settles its
- * OWN entry — never the thread's, never another thread's. A thread is sending
- * while any of its entries is open; every reader of it (the send button and
- * Enter, the rewind picker and "Rewind to here", the account chip) reads that.
- *
- * Module-level, like the composer bridge's handles and the dismissed error
- * banners, because it must outlive the thread store's generation too: that is
- * torn down 2 s after the tab unmounts, while the post keeps running. In
- * memory only — what survives a reload is the tab's outbox
- * (`composer-outbox.ts`), and the thread store that picks a send up from it
- * after the reload opens an entry here for its re-post, so the thread reads
- * "Sending" again until that settles. Nothing clears an entry but its own
- * settle — not an unmount, not a tab close (a project switch unmounts too).
- *
- * Beside it, the same kind of marker for the thread's QUEUED sends
- * ({@link beginQueuedSend}): the queue sends one message at a time, and the
- * one on its way may belong to a store generation that is already gone.
+ * {@link beginQueuedSend} is the same kind of marker for QUEUED sends.
  */
 
 /**

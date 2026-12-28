@@ -1,14 +1,8 @@
 /**
- * `[Image #N]` placeholders (addendum, owner request 2026-09-22).
- *
- * The Claude Code CLI writes `[Image #N]` into the prompt where an image was
- * pasted, so the user can say "this one is x: [Image #1], this one is y:
- * [Image #2]". The chat composer showed images only as chips, with no way to
- * name one in the text. Images are numbered by their position among the
- * staged image attachments (1-based, the order the adapters send them), the
- * placeholder is inserted at the caret when an image is staged, and removing
- * an image drops its placeholder and renumbers the later ones — the CLI
- * leaves stale numbers behind; we do not.
+ * `[Image #N]` placeholders: N is the image's 1-based position among the staged
+ * images, the order the adapters send them. One is inserted at the caret when
+ * an image is staged; removing the image drops its placeholder and renumbers
+ * the later ones, where the Claude CLI leaves stale numbers behind.
  */
 
 const PLACEHOLDER = /\[Image #(\d+)\]/g;
