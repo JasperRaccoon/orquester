@@ -15,7 +15,6 @@ import type { DesktopActionLogResponse } from "@orquester/api";
 import {
   appendDesktopAction,
   EMPTY_DESKTOP_RING,
-  mergeDesktopActionLog,
   parseDesktopActionEvent,
   parseDesktopActionLog,
   replaceDesktopActionLog,
@@ -77,7 +76,7 @@ export function loadDesktopActionLog(api: DesktopActionsApi, desktopId: string, 
       (err: unknown) => {
         if (taken !== generation) return;
         // Remembered as loaded so an older daemon is not asked again on every mount.
-        writeRing(desktopId, mergeDesktopActionLog(ringOf(desktopId), []));
+        writeRing(desktopId, { ...ringOf(desktopId), loaded: true });
         throw err;
       }
     )

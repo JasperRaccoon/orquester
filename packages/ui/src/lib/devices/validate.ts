@@ -298,7 +298,6 @@ export function sanitizeDevicesState(value: unknown): DevicesStateResponse | nul
   };
 }
 
-/** `{hosts}` (a route answer or a `devices.hosts` event). */
 /** A lease's port forwards (`deviceRoutes.forwards` answers); null when the answer is no list. */
 export function sanitizeForwardsResponse(value: unknown): DevicePortForward[] | null {
   if (!isRecord(value)) return null;
@@ -308,6 +307,7 @@ export function sanitizeForwardsResponse(value: unknown): DevicePortForward[] | 
   );
 }
 
+/** `{hosts}` (a route answer or a `devices.hosts` event). */
 export function sanitizeHostsPayload(value: unknown): DeviceHostSummary[] | null {
   return isRecord(value) ? listOf(value.hosts, sanitizeDeviceHost) : null;
 }

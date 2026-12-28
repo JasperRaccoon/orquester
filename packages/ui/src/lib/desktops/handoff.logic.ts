@@ -263,14 +263,6 @@ export function appendDesktopAction(ring: DesktopActionRing, entry: DesktopActio
   return { ...ring, entries, liveIds, unseen: viewing ? 0 : Math.min(DESKTOP_ACTION_LOG_LIMIT, ring.unseen + 1) };
 }
 
-/** The daemon's log merged in (history: it never counts as unseen). */
-export function mergeDesktopActionLog(ring: DesktopActionRing, loaded: readonly DesktopActionEntry[]): DesktopActionRing {
-  const ids = new Set(ring.entries.map((entry) => entry.id));
-  const fresh = loaded.filter((entry) => !ids.has(entry.id));
-  const entries = fresh.length === 0 ? ring.entries : [...ring.entries, ...fresh].sort(byTime).slice(-DESKTOP_ACTION_LOG_LIMIT);
-  return { ...ring, entries, loaded: true };
-}
-
 /**
  * The daemon's log in place of the ring's history: entries the ring held when the request went out
  * (`asked`) are the daemon's to keep or drop (a restarted daemon has none), and only what arrived

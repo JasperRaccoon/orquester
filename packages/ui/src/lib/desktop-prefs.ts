@@ -100,11 +100,7 @@ function sanitizeDesktopPrefs(raw: unknown, coarsePointer: boolean): DesktopPref
 }
 
 function coarsePointer(): boolean {
-  try {
-    return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-  } catch {
-    return false;
-  }
+  return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 }
 
 function storage(): Storage | null {

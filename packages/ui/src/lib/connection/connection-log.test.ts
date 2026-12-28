@@ -40,8 +40,8 @@ describe("connection log", () => {
 
   it("a connect clears the explanation, keeps the history, and restarts the WebSocket count", () => {
     recordConnectionFailure({ kind: "refused", detail: "x", at: 1 });
-    noteWsClosed(WS, 1006, 2);
-    noteWsClosed(WS, 1006, 3);
+    noteWsClosed(WS, 1006);
+    noteWsClosed(WS, 1006);
     assert.equal(getConnectionLog().ws[WS]?.failures, 2);
     noteConnected(4);
     const log = getConnectionLog();
@@ -50,10 +50,9 @@ describe("connection log", () => {
     assert.equal(log.connectedAt, 4);
     assert.equal(log.ws[WS]?.failures, 0);
     assert.equal(log.ws[WS]?.lastCloseCode, 1006);
-    noteWsClosed(WS, 1006, 5);
-    noteWsOpened(WS, 6);
+    noteWsClosed(WS, 1006);
+    noteWsOpened(WS);
     assert.equal(getConnectionLog().ws[WS]?.failures, 0);
-    assert.equal(getConnectionLog().ws[WS]?.lastOpenAt, 6);
   });
 
   it("records what the daemon says about itself", () => {

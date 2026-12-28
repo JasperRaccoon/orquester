@@ -114,12 +114,6 @@ export class JitterBuffer {
     const frames = planes[0]?.length ?? 0;
     if (frames === 0) return;
     this.packetFrames = frames;
-    if (frames > this.capacity) {
-      // Absurdly large packet: keep only its newest part.
-      const start = frames - this.capacity;
-      this.push(planes.map((plane) => plane.subarray(start)));
-      return;
-    }
     const overflow = this.size + frames - this.capacity;
     if (overflow > 0) {
       this.cancelDrop();

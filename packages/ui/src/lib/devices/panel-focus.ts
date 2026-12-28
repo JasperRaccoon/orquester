@@ -49,11 +49,7 @@ export function resetDevicePanelFocus(): void {
 }
 
 function phoneViewport(): boolean {
-  try {
-    return typeof window !== "undefined" && typeof window.matchMedia === "function" && !window.matchMedia("(min-width: 768px)").matches;
-  } catch {
-    return false;
-  }
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && !window.matchMedia("(min-width: 768px)").matches;
 }
 
 /**
