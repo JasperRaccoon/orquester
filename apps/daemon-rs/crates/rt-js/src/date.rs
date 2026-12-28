@@ -236,7 +236,7 @@ impl Date {
     }
 }
 fn signed_year(y: i64) -> String {
-    if y < 0 { format!("-{:06}", -y) } else { format!("{y:04}") }
+    format!("{}{:04}", if y < 0 { "-" } else { "" }, y.abs())
 }
 /// ICU's name of the local zone for the common ones, the C library's abbreviation otherwise.
 fn zone_name(secs: i64, offset: i64) -> String {

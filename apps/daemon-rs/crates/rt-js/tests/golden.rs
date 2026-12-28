@@ -261,9 +261,20 @@ fn dates_in_every_zone() {
         let d = date::Date::from_ms(i(&instants[k]));
         r.eq(|| "iso".into(), json!([d.to_iso_string().unwrap(), d.to_utc_string(), d.get_utc_day()]), row);
     }
+    let texts = [
+        ("UTC", -62_324_985_600_000, "Sun Jan 01 -0005 00:00:00 GMT+0000 (Coordinated Universal Time)"),
+        ("Europe/Madrid", 1_000_000_000_000, "Sun Sep 09 2001 03:46:40 GMT+0200 (Central European Summer Time)"),
+        ("America/New_York", 1_000_000_000_000, "Sat Sep 08 2001 21:46:40 GMT-0400 (Eastern Daylight Time)"),
+        ("Asia/Kolkata", 1_000_000_000_000, "Sun Sep 09 2001 07:16:40 GMT+0530 (India Standard Time)"),
+    ];
     for (zone, node) in g["byZone"].as_object().unwrap() {
         // SAFETY: no other test here reads the environment for its result while this one runs.
         unsafe { std::env::set_var("TZ", zone) };
+        // SAFETY: as above; `localtime_r` alone need not read a changed `TZ`.
+        unsafe { libc::tzset() };
+        for (_, ms, text) in texts.iter().filter(|(of, ..)| of == zone) {
+            r.eq(|| format!("String({ms}) in {zone}"), json!(date::Date::from_ms(*ms).to_js_string()), &json!(text));
+        }
         for (k, t) in strings.iter().enumerate() {
             let want = if zone == "UTC" { node["parse"][k].clone() } else {
                 rows(&node["parse"]).iter().find(|p| i(&p[0]) == k as i64).map_or_else(|| g["byZone"]["UTC"]["parse"][k].clone(), |p| p[1].clone())
