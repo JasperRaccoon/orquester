@@ -10,7 +10,10 @@ import { createElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 
-import { WhiteboardConflictError } from "../../lib/whiteboard";
+import type { FsUploadRequest } from "@orquester/api";
+import type { OrquesterProviderProps } from "../../context/orquester-context";
+import { ApiError } from "../../lib/api-client";
+import { WhiteboardConflictError, emptyWhiteboardFile } from "../../lib/whiteboard";
 import type { WhiteboardSync } from "./ExcalidrawBoard";
 
 interface EditorProps {
@@ -29,6 +32,8 @@ const STUB = `data:text/javascript,${encodeURIComponent(`
 // Loaded once the DOM globals exist and Excalidraw is replaced.
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
+let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
+let WhiteboardView: typeof import("./WhiteboardView").WhiteboardView;
 let ExcalidrawBoard: typeof import("./ExcalidrawBoard").default;
 
 let dom: JSDOM;
@@ -57,6 +62,8 @@ before(async () => {
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ default: ExcalidrawBoard } = await import("./ExcalidrawBoard"));
+  ({ OrquesterProvider } = await import("../../context/orquester-context"));
+  ({ WhiteboardView } = await import("./WhiteboardView"));
 });
 
 after(() => {
@@ -160,4 +167,60 @@ describe("a whiteboard's unsaved edits", () => {
     assert.deepEqual(saves, ["red:false", "white:true", "white:true"]);
     assert.equal(shown(), "");
   });
+});
+
+it("a save puts a deleted whiteboard back, and never replaces a file it could not read", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const scene = emptyWhiteboardFile();
+  let readable = true;
+  let exists = true;
+  const uploads: string[] = [];
+  const api = {
+    // The daemon answers 400 for any file it cannot read, a missing one included.
+    readFileBytes: async (path: string) => {
+      if (!readable) throw new ApiError(400, "GET", "/api/fs/raw", {}, { code: "FS_ERROR", message: `cannot read ${path}` });
+      return new TextEncoder().encode(scene).buffer;
+    },
+    uploadFsEntry: async (meta: FsUploadRequest) => {
+      uploads.push(`${meta.relativePath}:${meta.onConflict}`);
+      return { path: "", name: meta.relativePath, size: 0, ...(exists && meta.onConflict === "error" ? { conflict: true } : {}) };
+    }
+  };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const paint = (colour: string) =>
+    act(async () => {
+      stand.excalidrawProps!.onChange([], { viewBackgroundColor: colour }, {});
+      mock.timers.runAll();
+    });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(OrquesterProvider, {
+          runtime: "web",
+          useTitlebar: false,
+          api,
+          children: createElement(WhiteboardView, { path: "/w/p/b.excalidraw", title: "b", active: true })
+        } as unknown as OrquesterProviderProps)
+      )
+    );
+    await act(async () => new Promise((resolve) => setImmediate(resolve)));
+    await paint("white");
+
+    readable = false;
+    exists = false;
+    await paint("red");
+    assert.deepEqual(uploads, ["b.excalidraw:error"]);
+    assert.equal(document.body.textContent, "");
+
+    exists = true;
+    await paint("blue");
+    assert.deepEqual(uploads, ["b.excalidraw:error", "b.excalidraw:error"]);
+    assert.match(document.body.textContent!, /File changed elsewhere/);
+  } finally {
+    await act(async () => root.unmount());
+    document.body.innerHTML = "";
+    mock.timers.reset();
+  }
 });
