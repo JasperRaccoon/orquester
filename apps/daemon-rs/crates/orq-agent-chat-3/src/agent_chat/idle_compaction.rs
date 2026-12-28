@@ -41,21 +41,17 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A post the host could not take (restarting, daemon API not bound yet) is tried again after this.
-const DEFAULT_RETRY_MS: i64 = 15_000;
+const RETRY_MS: i64 = 15_000;
 
 /// The tab records the service reads ([`ChatSessionManager`]).
 pub trait IdleCompactionChat {
     fn get(&self, id: &str) -> Option<SessionSummary>;
-    fn list(&self) -> Vec<SessionSummary>;
     /// Only `closed` is listened to.
     fn lifecycle(&self) -> &SessionLifecycle;
 }
 impl IdleCompactionChat for ChatSessionManager {
     fn get(&self, id: &str) -> Option<SessionSummary> {
         ChatSessionManager::get(self, id)
-    }
-    fn list(&self) -> Vec<SessionSummary> {
-        ChatSessionManager::list(self, None)
     }
     fn lifecycle(&self) -> &SessionLifecycle {
         &self.lifecycle
@@ -77,8 +73,6 @@ pub struct IdleCompactionOptions {
     pub clock: Rc<dyn Clock>,
     /// `info`, `warn` and `error` are used; silent when `None`.
     pub logger: Option<Rc<dyn Logger>>,
-    /// 15 s when `None`.
-    pub retry_ms: Option<i64>,
 }
 
 /// The command id of a chat's idle compaction after `turn_id`: one per turn, whoever sends it.
@@ -295,7 +289,7 @@ impl ChatIdleCompaction {
         let api = self.api.borrow().clone();
         let Some(api) = api else {
             // Bound later: `attach_api` decides again; this wake covers a window that would close first.
-            self.wake_at(id, (now + self.retry_ms()).min(window.end_ms));
+            self.wake_at(id, (now + RETRY_MS).min(window.end_ms));
             return Ok(());
         };
         match self.post(&*api, id, &command_id, &window.turn_id).await {
@@ -306,15 +300,11 @@ impl ChatIdleCompaction {
                     logger.info(&format!("[idle-compaction] compacting an idle chat before its prompt cache expires {fields}"));
                 }
             }
-            PostOutcome::Unavailable if now + self.retry_ms() < window.end_ms => self.wake_at(id, now + self.retry_ms()),
+            PostOutcome::Unavailable if now + RETRY_MS < window.end_ms => self.wake_at(id, now + RETRY_MS),
             // Refused: the chat moved on or is busy. The poll's next change decides again.
             PostOutcome::Unavailable | PostOutcome::Refused => {}
         }
         Ok(())
-    }
-
-    fn retry_ms(&self) -> i64 {
-        self.opts.retry_ms.unwrap_or(DEFAULT_RETRY_MS)
     }
 
     async fn post(&self, api: &dyn DaemonApi, id: &str, command_id: &str, turn_id: &str) -> PostOutcome {

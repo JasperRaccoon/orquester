@@ -90,9 +90,6 @@ class FakeChat {
   get(id: string): SessionSummary | undefined {
     return this.tabs.get(id);
   }
-  list(): SessionSummary[] {
-    return [...this.tabs.values()];
-  }
   close(id: string): void {
     this.tabs.delete(id);
     this.lifecycle.emit("closed", { id });
@@ -150,8 +147,7 @@ function harness(opts: { prefs?: Partial<IdleCompactionPrefs>; clock?: FakeClock
     chat,
     prefs: async () => prefs,
     adapterOf: (refId) => (refId === "claude" ? "claude" : refId === "codex" ? "codex" : null),
-    clock,
-    retryMs: 15_000
+    clock
   });
   service.start();
   if (opts.attach !== false) service.attachApi(host);

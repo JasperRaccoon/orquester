@@ -15,7 +15,8 @@ use super::replies::{ReplyError, ReplyRouter, ReplyWaitOptions};
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_agent_chat_1::agent_chat::lineage::{LineageError, LineageErrorCode, LineageService};
-use orq_agent_chat_3::agent_chat::proxy_routes::{chat_error_status, pattern};
+use orq_agent_chat_3::agent_chat::proxy_routes::pattern;
+use orq_agent_host_orchestration_1::agent_host::orchestration::errors::status_for_code;
 use orq_api_5::api_pkg::{ForkSessionResponse, SessionLineageResponse};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentChatErrorCode, AgentChatErrorEnvelope, CallerPrincipal, MergeBackActionResponse, MergeBackResponse, ReplySubscriptionReleaseResponse,
@@ -64,7 +65,7 @@ pub struct LineageRouteDeps {
 }
 
 fn answer(reply: &Reply, code: AgentChatErrorCode, message: &str) -> rt::Result<Payload> {
-    reply.code(chat_error_status(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
+    reply.code(status_for_code(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
 }
 /// A refusal whose code is not on the closed list.
 fn answer_raw(reply: &Reply, status: i64, code: &str, message: &str) -> rt::Result<Payload> {
@@ -117,8 +118,7 @@ fn body_of(request: &Request) -> Value {
     request.body_value().filter(|body| !body.is_null()).unwrap_or_else(|| Value::Object(Map::new()))
 }
 
-/// The request's server-stamped principal (`principal.rs`): set by the principal hook on both apps; a request without one (the GUI, a local
-/// client, a build before the hook) is the user.
+/// The request's server-stamped principal (`register_principal_hook`); `None` only in a test app without the hook.
 pub fn principal_of(request: &Request) -> Option<CallerPrincipal> {
     request.get::<CallerPrincipal>("principal")
 }

@@ -78,6 +78,14 @@ function codeOf(error: unknown): AgentChatErrorCode {
     : "COMMAND_REJECTED";
 }
 
+function noChat(reply: FastifyReply): FastifyReply {
+  return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
+}
+
+function starting(reply: FastifyReply): FastifyReply {
+  return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
+}
+
 function refuse(reply: FastifyReply, error: unknown, fallback: string): FastifyReply {
   if (error instanceof LineageError && (error.code === "EXCHANGE_LIMIT" || error.code === TARGET_BUSY)) {
     return reply.code(409).send({ error: { code: error.code, message: error.message } });
@@ -92,12 +100,9 @@ function refuse(reply: FastifyReply, error: unknown, fallback: string): FastifyR
 
 const pattern = (path: string): string => decodeURIComponent(path);
 
-/**
- * The request's server-stamped principal (`principal.ts`): set by the principal hook on
- * both apps; a request without one — the GUI, a local client, a build before the hook — is the user.
- */
+/** The request's server-stamped principal (`registerPrincipalHook`); undefined only in a test app without the hook. */
 export function principalOf(request: FastifyRequest): CallerPrincipal | undefined {
-  return (request as unknown as { principal?: CallerPrincipal }).principal;
+  return request.principal;
 }
 
 /** An agent principal acting through a route about another session: refused (403). */
@@ -148,9 +153,7 @@ export function registerLineageRoutes(app: FastifyInstance, deps: LineageRouteDe
     pattern(agentChatRoutes.fork(":id")),
     async (request, reply): Promise<ForkSessionResponse | FastifyReply> => {
       const { id } = request.params;
-      if (!deps.isChatSession(id)) {
-        return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
-      }
+      if (!deps.isChatSession(id)) return noChat(reply);
       try {
         return await deps.fork(id, gateForkBody(request.body ?? {}, id, principalOf(request)));
       } catch (error) {
@@ -164,12 +167,8 @@ export function registerLineageRoutes(app: FastifyInstance, deps: LineageRouteDe
     async (request, reply): Promise<MergeBackResponse | FastifyReply> => {
       const { id } = request.params;
       const lineage = deps.lineage();
-      if (!deps.isChatSession(id)) {
-        return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
-      }
-      if (!lineage) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!deps.isChatSession(id)) return noChat(reply);
+      if (!lineage) return starting(reply);
       if (actsAsAnother(request, id)) return reply.code(403).send(NOT_AS_ANOTHER);
       try {
         return await lineage.mergeBack(id, request.body ?? {});
@@ -186,9 +185,7 @@ export function registerLineageRoutes(app: FastifyInstance, deps: LineageRouteDe
       const lineage = deps.lineage();
       // A pending merge outlives its fork's tab: the route serves any id the queue names,
       // and the service checks the merge belongs to it.
-      if (!lineage) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!lineage) return starting(reply);
       // Deliver now / Discard by the receiving chat or the other one of that entry (the service
       // checks which); an agent only as itself.
       if (actsAsAnother(request, id)) return reply.code(403).send(NOT_AS_ANOTHER);
@@ -205,12 +202,8 @@ export function registerLineageRoutes(app: FastifyInstance, deps: LineageRouteDe
     async (request, reply): Promise<SessionLineageResponse | FastifyReply> => {
       const { id } = request.params;
       const lineage = deps.lineage();
-      if (!deps.isChatSession(id)) {
-        return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
-      }
-      if (!lineage) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!deps.isChatSession(id)) return noChat(reply);
+      if (!lineage) return starting(reply);
       try {
         return lineage.view(id);
       } catch (error) {
@@ -245,13 +238,9 @@ export function registerReplySubscriptionRoutes(app: FastifyInstance, deps: Repl
     pattern(agentChatRoutes.replySubscriptions(":id")),
     async (request, reply): Promise<ReplySubscriptionResponse | FastifyReply> => {
       const { id } = request.params;
-      if (!deps.isChatSession(id)) {
-        return reply.code(404).send(envelope("THREAD_NOT_FOUND", "No chat session with that id."));
-      }
+      if (!deps.isChatSession(id)) return noChat(reply);
       const replies = deps.replies();
-      if (!replies) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!replies) return starting(reply);
       try {
         return await replies.subscribe(id, request.body, principalOf(request));
       } catch (error) {
@@ -265,9 +254,7 @@ export function registerReplySubscriptionRoutes(app: FastifyInstance, deps: Repl
     async (request, reply): Promise<ReplyWaitResponse | FastifyReply> => {
       const { id, subscriptionId } = request.params;
       const replies = deps.replies();
-      if (!replies) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!replies) return starting(reply);
       // The caller going away ends the wait as its timeout would (the reply then comes as a message).
       const gone = new AbortController();
       const onClose = (): void => {
@@ -290,9 +277,7 @@ export function registerReplySubscriptionRoutes(app: FastifyInstance, deps: Repl
     async (request, reply): Promise<{ released: boolean; state: string } | FastifyReply> => {
       const { id, subscriptionId } = request.params;
       const replies = deps.replies();
-      if (!replies) {
-        return reply.code(503).send(envelope("HOST_UNAVAILABLE", "Orquester is still starting. Try again in a moment."));
-      }
+      if (!replies) return starting(reply);
       try {
         return await replies.release(id, subscriptionId, principalOf(request));
       } catch (error) {

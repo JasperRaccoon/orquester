@@ -1,4 +1,5 @@
-//! Beyond the TS suite, which has no test of this route.
+//! Beyond the TS test of this route (service-profiles.test.ts, ported in orq-agent-chat-5 service_profiles_test.rs): the field limits,
+//! what is logged, and that a refused request resolves nothing.
 use super::*;
 use fastify::{FastifyOptions, Inject, InjectResponse};
 use rt::Error;

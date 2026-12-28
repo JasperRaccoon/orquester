@@ -45,12 +45,11 @@ import type { Clock } from "../workflows/contracts.ts";
 import { limitCommandId } from "./limit-recovery.ts";
 
 /** A post the host could not take (restarting, daemon API not bound yet) is tried again after this. */
-const DEFAULT_RETRY_MS = 15_000;
+const RETRY_MS = 15_000;
 
 /** The tab records the service reads (`ChatSessionManager`). */
 export interface IdleCompactionChat {
   get(id: string): SessionSummary | undefined;
-  list(): SessionSummary[];
   readonly lifecycle: Pick<EventEmitter, "on" | "off">;
 }
 
@@ -64,7 +63,6 @@ export interface IdleCompactionOptions {
   adapterOf(refId: string): AgentAdapterId | null;
   clock: Clock;
   logger?: { info?: (...args: unknown[]) => void; warn?: (...args: unknown[]) => void; error?: (...args: unknown[]) => void };
-  retryMs?: number;
 }
 
 /** The command id of a chat's idle compaction after `turnId`: one per turn, whoever sends it. */
@@ -105,10 +103,6 @@ export class ChatIdleCompaction {
   private readonly onClosed = ({ id }: { id: string }): void => this.forget(id);
 
   constructor(private readonly opts: IdleCompactionOptions) {}
-
-  private get retryMs(): number {
-    return this.opts.retryMs ?? DEFAULT_RETRY_MS;
-  }
 
   start(): void {
     if (this.started || this.stopped) return;
@@ -227,7 +221,7 @@ export class ChatIdleCompaction {
     }
     if (!this.api) {
       // Bound later: `attachApi` decides again; this wake covers a window that would close first.
-      this.wakeAt(id, Math.min(now + this.retryMs, window.endMs));
+      this.wakeAt(id, Math.min(now + RETRY_MS, window.endMs));
       return;
     }
     const outcome = await this.post(this.api, id, commandId, window.turnId);
@@ -239,8 +233,8 @@ export class ChatIdleCompaction {
       });
       return;
     }
-    if (outcome === "unavailable" && now + this.retryMs < window.endMs) {
-      this.wakeAt(id, now + this.retryMs);
+    if (outcome === "unavailable" && now + RETRY_MS < window.endMs) {
+      this.wakeAt(id, now + RETRY_MS);
     }
     // Refused: the chat moved on or is busy. The poll's next change decides again.
   }

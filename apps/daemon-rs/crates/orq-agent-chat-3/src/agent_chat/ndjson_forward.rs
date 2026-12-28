@@ -7,7 +7,7 @@
 //!   of the daemon compresses it (Caddy's `encode` skips `application/x-ndjson` and honours the stream's `no-transform`). So the daemon
 //!   gzips it for a client that asks (`Accept-Encoding`), flushing every write so a heartbeat or a live event is never held back for a
 //!   fuller deflate block;
-//! - **a faster heartbeat**: a `:hb` line every [`DAEMON_STREAM_HEARTBEAT_MS`] of silence, written only between two lines, so a client can
+//! - **a faster heartbeat**: a `:hb` line every [`AGENT_CHAT_DAEMON_HEARTBEAT_MS`] of silence, written only between two lines, so a client can
 //!   tell a dead link from a quiet thread sooner than the host's own 15 s cadence allows, and so bytes flow while the host is still folding
 //!   a cold thread.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AGENT_CHAT_DAEMON_HEARTBEAT_MS, AGENT_CHAT_HEARTBEAT_LINE};
@@ -18,9 +18,6 @@ use rt::zlib::{Zlib, ZlibOptions, constants, create_gzip};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
-
-/// How long a forwarded stream may stay silent before the daemon writes a `:hb` line.
-pub const DAEMON_STREAM_HEARTBEAT_MS: i64 = AGENT_CHAT_DAEMON_HEARTBEAT_MS;
 
 const NEWLINE: u8 = 0x0a;
 
