@@ -504,11 +504,12 @@ async fn a_claude_resync_leaves_an_unparsable_config_as_it_is() {
     base.write(".claude.json", json!({ "mcpServers": {} }).to_string());
     let acct = import(&svc, &claude_blob("t"), "L").await;
     let file = join(&[&svc.home_path("claude", &acct.id), ".claude.json"]);
-    let broken = r#"{"oauthAccount":{"emailAddress":"acct@x"},}"#;
-    write(&file, broken);
-    svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
-    assert_eq!(text(&file), broken);
-    assert_eq!(*warnings.0.borrow(), [format!("{file} could not be read as JSON, so it was left as it is.")]);
+    for broken in [r#"{"oauthAccount":{"emailAddress":"acct@x"},}"#, r#"["acct@x"]"#] {
+        write(&file, broken);
+        svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
+        assert_eq!(text(&file), broken);
+        assert_eq!(warnings.0.take(), [format!("{file} could not be read as a JSON object, so it was left as it is.")]);
+    }
 }
 
 /// resolveLaunchEnv shares Claude settings.json (symlink, replaces a stale real file)
@@ -1161,11 +1162,13 @@ async fn history_moves_across_filesystems() {
     let acct = import(&svc, &claude_blob("t"), "L").await;
     let own = join(&[&svc.home_path("claude", &acct.id), "projects"]);
     write(&join(&[&own, "P/s2.jsonl"]), "file");
+    sync::utimes(&join(&[&own, "P/s2.jsonl"]), 1_000, 1_000).unwrap();
     write(&join(&[&own, "Q/s3.jsonl"]), "dir");
 
     svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
     assert!(is_link(&own));
     assert_eq!(text(&shared("P/s2.jsonl")), "file");
+    assert_eq!(stat(&shared("P/s2.jsonl")).mtime_ms(), 1_000_000.0, "a conversation keeps its age");
     assert_eq!(text(&shared("Q/s3.jsonl")), "dir");
     assert_eq!(sorted(sync::readdir(&shared("")).unwrap()), ["P", "Q"]);
 }

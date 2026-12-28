@@ -834,14 +834,14 @@ impl AgentAccountsService {
         let Ok(sys) = read_json(&self.system_claude_config_file()).await else { return Ok(()) }; // no system config to seed from
         let home_file = join(&[home, ".claude.json"]);
         let existing = match fs::read_file_to_string(&home_file).await {
-            Ok(text) if str16::trim(&text).is_empty() => Ok(Value::Null),
-            Ok(text) => json::parse(&text),
-            Err(error) if error.code() == Some("ENOENT") => Ok(Value::Null), // first seed
-            Err(error) => Err(error),
+            Ok(text) if str16::trim(&text).is_empty() => Some(Value::Null),
+            Ok(text) => json::parse(&text).ok().filter(Value::is_object),
+            Err(error) if error.code() == Some("ENOENT") => Some(Value::Null), // first seed
+            Err(_) => None,
         };
         // It holds the account's identity: never seeded over, and the error is not logged, since a parser's quotes the file.
-        let Ok(existing) = existing else {
-            self.warn(&format!("{home_file} could not be read as JSON, so it was left as it is."));
+        let Some(existing) = existing else {
+            self.warn(&format!("{home_file} could not be read as a JSON object, so it was left as it is."));
             return Ok(());
         };
         let mut next = Map::new();
@@ -1277,7 +1277,7 @@ async fn move_entry(src: &str, dst: &str) -> Result<()> {
     // Copied beside `dst` first: a copy cut short under the final name would pass for the whole entry.
     let staged = format!("{dst}.{}.tmp", crypto::random_uuid());
     let copied = async {
-        fs::cp(src, &staged, CpOptions::new().recursive(true).verbatim_symlinks(true)).await?;
+        fs::cp(src, &staged, CpOptions::new().recursive(true).verbatim_symlinks(true).preserve_timestamps(true)).await?;
         if fs::lstat(dst).await.is_ok() {
             return Err(Error::new(format!("{dst} was created meanwhile")));
         }

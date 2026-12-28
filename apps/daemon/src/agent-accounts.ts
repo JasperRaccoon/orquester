@@ -764,12 +764,15 @@ export class AgentAccountsService {
     let existing: any = null;
     try {
       const text = await readFile(homeFile, "utf8");
-      if (text.trim() !== "") existing = JSON.parse(text);
+      if (text.trim() !== "") {
+        existing = JSON.parse(text);
+        if (!existing || typeof existing !== "object" || Array.isArray(existing)) throw new TypeError("not a JSON object");
+      }
     } catch (error) {
       // A missing file is the first seed. Anything else holds the account's identity: never seeded over, and
       // the error is not logged, since a parser's quotes the file.
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        this.opts.logger?.warn?.(`${homeFile} could not be read as JSON, so it was left as it is.`);
+        this.opts.logger?.warn?.(`${homeFile} could not be read as a JSON object, so it was left as it is.`);
         return;
       }
     }
@@ -1130,7 +1133,7 @@ async function moveEntry(src: string, dst: string): Promise<void> {
     // Copied beside `dst` first: a copy cut short under the final name would pass for the whole entry.
     const staged = `${dst}.${randomUUID()}.tmp`;
     try {
-      await cp(src, staged, { recursive: true, verbatimSymlinks: true });
+      await cp(src, staged, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
       if (await lstat(dst).catch(() => null)) {
         throw new Error(`${dst} was created meanwhile`);
       }

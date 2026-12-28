@@ -1,7 +1,7 @@
 import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { chmod, mkdtemp, readFile, stat, mkdir, writeFile, lstat, readlink, readdir, rm, symlink } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, stat, mkdir, writeFile, lstat, readlink, readdir, rm, symlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentAccountsService } from "./agent-accounts.ts";
 
@@ -394,11 +394,12 @@ test("Claude re-sync leaves an account's .claude.json that does not parse as it 
   await writeFile(join(base, ".claude.json"), JSON.stringify({ mcpServers: {} }));
   const acct = await svc.importAccount({ content: JSON.stringify({ claudeAiOauth: { accessToken: "t" } }), label: "L" });
   const file = join(svc.homePath("claude", acct.id), ".claude.json");
-  const broken = '{"oauthAccount":{"emailAddress":"acct@x"},}';
-  await writeFile(file, broken);
-  await svc.resolveLaunchEnv("claude", acct.id);
-  assert.equal(await readFile(file, "utf8"), broken);
-  assert.deepEqual(warnings, [`${file} could not be read as JSON, so it was left as it is.`]);
+  for (const broken of ['{"oauthAccount":{"emailAddress":"acct@x"},}', '["acct@x"]']) {
+    await writeFile(file, broken);
+    await svc.resolveLaunchEnv("claude", acct.id);
+    assert.equal(await readFile(file, "utf8"), broken);
+    assert.deepEqual(warnings.splice(0), [`${file} could not be read as a JSON object, so it was left as it is.`]);
+  }
 });
 
 test("resolveLaunchEnv shares Claude settings.json (symlink, replaces a stale real file)", async () => {
@@ -974,12 +975,14 @@ test("history moves into a shared store on another filesystem", async (t) => {
   const own = join(svc.homePath("claude", acct.id), "projects");
   await mkdir(join(own, "P"), { recursive: true });
   await writeFile(join(own, "P", "s2.jsonl"), "file");
+  await utimes(join(own, "P", "s2.jsonl"), 1_000, 1_000);
   await mkdir(join(own, "Q"));
   await writeFile(join(own, "Q", "s3.jsonl"), "dir");
 
   await svc.resolveLaunchEnv("claude", acct.id);
   assert.equal(await readlink(own), join(other, "projects"));
   assert.equal(await readFile(join(other, "projects", "P", "s2.jsonl"), "utf8"), "file");
+  assert.equal((await stat(join(other, "projects", "P", "s2.jsonl"))).mtimeMs, 1_000_000, "a conversation keeps its age");
   assert.equal(await readFile(join(other, "projects", "Q", "s3.jsonl"), "utf8"), "dir");
   assert.deepEqual((await readdir(join(other, "projects"))).sort(), ["P", "Q"]);
 });
