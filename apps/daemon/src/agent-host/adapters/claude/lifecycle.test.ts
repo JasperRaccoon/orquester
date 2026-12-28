@@ -310,7 +310,6 @@ function fakeChild(input: { stdout?: string; stderr?: string; code?: number }): 
     stdin: new EventEmitter() as unknown as ProviderChild["stdin"],
     stdout,
     stderr,
-    process: new EventEmitter() as unknown as ProviderChild["process"],
     exited,
     hasExited: () => false,
     exitReason: () => null,
@@ -2468,6 +2467,16 @@ describe("claude adapter — regressions", () => {
           event.type === "runtime.warning" && event.payload.message.includes("compacting")
       )
     );
+  });
+
+  it("a stop while the compaction is still being sent ends it", async () => {
+    const harness = await makeHarness();
+    await harness.adapter.startSession(START);
+    const compaction = assert.rejects(harness.adapter.compact(START.threadId), /no longer running/);
+    // Into the send, which then reads the skill directories: no turn is open yet.
+    for (let step = 0; step < 10; step += 1) await Promise.resolve();
+    await harness.adapter.interruptTurn(START.threadId);
+    await compaction;
   });
 
   it("a rewind during a live turn keeps the right number of turns", async () => {

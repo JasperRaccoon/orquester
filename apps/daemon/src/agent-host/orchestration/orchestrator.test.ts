@@ -1011,6 +1011,90 @@ describe("orchestrator — compaction", () => {
     await host.stop();
   });
 
+  for (const stop of ["interrupt", "session/stop"] as const) {
+    it(`${stop} during a compaction reaches the provider at once and cancels the queued message`, async () => {
+      const host = createTestHost();
+      const threadId = await host.createThread();
+      await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
+      await host.settle();
+      await host.orchestrator.ingestionSink(threadId, [
+        {
+          eventId: "settle",
+          threadId,
+          type: "thread.session-set",
+          payload: { session: { status: "ready", activeTurnId: null } },
+          occurredAt: host.clock.nowIso(),
+          commandId: null,
+          causationEventId: null,
+          metadata: {}
+        }
+      ]);
+      // The compaction ends only when the provider is stopped, as an error.
+      let asked: () => void = () => undefined;
+      const compacting = new Promise<void>((resolve) => (asked = resolve));
+      let end: (error: Error) => void = () => undefined;
+      host.adapter.compact = () => {
+        asked();
+        return new Promise<void>((_, reject) => (end = reject));
+      };
+      const reached = stop === "interrupt" ? "interruptTurn" : "stopSession";
+      const original = host.adapter[reached].bind(host.adapter);
+      host.adapter[reached] = async (id: string) => {
+        await original(id);
+        end(new Error("aborted"));
+      };
+
+      await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
+      await compacting;
+      await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "before the stop" });
+      await host.orchestrator.command(threadId, stop, { commandId: cmd() });
+      await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "after the stop" });
+      await host.settle();
+
+      const failures = activityEvents(host).filter((row) => row.activityKind === "provider.turn.start.failed");
+      assert.deepEqual(
+        failures.map((row) => (row.payload as { detail?: unknown }).detail),
+        ["Context compaction was interrupted. Send this message again to continue."]
+      );
+      const sends = host.adapter.calls.filter((call) => call.kind === "sendTurn");
+      assert.deepEqual(
+        sends.map((call) => (call.detail as { input: string }).input),
+        ["first", "after the stop"]
+      );
+      await host.stop();
+    });
+  }
+
+  it("a stop that comes before the provider was asked to compact leaves it unasked", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
+    await host.settle();
+    await host.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
+    await host.settle();
+    let starting: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => (starting = resolve));
+    let release: () => void = () => undefined;
+    const startGate = new Promise<void>((resolve) => (release = resolve));
+    const startSession = host.adapter.startSession.bind(host.adapter);
+    host.adapter.startSession = async (input) => {
+      starting();
+      await startGate;
+      return startSession(input);
+    };
+
+    await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
+    await started;
+    await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
+    release();
+    await host.settle();
+
+    assert.equal(host.adapter.calls.some((call) => call.kind === "compact"), false);
+    assert.equal(host.adapter.calls.filter((call) => call.kind === "interruptTurn").length, 1);
+    assert.equal((await snapshotRead(host, threadId)).head.session.status, "ready", "not left starting");
+    await host.stop();
+  });
+
   it("a /turn that is exactly /compact takes the host-native path", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -2241,6 +2325,43 @@ describe("orchestrator — answering a question", () => {
     );
     assert.ok(resolved, "the card closes through the same activity a dismissal writes");
     await host.stop();
+  });
+
+  it("a message-mode answer after a host restart keeps the thread in plan mode", async () => {
+    const first = createTestHost();
+    const threadId = await first.createThread();
+    await first.orchestrator.command(threadId, "turn", {
+      commandId: cmd(),
+      input: "plan it",
+      interactionMode: "plan"
+    });
+    await first.settle();
+    await openQuestion(first, "codex-async:t:3", { dismissible: true });
+    await first.orchestrator.ingestionSink(threadId, [
+      {
+        eventId: "settle",
+        threadId,
+        type: "thread.session-set",
+        payload: { session: { status: "ready", activeTurnId: null } },
+        occurredAt: first.clock.nowIso(),
+        commandId: null,
+        causationEventId: null,
+        metadata: {}
+      }
+    ]);
+    await first.stop();
+
+    const next = createTestHost({ store: first.store });
+    await next.orchestrator.command(threadId, "answer", {
+      commandId: cmd(),
+      requestId: "codex-async:t:3",
+      answers: { "Which branch?": "main" }
+    });
+    await next.settle();
+
+    assert.equal(next.adapter.lastTurn?.interactionMode, "plan");
+    assert.equal((await snapshotRead(next, threadId)).turns.at(-1)?.interactionMode, "plan");
+    await next.stop();
   });
 
   it("force-resolves a STRANDED native question when its turn ends — never a message-mode one", async () => {

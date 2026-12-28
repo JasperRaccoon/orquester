@@ -38,6 +38,7 @@ import {
   THREAD_SEARCH_MAX_RESULTS,
   applyDomainEvent,
   createEmptyThreadState,
+  currentInteractionMode,
   threadHeadOf,
   toThreadSnapshot,
   decodeHistoryCursor,
@@ -630,14 +631,9 @@ interface ThreadRuntime {
    * whole log, and this is the value the whole log gives.
    */
   logDerived: LogDerived;
-  compacting: boolean;
+  /** The compaction in flight, from its command until its effect has ended. */
+  compacting: RunningCompaction | null;
   queuedTurns: QueuedTurn[];
-  /**
-   * The interaction mode of the last `/turn` (client-local, re-sent
-   * with every turn). A message-mode answer starts or steers a turn without a
-   * body of its own, so it inherits this rather than inventing a mode.
-   */
-  lastInteractionMode: InteractionMode;
   bound: BoundSessionShape | null;
   watchdog: TurnWatchdog | null;
   subscribers: Set<ThreadSubscription>;
@@ -753,6 +749,15 @@ const FOLD_SNAPSHOT_EVENT_INTERVAL = 200;
  * every 200 events — that is a loop-stalling, disk-churning loop.
  */
 const FOLD_SNAPSHOT_MIN_INTERVAL_MS = 30_000;
+
+/** What a Stop needs of the compaction it ends (`enqueueStop`). */
+interface RunningCompaction {
+  /** Settles once the provider was asked to compact, or will not be. */
+  asked: Deferred<void>;
+  /** The Stops running beside the compaction's effect, which ends after them. */
+  stops: SerialQueue;
+  stopped: boolean;
+}
 
 /** `ThreadRuntime.logDerived`: the two derivations a fold snapshot carries in `extras`. */
 interface LogDerived {
@@ -1461,9 +1466,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // Nothing written yet by this runtime: the first write is never delayed.
       lastSnapshotAt: 0,
       logDerived: loaded.derived,
-      compacting: false,
+      compacting: null,
       queuedTurns: [],
-    lastInteractionMode: "default",
       bound: null,
       watchdog: null,
       subscribers: new Set(),
@@ -2877,23 +2881,55 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   const runEffect = (runtime: ThreadRuntime, task: () => Promise<void>): Promise<void> =>
+    trackEffect(runtime, runtime.effects.run(whileServed(runtime, task)));
+
+  /** The user's Stop, an interrupt or the session's end: {@link enqueueStop}, as an effect. */
+  const runStopEffect = (runtime: ThreadRuntime, stop: () => Promise<void>): Promise<void> =>
+    trackEffect(runtime, enqueueStop(runtime, whileServed(runtime, stop)));
+
+  const trackEffect = (runtime: ThreadRuntime, running: Promise<void>): Promise<void> =>
     // Counted in flight (host updates): a retiring host never releases a thread under it.
     ownership.track(
       runtime.id,
-      runtime.effects
-        .run(async () => {
-          // A timer or a late answer still holding a runtime this host let go of (released,
-          // deleted, replaced) runs nothing: no provider work for a thread it does not serve.
-          if (!servesRuntime(runtime)) {
-            logger.info("agent-host: dropping provider work of a thread this host no longer serves", { threadId: runtime.id });
-            return;
-          }
-          await task();
-        })
-        .catch((error: unknown) => {
-          logger.error(`agent-host: effect failed for ${runtime.id}`, error);
-        })
+      running.catch((error: unknown) => {
+        logger.error(`agent-host: effect failed for ${runtime.id}`, error);
+      })
     );
+
+  const whileServed = (runtime: ThreadRuntime, task: () => Promise<void>) => async (): Promise<void> => {
+    // A timer or a late answer still holding a runtime this host let go of (released,
+    // deleted, replaced) runs nothing: no provider work for a thread it does not serve.
+    if (!servesRuntime(runtime)) {
+      logger.info("agent-host: dropping provider work of a thread this host no longer serves", { threadId: runtime.id });
+      return;
+    }
+    await task();
+  };
+
+  /**
+   * A compaction holds the effect queue until the provider is done, minutes later, so a Stop
+   * runs beside it as soon as the provider was asked; without one it takes its turn on the queue.
+   * What the user queued before the Stop is cancelled; a message sent after it waits for both.
+   */
+  const enqueueStop = (runtime: ThreadRuntime, stop: () => Promise<void>): Promise<void> => {
+    const queued = runtime.queuedTurns;
+    runtime.queuedTurns = [];
+    const stopping = async (): Promise<void> => {
+      await cancelTurns(
+        runtime,
+        queued,
+        "Context compaction was interrupted. Send this message again to continue."
+      );
+      await stop();
+    };
+    const compaction = runtime.compacting;
+    if (compaction === null) return runtime.effects.run(stopping);
+    compaction.stopped = true;
+    return compaction.stops.run(async () => {
+      await compaction.asked.promise;
+      await stopping();
+    });
+  };
 
   /**
    * Host updates: this runtime is the one this host serves the thread with — still
@@ -3081,10 +3117,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
   };
 
-  const cancelQueuedTurns = async (runtime: ThreadRuntime, detail: string): Promise<void> => {
-    const queued = runtime.queuedTurns;
-    runtime.queuedTurns = [];
-    for (const turn of queued) {
+  const cancelTurns = async (
+    runtime: ThreadRuntime,
+    turns: readonly QueuedTurn[],
+    detail: string
+  ): Promise<void> => {
+    for (const turn of turns) {
       await appendActivity(runtime, {
         kind: "provider.turn.start.failed",
         summary: "Queued message was not sent",
@@ -3096,22 +3134,29 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   const drainQueuedTurns = async (runtime: ThreadRuntime): Promise<void> => {
     // Ordered replay, one awaited at a time (*T3: `ProviderCommandReactor.ts:327-370`*).
-    while (runtime.queuedTurns.length > 0 && !runtime.compacting) {
+    while (runtime.queuedTurns.length > 0 && runtime.compacting === null) {
       const turn = runtime.queuedTurns.shift();
       if (!turn) break;
       await sendTurnEffect(runtime, turn);
     }
   };
 
-  const compactEffect = async (runtime: ThreadRuntime, messageId: string): Promise<void> => {
+  const compactEffect = async (
+    runtime: ThreadRuntime,
+    messageId: string,
+    compaction: RunningCompaction
+  ): Promise<void> => {
     try {
-      await ensureSession(runtime, { pendingTurnStart: true });
-      const head = requireHead(runtime);
-      await adapterFor(head.adapter).compact(runtime.id);
-      runtime.compacting = false;
+      try {
+        await ensureSession(runtime, { pendingTurnStart: true });
+        await compactUnlessStopped(runtime, compaction);
+      } finally {
+        compaction.asked.resolve();
+        await compaction.stops.drain();
+        runtime.compacting = null;
+      }
       await drainQueuedTurns(runtime);
     } catch (error) {
-      runtime.compacting = false;
       await appendActivity(runtime, {
         kind: "provider.turn.start.failed",
         summary: "Context compaction failed",
@@ -3120,7 +3165,36 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       });
       // A queued message is never silently dropped and never sent into a
       // conversation that was not compacted.
-      await cancelQueuedTurns(runtime, COMPACTION_FAILED_MESSAGE);
+      const queued = runtime.queuedTurns;
+      runtime.queuedTurns = [];
+      await cancelTurns(runtime, queued, COMPACTION_FAILED_MESSAGE);
+    }
+  };
+
+  const compactUnlessStopped = async (
+    runtime: ThreadRuntime,
+    compaction: RunningCompaction
+  ): Promise<void> => {
+    if (compaction.stopped) {
+      // The provider is asked nothing, so no frame of its own settles the `starting`
+      // that `ensureSession` persisted.
+      const session = currentSession(runtime);
+      if (session.status === "starting") {
+        await persistSession(runtime, { ...session, status: "ready" });
+      }
+      return;
+    }
+    const compacting = adapterFor(requireHead(runtime).adapter).compact(runtime.id);
+    compaction.asked.resolve();
+    try {
+      await compacting;
+    } catch (error) {
+      if (!compaction.stopped) throw error;
+      // How the provider reports the Stop, not a failure of the compaction.
+      logger.info("agent-host: a stopped compaction ended", {
+        threadId: runtime.id,
+        error: describeFailure(error)
+      });
     }
   };
 
@@ -3312,10 +3386,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (releaseGoalHoldForUser(runtime)) {
       await saveHeadNow(runtime);
     }
-    await cancelQueuedTurns(
-      runtime,
-      "Context compaction was interrupted. Send this message again to continue."
-    );
     // Host updates: a continuation waiting to retry its start runs nothing
     // to interrupt — the Stop takes it back instead.
     if (await cancelWaitingContinuation(runtime)) return;
@@ -3709,7 +3779,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const session = currentSession(runtime);
     if (session.status === "starting") return false;
     if ((!allowSteer || session.activeTurnId === null) && (turnIsActive(runtime) || session.status === "running")) return false;
-    if (runtime.compacting || runtime.queuedTurns.length > 0) return false;
+    if (runtime.compacting !== null || runtime.queuedTurns.length > 0) return false;
     const pending = runtime.state.pending;
     return (pending?.approvals.length ?? 0) === 0 && (pending?.userInputs.length ?? 0) === 0;
   };
@@ -3760,7 +3830,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // A compaction in flight, or turns queued behind one, is named first — it
     // ends by itself, and a goal command waits for it too (the account-switch
     // gate names it first for the same reason).
-    if (runtime.compacting || runtime.queuedTurns.length > 0) {
+    if (runtime.compacting !== null || runtime.queuedTurns.length > 0) {
       throw compactionUnavailable(
         "Context compaction is unavailable while a provider turn is running."
       );
@@ -3800,8 +3870,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       schedule: () => {
         // Claimed synchronously, so a `/turn` committed a moment later is
         // queued rather than dispatched into an uncompacted conversation.
-        runtime.compacting = true;
-        void runEffect(runtime, () => compactEffect(runtime, messageId));
+        const compaction: RunningCompaction = {
+          asked: createDeferred<void>(),
+          stops: createSerialQueue(),
+          stopped: false
+        };
+        runtime.compacting = compaction;
+        void runEffect(runtime, () => compactEffect(runtime, messageId, compaction));
       }
     };
   };
@@ -3832,7 +3907,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       modelSelection: ModelSelection | undefined;
     }
   ): Decision => {
-    if (runtime.compacting || runtime.queuedTurns.length > 0) {
+    if (runtime.compacting !== null || runtime.queuedTurns.length > 0) {
       throw invalidCommand("Wait for the compaction to finish before changing the goal.");
     }
     const { input, command, context, modelSelection } = request;
@@ -3943,7 +4018,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         if ((body.ifIdle === true || allowSteer) && !threadReadyForDelivery(runtime, allowSteer)) {
           throw new TurnNotIdleRefusal();
         }
-        runtime.lastInteractionMode = interactionMode;
         const modelSelection =
           body.modelSelection === undefined
             ? undefined
@@ -4106,7 +4180,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             // and replayed in order afterwards, each awaited before the next is
             // dispatched and the original message id reused so the user sees
             // one bubble, not two.
-            if (runtime.compacting || runtime.queuedTurns.length > 0) {
+            if (runtime.compacting !== null || runtime.queuedTurns.length > 0) {
               runtime.queuedTurns.push(queuedTurn);
               return;
             }
@@ -4154,7 +4228,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         }
         return {
           events,
-          effect: () => interruptEffect(runtime, turnId, body.cascade === false)
+          schedule: () => {
+            const interrupt = () => interruptEffect(runtime, turnId, body.cascade === false);
+            // A Stop aimed at a turn that is over ends no compaction and cancels no message.
+            const stale = turnId !== undefined && turnId !== currentSession(runtime).activeTurnId;
+            void (stale ? runEffect(runtime, interrupt) : runStopEffect(runtime, interrupt));
+          }
         };
       }
 
@@ -4249,6 +4328,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             throw invalidCommand("An answer needs some text.");
           }
           const occurredAt = clock.nowIso();
+          // An answer has no mode of its own: it keeps the thread in the mode the log says it is in.
+          const interactionMode = currentInteractionMode({
+            head,
+            turns: runtime.state.turns ?? [],
+            items: runtime.state.items ?? []
+          });
           // Deterministic, like the activity's own id (T3 mints
           // `async-answer:<requestId>` for both): a replayed command writes the
           // same message id rather than a duplicate.
@@ -4298,7 +4383,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
               buildEvent(
                 runtime.id,
                 "thread.turn-start-requested",
-                { turnId: null, messageId, interactionMode: runtime.lastInteractionMode },
+                { turnId: null, messageId, interactionMode },
                 { commandId, occurredAt }
               )
             );
@@ -4307,12 +4392,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             messageId,
             input: text,
             attachments,
-            interactionMode: runtime.lastInteractionMode
+            interactionMode
           };
           return {
             events,
             schedule: () => {
-              if (runtime.compacting || runtime.queuedTurns.length > 0) {
+              if (runtime.compacting !== null || runtime.queuedTurns.length > 0) {
                 runtime.queuedTurns.push(queuedTurn);
                 return;
               }
@@ -4661,7 +4746,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
               { commandId }
             )
           ],
-          effect: () => stopSessionInternal(runtime)
+          schedule: () => void runStopEffect(runtime, () => stopSessionInternal(runtime))
         };
       }
 
@@ -5555,7 +5640,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       hasUnsettledTurn: turnIsActive(runtime),
       pendingRequestCount: pending.approvals.length + pending.userInputs.length,
       queuedTurnCount: runtime.queuedTurns.length,
-      compacting: runtime.compacting,
+      compacting: runtime.compacting !== null,
       backgroundLive: liveness.liveness(runtime.id) !== null,
       // In the summary's sense: only a goal continuing NOW blocks
       // the switch. A stopped or errored session may switch — pausing a
@@ -5785,7 +5870,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // The host settles pending requests, stops the provider child, prunes
       // every checkpoint ref under the thread's prefix and removes the
       // directory. A closed tab whose record is gone is gone.
-      await runtime.effects.run(() => stopSessionInternal(runtime));
+      await enqueueStop(runtime, () => stopSessionInternal(runtime));
       if (head) {
         // One last frame for anything still watching this thread, before the
         // log it would replay from stops existing.
@@ -6524,7 +6609,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // The live facts a busy account switch decides by, which no
       // snapshot holds: a running compaction refuses it up front, and on an adapter that
       // continues goals by itself the Stop pauses an active goal the switch must resume.
-      const compacting = runtime.compacting || runtime.queuedTurns.length > 0;
+      const compacting = runtime.compacting !== null || runtime.queuedTurns.length > 0;
       const goalContinuesAcrossTurns = options.adapters.get(head.adapter)?.capabilities.goals?.continuesAcrossTurns === true;
       return {
         ...read,
@@ -9350,7 +9435,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       turnIsActive(runtime) ||
       session.status === "starting" ||
       session.status === "running" ||
-      runtime.compacting ||
+      runtime.compacting !== null ||
       runtime.queuedTurns.length > 0 ||
       runtime.historyBuffer !== null ||
       // An approval or a question waits for the user (`continuation-policy.ts`).

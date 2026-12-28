@@ -2173,6 +2173,10 @@ export class ClaudeSession {
       attachments: input.attachments,
       skills
     });
+    // A Stop beside this send may have closed the session meanwhile: a turn opened on it never settles.
+    if (this.closed) {
+      throw new Error("The Claude session is no longer running.");
+    }
 
     const turnId = steering?.turnId ?? this.options.context.ids.uuid();
     if (steering === undefined) {
