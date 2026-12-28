@@ -35,10 +35,7 @@ export interface DesktopNotificationRequest {
 /** A command from the native application menu that the UI carries out. */
 export type DesktopMenuAction = "open-settings";
 
-/**
- * The preload's bridge. Every member is optional: a packaged app can run a
- * newer renderer bundle against the preload it shipped with.
- */
+/** The desktop preload's bridge; the web host has none. */
 export interface DesktopHost {
   /** `process.platform` of the shell. */
   platform?: string;

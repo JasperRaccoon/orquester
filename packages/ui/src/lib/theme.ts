@@ -94,7 +94,7 @@ export function applyTheme(scheme: ColorScheme, mode: ResolvedMode): void {
   const triple = baseSurfaceTriple(root);
   if (triple) {
     syncThemeColorMeta(root, triple);
-    notifyHostBackground(tripleToHex(triple), mode);
+    notifyHostBackground(tripleToHex(triple));
   }
 }
 
@@ -168,16 +168,16 @@ function syncThemeColorMeta(root: HTMLElement, base: string): void {
  * web host injects no bridge and this is a silent no-op there.
  */
 interface DesktopThemeHost {
-  setWindowBackground?: (payload: { background: string; resolvedMode: ResolvedMode }) => void;
+  setWindowBackground?: (payload: { background: string }) => void;
 }
 
-function notifyHostBackground(background: string, mode: ResolvedMode): void {
+function notifyHostBackground(background: string): void {
   if (typeof window === "undefined") {
     return;
   }
   const host = (window as unknown as { orquesterDesktop?: DesktopThemeHost }).orquesterDesktop;
   try {
-    host?.setWindowBackground?.({ background, resolvedMode: mode });
+    host?.setWindowBackground?.({ background });
   } catch {
     /* host chrome is cosmetic — a bridge failure must never break theming */
   }
