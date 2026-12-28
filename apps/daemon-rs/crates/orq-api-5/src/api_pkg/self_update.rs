@@ -42,6 +42,9 @@ pub struct SelfUpdateRun {
     /// `remote-update.sh`'s exit code: 0 succeeded, 3 reverted to the previous release, other failed.
     #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
+    /// While `running`: GitHub is still building this version's daemon, and the updater waits for it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_for_build: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -111,6 +114,7 @@ pub fn parse_self_update_run(value: &Value) -> Option<SelfUpdateRun> {
         started_at: started_at.to_owned(),
         finished_at: text("finishedAt").filter(|at| !at.is_empty()).map(str::to_owned),
         exit_code: record.get("exitCode").and_then(Value::as_f64).filter(|code| code.fract() == 0.0).map(|code| code as i64),
+        waiting_for_build: state == SelfUpdateRunState::Running && record.get("waitingForBuild") == Some(&Value::Bool(true)),
     })
 }
 

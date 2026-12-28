@@ -14,8 +14,8 @@
 #   $REPO_DIR                 a symlink to the live release
 #   $PREVIOUS_LINK            a symlink to the release that was live before it (may be absent)
 # Update cycle: lock -> fetch -> the target release: a complete one is reused as is; otherwise it is
-# built in a fresh worktree beside the live one (pnpm install -> SPA build -> Rust + the daemon ->
-# Go + orq-agent (best-effort) -> voxl + gdu (best-effort) -> native-module guard -> chown ->
+# built in a fresh worktree beside the live one (pnpm install -> SPA build -> the daemon: GitHub's
+# build of it, or Rust and a compilation here -> Go + orq-agent (best-effort) -> voxl + gdu (best-effort) -> native-module guard -> chown ->
 # completion marker) -> warm-up of the TypeScript daemon, when that is what will run (best-effort)
 # -> version stamp -> host setup (public URL, web fallback, missing update tooling, units) -> sync
 # the Caddy site -> switch the link(s) -> restart -> health. A failed build changes nothing. If the new release never turns healthy, Caddy is restored and the link
@@ -419,6 +419,12 @@ runtime_of() { # <release dir>
 daemon_build="reused"
 build_daemon() { # <release dir>
   has_rust_sources "$1" || { daemon_build="skipped"; return 0; }
+  # The one GitHub built from this commit's sources, when there is one: no compiler is needed then.
+  if [ -f "$1/deploy/lib/prebuilt-daemon.mjs" ] \
+     && $SUDO env NODE_USE_ENV_PROXY=1 "$NODE_BIN" "$1/deploy/lib/prebuilt-daemon.mjs" install "$1" </dev/null 9<&- 8<&-; then
+    daemon_build="ok (built by GitHub)"
+    return 0
+  fi
   if ! (cd "$1" && $SUDO bash deploy/install-rust.sh </dev/null 9<&- 8<&-); then
     daemon_build="FAILED: Rust toolchain install (deploy/install-rust.sh)"
   elif ! (cd "$1" && $SUDO bash deploy/build-daemon.sh "$1" </dev/null 9<&- 8<&-); then

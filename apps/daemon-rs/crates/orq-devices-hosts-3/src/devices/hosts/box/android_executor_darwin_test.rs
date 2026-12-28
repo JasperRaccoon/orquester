@@ -70,6 +70,7 @@ impl Drop for Killed {
 
 /// starts a detached program in its own session without setsid
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn detached_program_leads_its_own_session() {
     let dir = rt::testing::temp_dir("orq-darwin-exec-");
     let link: Rc<dyn BoxConnection> = local_box_connection(LocalBoxConnectionOptions { box_id: Some("mac1".into()), ..Default::default() });

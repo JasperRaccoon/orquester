@@ -300,6 +300,7 @@ async fn a_taken_port_is_retried_once() {
 
 /// after voxl fails the stream is ready again after a cooldown; three failures in a few minutes stop that until Fast is chosen again
 #[rt::test(paused)]
+#[cfg_attr(target_os = "macos", ignore = "FSEvents takes real time, which the clock of this test does not wait for")]
 async fn a_failed_voxl_is_ready_again_after_a_cooldown() {
     const COOLDOWN: u64 = 30_000;
     let h = Harness::new(answers(working_voxl())).await;

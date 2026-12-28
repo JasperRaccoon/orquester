@@ -851,6 +851,32 @@ test("the Rust daemon is built in the new release before the switch, needs no wa
   assert.equal(daemonBuilds().length, 1);
 });
 
+test("a release GitHub built the daemon of is deployed without a toolchain; one it did not is compiled here", () => {
+  writeFileSync(
+    join(stubs, "bin", "node"),
+    `#!/usr/bin/env bash
+if [[ "$1" = */prebuilt-daemon.mjs ]]; then
+  [ "$2" = install ] && [ ! -f "$STUB_DIR/no-prebuilt" ] || exit 1
+  mkdir -p "$3/apps/daemon-rs/bin" && printf '#!/bin/sh\\n' > "$3/${DAEMON}" && chmod +x "$3/${DAEMON}"
+fi
+`
+  );
+  const files = { ...rustRelease, "deploy/lib/prebuilt-daemon.mjs": "" };
+  release("ok", "1.1.0", files);
+  const downloaded = deploy({ SUDO: join(stubs, "bin", "fake-sudo") });
+  assert.equal(downloaded.code, 0, downloaded.out + downloaded.err);
+  assert.match(downloaded.out, /^\[remote-update\] daemon=rust$/m);
+  assert.ok(!calls().includes("install-rust"));
+  assert.deepEqual(daemonBuilds(), []);
+
+  writeFileSync(join(stubs, "no-prebuilt"), "");
+  const next = release("ok", "1.2.0", files);
+  const compiled = deploy();
+  assert.equal(compiled.code, 0, compiled.out + compiled.err);
+  assert.equal(daemonBuilds().length, 1);
+  assert.equal(head(), next);
+});
+
 test("a Rust daemon that cannot be built fails the update with nothing switched", () => {
   const broken = release("ok", "1.1.0", rustRelease);
   for (const failure of ["fail-toolchain", "fail-daemon"]) {

@@ -413,6 +413,7 @@ async fn the_agents_step_installs_each_cli_once() {
 
 /// a Node.js install that fails fails the toolchain step and no other, on a rented box that tried libatomic too; the box is still ready
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn a_failed_node_install_fails_only_the_toolchain_step() {
     let box_home = temp_dir("orq-box-home-");
     let setup = Setup::new(|_| {}).await;

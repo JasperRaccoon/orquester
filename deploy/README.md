@@ -4,7 +4,7 @@ Server-config templates for running the orquester daemon on a VPS behind Caddy.
 Use the repository-root `./deploy.sh` for provisioning and deployment commands.
 
 - `orquester.service` → `/etc/systemd/system/orquester.service`
-  - Starts the live release's Rust daemon, or the TypeScript one (see [The daemon binary](#the-daemon-binary-rust-toolchain)).
+  - Starts the live release's Rust daemon, or the TypeScript one (see [The daemon binary](#the-daemon-binary)).
 - `orquester-update.service`, `orquester-update.path` → `/etc/systemd/system/`: self-update from
   the UI (see "Self-update" below); installed by `install-unit.sh`.
 - `daemon.env.example` → copy to `/etc/orquester/daemon.env` (chmod 600), fill the password.
@@ -23,8 +23,9 @@ Use the repository-root `./deploy.sh` for provisioning and deployment commands.
   First-time provisioning runs it, so any **new** VPS gets session dev tooling + scoped sudo out of
   the box. Idempotent — re-run to catch up an **existing** VPS, then `systemctl daemon-reload && systemctl restart orquester`.
 - `install-go.sh` → installs the pinned Go toolchain that builds `orq-agent` (see below); run as root.
-- `install-rust.sh`, `build-daemon.sh` → install the pinned Rust toolchain and build a release's daemon
-  with it (see [The daemon binary](#the-daemon-binary-rust-toolchain)); run as root.
+- `lib/prebuilt-daemon.mjs` → download the release's daemon, built by GitHub; else `install-rust.sh`,
+  `build-daemon.sh` → install the pinned Rust toolchain and build a release's daemon
+  with it (see [The daemon binary](#the-daemon-binary)); run as root.
 - `install-voxl.sh` → installs the pinned voxl H.264 desktop streamer (see below); run as root.
 - `install-gdu.sh` → installs the pinned gdu disk scanner for the Storage view (see below); run as root.
 - `install-unit.sh` → installs `orquester.service` (with `systemctl daemon-reload` when it changed)
@@ -201,7 +202,7 @@ any that fail (a Node upgrade, or binaries rebuilt for Electron), and fails the 
 service (re)starts if they still do not load. Run it by hand from the repo root the same way:
 `node scripts/ensure-node-native.mjs`.
 
-### The daemon binary (Rust toolchain)
+### The daemon binary
 
 The daemon is `apps/daemon-rs`, a Rust port of `apps/daemon` that reads and writes the same data. Each
 release carries its own binary, `apps/daemon-rs/bin/orquester-daemon` (~250 MB), so switching or
@@ -209,7 +210,7 @@ reverting a release switches the daemon with it. `apps/daemon` (TypeScript) stay
 
 | `orquester.service` starts | when |
 | --- | --- |
-| the release's Rust binary | it has one (every deploy builds it) |
+| the release's Rust binary | it has one (every deploy puts it there) |
 | the TypeScript daemon | the release has none (a rollback to one from before the binary) |
 | the TypeScript daemon | `/etc/orquester/daemon.env` has `ORQUESTER_DAEMON_RUNTIME=node` |
 
@@ -218,7 +219,21 @@ it and restart to return. No deploy is needed, and terminals and agent sessions 
 restart. `./deploy.sh verify` prints which one runs (`daemon=rust (…)` or `daemon=node`), and a deploy
 prints `daemon=` and `daemon-build=`.
 
-Provision and every deploy run, as root:
+Provision and every deploy take the binary from GitHub when it can be used, and compile it otherwise.
+
+**From GitHub.** `.github/workflows/daemon.yml` builds the daemon of each push to `main`, for x86_64 and
+arm64, and publishes it in the repository's `daemon-builds` release. `lib/prebuilt-daemon.mjs`
+downloads it, checks its signature, runs its `self-check` and puts it in the release; the host then needs
+no Rust toolchain. A build is named after the daemon's sources, so commits that leave them alone share
+one and have it at once. While GitHub is still building a commit, a deploy of it waits (40 minutes at
+most) with the running daemon untouched, and Settings → General says so. The signing key is a secret of
+the repository's `daemon-builds` environment, which only `main` can use; its public half is in
+`prebuilt-daemon.mjs`. To replace it: `openssl genpkey -algorithm ed25519`, set the secret
+`DAEMON_SIGNING_KEY` there, put the new public key in the script, and delete the release's old files.
+
+**Compiled on the host** when GitHub has no build for the commit (another branch, a failed workflow, an
+origin that is not on GitHub) or the build does not check out or run there. The deploy output says why.
+Provision and the deploy then run, as root:
 
 - `install-rust.sh`: a **pinned** Rust — currently **1.96.0** — in `/opt/orquester-tools/rust/<version>`,
   from static.rust-lang.org with its sha256 verified (~120 MB to download, ~600 MB installed), plus `gcc` and

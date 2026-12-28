@@ -25,6 +25,8 @@ export interface SelfUpdateRun {
   finishedAt?: string;
   /** `remote-update.sh`'s exit code: 0 succeeded, 3 reverted to the previous release, other failed. */
   exitCode?: number;
+  /** While `running`: GitHub is still building this version's daemon, and the updater waits for it. */
+  waitingForBuild?: true;
 }
 
 export interface SelfUpdateStatusResponse {
@@ -96,5 +98,6 @@ export function parseSelfUpdateRun(value: unknown): SelfUpdateRun | null {
   };
   if (typeof record.finishedAt === "string" && record.finishedAt) run.finishedAt = record.finishedAt;
   if (typeof record.exitCode === "number" && Number.isInteger(record.exitCode)) run.exitCode = record.exitCode;
+  if (run.state === "running" && record.waitingForBuild === true) run.waitingForBuild = true;
   return run;
 }

@@ -43,6 +43,7 @@ fn meminfo_mem_available_in_bytes() {
 
 /// processMatches: a live process is ours only with the appdir marker in its environment
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn process_matches_needs_the_appdir_marker() {
     let marker = |value: &str| ProcessMarker { key: "ANDROID_AVD_HOME".into(), value: value.into() };
     let mut env = rt::env::all();

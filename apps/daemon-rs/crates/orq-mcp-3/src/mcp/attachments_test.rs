@@ -212,6 +212,7 @@ fn open_files(s: &Sandbox) -> Vec<String> {
 
 /// "every file opened to validate an attachment is closed again, whatever the outcome"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn every_opened_file_is_closed_again() {
     let s = sandbox();
     let shot = || s.file("shot.png");

@@ -419,6 +419,7 @@ async fn assert_tailnet_joined(sandbox: &Sandbox, at_least: usize) {
 
 /// posixScript downloads with the bearer token via curl, joins the tailnet by key file, and execs orq-agent
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn posix_script_downloads_via_curl_and_joins_the_tailnet() {
     let daemon = start_fake_daemon().await;
     let sandbox = sandbox(None).await;
@@ -446,6 +447,7 @@ fn wget_tools() -> Option<Vec<&'static str>> {
 
 /// posixScript falls back to GNU wget and retries a failing daemon
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn posix_script_falls_back_to_wget_and_retries() {
     let Some(tools) = wget_tools() else { return };
     let daemon = start_fake_daemon().await;
@@ -461,6 +463,7 @@ async fn posix_script_falls_back_to_wget_and_retries() {
 
 /// the wget fallback never follows a redirect with the bearer token
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn the_wget_fallback_never_follows_a_redirect() {
     let Some(tools) = wget_tools() else { return };
     let daemon = start_fake_daemon().await;
@@ -477,6 +480,7 @@ async fn the_wget_fallback_never_follows_a_redirect() {
 
 /// containerCommand takes its secrets from env, unsets them and stays in the foreground
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn container_command_takes_its_secrets_from_env() {
     let daemon = start_fake_daemon().await;
     let sandbox = sandbox(None).await;
@@ -502,6 +506,7 @@ async fn write_token_file(sandbox: &Sandbox) -> String {
 
 /// the cloud-init script reads the token file written by write_files
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn the_cloud_init_script_reads_the_token_file() {
     let daemon = start_fake_daemon().await;
     let sandbox = sandbox(None).await;
@@ -531,6 +536,7 @@ async fn a_refused_token_stops_the_bootstrap() {
 
 /// stagedPosixScript joins the tailnet, fetches the second stage with the bearer token, and that starts orq-agent
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn staged_posix_script_fetches_the_second_stage() {
     let daemon = start_fake_daemon().await;
     daemon.fail_first.set(Some(502));
@@ -573,6 +579,7 @@ async fn staged_posix_script_stops_on_a_refused_token() {
 
 /// the container second stage runs from the first stage's environment and refuses to run without it
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn the_container_second_stage_needs_the_first_stages_environment() {
     let daemon = start_fake_daemon().await;
     let sandbox = sandbox(None).await;
@@ -591,6 +598,7 @@ async fn the_container_second_stage_needs_the_first_stages_environment() {
 
 /// the pairing script installs orq-agent for the user and runs install-service with the token in a 0600 file
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn the_pairing_script_installs_orq_agent_for_the_user() {
     let daemon = start_fake_daemon().await;
     let sandbox = sandbox(None).await;
@@ -617,6 +625,7 @@ async fn the_pairing_script_installs_orq_agent_for_the_user() {
 
 /// a pairing script made for macOS refuses to run on Linux and leaves no token behind
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn a_macos_pairing_script_refuses_to_run_on_linux() {
     let daemon = start_fake_daemon().await;
     let sandbox = sandbox(None).await;

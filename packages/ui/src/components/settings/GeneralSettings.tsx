@@ -209,10 +209,10 @@ interface FollowedUpdate {
   connectionId: string;
   request: FollowedRequest;
   /**
-   * "updating" and "stalled" (the host updater has not taken the request yet) keep polling; the
-   * others are final. "timedOut": nothing settled within {@link UPDATE_GIVE_UP_MS}.
+   * "updating", "waiting" (GitHub is still building the new version) and "stalled" (the host
+   * updater has not taken the request yet) keep polling; the others are final. "timedOut": nothing settled within {@link UPDATE_GIVE_UP_MS}.
    */
-  phase: "updating" | "stalled" | "failed" | "reverted" | "timedOut";
+  phase: "updating" | "waiting" | "stalled" | "failed" | "reverted" | "timedOut";
   /** Identifies one follow: a newer one (another request) ends the older one's poll. */
   token: object;
 }
@@ -255,7 +255,7 @@ const followUpdate = (connectionId: string, request: FollowedRequest): void => {
     current &&
     current.connectionId === connectionId &&
     current.request.requestedAt === request.requestedAt &&
-    (current.phase === "updating" || current.phase === "stalled")
+    (current.phase === "updating" || current.phase === "waiting" || current.phase === "stalled")
   ) {
     return;
   }
@@ -284,7 +284,7 @@ const followUpdate = (connectionId: string, request: FollowedRequest): void => {
     } else if (Date.now() >= giveUpAt) {
       settle("timedOut");
     } else {
-      settle(phase === "stalled" ? "stalled" : "updating");
+      settle(phase === "stalled" || phase === "waiting" ? phase : "updating");
       setTimeout(() => void poll(), UPDATE_POLL_MS);
     }
   };
@@ -374,12 +374,15 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
   };
 
   // Still waiting on the followed update (a stalled request included: it may yet be taken).
-  const updating = mine?.phase === "updating";
+  const waiting = mine?.phase === "waiting";
+  const updating = mine?.phase === "updating" || waiting;
   const stalled = mine?.phase === "stalled";
   if (missing || (!connected && !updating)) return null;
 
   let description: React.ReactNode;
-  if (updating) {
+  if (waiting) {
+    description = "GitHub is still building this version. The update continues by itself when it's ready; until then the server works as usual.";
+  } else if (updating) {
     description = "Updating… The server restarts and this page reloads when it's done.";
   } else if (stalled) {
     description = "Waiting for the server's updater to take the request… This page reloads when the update is done.";
@@ -405,8 +408,8 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
   const from = status?.current ?? null;
   // This client's followed update, or else what the server reports: a request its updater never
   // took, or the last run's failure while the server still runs the commit it started from.
-  const outcome: Exclude<FollowedUpdate["phase"], "updating"> | null =
-    mine && mine.phase !== "updating"
+  const outcome: Exclude<FollowedUpdate["phase"], "updating" | "waiting"> | null =
+    mine && mine.phase !== "updating" && mine.phase !== "waiting"
       ? mine.phase
       : !updating && status
         ? status.requestStalled
@@ -425,7 +428,7 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
       <SettingRow label="Updates" description={description}>
         {updating ? (
           <Badge tone="accent" icon={<ActivityPulse size={8} />}>
-            Updating
+            {waiting ? "Waiting" : "Updating"}
           </Badge>
         ) : (
           <div className="flex items-center gap-2">

@@ -1,0 +1,131 @@
+# Builds the daemon (apps/daemon-rs) for the servers, which download it instead of compiling it:
+# deploy/lib/prebuilt-daemon.mjs has the naming, the signature and the reading side. The files go to
+# the `daemon-builds` release. A commit whose daemon is already built ends after the first job.
+name: daemon
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One at a time, in order: a build starts from what the one before it compiled.
+concurrency:
+  group: daemon-builds
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      missing: ${{ steps.missing.outputs.missing }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          published="$(gh release view daemon-builds --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          missing=()
+          for target in "x64 ubuntu-24.04" "arm64 ubuntu-24.04-arm"; do
+            read -r arch runner <<<"$target"
+            name="$(node deploy/lib/prebuilt-daemon.mjs name . "$arch")"
+            grep -qxF "$name.json" <<<"$published" || missing+=("{\"name\":\"$name\",\"arch\":\"$arch\",\"runner\":\"$runner\"}")
+          done
+          echo "missing=[$(IFS=,; echo "${missing[*]}")]" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.missing != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.missing) }}
+    runs-on: ${{ matrix.runner }}
+    # The oldest system the servers run: the binary needs a C library at least as new as this one's.
+    container: ubuntu:22.04
+    timeout-minutes: 90
+    env:
+      WORK: /opt/orquester-build
+    steps:
+      - name: Tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl gcc git libc6-dev xz-utils zstd >/dev/null
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The checkout and build-daemon.sh's own tree are kept with cargo's output: cargo goes by the
+      # files' times, which a new checkout would change.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/orquester-build
+          key: daemon-${{ matrix.arch }}-${{ github.run_id }}
+          restore-keys: daemon-${{ matrix.arch }}-
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$WORK/repo"
+          git config --global --add safe.directory '*'
+          [ -d "$repo/.git" ] || { rm -rf "$WORK"; git init -q "$repo"; git -C "$repo" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
+          git -C "$repo" fetch -q --depth 1 origin "$GITHUB_SHA"
+          # The restored files have new inodes: git compares them by content once, or it would write them all again.
+          for tree in "$repo" "$WORK/daemon/src"; do git -C "$tree" update-index -q --refresh 2>/dev/null || true; done
+          git -C "$repo" checkout -q -f --detach "$GITHUB_SHA"
+          export RUST_ROOT=/opt/rust DAEMON_BUILD_DIR="$WORK/daemon"
+          bash "$repo/deploy/install-rust.sh"
+          bash "$repo/deploy/build-daemon.sh" "$repo"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/orquester-build
+          key: daemon-${{ matrix.arch }}-${{ github.run_id }}
+      - name: Compress
+        run: |
+          mkdir /tmp/out
+          zstd -q -19 -T0 "$WORK/repo/apps/daemon-rs/bin/orquester-daemon" -o "/tmp/out/${{ matrix.name }}.zst"
+          ls -l /tmp/out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: /tmp/out
+          compression-level: 0
+          retention-days: 1
+
+  # Apart from the build, so no crate's build script runs where the signing key and the write token are.
+  publish:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    environment: daemon-builds
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          pattern: orquester-daemon-*
+          merge-multiple: true
+      - name: Sign
+        env:
+          DAEMON_SIGNING_KEY: ${{ secrets.DAEMON_SIGNING_KEY }}
+        run: node deploy/lib/prebuilt-daemon.mjs sign out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view daemon-builds >/dev/null 2>&1 || gh release create daemon-builds --prerelease --title "Daemon builds" \
+            --notes "The daemon for the servers, built from main by the daemon workflow. ./deploy.sh and self-update download these; there is nothing to install by hand."
+          # The description last: a server takes a build once it is there.
+          gh release upload daemon-builds out/*.zst --clobber
+          gh release upload daemon-builds out/*.json --clobber
+          # The 30 newest stay. A server keeps the binary of every release it still has.
+          gh release view daemon-builds --json assets --jq '[.assets[] | select(.name | endswith(".json"))] | sort_by(.createdAt) | reverse | .[30:][].name' |
+            while read -r old; do
+              gh release delete-asset daemon-builds "$old" --yes
+              gh release delete-asset daemon-builds "${old%.json}.zst" --yes || true
+            done

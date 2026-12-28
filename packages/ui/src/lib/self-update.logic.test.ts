@@ -36,6 +36,13 @@ test("nextUpdatePhase keeps waiting while the daemon is down or this update has 
   assert.equal(nextUpdatePhase(REQUEST, status({ current: null })), "updating", "an unknown commit is not a new one");
 });
 
+test("nextUpdatePhase tells when this update waits for GitHub to finish the new version", () => {
+  const waitingForBuild = true as const;
+  assert.equal(nextUpdatePhase(REQUEST, status({ run: { ...run("running", FROM), waitingForBuild } })), "waiting");
+  const older = { ...run("running", FROM, "2026-11-13T09:59:59.000Z"), waitingForBuild };
+  assert.equal(nextUpdatePhase(REQUEST, status({ run: older })), "updating", "another update's record");
+});
+
 test("nextUpdatePhase is done once the server runs another commit or this update succeeded", () => {
   assert.equal(nextUpdatePhase(REQUEST, status({ current: NEW, behindBy: 0 })), "done");
   assert.equal(nextUpdatePhase(REQUEST, status({ run: run("succeeded", FROM) })), "done", "succeeded without a new commit");

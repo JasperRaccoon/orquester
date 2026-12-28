@@ -310,6 +310,7 @@ async fn a_work_that_ignores_sigterm_is_sigkilled_after_the_grace() {
 
 /// "a cancel kills the whole group, grandchildren included"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_cancel_kills_the_whole_group_grandchildren_included() {
     let sandbox = Sandbox::new();
     let pid_file = sandbox.root.join("attempt-1/grandchild.pid");
@@ -451,6 +452,7 @@ async fn a_restarted_daemon_adopts_a_running_attempt_and_reads_its_exit() {
 
 /// "isAlive refuses a recycled pid (starttime mismatch)"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn is_alive_refuses_a_recycled_pid() {
     let sandbox = Sandbox::new();
     let pid = rt::process::pid() as i64;

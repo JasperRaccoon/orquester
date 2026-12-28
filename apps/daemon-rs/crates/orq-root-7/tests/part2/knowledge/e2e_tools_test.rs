@@ -1280,7 +1280,9 @@ async fn a_graph_file_exported_on_one_server_imports_on_another_as_a_new_private
     let legal_linking = b.linking(legal_id);
     b.clock.advance(3 * 60_000).await;
     linked(&legal_linking, 1).await;
-    assert_last_run(&legal_linking, "full", 1);
+    // The first of its runs: within those minutes it may have linked its document once more, as below.
+    let first = to_value(&legal_linking.snapshot().recent_runs.last());
+    assert_eq!((&first["outcome"], &first["mode"], &first["entries"]), (&json!("ok"), &json!("full"), &json!(1)));
     b.knowledge.settled().await;
     assert_eq!(b.status(legal_id).await["concepts"], 1);
     // Meanwhile the first imported graph linked its new document once more with its neighbours as context, as any graph does: that document

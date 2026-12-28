@@ -220,7 +220,8 @@ async fn hands_the_cli_exactly_the_env_it_was_given() {
         let output = collect(&child.stdout);
         child.exited.clone().await;
         let output = buffer::to_utf8(&output.borrow());
-        let mut printed: Vec<&str> = output.trim().split('\n').collect();
+        // macOS's sh exports SHLVL even when it is told not to.
+        let mut printed: Vec<&str> = output.trim().split('\n').filter(|line| !cfg!(target_os = "macos") || *line != "SHLVL=0").collect();
         printed.sort();
         assert_eq!(printed, given);
     }

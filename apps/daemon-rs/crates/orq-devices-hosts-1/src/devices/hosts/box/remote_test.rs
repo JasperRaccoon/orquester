@@ -54,6 +54,7 @@ fn parses_the_probe() {
 
 /// box device host remote commands: runs the probe through a box connection
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn runs_the_probe_through_a_box_connection() {
     let connection = local_box_connection(LocalBoxConnectionOptions::default());
     let options = ExecRemoteOptions { timeout_ms: Some(30_000), ..Default::default() };

@@ -174,7 +174,7 @@ flowchart LR
 | `packages/config` | Appdir layout, defaults, zod schemas |
 | `packages/registry` | Static catalog of launchable shells/agents/IDEs/explorers/browsers |
 
-Packages import each other's TypeScript **source** directly, and `apps/daemon` runs via `tsx` without a build step. Deployed hosts and the packaged desktop app run its Rust port, [`apps/daemon-rs`](apps/daemon-rs/README.md), compiled by each deploy and by the desktop build.
+Packages import each other's TypeScript **source** directly, and `apps/daemon` runs via `tsx` without a build step. Deployed hosts and the packaged desktop app run its Rust port, [`apps/daemon-rs`](apps/daemon-rs/README.md), compiled by GitHub for each push to `main` (or by the deploy, when there is no such build) and by the desktop build.
 
 ---
 
@@ -222,7 +222,7 @@ cp deploy/targets.conf.example deploy/targets.conf   # define your host(s)
 
 What you get on the box:
 
-- **The Rust daemon**, compiled for each release before the switch. One line in `daemon.env` runs the TypeScript daemon instead, on the same data.
+- **The Rust daemon**, downloaded or compiled for each release before the switch. One line in `daemon.env` runs the TypeScript daemon instead, on the same data.
 - **systemd-hardened daemon** (`ProtectSystem=strict`, unprivileged user, read-only code in `/opt`) with `KillMode=process` — restarts and redeploys leave the tmux server and all your agent sessions running.
 - **Caddy** as the only public face: automatic Let's Encrypt TLS, HSTS, strict CSP, WebSocket upgrades; the daemon itself stays on loopback and `ufw` allows only 22 + 443.
 - **Post-deploy browser smoke test** that loads the deployed SPA headlessly — with clean *and* legacy localStorage fixtures — and fails the deploy on any page error.

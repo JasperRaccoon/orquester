@@ -517,6 +517,7 @@ async fn resources_reports_an_unmeasurable_volume_as_unknown() {
 
 /// "verifyProcessIdentity rejects a pid whose parent changed under us"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn verify_process_identity_rejects_a_pid_whose_parent_changed() {
     let sleeper = sleeper();
     let pid = pid_of(&sleeper);
@@ -535,6 +536,7 @@ async fn verify_process_identity_rejects_a_pid_whose_parent_changed() {
 
 /// "kill() refuses with a discriminating code, kills our own user's processes and never another user's"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn kill_refuses_with_a_code_and_kills_only_our_own_users_processes() {
     let status = service();
     assert_eq!(code_of(&status.term(0).await), Some(KillProcessErrorCode::InvalidPid));
@@ -573,6 +575,7 @@ async fn kill_refuses_with_a_code_and_kills_only_our_own_users_processes() {
 
 /// "kill() sends SIGKILL when asked, ending a process SIGTERM cannot, and refuses any other signal"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn kill_sends_sigkill_when_asked_and_refuses_any_other_signal() {
     let status = service();
     // The shell announces itself only once its trap is in place; the sleeps it runs inherit the ignored SIGTERM, so nothing in the subtree
@@ -600,6 +603,7 @@ async fn kill_sends_sigkill_when_asked_and_refuses_any_other_signal() {
 
 /// "a process carrying the agent host's launch marker is managed even as an orphan: listed, labelled, killable"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_marked_orphan_is_managed_listed_labelled_and_killable() {
     // What a provider CLI leaves behind when it dies with the host: a shell in a session of its own, with two children, reparented away from
     // every root; only its environment still says whose it is.
@@ -629,6 +633,7 @@ async fn a_marked_orphan_is_managed_listed_labelled_and_killable() {
 
 /// "a marked process whose parent still runs outside every root is no orphan: listed unmanaged, stoppable as our user's"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_marked_process_with_a_live_parent_outside_every_root_is_no_orphan() {
     // Only a process init adopted, or whose parent is gone, is what a provider CLI left behind; what such an orphan started comes with it, as
     // a descendant. A marked process whose parent is alive and none of ours (here an unmarked shell that set the marker on its child by hand)
@@ -652,6 +657,7 @@ async fn a_marked_process_with_a_live_parent_outside_every_root_is_no_orphan() {
 
 /// "kill() refuses a protectedPids entry and every process it runs under"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn kill_refuses_a_protected_pid_and_every_process_it_runs_under() {
     let guarded = sleeper();
     let guarded_gone = guarded.exited();
@@ -681,6 +687,7 @@ async fn kill_refuses_a_protected_pid_and_every_process_it_runs_under() {
 
 /// "processes() lists only our own tree unless the whole host is asked for"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn processes_lists_only_our_own_tree_unless_the_whole_host_is_asked_for() {
     let status = service();
     let tree = status.processes(SystemProcessesScope::Tree).await.processes;
@@ -698,6 +705,7 @@ fn began_now(started_at: Option<i64>) -> bool {
 
 /// "processes() lists the whole host, marks our tree managed and tags the daemon and agent host"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn processes_lists_the_whole_host_and_tags_the_daemon_and_agent_host() {
     let child = sleeper();
     let exited = child.exited();
@@ -737,6 +745,7 @@ async fn processes_lists_the_whole_host_and_tags_the_daemon_and_agent_host() {
 
 /// "processDetails() resolves our own exe and cwd, refuses a bad pid and reports a gone one"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn process_details_resolves_our_own_refuses_a_bad_pid_and_reports_a_gone_one() {
     let status = service();
     let ours = status.process_details(process::pid() as f64).await.expect("details");
@@ -758,6 +767,7 @@ async fn process_details_resolves_our_own_refuses_a_bad_pid_and_reports_a_gone_o
 
 /// "resources() reports host rates, load, uptime and identity"
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn resources_reports_host_rates_load_uptime_and_identity() {
     let resources = service().resources().await;
     assert!(resources.load_average.is_some());
@@ -774,6 +784,7 @@ async fn resources_reports_host_rates_load_uptime_and_identity() {
 
 /// Not in TS: a port this process listens on is listed as its own.
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn ports_attributes_a_listening_socket_to_its_process() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a socket");
     let port = i64::from(listener.local_addr().expect("its address").port());
