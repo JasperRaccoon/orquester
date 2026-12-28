@@ -361,7 +361,7 @@ import {
   autoCompactLimitsFor
 } from "@orquester/config";
 import { CHROMIUM_FAMILY_IDS, TEMPLATES } from "@orquester/registry";
-import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
+import { assertInsideFsRoot, FsSandboxError, renameTargetTaken } from "@orquester/config/fs";
 import fastifyStatic from "@fastify/static";
 import websocketPlugin from "@fastify/websocket";
 import { WebSocket as UpstreamWebSocket } from "ws";
@@ -3608,7 +3608,7 @@ export function createServer(
       reply.raw.on("close", onClose);
       try {
         const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await listProjectFiles(resolved.fsRoot, safe, {
+        return await listProjectFiles(safe, {
           includeIgnored: request.query.includeIgnored === "1",
           signal: abort.signal
         });
@@ -3937,9 +3937,9 @@ export function createServer(
   // realpathing the entry itself would follow a symlink and rename its target
   // (in the target's directory — pnpm's node_modules is full of such links),
   // and on a case-insensitive FS it folds a case-only rename ("Foo" → "foo")
-  // back to the on-disk casing, turning it into a silent no-op. The dev+ino
-  // comparison still lets a case-only rename of the same inode through while a
-  // real occupant is a 409. Sessions running inside a renamed dir are left
+  // back to the on-disk casing, turning it into a silent no-op.
+  // renameTargetTaken still lets a case-only rename of the same entry through
+  // while a real occupant is a 409. Sessions running inside a renamed dir are left
   // alone: their cwd follows the inode.
   app.post("/api/fs/rename", async (request, reply): Promise<{ ok: true } | void> => {
     const body = (request.body ?? {}) as Partial<FsRenameRequest>;
@@ -3967,9 +3967,8 @@ export function createServer(
       // by construction, so no second realpath (which would reintroduce the
       // symlink-follow and case-folding problems above).
       const target = join(parent, newName);
-      const sourceStat = await lstat(source); // ENOENT → FS_ERROR below
-      const existing = await lstat(target).catch(() => null);
-      if (existing && !(existing.dev === sourceStat.dev && existing.ino === sourceStat.ino)) {
+      // A missing source throws: FS_ERROR below.
+      if (await renameTargetTaken(source, target)) {
         return reply
           .code(409)
           .send({ code: "FS_EXISTS", message: `A file or folder named "${newName}" already exists.` });

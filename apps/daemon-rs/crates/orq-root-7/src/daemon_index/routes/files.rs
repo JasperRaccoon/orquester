@@ -7,7 +7,7 @@ use crate::daemon_index::uploads::{file_on_folder_path, list_files, place_exclus
 use fastify::{Payload, Reply, Request};
 use orq_api_5::api_pkg::{FsCapabilitiesResponse, FsReadResponse, FsUploadConflictKind, FsUploadResponse};
 use orq_boxes_remote_2::boxes::remote::fs::routes::{BoxFsRoutingDeps, register_box_fs_routing};
-use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
+use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root, rename_target_taken};
 use orq_root_2::archive::list_archive_entries;
 use orq_root_2::download::{send_file_download, send_folder_zip};
 use orq_root_2::search::{FsSearchError, ListProjectFilesOptions, SearchProjectFilesOptions, list_project_files, search_project_files};
@@ -121,7 +121,7 @@ async fn list_tree(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Re
     abortable(&reply, |signal| async move {
         let safe = checked(&ctx, &path).await?;
         let options = ListProjectFilesOptions { include_ignored: query.get("includeIgnored") == Some("1"), signal: Some(signal), ..Default::default() };
-        list_project_files(&ctx.resolved.fs_root(), &safe, options).await
+        list_project_files(&safe, options).await
     })
     .await
 }
@@ -296,8 +296,8 @@ async fn create(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
 /// keeps its inline editor open.
 ///
 /// The sandbox check realpaths the PARENT dir only, keeping the leaf literal: realpathing the entry itself would follow a symlink and rename
-/// its target, and on a case-insensitive FS it folds a case-only rename back to the on-disk casing, a silent no-op. The dev+ino comparison
-/// still lets a case-only rename of the same inode through while a real occupant is a 409. Sessions running inside a renamed dir are left
+/// its target, and on a case-insensitive FS it folds a case-only rename back to the on-disk casing, a silent no-op. `rename_target_taken`
+/// still lets a case-only rename of the same entry through while a real occupant is a 409. Sessions running inside a renamed dir are left
 /// alone: their cwd follows the inode.
 async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
@@ -323,10 +323,8 @@ async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
         // A single validated segment inside the sandboxed parent: inside the fs root by construction, so no second realpath (which would
         // reintroduce the symlink-follow and case-folding problems above).
         let target = join(&[&parent, new_name]);
-        let source_stat = fs::lstat(&source).await?;
-        if let Ok(existing) = fs::lstat(&target).await
-            && !(existing.dev == source_stat.dev && existing.ino == source_stat.ino)
-        {
+        // A missing source fails: FS_ERROR below.
+        if rename_target_taken(&source, &target).await? {
             return refuse(&reply, 409, "FS_EXISTS", &format!("A file or folder named \"{new_name}\" already exists.")).map(Some);
         }
         fs::rename(&source, &target).await?;

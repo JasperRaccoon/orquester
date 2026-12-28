@@ -170,7 +170,7 @@ pub struct ListProjectFilesOptions {
 ///
 /// Sources, fastest first: `rg --files`, then (hiding ignored files) `git ls-files`, then a breadth-first walk. When more than
 /// `max_files` files exist, non-ignored files are kept first and then the shallowest ones (byte order within a depth).
-pub async fn list_project_files(_fs_root: &str, root: &str, options: ListProjectFilesOptions) -> rt::Result<FsFilesResponse> {
+pub async fn list_project_files(root: &str, options: ListProjectFilesOptions) -> rt::Result<FsFilesResponse> {
     let use_rg = resolve_rg();
     let include_ignored = options.include_ignored;
     let SearchDeadline { signal, make_abort_error } = search_deadline(options.signal.as_ref());
@@ -412,11 +412,6 @@ impl NodeSearch {
             let Some(mut result) = result.filter(|_| !self.stop.get()) else { continue };
             let max = self.opts.max_results;
             let budget = max - self.total_matches.get();
-            if budget <= 0 {
-                self.limit_hit.set(true);
-                self.stop.set(true);
-                continue;
-            }
             if result.matches.len() as i64 > budget {
                 result.matches.truncate(budget as usize);
                 result.truncated = true;
@@ -589,7 +584,6 @@ pub async fn search_with_node(root: &str, opts: NodeSearchOpts) -> rt::Result<Fs
     }
     let active: Vec<Promise<()>> = search.active.borrow().values().cloned().collect();
     rt::promise::all_settled(active).await;
-    search.drain_commits();
     if let Some(error) = search.first_error.take() {
         return Err(error);
     }
@@ -1005,7 +999,7 @@ fn ripgrep_failure(code: Option<i64>, stderr: &str, field_by_glob: &HashMap<Stri
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CandidatePaths {
     pub paths: Vec<String>,
-    /// True when gathering stopped at [`FILE_LIST_SCAN_CEILING`].
+    /// True when gathering stopped early: at [`FILE_LIST_SCAN_CEILING`], or at the walk level that passed `max_files`.
     pub truncated: bool,
 }
 

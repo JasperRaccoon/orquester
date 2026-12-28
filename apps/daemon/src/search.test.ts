@@ -28,10 +28,10 @@ async function withoutRgOnPath<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-type ListOptions = NonNullable<Parameters<typeof listProjectFiles>[2]>;
+type ListOptions = NonNullable<Parameters<typeof listProjectFiles>[1]>;
 function listFiles(root: string, { engine, ...options }: ListOptions & { engine?: "node" | "rg" } = {}) {
-  if (engine !== "node") return listProjectFiles(root, root, options);
-  return withoutRgOnPath(() => withoutRipgrep.listProjectFiles(root, root, options));
+  if (engine !== "node") return listProjectFiles(root, options);
+  return withoutRgOnPath(() => withoutRipgrep.listProjectFiles(root, options));
 }
 
 type SearchOptions = Parameters<typeof searchWithInstalledTools>[2];
@@ -128,6 +128,16 @@ function rg(query: string, extra: Partial<Opts> = {}): Promise<FsSearchResponse>
 /** Find one file's result by relative path. */
 function fileOf(res: FsSearchResponse, path: string) {
   return res.files.find((f) => f.path === path);
+}
+
+/** The error of a refused call; the two module instances each have their own class. */
+async function refused(call: Promise<unknown>): Promise<FsSearchError> {
+  const error = await call.then(
+    () => assert.fail("the call was not refused"),
+    (reason: unknown) => reason
+  );
+  assert.ok(error instanceof FsSearchError || error instanceof withoutRipgrep.FsSearchError, String(error));
+  return error;
 }
 
 // --- literal offsets, column vs windowed start ---------------------------------
@@ -267,43 +277,21 @@ test("node: exclude removes matched files", async () => {
 });
 
 test("node: unbalanced brace is INVALID_GLOB on the include field", async () => {
-  await assert.rejects(
-    () => node("cat", { include: "*.{ts,tsx" }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.status, 400);
-      assert.equal(err.code, "INVALID_GLOB");
-      assert.equal(err.field, "include");
-      return true;
-    }
-  );
+  const error = await refused(node("cat", { include: "*.{ts,tsx" }));
+  assert.deepEqual([error.status, error.code, error.field], [400, "INVALID_GLOB", "include"]);
 });
 
 test("node: over-cap term count is INVALID_GLOB on the exclude field", async () => {
   const raw = Array.from({ length: 65 }, (_, i) => `f${i}.ts`).join(",");
-  await assert.rejects(
-    () => node("cat", { exclude: raw }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.code, "INVALID_GLOB");
-      assert.equal(err.field, "exclude");
-      return true;
-    }
-  );
+  const error = await refused(node("cat", { exclude: raw }));
+  assert.deepEqual([error.code, error.field], ["INVALID_GLOB", "exclude"]);
 });
 
 // --- regex mode ----------------------------------------------------------------
 
 test("node: regex mode is refused without ripgrep", async () => {
-  await assert.rejects(
-    () => node("c.t", { regex: true }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.code, "REGEX_UNSUPPORTED");
-      assert.equal(err.field, "query");
-      return true;
-    }
-  );
+  const error = await refused(node("c.t", { regex: true }));
+  assert.deepEqual([error.code, error.field], ["REGEX_UNSUPPORTED", "query"]);
 });
 
 // --- abort ---------------------------------------------------------------------
@@ -311,15 +299,8 @@ test("node: regex mode is refused without ripgrep", async () => {
 test("node: a pre-aborted signal rejects with REQUEST_ABORTED", async () => {
   const controller = new AbortController();
   controller.abort();
-  await assert.rejects(
-    () => node("cat", { signal: controller.signal }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.status, 499);
-      assert.equal(err.code, "REQUEST_ABORTED");
-      return true;
-    }
-  );
+  const error = await refused(node("cat", { signal: controller.signal }));
+  assert.deepEqual([error.status, error.code], [499, "REQUEST_ABORTED"]);
 });
 
 test("node: an abort fired mid-search never returns a success payload", async () => {
@@ -329,12 +310,8 @@ test("node: an abort fired mid-search never returns a success payload", async ()
   const controller = new AbortController();
   const promise = node("cat", { signal: controller.signal });
   controller.abort();
-  await assert.rejects(promise, (err: unknown) => {
-    assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-    assert.equal(err.status, 499);
-    assert.equal(err.code, "REQUEST_ABORTED");
-    return true;
-  });
+  const error = await refused(promise);
+  assert.deepEqual([error.status, error.code], [499, "REQUEST_ABORTED"]);
 });
 
 test("both engines: no empty file at the cap and totalMatches respects it", async () => {
@@ -357,10 +334,7 @@ test("both engines: no empty file at the cap and totalMatches respects it", asyn
 });
 
 test("node: empty query is rejected", async () => {
-  await assert.rejects(
-    () => searchProjectFiles(fsRoot, fsRoot, { query: "", engine: "node" }),
-    (err: unknown) => (err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError) && err.code === "INVALID_REQUEST"
-  );
+  assert.equal((await refused(searchProjectFiles(fsRoot, fsRoot, { query: "", engine: "node" }))).code, "INVALID_REQUEST");
 });
 
 // --- symlink cycles / duplicate traversal --------------------------------------
@@ -374,7 +348,7 @@ test("node: a symlink cycle (self -> .) is not followed and terminates fast", { 
     await writeFile(join(dir, "docs", "a.txt"), "needle here\n");
     await symlink(".", join(dir, "self"));
 
-    const list = await listProjectFiles(dir, dir, {});
+    const list = await listProjectFiles(dir);
     assert.deepEqual(list.files.map((f) => f.path), ["docs/a.txt"]); // exactly one entry
     assert.equal(list.truncated, false);
 
@@ -450,14 +424,7 @@ test("rg: regex mode matches", { skip: !rgAvailable }, async () => {
 });
 
 test("rg: a bad regex is a 400", { skip: !rgAvailable }, async () => {
-  await assert.rejects(
-    () => rg("(unclosed", { regex: true }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.status, 400);
-      return true;
-    }
-  );
+  assert.equal((await refused(rg("(unclosed", { regex: true }))).status, 400);
 });
 
 test("both engines: an unreadable file or directory is skipped, the other matches are kept", { skip: isWin || process.getuid?.() === 0 }, async () => {
@@ -503,13 +470,11 @@ test("rg: byte offsets become character offsets for a unicode line", { skip: !rg
   assert.equal(match.matchLength, 4);
 });
 
-// --- rg cap determinism + node parity (finding #1) -----------------------------
+// --- capped member order --------------------------------------------------------
 
 test("node: a capped mixed-case dir selects the byte-order prefix; rg keeps the budget", async () => {
-  // apple/Banana/cherry/Zebra each match once. Byte order (Banana < Zebra < apple <
-  // cherry) differs from localeCompare (apple < Banana < cherry < Zebra), so at a small
-  // cap the two orders would pick a DIFFERENT member set. Both walkers now sort by bytes
-  // (matching rg's `--sort path`), so the capped file set must be identical across engines.
+  // Byte order (Banana < Zebra < apple < cherry) differs from localeCompare order, so at a
+  // small cap the node engine must pick the byte-order prefix.
   const mixed = join(fsRoot, "mixed");
   const cap = 2;
   const n = await searchProjectFiles(fsRoot, mixed, { query: "cat", engine: "node", maxResults: cap });
@@ -528,7 +493,7 @@ test("node: a capped mixed-case dir selects the byte-order prefix; rg keeps the 
   }
 });
 
-// --- rg glob parity: literal brackets + field on parse failure (finding #4) -----
+// --- rg glob parity: literal brackets + field on parse failure ------------------
 
 test("both engines: a literal [ ] in an include matches a literal filename, not a class", async () => {
   // Our glob grammar has no `[]` classes — `file[1].ts` means the literal filename. rg
@@ -555,25 +520,10 @@ test("rg: a glob the node parser accepts but rg rejects is INVALID_GLOB carrying
   // A trailing backslash is a literal path char to our grammar but a dangling escape to
   // rg; it slips past the node parser and fails inside rg, exercising the stderr→field
   // mapping. The error must attribute the offending glob back to include vs exclude.
-  await assert.rejects(
-    () => rg("cat", { include: "foo\\" }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.status, 400);
-      assert.equal(err.code, "INVALID_GLOB");
-      assert.equal(err.field, "include");
-      return true;
-    }
-  );
-  await assert.rejects(
-    () => rg("cat", { exclude: "bar\\" }),
-    (err: unknown) => {
-      assert.ok((err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError));
-      assert.equal(err.code, "INVALID_GLOB");
-      assert.equal(err.field, "exclude");
-      return true;
-    }
-  );
+  const included = await refused(rg("cat", { include: "foo\\" }));
+  assert.deepEqual([included.status, included.code, included.field], [400, "INVALID_GLOB", "include"]);
+  const excluded = await refused(rg("cat", { exclude: "bar\\" }));
+  assert.deepEqual([excluded.code, excluded.field], ["INVALID_GLOB", "exclude"]);
 });
 
 // --- gitignore: hidden by default, included on request -------------------------
@@ -714,14 +664,7 @@ test("listing: a pre-aborted signal rejects with REQUEST_ABORTED", async () => {
   const controller = new AbortController();
   controller.abort();
   for (const engine of engineList()) {
-    await assert.rejects(
-      () => listFiles(fsRoot, { engine, signal: controller.signal }),
-      (err: unknown) => {
-        assert.ok(err instanceof FsSearchError || err instanceof withoutRipgrep.FsSearchError);
-        assert.equal(err.status, 499);
-        assert.equal(err.code, "REQUEST_ABORTED");
-        return true;
-      }
-    );
+    const error = await refused(listFiles(fsRoot, { engine, signal: controller.signal }));
+    assert.deepEqual([error.status, error.code], [499, "REQUEST_ABORTED"]);
   }
 });

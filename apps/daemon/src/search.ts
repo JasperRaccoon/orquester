@@ -15,7 +15,7 @@ import {
   parseGlobList
 } from "@orquester/config/glob";
 import { spawn } from "node:child_process";
-import { lstatSync, type Dirent } from "node:fs";
+import { lstatSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { lstat, open, readdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
@@ -96,7 +96,6 @@ export interface NodeSearchSource {
  * vendored, generated or worktree tree can't crowd the project's own files out.
  */
 export async function listProjectFiles(
-  _fsRoot: string,
   root: string,
   options: { maxFiles?: number | string; includeIgnored?: boolean; signal?: AbortSignal } = {}
 ): Promise<FsFilesResponse> {
@@ -353,11 +352,6 @@ export async function searchWithNode(root: string, opts: NodeSearchOpts): Promis
       commitSeq += 1;
       if (!result || stop) continue; // no matches, or budget already spent — drop
       const budget = opts.maxResults - totalMatches;
-      if (budget <= 0) {
-        limitHit = true;
-        stop = true;
-        continue;
-      }
       if (result.matches.length > budget) {
         result.matches = result.matches.slice(0, budget);
         result.truncated = true;
@@ -431,7 +425,6 @@ export async function searchWithNode(root: string, opts: NodeSearchOpts): Promis
     fail(error);
   }
   await Promise.allSettled([...active]);
-  drainCommits(); // flush any scans that settled out of order after the walk finished
   if (firstError !== null) throw firstError;
   // Final backstop: a request that aborted/timed-out just as the last scans settled
   // (nothing left to re-check it) must surface 499/504, never a success payload.
@@ -660,20 +653,13 @@ export function runRipgrep(
       }
       return checkedAllowed;
     };
-    // Glob ORDER: user includes, then user excludes, then the built-in `!.git`/
-    // `!node_modules` LAST. rg applies "later glob wins", so the built-ins always
-    // override any user glob (parity with the node walker, which cannot descend into
-    // SKIP_DIRS). This diverges from VS Code, where the user could re-include
-    // node_modules; here they cannot — a deliberate round-1 non-goal.
+    // Glob ORDER: user includes, user excludes, then the built-in `!.git`/`!node_modules`
+    // LAST. rg applies "later glob wins", so users cannot re-include SKIP_DIRS (parity
+    // with the node walker).
     if (opts.globs) {
       const emit = (pattern: CompiledPattern, negate: boolean): void => {
-        // Restore the root-anchor that `source` drops: a slash-less rg glob matches the
-        // basename at any depth, so an anchored `/keep.ts` would widen to `**/keep.ts`
-        // and diverge from the node matcher (which anchors). Prefixing `/` keeps rg's
-        // gitignore-style anchoring aligned with the node engine. Escape `[`/`]` so rg
-        // treats them as literals — our glob grammar has no `[]` classes, so `file[1].ts`
-        // must match a literal `file[1].ts` on BOTH engines (and `file[.ts` must not
-        // become an rg parse error). rg 14 escapes a bracket as its own one-char class.
+        // Restore the root anchor `source` drops: a slash-less rg glob matches the basename
+        // at any depth, so `/keep.ts` would widen to `**/keep.ts`.
         const body = escapeRgBrackets(pattern.source);
         const glob = `${negate ? "!" : ""}${pattern.anchored ? "/" : ""}${body}`;
         fieldByGlob.set(glob, pattern.field ?? "include");
@@ -699,7 +685,6 @@ export function runRipgrep(
     let stderrBuf = "";
     let settled = false;
     let searched = false;
-    let killedForLimit = false;
 
     const finishOk = () => {
       if (settled) return;
@@ -717,7 +702,6 @@ export function runRipgrep(
     };
 
     const onAbort = () => {
-      killedForLimit = false;
       child.kill();
       finishErr(opts.makeAbortError());
     };
@@ -761,7 +745,6 @@ export function runRipgrep(
           if (current.matches.length > 0) current.truncated = true;
           else current = null;
           limitHit = true;
-          killedForLimit = true;
           child.kill();
           finishOk();
           return;
@@ -804,10 +787,6 @@ export function runRipgrep(
 
     child.on("close", (code) => {
       if (settled) return;
-      if (killedForLimit) {
-        finishOk();
-        return;
-      }
       if (stdoutBuf.length > 0) handleLine(stdoutBuf);
       if (settled) return;
       // 0 = matches, 1 = no matches (both success); 2 = error. An unreadable file or directory
@@ -832,41 +811,6 @@ export function runRipgrep(
       finishErr(new FsSearchError(400, isRegexError ? "INVALID_REQUEST" : "FS_ERROR", tail));
     });
   });
-}
-
-/**
- * Classify one dirent of an already-inside-root directory into a directory to
- * descend or a regular file to process, preserving the sandbox invariant WITHOUT any
- * realpath chain (the walk hotspot).
- *
- * Symlinks are SKIPPED entirely — files and directories alike — matching ripgrep's
- * default (no `-L`), so the two engines see the identical file set. This is also the
- * sandbox guarantee (a symlink is the only dirent that could point outside the root)
- * AND the cycle guard: a self-referential link (`self -> .`) or an in-tree link
- * (`docs-link -> docs`) would otherwise re-walk the tree, re-emitting the same files
- * until the cap. A non-symlink child of an inside-root directory cannot escape the
- * root — its realpath is `realpath(dir)` joined with the name, still under the root —
- * so such dirents are trusted via `dirent.isFile()`/`isDirectory()` (no realpath,
- * files `stat`'d only for their size).
- */
-type DirentResolution =
-  | { kind: "dir"; dir: string }
-  | { kind: "file"; safePath: string; candidate: string; size: number }
-  | null;
-
-async function resolveDirent(dir: string, dirent: Dirent): Promise<DirentResolution> {
-  if (dirent.isSymbolicLink()) return null; // never follow symlinks (parity, sandbox, cycle guard)
-  if (dirent.isDirectory()) {
-    if (SKIP_DIRS.has(dirent.name)) return null;
-    return { kind: "dir", dir: join(dir, dirent.name) };
-  }
-  if (dirent.isFile()) {
-    const candidate = join(dir, dirent.name);
-    const info = await stat(candidate).catch(() => null); // regular file — stat only for size
-    if (!info) return null;
-    return { kind: "file", safePath: candidate, candidate, size: info.size };
-  }
-  return null; // fifo/socket/blockdev/etc.
 }
 
 /** The node engine's files: git's visible files when ignored ones are hidden, else a DFS walk. */
@@ -901,7 +845,12 @@ async function* listedFileEntries(
   }
 }
 
-/** Depth-first walk of every regular file under `dir`, siblings in byte order. */
+/**
+ * Depth-first walk of every regular file under `dir`, siblings in byte order.
+ *
+ * Symlinks are never followed: rg parity, sandbox guarantee (only a link can leave the
+ * root; any other child of an inside-root directory is still under it), cycle guard.
+ */
 async function* walkFileEntries(root: string, dir: string, checkAbort: () => void): AsyncGenerator<NodeFileEntry> {
   checkAbort();
   let dirents;
@@ -916,15 +865,18 @@ async function* walkFileEntries(root: string, dir: string, checkAbort: () => voi
 
   for (const dirent of dirents) {
     checkAbort();
-    const resolved = await resolveDirent(dir, dirent);
-    if (!resolved) continue;
-    if (resolved.kind === "dir") {
-      yield* walkFileEntries(root, resolved.dir, checkAbort);
+    if (dirent.isSymbolicLink()) continue;
+    const candidate = join(dir, dirent.name);
+    if (dirent.isDirectory()) {
+      if (!SKIP_DIRS.has(dirent.name)) yield* walkFileEntries(root, candidate, checkAbort);
       continue;
     }
-    const rel = relative(root, resolved.candidate);
+    if (!dirent.isFile()) continue;
+    const info = await stat(candidate).catch(() => null);
+    if (!info) continue;
+    const rel = relative(root, candidate);
     if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) continue;
-    yield { relPosix: rel.split(sep).join("/"), safePath: resolved.safePath, size: resolved.size };
+    yield { relPosix: rel.split(sep).join("/"), safePath: candidate, size: info.size };
   }
 }
 
@@ -933,7 +885,7 @@ async function* walkFileEntries(root: string, dir: string, checkAbort: () => voi
 /** Root-relative POSIX paths gathered for the listing, before selection and sizing. */
 export interface CandidatePaths {
   paths: string[];
-  /** True when gathering stopped at FILE_LIST_SCAN_CEILING. */
+  /** True when gathering stopped early: at FILE_LIST_SCAN_CEILING, or at the walk level that passed maxFiles. */
   truncated: boolean;
 }
 
@@ -1244,13 +1196,13 @@ export interface Matcher {
 // cannot be driven into catastrophic backtracking.
 const WORD_CHAR = /[\p{L}\p{M}\p{N}_]/u;
 
-/** The code point that STARTS at `index`, or null when out of range. */
+/** Whether the code point starting at `index` is a word character; false out of range. */
 function wordCharAt(line: string, index: number): boolean {
   if (index < 0 || index >= line.length) return false;
   return WORD_CHAR.test(String.fromCodePoint(line.codePointAt(index)!));
 }
 
-/** The code point ENDING just before `index` (surrogate-aware), or null at the start. */
+/** Whether the code point ending before `index` (surrogate-aware) is a word character; false at the start. */
 function wordCharBefore(line: string, index: number): boolean {
   if (index <= 0) return false;
   const low = line.charCodeAt(index - 1);
@@ -1345,10 +1297,7 @@ export function createMatcher(query: string, caseSensitive: boolean, wholeWord: 
       for (;;) {
         index = folded.indexOf(needle, index);
         if (index === -1) return out;
-        // Map the folded hit back to the original line's offsets before recording it.
-        // The START uses the source code point's start; the END uses the LAST matched
-        // folded unit's source-code-point END, so a boundary falling inside an expanded
-        // fold (İ → "i̇") snaps to the code point's end instead of collapsing to zero.
+        // Back to the original offsets (see foldLine).
         const start = startMap[index];
         const end = endMap[index + needle.length - 1];
         if (!wholeWord || isWordBoundary(line, start, end)) out.push({ start, end });

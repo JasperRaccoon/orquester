@@ -45,7 +45,7 @@ fn query(query: &str) -> SearchProjectFilesOptions {
     SearchProjectFilesOptions { query: query.to_owned(), ..Default::default() }
 }
 fn list(root: &str, engine: Engine, options: ListProjectFilesOptions) -> impl Future<Output = rt::Result<FsFilesResponse>> {
-    on_engine(engine, list_project_files(root, root, options))
+    on_engine(engine, list_project_files(root, options))
 }
 
 /// The searched tree, and the directory outside it a symlink in it points into.
@@ -323,7 +323,7 @@ async fn node_a_symlink_cycle_is_not_followed() {
     let dir = temp_dir("orq-cycle-");
     dir.write("docs/a.txt", "needle here\n");
     sync::symlink(".", &dir.join("self")).unwrap();
-    let list = list_project_files(dir.path(), dir.path(), ListProjectFilesOptions::default()).await.unwrap();
+    let list = list_project_files(dir.path(), ListProjectFilesOptions::default()).await.unwrap();
     assert_eq!(listed(&list), ["docs/a.txt"]);
     assert!(!list.truncated);
     let answer = search_in(dir.path(), dir.path(), Node, query("needle")).await.unwrap();
