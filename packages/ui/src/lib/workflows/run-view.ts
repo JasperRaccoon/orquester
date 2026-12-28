@@ -12,10 +12,8 @@ import {
   isLoopEdge,
   isRunActive,
   isTriggerType,
-  topologicalOrder,
   workflowHandleLabel,
   SYSTEM_ACCOUNT_ID,
-  WORKFLOW_NODE_CATEGORY,
   type AccountSelectionDecision,
   type AccountSkip,
   type AccountSkipReason,
@@ -26,25 +24,18 @@ import {
   type WorkflowBlockStatus,
   type WorkflowEdge,
   type WorkflowNode,
-  type WorkflowNodeCategory,
   type WorkflowNodeType,
   type WorkflowRunStatus,
   type WorkflowRunSummary,
   type WorkflowTriggerPayload
 } from "@orquester/api";
 
-import { formatDuration, runElapsedMs, runStatusLabel, type RunTone } from "./format";
+import { byNewest, formatDuration, parseTime, runElapsedMs, runStatusLabel, type RunTone } from "./format";
 import { displayOutline } from "./outline-display";
 
 // ---------------------------------------------------------------------------
 // Time
 // ---------------------------------------------------------------------------
-
-function parse(iso: string | null | undefined): number | null {
-  if (!iso) return null;
-  const time = Date.parse(iso);
-  return Number.isNaN(time) ? null : time;
-}
 
 const pad = (value: number): string => String(value).padStart(2, "0");
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -62,7 +53,7 @@ function startOfDay(time: number): number {
  * within the week, else "Oct 3 14:45". "" for no parseable time.
  */
 export function formatClock(iso: string | null | undefined, now: number): string {
-  const time = parse(iso);
+  const time = parseTime(iso);
   if (time === null) return "";
   const date = new Date(time);
   const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -94,10 +85,10 @@ export function blockElapsedMs(
   now: number
 ): number | null {
   if (!block) return null;
-  const start = parse(block.startedAt);
+  const start = parseTime(block.startedAt);
   if (start === null) return null;
   const live = isBlockLive(block.status);
-  const end = live ? now : parse(block.endedAt);
+  const end = live ? now : parseTime(block.endedAt);
   if (end === null) return null;
   return Math.max(0, end - start);
 }
@@ -147,17 +138,6 @@ export function blockStatusView(status: WorkflowBlockStatus): StatusView {
   return BLOCK_STATUS[status] ?? BLOCK_STATUS.pending;
 }
 
-const RUN_ICON: Record<WorkflowRunStatus, StatusIcon> = {
-  queued: "queued",
-  running: "running",
-  succeeded: "succeeded",
-  stopped: "stopped",
-  failed: "failed",
-  cancelled: "cancelled",
-  skipped: "skipped",
-  interrupted: "interrupted"
-};
-
 const RUN_TONE: Record<WorkflowRunStatus, RunTone> = {
   queued: "info",
   running: "info",
@@ -174,7 +154,7 @@ export function runStatusView(run: Pick<WorkflowRunSummary, "status" | "skipReas
   return {
     tone: RUN_TONE[run.status] ?? "neutral",
     label: runStatusLabel(run),
-    icon: RUN_ICON[run.status] ?? "pending",
+    icon: run.status,
     live: isRunActive(run.status)
   };
 }
@@ -335,14 +315,15 @@ export function hopReasonText(hop: Pick<AgentHop, "reason" | "resetsAt">, now: n
   return resets ? `${base} (resets ${resets})` : base;
 }
 
-/** How the block's latest hop stands, by the block's status. */
-function hopEnding(status: WorkflowBlockStatus | undefined, last: AgentHop): string {
-  switch (status) {
+/** How the block's latest hop stands, by the block's status and gate. */
+function hopEnding(block: { status?: WorkflowBlockStatus; gateId?: string }, last: AgentHop): string {
+  switch (block.status) {
     case "running":
     case "queued":
       return "working";
     case "waiting":
-      return "waiting for a reset";
+      // A loop that reached its limit asks the user.
+      return block.gateId ? "needs your decision" : "waiting for a reset";
     case "succeeded":
       return "finished";
     case "failed":
@@ -363,7 +344,7 @@ function hopEnding(status: WorkflowBlockStatus | undefined, last: AgentHop): str
  */
 export function hopsText(
   hops: readonly AgentHop[] | null | undefined,
-  options: { status?: WorkflowBlockStatus; now?: number } = {}
+  options: { status?: WorkflowBlockStatus; gateId?: string; now?: number } = {}
 ): string {
   if (!hops || hops.length === 0) return "";
   const now = options.now ?? Date.now();
@@ -377,7 +358,7 @@ export function hopsText(
     } else if (reason && options.status !== "running" && options.status !== "succeeded") {
       parts.push(reason);
     } else {
-      parts.push(hopEnding(options.status, hop));
+      parts.push(hopEnding(options, hop));
     }
   });
   return parts.join(" → ");
@@ -447,7 +428,7 @@ export function agentLiveLine(block: WorkflowBlockRun, now: number): string | nu
 /** A Wait block: "Waiting until 22:40 · 3h left". */
 export function waitLine(block: WorkflowBlockRun, now: number): string | null {
   if (block.status !== "waiting") return null;
-  const until = parse(block.waitingUntil);
+  const until = parseTime(block.waitingUntil);
   if (until === null) return "Waiting";
   const left = until - now;
   const clock = formatClock(block.waitingUntil, now);
@@ -472,7 +453,6 @@ export interface TimelineWorkflow {
 export interface TimelineRunState {
   status?: WorkflowRunStatus;
   blocks: Readonly<Record<string, WorkflowBlockRun>>;
-  deadEdges?: readonly string[];
   takenEdges?: readonly string[];
 }
 
@@ -483,22 +463,17 @@ export interface TimelineItem {
   nodeId: string;
   name: string;
   type: WorkflowNodeType;
-  category: WorkflowNodeCategory;
   isTrigger: boolean;
   /** Indentation, as in the Steps outline. */
   depth: number;
   /** The output of the parent this row hangs from, in words ("failure", "true", "case 1 · Big"), when it branches. */
   branchLabel?: string;
-  /** 1-based position among executable blocks in topological order (`null` for a cyclic definition). */
-  step: number | null;
-  total: number;
   status: WorkflowBlockStatus;
   view: StatusView;
   /** Never reached: the run ended before this block had a state. */
   notReached: boolean;
   attempt: number;
   startedAt?: string;
-  endedAt?: string;
   durationMs: number | null;
   /** The handle it finished on, in words, when that is worth saying (not plain success). */
   finishedOn?: string;
@@ -513,10 +488,7 @@ export interface TimelineItem {
   liveLine?: string;
   /** An agent block's report summary, one line. */
   reportSummary?: string;
-  sessionId?: string;
-  childRunId?: string;
   disabled: boolean;
-  unreachable: boolean;
   pinned: boolean;
 }
 
@@ -582,9 +554,6 @@ export function runTimeline(
   const byId = new Map(nodes.map((node) => [node.id, node]));
   // Order and outline follow the forward graph: loop edges point back.
   const edges = workflow.edges.filter((edge) => byId.has(edge.source) && byId.has(edge.target) && !isLoopEdge(edge));
-  const order = topologicalOrder({ nodes, edges });
-  const stepOf = new Map((order ?? []).map((id, index) => [id, index + 1]));
-  const total = nodes.length;
   const runOver = run.status !== undefined && !isRunActive(run.status);
   const outline = displayOutline({ nodes, edges });
 
@@ -606,12 +575,9 @@ export function runTimeline(
       nodeId: node.id,
       name: block?.name || node.name,
       type: node.type,
-      category: WORKFLOW_NODE_CATEGORY[node.type] ?? "flow",
       isTrigger: isTriggerType(node.type),
       depth: entry.displayDepth,
-      ...(branchLabel !== undefined ? { branchLabel } : {}),
-      step: order ? (stepOf.get(node.id) ?? null) : null,
-      total
+      ...(branchLabel !== undefined ? { branchLabel } : {})
     };
     if (entry.kind === "join-ref") {
       items.push({
@@ -626,7 +592,6 @@ export function runTimeline(
         hopCount: 0,
         hopsSummary: "",
         disabled: node.disabled === true,
-        unreachable: entry.unreachable === true,
         pinned: false
       });
       continue;
@@ -665,13 +630,11 @@ export function runTimeline(
       attempt: block?.attempt ?? 0,
       durationMs: blockElapsedMs(block, now),
       hopCount: Math.max(0, hops.length - 1),
-      hopsSummary: hopsText(hops, { status: block?.status, now }),
+      hopsSummary: hopsText(hops, { status: block?.status, gateId: block?.gateId, now }),
       disabled: node.disabled === true,
-      unreachable: entry.unreachable === true,
       pinned: block?.pinned === true
     };
     if (block?.startedAt) item.startedAt = block.startedAt;
-    if (block?.endedAt) item.endedAt = block.endedAt;
     if (finishedOn !== undefined) item.finishedOn = finishedOn;
     if (account !== undefined && node.type === "agent") item.account = account;
     if (block?.error) {
@@ -684,8 +647,6 @@ export function runTimeline(
     if (liveLine !== undefined) item.liveLine = liveLine;
     const summary = block?.report?.summary.replace(/\s+/g, " ").trim();
     if (summary) item.reportSummary = summary;
-    if (block?.sessionId) item.sessionId = block.sessionId;
-    if (block?.childRunId) item.childRunId = block.childRunId;
     items.push(item);
   }
   return items;
@@ -893,9 +854,5 @@ export function mergeRunPages(
   const byId = new Map<string, WorkflowRunSummary>();
   for (const run of older) byId.set(run.id, known?.(run.id) ?? run);
   for (const run of live) byId.set(run.id, run);
-  const time = (run: WorkflowRunSummary): number => {
-    const value = Date.parse(run.startedAt ?? run.queuedAt);
-    return Number.isNaN(value) ? Number.NEGATIVE_INFINITY : value;
-  };
-  return [...byId.values()].sort((a, b) => time(b) - time(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  return [...byId.values()].sort(byNewest);
 }

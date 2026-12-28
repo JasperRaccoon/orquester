@@ -104,15 +104,14 @@ export const RunTimeline: React.FC<RunTimelineProps> = ({
               {
                 status: entry.summary.status,
                 blocks: entry.blocks,
-                takenEdges: entry.takenEdges,
-                deadEdges: entry.deadEdges
+                takenEdges: entry.takenEdges
               },
               definition,
               now
             )
           )
         : [],
-    [definition, entry.summary.status, entry.blocks, entry.takenEdges, entry.deadEdges, now]
+    [definition, entry.summary.status, entry.blocks, entry.takenEdges, now]
   );
   const passes = useMemo(() => {
     const map = new Map<string, PassChip[]>();

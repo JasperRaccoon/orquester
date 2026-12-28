@@ -166,7 +166,6 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
               status: entry.summary.status,
               blocks: entry.blocks,
               takenEdges: entry.takenEdges,
-              deadEdges: entry.deadEdges,
               triggerPayload: entry.detail?.triggerPayload ?? null
             },
             definition,
@@ -178,7 +177,6 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
       entry.summary.status,
       entry.blocks,
       entry.takenEdges,
-      entry.deadEdges,
       entry.detail?.triggerPayload,
       nodeId
     ]
@@ -605,7 +603,7 @@ const AgentSection: React.FC<{
             )}
           </RunSectionLabel>
           {hops.length > 1 ? (
-            <p className="text-xs leading-5 text-neutral-500">{hopsText(hops, { status: block.status, now })}</p>
+            <p className="text-xs leading-5 text-neutral-500">{hopsText(hops, { status: block.status, gateId: block.gateId, now })}</p>
           ) : null}
           <ol className="space-y-2">
             {hops.map((hop, index) => (
