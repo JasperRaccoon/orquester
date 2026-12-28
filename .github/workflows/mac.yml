@@ -37,11 +37,16 @@ jobs:
         with:
           node-version: 24.22.1
           package-manager-cache: false
-      - name: Tools
+      # Homebrew has no tmux ready for Intel: it makes it, and all it needs, for most of an hour. This one
+      # is made once and kept; a change of these versions is a change of the key.
+      - id: tmux
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tmux
+          key: tmux-3.5a-libevent-2.1.12-${{ runner.os }}-${{ runner.arch }}
+      - name: Make tmux
+        if: steps.tmux.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)" --profile minimal --no-self-update
-          rustup default "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)"
-          # Homebrew has no tmux ready for Intel: it makes it, and all it needs, for most of an hour.
           from_source() { # url sha256 configure's options
             curl -fsSL "$1" -o "$RUNNER_TEMP/source.tgz"
             echo "$2  $RUNNER_TEMP/source.tgz" | shasum -a 256 -c -
@@ -54,6 +59,16 @@ jobs:
             92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb --disable-shared --disable-openssl --disable-samples
           from_source https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz \
             16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951 --disable-utf8proc
+      # Here and not at the end of the job: a failed test would lose it.
+      - if: steps.tmux.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tmux
+          key: ${{ steps.tmux.outputs.cache-primary-key }}
+      - name: Tools
+        run: |
+          rustup toolchain install "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)" --profile minimal --no-self-update
+          rustup default "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)"
           "$RUNNER_TEMP/tmux/bin/tmux" -V
           echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
           # macOS's own openssl makes other certificates than the tests ask for.
