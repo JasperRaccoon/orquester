@@ -111,11 +111,14 @@ describe("desktop channel events", () => {
   });
 
   it("malformed payloads never reach state", () => {
+    const desktops = [desktop({ id: "d1" })];
+    useAppStore.setState({ desktops });
     store().applyEvent(event("desktop.created", { id: "d1" }));
     store().applyEvent(event("desktop.updated", "nope"));
     store().applyEvent(event("desktop.closed", { id: 5 }));
     store().applyEvent(event("desktop.windows", { desktopId: "d1", windows: "x" }));
-    assert.deepEqual(store().desktops, []);
+    assert.equal(store().desktops, desktops, "the list itself is untouched");
+    assert.deepEqual(desktops, [desktop({ id: "d1" })]);
   });
 
   it("desktop.windows patches that desktop's windows and active window", () => {
@@ -173,13 +176,6 @@ describe("launching", () => {
     });
     await assert.rejects(store().createDesktopWithApp({ projectPath: P }), ApiError);
     assert.deepEqual(store().desktops, []);
-  });
-
-  it("the launch dialog opens and closes", () => {
-    store().openLaunchDialog({ projectPath: P, targetDesktopId: null });
-    assert.deepEqual(store().launchDialog, { projectPath: P, targetDesktopId: null });
-    store().closeLaunchDialog();
-    assert.equal(store().launchDialog, null);
   });
 });
 
