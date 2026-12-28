@@ -89,4 +89,40 @@ describe("codex adapter — the probe's child", () => {
     assert.equal(snapshot.installed, true);
     assert.ok(snapshot.models.length > 0, "the probe reads the installed CLI's catalogue");
   });
+
+  it("a failed probe is not an outdated codex: a start names the failure, and the next one probes again", async () => {
+    const dying = writeMockCodexServer({ hangOnInitialize: true, exitAfterMs: 0, exitCode: 1 });
+    const server = writeMockCodexServer({});
+    cleanups.push(() => {
+      rmSync(dying.dir, { recursive: true, force: true });
+      rmSync(server.dir, { recursive: true, force: true });
+    });
+    let bin = dying.bin;
+    const { context, abort } = createFakeContext({ resolveBin: () => Promise.resolve(bin) });
+    const adapter = await createCodexAdapter(context);
+    cleanups.push(async () => {
+      await adapter.stopAll();
+      abort.abort();
+    });
+    const start = () =>
+      adapter.startSession({
+        threadId: "t1",
+        cwd: process.cwd(),
+        home: { kind: "system", path: server.dir },
+        runtimeMode: "approval-required",
+        modelSelection: { model: "gpt-5.5" }
+      });
+
+    await assert.rejects(start(), /could not be checked on this host: .*exited/);
+
+    bin = server.bin;
+    await start();
+    assert.equal(adapter.hasSession("t1"), true);
+
+    // The version the good probe read outlives a later failure.
+    bin = dying.bin;
+    const failed = await adapter.refreshSnapshot();
+    assert.equal(failed.status, "error");
+    assert.equal(failed.version, "0.154.0");
+  });
 });

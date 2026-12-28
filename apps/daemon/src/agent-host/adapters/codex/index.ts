@@ -89,13 +89,10 @@ export const createCodexAdapter: AdapterFactory = async (
   });
   const sessions = new Map<string, CodexSession>();
   /**
-   * Every session stop in flight — a restart's, a replaced session's, the
-   * host's teardown's — so `stopAll` waits for all of them. The host's
-   * teardown calls it twice: the abort listener below takes the session map
-   * and starts every stop, and `main.ts`'s own call, right after, used to find
-   * the map empty and close the event stream at once — every row the stops
-   * wrote after that (the turn's settle, each live task's `stopped`, the
-   * `session.exited`) was dropped at the closed queue.
+   * Every session stop in flight, so `stopAll` waits for all of them. The
+   * host's teardown calls it twice: the abort listener below takes the session
+   * map and starts every stop, and `main.ts`'s own call, right after, finds the
+   * map empty; closing the stream then would drop the rows those stops write.
    */
   const stopping = new Set<Promise<void>>();
   const track = (stop: Promise<void>): Promise<void> => {
@@ -148,12 +145,16 @@ export const createCodexAdapter: AdapterFactory = async (
    * The minimum-version gate. **Refuses rather than degrades**: an
    * out-of-range CLI is refused with the required version in the message
    * rather than started and allowed to fail on the first unrecognised frame.
-   * A version that cannot be read counts as unsupported.
+   * A version the CLI answers unreadably counts as unsupported; a probe that
+   * failed read none, so the refusal is the probe's own error.
    */
   const assertVersionSupported = async (): Promise<void> => {
     const snapshot = await getSnapshot();
     if (!snapshot.installed) {
       throw new Error(snapshot.message ?? "codex is not installed on this host.");
+    }
+    if (snapshot.version === null && probeFailed(snapshot)) {
+      throw new Error(`codex could not be checked on this host: ${snapshot.message ?? "the probe failed"}`);
     }
     if (!meetsMinimumVersion(snapshot.version, MINIMUM_CODEX_VERSION)) {
       throw new Error(
@@ -245,8 +246,6 @@ export const createCodexAdapter: AdapterFactory = async (
       await readingWindows;
       return { ...snapshot, models: withCodexAutoCompact(snapshot.models, contextWindows) };
     } catch (error) {
-      const version = null;
-      void version;
       return {
         ...uninstalledCodexSnapshot(nowIso),
         installed: true,
@@ -292,7 +291,8 @@ export const createCodexAdapter: AdapterFactory = async (
       try {
         const next = await runProbe(options.cwd, options.home);
         cachedSnapshot = mergeSnapshot(cachedSnapshot, next, probedCwds);
-        cachedSnapshotAt = Date.now();
+        // A failed probe is never fresh: the next caller that needs an answer probes again.
+        cachedSnapshotAt = probeFailed(next) ? 0 : Date.now();
         return cachedSnapshot;
       } finally {
         inFlightSnapshots.delete(key);
@@ -446,22 +446,17 @@ export const createCodexAdapter: AdapterFactory = async (
         throw error;
       }
     }
+    const pieces = box ?? { env, cwd: input.cwd, codexHome: codexHome ?? undefined, profile };
     const autoCompactAt = input.autoCompactLimits?.[input.modelSelection.model];
     const session = new CodexSession({
       // boxes: attachments are copied into the box and named by their box path.
       context: boxLaunch !== undefined ? boxLaunch.adapterContext(context) : context,
       threadId: input.threadId,
-      cwd: box?.cwd ?? input.cwd,
-      ...(box !== undefined
-        ? box.codexHome !== undefined
-          ? { codexHome: box.codexHome }
-          : {}
-        : codexHome !== null
-          ? { codexHome }
-          : {}),
+      cwd: pieces.cwd,
+      codexHome: pieces.codexHome,
       bin,
-      env: box?.env ?? env,
-      ...((box !== undefined ? box.profile : profile) !== undefined ? { profile: (box !== undefined ? box.profile : profile)! } : {}),
+      env: pieces.env,
+      profile: pieces.profile,
       ...(boxLaunch !== undefined && box !== undefined
         ? { box: { launch: boxLaunch, envUnset: box.envUnset, ...(codexHome !== null ? { hostCodexHome: codexHome } : {}) } }
         : {}),
@@ -761,9 +756,15 @@ function defaultCodexHome(): string {
   return join(homedir(), ".codex");
 }
 
+/** An installed CLI whose probe ended before it answered: its version was never read. */
+function probeFailed(snapshot: ProviderSnapshot): boolean {
+  return snapshot.installed && snapshot.status === "error";
+}
+
 /**
- * A probe that comes back empty NEVER blanks a non-empty cached list,
- * and at most 16 cwds are retained per provider, oldest evicted.
+ * A probe that comes back empty NEVER blanks a non-empty cached list, a failed
+ * one keeps the version the last good one read, and at most 16 cwds are
+ * retained per provider, oldest evicted.
  */
 function mergeSnapshot(
   previous: ProviderSnapshot | null,
@@ -772,6 +773,7 @@ function mergeSnapshot(
 ): ProviderSnapshot {
   const merged: ProviderSnapshot = {
     ...next,
+    version: probeFailed(next) ? (previous?.version ?? null) : next.version,
     models: next.models.length > 0 ? next.models : (previous?.models ?? []),
     slashCommands:
       next.slashCommands.length > 0 ? next.slashCommands : (previous?.slashCommands ?? []),

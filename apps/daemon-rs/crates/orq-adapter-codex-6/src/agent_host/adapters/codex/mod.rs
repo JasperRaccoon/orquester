@@ -202,11 +202,18 @@ impl CodexAdapter {
     }
 
     /// The minimum-version gate. **Refuses rather than degrades**: an out-of-range CLI is refused with the required version in the
-    /// message rather than started and allowed to fail on the first unrecognised frame. A version that cannot be read counts as unsupported.
+    /// message rather than started and allowed to fail on the first unrecognised frame. A version the CLI answers
+    /// unreadably counts as unsupported; a probe that failed read none, so the refusal is the probe's own error.
     async fn assert_version_supported(self: &Rc<Self>) -> Result<()> {
         let snapshot = self.get_snapshot(SnapshotOptions::default()).await?;
         if !snapshot.installed {
             return Err(Error::new(snapshot.message.unwrap_or_else(|| "codex is not installed on this host.".to_owned())));
+        }
+        if snapshot.version.is_none() && probe_failed(&snapshot) {
+            return Err(Error::new(format!(
+                "codex could not be checked on this host: {}",
+                snapshot.message.as_deref().unwrap_or("the probe failed")
+            )));
         }
         if !meets_minimum_version(snapshot.version.as_deref(), MINIMUM_CODEX_VERSION) {
             return Err(Error::new(format!(
@@ -340,10 +347,12 @@ impl CodexAdapter {
         let (adapter, probe_key) = (self.clone(), key.clone());
         let probe = rt::spawn(async move {
             let next = adapter.run_probe(options.cwd, options.home).await.map(|next| {
+                // A failed probe is never fresh: the next caller that needs an answer probes again.
+                let probed_at = if probe_failed(&next) { 0 } else { rt::time::now_ms() };
                 let previous = adapter.cached_snapshot.take();
                 let merged = merge_snapshot(previous.as_ref(), next, &mut adapter.probed_cwds.borrow_mut());
                 adapter.cached_snapshot.replace(Some(merged.clone()));
-                adapter.cached_snapshot_at.set(rt::time::now_ms());
+                adapter.cached_snapshot_at.set(probed_at);
                 merged
             });
             adapter.in_flight_snapshots.borrow_mut().shift_remove(&probe_key);
@@ -799,10 +808,19 @@ fn probe_home() -> AccountHome {
     AccountHome { kind: AccountHomeKind::System, account_id: None, path: path::join(&[&os::homedir(), ".codex"]) }
 }
 
-/// A probe that comes back empty NEVER blanks a non-empty cached list, and at most 16 cwds are retained per provider, oldest evicted.
+/// An installed CLI whose probe ended before it answered: its version was never read.
+fn probe_failed(snapshot: &ProviderSnapshot) -> bool {
+    snapshot.installed && snapshot.status == ProviderSnapshotStatus::Error
+}
+
+/// A probe that comes back empty NEVER blanks a non-empty cached list, a failed one keeps the version the last good one read, and at most 16
+/// cwds are retained per provider, oldest evicted.
 fn merge_snapshot(previous: Option<&ProviderSnapshot>, mut next: ProviderSnapshot, probed_cwds: &mut Vec<String>) -> ProviderSnapshot {
     let mut overlays: IndexMap<String, WorkspaceSnapshot> = IndexMap::new();
     if let Some(previous) = previous {
+        if probe_failed(&next) {
+            next.version = previous.version.clone();
+        }
         if next.models.is_empty() {
             next.models = previous.models.clone();
         }
