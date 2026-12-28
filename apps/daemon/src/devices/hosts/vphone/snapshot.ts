@@ -14,7 +14,6 @@ export interface VphoneUiElement {
   value: string;
   frame: DeviceRect;
   enabled: boolean;
-  clickable: boolean;
 }
 
 export interface VphoneSnapshot {
@@ -56,8 +55,7 @@ export function parseUiTree(result: Record<string, unknown>): VphoneUiElement[] 
       role: str(record.role).trim() || "element",
       value: str(record.value).trim(),
       frame,
-      enabled: record.enabled !== false,
-      clickable: record.clickable === true
+      enabled: record.enabled !== false
     });
   }
   return out;

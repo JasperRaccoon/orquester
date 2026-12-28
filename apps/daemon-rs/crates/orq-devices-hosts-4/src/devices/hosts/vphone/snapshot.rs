@@ -17,7 +17,6 @@ pub struct VphoneUiElement {
     pub value: String,
     pub frame: DeviceRect,
     pub enabled: bool,
-    pub clickable: bool,
 }
 
 /// A rendered screen.
@@ -48,7 +47,6 @@ pub fn parse_ui_tree(result: &Map<String, Value>) -> Vec<VphoneUiElement> {
             value: text("value"),
             frame,
             enabled: record.get("enabled") != Some(&Value::Bool(false)),
-            clickable: record.get("clickable") == Some(&Value::Bool(true)),
         })
     };
     elements.iter().filter_map(element).collect()
