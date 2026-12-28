@@ -33,8 +33,6 @@ import {
   type SessionProfileItemKind
 } from "@orquester/api";
 
-import { useApi } from "../../../context/orquester-context";
-import { useMediaQuery } from "../../../hooks/use-media-query";
 import type { ApiClient } from "../../../lib/api-client";
 import { useBoxesEnabled } from "../../../lib/boxes/hooks";
 import {
@@ -52,9 +50,8 @@ import {
   sessionProfileDetailEntry,
   setSessionProfilesNotice
 } from "../../../lib/session-profiles/store";
-import { useAppStore } from "../../../store/app";
 import { CodeArea } from "../agent-profile/editor/CodeArea";
-import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch, type EditorEnv } from "../agent-profile/editor/env";
+import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch } from "../agent-profile/editor/env";
 import { EditorFrame } from "../agent-profile/editor/EditorFrame";
 import { EditorShell } from "../agent-profile/editor/EditorShell";
 import { isAbort, profileError, type ProfileErrorInfo, type ProfileErrorPlacement } from "../agent-profile/editor/errors";
@@ -68,8 +65,8 @@ import {
   type HookForm
 } from "../agent-profile/editor/hook.logic";
 import { FormLoading, TextLoading } from "../agent-profile/editor/ImportSources";
-import { EDITOR_PHONE_QUERY, type EditorVariant } from "../agent-profile/editor/layout.logic";
 import { MarkdownWriteView } from "../agent-profile/editor/MarkdownEditor";
+import { useEditorDialog } from "../agent-profile/editor/use-editor-dialog";
 import {
   initialMarkdownForm,
   markdownDraftFromForm,
@@ -197,15 +194,8 @@ export const SessionProfileItemEditor: React.FC<{
   onClose: () => void;
   onSaved: (itemId: string | null) => void;
 }> = ({ request, profileName, onClose, onSaved }) => {
-  const api = useApi();
-  const connected = useAppStore((state) => state.connectionStatus === "connected");
-  const variant: EditorVariant = useMediaQuery(EDITOR_PHONE_QUERY) ? "phone" : "desktop";
-  const [confirming, setConfirming] = useState(false);
-  const dirty = useRef(false);
-  const saving = useRef(false);
+  const { env, frame, close } = useEditorDialog(onClose);
   const open = useRef(true);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
   const savedRef = useRef(onSaved);
   savedRef.current = onSaved;
   useEffect(
@@ -215,46 +205,18 @@ export const SessionProfileItemEditor: React.FC<{
     []
   );
 
-  const setDirty = useCallback((value: boolean) => {
-    dirty.current = value;
-  }, []);
-  const setSaving = useCallback((value: boolean) => {
-    saving.current = value;
-  }, []);
-  const requestClose = useCallback(() => {
-    if (dirty.current && !saving.current) setConfirming(true);
-    else closeRef.current();
-  }, []);
-
-  const env = useMemo<EditorEnv>(
-    () => ({
-      agent: "claude",
-      api,
-      variant,
-      connected,
-      requestClose,
-      // The session editors fold their own answers in (`useSessionSubmit`).
-      finish: () => closeRef.current(),
-      setDirty,
-      setSaving,
-      switchKind: () => undefined
-    }),
-    [api, variant, connected, requestClose, setDirty, setSaving]
-  );
-
   const session = useMemo<SessionEditorContext>(
     () => ({
       profileId: request.profileId,
       profileName,
       done: (itemId) => {
-        dirty.current = false;
         setSessionProfilesNotice({ tone: "ok", text: SAVED_NOTICE });
         savedRef.current(itemId);
-        closeRef.current();
+        close();
       },
       alive: () => open.current
     }),
-    [request.profileId, profileName]
+    [request.profileId, profileName, close]
   );
 
   const label =
@@ -265,19 +227,7 @@ export const SessionProfileItemEditor: React.FC<{
         : `New ${PROFILE_KIND_LABELS[request.kind].one}`;
 
   return (
-    <EditorFrame
-      open
-      variant={variant}
-      label={label}
-      onRequestClose={requestClose}
-      confirmingDiscard={confirming}
-      onKeepEditing={() => setConfirming(false)}
-      onDiscard={() => {
-        setConfirming(false);
-        dirty.current = false;
-        closeRef.current();
-      }}
-    >
+    <EditorFrame {...frame} label={label}>
       <EditorEnvContext.Provider value={env}>
         <SessionEditorCtx.Provider value={session}>
           {request.mode === "instructions" ? (
@@ -308,7 +258,7 @@ function useItemSave(base: ItemSaveBase | null) {
       () => {
         const revision = itemSaveRevision(sessionProfileDetailEntry(profileId).detail, base);
         if (revision === null) return Promise.reject(new Error("The profile is not loaded — close this and try again."));
-        return sendItem(api as ApiClient, profileId, revision, base?.item.id ?? null, draft);
+        return sendItem(api, profileId, revision, base?.item.id ?? null, draft);
       },
       "mutation",
       () => base === null || itemUnchanged(sessionProfileDetailEntry(profileId).detail, base)
@@ -350,7 +300,7 @@ const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
   useEffect(() => {
     const controller = new AbortController();
     setLoad({ status: "loading" });
-    (api as ApiClient).getSessionProfileItem(profileId, itemId, controller.signal).then(
+    api.getSessionProfileItem(profileId, itemId, controller.signal).then(
       (raw) => {
         const detail = sanitizeSessionProfileItemDetail(raw);
         const revision = currentRevision(profileId);
@@ -701,7 +651,7 @@ const InstructionsBody: React.FC = () => {
   useEffect(() => {
     const controller = new AbortController();
     setLoad({ status: "loading" });
-    (api as ApiClient).readSessionProfileInstructions(profileId, controller.signal).then(
+    api.readSessionProfileInstructions(profileId, controller.signal).then(
       (raw) => {
         const record = typeof raw === "object" && raw !== null ? (raw as unknown as Record<string, unknown>) : {};
         const revision = typeof record.revision === "string" ? record.revision : currentRevision(profileId);
@@ -730,7 +680,7 @@ const InstructionsBody: React.FC = () => {
     // The revision the instructions were read at; after a 409 they are read again, and when
     // only something else changed the draft is kept with the new revision.
     void submit.run(() => api.writeSessionProfileInstructions(profileId, loaded.revision, text), "detail", async () => {
-      const raw = await (api as ApiClient).readSessionProfileInstructions(profileId);
+      const raw = await api.readSessionProfileInstructions(profileId);
       const record = typeof raw === "object" && raw !== null ? (raw as unknown as Record<string, unknown>) : {};
       const fresh = typeof record.text === "string" ? record.text : "";
       const revision = typeof record.revision === "string" ? record.revision : null;

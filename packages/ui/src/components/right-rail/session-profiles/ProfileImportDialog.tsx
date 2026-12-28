@@ -30,10 +30,7 @@ import {
   type SessionProfilePluginSourceRequest
 } from "@orquester/api";
 
-import { useApi } from "../../../context/orquester-context";
-import { useMediaQuery } from "../../../hooks/use-media-query";
 import { sanitizeAgentProfileSnapshot } from "../../../lib/agent-profile/store";
-import type { ApiClient } from "../../../lib/api-client";
 import { useSessionProfileList } from "../../../lib/session-profiles/hooks";
 import { agentLabel, PROFILE_KIND_LABELS, PROFILE_KIND_ORDER, scopeLabel } from "../../../lib/session-profiles/logic";
 import { sanitizeGlobalSource, sanitizeSessionProfileDetail, sanitizeSessionProfileImport } from "../../../lib/session-profiles/sanitize";
@@ -45,8 +42,7 @@ import {
   sessionProfileDetailEntry,
   setSessionProfilesNotice
 } from "../../../lib/session-profiles/store";
-import { useAppStore } from "../../../store/app";
-import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch, type EditorEnv } from "../agent-profile/editor/env";
+import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch } from "../agent-profile/editor/env";
 import { EditorFrame } from "../agent-profile/editor/EditorFrame";
 import { EditorShell } from "../agent-profile/editor/EditorShell";
 import { isAbort, profileError, type ProfileErrorInfo } from "../agent-profile/editor/errors";
@@ -66,7 +62,7 @@ import {
 import { RailSearchInput } from "../primitives";
 import { CandidateChecklist, ChoiceLegend, FileDrop, ListLoading, Progress } from "../agent-profile/editor/ImportSources";
 import { defaultPicks, gitUrlError, importSummary, pickedCollisions, uploadFileError, uploadPercent } from "../agent-profile/editor/import.logic";
-import { EDITOR_PHONE_QUERY, type EditorVariant } from "../agent-profile/editor/layout.logic";
+import { useEditorDialog } from "../agent-profile/editor/use-editor-dialog";
 import { AgentScopePicker } from "./AgentScopePicker";
 
 /** What opens a dialog: an editor quick action, the Plugins tab, or the library. */
@@ -125,69 +121,24 @@ export const SessionProfileImportDialog: React.FC<{
   onClose: () => void;
   onImported: (itemIds: string[]) => void;
 }> = ({ request, profileName, onClose, onImported }) => {
-  const api = useApi();
-  const connected = useAppStore((state) => state.connectionStatus === "connected");
-  const variant: EditorVariant = useMediaQuery(EDITOR_PHONE_QUERY) ? "phone" : "desktop";
-  const [confirming, setConfirming] = useState(false);
-  const dirty = useRef(false);
-  const saving = useRef(false);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const { env, frame, close } = useEditorDialog(onClose);
   const importedRef = useRef(onImported);
   importedRef.current = onImported;
 
-  const setDirty = useCallback((value: boolean) => {
-    dirty.current = value;
-  }, []);
-  const setSaving = useCallback((value: boolean) => {
-    saving.current = value;
-  }, []);
-  const requestClose = useCallback(() => {
-    if (dirty.current && !saving.current) setConfirming(true);
-    else closeRef.current();
-  }, []);
-
-  const env = useMemo<EditorEnv>(
-    () => ({
-      agent: "claude",
-      api,
-      variant,
-      connected,
-      requestClose,
-      finish: () => closeRef.current(),
-      setDirty,
-      setSaving,
-      switchKind: () => undefined
-    }),
-    [api, variant, connected, requestClose, setDirty, setSaving]
-  );
   const dialog = useMemo<DialogContext>(
     () => ({
       profileId: request.mode === "import-profile" ? null : request.profileId,
       profileName,
       done: (itemIds) => {
-        dirty.current = false;
         importedRef.current(itemIds);
-        closeRef.current();
+        close();
       }
     }),
-    [request, profileName]
+    [request, profileName, close]
   );
 
   return (
-    <EditorFrame
-      open
-      variant={variant}
-      label={TITLES[request.mode]}
-      onRequestClose={requestClose}
-      confirmingDiscard={confirming}
-      onKeepEditing={() => setConfirming(false)}
-      onDiscard={() => {
-        setConfirming(false);
-        dirty.current = false;
-        closeRef.current();
-      }}
-    >
+    <EditorFrame {...frame} label={TITLES[request.mode]}>
       <EditorEnvContext.Provider value={env}>
         <DialogCtx.Provider value={dialog}>
           {request.mode === "global" ? (
@@ -460,7 +411,7 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
     setLoad({ status: "loading" });
     setPicks([]);
     setInstructions("none");
-    (api as ApiClient).getSessionProfileGlobalSource(profileId, agent, controller.signal).then(
+    api.getSessionProfileGlobalSource(profileId, agent, controller.signal).then(
       (raw) => {
         const value = sanitizeGlobalSource(raw);
         setLoad(value ? { status: "loaded", value } : { status: "error", message: "The daemon's answer could not be read." });
@@ -501,7 +452,7 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
       picked.filter((row) => row.exists).map((row) => row.name),
       (policy) =>
         void flow.run((revision) =>
-          (api as ApiClient).importSessionProfileFromGlobal(profileId, {
+          api.importSessionProfileFromGlobal(profileId, {
             revision,
             agent,
             itemIds: picks,
@@ -600,7 +551,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
     setScanning(true);
     setScanError(null);
     try {
-      accept(await (api as ApiClient).scanSessionProfileGitImport(profileId, { url: url.trim() }));
+      accept(await api.scanSessionProfileGitImport(profileId, { url: url.trim() }));
     } catch (error) {
       setScanError(profileError(error).message);
     } finally {
@@ -620,7 +571,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
     setScanError(null);
     setProgress(0);
     try {
-      accept(await (api as ApiClient).scanSessionProfileUpload(profileId, file.name, file, (sent, total) => setProgress(uploadPercent(sent, total))));
+      accept(await api.scanSessionProfileUpload(profileId, file.name, file, (sent, total) => setProgress(uploadPercent(sent, total))));
     } catch (error) {
       if (!isAbort(error)) setScanError(profileError(error).message);
     } finally {
@@ -635,7 +586,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
       pickedCollisions(scan.candidates, picks).map((candidate) => candidate.name),
       (policy) =>
         void flow.run((revision) =>
-          (api as ApiClient).takeSessionProfileImport(profileId, scan.importId, { revision, picks, agents: scope, onConflict: policy ?? "fail" })
+          api.takeSessionProfileImport(profileId, scan.importId, { revision, picks, agents: scope, onConflict: policy ?? "fail" })
         )
     );
   };
@@ -696,7 +647,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
             inputMode="url"
             value={url}
             placeholder="https://github.com/owner/repo"
-            readOnly={scan !== null}
+            readOnly={scanning || scan !== null}
             autoFocus={!touch}
             invalid={showErrors && Boolean(urlProblem)}
             aria-required
@@ -780,7 +731,7 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
     setLoad({ status: "loading" });
     setPicks([]);
     setInstructions("none");
-    (api as ApiClient).getSessionProfile(fromId, controller.signal).then(
+    api.getSessionProfile(fromId, controller.signal).then(
       (raw) => {
         const value = sanitizeSessionProfileDetail(raw);
         setLoad(value ? { status: "loaded", value } : { status: "error", message: "The profile could not be read." });
@@ -816,7 +767,7 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
       rows.filter((row) => row.exists && picks.includes(row.id)).map((row) => row.name),
       (policy) =>
         void flow.run((revision) =>
-          (api as ApiClient).copySessionProfileItems(profileId, {
+          api.copySessionProfileItems(profileId, {
             revision,
             fromProfileId: fromId,
             itemIds: picks,
@@ -954,7 +905,7 @@ const PluginBody: React.FC = () => {
       exists ? [shortName(chosen.name)] : [],
       (policy) =>
         void flow.run((revision) =>
-          (api as ApiClient).addSessionProfilePlugin(profileId, {
+          api.addSessionProfilePlugin(profileId, {
             revision,
             agent,
             source,
@@ -1086,10 +1037,8 @@ const ImportProfileBody: React.FC = () => {
     setError(null);
     setProgress(0);
     try {
-      const raw = await (api as ApiClient).importSessionProfile(file.name, file, (sent, total) => setProgress(uploadPercent(sent, total)));
-      const record = typeof raw === "object" && raw !== null ? (raw as unknown as Record<string, unknown>) : {};
-      const profile = sanitizeSessionProfileDetail(record.profile);
-      const answerNotes = Array.isArray(record.notes) ? record.notes.filter((note): note is string => typeof note === "string") : [];
+      const raw = await api.importSessionProfile(file.name, file, (sent, total) => setProgress(uploadPercent(sent, total)));
+      const { profile, notes: answerNotes } = sanitizeSessionProfileImport(raw);
       if (profile === null) {
         setError("The daemon's answer could not be read.");
         return;

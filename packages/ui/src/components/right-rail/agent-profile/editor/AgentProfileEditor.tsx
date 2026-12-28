@@ -1,19 +1,15 @@
 /**
- * One opened agent-profile editor: decides phone or desktop,
- * provides the editor env, guards unsaved changes on Cancel /
- * Escape / the backdrop / Back, and picks the editor the request
+ * One opened agent-profile editor: provides the editor env (`useEditorDialog`:
+ * phone or desktop, the unsaved-changes guard) and picks the editor the request
  * names — a create by kind, an edit by the loaded item's kind, or
  * the instruction file. A save that lands puts the fresh snapshot
  * in the store, tells the panel (`publishSaved`) and closes.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { ProfileItemDetail, ProfileItemKind, ProfileMutationResponse } from "@orquester/api";
+import type { ProfileItemDetail, ProfileItemKind } from "@orquester/api";
 
-import { useApi } from "../../../../context/orquester-context";
-import { useMediaQuery } from "../../../../hooks/use-media-query";
-import { useAppStore } from "../../../../store/app";
 import type { AgentProfileEditorRequest } from "../editor-bridge";
 import { EditorEnvContext, useEditorEnv, type EditorEnv } from "./env";
 import { EditorFrame } from "./EditorFrame";
@@ -23,71 +19,38 @@ import { Banner, DetailList, Hint, SmallButton } from "./fields";
 import { HookEditor } from "./HookEditor";
 import { FormLoading } from "./ImportSources";
 import { InstructionsEditor } from "./InstructionsEditor";
-import { agentLabel, EDITOR_PHONE_QUERY, kindTitle, type EditorVariant } from "./layout.logic";
+import { agentLabel, kindTitle } from "./layout.logic";
 import { MarkdownCreateEditor, MarkdownEditEditor } from "./MarkdownEditor";
 import { MarketplaceEditor } from "./MarketplaceEditor";
 import { McpEditor } from "./McpEditor";
 import { PluginEditor } from "./PluginEditor";
 import { publishSaved } from "./saved";
+import { useEditorDialog } from "./use-editor-dialog";
 
 export const AgentProfileEditor: React.FC<{ request: AgentProfileEditorRequest; onClose: () => void }> = ({
   request,
   onClose
 }) => {
-  const api = useApi();
-  const connected = useAppStore((state) => state.connectionStatus === "connected");
-  const variant: EditorVariant = useMediaQuery(EDITOR_PHONE_QUERY) ? "phone" : "desktop";
+  const { env: base, frame, close } = useEditorDialog(onClose);
   const [kind, setKind] = useState<ProfileItemKind | null>(request.mode === "create" ? request.kind : null);
-  const [confirming, setConfirming] = useState(false);
-  const dirty = useRef(false);
-  const saving = useRef(false);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  const setDirty = useCallback((value: boolean) => {
-    dirty.current = value;
-  }, []);
-  const setSaving = useCallback((value: boolean) => {
-    saving.current = value;
-  }, []);
-  // A save in flight is not "unsaved changes": it closes, and its outcome
-  // lands in the panel's notice (`useProfileSubmit`).
-  const requestClose = useCallback(() => {
-    if (dirty.current && !saving.current) setConfirming(true);
-    else closeRef.current();
-  }, []);
-  const finish = useCallback(
-    (response: ProfileMutationResponse) => {
-      publishSaved(request.agent, response);
-      dirty.current = false;
-      closeRef.current();
-    },
-    [request.agent]
-  );
-  const switchKind = useCallback((next: ProfileItemKind) => {
-    dirty.current = false;
-    setKind(next);
-  }, []);
-
   const env = useMemo<EditorEnv>(
-    () => ({ agent: request.agent, api, variant, connected, requestClose, finish, setDirty, setSaving, switchKind }),
-    [request.agent, api, variant, connected, requestClose, finish, setDirty, setSaving, switchKind]
+    () => ({
+      ...base,
+      agent: request.agent,
+      finish: (response) => {
+        publishSaved(request.agent, response);
+        close();
+      },
+      switchKind: (next) => {
+        base.setDirty(false);
+        setKind(next);
+      }
+    }),
+    [base, request.agent, close]
   );
 
   return (
-    <EditorFrame
-      open
-      variant={variant}
-      label={editorLabel(request, kind)}
-      onRequestClose={requestClose}
-      confirmingDiscard={confirming}
-      onKeepEditing={() => setConfirming(false)}
-      onDiscard={() => {
-        setConfirming(false);
-        dirty.current = false;
-        closeRef.current();
-      }}
-    >
+    <EditorFrame {...frame} label={editorLabel(request, kind)}>
       <EditorEnvContext.Provider value={env}>
         <EditorBody request={request} kind={kind} />
       </EditorEnvContext.Provider>
