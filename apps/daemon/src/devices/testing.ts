@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { crc32, deflateSync } from "node:zlib";
 
-import type { DeviceActionInput, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness, DevicePlatform, DevicesEventType, DeviceSummary, MachineCapability, MachineProblem } from "@orquester/api";
+import type { DeviceActionInput, DeviceCapacityBasis, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness, DevicePlatform, DevicesEventType, DeviceSummary, MachineCapability, MachineProblem } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import type { DeviceActionContext, DeviceActionExecutor, DeviceActionResult } from "./actions.ts";
@@ -27,6 +27,8 @@ export class FakeDeviceHost implements DeviceHost {
   status: DeviceHostState = { status: "ready", detail: null };
   checks: DeviceHostReadiness["checks"] = [];
   total = 2;
+  /** Set: what `total` was measured from. */
+  capacityBasis: DeviceCapacityBasis | null = null;
   /** Set: a research host with this notice. */
   researchNotice: string | null = null;
   /** Set: a box host (rented, or the owner's machine) on this box. */
@@ -101,7 +103,7 @@ export class FakeDeviceHost implements DeviceHost {
   }
 
   capacity() {
-    return { used: 0, total: this.total };
+    return { used: 0, total: this.total, ...(this.capacityBasis ? { basis: this.capacityBasis } : {}) };
   }
 
   async ensureReady(signal: AbortSignal, onProgress: Parameters<DeviceHost["ensureReady"]>[1], actions?: readonly string[]): Promise<void> {

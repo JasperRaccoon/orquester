@@ -10,9 +10,9 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    DeviceActionInput, DeviceCapacity, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness, DeviceHostStatus, DeviceHostStreamInfo,
-    DevicePlatform, DeviceReadinessCheck, DeviceReadinessState, DeviceScreen, DeviceStreamInfo, DeviceStreamKind, DeviceSummary, DevicesEventType,
-    DevicesSettings, MachineCapabilities, MachineCapability, MachineProblem, MachineVisibility,
+    DeviceActionInput, DeviceCapacity, DeviceCapacityBasis, DeviceHostBoxInfo, DeviceHostKind, DeviceHostPoolInfo, DeviceHostReadiness,
+    DeviceHostStatus, DeviceHostStreamInfo, DevicePlatform, DeviceReadinessCheck, DeviceReadinessState, DeviceScreen, DeviceStreamInfo,
+    DeviceStreamKind, DeviceSummary, DevicesEventType, DevicesSettings, MachineCapabilities, MachineCapability, MachineProblem, MachineVisibility,
 };
 use orq_boxes_service_2::machines::ports::MachineBoxPolicy;
 use orq_config_3::config_pkg::StoredDeviceLease;
@@ -86,6 +86,8 @@ pub struct FakeDeviceHost {
     pub status: RefCell<DeviceHostState>,
     pub checks: RefCell<Vec<DeviceReadinessCheck>>,
     pub total: Cell<i64>,
+    /// Set: what `total` was measured from.
+    pub capacity_basis: RefCell<Option<DeviceCapacityBasis>>,
     /// Set: a research host with this notice.
     pub research_notice: RefCell<Option<String>>,
     /// Set: a box host (rented, or the owner's machine) on this box.
@@ -146,6 +148,7 @@ impl FakeDeviceHost {
                 status: RefCell::new(DeviceHostState { status: DeviceHostStatus::Ready, detail: None }),
                 checks: RefCell::default(),
                 total: Cell::new(2),
+                capacity_basis: RefCell::default(),
                 research_notice: RefCell::default(),
                 box_info: RefCell::default(),
                 problem_list: RefCell::default(),
@@ -229,7 +232,7 @@ impl DeviceHost for FakeDeviceHost {
         Ok(self.readiness())
     }
     fn capacity(&self) -> DeviceCapacity {
-        DeviceCapacity { used: 0, total: self.total.get(), ..Default::default() }
+        DeviceCapacity { used: 0, total: self.total.get(), basis: self.capacity_basis.borrow().clone() }
     }
     fn box_info(&self) -> Option<DeviceHostBoxInfo> {
         self.box_info.borrow().clone()

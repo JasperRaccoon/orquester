@@ -253,6 +253,7 @@ test("list_devices names each host's machine, owner, capacity basis and problems
   jasper.boxInfo = { boxId: "jasper", provider: "byo", hourlyUsd: 0, startedAt: "2026-11-22T00:00:00.000Z", deadlineAt: null };
   jasper.problemList = [{ code: "linger-off", message: "jasper stops orq-agent when jasper logs out.", fix: "sudo loginctl enable-linger jasper" }];
   jasper.runImpl = async () => ({ exitCode: 0, stdout: "", stderr: "" });
+  jasper.capacityBasis = { cpus: 24, freeMemBytes: 61 * 1024 ** 3, freeDiskBytes: 410 * 1024 ** 3, accel: "kvm", probedAt: "2026-11-22T00:00:00.000Z" };
   const local = new FakeDeviceHost();
   const listens: number[] = [];
   const t = await startTestDeviceService({
@@ -279,6 +280,7 @@ test("list_devices names each host's machine, owner, capacity basis and problems
     assert.equal(own.machine, "jasper (your Linux machine)");
     assert.equal(own.machine_id, "box:jasper");
     assert.equal(own.owner, "own machine");
+    assert.deepEqual([own.capacity, own.capacity_from], ["0/2", "24 CPUs, 61 GB free memory, 410 GB free disk, KVM"]);
     assert.deepEqual(own.problems, [{ problem: "jasper stops orq-agent when jasper logs out.", fix: "sudo loginctl enable-linger jasper" }]);
     assert.equal(hosts.find((host) => host.id === "local")!.owner, "this host");
 

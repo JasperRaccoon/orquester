@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use mcp_sdk::types::{CallToolResult, ContentBlock};
 use orq_api_5::api_pkg::{
-    DEVICE_TOOL_REFERENCE_KEY, DeviceActionKind, DeviceHostBoxInfo, DeviceHostKind, DevicePlatform, DeviceToolReference, MachineProblem, MachineProblemCode,
-    read_device_tool_reference,
+    DEVICE_TOOL_REFERENCE_KEY, DeviceActionKind, DeviceCapacityBasis, DeviceHostAccel, DeviceHostBoxInfo, DeviceHostKind, DevicePlatform,
+    DeviceToolReference, MachineProblem, MachineProblemCode, read_device_tool_reference,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonApiOptional, DeviceImageMimeType, DeviceRentalQuote};
@@ -361,6 +361,13 @@ async fn hosts_name_their_machine_owner_and_problems_and_a_named_hosts_device_fo
     }));
     let problem = MachineProblem { code: MachineProblemCode::LingerOff, machine_id: None, message: message.into(), fix: Some(fix.into()) };
     jasper.problem_list.replace(vec![problem]);
+    jasper.capacity_basis.replace(Some(DeviceCapacityBasis {
+        cpus: 24,
+        free_mem_bytes: 61 << 30,
+        free_disk_bytes: Some(410 << 30),
+        accel: Some(DeviceHostAccel::Kvm),
+        probed_at: "2026-11-22T00:00:00.000Z".into(),
+    }));
     jasper.run_impl.replace(Rc::new(|_, _| {
         Box::pin(async { Ok(DeviceCommandResult { exit_code: 0, stdout: String::new(), stderr: String::new() }) })
     }));
@@ -386,6 +393,8 @@ async fn hosts_name_their_machine_owner_and_problems_and_a_named_hosts_device_fo
     assert_eq!(jaspers["machine"], label);
     assert_eq!(jaspers["machine_id"], "box:jasper");
     assert_eq!(jaspers["owner"], "own machine");
+    assert_eq!(jaspers["capacity"], "0/2");
+    assert_eq!(jaspers["capacity_from"], "24 CPUs, 61 GB free memory, 410 GB free disk, KVM");
     assert_eq!(jaspers["problems"], json!([{ "problem": message, "fix": fix }]));
     assert_eq!(host("local")["owner"], "this host");
 
