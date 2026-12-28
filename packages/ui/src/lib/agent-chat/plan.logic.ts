@@ -71,10 +71,8 @@ export function deriveActivePlanState(
   activities: readonly ThreadActivityItem[],
   latestTurnId: string | null | undefined
 ): ActivePlanState | null {
-  // One backwards scan with an early exit, no intermediate arrays: this runs
-  // once per streamed frame over up to `ACTIVITY_RETENTION_LIMIT` rows, and
-  // the filter-then-reverse-then-find version allocated three times per frame
-  // only to have `samePlan` throw the result away.
+  // One backwards scan, no intermediate arrays: this runs once per streamed
+  // frame over up to `ACTIVITY_RETENTION_LIMIT` rows.
   let newestAnyTurn: ThreadActivityItem | null = null;
   for (let index = activities.length - 1; index >= 0; index -= 1) {
     const activity = activities[index]!;

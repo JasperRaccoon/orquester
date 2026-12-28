@@ -18,9 +18,9 @@
  * at once.
  *
  * Three guards are load-bearing:
- * 1. a send that grabbed a message before an interrupt and finished its upload
- *    after it must detect the drain and give up — otherwise Stop is followed by
- *    a queued message starting a new turn ({@link QueueState.drainGeneration});
+ * 1. a message on its way when the user presses Stop is never posted again —
+ *    otherwise Stop is followed by a queued message starting a new turn
+ *    (`stopQueuedSends`, `composer-sends.ts`);
  * 2. a failed send is re-inserted at the front with `holdUntilUserAction`, so
  *    nothing overtakes it ({@link holdAtFront});
  * 3. nothing flushes while an approval or a question is pending
@@ -36,15 +36,9 @@ import type { QueuedComposerMessage } from "./contracts";
 
 export interface QueueState {
   readonly messages: readonly QueuedComposerMessage[];
-  /**
-   * Bumped by {@link drainQueue}. A send that took a message before a drain and
-   * finishes its upload after it compares this to the value it captured and
-   * gives up.
-   */
-  readonly drainGeneration: number;
 }
 
-export const EMPTY_QUEUE: QueueState = { messages: [], drainGeneration: 0 };
+export const EMPTY_QUEUE: QueueState = { messages: [] };
 
 export function enqueue(
   state: QueueState,
@@ -156,9 +150,8 @@ function placeAtFront(
 }
 
 /**
- * Remove and return every queued message, oldest first, and bump the drain
- * generation. **Interrupting returns every queued message to the composer**
- * rather than discarding it.
+ * Remove and return every queued message, oldest first. **Interrupting returns
+ * every queued message to the composer** rather than discarding it.
  *
  * *T3: `queuedMessageStore.ts:141-152`.*
  */
@@ -170,7 +163,7 @@ export function drainQueue(state: QueueState): {
     return { state, messages: [] };
   }
   return {
-    state: { messages: [], drainGeneration: state.drainGeneration + 1 },
+    state: EMPTY_QUEUE,
     messages: [...state.messages]
   };
 }
@@ -178,7 +171,7 @@ export function drainQueue(state: QueueState): {
 /**
  * The newest finished tool call. Its id changing is the boundary a queued
  * message goes out on. Live arrays are ordered, but a snapshot loaded from disk
- * may not be, so pick by sequence rather than by position.
+ * may not be, so pick by `createdAt` rather than by position.
  *
  * *T3: `queuedMessageStore.ts:154-181`.*
  */
