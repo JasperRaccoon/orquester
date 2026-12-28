@@ -6,7 +6,7 @@ use super::*;
 use async_trait::async_trait;
 use orq_api_5::api_pkg::EventMessage;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    HtmlRenderReference, ThreadHeadQuery, ThreadLineage, ThreadLineageRelation, thread_head_of,
+    HtmlRenderReference, ThreadHeadQuery, ThreadLineage, ThreadLineageRelation, ThreadSnapshotPayload, thread_head_of,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{
     DaemonEventListener, DaemonOutcome, DaemonRefusal, DaemonResponse, HtmlPreview, HtmlPreviewRequest, HtmlRenderPublishRequest,
@@ -630,6 +630,10 @@ async fn a_deadline_refusal_of_a_merge_sent_at_once_queues_it_rather_than_refusi
     s.touched().await;
     assert_eq!(s.world.command_ids(), ["m7", "m7:1"]);
     assert_eq!(s.service.pending().len(), 0);
+    // The caller repeats its request: the merge was delivered, so it is answered and not sent again.
+    let repeat = s.merge(json!({ "commandId": "m7" })).await.unwrap();
+    assert_eq!((repeat.delivery, repeat.seq.is_some()), (MergeBackDelivery::Sent, true));
+    assert_eq!(s.world.turn_count(), 2);
     s.cleanup().await;
 }
 

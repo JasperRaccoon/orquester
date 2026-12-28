@@ -23,11 +23,12 @@
 //! (`SessionSummary::pending_merges`) for the user to deliver anyway or discard.
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
+use orq_agent_host_support_1::agent_host::store::files::atomic_write_file;
 use orq_api_5::api_pkg::{LineageChild, LineageSessionRef, SessionLineageResponse, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentChatCommandName, AgentChatErrorCode, MAX_EXCHANGE_HOPS, MAX_TURN_INPUT_CHARS, MERGE_BACK_OVERHEAD_CHARS, MERGE_PREVIEW_CHARS,
     MergeBackActionOutcome, MergeBackActionResponse, MergeBackDelivery, MergeBackResponse, PendingMergeBack, PendingMergeBackKind,
-    PendingMergeBackState, TARGET_BUSY, TURN_NOT_IDLE, ThreadHeadResponse, ThreadItem, ThreadSessionStatus, ThreadSnapshotPayload, TurnState,
+    PendingMergeBackState, TARGET_BUSY, TURN_NOT_IDLE, ThreadHeadResponse, ThreadItem, ThreadSessionStatus, TurnState,
     agent_chat_command_path, agent_chat_routes, assistant_text_for_turn, build_merge_back_message, exceeds_exchange_limit, is_deadline_refusal,
     merge_back_context, parse_caused_by, parse_merge_back_message, parse_thread_message,
 };
@@ -40,7 +41,7 @@ use rt::console::{Logger, inspect_fields};
 use rt::date::Date;
 use rt::events::Subscription;
 use rt::time::Timer;
-use rt::{Deferred, ErrorClass, LocalBoxFuture, Promise, crypto, fs, intl, json, path, str16};
+use rt::{Deferred, ErrorClass, LocalBoxFuture, Promise, crypto, fs, intl, json, str16};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -257,14 +258,9 @@ fn is_settled(turn: &Value) -> bool {
     json::get_str(turn, &["state"]).and_then(TurnState::from_name).is_some_and(TurnState::is_settled)
 }
 
-/// The child's final assistant reply: its latest settled turn's answer, as the timeline shows it; "" without one.
-pub fn final_reply(snap: &ThreadSnapshotPayload) -> String {
-    let settled = snap.turns.iter().rev().filter(|turn| turn.state.is_settled()).find_map(|turn| turn.turn_id.as_deref());
-    settled.map(|turn_id| str16::trim(&assistant_text_for_turn(&snap.items, turn_id, None)).to_owned()).unwrap_or_default()
-}
-
-/// [`final_reply`] of a raw snapshot: a row this build cannot read, of any other turn or kind, must not lose the reply.
-fn final_reply_of(thread: &Value) -> String {
+/// The child's final assistant reply: its latest settled turn's answer, as the timeline shows it; "" without one. Read off the raw
+/// snapshot: a row this build cannot read, of any other turn or kind, must not lose the reply.
+pub fn final_reply(thread: &Value) -> String {
     let turns = json::get_array(thread, &["turns"]).map(Vec::as_slice).unwrap_or_default();
     let Some(turn_id) = turns.iter().rev().filter(|turn| is_settled(turn)).find_map(|turn| json::get_str(turn, &["turnId"])) else {
         return String::new();
@@ -547,10 +543,14 @@ impl LineageService {
             let parent_session_id = known.borrow().parent_session_id.clone();
             return Ok(MergeBackResponse { parent_session_id, delivery: MergeBackDelivery::Queued, merge_id, seq: None });
         }
+        // Queued, then delivered: under an attempt's id, so the host has no receipt for the merge's own.
+        if let Some(seq) = self.delivered_seq(&merge_id) {
+            return Ok(MergeBackResponse { parent_session_id: parent.id, delivery: MergeBackDelivery::Sent, merge_id, seq: Some(seq) });
+        }
         let text = match field("text") {
             Some(Value::String(text)) => str16::trim(text).to_owned(),
             Some(_) => return Err(invalid("text must be a string.".into()).into()),
-            None => final_reply_of(&self.read_thread(&*api, child_id).await?),
+            None => final_reply(&self.read_thread(&*api, child_id).await?),
         };
         if text.is_empty() {
             return Err(rejected("There is no reply to merge back yet: nothing finished in this session.").into());
@@ -604,6 +604,9 @@ impl LineageService {
                 // A repeat that raced the first into the lane is the same merge.
                 if this.has(&merge_id) {
                     return Ok(answer(MergeBackDelivery::Queued, None));
+                }
+                if let Some(seq) = this.delivered_seq(&merge_id) {
+                    return Ok(answer(MergeBackDelivery::Sent, Some(seq)));
                 }
                 // Only with nothing older waiting for this parent: a newer merge never overtakes one.
                 let head = if this.queued_for(&parent_id).is_empty() { this.ready_parent(&*api, &parent_id, false).await } else { None };
@@ -758,8 +761,7 @@ impl LineageService {
                     return Ok(EnqueueOutcome::Queued);
                 }
                 // Delivered already (a repeat after it landed): never posted again under its base id.
-                let landed = this.delivered.borrow().get(&entry.merge_id).copied();
-                if let Some(seq) = landed {
+                if let Some(seq) = this.delivered_seq(&entry.merge_id) {
                     return Ok(EnqueueOutcome::Sent { seq });
                 }
                 let touched = involved_in(&entry);
@@ -939,11 +941,16 @@ impl LineageService {
 
     /// What happened to a merge no longer pending: delivered (said with its seq), else not found.
     fn settled_outcome(&self, merge_id: &str) -> rt::Result<MergeBackActionResponse> {
-        let seq = self.delivered.borrow().get(merge_id).copied();
+        let seq = self.delivered_seq(merge_id);
         if seq.is_some() {
             return Ok(MergeBackActionResponse { merge_id: merge_id.to_owned(), outcome: MergeBackActionOutcome::Sent, seq });
         }
         Err(LineageError::new("That merge was already delivered or discarded.", LineageErrorCode::ThreadNotFound).into())
+    }
+
+    /// The parent's seq when a queued merge was delivered, if it was lately.
+    fn delivered_seq(&self, merge_id: &str) -> Option<i64> {
+        self.delivered.borrow().get(merge_id).copied()
     }
 
     /// A merge the parent took: off the queue, and remembered as delivered for a late action on it.
@@ -1276,7 +1283,7 @@ impl LineageService {
         let this = self.clone();
         let attempt = rt::spawn(async move {
             before.await;
-            match write_atomic(&this.opts.outbox_file, &snapshot).await {
+            match atomic_write_file(&this.opts.outbox_file, &snapshot, None).await {
                 Ok(()) => true,
                 Err(error) => {
                     this.warn(&format!("[lineage] could not write the merge outbox {error:?}"));
@@ -1369,21 +1376,6 @@ pub const MAX_MERGE_ID_CHARS: usize = 180;
 /// crash between the send and the queue's write: the host's receipt answers it.
 pub fn attempt_command_id(entry: &MergeOutboxEntry) -> String {
     if entry.attempts == 0 { entry.merge_id.clone() } else { format!("{}:{}", entry.merge_id, entry.attempts) }
-}
-
-/// 0600, tmp + rename: a crash leaves the old queue or the new one, never half of one.
-async fn write_atomic(path: &str, content: &str) -> rt::Result<()> {
-    fs::mkdir(&path::dirname(path), fs::MkdirOptions::RECURSIVE).await?;
-    let tmp = format!("{path}.{}.tmp", crypto::random_uuid());
-    let written = async {
-        fs::write_file_with(&tmp, content, fs::WriteFileOptions::new().mode(0o600)).await?;
-        fs::rename(&tmp, path).await
-    }
-    .await;
-    if written.is_err() {
-        let _ = fs::rm(&tmp, fs::RmOptions::FORCE).await;
-    }
-    written
 }
 
 /// Also steer direct messages queued by an earlier daemon, before the flag existed.

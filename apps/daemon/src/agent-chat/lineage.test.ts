@@ -523,6 +523,10 @@ describe("merge back", () => {
     await service.whenIdle();
     assert.deepEqual(world.turns.map((turn) => turn.body.commandId), ["m7", "m7:1"]);
     assert.equal(service.pending().length, 0);
+    // The caller repeats its request: the merge was delivered, so it is answered and not sent again.
+    const repeat = await service.mergeBack("child", { commandId: "m7" });
+    assert.deepEqual([repeat.delivery, repeat.seq !== undefined], ["sent", true]);
+    assert.equal(world.turns.length, 2);
     await cleanup();
   });
 

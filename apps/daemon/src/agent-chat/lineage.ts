@@ -34,8 +34,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile, rename } from "node:fs/promises";
 
 import type {
   MergeBackActionRequest,
@@ -69,6 +68,7 @@ import {
 import { agentChatRoutes, mergeBackContext } from "@orquester/api/agent-chat";
 import { parseMergeOutbox, serializeMergeOutbox, type MergeOutbox, type MergeOutboxEntry } from "@orquester/config";
 
+import { atomicWriteFile } from "../agent-host/store/files.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { assistantTextForTurn } from "@orquester/api/agent-chat";
 
@@ -357,6 +357,13 @@ export class LineageService {
     if (known) {
       return { parentSessionId: known.parentSessionId, delivery: "queued", mergeId };
     }
+    // Queued, then delivered: under an attempt's id, so the host has no receipt for the merge's own.
+    const delivered = (): MergeBackResponse | null => {
+      const seq = this.delivered.get(mergeId);
+      return seq === undefined ? null : { parentSessionId: parent.id, delivery: "sent", mergeId, seq };
+    };
+    const landed = delivered();
+    if (landed) return landed;
     let text: string;
     if (body.text !== undefined && body.text !== null) {
       if (typeof body.text !== "string") throw new LineageError("text must be a string.", "INVALID_COMMAND");
@@ -408,6 +415,8 @@ export class LineageService {
       if (this.outbox.entries.some((other) => other.mergeId === mergeId)) {
         return { parentSessionId: parent.id, delivery: "queued", mergeId };
       }
+      const landed = delivered();
+      if (landed) return landed;
       // Only with nothing older waiting for this parent: a newer merge never overtakes one.
       const head = this.queuedFor(parent.id).length === 0 ? await this.readyParent(api, parent.id) : null;
       if (head) {
@@ -933,7 +942,7 @@ export class LineageService {
     if (this.readOnly !== null) return Promise.resolve(false);
     const snapshot = serializeMergeOutbox(this.outbox);
     const attempt = this.writes.then(() =>
-      writeAtomic(this.opts.outboxFile, snapshot).then(
+      atomicWriteFile(this.opts.outboxFile, snapshot).then(
         () => true,
         (error: unknown) => {
           this.opts.logger?.warn?.("[lineage] could not write the merge outbox", error);
@@ -980,19 +989,6 @@ export const MAX_MERGE_ID_CHARS = 180;
 export function attemptCommandId(entry: Pick<MergeOutboxEntry, "mergeId" | "attempts">): string {
   const attempts = entry.attempts ?? 0;
   return attempts === 0 ? entry.mergeId : `${entry.mergeId}:${attempts}`;
-}
-
-/** 0600, tmp + rename: a crash leaves the old queue or the new one, never half of one. */
-async function writeAtomic(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tmp, content, { encoding: "utf8", mode: 0o600 });
-    await rename(tmp, path);
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }
 
 /** Also steer direct messages queued by an earlier daemon, before the flag existed. */
