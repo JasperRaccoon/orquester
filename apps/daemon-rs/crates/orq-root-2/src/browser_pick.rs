@@ -50,8 +50,9 @@ fn strip_control(value: &str) -> String {
 /// and a secret across the cut is still caught whole.
 fn text(value: Option<&Value>, max: i64) -> String {
     let Some(value) = value.and_then(Value::as_str) else { return String::new() };
+    // The value may follow a space, an auth scheme word or a quote; a space before a tag ("Password: <input") has none.
     let secret = rt::re!(
-        r#"(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)[=:][^&\s"']*"#,
+        r#"(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)[=:](?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:["'](?=[^\s>"'<]))?[^&\s"']*"#,
         "gi"
     );
     str16::slice(&secret.replace(&strip_control(value), "$1=<redacted>"), 0, max).into_owned()
@@ -346,3 +347,7 @@ pub const PICKER_SCRIPT: &str = concat!(
 })();
 "###
 );
+
+#[cfg(test)]
+#[path = "browser_pick_test.rs"]
+mod browser_pick_test;

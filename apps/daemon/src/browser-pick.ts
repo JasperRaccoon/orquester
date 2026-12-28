@@ -17,8 +17,9 @@ const ATTR_ALLOW = new Set([
   "title", "placeholder", "for", "action", "method"
 ]);
 
+// The value may follow a space, an auth scheme word or a quote; a space before a tag ("Password: <input") has none.
 const SECRET_RE =
-  /(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)[=:][^&\s"']*/gi;
+  /(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)[=:](?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:["'](?=[^\s>"'<]))?[^&\s"']*/gi;
 
 const STYLE_PROPS = [
   "display", "position", "width", "height", "margin", "padding", "color",
