@@ -1,4 +1,4 @@
-use rt_core::{abort::AbortController, blocking, events::Emitter, promise, runtime::run_test, spawn, time};
+use rt_core::{abort::{AbortController, AbortSignal}, blocking, events::Emitter, promise, runtime::run_test, spawn, time};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
 #[test]
@@ -102,6 +102,17 @@ fn mocked_now_moves_with_the_clock() {
         time::advance(1_001).await;
         assert_eq!(time::now_ms(), 1_001);
     });
+}
+
+#[test]
+fn an_any_signal_nobody_holds_still_calls_its_listeners() {
+    let (n, a, b) = (Rc::new(Cell::new(0)), AbortController::new(), AbortController::new());
+    let m = n.clone();
+    // Of the inner signal nothing is left but what the outer one took from it.
+    AbortSignal::any(&[AbortSignal::any(&[a.signal()]), b.signal()]).on_abort(move |_| m.set(m.get() + 1));
+    a.abort();
+    b.abort();
+    assert_eq!(n.get(), 1);
 }
 
 #[test]
