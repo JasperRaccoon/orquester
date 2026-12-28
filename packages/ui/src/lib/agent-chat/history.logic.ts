@@ -1,7 +1,5 @@
 /**
- * Agent chat — the history
- * below the retained
- * window.
+ * Agent chat — the history below the retained window.
  *
  * The first paint of a thread is the fold's retained window (500 parent
  * activities, 2 000 messages); everything older is in the log and reachable
@@ -10,50 +8,10 @@
  * turn), `GET …/history`, newest block first. The timeline shows three
  * sources, oldest first — the loaded **pages**, the **bridge**, the
  * **window** — and together they must always cover ONE contiguous stretch of
- * the log: no row lost, none twice. This module is the pure half of that:
- *
- * - the page cache (`mergeHistoryPage`, `historyWithPage`, `resetHistory`,
- *   `historyAfterRevert`) and the cursor that asks for the next older page
- *   (`nextHistoryCursor`) — without the snapshot's own once the window has
- *   evicted a row since it (`windowEvicted`), which also offers older history
- *   whatever that snapshot's `hasOlder` said;
- * - the bridge (`historyAfterEvent`). A page holds only what was older than
- *   the window when it was fetched, and the window keeps evicting, so every
- *   row retention drops (`itemsDroppedByRetention`) while a page is loaded —
- *   or the first one is on its way — is kept here, or a hole opens between
- *   the pages and the window. With nothing loaded nothing is kept;
- * - the **window cut**, which keeps the timeline in the log's order: every
- *   window item that lies below the history's END — the newest page's end
- *   (`pageEndCut`: up to the row the page names as its end, `endItemId`, or
- *   through the last window row a page also holds) or the newest bridge row,
- *   whichever is later, in the log's first-emission order — renders with the
- *   history, in its place, and never below it. A message
- *   outlives the tool rows around it (2 000 against 500), and an agent's
- *   launch row or a compaction marker outlives everything, so there are such
- *   rows, bridge or no bridge;
- * - the memory bound (`historyWithinCap`, {@link HISTORY_ROW_CAP}): past it
- *   the oldest pages go — their cursor chain keeps "load older" exact — and a
- *   bridge that no longer fits beside the newest page takes everything with
- *   it, for a fresh snapshot;
- * - the reveal planner the command palette's search hit drives
- *   (`planReveal`, bounded at {@link HISTORY_REVEAL_PAGE_CAP} pages);
- * - the history rows (`projectHistoryRows`): ONE projection over every page's
- *   items and the bridge, through the very same row derivation as the
- *   window, memoised by the `pages` and `bridge` arrays' identities — never
- *   source by source, because a boundary can fall inside a turn — so the
- *   window's own streaming fast path is never touched. It is told what the
- *   window knows of a running turn, so that turn's rows up here render live
- *   exactly as the window renders them (unfolded, no settled metadata, a call
- *   in flight live, its "Working…" header after its prompt), while the live
- *   tail stays the window's (`continuesBelow`);
- * - one dedupe rule across all three sources (`collectHistoryItems`,
- *   `splitLiveItems`, `mergeTimelineRows`): an id renders ONCE, at its OLDEST
- *   place, with its NEWEST content — a row the first page repeats from the
- *   window, a row the window then hands the bridge, a stable-id row evicted
- *   and re-appended by an update — and a window row that continues a call, a
- *   task or a spawn batch the history began joins the history's one row for
- *   it, so a turn split across a boundary reads prompt → early work → later
- *   work.
+ * the log: no row lost, none twice. A window row below the history's end
+ * renders with the history. An id renders once, at its oldest place, with its
+ * newest content. All history sources are projected together: a boundary can
+ * fall inside a turn.
  *
  * Pages and bridge are a cache of a log that may since have been reverted,
  * never an authority. No React, no zustand.
@@ -77,6 +35,7 @@ import {
 
 import type { AgentChatHistoryState, AgentChatTimelineRow, WorkLogEntry } from "./contracts";
 import {
+  agentSpawnGroupKey,
   deriveTimelineEntriesFromItems,
   EMPTY_TIMELINE_PROJECTION,
   isAgentInternalActivity,
@@ -92,10 +51,7 @@ import {
 } from "./rows.logic";
 import { AgentChatCommandError } from "./transport";
 
-/**
- * How many older pages a reveal may pull in before it gives up (25 pages:
- * 500 turns at the default page size).
- */
+/** How many older pages (400 activities each) a reveal may pull in before it gives up. */
 export const HISTORY_REVEAL_PAGE_CAP = 25;
 
 /**
@@ -536,21 +492,6 @@ export function withoutOrphanBridge(history: AgentChatHistoryState): AgentChatHi
 // ---------------------------------------------------------------------------
 
 /**
- * Prepend an older page, **oldest first**, exactly as the host sent it.
- *
- * Nothing is filtered on the way in: a row two pages share, and a row a page
- * shares with the bridge or the window, are each resolved ONCE where the rows
- * are built (`collectHistoryItems`, `splitLiveItems`) — a page is a block of
- * the log by activity count, so both are expected at its boundaries.
- */
-function mergeHistoryPage(
-  pages: readonly ThreadHistoryPage[],
-  page: ThreadHistoryPage
-): ThreadHistoryPage[] {
-  return [page, ...pages];
-}
-
-/**
  * The page's `endItemId` — the id of the first row of the log the page does
  * NOT hold — validated field-wise: a string or `null` exactly as the host sent
  * it; anything else, and a host that predates the field, reads as absent.
@@ -607,10 +548,12 @@ function pageEndCut(windowItems: readonly ThreadItem[], page: ThreadHistoryPage)
 }
 
 /**
- * The history once an older page landed: prepended (`mergeHistoryPage`), with
- * the window cut moved on to the page's end when that lies further
- * (`pageEndCut`) — so the window's rows below the page's end render with the
- * history, in their place, and never below the pages, bridge or no bridge.
+ * The history once an older page landed: prepended, with the window cut moved
+ * on to the page's end when that lies further (`pageEndCut`) — so the window's
+ * rows below the page's end render with the history, in their place, and never
+ * below the pages, bridge or no bridge. Nothing is filtered on the way in: rows
+ * the page shares with another source are resolved where the rows are built
+ * (`collectHistoryItems`, `splitLiveItems`).
  * `windowItems` are the fold's items as the page lands.
  */
 export function historyWithPage(
@@ -620,7 +563,7 @@ export function historyWithPage(
 ): AgentChatHistoryState {
   return {
     ...history,
-    pages: mergeHistoryPage(history.pages, page),
+    pages: [page, ...history.pages],
     windowCut: Math.max(history.windowCut, pageEndCut(windowItems, page))
   };
 }
@@ -969,9 +912,8 @@ function lifecycleKeyOf(item: ThreadItem): string | null {
 }
 
 /**
- * The spawn batch an agent's LAUNCH row opens — `entries.logic`'s spawn
- * group, decided (as there) by a task's first row: a workflow's members and
- * its coordinator share one, direct spawns batch per turn. The timeline
+ * The spawn batch an agent's LAUNCH row opens — {@link agentSpawnGroupKey},
+ * decided (as there) by a task's first row. The timeline
  * renders a whole batch as ONE row, so a batch whose launch rows a boundary
  * splits must not render as two. `null` for anything but an agent's
  * `task.started` (a background task's rows are never a spawn row).
@@ -985,14 +927,9 @@ function spawnGroupKeyOf(item: ThreadItem): string | null {
   if (payload === null || taskId === null || payload.agentKind !== "agent") {
     return null;
   }
-  const workflowSlot = taskId.indexOf(":wf:");
-  if (workflowSlot !== -1) {
-    return `spawn:wf:${taskId.slice(0, workflowSlot)}`;
-  }
-  if (payload.taskType === "local_workflow" || trimmedPayloadString(payload, "workflowName") !== null) {
-    return `spawn:wf:${taskId}`;
-  }
-  return item.turnId ? `spawn:direct:${item.turnId}` : `spawn:direct:task:${taskId}`;
+  const isWorkflowCoordinator =
+    payload.taskType === "local_workflow" || trimmedPayloadString(payload, "workflowName") !== null;
+  return `spawn:${agentSpawnGroupKey({ taskId, turnId: item.turnId, isWorkflowCoordinator })}`;
 }
 
 const NO_KEYS: readonly string[] = [];
