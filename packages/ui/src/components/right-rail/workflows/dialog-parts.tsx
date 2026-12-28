@@ -1,7 +1,7 @@
 /**
- * Pieces shared by the workflow dialogs and the desktop's Launch app dialog: a
- * header with a close button, and a themed native select, so a phone opens its
- * own picker.
+ * Pieces shared by the workflow dialogs, the desktop's Launch app dialog and the
+ * sidebar's create dialogs: a header with a close button, and a themed native
+ * select, so a phone opens its own picker.
  */
 
 import React from "react";

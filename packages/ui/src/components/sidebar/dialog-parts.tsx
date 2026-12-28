@@ -1,14 +1,5 @@
 import React, { useId } from "react";
 import { ChevronsUpDown } from "lucide-react";
-import { ModalCloseButton } from "../ui";
-
-/** A create dialog's title row. */
-export const DialogHeader: React.FC<{ title: string; onClose: () => void }> = ({ title, onClose }) => (
-  <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-4">
-    <h2 className="min-w-0 text-read font-semibold text-neutral-50 [overflow-wrap:anywhere]">{title}</h2>
-    <ModalCloseButton onClose={onClose} />
-  </div>
-);
 
 /**
  * One labelled control: the label, the control, then what needs saying about

@@ -27,7 +27,8 @@ import {
   Switch
 } from "../ui";
 import { useAppStore } from "../../store/app";
-import { CommandPreview, DialogHeader, Field, SelectTrigger } from "./dialog-parts";
+import { DialogHeader } from "../right-rail/workflows/dialog-parts";
+import { CommandPreview, Field, SelectTrigger } from "./dialog-parts";
 import { ApiError } from "../../lib/api-client";
 import { ProjectSetupError } from "../../lib/project-setup-error";
 import type { AccountSummary, CreateProjectRequest, OwnerSummary, RepoSummary } from "../../types";

@@ -12,7 +12,8 @@ import {
 } from "../ui";
 import { ApiError } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
-import { DialogHeader, Field, SelectTrigger } from "./dialog-parts";
+import { DialogHeader } from "../right-rail/workflows/dialog-parts";
+import { Field, SelectTrigger } from "./dialog-parts";
 
 /** The "New workspace" dialog: a name and the git identity bound to it for good. */
 export const NewWorkspaceModal: React.FC<{ open: boolean; onClose: () => void }> = ({
