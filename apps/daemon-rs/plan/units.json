@@ -647,7 +647,6 @@
    "packages/api/src/workflows/references.ts",
    "packages/api/src/workflows/schedule.ts",
    "packages/api/src/workflows/summary-errors.ts",
-   "packages/api/src/workflows/templates.ts",
    "packages/api/src/workflows/types.ts"
   ],
   "tests": [
@@ -1012,7 +1011,8 @@
    "apps/daemon/src/search.test.ts",
    "apps/daemon/src/usage-chat-threads.test.ts",
    "apps/daemon/src/usage-history.test.ts",
-   "apps/daemon/src/usage-tokens.test.ts"
+   "apps/daemon/src/usage-tokens.test.ts",
+   "apps/daemon/src/zip.test.ts"
   ]
  },
  {
@@ -3527,7 +3527,8 @@
    "apps/daemon/src/git.bench.ts",
    "apps/daemon/src/knowledge/search/search.bench.ts",
    "apps/daemon/src/usage-sources.bench.ts",
-   "apps/daemon/src/usage-tokens.bench.ts"
+   "apps/daemon/src/usage-tokens.bench.ts",
+   "packages/api/src/workflows/templates.ts"
   ],
   "tests": []
  }

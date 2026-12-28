@@ -56,9 +56,11 @@ pub fn spawn_dir_zip(abs_dir: &str) -> rt::Result<Option<ChildProcess>> {
 /// The argv that writes a zip of `base` (an entry of the cwd) to stdout. Shared with box projects, which run the tool in the
 /// box.
 pub fn zip_argv(kind: ZipToolKind, base: &str) -> Vec<String> {
+    let dotted = format!("./{base}");
     let args: &[&str] = match kind {
-        // -f - : write to stdout
-        ZipToolKind::Bsdtar => &["-c", "--format", "zip", "-f", "-", base],
+        // -f - : write to stdout. bsdtar reads a bare `-name` as options (`-T` opens a list of files) and `@name` as an archive to
+        // append, even after `--`: the entry goes in as `./name`, and -s takes the `./` off its in-zip path.
+        ZipToolKind::Bsdtar => &["-c", "--format", "zip", "-f", "-", "-s", r",^\./\([^/]\),\1,", &dotted],
         // -y store symlinks; "-" archive == stdout; -- ends switches
         ZipToolKind::Zip => &["-r", "-y", "-q", "-", "--", base],
         // -so writes to stdout, but the parser still takes the first non-switch token as the (ignored) archive name: without a
@@ -67,3 +69,7 @@ pub fn zip_argv(kind: ZipToolKind, base: &str) -> Vec<String> {
     };
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
+
+#[cfg(test)]
+#[path = "zip_test.rs"]
+mod zip_test;

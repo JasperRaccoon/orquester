@@ -51,7 +51,9 @@ export function spawnDirZip(absDir: string): ChildProcessWithoutNullStreams | nu
  */
 export function zipArgv(kind: ZipTool["kind"], base: string): string[] {
   return kind === "bsdtar"
-    ? ["-c", "--format", "zip", "-f", "-", base] // -f - : write to stdout
+    ? // -f - : write to stdout. bsdtar reads a bare `-name` as options (`-T` opens a list of files) and `@name` as an
+      // archive to append, even after `--`: the entry goes in as `./name`, and -s takes the `./` off its in-zip path.
+      ["-c", "--format", "zip", "-f", "-", "-s", ",^\\./\\([^/]\\),\\1,", `./${base}`]
     : kind === "zip"
       ? ["-r", "-y", "-q", "-", "--", base] // -y store symlinks; "-" archive == stdout; -- ends switches
       : // 7z: -so writes to stdout, but its parser still consumes the first
