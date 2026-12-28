@@ -29,17 +29,11 @@ export function buildGuard() {
   return target;
 }
 
-/** The clock tick now: a process started before it is not ours, and the guard refuses to signal it. */
-export function currentTicks() {
-  const stat = readFileSync("/proc/self/stat", "utf8");
-  return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
-}
-
 /**
  * One side's directories below `root` and its environment.
  * What a scenario's world has: `{ without: ["tmux"], tools: ["Xvnc"], fakes: ["claude"] }`.
  */
-export function createWorld(root, { without = [], tools = [], fakes = [], extraEnv = {} } = {}, guard) {
+export function createWorld(root, { without = [], tools = [], fakes = [] } = {}, guard) {
   const dirs = { root, bin: join(root, "bin"), home: join(root, "home"), tmp: join(root, "tmp"), appdir: join(root, "app") };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   mkdirSync(TSX_CACHE, { recursive: true });
@@ -83,8 +77,7 @@ export function createWorld(root, { without = [], tools = [], fakes = [], extraE
     DIFF_GUARD_ROOT: dirs.root,
     DIFF_GUARD_LOG: join(dirs.root, "guard.log"),
     DIFF_GUARD_PIDS: join(dirs.root, "pids"),
-    DIFF_GUARD_TICKS: String(guard.ticks),
-    ...extraEnv
+    DIFF_GUARD_TICKS: String(guard.ticks)
   };
   return { ...dirs, env };
 }

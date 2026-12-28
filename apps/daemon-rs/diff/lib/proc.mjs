@@ -61,17 +61,13 @@ export function reapWorld(root) {
     } catch { /* no server on it */ }
   }
   let alive = childrenOf(livingPids(root)).filter((pid) => pid !== process.pid);
-  if (alive.length === 0) return [];
-  const reaped = alive.map((pid) => {
-    try { return `${pid} ${readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ").slice(0, 160)}`; } catch { return String(pid); }
-  });
+  if (alive.length === 0) return;
   for (const pid of alive) signal(pid, "SIGTERM");
   for (let i = 0; i < 40 && alive.length > 0; i++) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     alive = alive.filter((pid) => startTick(pid) !== null);
   }
   for (const pid of [...new Set([...alive, ...childrenOf(livingPids(root))])]) if (pid !== process.pid) signal(pid, "SIGKILL");
-  return reaped;
 }
 
 const READY = /^\[boot\] ready in /m;

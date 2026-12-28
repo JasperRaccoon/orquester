@@ -34,7 +34,7 @@ export function exchange(target, { method = "GET", path, headers = {}, body, tim
     let sent = false;
     const send = () => { if (!sent) { sent = true; clearTimeout(pause); req.end(body); } };
     const pause = setTimeout(send, 1_500);
-    req.once("response", () => { if (!sent) { sent = true; clearTimeout(pause); req.on("error", () => undefined); req.destroy === undefined || setTimeout(() => req.destroy(), 200); } });
+    req.once("response", () => { if (!sent) { sent = true; clearTimeout(pause); req.on("error", () => undefined); setTimeout(() => req.destroy(), 200); } });
     req.flushHeaders();
   });
 }

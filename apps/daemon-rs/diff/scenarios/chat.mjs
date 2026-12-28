@@ -1,19 +1,9 @@
 // Agent chats with fake CLIs: what a person does in a chat, from the first message to a rewind.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Chat, fakeLog, forChats, providerReady } from "../lib/chat.mjs";
-import { seedProject } from "../lib/seed.mjs";
+import { fakeLog } from "../lib/chat.mjs";
 import { unordered, until } from "../lib/side.mjs";
-
-async function open(d, refId, options) {
-  const dir = seedProject(d, { repo: true });
-  forChats(d);
-  await d.start();
-  await d.events();
-  await providerReady(d, refId);
-  await d.get("/api/agent/providers");
-  return Chat.open(d, refId, dir, options);
-}
+import { open } from "./chat-routes.mjs";
 
 /** The end of every chat scenario: what the CLI was asked, the appdir, the project and the log. */
 async function close(d, refId, chat) {
@@ -41,7 +31,8 @@ async function close(d, refId, chat) {
 }
 
 async function conversation(d, refId) {
-  const chat = await open(d, refId);
+  const chat = await open(d, refId, { runtimeMode: "approval-required" });
+  await d.get("/api/agent/providers");
   chat.dir = `${d.workspaces}/acme/demo`;
   await chat.ask("Hello there");
   await chat.record("after hello");

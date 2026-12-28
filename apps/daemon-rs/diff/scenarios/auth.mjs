@@ -83,8 +83,7 @@ export default [
     about: "per-IP lockouts of passwords and tokens, trusted X-Forwarded-For, the owner staying in",
     async run(d) {
       await d.start();
-      const mask = (json) => json;
-      for (let i = 1; i <= 7; i++) await d.post("/api/auth/login", { username: "mapacho", password: `wrong-${i}` }, { auth: null, ...from("203.0.113.9"), step: `wrong password ${i}`, pick: mask });
+      for (let i = 1; i <= 7; i++) await d.post("/api/auth/login", { username: "mapacho", password: `wrong-${i}` }, { auth: null, ...from("203.0.113.9"), step: `wrong password ${i}` });
       await d.post("/api/auth/login", { username: "mapacho", password: PASSWORD }, { auth: null, ...from("203.0.113.9"), step: "right password while locked" });
       await d.post("/api/auth/login", { username: "mapacho", password: PASSWORD }, { auth: null, ...from("203.0.113.10"), step: "right password from another address" });
       await d.post("/api/auth/login", { username: "mapacho", password: PASSWORD }, { auth: null, headers: { "x-forwarded-for": "203.0.113.9, 198.51.100.7" }, step: "a forged first hop" });
