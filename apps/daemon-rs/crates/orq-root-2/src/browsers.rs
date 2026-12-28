@@ -214,9 +214,9 @@ impl Tab {
             state.streaming = false;
             cdp
         };
-        // The session of before: a browser that goes away meanwhile takes the tab's.
-        let _ = cdp.send("Page.stopScreencast", Value::Null).await;
+        // Before the wait: a screencast started meanwhile has its own listener.
         cdp.remove_all_listeners("Page.screencastFrame");
+        let _ = cdp.send("Page.stopScreencast", Value::Null).await;
     }
 
     /// Best-effort removal of the armed picker's new-document script.
@@ -521,7 +521,10 @@ impl BrowserManager {
             }
             rt::Result::Ok(())
         };
-        if let Err(error) = started.await {
+        // A tab closed meanwhile has told its sinks the end.
+        if let Err(error) = started.await
+            && self.has(&tab)
+        {
             tab.set_error(&error);
             self.emit_updated(&tab);
             sink.on_state(&tab.state());
@@ -548,7 +551,8 @@ impl BrowserManager {
         if let Some(page) = page {
             match (action, url) {
                 (BrowserNavAction::Goto, Some(url)) if !url.is_empty() => {
-                    let has_scheme = rt::re!(r"^[a-z][a-z0-9+.-]*:", "i").test(url);
+                    // "localhost:5173" is a host and a port, not a scheme.
+                    let has_scheme = rt::re!(r"^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))", "i").test(url);
                     let target = if has_scheme { url.to_owned() } else { format!("http://{url}") };
                     drop(page.goto(&target, goto_options()).await);
                 }
@@ -750,8 +754,8 @@ impl BrowserManager {
     }
 
     /// `tab` was not closed.
-    fn has(&self, tab: &Rc<Tab>) -> bool {
-        self.tab(&tab.id()).is_some_and(|t| Rc::ptr_eq(&t, tab))
+    fn has(&self, tab: &Tab) -> bool {
+        self.tab(&tab.id()).is_some_and(|t| std::ptr::eq(&*t, tab))
     }
 
     fn remote_for(&self, project_path: &str) -> Option<Rc<dyn RemoteChromeLauncher>> {
@@ -795,8 +799,11 @@ impl BrowserManager {
         }
     }
 
+    /// Not for a closed tab: clients would add it again.
     fn emit_updated(&self, tab: &Tab) {
-        self.lifecycle.updated.emit(&self.summary(tab));
+        if self.has(tab) {
+            self.lifecycle.updated.emit(&self.summary(tab));
+        }
     }
 
     /// The project's Chromium, launched when it has none.
@@ -991,6 +998,10 @@ impl BrowserManager {
         let chrome = self.chrome_for(&tab.project()).await?;
         tab.0.borrow_mut().sandboxed = chrome.sandboxed;
         let page = chrome.browser.new_page().await?;
+        if !self.has(tab) {
+            let _ = page.close().await;
+            return Err(BrowserError::new("Unknown browser tab", 404).into());
+        }
         tab.0.borrow_mut().page = Some(page.clone());
         let session = page.create_cdp_session().await?;
         {

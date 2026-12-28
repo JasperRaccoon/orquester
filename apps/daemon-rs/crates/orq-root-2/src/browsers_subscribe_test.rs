@@ -6,11 +6,11 @@ use super::{
 };
 use cdp::testing::{FakeBrowser, FakeCDPSession, FakePage};
 use cdp::{Async, Browser, CDPSession, Frame, GoToOptions, HTTPResponse, NewDocumentScriptEvaluation, Page, PageEvents};
-use orq_api_5::api_pkg::{BrowserPickPayload, BrowserStateMessage, BrowserStatus, BrowserSummary};
-use rt::Promise;
+use orq_api_5::api_pkg::{BrowserNavAction, BrowserPickPayload, BrowserStateMessage, BrowserStatus, BrowserSummary};
+use rt::{Deferred, Promise};
 use rt::json::Value;
 use rt::stream::Bytes;
-use rt::testing::temp_dir;
+use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -38,12 +38,26 @@ fn fake_chrome(screenshot: Screenshot) -> BrowserChrome {
     }
 }
 
-struct FakeLauncher(Screenshot);
-#[async_trait::async_trait(?Send)]
-impl RemoteChromeLauncher for FakeLauncher {
-    async fn launch(&self, _: RemoteChromeLaunchOptions) -> rt::Result<BrowserChrome> {
-        Ok(fake_chrome(self.0.clone()))
-    }
+/// A Chromium whose one page is `cdp`'s, and that page once it is open.
+fn one_page_chrome(cdp: Rc<FakeCDPSession>) -> (BrowserChrome, Rc<RefCell<Option<Rc<FakePage>>>>) {
+    let opened = Rc::new(RefCell::new(None));
+    let page = opened.clone();
+    let browser = FakeBrowser::new("", move |browser| {
+        let made = FakePage::new(browser, cdp.clone());
+        page.replace(Some(made.clone()));
+        let made: Rc<dyn Page> = made;
+        Promise::resolved(Ok(made))
+    });
+    (BrowserChrome { browser, ..fake_chrome(Rc::new(|| Ok(Value::Null))) }, opened)
+}
+
+fn manager_with(dir: &TempDir, launcher: Rc<dyn RemoteChromeLauncher>) -> Rc<BrowserManager> {
+    BrowserManager::new(BrowserManagerOptions {
+        index_file: dir.join("browsers.json"),
+        profiles_dir: dir.join("profiles"),
+        resolve_chromium: Rc::new(|| None),
+        remote_chrome: Some(Rc::new(move |_| Some(launcher.clone()))),
+    })
 }
 
 #[derive(Default)]
@@ -64,13 +78,7 @@ impl BrowserSink for Sink {
 
 async fn subscribe_once(screenshot: impl Fn() -> rt::Result<Value> + 'static) -> (BrowserSummary, Rc<Sink>) {
     let dir = temp_dir("orq-browsers-sub-");
-    let launcher: Rc<dyn RemoteChromeLauncher> = Rc::new(FakeLauncher(Rc::new(screenshot)));
-    let manager = BrowserManager::new(BrowserManagerOptions {
-        index_file: dir.join("browsers.json"),
-        profiles_dir: dir.join("profiles"),
-        resolve_chromium: Rc::new(|| None),
-        remote_chrome: Some(Rc::new(move |_| Some(launcher.clone()))),
-    });
+    let manager = manager_with(&dir, Rc::new(Launched(fake_chrome(Rc::new(screenshot)))));
     let tab = manager.create("/ws/acme/app", None).await.unwrap();
     let sink = Rc::new(Sink::default());
     manager.subscribe(&tab.id, sink.clone()).await.unwrap().off();
@@ -115,7 +123,7 @@ impl Page for Committing {
         self.0.evaluate_on_new_document(source)
     }
     fn goto(&self, _: &str, _: GoToOptions) -> Async<Option<HTTPResponse>> {
-        rt::Deferred::new().promise()
+        Deferred::new().promise()
     }
 }
 
@@ -130,13 +138,7 @@ async fn no_priming_screenshot_before_the_first_navigation_commits() {
         Promise::resolved(Ok(page))
     });
     let chrome = BrowserChrome { browser, ..fake_chrome(Rc::new(|| Ok(Value::Null))) };
-    let launcher: Rc<dyn RemoteChromeLauncher> = Rc::new(Launched(chrome));
-    let manager = BrowserManager::new(BrowserManagerOptions {
-        index_file: dir.join("browsers.json"),
-        profiles_dir: dir.join("profiles"),
-        resolve_chromium: Rc::new(|| None),
-        remote_chrome: Some(Rc::new(move |_| Some(launcher.clone()))),
-    });
+    let manager = manager_with(&dir, Rc::new(Launched(chrome)));
     let tab = manager.create("/ws/acme/app", Some("http://localhost:3000/")).await.unwrap();
     manager.subscribe(&tab.id, Rc::new(Sink::default())).await.unwrap();
     let sent: Vec<_> = cdp.sent.borrow().iter().map(|(method, _)| method.clone()).collect();
@@ -149,5 +151,80 @@ struct Launched(BrowserChrome);
 impl RemoteChromeLauncher for Launched {
     async fn launch(&self, _: RemoteChromeLaunchOptions) -> rt::Result<BrowserChrome> {
         Ok(self.0.clone())
+    }
+}
+
+fn jpeg_shot() -> Value {
+    json!({ "data": rt::base64::encode("jpeg") })
+}
+
+/// a viewer that comes back while the screencast is stopping gets its frames
+#[rt::test]
+async fn a_viewer_back_while_the_screencast_stops_gets_its_frames() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let stopped: Deferred<rt::Result<Value>> = Deferred::new();
+    let stopping = stopped.clone();
+    let cdp = FakeCDPSession::new(move |method, _| match method {
+        "Page.stopScreencast" => stopping.promise(),
+        "Page.captureScreenshot" => Promise::resolved(Ok(jpeg_shot())),
+        _ => Promise::resolved(Ok(json!({}))),
+    });
+    let manager = manager_with(&dir, Rc::new(Launched(one_page_chrome(cdp.clone()).0)));
+    let tab = manager.create("/ws/acme/app", None).await.unwrap();
+    manager.subscribe(&tab.id, Rc::new(Sink::default())).await.unwrap().off();
+    let back = Rc::new(Sink::default());
+    let _watching = manager.subscribe(&tab.id, back.clone()).await.unwrap();
+    stopped.resolve(Ok(Value::Null));
+    rt::promise::after_microtasks(8).await;
+    cdp.events().emit("Page.screencastFrame", &json!({ "sessionId": 1, "data": rt::base64::encode("frame") }));
+    assert_eq!(*back.frames.borrow(), [&b"jpeg"[..], b"frame"]);
+}
+
+/// a tab closed while its Chromium starts leaves no page and is not updated again
+#[rt::test]
+async fn a_tab_closed_while_its_chromium_starts_leaves_nothing() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let (chrome, opened) = one_page_chrome(FakeCDPSession::new(|_, _| Promise::resolved(Ok(jpeg_shot()))));
+    let launched = Deferred::new();
+    let manager = manager_with(&dir, Rc::new(Launching(launched.promise())));
+    let closing = manager.create("/ws/acme/app", None).await.unwrap();
+    manager.create("/ws/acme/app", None).await.unwrap();
+    let sink = Rc::new(Sink::default());
+    let subscribed = {
+        let (manager, id, sink) = (manager.clone(), closing.id.clone(), sink.clone());
+        rt::spawn(async move { drop(manager.subscribe(&id, sink).await) })
+    };
+    manager.close(&closing.id).await.unwrap();
+    let updates = Rc::new(RefCell::new(0));
+    let count = updates.clone();
+    let _updated = manager.lifecycle.updated.on(move |_| *count.borrow_mut() += 1);
+    launched.resolve(Ok(chrome));
+    subscribed.await;
+    assert_eq!(*updates.borrow(), 0);
+    assert!(opened.borrow().as_ref().is_some_and(|page| page.is_closed()));
+    assert!(sink.states.borrow().is_empty());
+}
+
+/// goto takes a typed host:port for an address, not a URL scheme
+#[rt::test]
+async fn goto_takes_a_typed_host_and_port_for_an_address() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let (chrome, opened) = one_page_chrome(FakeCDPSession::new(|_, _| Promise::resolved(Ok(json!({})))));
+    let manager = manager_with(&dir, Rc::new(Launched(chrome)));
+    let tab = manager.create("/ws/acme/app", None).await.unwrap();
+    for url in ["localhost:5173", "myhost:8080/path", "example.com", "https://example.com:8443/", "data:text/html,hi"] {
+        manager.navigate(&tab.id, BrowserNavAction::Goto, Some(url)).await.unwrap();
+    }
+    let page = opened.borrow().clone().unwrap();
+    let visited = ["http://localhost:5173", "http://myhost:8080/path", "http://example.com", "https://example.com:8443/", "data:text/html,hi"];
+    assert_eq!(*page.visited.borrow(), visited);
+}
+
+/// Launches the Chromium of `self.0`, once it settles.
+struct Launching(Promise<rt::Result<BrowserChrome>>);
+#[async_trait::async_trait(?Send)]
+impl RemoteChromeLauncher for Launching {
+    async fn launch(&self, _: RemoteChromeLaunchOptions) -> rt::Result<BrowserChrome> {
+        self.0.clone().await
     }
 }

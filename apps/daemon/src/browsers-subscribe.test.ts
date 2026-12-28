@@ -13,26 +13,40 @@ import { BrowserManager, type BrowserChrome } from "./browsers.ts";
 // "Not attached to an active page"; the tab is running and its screencast
 // frames follow, so that must not put the tab in error.
 
-/** A Chromium whose pages answer every CDP call but `Page.captureScreenshot`, which `screenshot` decides. */
-function fakeChrome(screenshot: () => Promise<{ data: string }>): BrowserChrome {
+/**
+ * A Chromium whose pages answer every CDP call but `Page.captureScreenshot`, which `screenshot` decides;
+ * `answers` decides others. `session` gets their CDP events, `visited` the URLs they go to.
+ */
+function fakeChrome(
+  screenshot: () => Promise<{ data: string }>,
+  answers: Record<string, () => Promise<unknown>> = {}
+): BrowserChrome & { session: EventEmitter; visited: string[]; openPages: Set<unknown> } {
+  const session = new EventEmitter();
+  const visited: string[] = [];
+  const openPages = new Set<unknown>();
   const browserEvents = new EventEmitter();
   const browser = {
     once: (event: string, listener: () => void) => browserEvents.once(event, listener),
     newPage: async () => {
-      const cdp = Object.assign(new EventEmitter(), {
-        send: (method: string) => (method === "Page.captureScreenshot" ? screenshot() : Promise.resolve({ currentIndex: 0, entries: [{}] }))
+      const cdp = Object.assign(session, {
+        send: (method: string) =>
+          method === "Page.captureScreenshot" ? screenshot() : (answers[method]?.() ?? Promise.resolve({ currentIndex: 0, entries: [{}] }))
       });
       const page = Object.assign(new EventEmitter(), {
         browser: () => browser,
         createCDPSession: async () => cdp,
         evaluateOnNewDocument: async () => undefined,
-        goto: async () => null,
+        goto: async (url: string) => {
+          visited.push(url);
+          return null;
+        },
         isClosed: () => false,
         mainFrame: () => null,
         title: async () => "",
         url: () => "about:blank",
-        close: async () => undefined
+        close: async () => void openPages.delete(page)
       });
+      openPages.add(page);
       return page;
     },
     close: async () => undefined
@@ -42,30 +56,46 @@ function fakeChrome(screenshot: () => Promise<{ data: string }>): BrowserChrome 
     sandboxed: true,
     debugPort: 1,
     trustedDevtools: false,
-    close: async () => undefined
+    close: async () => undefined,
+    session,
+    visited,
+    openPages
   };
 }
 
-async function subscribeOnce(t: test.TestContext, screenshot: () => Promise<{ data: string }>) {
+async function managerWith(t: test.TestContext, launch: () => Promise<BrowserChrome>): Promise<BrowserManager> {
   const dir = await mkdtemp(join(tmpdir(), "orq-browsers-sub-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const manager = new BrowserManager({
+  return new BrowserManager({
     indexFile: join(dir, "browsers.json"),
     profilesDir: join(dir, "profiles"),
     resolveChromium: () => undefined,
-    remoteChrome: () => ({ launch: async () => fakeChrome(screenshot) })
+    remoteChrome: () => ({ launch })
   });
-  const tab = await manager.create("/ws/acme/app");
+}
+
+function recordingSink() {
   const states: BrowserStateMessage[] = [];
-  const frames: Buffer[] = [];
-  const unsubscribe = await manager.subscribe(tab.id, {
-    onFrame: (jpeg) => frames.push(jpeg),
-    onState: (state) => states.push(state),
+  const frames: string[] = [];
+  return {
+    states,
+    frames,
+    onFrame: (jpeg: Buffer) => void frames.push(jpeg.toString()),
+    onState: (state: BrowserStateMessage) => void states.push(state),
     onPicked: () => undefined,
     onEnd: () => undefined
-  });
-  unsubscribe();
-  return { tab: manager.get(tab.id)!, states, frames };
+  };
+}
+
+const base64 = (text: string): string => Buffer.from(text).toString("base64");
+const jpegShot = async () => ({ data: base64("jpeg") });
+
+async function subscribeOnce(t: test.TestContext, screenshot: () => Promise<{ data: string }>) {
+  const manager = await managerWith(t, async () => fakeChrome(screenshot));
+  const tab = await manager.create("/ws/acme/app");
+  const sink = recordingSink();
+  (await manager.subscribe(tab.id, sink))();
+  return { tab: manager.get(tab.id)!, states: sink.states, frames: sink.frames };
 }
 
 test("a priming screenshot refused mid-navigation leaves the tab running, with no error", async (t) => {
@@ -77,7 +107,48 @@ test("a priming screenshot refused mid-navigation leaves the tab running, with n
 });
 
 test("a priming screenshot that works is the first frame", async (t) => {
-  const { tab, frames } = await subscribeOnce(t, async () => ({ data: Buffer.from("jpeg").toString("base64") }));
+  const { tab, frames } = await subscribeOnce(t, jpegShot);
   assert.equal(tab.status, "running");
-  assert.deepEqual(frames.map((frame) => frame.toString()), ["jpeg"]);
+  assert.deepEqual(frames, ["jpeg"]);
+});
+
+test("a viewer that comes back while the screencast is stopping gets its frames", async (t) => {
+  let stopped = (): void => undefined;
+  const chrome = fakeChrome(jpegShot, { "Page.stopScreencast": () => new Promise<void>((resolve) => (stopped = resolve)) });
+  const manager = await managerWith(t, async () => chrome);
+  const tab = await manager.create("/ws/acme/app");
+  (await manager.subscribe(tab.id, recordingSink()))();
+  const back = recordingSink();
+  await manager.subscribe(tab.id, back);
+  stopped();
+  await new Promise((resolve) => setImmediate(resolve));
+  chrome.session.emit("Page.screencastFrame", { sessionId: 1, data: base64("frame") });
+  assert.deepEqual(back.frames, ["jpeg", "frame"]);
+});
+
+test("a tab closed while its Chromium starts leaves no page and is not updated again", async (t) => {
+  const chrome = fakeChrome(jpegShot);
+  let launched = (_chrome: BrowserChrome): void => undefined;
+  const manager = await managerWith(t, () => new Promise((resolve) => (launched = resolve)));
+  const closing = await manager.create("/ws/acme/app");
+  await manager.create("/ws/acme/app");
+  const sink = recordingSink();
+  const subscribed = manager.subscribe(closing.id, sink);
+  await manager.close(closing.id);
+  const updates: string[] = [];
+  manager.lifecycle.on("updated", (tab: { id: string }) => updates.push(tab.id));
+  launched(chrome);
+  await subscribed;
+  assert.deepEqual(updates, []);
+  assert.equal(chrome.openPages.size, 0);
+  assert.deepEqual(sink.states, []);
+});
+
+test("goto takes a typed host:port for an address, not a URL scheme", async (t) => {
+  const chrome = fakeChrome(jpegShot);
+  const manager = await managerWith(t, async () => chrome);
+  const tab = await manager.create("/ws/acme/app");
+  const typed = ["localhost:5173", "myhost:8080/path", "example.com", "https://example.com:8443/", "data:text/html,hi"];
+  for (const url of typed) await manager.navigate(tab.id, "goto", url);
+  assert.deepEqual(chrome.visited, ["http://localhost:5173", "http://myhost:8080/path", "http://example.com", "https://example.com:8443/", "data:text/html,hi"]);
 });

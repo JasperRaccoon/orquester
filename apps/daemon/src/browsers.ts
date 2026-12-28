@@ -256,11 +256,14 @@ export class BrowserManager {
       const shot = await tab.cdp!.send("Page.captureScreenshot", { format: "jpeg", quality: 60 }).catch(() => null);
       if (shot) sink.onFrame(Buffer.from(shot.data, "base64"));
     } catch (error) {
-      tab.status = "error";
-      tab.progress = undefined;
-      tab.errorMessage = error instanceof Error ? error.message.slice(0, 500) : String(error);
-      this.emitUpdated(tab);
-      sink.onState(this.state(tab));
+      // A tab closed meanwhile has told its sinks the end.
+      if (this.has(tab)) {
+        tab.status = "error";
+        tab.progress = undefined;
+        tab.errorMessage = error instanceof Error ? error.message.slice(0, 500) : String(error);
+        this.emitUpdated(tab);
+        sink.onState(this.state(tab));
+      }
     }
     return () => {
       tab.sinks.delete(sink);
@@ -274,7 +277,8 @@ export class BrowserManager {
     const page = tab.page!;
     try {
       if (action === "goto" && url) {
-        const target = /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `http://${url}`;
+        // "localhost:5173" is a host and a port, not a scheme.
+        const target = /^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))/i.test(url) ? url : `http://${url}`;
         await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30_000 });
       } else if (action === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 30_000 });
       else if (action === "forward") await page.goForward({ waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -437,6 +441,11 @@ export class BrowserManager {
     return tab;
   }
 
+  /** `tab` was not closed. */
+  private has(tab: Tab): boolean {
+    return this.tabs.get(tab.record.id) === tab;
+  }
+
   private summary(tab: Tab): BrowserSummary {
     return {
       ...tab.record,
@@ -461,7 +470,9 @@ export class BrowserManager {
     for (const sink of tab.sinks) sink.onState(state);
   }
 
+  /** Not for a closed tab: clients would add it again. */
   private emitUpdated(tab: Tab): void {
+    if (!this.has(tab)) return;
     this.lifecycle.emit("updated", this.summary(tab));
   }
 
@@ -562,13 +573,8 @@ export class BrowserManager {
     try {
       return await this.launchWith(base, true);
     } catch (error) {
-      // Sandbox unavailable (no userns / setuid helper) is the one retryable
-      // launch failure — retry unsandboxed and FLAG it; never silently. It can
-      // surface two ways: puppeteer.launch() throws with a "sandbox" message, or
-      // (on hosts where the setuid sandbox aborts *after* the pipe connects) the
-      // browser connects and then crashes when the first renderer target starts,
-      // reported as "Target closed" / "Protocol error". Probing in tryLaunch()
-      // turns the latter into a throw here so both take the unsandboxed path.
+      // An unavailable sandbox (no userns / setuid helper) is the one retryable failure: retry
+      // without it and FLAG it, never silently. tryLaunch() makes a late zygote crash throw here too.
       if (!isRetryableSandboxFailure(error)) throw error;
       return await this.launchWith({ ...base, args: [...base.args, "--no-sandbox"] }, false);
     }
@@ -585,7 +591,7 @@ export class BrowserManager {
   }
 
   // Launch Chromium and force a renderer target to start, so a present-but-broken
-  // sandbox (which lets the browser pipe connect, then aborts the zygote) fails
+  // sandbox (which lets the browser connect, then aborts the zygote) fails
   // here instead of silently later in ensurePage(). On failure the browser is
   // torn down so no orphan process leaks before the caller's retry.
   private async tryLaunch(options: Parameters<typeof puppeteer.launch>[0]): Promise<Browser> {
@@ -610,7 +616,7 @@ export class BrowserManager {
         .catch((error: unknown) => {
           // Not left "starting": every caller (subscribe, navigate's Relaunch,
           // pick) sees the failure on the tab.
-          if (this.tabs.get(tab.record.id) === tab) this.failTab(tab, error);
+          if (this.has(tab)) this.failTab(tab, error);
           throw error;
         })
         .finally(() => { tab.ensuring = undefined; });
@@ -624,6 +630,10 @@ export class BrowserManager {
     const chrome = await this.chromeFor(tab.record.projectPath);
     tab.sandboxed = chrome.sandboxed;
     const page = await chrome.browser.newPage();
+    if (!this.has(tab)) {
+      await page.close().catch(() => undefined);
+      throw new BrowserError("Unknown browser tab", 404);
+    }
     tab.page = page;
     tab.cdp = await page.createCDPSession();
     tab.streaming = false;
@@ -648,7 +658,7 @@ export class BrowserManager {
     });
     page.on("load", () => { tab.loading = false; void this.syncRecord(tab).catch(() => undefined); });
     page.on("close", () => {
-      if (this.tabs.get(tab.record.id) !== tab) return; // our own close()
+      if (!this.has(tab)) return; // our own close()
       if (tab.page !== page) return; // already dropped with its browser
       tab.page = null; tab.cdp = null; tab.streaming = false;
       tab.status = "crashed";
@@ -700,9 +710,9 @@ export class BrowserManager {
     const cdp = tab.cdp;
     if (!tab.streaming || !cdp) return;
     tab.streaming = false;
-    // The session captured: a browser that goes away meanwhile nulls `tab.cdp`.
-    await cdp.send("Page.stopScreencast").catch(() => undefined);
+    // Before the wait: a screencast started meanwhile has its own listener.
     cdp.removeAllListeners("Page.screencastFrame");
+    await cdp.send("Page.stopScreencast").catch(() => undefined);
   }
 
   private async onPickReport(tab: Tab, raw: string): Promise<void> {
@@ -779,10 +789,7 @@ export class BrowserManager {
   private persist(): Promise<void> {
     // Chain every write so only one is in flight; a unique tmp name per write
     // means even a bug in the chain can't make two writers share a tmp file.
-    const next = this.persistChain.then(
-      () => this.writeIndex(),
-      () => this.writeIndex()
-    );
+    const next = this.persistChain.then(() => this.writeIndex());
     this.persistChain = next.catch(() => undefined);
     return next;
   }
