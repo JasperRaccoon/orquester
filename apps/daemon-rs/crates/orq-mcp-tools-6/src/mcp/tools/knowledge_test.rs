@@ -25,7 +25,8 @@ fn two_graphs() -> Rc<FakeDaemonApi> {
         null
     ]);
     FakeDaemonApi::new().on(GET, "/api/knowledge/graphs", ok(json!({ "graphs": graphs }))).on_fn(GET, "/api/knowledge/collections", |call| {
-        let first = call.query.as_ref().is_some_and(|query| query.get("graph").is_some_and(|graph| graph == "kg_a"));
+        // With no graph named, the one the chat searches.
+        let first = call.query.as_ref().and_then(|query| query.get("graph")).is_none_or(|graph| graph == "kg_a");
         let seo = json!({ "id": "kc_1", "name": "SEO, organic", "description": "Ranking.", "entryCount": 4 });
         Ok(ok(if first {
             json!({ "collections": [seo], "unfiledCount": 1, "totalEntries": 5 })

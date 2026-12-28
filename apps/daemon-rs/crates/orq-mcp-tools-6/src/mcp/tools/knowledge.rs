@@ -253,7 +253,7 @@ fn more_than(total: usize, shown: usize, lead: &str) -> String {
     if total > shown { format!("{lead}+{} more", total - shown) } else { String::new() }
 }
 
-/// A note on one line in at most `max` code points ([`NOTE_CHARS`] by default); a longer one is cut after its last sentence that ends
+/// A note on one line in at most `max` code points; a longer one is cut after its last sentence that ends
 /// past half of that, else at its last word, and ends in "…".
 fn note_text(note: &str, max: i64) -> String {
     let text = one_line(note);
@@ -324,7 +324,7 @@ fn entry_block(entry: &KnowledgeEntrySummary, names: &Names) -> Vec<String> {
     lines
 }
 
-/// A title quoted on one line, clipped ([`LIST_TITLE_CHARS`] by default).
+/// A title quoted on one line, clipped.
 fn quoted_title(title: &str, max: i64) -> String {
     format!("\"{}\"", clipped(title, max))
 }
@@ -1725,10 +1725,14 @@ fn knowledge_collections() -> AnyOrquesterTool {
     define_tool(knowledge_tool(spec, run_collections))
 }
 
-/// The insights query's comma-joined collections. The route splits on commas, so a name holding one goes by its collection's id (a name
-/// matches case-insensitively, as the daemon's do).
-async fn insights_collections(api: &Rc<dyn DaemonApi>, refs: &[String]) -> Result<String> {
-    let names = if refs.iter().any(|r#ref| r#ref.contains(',')) { collection_names(api).await } else { Names::new() };
+/// The insights query's comma-joined collections. The route splits on commas, so a name holding one goes by its collection's id, looked
+/// up in the graph the route answers from: two graphs can hold the same name (a name matches case-insensitively, as the daemon's do).
+async fn insights_collections(api: &dyn DaemonApi, refs: &[String], graph: Option<&str>) -> Result<String> {
+    let collections = if refs.iter().any(|r#ref| r#ref.contains(',')) {
+        call::<KnowledgeCollectionsResponse>(api, DaemonMethod::Get, knowledge_routes::COLLECTIONS, with_query(graph_query(graph))).await?.collections
+    } else {
+        vec![]
+    };
     let mut asked = vec![];
     for r#ref in refs {
         if !r#ref.contains(',') {
@@ -1736,11 +1740,11 @@ async fn insights_collections(api: &Rc<dyn DaemonApi>, refs: &[String]) -> Resul
             continue;
         }
         let wanted = r#ref.to_lowercase();
-        let Some((id, _)) = names.iter().find(|(_, name)| name.to_lowercase() == wanted) else {
+        let Some(named) = collections.iter().find(|collection| collection.name.to_lowercase() == wanted) else {
             let message = format!("No collection named \"{}\": knowledge_collections lists them.", clip_text(r#ref, COLLECTION_REF_MAX as i64));
             return Err(tool_error("INVALID_ARGUMENT", message));
         };
-        asked.push(id);
+        asked.push(&named.id);
     }
     Ok(asked.join(","))
 }
@@ -1765,7 +1769,7 @@ async fn run_insights(args: InsightsArgs, ctx: CallContext) -> Result<String> {
     let mut query = IndexMap::from([("sessionId".to_owned(), session_id), ("limit".to_owned(), limit.to_string())]);
     query.extend(graph_query(args.graph.as_deref()));
     if !refs.is_empty() {
-        query.insert("collections".to_owned(), insights_collections(&ctx.api, &refs).await?);
+        query.insert("collections".to_owned(), insights_collections(&*ctx.api, &refs, args.graph.as_deref()).await?);
     }
     let res = ctx.api.request(DaemonMethod::Get, knowledge_routes::INSIGHTS, with_query(query)).await?;
     if missing_route(res.status, &res.body) {

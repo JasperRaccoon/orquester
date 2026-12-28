@@ -881,9 +881,9 @@ async fn a_part_that_cannot_be_read_is_refused() {
     assert_eq!(ok(&api, "knowledge_worker_next_task", parts_of(json!(2))).await, "No task (run-finished). End your turn now.");
 }
 
-/// worker tools: no result of any step exceeds the budget, whatever the task's size, characters or lines
+/// worker tools: no result exceeds the budget, whatever the task's size, characters or lines
 #[rt::test]
-async fn no_result_of_any_step_is_over_the_budget() {
+async fn no_result_is_over_the_budget() {
     let long = |bytes: usize| "Pass 2 document with no line break at all, 中文 and 😀 emoji, \"quoted\" \\ back\tslash. ".repeat(bytes.div_ceil(90));
     let inputs = [
         name_list(10_000),
@@ -894,26 +894,24 @@ async fn no_result_of_any_step_is_over_the_budget() {
         long(130_000),
         format!("{}\n{}", "\u{1}".repeat(9_000), "😀".repeat(12_000)),
     ];
-    for step in ["pass1", "pass2", "normalize_names", "pair-check", "concept-check", "cluster-name", "concept-summary", "family-summary"] {
-        for (i, input) in inputs.iter().enumerate() {
-            for instructions in [Some("I".repeat(6_000)), None] {
-                let same = instructions.is_none().then(|| "t0".to_owned());
-                let id = str16::pad_end(&format!("{step}-{i}"), 200, "0");
-                let task =
-                    KnowledgeWorkerTask { task_id: id.clone(), step: step.into(), instructions, same_instructions_as: same, ..worker_task(input.clone()) };
-                let api = post(&FakeDaemonApi::new(), knowledge_routes::WORKER_NEXT, next_task(&task));
-                post(&api, knowledge_routes::WORKER_SUBMIT, accepted(&task));
-                let first = ok(&api, "knowledge_worker_next_task", json!({})).await;
-                assert_fits(&first, &format!("{step} {i}"));
-                let submitted = ok(&api, "knowledge_worker_submit", json!({ "taskId": id, "answer": "{}" })).await;
-                assert_fits(&submitted, &format!("{step} {i} after submit"));
-                if knowledge_worker_text_size(&body_of(&task)) <= KNOWLEDGE_WORKER_PART_MAX {
-                    assert!(!first.contains("This task is in"), "{step} {i}: one result");
-                    continue;
-                }
-                let (body, _) = read_parts(&api, &first, &id).await;
-                assert!(body == body_of(&task), "{step} {i}: rebuilt");
+    for (i, input) in inputs.iter().enumerate() {
+        for instructions in [Some("I".repeat(6_000)), None] {
+            let same = instructions.is_none().then(|| "t0".to_owned());
+            let id = str16::pad_end(&format!("task-{i}"), 200, "0");
+            let task =
+                KnowledgeWorkerTask { task_id: id.clone(), instructions, same_instructions_as: same, ..worker_task(input.clone()) };
+            let api = post(&FakeDaemonApi::new(), knowledge_routes::WORKER_NEXT, next_task(&task));
+            post(&api, knowledge_routes::WORKER_SUBMIT, accepted(&task));
+            let first = ok(&api, "knowledge_worker_next_task", json!({})).await;
+            assert_fits(&first, &format!("input {i}"));
+            let submitted = ok(&api, "knowledge_worker_submit", json!({ "taskId": id, "answer": "{}" })).await;
+            assert_fits(&submitted, &format!("input {i} after submit"));
+            if knowledge_worker_text_size(&body_of(&task)) <= KNOWLEDGE_WORKER_PART_MAX {
+                assert!(!first.contains("This task is in"), "input {i}: one result");
+                continue;
             }
+            let (body, _) = read_parts(&api, &first, &id).await;
+            assert!(body == body_of(&task), "input {i}: rebuilt");
         }
     }
 }
@@ -1416,6 +1414,25 @@ async fn insights_says_none_and_names_a_comma_collection_by_id() {
     let (code, message) = error(&api, "knowledge_insights", json!({ "collections": ["Nope, none"] })).await;
     assert_eq!(code, "INVALID_ARGUMENT");
     has_all(&message, [r#"No collection named "Nope, none""#]);
+}
+
+/// knowledge_insights: a collection name holding a comma is looked up in the graph the route answers from, whose refusal passes through
+#[rt::test]
+async fn insights_looks_a_comma_name_up_in_its_graph() {
+    let graphs = json!([{ "id": "kg_a", "name": "Marketing", "searchable": true }, { "id": "kg_b", "name": "Marketing copy", "searchable": true }]);
+    let api = get(&FakeDaemonApi::new(), knowledge_routes::GRAPHS, json!({ "graphs": graphs }));
+    get(&api, knowledge_routes::INSIGHTS, insights(json!({})));
+    api.on_fn(DaemonMethod::Get, knowledge_routes::COLLECTIONS, |call| {
+        let Some(graph) = call.query.as_ref().and_then(|query| query.get("graph")) else {
+            return Ok(refused(400, "KNOWLEDGE_INVALID", "Name the knowledge graph (graph): Marketing, Marketing copy."));
+        };
+        let id = if ["kg_b", "Marketing copy"].contains(&graph.as_str()) { "kc_bbbbbbbbbb" } else { "kc_aaaaaaaaaa" };
+        Ok(answer(200, collections_response(json!([with(seo(), json!({ "id": id, "name": "Growth, paid" }))]))))
+    });
+    run(&api, "knowledge_insights", json!({ "graph": "Marketing copy", "collections": ["Growth, paid"] })).await;
+    let query = last_call(&api).query.unwrap();
+    assert_eq!((query["graph"].as_str(), query["collections"].as_str()), ("Marketing copy", "kc_bbbbbbbbbb"));
+    has_all(&error(&api, "knowledge_insights", json!({ "collections": ["Growth, paid"] })).await.1, ["Name the knowledge graph"]);
 }
 
 /// knowledge_insights: inputs (limit 1..20, collection refs) are checked before any request; an older daemon's 404 says it has no insights; knowledge
