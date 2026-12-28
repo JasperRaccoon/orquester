@@ -222,6 +222,19 @@ async fn discard_a_folder() {
     assert_eq!(read(&dir, "kept.txt").await, "unrelated work\n");
 }
 
+/// discard fails when git does, instead of reporting success
+#[rt::test]
+async fn discard_reports_a_failed_git() {
+    let dir = temp_repo().await;
+    dir.write("kept.txt", "still changed\n");
+    dir.write(".git/index.lock", ""); // another git is running
+    let git = GitService::new();
+    let error = git.discard(&dir, &files(&["kept.txt"])).await.unwrap_err();
+    let error = error.downcast_ref::<GitError>().unwrap();
+    assert!(error.status == 500 && error.message.contains("index.lock"), "{}", error.message);
+    assert_eq!(git_status_of(git.discard(&dir.join(".git"), &files(&["kept.txt"])).await), 500, "the status read failed");
+}
+
 /// a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists
 #[rt::test]
 async fn a_project_below_the_top_directory() {

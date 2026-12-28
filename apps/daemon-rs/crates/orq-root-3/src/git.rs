@@ -723,6 +723,8 @@ impl GitService {
     /// pathspec-limited, so `status -- moved.txt` reports a plain `A moved.txt` and hides that `kept.txt` is staged-deleted as its
     /// other half. Restoring only the new path then leaves the original deleted. Reading the whole status keeps the `R` record (new
     /// path + original) intact.
+    ///
+    /// A git that fails (an `index.lock` held by another git, no commit to restore from) is an error: the files are still changed.
     pub async fn discard(self: &Rc<Self>, cwd: &str, files: &[String]) -> Result<GitOpResult> {
         if files.is_empty() {
             return Err(GitError::new(400, "No files to discard.").into());
@@ -733,7 +735,7 @@ impl GitService {
         let requested = move |path: &str| wanted.iter().any(|want| path == want || path.starts_with(&format!("{want}/")));
         let (this, dir) = (self.clone(), cwd.to_owned());
         self.mutate(cwd, async move {
-            let stdout = this.exec(&dir, strings(&["status", "--porcelain=v1", "-z"]), ALLOW_FAIL).await?.stdout;
+            let stdout = this.exec(&dir, strings(&["status", "--porcelain=v1", "-z"]), ExecOptions::default()).await?.stdout;
 
             let mut tracked: IndexSet<&str> = IndexSet::new();
             let mut untracked: Vec<&str> = Vec::new();
@@ -757,13 +759,13 @@ impl GitService {
             if !tracked.is_empty() {
                 let mut args = strings(&["restore", "--staged", "--worktree", "--"]);
                 args.extend(pathspecs(tracked));
-                let restore = this.exec(&dir, args, ALLOW_FAIL).await?;
+                let restore = this.exec(&dir, args, ExecOptions::default()).await?;
                 outputs.extend([restore.stdout, restore.stderr]);
             }
             if !untracked.is_empty() {
                 let mut args = strings(&["clean", "-fd", "--"]);
                 args.extend(pathspecs(untracked));
-                let clean = this.exec(&dir, args, ALLOW_FAIL).await?;
+                let clean = this.exec(&dir, args, ExecOptions::default()).await?;
                 outputs.extend([clean.stdout, clean.stderr]);
             }
             Ok(GitOpResult { ok: true, output: combine(&outputs.iter().map(String::as_str).collect::<Vec<_>>()) })

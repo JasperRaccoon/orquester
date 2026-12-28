@@ -215,6 +215,17 @@ test("discard of a folder pathspec covers the entries beneath it", async () => {
   }
 });
 
+test("discard fails when git does, instead of reporting success", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "kept.txt"), "still changed\n");
+  await writeFile(join(dir, ".git", "index.lock"), ""); // another git is running
+  const git = new GitService();
+  await assert.rejects(git.discard(dir, ["kept.txt"]), (error: unknown) =>
+    error instanceof GitError && error.status === 500 && /index\.lock/.test(error.message));
+  await assert.rejects(git.discard(join(dir, ".git"), ["kept.txt"]), GitError, "the status read failed");
+});
+
 test("a project below the repo's top directory: stage, unstage, diff and discard act on the paths status lists", async (t) => {
   const dir = await tempRepo();
   t.after(() => rm(dir, { recursive: true, force: true }));

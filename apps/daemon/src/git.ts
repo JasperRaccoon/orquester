@@ -735,15 +735,16 @@ export class GitService {
    * `kept.txt` is staged-deleted as its other half. Restoring only the new path
    * then leaves the original deleted — a discard that half-reverts. Reading the
    * whole status keeps the `R` record (new path + original) intact.
+   *
+   * A git that fails (an `index.lock` held by another git, no commit to restore
+   * from) is an error: the files are still changed.
    */
   async discard(cwd: string, files: string[]): Promise<GitOpResult> {
     if (files.length === 0) {
       throw new GitError(400, "No files to discard.");
     }
     return this.mutate(cwd, async () => {
-      const { stdout } = await this.exec(cwd, ["status", "--porcelain=v1", "-z"], {
-        allowFail: true
-      });
+      const { stdout } = await this.exec(cwd, ["status", "--porcelain=v1", "-z"]);
       // A requested path matches an entry by equality or as its parent directory
       // (the UI sends file paths, but a pathspec may name a folder).
       const wanted = files.map((file) => file.replace(/\/+$/, ""));
@@ -768,13 +769,11 @@ export class GitService {
 
       const outputs: string[] = [];
       if (tracked.size > 0) {
-        const restore = await this.exec(cwd, ["restore", "--staged", "--worktree", "--", ...pathspecs(tracked)], {
-          allowFail: true
-        });
+        const restore = await this.exec(cwd, ["restore", "--staged", "--worktree", "--", ...pathspecs(tracked)]);
         outputs.push(restore.stdout, restore.stderr);
       }
       if (untracked.length > 0) {
-        const clean = await this.exec(cwd, ["clean", "-fd", "--", ...pathspecs(untracked)], { allowFail: true });
+        const clean = await this.exec(cwd, ["clean", "-fd", "--", ...pathspecs(untracked)]);
         outputs.push(clean.stdout, clean.stderr);
       }
       return { ok: true, output: combine(...outputs) };
