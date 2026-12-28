@@ -187,23 +187,13 @@ export function QuestionCard({
    */
   const [inspected, setInspected] = React.useState<{ questionId: string; optionValue: string } | null>(null);
 
-  // A new request is a new card: everything about the old one is gone.
   const requestId = request.requestId;
-  React.useEffect(() => {
-    setDraftAnswers({});
-    setQuestionIndex(0);
-    setCollapsedQuestionId(null);
-    setOptimisticSelection(null);
-    setCustomFieldOpen(false);
-    setInspected(null);
-  }, [requestId]);
 
-  React.useEffect(
-    () => () => {
-      if (advanceTimerRef.current !== null) clearTimeout(advanceTimerRef.current);
-    },
-    []
-  );
+  const cancelAutoAdvance = React.useCallback(() => {
+    if (advanceTimerRef.current !== null) clearTimeout(advanceTimerRef.current);
+    advanceTimerRef.current = null;
+  }, []);
+  React.useEffect(() => cancelAutoAdvance, [cancelAutoAdvance]);
 
   const progress = derivePendingUserInputProgress(request.questions, draftAnswers, questionIndex);
   const activeQuestion = progress.activeQuestion;
@@ -239,12 +229,18 @@ export function QuestionCard({
     questionIndex
   );
 
-  const advance = React.useCallback(() => {
-    setQuestionIndex((index) => Math.min(index + 1, Math.max(0, request.questions.length - 1)));
-  }, [request.questions.length]);
+  // Any move between questions replaces a pending auto-advance, which would skip one.
+  const step = React.useCallback(
+    (by: 1 | -1) => {
+      cancelAutoAdvance();
+      setQuestionIndex((index) => Math.max(0, Math.min(index + by, request.questions.length - 1)));
+    },
+    [cancelAutoAdvance, request.questions.length]
+  );
 
   const selectOption = React.useCallback(
     (question: UserInputQuestion, optionValue: string) => {
+      cancelAutoAdvance();
       const existing = draftAnswers[question.id];
       // A custom answer outranks a selection, so the click would discard it.
       const displaced = carryDisplacedCustomAnswerIntoPrompt("", existing?.customAnswer, {
@@ -272,13 +268,9 @@ export function QuestionCard({
         return;
       }
       setOptimisticSelection({ questionId: question.id, optionValue });
-      if (advanceTimerRef.current !== null) clearTimeout(advanceTimerRef.current);
-      advanceTimerRef.current = setTimeout(() => {
-        advanceTimerRef.current = null;
-        advance();
-      }, AUTO_ADVANCE_MS);
+      advanceTimerRef.current = setTimeout(() => step(1), AUTO_ADVANCE_MS);
     },
-    [advance, draftAnswers, onCarryTextToDraft]
+    [cancelAutoAdvance, step, draftAnswers, onCarryTextToDraft]
   );
 
   // A layer outside the chat (the app's settings, palette, dialogs) owns the
@@ -346,6 +338,17 @@ export function QuestionCard({
     element.style.height = `${Math.min(CUSTOM_ANSWER_MAX_PX, element.scrollHeight + borders)}px`;
   }, [customAnswerText, activeQuestionId, customFieldOpen, isCollapsed]);
 
+  const sendAnswers = (answers: Record<string, string | string[]>) => {
+    const attachmentsByQuestionId: Record<string, AttachmentRef[]> = {};
+    for (const question of request.questions) {
+      const refs = attachmentsFor(question)
+        .map((entry) => entry.ref)
+        .filter((ref): ref is AttachmentRef => ref !== undefined);
+      if (refs.length > 0) attachmentsByQuestionId[question.id] = refs;
+    }
+    onSubmit({ answers, attachmentsByQuestionId });
+  };
+
   // The composer's send while this card is up: its text answers the question
   // on screen, as a typed answer here would (T3's composer is this field). Read
   // through a ref, so the one registration always sees this render's drafts.
@@ -354,32 +357,19 @@ export function QuestionCard({
     reason: ""
   }));
   answerFromComposerRef.current = (text) => {
-    const step = applyComposerAnswer({
+    const result = applyComposerAnswer({
       questions: request.questions,
       drafts: effectiveDraftAnswers,
       questionIndex,
       text,
       isResponding
     });
-    if (step.kind === "refuse") return { ok: false, reason: step.reason };
-    if (advanceTimerRef.current !== null) {
-      clearTimeout(advanceTimerRef.current);
-      advanceTimerRef.current = null;
-    }
+    if (result.kind === "refuse") return { ok: false, reason: result.reason };
+    cancelAutoAdvance();
     setOptimisticSelection(null);
-    setDraftAnswers(step.drafts);
-    if (step.kind === "advance") {
-      advance();
-      return { ok: true };
-    }
-    const attachmentsByQuestionId: Record<string, AttachmentRef[]> = {};
-    for (const question of request.questions) {
-      const refs = attachmentsFor(question)
-        .map((entry) => entry.ref)
-        .filter((ref): ref is AttachmentRef => ref !== undefined);
-      if (refs.length > 0) attachmentsByQuestionId[question.id] = refs;
-    }
-    onSubmit({ answers: step.answers, attachmentsByQuestionId });
+    setDraftAnswers(result.drafts);
+    if (result.kind === "advance") step(1);
+    else sendAnswers(result.answers);
     return { ok: true };
   };
   React.useEffect(
@@ -407,15 +397,7 @@ export function QuestionCard({
 
   const submit = () => {
     const answers = buildPendingUserInputAnswers(request.questions, effectiveDraftAnswers);
-    if (!answers) return;
-    const attachmentsByQuestionId: Record<string, AttachmentRef[]> = {};
-    for (const question of request.questions) {
-      const refs = attachmentsFor(question)
-        .map((entry) => entry.ref)
-        .filter((ref): ref is AttachmentRef => ref !== undefined);
-      if (refs.length > 0) attachmentsByQuestionId[question.id] = refs;
-    }
-    onSubmit({ answers, attachmentsByQuestionId });
+    if (answers) sendAnswers(answers);
   };
 
   const primaryDisabled =
@@ -444,7 +426,7 @@ export function QuestionCard({
     event.preventDefault();
     if (primaryDisabled) return;
     if (mergedProgress.isLastQuestion) submit();
-    else advance();
+    else step(1);
   };
 
   return (
@@ -579,14 +561,10 @@ export function QuestionCard({
             <div className="mt-2">
               {compact && !customFieldOpen && !secret ? (
                 /*
-                 * This must open the card's OWN field, never the
-                 * composer. Our ownership is inverted from T3's — the card
-                 * owns Submit and the custom field, and `ChatComposer` has no
-                 * answer path at all — so focusing the composer left a
-                 * free-text question permanently unanswerable on mobile. It is
-                 * never rendered for a secret question: a credential typed
-                 * into the thread draft would be rendered, persisted as a user
-                 * message and sent to the model.
+                 * Opens the card's OWN field, not the composer: a host may
+                 * pass no `composerSessionId`. Never for a secret question: a
+                 * credential typed into the thread draft would be rendered,
+                 * persisted as a message and sent to the model.
                  */
                 <button
                   type="button"
@@ -701,7 +679,7 @@ export function QuestionCard({
               variant="secondary"
               disabled={isResponding}
               className={CARD_DECISION}
-              onClick={() => setQuestionIndex((index) => Math.max(0, index - 1))}
+              onClick={() => step(-1)}
             >
               <ChevronLeft size={14} aria-hidden />
               Previous
@@ -711,7 +689,7 @@ export function QuestionCard({
             type="button"
             disabled={primaryDisabled}
             className={CARD_DECISION}
-            onClick={() => (mergedProgress.isLastQuestion ? submit() : advance())}
+            onClick={() => (mergedProgress.isLastQuestion ? submit() : step(1))}
           >
             {isResponding
               ? "Submitting…"
