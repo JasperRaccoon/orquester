@@ -81,11 +81,8 @@ export function fillWantsOlder(state: PromptIndexState | undefined): boolean {
 }
 
 /** A search is still paging older prompts in by itself: one is on its way, or the next one will be. */
-export function searchIsPaging(
-  state: PromptIndexState | undefined,
-  cap: number = SEARCH_PROMPT_CAP
-): boolean {
-  return state !== undefined && state.status === "ready" && (state.loadingOlder || searchWantsOlder(state, cap));
+export function searchIsPaging(state: PromptIndexState | undefined): boolean {
+  return state !== undefined && state.status === "ready" && (state.loadingOlder || searchWantsOlder(state));
 }
 
 // ---------------------------------------------------------------------------

@@ -246,14 +246,6 @@ export interface LoadedPromptsInput {
   turns: readonly Turn[];
 }
 
-function sameMessages(left: readonly ThreadMessageItem[], right: readonly ThreadMessageItem[]): boolean {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] !== right[index]) return false;
-  }
-  return true;
-}
-
 function sameClaim(prompt: HistoryPrompt, claim: PromptTurnClaim | undefined, message: ThreadMessageItem): boolean {
   return (
     prompt.turnId === (claim?.turnId ?? message.turnId) &&
@@ -305,7 +297,7 @@ export function createLoadedPromptsMemo(): (input: LoadedPromptsInput) => Loaded
     }
     lastEntries = input.entries;
     const windowMessages = parentUserMessagesOf(input.entries);
-    if (history === lastHistory && claims === lastClaims && sameMessages(windowMessages, lastWindow)) {
+    if (history === lastHistory && claims === lastClaims && sameList(windowMessages, lastWindow)) {
       return result;
     }
     lastHistory = history;
