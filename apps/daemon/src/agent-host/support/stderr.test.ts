@@ -41,6 +41,8 @@ test("redaction masks auth headers, bearer values and token shapes", () => {
     "Authorization: [redacted]"
   );
   assert.equal(redactStderr("x-api-key=supersecretvalue"), "x-api-key=[redacted]");
+  assert.equal(redactStderr('{"x-api-key":"0123456789abcdef"}'), '{"x-api-key":[redacted]');
+  assert.equal(redactStderr('{\\"authorization\\": \\"Basic dXNlcjpwYXNz\\"}'), '{\\"authorization\\": [redacted]');
   assert.equal(
     redactStderr("used sk-abcdefghijklmnop and ghp_ABCDEFGHIJKLMNOPQR"),
     "used [redacted] and [redacted]"
@@ -97,6 +99,16 @@ test("capture splits lines with a remainder and flushes the tail", () => {
   assert.deepEqual(capture.push("trailing"), []);
   assert.deepEqual(capture.flush().map((l) => l.text), ["trailing"]);
   assert.deepEqual(capture.flush(), []);
+});
+
+test("capture decodes a multi-byte character split across chunks", () => {
+  const capture = new StderrCapture({ homeDirs: ["/home/josé"] });
+  const bytes = Buffer.from("odd /home/josé/creds\né");
+  const split = bytes.indexOf(0xa9);
+  assert.deepEqual(capture.push(bytes.subarray(0, split)), []);
+  assert.deepEqual(capture.push(bytes.subarray(split, -1)).map((l) => l.text), ["odd ~/creds"]);
+  // The stream ended inside a character.
+  assert.deepEqual(capture.flush().map((l) => l.text), ["\ufffd"]);
 });
 
 test("capture keeps a redacted, bounded tail", () => {
