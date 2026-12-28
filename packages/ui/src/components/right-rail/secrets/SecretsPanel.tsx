@@ -342,7 +342,7 @@ const FormButtons: React.FC<{ busy: boolean; submit: string; disabled?: boolean;
 
 /* ── One secret ─────────────────────────────────────────────────────────── */
 
-/** What the row says under the name: how often it would ask, and whether output can hide it. */
+/** What the row says under the name: whether commands run with it without asking. */
 function askLine(secret: SecretSummary): string {
   const count = secret.allowed.length;
   return count === 0 ? "Always asks first" : `${count} ${count === 1 ? "command runs" : "commands run"} without asking`;
