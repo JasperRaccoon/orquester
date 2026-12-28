@@ -81,7 +81,6 @@ async function makeFixture(options: { boxesCapability?: boolean; location?: (pat
   await new Promise<void>((resolve) => host.listen(socketPath, resolve));
   const service = new AgentChatService({
     baseDir: appdir,
-    daemonDir: join(appdir, "daemon"),
     platform: "linux",
     cwd: appdir,
     sessionPath: "/usr/bin",
@@ -97,7 +96,7 @@ async function makeFixture(options: { boxesCapability?: boolean; location?: (pat
       }
     },
     broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined },
+    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
     registryEntry: (refId) => (refId === CLAUDE.id ? CLAUDE : undefined),
     resolveLaunchEnv: async (_entry, ctx): Promise<ChatLaunchEnv | null> => {
       const accountId = ctx.accountId === "system" ? undefined : (ctx.accountId ?? "acc-1");

@@ -259,7 +259,6 @@ async function startDaemon(world: World, records = "{}"): Promise<Daemon> {
   const homeVar: Record<SessionProfileAgentId, string> = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME", grok: "GROK_HOME", opencode: "" };
   const chat = new AgentChatService({
     baseDir: world.appdir,
-    daemonDir: join(world.appdir, "daemon"),
     platform: "linux",
     cwd: world.appdir,
     sessionPath: "/usr/bin",
@@ -275,7 +274,7 @@ async function startDaemon(world: World, records = "{}"): Promise<Daemon> {
       }
     },
     broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined },
+    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
     registryEntry: (refId) => (AGENTS.includes(refId as SessionProfileAgentId) ? entryFor(refId as SessionProfileAgentId) : undefined),
     resolveLaunchEnv: async (entry, ctx): Promise<ChatLaunchEnv | null> => {
       const agent = entry.id as SessionProfileAgentId;

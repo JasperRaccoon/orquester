@@ -152,7 +152,6 @@ async function makeFixture(options: { capability?: boolean; profiles?: false } =
   await new Promise<void>((resolve) => host.listen(socketPath, resolve));
   state.service = new AgentChatService({
     baseDir: appdir,
-    daemonDir: join(appdir, "daemon"),
     platform: "linux",
     cwd: appdir,
     sessionPath: "/usr/bin",
@@ -164,7 +163,7 @@ async function makeFixture(options: { capability?: boolean; profiles?: false } =
       newServiceSession: async () => { throw new Error("the fixture must adopt the fake host"); }
     },
     broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined },
+    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
     registryEntry: (refId) => (refId === CODEX.id ? CODEX : undefined),
     resolveLaunchEnv: async (_entry, ctx): Promise<ChatLaunchEnv | null> => {
       const accountId = ctx.accountId === "system" ? undefined : (ctx.accountId ?? "acc-1");
@@ -250,15 +249,15 @@ test("a create without one is Global: no profile on the wire, null on the summar
   await f.cleanup();
 });
 
+const refused = (code: string, message = /(?:)/) => (e: unknown) =>
+  e instanceof ChatSessionError && e.code === code && message.test(e.message);
+
 test("a create naming a profile that is gone or not ready fails with the profile's code, and opens no tab", async () => {
   const f = await makeFixture();
   f.profiles.set("p3", "not-ready");
-  await assert.rejects(create(f, { profileId: "gone" }), (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_FOUND");
-  await assert.rejects(
-    create(f, { profileId: "p3" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_READY" && /no login/.test(e.message)
-  );
-  await assert.rejects(create(f, { profileId: "" }), (e: unknown) => e instanceof ChatSessionError && e.code === "INVALID_COMMAND");
+  await assert.rejects(create(f, { profileId: "gone" }), refused("PROFILE_NOT_FOUND"));
+  await assert.rejects(create(f, { profileId: "p3" }), refused("PROFILE_NOT_READY", /no login/));
+  await assert.rejects(create(f, { profileId: "" }), refused("INVALID_COMMAND"));
   assert.equal(f.created.length, 0);
   assert.equal(f.service.chat.list().length, 0);
   await f.cleanup();
@@ -266,17 +265,14 @@ test("a create naming a profile that is gone or not ready fails with the profile
 
 test("a profile is refused while the host does not run profile threads, or before profiles are wired", async () => {
   const older = await makeFixture({ capability: false });
-  await assert.rejects(create(older, { profileId: "p1" }), (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_REJECTED" && /updated agent host/.test(e.message));
+  await assert.rejects(create(older, { profileId: "p1" }), refused("COMMAND_REJECTED", /updated agent host/));
   assert.equal(older.created.length, 0);
   const global = await create(older);
-  await assert.rejects(
-    older.service.switchProfile(global.id, { commandId: "c1", profileId: "p1" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(older.service.switchProfile(global.id, { commandId: "c1", profileId: "p1" }), refused("COMMAND_REJECTED"));
   assert.equal(older.identities.length, 0);
   await older.cleanup();
   const unwired = await makeFixture({ profiles: false });
-  await assert.rejects(create(unwired, { profileId: "p1" }), (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_REJECTED");
+  await assert.rejects(create(unwired, { profileId: "p1" }), refused("COMMAND_REJECTED"));
   await unwired.cleanup();
 });
 
@@ -324,13 +320,10 @@ test("a fork of a chat whose profile was deleted goes ahead interactively as Glo
   assert.deepEqual(body.profileFallback, { previousProfileId: "doomed", notice: "This chat's Agent Profile was deleted; it now uses Global." });
   assert.equal(body.launchEnv?.CODEX_HOME, "/homes/acc-1");
   assert.equal(child.session.profileId, null, "the tab mirrors Global");
-  await assert.rejects(
-    f.service.forkSession(parent.id, { unattended: true }, 2),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_FOUND"
-  );
+  await assert.rejects(f.service.forkSession(parent.id, { unattended: true }, 2), refused("PROFILE_NOT_FOUND"));
   await assert.rejects(
     f.service.forkSession(parent.id, { profileId: "doomed" }, 3),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_FOUND",
+    refused("PROFILE_NOT_FOUND"),
     "a profile the request names must apply"
   );
   assert.equal(f.forks.length, 1);
@@ -362,10 +355,7 @@ test("an account switch sends the profile prepared for the NEW account; a delete
   assert.equal(body.homePath, "/prepared/p1/home");
 
   f.profiles.set("p1", "not-ready");
-  await assert.rejects(
-    f.service.switchAccount(summary.id, { commandId: "c2", accountId: "acc-1" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_READY"
-  );
+  await assert.rejects(f.service.switchAccount(summary.id, { commandId: "c2", accountId: "acc-1" }), refused("PROFILE_NOT_READY"));
   assert.equal(f.service.chat.get(summary.id)?.accountId, "acc-2", "a refused switch moves nothing");
 
   f.profiles.set("p1", "deleted");
@@ -401,6 +391,31 @@ test("a profile switch resolves the profile, switches the host with it, THEN rec
   await f.cleanup();
 });
 
+test("an account switch and a profile switch asked together run in turn: neither undoes the other", async (t) => {
+  const f = await makeFixture();
+  t.after(() => f.cleanup());
+  const tab = await create(f);
+  await Promise.all([
+    f.service.switchAccount(tab.id, { commandId: "c1", accountId: "acc-2" }),
+    f.service.switchProfile(tab.id, { commandId: "c2", profileId: "p1" })
+  ]);
+  await Promise.all([
+    f.service.switchProfile(tab.id, { commandId: "c3", profileId: "p2" }),
+    f.service.switchAccount(tab.id, { commandId: "c4", accountId: "acc-1" })
+  ]);
+  assert.deepEqual(
+    f.identities.map(({ body }) => [body.accountId, body.profile?.preparedDir]),
+    [
+      ["acc-2", undefined],
+      ["acc-2", "/prepared/p1/codex/acc-2"],
+      ["acc-2", "/prepared/p2/codex/acc-2"],
+      ["acc-1", "/prepared/p2/codex/acc-1"]
+    ],
+    "each is composed from what the one before left"
+  );
+  assert.deepEqual([f.service.chat.get(tab.id)?.accountId, f.service.chat.get(tab.id)?.profileId], ["acc-1", "p2"]);
+});
+
 test("while a busy account switch stands on the tab, a profile switch is refused before it reaches the host", async () => {
   const f = await makeFixture();
   const summary = await create(f);
@@ -414,10 +429,7 @@ test("while a busy account switch stands on the tab, a profile switch is refused
   });
   await assert.rejects(
     f.service.switchProfile(summary.id, { commandId: "c1", profileId: "p2" }),
-    (e: unknown) =>
-      e instanceof ChatSessionError &&
-      e.code === "COMMAND_REJECTED" &&
-      e.message === "This chat is moving to another account. Switch the profile once the switch is done."
+    refused("COMMAND_REJECTED", /^This chat is moving to another account\. Switch the profile once the switch is done\.$/)
   );
   assert.equal(f.identities.length, 0);
   await f.cleanup();
@@ -433,34 +445,19 @@ test("a profile switch is idempotent by commandId; a reused id with another prof
   assert.deepEqual(a, b);
   assert.deepEqual(await f.service.switchProfile(summary.id, { commandId: "c1", profileId: "p1" }), a);
   assert.equal(f.identities.length, 1, "one host call for every repeat");
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c1", profileId: "p2" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_ID_CONFLICT"
-  );
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c1", profileId: "p2" }), refused("COMMAND_ID_CONFLICT"));
 
   f.refuseIdentity = { status: 409, body: { error: { code: "COMMAND_REJECTED", message: "Wait for the turn to finish." } } };
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c2", profileId: "p2" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c2", profileId: "p2" }), refused("COMMAND_REJECTED"));
   assert.equal(f.service.chat.get(summary.id)?.profileId, "p1", "the tab keeps what the host has");
   f.refuseIdentity = null;
   await f.service.switchProfile(summary.id, { commandId: "c2", profileId: "p2" });
   assert.equal(f.service.chat.get(summary.id)?.profileId, "p2", "a refused commandId may be retried");
 
   f.profiles.set("p3", "not-ready");
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c3", profileId: "p3" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_READY"
-  );
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c4", profileId: 5 as never }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "INVALID_COMMAND"
-  );
-  await assert.rejects(
-    f.service.switchProfile("nope", { commandId: "c5", profileId: "p1" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "THREAD_NOT_FOUND"
-  );
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c3", profileId: "p3" }), refused("PROFILE_NOT_READY"));
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c4", profileId: 5 as never }), refused("INVALID_COMMAND"));
+  await assert.rejects(f.service.switchProfile("nope", { commandId: "c5", profileId: "p1" }), refused("THREAD_NOT_FOUND"));
   await f.cleanup();
 });
 
@@ -471,10 +468,7 @@ test("a reused commandId the host answers with another profile (a receipt this d
   // As after a daemon restart: the host replays an earlier receipt of this commandId, whose
   // command left the thread on p1 — not the p2 asked now.
   f.identityProfileId = "p1";
-  await assert.rejects(
-    f.service.switchProfile(summary.id, { commandId: "c-old", profileId: "p2" }),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "COMMAND_ID_CONFLICT"
-  );
+  await assert.rejects(f.service.switchProfile(summary.id, { commandId: "c-old", profileId: "p2" }), refused("COMMAND_ID_CONFLICT"));
   assert.equal(f.service.chat.get(summary.id)?.profileId, "p1", "never a profile the host did not apply");
   // An answer that matches records it; an older host's answer (no profileId) records the request.
   f.identityProfileId = "p2";
@@ -511,20 +505,11 @@ test("the refresh never falls back for an unattended chat, and passes every othe
   const f = await makeFixture();
   const summary = await create(f, { profileId: "p1", unattended: true });
   f.profiles.set("p1", "deleted");
-  await assert.rejects(
-    f.service.threadLaunchProfile(summary.id, "p1"),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_FOUND" && /unattended/.test(e.message)
-  );
+  await assert.rejects(f.service.threadLaunchProfile(summary.id, "p1"), refused("PROFILE_NOT_FOUND", /unattended/));
   assert.equal(f.service.chat.get(summary.id)?.profileId, "p1");
   f.profiles.set("p1", "not-ready");
-  await assert.rejects(
-    f.service.threadLaunchProfile(summary.id, "p1"),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "PROFILE_NOT_READY"
-  );
-  await assert.rejects(
-    f.service.threadLaunchProfile("nope", "p1"),
-    (e: unknown) => e instanceof ChatSessionError && e.code === "THREAD_NOT_FOUND"
-  );
+  await assert.rejects(f.service.threadLaunchProfile(summary.id, "p1"), refused("PROFILE_NOT_READY"));
+  await assert.rejects(f.service.threadLaunchProfile("nope", "p1"), refused("THREAD_NOT_FOUND"));
   await f.cleanup();
 });
 
