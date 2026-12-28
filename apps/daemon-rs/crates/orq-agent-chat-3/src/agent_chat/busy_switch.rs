@@ -143,8 +143,8 @@ pub struct BusySwitchOptions {
     pub chat: Rc<dyn BusySwitchChat>,
     /// `(session_id, input)`: the ordinary account switch (`AgentChatService::switch_account_now`) under `command_id`.
     pub switch_account: Rc<dyn Fn(String, BusySwitchAccountInput) -> LocalBoxFuture<'static, Result<CommandReceiptResponse>>>,
-    /// `(session_id, notice)`: one warning row on the chat's timeline (the host's `notice` route). A failure is only logged.
-    pub append_notice: Rc<dyn Fn(String, BusySwitchNotice) -> LocalBoxFuture<'static, Result<()>>>,
+    /// `(session_id, notice)`: one warning row on the chat's timeline (the host's `notice` route). Never fails.
+    pub append_notice: Rc<dyn Fn(String, BusySwitchNotice) -> LocalBoxFuture<'static, ()>>,
     /// A registry entry's chat adapter, or `None`.
     pub adapter_of: Rc<dyn Fn(&str) -> Option<AgentAdapterId>>,
     pub clock: Rc<dyn Clock>,
@@ -350,8 +350,9 @@ fn sentence(reason: &str) -> String {
 
 /// What the route answers for a failed switch.
 fn failure_answer(state: &SwitchState, reason: &str) -> String {
-    let stopping = if state.goal == Some(ChatBusySwitchGoal::Held) { "" } else { " after stopping the work" };
-    format!("The account was not switched{stopping}: {reason}")
+    let nothing_stopped = state.goal == Some(ChatBusySwitchGoal::Held) || state.step == ChatBusySwitchStep::Stopping;
+    let after = if nothing_stopped { "" } else { " after stopping the work" };
+    format!("The account was not switched{after}: {reason}")
 }
 
 /// The busy account switch.
@@ -591,9 +592,6 @@ impl ChatBusySwitch {
         if tab.chat_session_status == Some(ThreadSessionStatus::Starting) && !held {
             return refuse("Wait for the agent to start before switching accounts.", AgentChatErrorCode::CommandRejected);
         }
-        if self.opts.chat.account_switch_of(id).is_some() {
-            return refuse(IN_PROGRESS, AgentChatErrorCode::CommandRejected);
-        }
         let state = SwitchState {
             state: ChatBusySwitchState {
                 command_id: input.command_id,
@@ -796,6 +794,9 @@ impl ChatBusySwitch {
                 "Nothing was stopped: the chat stays on its current account, and its goal still resumes by itself after the Orquester update."
                     .to_owned()
             }
+            Some(ChatBusySwitchGoal::Continuing) if state.step == ChatBusySwitchStep::Stopping => {
+                format!("{stays} If the goal is paused, send /goal resume to set it going again.")
+            }
             Some(ChatBusySwitchGoal::Continuing) => format!("{stays} {GOAL_STAYS_PAUSED}"),
             None => stays.to_owned(),
         };
@@ -806,9 +807,7 @@ impl ChatBusySwitch {
         // One row per switch and step it ended at: a later switch (its own command and nonce) gets its own.
         let command_id = state.command_id(id, SwitchPart::Notice(state.step));
         let row = BusySwitchNotice { command_id, summary: summary.to_owned(), detail };
-        if let Err(error) = (self.opts.append_notice)(id.to_owned(), row).await {
-            self.warn("[busy-switch] the warning row could not be written", id, error.message());
-        }
+        (self.opts.append_notice)(id.to_owned(), row).await;
     }
 
     fn require_api(&self) -> std::result::Result<Rc<dyn DaemonApi>, StepFailure> {

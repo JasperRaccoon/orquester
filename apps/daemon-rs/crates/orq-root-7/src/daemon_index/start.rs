@@ -719,7 +719,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
                 Box::pin(async move { Ok(read_app_config_file(&file).await.agents.ssh_config_include) })
             }))
         },
-        gui_installer: None,
         logger: logger.clone(),
     });
     // Tailnet: the daemon's tailnet HTTPS address with its 30 s repair, the operator grant and shared previews, whether or not the boxes
@@ -1407,7 +1406,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
                 Box::pin(async move {
                     let BusySwitchNotice { command_id, summary, detail } = input;
                     agent_chat.append_timeline_notice(&id, AppendThreadNoticeRequest { command_id, summary, detail: Some(detail) }).await;
-                    Ok(())
                 })
             }),
             adapter_of: adapter_of.clone(),

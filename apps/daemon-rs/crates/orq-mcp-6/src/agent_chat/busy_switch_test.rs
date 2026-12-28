@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/agent-chat/busy-switch.test.ts
-use super::support::{FakeApi, FakeClock, chat_input, chat_with, idle_fields, iso, turn_of};
+use super::support::{FakeApi, FakeClock, chat_input, chat_with, idle_fields, iso, refusal, turn_of};
 use orq_agent_chat_3::agent_chat::busy_switch::{
     BUSY_SWITCH_FENCE_MESSAGE, BusySwitchAccountInput, BusySwitchNotice, BusySwitchOptions, BusySwitchRequest, ChatBusySwitch, SwitchPart,
     SwitchState, busy_switch_command_id, busy_switch_command_refusal,
@@ -11,6 +11,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     CommandReceiptResponse, ThreadSessionStatus, TurnState,
 };
 use orq_config_3::config_pkg::AgentChatHome;
+use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::flush_async;
 use rt::{Error, Result, json, str16};
 use serde_json::json;
@@ -111,7 +112,7 @@ fn harness_of(chat: Rc<ChatSessionManager>, fields: Option<AgentChatSessionSumma
         append_notice: Rc::new(move |_, notice| {
             rows.borrow_mut().push(notice);
             steps_of_notice.borrow_mut().push("notice".into());
-            Box::pin(async { Ok(()) })
+            Box::pin(async {})
         }),
         adapter_of: Rc::new(|ref_id| {
             Some(match ref_id {
@@ -405,6 +406,20 @@ async fn a_host_that_refuses_after_the_stop_fails_the_switch() {
     assert!(h.api.turns().is_empty());
     let detail = &h.notices.borrow()[0].detail;
     assert!(detail.contains("refused the switch: Wait for the context compaction"), "{detail}");
+}
+
+/// a host that refuses the stop fails the switch as not switched, never as after stopping the work
+#[rt::test]
+async fn a_host_that_refuses_the_stop_fails_the_switch() {
+    let h = harness("codex", running_goal());
+    h.api.api.on_fn(DaemonMethod::Post, "/api/sessions/s1/interrupt", |_| Ok(refusal(409, "COMMAND_REJECTED", "Nothing can be stopped.")));
+    let error = h.switch("sw-1").await.unwrap_err();
+    assert!(error.message().starts_with("The account was not switched: The running work could not be stopped: "), "{error}");
+    assert_eq!(h.fence(), Some(None));
+    let notice = &h.notices.borrow()[0];
+    assert_eq!(notice.summary, "Account switch failed while stopping the work");
+    let detail = &notice.detail;
+    assert!(detail.contains("tell the agent to continue. If the goal is paused, send /goal resume"), "{detail}");
 }
 
 /// The switch `sw-1` as a restarted daemon finds it.
