@@ -366,8 +366,9 @@ export function providerWindowsToNormalized(
 export function compactCount(n: number): string {
   const fmt = (v: number) => (v >= 100 ? String(Math.round(v)) : v.toFixed(1).replace(/\.0$/, ""));
   if (!Number.isFinite(n)) return "—";
-  if (n >= 1_000_000_000) return `${fmt(n / 1_000_000_000)}B`;
-  if (n >= 1_000_000) return `${fmt(n / 1_000_000)}M`;
+  // A unit starts where the one below it would round to 1000.
+  if (n >= 999_500_000) return `${fmt(n / 1_000_000_000)}B`;
+  if (n >= 999_500) return `${fmt(n / 1_000_000)}M`;
   if (n >= 1_000) return `${fmt(n / 1_000)}k`;
   return String(n);
 }
