@@ -189,12 +189,7 @@ export interface RosterMainRowProps {
   title: string;
   tone: ChatTone;
   pulse: boolean;
-  /**
-   * The act-now halo, D's one "at most one dot on screen should ever ping"
-   * affordance. The thread's own row is where it belongs in this surface: the
-   * roster's other rows are agents doing their job, and only the parent can be
-   * *waiting on the user*.
-   */
+  /** The act-now halo: the thread is waiting on the user. */
   ping?: boolean;
   statusLabel: string;
   activityLabel: string | null;
@@ -207,9 +202,9 @@ export interface RosterMainRowProps {
 }
 
 /**
- * The thread's own row, first in the list and never interactive: you are
- * already looking at it. It has the same columns, so the roster reads as one
- * list rather than a header plus a list.
+ * The thread's own row, first in the list: a status line, or the way back
+ * while an agent's drill-in is open. It has the same columns, so the roster
+ * reads as one list rather than a header plus a list.
  */
 export function RosterMainRow({
   title,

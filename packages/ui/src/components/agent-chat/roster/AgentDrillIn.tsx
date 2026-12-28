@@ -43,9 +43,8 @@
  * and cap its output pane like any conversation's tool row. Its rows also open
  * themselves: a shell's output is the reason its row was clicked.
  *
- * Escape is **not** bound here: the app has one window-level key listener
- * (AGENTS.md), and the view that owns the drill-in state owns the key that
- * closes it. This component's own affordance is the breadcrumb's Back.
+ * Escape is **not** bound here: the view that owns the drill-in state owns the
+ * key that closes it. This component's own affordance is the breadcrumb's Back.
  *
  * *T3 has no equivalent: its rows are not clickable and there is no per-agent
  * timeline (`AgentsPanel.tsx:139-140`, "Flat, non-interactive agent status
@@ -368,5 +367,3 @@ export function AgentDrillIn({
     </div>
   );
 }
-
-export default AgentDrillIn;
