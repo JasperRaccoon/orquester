@@ -30,12 +30,14 @@ async fn fake_cli(body: &str) -> FakeCli {
 fn run(bin: &str, args: &[&str], timeout_ms: i64) -> AgentCliRun {
     AgentCliRun { bin: bin.to_owned(), args: args.iter().map(|arg| (*arg).to_owned()).collect(), timeout_ms, ..AgentCliRun::default() }
 }
-/// Settles once something is written in `dir`; close the watcher afterwards.
-fn first_change(dir: &str) -> (FsWatcher, Promise<()>) {
-    let changed = Deferred::<()>::new();
-    let promise = changed.promise();
+/// Settles once `file` is in `dir`; close the watcher afterwards. macOS also tells of what was written just before the watch.
+fn appears(dir: &str, file: &str) -> (FsWatcher, Promise<()>) {
+    let appeared = Deferred::<()>::new();
+    let (promise, file) = (appeared.promise(), path::join(&[dir, file]));
     let watcher = fs::watch(dir, WatchOptions::default(), move |_| {
-        changed.resolve(());
+        if std::path::Path::new(&file).exists() {
+            appeared.resolve(());
+        }
     });
     (watcher.unwrap(), promise)
 }
@@ -141,7 +143,7 @@ async fn a_child_that_ignores_sigterm_is_sigkilled_after_the_grace_period() {
         r#"process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(args[0], "ready"); setInterval(() => {}, 1000);"#,
     )
     .await;
-    let (watcher, ready) = first_change(&cli.root);
+    let (watcher, ready) = appears(&cli.root, "ready");
     let args = [path::join(&[&cli.root, "ready"])];
     let pending = rt::spawn(run_agent_cli(AgentCliRun { kill_grace_ms: Some(100), ..run(&cli.bin, &[&args[0]], 120_000) }));
     // SIGTERM is ignored before the deadline can fire, even on a loaded host.
@@ -170,7 +172,7 @@ async fn a_deadline_reaches_the_helper_an_ended_cli_left_in_its_group() {
         require("node:child_process").spawn(process.execPath, ["-e", helper, args[0]], { stdio: "inherit" }).unref();"#,
     )
     .await;
-    let (watcher, ready) = first_change(&cli.root);
+    let (watcher, ready) = appears(&cli.root, "ready");
     let marker = path::join(&[&cli.root, "ready"]);
     let pending = rt::spawn(run_agent_cli(run(&cli.bin, &[&marker], 120_000)));
     let started = rt::time::timeout(60_000, ready).await;
@@ -194,7 +196,7 @@ async fn a_helper_that_escaped_the_group_does_not_hold_a_timed_out_run() {
     .await;
     let (pid_file, watched) = (path::join(&[&cli.root, "pid"]), path::join(&[&cli.root, "watched"]));
     fs::mkdir(&watched, Default::default()).await.unwrap();
-    let (watcher, ready) = first_change(&watched);
+    let (watcher, ready) = appears(&watched, "ready");
     let pending = rt::spawn(run_agent_cli(run(&cli.bin, &[&pid_file, &path::join(&[&watched, "ready"])], 120_000)));
     let started = rt::time::timeout(60_000, ready).await;
     watcher.close();
