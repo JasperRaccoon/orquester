@@ -17,8 +17,6 @@ import type { ProviderModel } from "@orquester/api/agent-chat";
 
 import { modelDisplayName } from "../launch-models";
 
-export { projectNamesFromPath } from "@orquester/api";
-
 /** The git routes a prompt may read — `ApiClient` satisfies it; tests pass a fake. */
 export interface SavedPromptGitApi {
   gitStatus(path: string, signal?: AbortSignal): Promise<GitStatusResponse>;
@@ -40,8 +38,6 @@ export interface ResolveSavedPromptInput {
   agentLabel?: string | null;
   /** `{model}`: the chat's model display name. */
   modelLabel?: string | null;
-  /** The clock `{date}` / `{time}` read; now by default. */
-  now?: Date;
   signal?: AbortSignal;
 }
 
@@ -55,7 +51,7 @@ export type ResolveSavedPromptResult = { ok: true; text: string } | { ok: false;
 export async function resolveSavedPrompt(
   input: ResolveSavedPromptInput
 ): Promise<ResolveSavedPromptResult> {
-  const now = input.now ?? new Date();
+  const now = new Date();
   const result = await resolvePromptVariables(input.body, {
     projectPath: input.projectPath,
     gitStatus: (path, signal) => input.api.gitStatus(path, signal),

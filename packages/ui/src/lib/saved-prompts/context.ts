@@ -7,13 +7,14 @@
  * one place that knows where each label lives.
  */
 
+import { projectNamesFromPath } from "@orquester/api";
 import { REGISTRY, type RegistryEntryDef } from "@orquester/registry";
 
 import { useAppStore } from "../../store/app";
 import { providerForRefId, providersStore } from "../agent-chat/providers";
 import { peekThreadStore } from "../agent-chat/store";
 import { normalizeProjectPath } from "./list.logic";
-import { agentLabelFor, modelLabelFor, projectNamesFromPath } from "./variables";
+import { agentLabelFor, modelLabelFor } from "./variables";
 
 export interface SavedPromptLabels {
   projectName: string;

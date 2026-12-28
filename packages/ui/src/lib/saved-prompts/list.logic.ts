@@ -49,20 +49,6 @@ export function promptsForProject(
   return out;
 }
 
-/** `all` = global + this project's; `project` = this project's only. */
-function promptsInScope(
-  prompts: readonly SavedPrompt[],
-  scope: SavedPromptScopeFilter,
-  projectPath: string,
-  projectRepoKey?: string
-): SavedPrompt[] {
-  return prompts.filter((prompt) =>
-    scope === "project"
-      ? belongsToProject(prompt, projectPath, projectRepoKey)
-      : prompt.projectPath === null || belongsToProject(prompt, projectPath, projectRepoKey)
-  );
-}
-
 /** What a scope chip says. */
 export function promptScopeLabel(prompt: Pick<SavedPrompt, "projectPath">): "Global" | "Project" {
   return prompt.projectPath === null ? "Global" : "Project";
@@ -163,7 +149,11 @@ export function savedPromptSections(
   prompts: readonly SavedPrompt[],
   input: { scope: SavedPromptScopeFilter; projectPath: string; projectRepoKey?: string; query: string }
 ): SavedPromptSections {
-  const scoped = promptsInScope(prompts, input.scope, input.projectPath, input.projectRepoKey);
+  const { projectPath, projectRepoKey } = input;
+  const scoped =
+    input.scope === "project"
+      ? prompts.filter((prompt) => belongsToProject(prompt, projectPath, projectRepoKey))
+      : promptsForProject(prompts, projectPath, projectRepoKey);
   const words = searchWords(input.query);
   const pinned: SavedPrompt[] = [];
   const others: SavedPrompt[] = [];
