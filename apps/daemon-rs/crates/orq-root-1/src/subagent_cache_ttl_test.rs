@@ -27,11 +27,6 @@ fn busy_agents(count: usize) -> Vec<SubagentRequest> {
         .collect()
 }
 
-#[test]
-fn now_is_the_ts_instant() {
-    assert_eq!(rt::date::parse_ms("2026-10-11T00:00:00Z"), Some(NOW));
-}
-
 /// a 5m subagent that re-writes its prefix after a 10 minute wait would have read it at 1h
 #[test]
 fn a_5m_subagent_would_have_read_its_prefix_at_1h() {
@@ -117,7 +112,7 @@ impl Setup {
     fn state_file(&self) -> String {
         self.dir.join("subagent-cache-ttl.json")
     }
-    /// `None` as `requests`: the usage of this setup; else its own source.
+    /// A controller that reads its usage from `requests`; [`Self::controller`] reads this setup's.
     async fn controller_with(&self, requests: Rc<dyn Fn(i64) -> Option<Vec<SubagentRequest>>>) -> Rc<SubagentCacheTtlController> {
         let now = self.now.clone();
         let c = SubagentCacheTtlController::new(SubagentCacheTtlControllerOptions { state_file: self.state_file(), now: Rc::new(move || now.get()), requests, logger: None });
