@@ -357,10 +357,9 @@ const ROSTER_VISIBLE_ROWS = 5;
 export interface RosterDockView {
   /** Always rendered, in stable order. */
   visible: RuntimeSubagent[];
-  /** Behind "N more". */
-  hidden: RuntimeSubagent[];
   /** Live background rows: never collapsed, never faded, never counted. */
   pinnedBackground: RuntimeSubagent[];
+  /** Behind "N more". */
   hiddenCount: number;
 }
 
@@ -392,11 +391,13 @@ export function deriveRosterDockView(input: {
     rest.push(agent);
   }
   if (input.expanded || rest.length <= ROSTER_VISIBLE_ROWS) {
-    return { visible: rest, hidden: [], pinnedBackground, hiddenCount: 0 };
+    return { visible: rest, pinnedBackground, hiddenCount: 0 };
   }
-  const visible = rest.slice(0, ROSTER_VISIBLE_ROWS);
-  const hidden = rest.slice(ROSTER_VISIBLE_ROWS);
-  return { visible, hidden, pinnedBackground, hiddenCount: hidden.length };
+  return {
+    visible: rest.slice(0, ROSTER_VISIBLE_ROWS),
+    pinnedBackground,
+    hiddenCount: rest.length - ROSTER_VISIBLE_ROWS
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -404,10 +405,8 @@ export function deriveRosterDockView(input: {
 // ---------------------------------------------------------------------------
 
 /**
- * The `working` banner's title, kind-aware like the roster's count line: a
- * background shell is not an agent and is never counted as one. "N agents
- * working" alone, "N agents and M shells running" together, "M shells running"
- * alone, "Background work" when nothing is named.
+ * The `working` banner's title. A background shell is not an agent, so shells
+ * are counted apart; "Background work" when nothing is named.
  */
 export function workingLivenessTitle(liveAgentCount: number, liveShellCount = 0): string {
   const agents = Math.max(0, liveAgentCount);

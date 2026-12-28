@@ -65,7 +65,8 @@ function upsert(request: SecretRequestSummary): void {
 /** Enough to outlive any load in flight; the oldest id goes first past it. */
 const CLOSED_IDS_KEPT = 1024;
 
-function remove(sessionId: string, requestId: string): void {
+/** The answer was taken (or the request had already ended): drop the card now rather than on the bus event. */
+export function markSecretRequestClosed(sessionId: string, requestId: string): void {
   closed.add(requestId);
   if (closed.size > CLOSED_IDS_KEPT) {
     const oldest = closed.values().next().value;
@@ -90,13 +91,8 @@ export function applySecretRequestEvent(event: { type: string; payload: unknown 
   if (payload.open) {
     upsert(request);
   } else {
-    remove(request.sessionId, request.requestId);
+    markSecretRequestClosed(request.sessionId, request.requestId);
   }
-}
-
-/** The answer was taken (or the request had already ended): drop the card now rather than on the bus event. */
-export function markSecretRequestClosed(sessionId: string, requestId: string): void {
-  remove(sessionId, requestId);
 }
 
 /** The route the load calls — `ApiClient` satisfies it; tests pass a fake. */

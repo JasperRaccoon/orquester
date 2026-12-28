@@ -3,14 +3,6 @@ import assert from "node:assert/strict";
 
 import { skillMentionsInText } from "./skill-mentions.ts";
 
-/**
- * the `$skill` tokeniser. It was lost when the client store's
- * `slash-commands.logic.ts` was deleted  (the
- * finding went from "dead code" to "absent"); it lives in `skill-mentions.ts`
- * now, and the timeline re-runs it over a sent message so a mention renders as
- * a chip rather than as raw `$name`.
- */
-
 test("known $skill mentions are found in order, deduped", () => {
   assert.deepEqual(
     skillMentionsInText("run $review then $deploy and $review again", ["review", "deploy"]),

@@ -12,9 +12,7 @@
  * same reason the composer's trigger uses it — a keyboard laid out for € or £
  * reaches skills too.
  *
- * Restored after the client store's `slash-commands.logic.ts` was deleted.
- * Pure and on its own, so the timeline's rows
- * re-chip mentions without importing the composer.
+ * On its own so the timeline's rows can use it without importing the composer.
  */
 export function skillMentionsInText(
   text: string,
