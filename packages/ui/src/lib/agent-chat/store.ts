@@ -2152,8 +2152,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         await command("session/stop", {});
       },
 
-      async uploadAttachment(file, meta) {
-        return transport.upload(sessionId, file, meta);
+      async uploadAttachment(file, meta, onProgress) {
+        return transport.upload(sessionId, file, meta, onProgress);
       },
 
       fetchAttachmentBytes(attachmentId, signal) {

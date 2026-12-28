@@ -905,7 +905,11 @@ export interface AgentChatActions {
   setProfile(input: { profileId: string | null }): Promise<void>;
   stopSession(): Promise<void>;
   /** The existing `POST /api/sessions/:id/upload`; returns the attachment reference. */
-  uploadAttachment(file: File | Blob, meta: { name: string; type?: string }): Promise<AttachmentRef>;
+  uploadAttachment(
+    file: File | Blob,
+    meta: { name: string; type?: string },
+    onProgress?: (sent: number, total: number) => void
+  ): Promise<AttachmentRef>;
   /** `GET /api/sessions/:id/attachments/:attachmentId` — bytes for an image chip's preview. */
   fetchAttachmentBytes(attachmentId: string, signal?: AbortSignal): Promise<ArrayBuffer>;
 

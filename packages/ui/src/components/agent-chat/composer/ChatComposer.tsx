@@ -11,14 +11,14 @@ import type {
   ScheduledPromptTurn,
   ThreadItem
 } from "@orquester/api/agent-chat";
-import { MAX_TURN_ATTACHMENTS } from "@orquester/api/agent-chat";
+import { findReasoningDescriptor, MAX_TURN_ATTACHMENTS, resolveSelectedModel } from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
 import { useMediaQuery } from "../../../hooks/use-media-query";
 import { useSoftKeyboardOpen } from "../../../hooks/use-soft-keyboard-open";
 import { insideKeyboardSurface } from "../../../lib/keyboard-surfaces";
 import { useAppStore } from "../../../store/app";
-import { attachmentPathOf, type ComposerDraft } from "../../../lib/agent-chat/composer.logic";
+import { attachmentPathOf, EMPTY_DRAFT as EMPTY_PERSISTED_DRAFT, type ComposerDraft } from "../../../lib/agent-chat/composer.logic";
 import { useAgentChatDraft } from "../../../lib/agent-chat/hooks";
 import { createEscapeSequence, type EscapeSequence } from "../../../lib/agent-chat/rewind.logic";
 import type { ChatComposerProps } from "../contracts";
@@ -46,7 +46,6 @@ import {
   composerDraftToPersist,
   createDraftPersistScheduler,
   draftAfterReturn,
-  EMPTY_PERSISTED_DRAFT,
   loadComposerDraft,
   persistedDraftsEqual,
   readyChip,
@@ -79,11 +78,7 @@ import {
   workspaceSkills,
   type ComposerMenuItem
 } from "./composer-menu";
-import {
-  applyEffortArgument,
-  findReasoningDescriptor,
-  resolveSelectedModel
-} from "./composer-model";
+import { applyEffortArgument } from "./composer-model";
 import { isComposerCollapsedMobile, resolveComposerTimelineInset } from "./composer-inset";
 import { anotherLayerOwnsTheKeyboard } from "../../attention/GlobalShortcutListener";
 import { isChatTabListenerActive } from "../../../lib/agent-chat-active-tab";
@@ -382,7 +377,10 @@ function ChatComposerView({
   const requestedControlRef = React.useRef<ComposerShortcutCommand | null>(null);
   const restingRef = React.useRef(true);
   const retryFilesRef = React.useRef(new Map<string, File>());
-  /** Latched by the paste-as-text chord; read and cleared by the next paste. */
+  /**
+   * Whether the last key pressed was the paste-as-text chord: a `paste` event carries no modifier
+   * state, so its keydown says it. Any paste clears it, whatever it carried.
+   */
   const bypassPasteRef = React.useRef(false);
   const menuId = React.useId();
 
@@ -1175,10 +1173,27 @@ function ChatComposerView({
         const tooLarge = attachmentSizeRejection(file.name, file.size, file.type);
         if (tooLarge) throw new Error(tooLarge);
         if (!draftRef.current.attachments.some((entry) => entry.key === key)) return;
-        const ref: AttachmentRef = await actions.uploadAttachment(file, {
-          name: file.name,
-          type: file.type
-        });
+        let percent = 0;
+        const ref: AttachmentRef = await actions.uploadAttachment(
+          file,
+          { name: file.name, type: file.type },
+          (sent, total) => {
+            // One render per whole percent, however often the transport reports.
+            const next = total > 0 ? Math.floor((sent / total) * 100) : 0;
+            if (next === percent) return;
+            percent = next;
+            setDraft((state) =>
+              state.attachments.some((entry) => entry.key === key && entry.status === "uploading")
+                ? {
+                    ...state,
+                    attachments: state.attachments.map((entry) =>
+                      entry.key === key ? { ...entry, progress: next / 100 } : entry
+                    )
+                  }
+                : state
+            );
+          }
+        );
         // The chip may be gone — removed while the bytes were still going up.
         // A late success must neither resurrect it nor write its path.
         if (!draftRef.current.attachments.some((entry) => entry.key === key)) return;
@@ -1659,7 +1674,7 @@ function ChatComposerView({
 
       // Grok's `/always-approve` would desynchronise the host's
       // runtime mode. Refuse on the SEND path, not just in the menu — the user
-      // can type it by hand. (The same rule as the slash menu.)
+      // can type it by hand.
       const blocked = blockedProviderCommandMessage(provider?.id, composed);
       if (blocked) {
         setNotice(blocked);
@@ -1802,7 +1817,8 @@ function ChatComposerView({
   const submitRef = React.useRef(submit);
   submitRef.current = submit;
   const voice = useComposerVoice({
-    sessionId, active, shell: shellRef, disabled: reverting || sending, submit, draft,
+    // Not `sending`: a message from another surface must not cost the user a running dictation.
+    sessionId, active, shell: shellRef, disabled: reverting, submit, draft,
     sendTarget: () => JSON.stringify([isTurnActive, hasPendingRequest, pendingRequests, planFollowUp?.id]),
     accept(transcript, intent) {
       const field = textareaRef.current;
@@ -2055,7 +2071,7 @@ function ChatComposerView({
   }, [actions, active, interrupt, isTurnActive, onLeaveDrillIn, openControl, queue]);
 
   const onTextareaKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (isPasteAsTextShortcut(event, isApplePlatform())) bypassPasteRef.current = true;
+    bypassPasteRef.current = isPasteAsTextShortcut(event, isApplePlatform());
     // An IME candidate window is open: Enter COMMITS the candidate and Escape
     // CANCELS the composition. Acting on either here sends a half-converted
     // prompt or kills the composition. `composerSubmissionIntentForEnter` also
@@ -2191,6 +2207,8 @@ function ChatComposerView({
   // Paste and drop
   // ---------------------------------------------------------------------
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const bypass = bypassPasteRef.current;
+    bypassPasteRef.current = false;
     const files = Array.from(event.clipboardData.files ?? []);
     if (files.length > 0) {
       event.preventDefault();
@@ -2200,11 +2218,6 @@ function ChatComposerView({
     const text = event.clipboardData.getData("text/plain");
     if (!text) return;
     const macPlatform = isApplePlatform();
-    // A `paste` event carries no modifier state, so the escape hatch has to be
-    // latched by the keydown that produced it — the chord and the paste are
-    // two separate events and only the first one knows which keys were held.
-    const bypass = bypassPasteRef.current;
-    bypassPasteRef.current = false;
     const disposition = pastedTextDisposition({
       text,
       canAttach: draft.attachments.length < MAX_TURN_ATTACHMENTS,
