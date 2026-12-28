@@ -10,7 +10,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import type { AgentProfileAgentId, ProfileItemKind, ProfileMutationResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../../../lib/api-client";
-import { isWide, type EditorVariant } from "./layout.logic";
+import type { EditorVariant } from "./layout.logic";
 
 export interface EditorEnv {
   agent: AgentProfileAgentId;
@@ -89,5 +89,3 @@ export const EditorWideContext = createContext(true);
 export function useEditorWide(): boolean {
   return useContext(EditorWideContext);
 }
-
-export { isWide };

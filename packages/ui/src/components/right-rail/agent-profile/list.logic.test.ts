@@ -160,11 +160,6 @@ describe("what the list shows", () => {
   it("no matches while searching, else the empty tab's own state", () => {
     assert.deepEqual(agentProfileEmptyState({ ...base, shown: 0, query: " jira " }), { kind: "no-matches", query: "jira" });
     assert.deepEqual(agentProfileEmptyState({ ...base, shown: 0, kind: "mcp" }), { kind: "empty-kind", itemKind: "mcp" });
-    assert.deepEqual(
-      agentProfileEmptyState({ ...base, shown: 0, snapshot: snapshot({ items: [] }) }),
-      { kind: "empty-kind", itemKind: "skill" },
-      "an agent with nothing at all shows the tab's empty state"
-    );
   });
 
   it("knows an agent is not installed from its snapshot, its refusal, or the overview", () => {

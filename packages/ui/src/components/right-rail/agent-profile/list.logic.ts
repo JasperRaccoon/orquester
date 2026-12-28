@@ -1,10 +1,10 @@
 /**
  * The Agent profile panel's pure rules: the kind tabs and their counts, which
- * tab is shown, the search (across every kind), what "+ Add" lists first, the
- * grouping in `AGENT_PROFILE_KINDS` order, which state the list
- * shows instead of rows, what a row's switch says and why it may be disabled,
- * where an item can be copied to, and the instructions card's line. No React,
- * no store — `list.logic.test.ts` owns them.
+ * tab is shown, the search (across every kind), the grouping in
+ * `AGENT_PROFILE_KINDS` order, which state the list shows instead of rows, what
+ * a row's switch says and why it may be disabled, where an item can be copied
+ * to, and the instructions card's line. No React, no store —
+ * `list.logic.test.ts` owns them.
  */
 
 import {
@@ -24,6 +24,7 @@ import {
 } from "@orquester/api";
 
 import { formatAgo } from "../../../lib/workflows/format";
+import { instructionsFileName } from "./editor/instructions.logic";
 
 /** The tabs' short labels ("MCP" rather than "MCP servers"). */
 const PROFILE_KIND_TAB_LABELS: Record<ProfileItemKind, string> = {
@@ -396,17 +397,12 @@ export function manageInAgent(item: ProfileItem): AgentProfileAgentId | null {
 // The instructions card
 // ---------------------------------------------------------------------------
 
-function fileNameOf(path: string): string {
-  const parts = path.split(/[\\/]/).filter((part) => part.length > 0);
-  return parts[parts.length - 1] ?? "";
-}
-
 /** "CLAUDE.md" and "42 lines · edited 2h ago" (or "Not created yet"). */
 export function instructionsLine(
   info: ProfileInstructionsInfo,
   now: number
 ): { fileName: string; detail: string } {
-  const fileName = fileNameOf(info.path) || "Instructions";
+  const fileName = instructionsFileName(info.path) || "Instructions";
   if (!info.exists) return { fileName, detail: "Not created yet — click to write it" };
   const parts = [`${info.lines} ${info.lines === 1 ? "line" : "lines"}`];
   const ago = formatAgo(info.mtime ?? null, now);

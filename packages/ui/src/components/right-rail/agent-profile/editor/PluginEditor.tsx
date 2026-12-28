@@ -22,7 +22,6 @@ import { agentLabel, kindTitle } from "./layout.logic";
 import {
   filterMarketplacePlugins,
   marketplaceNames,
-  marketplacePluginDraft,
   OPENCODE_PLUGIN_EXAMPLES,
   pluginInstallMode,
   pluginSpecError,
@@ -154,7 +153,7 @@ const MarketplaceInstall: React.FC = () => {
   const names = snapshot.status === "loaded" ? marketplaceNames(snapshot.value) : [];
   const install = () => {
     if (!selected || !marketplace) return;
-    const plugin = marketplacePluginDraft(selected, marketplace);
+    const plugin = { plugin: selected, marketplace };
     void submit.run((onConflict) => api.createAgentProfileItem(agent, { draft: { kind: "plugin", plugin }, onConflict }));
   };
   const retry = () => setAttempt((n) => n + 1);

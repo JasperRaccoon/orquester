@@ -16,11 +16,10 @@ import { Button } from "../../../ui/button";
 import { ModalCloseButton } from "../../../ui/modal";
 import {
   EditorWideContext,
-  isWide,
   useEditorEnv,
   useElementWidth
 } from "./env";
-import { agentLabel, assumedWidth } from "./layout.logic";
+import { agentLabel, assumedWidth, isWide } from "./layout.logic";
 
 interface EditorPrimaryAction {
   label: string;

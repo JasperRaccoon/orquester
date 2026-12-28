@@ -34,10 +34,6 @@ export function filterMarketplacePlugins(plugins: readonly MarketplacePluginEntr
   return [...matches.filter((plugin) => !plugin.installed), ...matches.filter((plugin) => plugin.installed)];
 }
 
-export function marketplacePluginDraft(plugin: string, marketplace: string): PluginInstallDraft {
-  return { plugin, marketplace };
-}
-
 export function pluginSpecError(spec: string): string | undefined {
   const trimmed = spec.trim();
   if (trimmed === "") return "Enter an npm package or a file path";
