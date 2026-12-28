@@ -108,10 +108,7 @@ async fn working_diff(dir: &str) -> GitWorkingDiffResponse {
 /// status preserves porcelain branch metadata and paths
 #[rt::test]
 async fn status_of_porcelain_records() {
-    let (git, _) = fake_git(|args| {
-        if args[0] == "rev-parse" {
-            return "true\n".to_owned();
-        }
+    let (git, _) = fake_git(|_| {
         nul(&[
             "# branch.head main",
             "# branch.upstream origin/main",

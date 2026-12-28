@@ -42,17 +42,14 @@ const withoutSafetyArgs = (argv: string[]): string[] => {
   return argv.slice(index);
 };
 
-/** A GitService whose git invocations are answered from a fixture map. */
-const fakeGit = (
-  reply: (args: string[]) => string | { stdout?: string; stderr?: string },
-  calls: string[][] = []
-) => {
+/** A GitService whose git invocations are answered by `reply` (their stdout). */
+const fakeGit = (reply: (args: string[]) => string) => {
+  const calls: string[][] = [];
   const git = new GitService({
     runner: async (_file, argv) => {
       const args = withoutSafetyArgs(argv);
       calls.push(args);
-      const out = reply(args);
-      return typeof out === "string" ? { stdout: out, stderr: "" } : { stdout: out.stdout ?? "", stderr: out.stderr ?? "" };
+      return { stdout: reply(args), stderr: "" };
     }
   });
   return { git, calls };
@@ -79,7 +76,7 @@ const deferred = (): Deferred => {
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test("status preserves porcelain branch metadata and paths", async () => {
-  const { git } = fakeGit((args) => args[0] === "rev-parse" ? "true\n" : nul(
+  const { git } = fakeGit(() => nul(
     "# branch.head main",
     "# branch.upstream origin/main",
     "# branch.ab +2 -1",

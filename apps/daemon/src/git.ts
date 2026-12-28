@@ -129,11 +129,9 @@ export class GitService {
   // --- Core runner ---------------------------------------------------------
 
   /**
-   * Run `git` in `cwd` with HOME pinned. On a non-zero exit node-pty-style the
-   * error carries `.stdout`/`.stderr`/`.code`: with `allowFail` we resolve with
-   * those (needed for `git diff --no-index`, which exits 1 when a diff exists,
-   * and for `git log` in a repo with no commits); otherwise we throw a
-   * GitError(500) preferring `.stderr`.
+   * Run `git` in `cwd` with HOME pinned. On a non-zero exit, `allowFail`
+   * resolves with the error's stdout/stderr/code (e.g. `git log` in a repo with
+   * no commits); otherwise throw a GitError(500) preferring `.stderr`.
    *
    * `maxBuffer` makes a read CAPPED rather than fallible: once git has written
    * that much, node kills it and we resolve with what arrived and
@@ -765,9 +763,6 @@ export class GitService {
           continue;
         }
         tracked.add(entry.path);
-        // A rename is TWO paths in one record: restoring only the new path
-        // leaves the original staged-deleted and missing from the worktree
-        // ("discard" that half-reverts). Both go into the pathspec.
         if (entry.oldPath) tracked.add(entry.oldPath);
       }
 
@@ -1065,8 +1060,6 @@ function mapStatusLetter(letter: string): GitFileStatus {
       return "typechange";
     case "?":
       return "untracked";
-    case "M":
-      return "modified";
     default:
       return "modified";
   }

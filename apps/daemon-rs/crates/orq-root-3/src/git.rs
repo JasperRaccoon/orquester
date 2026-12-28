@@ -750,9 +750,6 @@ impl GitService {
                     continue;
                 }
                 tracked.insert(entry.path);
-                // A rename is TWO paths in one record: restoring only the new path
-                // leaves the original staged-deleted and missing from the worktree
-                // ("discard" that half-reverts). Both go into the pathspec.
                 tracked.extend(entry.old_path);
             }
 
