@@ -49,8 +49,6 @@ export interface ContextMeterProps {
   onCompact: () => void;
   /** Opens the setting for where this model compacts; absent where none can be set. */
   onChangeLimit?: (() => void) | null;
-  compactDisabled?: boolean;
-  compactDisabledReason?: string | null;
 }
 
 export function ContextMeter({
@@ -58,9 +56,7 @@ export function ContextMeter({
   model,
   modelLabel = null,
   onCompact,
-  onChangeLimit = null,
-  compactDisabled = false,
-  compactDisabledReason = null
+  onChangeLimit = null
 }: ContextMeterProps): React.ReactElement {
   const percent = formatMeterPercent(model.usedPercentage);
   // One identity per thread: the Dropdown's dismiss effect is keyed on it.
@@ -113,8 +109,6 @@ export function ContextMeter({
         modelLabel={modelLabel}
         onCompact={onCompact}
         onChangeLimit={onChangeLimit}
-        compactDisabled={compactDisabled}
-        compactDisabledReason={compactDisabledReason}
       />
     </Dropdown>
   );
@@ -129,9 +123,7 @@ function ContextMeterPanel({
   model,
   modelLabel = null,
   onCompact,
-  onChangeLimit = null,
-  compactDisabled = false,
-  compactDisabledReason = null
+  onChangeLimit = null
 }: ContextMeterProps): React.ReactElement {
   const percent = formatMeterPercent(model.usedPercentage);
   const overloaded = isMeterOverloaded(model.usedPercentage);
@@ -205,7 +197,6 @@ function ContextMeterPanel({
         variant="secondary"
         size="sm"
         className="mt-1 w-full justify-center"
-        disabled={compactDisabled}
         onClick={onCompact}
       >
         <Minimize2 size={13} aria-hidden />
@@ -223,9 +214,6 @@ function ContextMeterPanel({
         >
           Change when it compacts
         </Button>
-      ) : null}
-      {compactDisabled && compactDisabledReason ? (
-        <p className="text-xs text-neutral-400">{compactDisabledReason}</p>
       ) : null}
     </div>
   );

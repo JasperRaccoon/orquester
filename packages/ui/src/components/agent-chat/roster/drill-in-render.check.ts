@@ -71,7 +71,7 @@ const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve
 
 let sessions = 0;
 
-/** A fresh thread whose store holds `thread`, as a snapshot frame delivers it — on `session`, when given. */
+/** A fresh thread whose store holds `thread`, as a snapshot frame delivers it. */
 async function seededThread(thread: Partial<ThreadSnapshotPayload>): Promise<string> {
   sessions += 1;
   const sessionId = `drill-${sessions}`;

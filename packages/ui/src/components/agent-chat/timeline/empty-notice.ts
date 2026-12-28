@@ -168,13 +168,9 @@ function timelineSlots(rows: readonly AgentChatTimelineRow[], notice: EmptyNotic
 }
 
 /**
- * The timeline's children, as ONE keyed array (see {@link timelineSlots}):
- * each row rendered under its id, the notice under {@link TIMELINE_NOTICE_KEY}
- * at its place. The keys are this function's, never the callers': with no
- * notice — every thread with a row — the rows are mapped directly, under
- * exactly the keys and in exactly the order the slots give them, so no row
- * remounts when a notice comes or goes, and a token allocates no slot object
- * per row (the slots cost ~62 µs a token at 2 500 rows).
+ * Renders {@link timelineSlots}, each child under its slot's key. With no
+ * notice the rows are mapped directly under the same keys, so nothing remounts
+ * and a token allocates no slot per row (~62 µs a token at 2 500 rows).
  */
 export function timelineChildren<T>(
   rows: readonly AgentChatTimelineRow[],

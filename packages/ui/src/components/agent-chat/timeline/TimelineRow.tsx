@@ -4,7 +4,7 @@ import { cn } from "../../../lib/cn";
 import { agentPromptOf } from "../../../lib/agent-chat/agent-prompt.logic";
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
 import { rowTurnId } from "../../../lib/agent-chat/history.logic";
-import { isCompactCommandMessage } from "./row-chrome";
+import { isCompactCommandMessage } from "../../../lib/agent-chat/rows.logic";
 import { rowShellClass } from "./row-format";
 import {
   ActivityGroupRow,
@@ -86,10 +86,13 @@ function RowBody({ row }: { row: AgentChatTimelineRow }): React.ReactElement | n
       return <ThinkingRow row={row} />;
     case "queued-message":
       return <QueuedMessageRow row={row} />;
-    default:
+    default: {
       // An exhaustive switch: a new row kind must be given a body, not silently
       // dropped into an empty div that looks like a rendering bug.
+      const exhaustive: never = row;
+      void exhaustive;
       return null;
+    }
   }
 }
 
@@ -118,14 +121,7 @@ export const TimelineRow = React.memo(function TimelineRow({
       data-timeline-row-id={row.id}
       data-timeline-turn-id={rowTurnId(row) ?? undefined}
       data-timeline-row-kind={row.kind}
-      className={cn(
-        "ac-column overflow-x-clip",
-        enter && "ac-enter",
-        rowShellClass(row),
-        (row.kind === "message" && row.message.role === "assistant") || row.kind === "assistant-meta"
-          ? "group/assistant"
-          : null
-      )}
+      className={cn("ac-column overflow-x-clip", enter && "ac-enter", rowShellClass(row))}
     >
       <RowBody row={row} />
     </div>

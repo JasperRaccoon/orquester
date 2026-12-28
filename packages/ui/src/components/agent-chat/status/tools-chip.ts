@@ -9,8 +9,6 @@
 import type { ThreadAgentToolsResponse } from "@orquester/api";
 
 export interface ToolsChipModel {
-  /** "Tools", or "Tools · 2" with grants. */
-  label: string;
   /** The tooltip. */
   title: string;
   /** Spoken name of the trigger. */
@@ -25,7 +23,6 @@ export function deriveToolsChip(data: ThreadAgentToolsResponse): ToolsChipModel 
   const grantCount = data.grants.length;
   const grants = grantCount === 0 ? "no grants" : `${grantCount} grant${grantCount === 1 ? "" : "s"}`;
   return {
-    label: grantCount === 0 ? "Tools" : `Tools · ${grantCount}`,
     title: `Every Orquester tool is available in this chat · ${grants}`,
     ariaLabel: `Orquester tools: all available, ${grants}`,
     grantCount,

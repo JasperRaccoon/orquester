@@ -61,11 +61,9 @@ function readStat(file: CheckpointFile): DiffStat | null {
   return { additions: file.additions, deletions: file.deletions };
 }
 
+/** Folds a chain of only children into one node; `node`'s own children are compacted already. */
 function compactDirectory(node: DiffTreeDirectoryNode): DiffTreeDirectoryNode {
-  let compacted: DiffTreeDirectoryNode = {
-    ...node,
-    children: node.children.map((child) => (child.kind === "directory" ? compactDirectory(child) : child))
-  };
+  let compacted = node;
   while (compacted.children.length === 1 && compacted.children[0]?.kind === "directory") {
     const onlyChild = compacted.children[0];
     compacted = {

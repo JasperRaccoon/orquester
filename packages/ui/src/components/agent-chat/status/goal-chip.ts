@@ -61,8 +61,6 @@ export interface GoalChipModel {
    * goes on by itself.
    */
   tone: GoalChipTone;
-  /** The label shimmers: the goal is active AND a turn is running. */
-  live: boolean;
   /**
    * The chip's tooltip — the objective, which the chip never prints, capped at
    * 200 characters (`clipGoalText`; the popover carries all of it).
@@ -143,19 +141,15 @@ function knownCount(value: number | null | undefined): value is number {
 
 /**
  * The chip for the thread's goal, or `null` when there is none to show — no
- * goal, or one that is finished (achieved or impossible). `turnRunning` is the
- * status line's own "a turn is running", which is the only thing that makes
- * an active goal's label shimmer.
+ * goal, or one that is finished (achieved or impossible).
  *
  * A goal held for an Orquester update ({@link GoalHoldOptions})
  * reads `paused for update` in the in-motion tone: the tab beside it reads
  * working, and a warn `paused` would say the user stopped it or something went
- * wrong, when it goes on by itself. It never shimmers — the turn the hold lets
- * finish may still run, but the goal is not being worked on.
+ * wrong, when it goes on by itself.
  */
 export function deriveGoalChip(
   goal: AgentGoal | null | undefined,
-  turnRunning: boolean,
   options: GoalHoldOptions = {}
 ): GoalChipModel | null {
   if (!isUnfinishedGoal(goal) || !goal) return null;
@@ -188,7 +182,6 @@ export function deriveGoalChip(
     detailShort: waiting ? WAITING_BACKGROUND_SHORT : held ? HELD_DETAIL_SHORT : detail,
     tokens,
     tone: active || held ? "info" : "warn",
-    live: active && turnRunning,
     title: objective,
     ariaLabel: spoken.join(", ")
   };

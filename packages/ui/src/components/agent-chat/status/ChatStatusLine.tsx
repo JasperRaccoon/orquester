@@ -90,7 +90,7 @@ export function ChatStatusLine({
       {/* Inset to the composer's own text, so the two read as one column. */}
       <div className="mx-auto flex h-8 w-full max-w-3xl min-w-0 items-center gap-0.5 pl-4 pr-2.5 text-xs coarse:h-9 short:h-6 coarse:short:h-8">
         <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          {status.live ? <ActivityPulse size={10} /> : status.tone === "danger" ? <StatusDot tone="danger" size="xs" /> : null}
+          {status.live ? <ActivityPulse size={10} /> : status.tone === "danger" ? <StatusDot tone="danger" /> : null}
           <span
             className={cn(
               "min-w-0 truncate",
@@ -114,7 +114,6 @@ export function ChatStatusLine({
           <GoalChip
             sessionId={sessionId}
             goal={goal}
-            turnRunning={status.ticking}
             heldForUpdate={goalHeldForUpdate}
             actions={goalActions}
             actionsNote={goalActionsNote}
@@ -157,5 +156,3 @@ export function ChatStatusLine({
     </div>
   );
 }
-
-export default ChatStatusLine;

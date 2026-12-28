@@ -65,8 +65,6 @@ export interface GoalChipProps {
   sessionId?: string | null;
   /** The thread's goal. A finished one — or none — renders nothing. */
   goal: AgentGoal;
-  /** The status line's own "a turn is running". */
-  turnRunning: boolean;
   /**
    * The paused goal is held for an Orquester update
    * (`isGoalHeldForUpdate`), for the chip and its
@@ -83,7 +81,6 @@ export interface GoalChipProps {
 export function GoalChip({
   sessionId,
   goal,
-  turnRunning,
   heldForUpdate = false,
   actions,
   actionsNote = null,
@@ -91,7 +88,7 @@ export function GoalChip({
 }: GoalChipProps): React.ReactElement | null {
   // One identity per thread: the Dropdown's dismiss effect is keyed on it.
   const dismissOn = React.useMemo(() => dismissWhenChatTabLeaves(sessionId ?? null), [sessionId]);
-  const chip = deriveGoalChip(goal, turnRunning, { heldForUpdate });
+  const chip = deriveGoalChip(goal, { heldForUpdate });
   if (chip === null) return null;
   return (
     <Dropdown

@@ -405,10 +405,9 @@ export function deriveRosterDockView(input: {
 
 /**
  * The `working` banner's title, kind-aware like the roster's count line: a
- * background shell is not an agent, so "9 agents working" for eight subagents
- * and one shell was a lie about what the user had running (owner report,
- * 2026-09-28). "N agents working" alone, "N agents and M shells running"
- * together, "M shells running" alone, "Background work" when nothing is named.
+ * background shell is not an agent and is never counted as one. "N agents
+ * working" alone, "N agents and M shells running" together, "M shells running"
+ * alone, "Background work" when nothing is named.
  */
 export function workingLivenessTitle(liveAgentCount: number, liveShellCount = 0): string {
   const agents = Math.max(0, liveAgentCount);
