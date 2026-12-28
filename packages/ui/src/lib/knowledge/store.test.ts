@@ -19,6 +19,7 @@ import {
   createKnowledgeGraph,
   deleteKnowledgeCollection,
   deleteKnowledgeGraph,
+  isMissingRoute,
   selectKnowledgeGraph,
   type KnowledgeGraphsApi,
   knowledgeStore,
@@ -420,5 +421,15 @@ describe("the knowledge store with several graphs", () => {
     // Its events (which name no graph) are that knowledge base's.
     applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_STATUS_EVENT, status({ entries: 5 })));
     assert.equal(state().status?.entries, 5);
+  });
+
+  it("knows a daemon without the route from a refusal of its own", () => {
+    assert.equal(isMissingRoute({ status: 404, body: { message: "Route GET:/api/knowledge/similarity-graph not found", error: "Not Found", statusCode: 404 } }), true);
+    assert.equal(isMissingRoute({ status: 404 }), true);
+    assert.equal(isMissingRoute({ status: 404, body: { code: "KNOWLEDGE_NOT_FOUND", message: "x" } }), false);
+    assert.equal(isMissingRoute({ status: 404, body: { error: { code: "KNOWLEDGE_UNKNOWN_COLLECTION" } } }), false);
+    assert.equal(isMissingRoute({ status: 500, body: {} }), false);
+    assert.equal(isMissingRoute(new Error("offline")), false);
+    assert.equal(isMissingRoute(null), false);
   });
 });

@@ -291,11 +291,18 @@ async function loadShownGraph(api: KnowledgeApi): Promise<void> {
   if (failed) throw failed.reason;
 }
 
-/** A status that is plainly "this daemon has no such route": it predates graphs. */
-function isMissingRoute(error: unknown): boolean {
+/**
+ * Whether a refused request means the daemon has no such route (one that
+ * predates it): a 404 without a knowledge error code. A refusal the knowledge
+ * routes made themselves (`KNOWLEDGE_NOT_FOUND`, …) carries one.
+ */
+export function isMissingRoute(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status;
-  const code = ((error as { body?: unknown } | null)?.body as { code?: unknown } | null | undefined)?.code;
-  return status === 404 && !(typeof code === "string" && code.startsWith("KNOWLEDGE_"));
+  if (status !== 404) return false;
+  const body = (error as { body?: unknown }).body;
+  const inner = body && typeof body === "object" ? ((body as { error?: unknown }).error ?? body) : null;
+  const code = inner && typeof inner === "object" ? (inner as { code?: unknown }).code : undefined;
+  return !(typeof code === "string" && code.startsWith("KNOWLEDGE_"));
 }
 
 /**
