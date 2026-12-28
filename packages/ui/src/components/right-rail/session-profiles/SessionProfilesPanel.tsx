@@ -28,6 +28,7 @@ import {
   loadSessionProfile,
   loadSessionProfiles,
   openSessionProfile,
+  sessionProfileDetailEntry,
   setSessionProfileItemEnabled,
   setSessionProfilesNotice,
   updateSessionProfile,
@@ -330,8 +331,9 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
           onImported={(itemIds) => {
             const first = itemIds[0];
             if (first === undefined) return;
-            const added = profile?.items.find((item) => item.id === first) ?? null;
-            if (added !== null) pickKind(added.kind);
+            // Read from the store: this render's `profile` predates the import.
+            const added = openProfileId !== null ? sessionProfileDetailEntry(openProfileId).detail?.items.find((item) => item.id === first) : undefined;
+            if (added !== undefined) pickKind(added.kind);
             setHighlightId(first);
           }}
         />

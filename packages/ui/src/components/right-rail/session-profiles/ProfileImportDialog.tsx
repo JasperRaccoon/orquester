@@ -279,14 +279,20 @@ const ConflictPrompt: React.FC<{
     }
   >
     {names.length > 1 ? <span className="font-mono">{names.join(", ")}. </span> : null}
-    Replace the profile&apos;s, keep both (the new one gets a suffix), or skip {names.length === 1 ? "it" : "them"}?
+    Replace the profile&apos;s{keepBoth ? ", keep both (the new one gets a suffix)," : ""} or skip {names.length === 1 ? "it" : "them"}?
   </Banner>
 );
 
-/** The status area every body shares: the conflict question, then the last refusal. */
-function useImportFlow() {
+/**
+ * The status area every body shares: the conflict question, then the last refusal.
+ * `subject` is what the body would import (same length on every render): a change
+ * withdraws an open question, whose answer would send what was picked before.
+ */
+function useImportFlow(subject: readonly unknown[]) {
   const send = useImportSend();
   const [asking, setAsking] = useState<{ names: string[]; keepBoth: boolean; go: (policy?: ConflictChoice) => void } | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setAsking(null), subject);
   const start = (names: readonly string[], go: (policy?: ConflictChoice) => void, keepBoth = true) => {
     send.clear();
     if (names.length > 0) setAsking({ names: [...names], keepBoth, go });
@@ -445,7 +451,7 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
   const [picks, setPicks] = useState<string[]>([]);
   const [instructions, setInstructions] = useState<InstructionsChoice>("none");
   const [scope, setScope] = useState<SessionProfileAgentScope>("all");
-  const flow = useImportFlow();
+  const flow = useImportFlow([agent, picks, instructions, scope]);
   useReportDirty(picks.length > 0 || instructions !== "none");
 
   useEffect(() => {
@@ -577,7 +583,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
   const [scan, setScan] = useState<ProfileImportScanResponse | null>(null);
   const [picks, setPicks] = useState<string[]>([]);
   const [scope, setScope] = useState<SessionProfileAgentScope>("all");
-  const flow = useImportFlow();
+  const flow = useImportFlow([scan, picks, scope]);
   useReportDirty(url.trim() !== "" || scan !== null || progress !== null);
   const urlProblem = gitUrlError(url);
 
@@ -764,7 +770,7 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
   const [load, setLoad] = useState<Load<SessionProfileDetail> | null>(null);
   const [picks, setPicks] = useState<string[]>([]);
   const [instructions, setInstructions] = useState<InstructionsChoice>("none");
-  const flow = useImportFlow();
+  const flow = useImportFlow([fromId, picks, instructions]);
   useReportDirty(picks.length > 0 || instructions !== "none");
   const current = profileId !== null ? sessionProfileDetailEntry(profileId).detail : null;
 
@@ -880,9 +886,9 @@ const PluginBody: React.FC = () => {
   const [marketplace, setMarketplace] = useState<string | null>(null);
   const [plugins, setPlugins] = useState<Load<MarketplacePluginEntry[]> | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const flow = useImportFlow();
-  const current = profileId !== null ? sessionProfileDetailEntry(profileId).detail : null;
   const effectiveMode: PluginSourceMode = agent === "opencode" ? "global" : mode;
+  const flow = useImportFlow([agent, effectiveMode, marketplace, selected]);
+  const current = profileId !== null ? sessionProfileDetailEntry(profileId).detail : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -904,7 +910,10 @@ const PluginBody: React.FC = () => {
   }, [api, agent]);
 
   useEffect(() => {
-    if (marketplace === null || effectiveMode !== "marketplace") return undefined;
+    if (marketplace === null || effectiveMode !== "marketplace") {
+      setPlugins(null);
+      return undefined;
+    }
     const controller = new AbortController();
     setPlugins({ status: "loading" });
     setSelected(null);

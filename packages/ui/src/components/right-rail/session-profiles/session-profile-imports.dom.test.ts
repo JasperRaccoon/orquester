@@ -150,7 +150,8 @@ function fakeApi(server: Server): ApiClient {
       installed: true,
       revision: "r",
       instructions: { path: "", exists: false, bytes: 0, lines: 0, revision: "", warnings: [] },
-      items: [
+      // Only Claude knows a marketplace.
+      items: agent !== "claude" ? [] : [
         {
           id: "marketplace:acme",
           kind: "marketplace",
@@ -280,6 +281,30 @@ describe("Agent Profiles — filling a profile", () => {
     assert.ok(document.querySelector('[data-session-profile-item="n1"]'), "the new item is listed");
   });
 
+  it("Import from Global: other picks withdraw the question, so it never answers for the old ones", async () => {
+    await openDeveloper();
+    await importFrom("Import from Global");
+    await click(dialog()!.querySelector('[data-pick="skill:review"]'));
+    await click(buttonByText("Import 1", dialog()!));
+    assert.ok(buttonByText("Replace", dialog()!), "it asked");
+    await click(dialog()!.querySelector('[data-pick="skill:review"]'));
+    await click(dialog()!.querySelector('[data-pick="mcp:jira"]'));
+    assert.ok(!buttonByText("Replace", dialog()!), "the question is gone");
+    await click(buttonByText("Import 1", dialog()!));
+    const sent = calls("importFromGlobal").map((call) => call.args[1] as { itemIds: string[]; onConflict: string });
+    assert.deepEqual(sent.map(({ itemIds, onConflict }) => ({ itemIds, onConflict })), [{ itemIds: ["mcp:jira"], onConflict: "fail" }]);
+  });
+
+  it("an import of another kind opens that kind's tab", async () => {
+    await openDeveloper();
+    await click(document.querySelector('[data-kind-cell="mcp"]'));
+    await click(buttonByText("From a Git repository"));
+    await typeInto(dialog()!.querySelector<HTMLInputElement>('input[type="url"]')!, "https://github.com/acme/repo");
+    await click(buttonByText("Scan", dialog()!));
+    await click(buttonByText("Import 1", dialog()!));
+    assert.ok(document.querySelector('[data-session-profile-item="n2"]'), "the imported command is shown");
+  });
+
   it("a stale revision reloads the profile and says so; the retry carries the fresh one", async () => {
     await openDeveloper();
     await importFrom("Import from Global");
@@ -324,6 +349,39 @@ describe("Agent Profiles — filling a profile", () => {
       "p1",
       { revision: "1", agent: "claude", source: { type: "marketplace", marketplace: "acme", plugin: "superpowers" }, onConflict: "fail" }
     ]);
+  });
+
+  it("Add plugin: a plugin the profile has offers no Keep both", async () => {
+    await openDeveloper();
+    await click(document.querySelector('[data-kind-cell="plugin"]'));
+    for (let i = 0; i < 2; i += 1) {
+      await click(buttonByText("Add plugin"));
+      await click(dialog()!.querySelector('[data-plugin="superpowers"]'));
+      await click(buttonByText("Add to profile", dialog()!));
+    }
+    assert.ok(buttonByText("Replace", dialog()!), "it asked");
+    assert.doesNotMatch(dialog()!.textContent ?? "", /keep both/i);
+  });
+
+  it("Add plugin: an agent without a marketplace shows neither a loader nor another agent's plugins", async () => {
+    const pickAgent = async (agent: string) => {
+      const select = dialog()!.querySelector<HTMLSelectElement>("select")!;
+      await act(async () => {
+        select.value = agent;
+        select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      });
+      await flush();
+    };
+    await openDeveloper();
+    await click(document.querySelector('[data-kind-cell="plugin"]'));
+    await click(buttonByText("Add plugin"));
+    await pickAgent("codex");
+    assert.doesNotMatch(dialog()!.textContent ?? "", /Reading the marketplace/);
+    await pickAgent("claude");
+    assert.ok(dialog()!.querySelector('[data-plugin="superpowers"]'), "Claude's marketplace is listed");
+    await pickAgent("opencode");
+    await pickAgent("codex");
+    assert.ok(!dialog()!.querySelector("[data-plugin]"), "Claude's plugins are not listed for Codex");
   });
 
   it("⋯ → Export downloads the profile's zip", async () => {
