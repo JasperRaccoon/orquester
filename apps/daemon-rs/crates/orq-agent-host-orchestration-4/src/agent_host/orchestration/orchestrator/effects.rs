@@ -526,14 +526,13 @@ impl Core {
         state.turns.iter().find(|turn| turn.turn_id.as_deref() == Some(turn_id)).is_some_and(|turn| turn.user_message_id.is_none())
     }
 
-    /// Tell the session tools, then the adapter, that the turn is interrupted, inside its deadline.
+    /// Cards first, then the provider; a refusal is a row, never an HTTP error.
     pub(crate) async fn interrupt_turn_now(
         self: &Rc<Self>,
         runtime: &Rc<ThreadRuntime>,
         adapter: &Rc<dyn AgentAdapter>,
         turn_id: Option<&str>,
     ) -> Result<()> {
-        // Cards first, then the provider; a refusal is a row, never an HTTP error.
         self.settle_pending_requests(runtime).await?;
         if let Some(interrupted) = &self.options.on_turn_interrupt {
             interrupted(&runtime.id);
@@ -703,7 +702,7 @@ impl Core {
         }
     }
 
-    /// The refs with their stored name, type and size; refuses one that does not resolve, and a turn over the byte limits.
+    /// The refs, each stamped with the size on disk; refuses the first one that is gone or over its own byte limit.
     pub(crate) async fn resolve_turn_attachments(self: &Rc<Self>, thread_id: &str, refs: &[AttachmentRef]) -> Result<Vec<AttachmentRef>> {
         // "the bounds are checked against the file the host stat'd, not against what the client claimed". The upload hop checks the stat against the
         // *declared* mime and the command hop checks the *declared* size, so neither alone closes the gap: this is the one place both are known. The
@@ -803,7 +802,7 @@ impl Core {
         Ok(())
     }
 
-    /// `/revert`: the provider first, then `thread.reverted`, then the refs above the target.
+    /// `/revert`: the provider, then the checkpoint refs, then `thread.reverted`; any failure is one row.
     pub(crate) async fn revert_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, target_turn_count: i64) -> Result<()> {
         let Some(head) = self.head_of(runtime) else { return Ok(()) };
         let Err(error) = self.revert_to(runtime, &head, target_turn_count).await else { return Ok(()) };

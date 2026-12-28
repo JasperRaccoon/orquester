@@ -24,11 +24,6 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::{date, str16, time};
 use serde_json::{Map, json};
 
-/// `clock.now().getTime()`.
-pub(super) fn clock_ms(core: &Core) -> i64 {
-    core.clock.now().ms().unwrap_or(0)
-}
-
 /// `(await question?.(subject)) === true`.
 pub(super) async fn asks(question: Option<&AsyncPredicate>, subject: &str) -> Result<bool> {
     match question {
@@ -89,7 +84,7 @@ impl Core {
         if self.pending_wake_timers.borrow().contains_key(&runtime.id) {
             return;
         }
-        let remaining = date::parse_ms(&since).map_or(0, |since| (since + PENDING_WAKE_EXPIRY_MS - clock_ms(self)).max(0));
+        let remaining = date::parse_ms(&since).map_or(0, |since| (since + PENDING_WAKE_EXPIRY_MS - self.now_ms()).max(0));
         let (core, thread) = (self.weak(), runtime.clone());
         let timer = time::set_timeout(remaining, move || {
             let Some(core) = core.upgrade() else { return };
@@ -97,7 +92,7 @@ impl Core {
             if core.host_stopping() {
                 return;
             }
-            let now = clock_ms(&core);
+            let now = core.now_ms();
             let Some(expired) = thread.pending_wake.borrow().as_ref().map(|wake| wake_expired(wake, now)) else { return };
             if !expired {
                 core.arm_pending_wake_expiry(&thread);
@@ -207,7 +202,7 @@ impl Core {
 
     /// Every live mark, an expired one excepted.
     pub(crate) fn pending_wakes(self: &Rc<Self>) -> Vec<AgentHostPendingWake> {
-        let now = clock_ms(self);
+        let now = self.now_ms();
         let mut wakes = Vec::new();
         for runtime in self.all_runtimes() {
             let wake = runtime.pending_wake.borrow();
@@ -477,7 +472,7 @@ impl Core {
                 live: &live,
                 request_pending: request_pending(&state.pending),
                 user_interrupted_turn_id: runtime.user_interrupted_turn_id.borrow().as_deref(),
-                now_ms: clock_ms(self),
+                now_ms: self.now_ms(),
             })
         } else {
             None

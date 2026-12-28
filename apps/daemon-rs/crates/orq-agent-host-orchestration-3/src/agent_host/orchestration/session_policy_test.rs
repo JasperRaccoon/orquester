@@ -14,16 +14,6 @@ fn session() -> ProviderSession {
     .unwrap()
 }
 
-fn capabilities() -> AdapterCapabilities {
-    json::from_value(json!({
-        "sessionModelSwitch": "in-session",
-        "showPlanModeToggle": true,
-        "reportsContextWindow": true,
-        "compaction": { "type": "native" }
-    }))
-    .unwrap()
-}
-
 fn model(model: &str) -> ModelSelection {
     ModelSelection { model: model.to_owned(), instance_id: None, options: None, origin: rt::Origin::new() }
 }
@@ -57,18 +47,16 @@ fn a_profile_change_restarts_as_a_profile_change() {
         let decision = decide_session_restart(
             &DesiredSessionShape { profile_key: profile_key_of(to), ..shape() },
             &bound(DesiredSessionShape { profile_key: profile_key_of(from), ..shape() }),
-            &capabilities(),
         );
         assert!(decision.restart);
         assert_eq!(decision.reasons, ["profile"]);
-        assert!(decision.carry_resume_cursor);
     }
     assert_eq!(profile_key_of(None), "", "Global");
 }
 
-/// "a changed autocompact limit restarts with the cursor, but only for the models the session's CLI was told about"
+/// "a changed autocompact limit restarts, but only for the models the session's CLI was told about"
 #[test]
-fn a_changed_autocompact_limit_restarts_with_the_cursor() {
+fn a_changed_autocompact_limit_restarts() {
     use AgentAdapterId::{Claude, Codex, Opencode};
     fn restarts(adapter: AgentAdapterId, from: &[(&str, i64)], to: &[(&str, i64)], name: &str) -> bool {
         let limits = |entries: &[(&str, i64)]| entries.iter().map(|(model, limit)| ((*model).to_owned(), *limit)).collect::<IndexMap<_, _>>();
@@ -76,9 +64,7 @@ fn a_changed_autocompact_limit_restarts_with_the_cursor() {
         let decision = decide_session_restart(
             &on(auto_compact_key_of(adapter, name, &limits(to))),
             &bound(on(auto_compact_key_of(adapter, "m1", &limits(from)))),
-            &capabilities(),
         );
-        assert!(decision.carry_resume_cursor, "never at the conversation's cost");
         decision.restart
     }
     assert!(restarts(Codex, &[], &[("m1", 500_000)], "m1"));
@@ -90,31 +76,18 @@ fn a_changed_autocompact_limit_restarts_with_the_cursor() {
     assert!(!restarts(Opencode, &[], &[("m1", 500_000)], "m1"), "its shared server is recycled instead");
 }
 
-/// "a cwd change restarts with the resume cursor"
+/// "a cwd change restarts"
 #[test]
-fn a_cwd_change_restarts_with_the_resume_cursor() {
-    let decision = decide_session_restart(&DesiredSessionShape { cwd: "/work/other".to_owned(), ..shape() }, &bound(shape()), &capabilities());
+fn a_cwd_change_restarts() {
+    let decision = decide_session_restart(&DesiredSessionShape { cwd: "/work/other".to_owned(), ..shape() }, &bound(shape()));
     assert!(decision.restart);
-    assert!(decision.carry_resume_cursor);
 }
 
-/// "applies a model change live where the adapter can switch in session"
+/// "applies a model change live"
 #[test]
-fn applies_a_model_change_live_where_the_adapter_can_switch() {
-    let decision = decide_session_restart(&DesiredSessionShape { model_selection: model("m2"), ..shape() }, &bound(shape()), &capabilities());
+fn applies_a_model_change_live() {
+    let decision = decide_session_restart(&DesiredSessionShape { model_selection: model("m2"), ..shape() }, &bound(shape()));
     assert!(!decision.restart);
-}
-
-/// "restarts and DROPS the cursor when the adapter cannot switch model in session"
-#[test]
-fn restarts_and_drops_the_cursor_when_the_adapter_cannot_switch_model() {
-    let decision = decide_session_restart(
-        &DesiredSessionShape { model_selection: model("m2"), ..shape() },
-        &bound(shape()),
-        &AdapterCapabilities { session_model_switch: SessionModelSwitch::Unsupported, ..capabilities() },
-    );
-    assert!(decision.restart);
-    assert!(!decision.carry_resume_cursor);
 }
 
 /// "Claude compares the whole selection object, options included"
@@ -123,9 +96,8 @@ fn claude_compares_the_whole_selection_object() {
     let claude = DesiredSessionShape { adapter: AgentAdapterId::Claude, ..shape() };
     let desired =
         DesiredSessionShape { model_selection: model_with("m1", "thinking", ProviderOptionSelectionValue::Boolean(true)), ..claude.clone() };
-    let decision = decide_session_restart(&desired, &bound(claude), &capabilities());
+    let decision = decide_session_restart(&desired, &bound(claude));
     assert!(decision.restart);
-    assert!(decision.carry_resume_cursor);
 }
 
 /// "other adapters ignore an options-only change"
@@ -133,6 +105,6 @@ fn claude_compares_the_whole_selection_object() {
 fn other_adapters_ignore_an_options_only_change() {
     let desired =
         DesiredSessionShape { model_selection: model_with("m1", "effort", ProviderOptionSelectionValue::String("high".to_owned())), ..shape() };
-    let decision = decide_session_restart(&desired, &bound(shape()), &capabilities());
+    let decision = decide_session_restart(&desired, &bound(shape()));
     assert!(!decision.restart);
 }

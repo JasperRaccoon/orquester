@@ -56,7 +56,6 @@ impl Orchestrator for RecordingOrchestrator {
         fn ready() -> Promise<Result<()>>;
         fn open_gate();
         fn fail_gate(error: Error);
-        fn run_when_ready(task: Box<dyn FnOnce() -> LocalBoxFuture<'static, Result<()>>>) -> Promise<Result<()>>;
         fn create_thread(request: CreateHostThreadRequest) -> Promise<Result<Rc<ThreadHead>>>;
         fn fork_thread(parent_thread_id: &str, request: ForkHostThreadRequest) -> Promise<Result<ForkHostThreadResponse>>;
         fn update_thread(thread_id: &str, input: UpdateThreadInput) -> Promise<Result<CommandReceiptResponse>>;
@@ -106,7 +105,6 @@ impl Orchestrator for RecordingOrchestrator {
         fn thread_context(thread_id: &str) -> Option<IngestionThreadContext>;
         fn placeholder_checkpoint(thread_id: &str, turn_id: &str) -> Option<PlaceholderCheckpoint>;
         fn on_account_event(event: &RuntimeEvent);
-        fn adapter_for_thread(thread_id: &str) -> Option<AgentAdapterId>;
         fn launch_config(thread_id: &str) -> Option<Rc<ThreadLaunchConfig>>;
         fn profile_leases() -> Vec<String>;
         fn launch_config_for_cwd(cwd: &str) -> Option<Rc<ThreadLaunchConfig>>;

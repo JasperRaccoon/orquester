@@ -6,12 +6,12 @@
 //! `instanceChanged` / `shouldRestartForModelChange` / `shouldRestartForModelSelectionChange`).
 //!
 //! This lives in orchestration, not in an adapter: a thread's session restarts, carrying its resume cursor, when any of runtime mode, cwd, account,
-//! autocompact limit or (Claude only) the whole model-selection object changed. A model change on an adapter declaring
-//! `session_model_switch: "in-session"` is applied live, and plan mode is a per-turn field that never restarts anything.
+//! autocompact limit or (Claude only) the whole model-selection object changed. On the other adapters a model change is
+//! applied live, whatever `session_model_switch` they declare, and plan mode is a per-turn field that never restarts anything.
 use indexmap::IndexMap;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, AgentAdapterId, ModelSelection, ProviderSession, RuntimeMode, SessionModelSwitch, ThreadSessionStatus,
+    AgentAdapterId, ModelSelection, ProviderSession, RuntimeMode, ThreadSessionStatus,
 };
 use rt::{json, str16};
 use std::ops::{Deref, DerefMut};
@@ -82,9 +82,6 @@ pub struct RestartDecision {
     pub restart: bool,
     /// Every trigger that fired, for the log and for the tests.
     pub reasons: Vec<&'static str>,
-    /// False when the model itself changed on an adapter that cannot switch in session: the cursor is dropped so the provider starts a clean thread.
-    /// *T3: `ProviderCommandReactor.ts:781-784`.*
-    pub carry_resume_cursor: bool,
 }
 
 /// Deep structural equality over a [`ModelSelection`], option order included.
@@ -96,7 +93,7 @@ pub fn model_selection_equals(left: Option<&ModelSelection>, right: Option<&Mode
 }
 
 /// A restart is a no-op when nothing changed, so the common case costs one comparison.
-pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessionShape, capabilities: &AdapterCapabilities) -> RestartDecision {
+pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessionShape) -> RestartDecision {
     let mut reasons = Vec::new();
 
     if desired.adapter != bound.adapter {
@@ -118,20 +115,14 @@ pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessio
         reasons.push("autoCompact");
     }
 
-    let model_changed = desired.model_selection.model != bound.model_selection.model;
-    let model_restart = model_changed && capabilities.session_model_switch == SessionModelSwitch::Unsupported;
-    if model_restart {
-        reasons.push("model");
-    }
-
     // Claude only, and compared by deep equality on the WHOLE selection object: thinking level and fast mode are launch configuration there.
     let selection_restart =
         desired.adapter == AgentAdapterId::Claude && !model_selection_equals(Some(&desired.model_selection), Some(&bound.model_selection));
-    if selection_restart && !model_restart {
+    if selection_restart {
         reasons.push("modelSelection");
     }
 
-    RestartDecision { restart: !reasons.is_empty(), reasons, carry_resume_cursor: !model_restart }
+    RestartDecision { restart: !reasons.is_empty(), reasons }
 }
 
 // Switching the account of an EXISTING thread

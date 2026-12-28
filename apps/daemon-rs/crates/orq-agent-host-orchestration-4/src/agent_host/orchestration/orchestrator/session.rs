@@ -125,7 +125,7 @@ impl Core {
             && adapter.has_session(&runtime.id)
             && bound.session.status != ProviderSessionStatus::Stopped
         {
-            let mut decision = decide_session_restart(&desired, &bound, &adapter.capabilities());
+            let mut decision = decide_session_restart(&desired, &bound);
             // A session-tool list the session cannot take in-session, carrying the cursor.
             if !decision.restart && self.options.session_tools_stale.as_ref().is_some_and(|stale| stale(&runtime.id)) {
                 decision.restart = true;
@@ -156,12 +156,9 @@ impl Core {
             if let Err(error) = adapter.stop_session(&runtime.id, StopSessionOptions::default()).await {
                 self.logger.warn("agent-host: failed to stop session before restart", Some((&error).into()));
             }
-            let resume_cursor = if decision.carry_resume_cursor {
-                // A null cursor of the session is none (TS's `??`).
-                bound.session.resume_cursor.clone().filter(|cursor| !cursor.is_null()).or_else(|| self.persisted_resume_cursor(runtime, &head))
-            } else {
-                None
-            };
+            // A null cursor of the session is none (TS's `??`).
+            let own_cursor = bound.session.resume_cursor.clone().filter(|cursor| !cursor.is_null());
+            let resume_cursor = own_cursor.or_else(|| self.persisted_resume_cursor(runtime, &head));
             let start = SessionStart {
                 desired,
                 resume_cursor,
@@ -365,7 +362,6 @@ impl Core {
 
     /// The version gate, the profile refresh and its lease, then the start itself.
     pub(crate) async fn start_session_now(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: Rc<ThreadHead>, start: SessionStart) -> Result<ProviderSession> {
-        self.adapter_for(head.adapter)?;
         // An out-of-range CLI is refused with the required version in the message rather than started and allowed to fail on the first frame.
         // boxes: a box thread's CLI is the box's, gated by the adapter against the box's own version.
         let boxed = runtime.launch.borrow().as_ref().is_some_and(|launch| launch.box_.is_some());

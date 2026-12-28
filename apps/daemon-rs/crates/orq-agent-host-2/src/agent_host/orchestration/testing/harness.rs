@@ -300,7 +300,6 @@ fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore
         snapshots: snapshots.clone(),
         adapters: Rc::new(RefCell::new(adapters.iter().map(|(id, adapter)| (*id, adapter.clone() as Rc<dyn AgentAdapter>)).collect())),
         logger: logger.clone(),
-        host_instance_id: "host-test".to_owned(),
         adapter_for_ref_id: Rc::new(move |ref_id| known.iter().copied().find(|id| id.as_str() == ref_id)),
         // Mirrors `main`: the daemon's resolved `home_path` is the authority.
         resolve_home: {

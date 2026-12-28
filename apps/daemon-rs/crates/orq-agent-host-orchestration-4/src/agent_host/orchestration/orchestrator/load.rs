@@ -51,8 +51,6 @@ impl Core {
         if self.gate_open.get() {
             return rt::spawn(task());
         }
-        // Commands that arrive before the gate opens are queued and run in arrival order once it resolves; if startup fails, every queued and
-        // subsequent command answers with that error rather than hanging. One at a time, like T3's single command worker.
         let gate = self.gate.promise();
         self.gate_queue.run(move || async move {
             gate.await?;
@@ -66,7 +64,6 @@ impl Core {
             return;
         }
         self.gate.resolve(Ok(()));
-        // What the reconcile collected, after readiness, never on it.
         self.start_goal_resumes();
     }
 

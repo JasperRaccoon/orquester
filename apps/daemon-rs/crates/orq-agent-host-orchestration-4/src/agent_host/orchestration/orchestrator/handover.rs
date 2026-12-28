@@ -2,7 +2,7 @@
 use super::state::*;
 use super::*;
 use super::commit::PersistSessionOptions;
-use super::continuation::{binding_status, clock_ms};
+use super::continuation::binding_status;
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::{IngestionDrainOptions, LoadHeadOptions};
 use orq_agent_host_boxes_1::agent_host::adapter::StopSessionOptions;
@@ -59,7 +59,7 @@ impl Core {
     pub(crate) fn hold_goal_for_retire(self: &Rc<Self>, thread_id: &str) {
         let Some(runtime) = self.runtime(thread_id) else { return };
         let Some(adapter) = self.holdable_goal_adapter(&runtime) else { return };
-        let now = clock_ms(self);
+        let now = self.now_ms();
         let asked = self.retire_hold_asked_at.borrow().get(thread_id).copied();
         if asked.is_some_and(|asked| now - asked < RETIRE_RELEASE_BACKSTOP_MS) {
             return;

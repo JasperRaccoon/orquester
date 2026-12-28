@@ -475,7 +475,6 @@ impl Core {
                     logger.warn("agent-host: a thread-released listener failed", Some((&error).into()));
                 }
             })),
-            on_unretired: None,
         }
     }
 

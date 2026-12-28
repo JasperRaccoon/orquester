@@ -424,10 +424,8 @@ impl Core {
             events.push(self.build_event.build(&runtime.id, start, under(command_id, Some(&occurred_at))));
         }
 
-        // The upload cap keyed on the mime the CLIENT declared at upload time, and the command bounds key on the size it declares here, so a 40 MiB file
-        // uploaded as `application/octet-stream` could be sent as a 1 KB "image". The rule is that the bounds hold against the file the host STAT'd:
-        // `send_turn_effect` re-checks it on EVERY path that sends, including a turn queued behind a compaction and a message-mode answer, which a check
-        // here would miss.
+        // The declared mime and size are the client's word, so `send_turn_effect` checks the bounds against the file the host STAT'd, on every path that
+        // sends: also a turn queued behind a compaction and a message-mode answer.
         let queued_turn = QueuedTurn { message_id, input: input.clone(), attachments, interaction_mode, model_selection };
         let (core, runtime) = (self.clone(), runtime.clone());
         Ok(Decision {
@@ -560,13 +558,9 @@ impl Core {
             origin: rt::Origin::new(),
         };
         let response_requested = self.build_event.build(&runtime.id, response, answering(command_id, None, &request_id));
-        // The second question path (Codex `delivery: "async"`, T3 `decider.ts:1629-1702`): the provider parked NO request, so there is nothing to reply to
-        // over RPC: the answer IS an ordinary message, steered into the running turn (or starting one), and the card closes with the same deterministic
-        // activity a dismissal writes.
-        //
-        // **Resolution and message are ONE command sequence.** The card must not be able to close without the message being committed, nor the message be
-        // committed while the card stays open. Here that is one `events` list on one decision: every event below reaches `append` together or not at all,
-        // with the steer as the decision's ONLY effect.
+        // The second question path (Codex `delivery: "async"`): the provider parked no request, so the answer is an ordinary message, steered into the
+        // running turn or starting one. The resolved row and the message go in one `events` list: the card must never close without the message, nor the
+        // message commit while the card stays open.
         let Some(question) = question.filter(|question| question.response_mode == Some(UserInputResponseMode::Message)) else {
             let (core, on) = (self.clone(), runtime.clone());
             return Ok(Decision {

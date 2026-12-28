@@ -203,9 +203,9 @@ impl Core {
         self.require_head(runtime)
     }
 
-    /// Open a resumed tab's session NOW rather than on the first turn. History can only be read through a live provider session, so a lazy start
-    /// left a resumed tab blank until the user typed, and then replayed the old conversation UNDER the new prompt, because the `/turn` had already
-    /// committed its message. Queued on `effects`, so it neither delays the create's answer nor races a later turn's session start.
+    /// Open a resumed tab's session now, not on the first turn: history is read through a live provider session, so until one starts the tab stays
+    /// blank, and history read by the first turn's would land under the user's new prompt. Queued on `effects`, so it neither delays the create's
+    /// answer nor races a later turn's session start.
     fn open_resumed_session(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
         // The tab's loading screen starts now, before the create answers, so the client's first stream already shows it rather than an empty thread.
         self.report_history_import(runtime, HistoryImportProgress { phase: HistoryImportPhase::Reading, done: 0, total: None });

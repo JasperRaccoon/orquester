@@ -308,7 +308,6 @@ pub async fn orchestrated_codex(script: MockTurnScript, cleanups: &mut Vec<Clean
         snapshots: Rc::new(NoSnapshots),
         adapters: Rc::new(RefCell::new(IndexMap::from([(AgentAdapterId::Codex, adapter.clone())]))),
         logger: create_recording_logger(),
-        host_instance_id: "host-test".to_owned(),
         adapter_for_ref_id: Rc::new(|ref_id| (ref_id == "codex").then_some(AgentAdapterId::Codex)),
         resolve_home: Rc::new(|ResolveHomeInput { home, account_id, .. }| {
             let path = format!("/tmp/home/{account_id}");

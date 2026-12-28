@@ -50,8 +50,6 @@ pub struct RetireSeams {
     pub release: Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<bool>>>,
     /// Told once a thread left the owned set: its open streams end (clients re-read elsewhere).
     pub on_released: Option<Rc<dyn Fn(&str)>>,
-    /// The host stopped retiring: what a retirement held for the next host is let go of here.
-    pub on_unretired: Option<Rc<dyn Fn()>>,
 }
 
 /// The retirement policy over its seams. Shared as `Rc<Retirement>`.
@@ -123,9 +121,6 @@ impl Retirement {
         }
         self.seams.ownership.unretire();
         self.seams.logger.info("agent-host: no longer retiring; every thread is served here again", None);
-        if let Some(on_unretired) = &self.seams.on_unretired {
-            on_unretired();
-        }
     }
     /// Look at one thread again (an event, an effect's end). Cheap when not retiring.
     pub fn poke(self: &Rc<Self>, thread_id: &str) {

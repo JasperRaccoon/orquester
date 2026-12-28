@@ -2,7 +2,7 @@
 use super::state::*;
 use super::*;
 use super::commit::{ActivityInput, PersistSessionOptions};
-use super::continuation::{asks, binding_status, clock_ms};
+use super::continuation::{asks, binding_status};
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::LoadHeadOptions;
 use orq_agent_host_boxes_1::agent_host::adapter::SendTurnInput;
@@ -86,7 +86,7 @@ impl Core {
         if self.head_of(runtime).is_none() {
             return Ok(());
         }
-        let now = clock_ms(self) as f64;
+        let now = self.now_ms() as f64;
         let stale = runtime.state.borrow().turns.iter().any(|turn| {
             if turn.state != TurnState::Pending {
                 return false;
@@ -294,7 +294,7 @@ impl Core {
         let still_active = || active_top_level_work(&runtime.state.borrow().roster, survival.as_deref());
         let crash_revival = if marker.is_none() && !is_live_orphan(&head) && head.background_work_live {
             let stopped = still_active();
-            revival_mark_for(RevivalMarkInput { turns: &runtime.state.borrow().turns, stopped: &stopped, stop_at_ms: clock_ms(self) })
+            revival_mark_for(RevivalMarkInput { turns: &runtime.state.borrow().turns, stopped: &stopped, stop_at_ms: self.now_ms() })
         } else {
             None
         };
@@ -349,7 +349,7 @@ impl Core {
                 || (opt_in && crash_revival.is_some()));
         let exhausted = eligible && crash_attempt.is_some_and(|attempt| attempt > MAX_CRASH_RESUME_ATTEMPTS);
         // Host updates: a thread the hosts keep continuing (restart after restart, nobody writing in between) is not continued again.
-        let chain = auto_continue_chain(head.auto_continues.as_deref().unwrap_or_default(), &runtime.state.borrow().turns, clock_ms(self));
+        let chain = auto_continue_chain(head.auto_continues.as_deref().unwrap_or_default(), &runtime.state.borrow().turns, self.now_ms());
         let looping = eligible && !exhausted && loop_cap_reached(&chain);
         let continuable = eligible && !exhausted && !looping;
         // What the restart stopped, read before any repair below closes it: the marker's record of a `/stop`, and what the roster still shows running (a crash,

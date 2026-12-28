@@ -47,12 +47,6 @@ impl Orchestrator for FakeOrchestrator {
     fn fail_gate(&self, _: Error) {
         unreachable!("fail_gate")
     }
-    fn run_when_ready(
-        &self,
-        _: Box<dyn FnOnce() -> LocalBoxFuture<'static, Result<()>>>,
-    ) -> Promise<Result<()>> {
-        unreachable!("run_when_ready")
-    }
     fn create_thread(&self, request: CreateHostThreadRequest) -> Promise<Result<Rc<ThreadHead>>> {
         let _ = request;
         Promise::resolved(Err(invalid_command("threadId is required.").into()))
@@ -320,9 +314,6 @@ impl Orchestrator for FakeOrchestrator {
     }
     fn on_account_event(&self, _: &RuntimeEvent) {
         unreachable!("on_account_event")
-    }
-    fn adapter_for_thread(&self, _: &str) -> Option<AgentAdapterId> {
-        unreachable!("adapter_for_thread")
     }
     fn launch_config(&self, _: &str) -> Option<Rc<ThreadLaunchConfig>> {
         unreachable!("launch_config")

@@ -3,7 +3,7 @@
 use super::state::*;
 use super::*;
 use super::commit::ActivityInput;
-use super::continuation::{asks, clock_ms};
+use super::continuation::asks;
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::LoadHeadOptions;
 use orq_agent_host_boxes_1::agent_host::adapter::{GoalCommandOptions, GoalCommandResult, HostGoalCommand, StopSessionOptions};
@@ -189,7 +189,7 @@ impl Core {
                 }
             }
             // An idle point the provider continues from: the goal reads continuing through the grace while its next turn is on its way.
-            Ok(_) => runtime.goal_resumed_at.set(Some(clock_ms(self))),
+            Ok(_) => runtime.goal_resumed_at.set(Some(self.now_ms())),
             Err(error) => {
                 self.logger.warn(
                     &format!("agent-host: could not resume {thread_id}'s held goal; it stays paused"),
@@ -275,7 +275,7 @@ impl Core {
             if core.host_stopping() {
                 return Ok(core.held_thread_ids());
             }
-            let now = clock_ms(&core);
+            let now = core.now_ms();
             core.goal_hold_until.set(Some(now + GOAL_HOLD_LEASE_MS));
             if core.goal_hold_timer.borrow().is_none() {
                 core.arm_goal_hold_timer(GOAL_HOLD_LEASE_MS);
@@ -492,7 +492,7 @@ impl Core {
             return;
         }
         if let Some(until) = self.goal_hold_until.get() {
-            let remaining = until - clock_ms(self);
+            let remaining = until - self.now_ms();
             if remaining > 0 {
                 self.arm_goal_hold_timer(remaining);
                 return;

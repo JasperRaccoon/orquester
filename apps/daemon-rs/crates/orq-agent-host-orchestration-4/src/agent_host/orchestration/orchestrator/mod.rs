@@ -162,7 +162,6 @@ pub struct OrchestratorOptions {
     /// Acquired before the command gate opens.
     pub adapters: AgentAdapters,
     pub logger: Rc<dyn AdapterLogger>,
-    pub host_instance_id: String,
     /// Registry id (`claude`, `codex`, …) → adapter id, from the catalog.
     pub adapter_for_ref_id: Rc<dyn Fn(&str) -> Option<AgentAdapterId>>,
     /// Absolute home dir for a thread's account. Host-side only.
@@ -262,8 +261,6 @@ pub trait Orchestrator {
     fn open_gate(&self);
     /// Startup failed: every queued and later call fails with `error`.
     fn fail_gate(&self, error: Error);
-    /// [`when_ready`](dyn Orchestrator::when_ready) for a task that keeps its own answer.
-    fn run_when_ready(&self, task: Box<dyn FnOnce() -> LocalBoxFuture<'static, Result<()>>>) -> Promise<Result<()>>;
 
     /// `POST /threads`. A repeat for a thread that exists answers its head.
     fn create_thread(&self, request: CreateHostThreadRequest) -> Promise<Result<Rc<ThreadHead>>>;
@@ -409,8 +406,6 @@ pub trait Orchestrator {
     /// `IngestionOptions::on_account_event`: `auth.status` and `account.rate-limits.updated` are not thread facts, they update the provider
     /// snapshot. The adapter is resolved from the thread's head.
     fn on_account_event(&self, event: &RuntimeEvent);
-    /// The adapter serving a thread, or `None` when it is not loaded.
-    fn adapter_for_thread(&self, thread_id: &str) -> Option<AgentAdapterId>;
     /// The launcher env for a loaded thread. `main` reads it when it builds a provider child's environment.
     fn launch_config(&self, thread_id: &str) -> Option<Rc<ThreadLaunchConfig>>;
     /// Agent Profiles, `GET /profiles/leases`: the prepared directories of every live provider session and every session start in flight:
@@ -427,31 +422,6 @@ pub trait Orchestrator {
     fn ingestion_sink(&self, thread_id: &str, events: Vec<AppendableDomainEvent>) -> Promise<Result<()>>;
 }
 
-impl dyn Orchestrator {
-    /// Queue until the gate opens, then run in arrival order. Once it is open, `task` runs at once.
-    pub fn when_ready<T, F>(&self, task: impl FnOnce() -> F + 'static) -> Promise<Result<T>>
-    where
-        T: Clone + 'static,
-        F: Future<Output = Result<T>> + 'static,
-    {
-        let answer: Rc<RefCell<Option<T>>> = Rc::default();
-        let kept = answer.clone();
-        let done = self.run_when_ready(Box::new(move || {
-            let running = task();
-            Box::pin(async move {
-                let value = running.await?;
-                *kept.borrow_mut() = Some(value);
-                Ok(())
-            })
-        }));
-        rt::spawn(async move {
-            done.await?;
-            let value = answer.borrow_mut().take();
-            value.ok_or_else(|| Error::new("agent-host: the queued task left no answer"))
-        })
-    }
-}
-
 /// The host's orchestrator, its gate shut. Nothing is read or written before a call.
 pub fn create_orchestrator(options: OrchestratorOptions) -> Rc<dyn Orchestrator> {
     state::Core::new(options)
@@ -466,9 +436,6 @@ impl Orchestrator for state::Core {
     }
     fn fail_gate(&self, error: Error) {
         self.gate.reject(error);
-    }
-    fn run_when_ready(&self, task: Box<dyn FnOnce() -> LocalBoxFuture<'static, Result<()>>>) -> Promise<Result<()>> {
-        self.rc().when_ready(task)
     }
     fn create_thread(&self, request: CreateHostThreadRequest) -> Promise<Result<Rc<ThreadHead>>> {
         self.rc().create_thread(request)
@@ -626,9 +593,6 @@ impl Orchestrator for state::Core {
     }
     fn on_account_event(&self, event: &RuntimeEvent) {
         self.rc().on_account_event(event);
-    }
-    fn adapter_for_thread(&self, thread_id: &str) -> Option<AgentAdapterId> {
-        self.rc().adapter_for_thread(thread_id)
     }
     fn launch_config(&self, thread_id: &str) -> Option<Rc<ThreadLaunchConfig>> {
         self.rc().launch_config(thread_id)
