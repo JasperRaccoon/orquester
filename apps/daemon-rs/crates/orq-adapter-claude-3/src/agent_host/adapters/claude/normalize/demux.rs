@@ -238,7 +238,7 @@ impl ClaudeNormalizer {
             ..sdk_raw(format!("claude/system/{raw_subtype}"), message.as_value().clone())
         };
         let detail = || Some(message.as_value().clone());
-        let running = |reason: String| self.session_state_changed(RuntimeSessionState::Running, Some(&reason), None);
+        let running = |reason: String| self.session_state_changed(RuntimeSessionState::Running, Some(&reason));
 
         match subtype {
             "init" => self.handle_init(message, raw),
@@ -295,7 +295,7 @@ impl ClaudeNormalizer {
                     Some("running" | "requires_action") => RuntimeSessionState::Running,
                     _ => RuntimeSessionState::Ready,
                 };
-                self.session_state_changed(state, Some(&format!("session_state:{}", js_string(message.get("state")))), None)
+                self.session_state_changed(state, Some(&format!("session_state:{}", js_string(message.get("state")))))
             }
 
             "notification" => match message.str("priority") {
@@ -377,7 +377,7 @@ impl ClaudeNormalizer {
     fn handle_status(&self, message: &SDKMessage, raw: RuntimeEventRaw) -> Vec<RuntimeEvent> {
         let status = message.get("status").filter(|status| !status.is_null());
         let reason = format!("status:{}", status.map_or_else(|| "active".to_owned(), json::string));
-        let mut events = self.session_state_changed(RuntimeSessionState::Running, Some(&reason), None);
+        let mut events = self.session_state_changed(RuntimeSessionState::Running, Some(&reason));
         if message.str("status") == Some("compacting") {
             if !self.compacting.replace(true) {
                 let payload = ThreadStateChangedPayload::new(RuntimeThreadState::Compacting);

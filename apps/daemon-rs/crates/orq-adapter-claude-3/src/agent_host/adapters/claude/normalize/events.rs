@@ -157,19 +157,19 @@ impl ClaudeNormalizer {
     }
 
     /// `session.started`. A new provider session starts un-compacting: the phase belongs to the CLI process that opened it.
-    pub fn session_started(&self, resume: Option<Value>, message: Option<&str>) -> RuntimeEvent {
+    pub fn session_started(&self, resume: Option<Value>) -> RuntimeEvent {
         self.compacting.set(false);
-        let payload = SessionStartedPayload { message: message.map(str::to_owned), resume };
+        let payload = SessionStartedPayload { message: None, resume };
         RuntimeEvent::new(self.base(EventExtra::default()), RuntimeEventBody::SessionStarted(payload))
     }
 
     /// `session.state.changed`, deduped on the **state**, not on the reason: `system/status` alone is ~3 frames per turn and `api_retry` one
     /// per attempt (fixtures README observation 6).
-    pub fn session_state_changed(&self, state: RuntimeSessionState, reason: Option<&str>, detail: Option<Value>) -> Vec<RuntimeEvent> {
+    pub fn session_state_changed(&self, state: RuntimeSessionState, reason: Option<&str>) -> Vec<RuntimeEvent> {
         if self.last_session_state.replace(Some(state)) == Some(state) {
             return Vec::new();
         }
-        let payload = SessionStateChangedPayload { state, reason: reason.map(str::to_owned), detail };
+        let payload = SessionStateChangedPayload { state, reason: reason.map(str::to_owned), detail: None };
         vec![RuntimeEvent::new(self.active_base(None), RuntimeEventBody::SessionStateChanged(payload))]
     }
 

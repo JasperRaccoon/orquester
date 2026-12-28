@@ -247,7 +247,6 @@ impl ClaudeNormalizer {
             events.extend(self.goal_command_events(message));
         }
 
-        *self.last_assistant_uuid.borrow_mut() = message.uuid().map(str::to_owned);
         events
     }
 
@@ -264,7 +263,6 @@ impl ClaudeNormalizer {
                 None => self.remember_pending_task_model(parent_tool_use_id, snapshot_model),
             }
         }
-        *self.last_assistant_uuid.borrow_mut() = message.uuid().map(str::to_owned);
         if owning_task_id.is_none() {
             self.buffer_nested(parent_tool_use_id, message);
             return Vec::new();

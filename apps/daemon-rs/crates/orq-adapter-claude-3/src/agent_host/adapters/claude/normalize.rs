@@ -171,7 +171,6 @@ pub struct ClaudeNormalizer {
     options: NormalizerOptions,
 
     provider_session_id: RefCell<Option<String>>,
-    last_assistant_uuid: RefCell<Option<String>>,
 
     turn_state: RefCell<Option<Rc<ClaudeTurnState>>>,
     /// The rate-limit bookkeeping of the gap between parent turns (`handle_rate_limit_event`).
@@ -276,7 +275,6 @@ impl ClaudeNormalizer {
             goals: ClaudeGoalTracker::new(ClaudeGoalTrackerOptions { clock: options.clock.clone(), known_goal: options.known_goal.clone() }),
             options,
             provider_session_id: RefCell::default(),
-            last_assistant_uuid: RefCell::default(),
             turn_state: RefCell::default(),
             between_turns_rate_limits: RefCell::default(),
             pre_turn_stream: RefCell::default(),
@@ -328,11 +326,6 @@ impl ClaudeNormalizer {
         self.provider_session_id.borrow().clone()
     }
 
-    /// The uuid of the most recent assistant message: the resume anchor.
-    pub fn last_assistant_uuid(&self) -> Option<String> {
-        self.last_assistant_uuid.borrow().clone()
-    }
-
     /// The turn in flight.
     pub fn turn_state(&self) -> Option<Rc<ClaudeTurnState>> {
         self.turn_state.borrow().clone()
@@ -346,11 +339,6 @@ impl ClaudeNormalizer {
     /// The context window the meter divides by.
     pub fn last_known_context_window(&self) -> Option<i64> {
         self.last_known_context_window.get()
-    }
-
-    /// Tokens processed across the thread, as last reported.
-    pub fn last_known_total_processed_tokens(&self) -> Option<i64> {
-        self.last_known_total_processed_tokens.get()
     }
 
     /// The last context reading emitted.

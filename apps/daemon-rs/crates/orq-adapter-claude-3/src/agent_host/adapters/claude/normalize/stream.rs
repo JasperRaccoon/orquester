@@ -241,7 +241,6 @@ impl ClaudeNormalizer {
         let tool_name = json::get_str(block, &["name"]).unwrap_or("");
         let input = json::get_object(block, &["input"]).cloned().unwrap_or_default();
         let item_type = classify_tool_item_type(tool_name, Some(&input));
-        let parent_tool_use_id = message.parent_tool_use_id();
         // With no turn open, a call processed here is the tail of a message whose turn ended while it still streamed (a message that begins with
         // no turn is held, `pre_turn_stream`): it is that message's turn's. When the CLI's run ended under it (`stream_run_ended`) the call can
         // never run: it is closed at once, `failed`, as that turn's end closes a call it cut, and one of a message that never had a turn is
@@ -261,8 +260,8 @@ impl ClaudeNormalizer {
             last_emitted_input_fingerprint: if input.is_empty() { None } else { safe_json(&input) },
             input,
             partial_input_json: String::new(),
-            agent_id: self.agent_id_for_parent_tool_use(parent_tool_use_id),
-            parent_tool_use_id: parent_tool_use_id.map(str::to_owned),
+            agent_id: None,
+            parent_tool_use_id: None,
             turn_id,
         });
         let raw = sdk_raw("claude/stream_event/content_block_start", message.as_value().clone());

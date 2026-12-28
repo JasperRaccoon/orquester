@@ -93,7 +93,6 @@ impl ClaudeNormalizer {
                     task_id: task_id.clone(),
                     entry: entry.clone(),
                     fingerprint: String::new(),
-                    status,
                     started_attempt: None,
                     settled: false,
                     projected: IndexSet::new(),
@@ -111,7 +110,6 @@ impl ClaudeNormalizer {
                 let mut member = member.borrow_mut();
                 member.entry = entry.clone();
                 member.fingerprint = fingerprint;
-                member.status = status;
                 // A new attempt, or a slot running again after it settled, from a CLI that did not count the attempt, is a new launch.
                 let launched = member.started_attempt.is_none_or(|started| attempt > started)
                     || (member.settled && !is_terminal_task_status(status));

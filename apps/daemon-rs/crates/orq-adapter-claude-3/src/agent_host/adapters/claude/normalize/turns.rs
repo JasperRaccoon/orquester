@@ -75,22 +75,18 @@ impl ClaudeNormalizer {
         } else {
             Vec::new()
         };
-        let started_at = self.clock.now_iso();
         // A window rejected while no turn was open is still rejected: a failed result of this turn names it.
         let between = self.between_turns_rate_limits.take();
         let rate_limits = RateLimitState { announced_keys: Default::default(), ..between };
         *self.turn_state.borrow_mut() = Some(Rc::new(ClaudeTurnState {
             turn_id: input.turn_id.clone(),
-            started_at,
             synthetic: input.synthetic,
             rate_limits: RefCell::new(rate_limits),
             ..Default::default()
         }));
         self.wake_signalled.set(false);
-        // A turn that opens takes no call already in flight. A woken parent streams before the complete frame that opens its synthetic turn,
-        // but that message is HELD and replayed below, so its calls start on the turn that opens. A call the tail of an older message streamed
-        // after its turn ended is that message's turn's (`handle_content_block_start`); a subagent's call is its own and never joins a parent
-        // turn.
+        // A turn that opens takes no call already in flight (see `ToolInFlight::turn_id`): a woken parent's message is held and replayed below,
+        // so its calls start on this turn.
         let anchor_uuid = input.anchor_uuid.unwrap_or_else(|| input.turn_id.clone());
         self.turn_start_message_ids.borrow_mut().push(Some(anchor_uuid.clone()));
         self.turn_boundaries.borrow_mut().push(ClaudeTurnBoundary { turn_id: input.turn_id.clone(), uuid: Some(anchor_uuid) });
@@ -98,7 +94,7 @@ impl ClaudeNormalizer {
             self.base(EventExtra { turn_id: Some(input.turn_id), ..Default::default() }),
             RuntimeEventBody::TurnStarted(TurnStartedPayload { model: input.model, effort: input.effort }),
         ));
-        events.extend(self.session_state_changed(RuntimeSessionState::Running, Some("turn:started"), None));
+        events.extend(self.session_state_changed(RuntimeSessionState::Running, Some("turn:started")));
         events.extend(self.replay_pre_turn_stream());
         events
     }
@@ -134,7 +130,7 @@ impl ClaudeNormalizer {
     /// The CLI started answering by itself: the session is working from this `message_start` on, though the turn it opens only exists once the
     /// message's first block is complete. Said at once, as `session.state.changed {running}` with no turn.
     pub(super) fn wake_started(&self) -> Vec<RuntimeEvent> {
-        let events = self.session_state_changed(RuntimeSessionState::Running, Some("wake:streaming"), None);
+        let events = self.session_state_changed(RuntimeSessionState::Running, Some("wake:streaming"));
         if !events.is_empty() {
             self.wake_signalled.set(true);
         }
@@ -147,7 +143,7 @@ impl ClaudeNormalizer {
             return Vec::new();
         }
         self.wake_signalled.set(false);
-        self.session_state_changed(RuntimeSessionState::Ready, Some("wake:dropped"), None)
+        self.session_state_changed(RuntimeSessionState::Ready, Some("wake:dropped"))
     }
 
     /// Feed the held message into the turn that just opened (see `pre_turn_stream`).
@@ -235,7 +231,7 @@ impl ClaudeNormalizer {
         ));
 
         *self.turn_state.borrow_mut() = None;
-        events.extend(self.session_state_changed(RuntimeSessionState::Ready, Some("turn:settled"), None));
+        events.extend(self.session_state_changed(RuntimeSessionState::Ready, Some("turn:settled")));
         events
     }
 

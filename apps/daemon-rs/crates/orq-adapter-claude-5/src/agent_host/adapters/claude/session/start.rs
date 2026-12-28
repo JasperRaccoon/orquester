@@ -177,7 +177,7 @@ impl ClaudeSession {
             _ => Vec::new(),
         };
 
-        self.emit(vec![self.normalizer.session_started(options.resume_cursor.as_ref().map(cursor_value), None)]);
+        self.emit(vec![self.normalizer.session_started(options.resume_cursor.as_ref().map(cursor_value))]);
         // One row per meta file left as it was: that subagent may still refuse to resume.
         let warnings = marker_problems.iter().map(|problem| {
             let (name, reason) = (path::basename(&problem.path), &problem.reason);
@@ -252,7 +252,7 @@ impl ClaudeSession {
 
         self.update_record(|record| record.status = ProviderSessionStatus::Ready);
         self.current_cursor();
-        self.emit(self.normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"), None));
+        self.emit(self.normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started")));
         self.reconcile_goal_on_start();
         // The meter's denominator used to arrive only with the FIRST `result` (`modelUsage[*].contextWindow`), so the opening turn of every
         // session showed a bare token count and no percentage. Asking the CLI once the handshake is done fixes that, and it is never awaited:
