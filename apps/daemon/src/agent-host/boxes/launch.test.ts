@@ -1009,7 +1009,7 @@ test("a Claude Global box start gives a \"Run in box\" server its secrets from t
     join(configDir, ".claude.json"),
     JSON.stringify({
       mcpServers: {
-        "local-db": { type: "stdio", command: "db-mcp", args: [], env: { DB_PASSWORD: "db-host-secret" } },
+        "local-db": { type: "stdio", command: "db-mcp", args: [], env: { DB_PASSWORD: "db-host-secret", db_password: "db-other-secret" } },
         remote: { type: "stdio", command: "remote-mcp", args: [], env: { REMOTE_TOKEN: "remote-host-secret" } }
       }
     })
@@ -1025,10 +1025,13 @@ test("a Claude Global box start gives a \"Run in box\" server its secrets from t
     // the CLI expands from its own env — never in the config it is handed.
     const localDb = session.mcpServers["local-db"] as { command: string; env: Record<string, string> };
     assert.equal(localDb.command, "db-mcp");
-    const [reference] = Object.values(localDb.env);
-    const variable = /^\$\{(ORQ_MCP_\d+_E_DB_PASSWORD)\}$/.exec(reference ?? "")?.[1];
-    assert.ok(variable !== undefined, `a \${VAR} reference, got ${reference}`);
-    assert.equal(session.env[variable], "db-host-secret");
+    const valueOf = (key: string) => {
+      const variable = /^\$\{(ORQ_MCP_\d+_E_DB_PASSWORD\w*)\}$/.exec(localDb.env[key] ?? "")?.[1];
+      assert.ok(variable !== undefined, `a \${VAR} reference, got ${localDb.env[key]}`);
+      return session.env[variable];
+    };
+    assert.equal(valueOf("DB_PASSWORD"), "db-host-secret");
+    assert.equal(valueOf("db_password"), "db-other-secret", "names that differ only in case keep their own values");
     assert.equal(JSON.stringify(session.mcpServers).includes("db-host-secret"), false);
     // The bridged one is `orq-agent mcp-bridge`; its secret stays in the host registry.
     const remote = session.mcpServers.remote as { command: string; args: string[] };

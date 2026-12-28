@@ -100,7 +100,7 @@ pub fn is_box_login_refusal(message: &Value) -> bool {
 }
 
 /// A "Run in box" server's secrets out of the file and into the CLI's env: each env value and header becomes `${ORQ_MCP_<n>_<KEY>}`, which the
-/// CLI expands when it loads `--mcp-config`.
+/// CLI expands when it loads `--mcp-config`. Names that differ only in case or punctuation get a numbered variable each.
 fn in_box_entry(def: &Doc, index: usize, cli_env: &mut Env) -> Doc {
     let mut entry = def.clone();
     for (section, kind) in [("env", "E"), ("headers", "H")] {
@@ -108,7 +108,14 @@ fn in_box_entry(def: &Doc, index: usize, cli_env: &mut Env) -> Doc {
         let mut moved = Doc::new();
         for (key, value) in values {
             let Some(value) = value.as_str() else { continue };
-            let variable = format!("ORQ_MCP_{index}_{kind}_{}", rt::re!(r"[^A-Za-z0-9]", "g").replace(key, "_").to_uppercase());
+            let base = format!("ORQ_MCP_{index}_{kind}_{}", rt::re!(r"[^A-Za-z0-9]", "g").replace(key, "_").to_uppercase());
+            let mut variable = base.clone();
+            for n in 2.. {
+                if !cli_env.contains_key(&variable) {
+                    break;
+                }
+                variable = format!("{base}_{n}");
+            }
             moved.insert(key.clone(), format!("${{{variable}}}").into());
             // The CLI expands the reference written above once: one inside the value is expanded here.
             let value = expand_env_references(value, cli_env);

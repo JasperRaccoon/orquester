@@ -1166,7 +1166,7 @@ async fn a_run_in_box_server_gets_its_secrets_in_the_clis_env_only() {
     let config_dir = root.join("accounts/claude/acct-1/home");
     let servers = json!({
         "mcpServers": {
-            "local-db": { "type": "stdio", "command": "db-mcp", "args": [], "env": { "DB_PASSWORD": "db-host-secret" } },
+            "local-db": { "type": "stdio", "command": "db-mcp", "args": [], "env": { "DB_PASSWORD": "db-host-secret", "db_password": "db-other-secret" } },
             "remote": { "type": "stdio", "command": "remote-mcp", "args": [], "env": { "REMOTE_TOKEN": "remote-host-secret" } }
         }
     });
@@ -1182,10 +1182,13 @@ async fn a_run_in_box_server_gets_its_secrets_in_the_clis_env_only() {
     // is handed.
     let local_db = &session.mcp_servers["local-db"];
     assert_eq!(local_db["command"], "db-mcp");
-    let reference = local_db["env"].as_object().unwrap().values().next().and_then(Value::as_str).unwrap_or_default();
-    let variable = rt::re!(r"^\$\{(ORQ_MCP_\d+_E_DB_PASSWORD)\}$").exec(reference).and_then(|found| found.get(1).map(str::to_owned));
-    let variable = variable.unwrap_or_else(|| panic!("a ${{VAR}} reference, got {reference}"));
-    assert_eq!(session.env[&variable], "db-host-secret");
+    let value_of = |key: &str| {
+        let reference = local_db["env"][key].as_str().unwrap_or_default();
+        let variable = rt::re!(r"^\$\{(ORQ_MCP_\d+_E_DB_PASSWORD\w*)\}$").exec(reference).and_then(|found| found.get(1).map(str::to_owned));
+        session.env[&variable.unwrap_or_else(|| panic!("a ${{VAR}} reference, got {reference}"))].clone()
+    };
+    assert_eq!(value_of("DB_PASSWORD"), "db-host-secret");
+    assert_eq!(value_of("db_password"), "db-other-secret", "names that differ only in case keep their own values");
     assert!(!json::stringify(&session.mcp_servers).contains("db-host-secret"));
     // The bridged one is `orq-agent mcp-bridge`; its secret stays in the host registry.
     let remote = &session.mcp_servers["remote"];

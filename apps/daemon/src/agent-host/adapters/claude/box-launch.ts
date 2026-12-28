@@ -117,6 +117,7 @@ export function isBoxLoginRefusal(message: unknown): boolean {
 /**
  * A "Run in box" server's secrets out of the file and into the CLI's env: each env value and
  * header becomes `${ORQ_MCP_<n>_<KEY>}`, which the CLI expands when it loads `--mcp-config`.
+ * Names that differ only in case or punctuation get a numbered variable each.
  */
 function inBoxEntry(def: Doc, index: number, cliEnv: Record<string, string>): Doc {
   const moved = (section: unknown, kind: "E" | "H"): Record<string, string> | undefined => {
@@ -124,7 +125,9 @@ function inBoxEntry(def: Doc, index: number, cliEnv: Record<string, string>): Do
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(section)) {
       if (typeof value !== "string") continue;
-      const variable = `ORQ_MCP_${index}_${kind}_${key.replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}`;
+      const base = `ORQ_MCP_${index}_${kind}_${key.replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}`;
+      let variable = base;
+      for (let n = 2; variable in cliEnv; n++) variable = `${base}_${n}`;
       // The CLI expands the reference written below once: one inside the value is expanded here.
       cliEnv[variable] = expandEnvReferences(value, cliEnv);
       out[key] = `\${${variable}}`;
