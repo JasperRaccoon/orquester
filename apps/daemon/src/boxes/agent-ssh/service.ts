@@ -354,12 +354,6 @@ export class AgentSsh {
     return { alias: alias.alias, command: this.hostCommand(alias) };
   }
 
-  /** A machine-level alias of a box (for `list_machines`), as any chat on the host types it. */
-  machineAlias(boxId: string): AgentSshAliasInfo | null {
-    const alias = this.aliases.get(keyOf(boxId, null));
-    return alias?.ready ? { alias: alias.alias, command: this.hostCommand(alias) } : null;
-  }
-
   /** {@link aliasFor} once the box's alias work in flight is done (bounded): `create_box` answers with it. */
   async settled(threadId: string, boxId: string): Promise<AgentSshAliasInfo | null> {
     const chatBox = this.chatProjectBox(threadId);

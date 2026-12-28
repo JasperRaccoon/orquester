@@ -307,7 +307,6 @@ async fn the_proxy_serves_a_chat_only_its_own_alias() {
     assert_eq!(other.code, Some(255));
     assert!(other.stderr.contains("belongs to another chat"), "{}", other.stderr);
     assert_eq!(helper("orq-jasper", None).await, ok("hello"));
-    assert_eq!(agent_ssh.machine_alias("m1").map(|info| info.alias).as_deref(), Some("orq-jasper"));
 
     agent_ssh.sync_machines(vec![]).await;
     let revoked = helper("orq-jasper", None).await;

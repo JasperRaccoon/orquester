@@ -176,7 +176,6 @@ test("the proxy serves a chat only its own alias, and every chat a live machine-
   assert.equal(other.code, 255);
   assert.match(other.stderr, /belongs to another chat/);
   assert.deepEqual(await helper("orq-jasper"), { code: 0, stdout: "hello", stderr: "" });
-  assert.deepEqual(agentSsh.machineAlias("m1")?.alias, "orq-jasper");
 
   await agentSsh.syncMachines([]);
   const revoked = await helper("orq-jasper");

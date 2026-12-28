@@ -460,11 +460,6 @@ impl AgentSsh {
         }
         Some(AgentSshAliasInfo { alias: alias.alias.clone(), command: self.host_command(&alias) })
     }
-    /// A machine-level alias of a box (for `list_machines`), as any chat on the host types it.
-    pub fn machine_alias(&self, box_id: &str) -> Option<AgentSshAliasInfo> {
-        let alias = self.alias(&key_of(box_id, None)).filter(|alias| alias.ready.get())?;
-        Some(AgentSshAliasInfo { alias: alias.alias.clone(), command: self.host_command(&alias) })
-    }
     /// [`Self::alias_for`] once the box's alias work in flight is done (bounded): `create_box` answers with it.
     pub async fn settled(&self, thread_id: &str, box_id: &str) -> Option<AgentSshAliasInfo> {
         let chat_box = self.chat_project_box(thread_id);
