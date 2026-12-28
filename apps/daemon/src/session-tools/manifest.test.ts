@@ -93,11 +93,9 @@ test("deny: a chat in a directory inside its project — the configs from the ro
   assert.deepEqual(denials(thread(), servers), ["outside", "root"], "at the project root: the root's and its ancestors'");
 });
 
-test("deny: a Codex project server in every home — trust (`loadedByHomes`) is display only", () => {
-  const codex = (loadedByHomes?: string[]) => server({ agent: "codex", home: "system", scope: "project", projectPath: "/w/acme/api", name: "proj", ...(loadedByHomes ? { loadedByHomes } : {}) });
-  for (const loadedByHomes of [["acct-1"], [], undefined]) {
-    assert.deepEqual(denials(thread({ agentId: "codex", home: "system" }), [codex(loadedByHomes)]), ["proj"]);
-  }
+test("deny: a Codex project server in every home", () => {
+  const codex = server({ agent: "codex", home: "system", scope: "project", projectPath: "/w/acme/api", name: "proj" });
+  for (const home of ["system", "acct-1"]) assert.deepEqual(denials(thread({ agentId: "codex", home }), [codex]), ["proj"]);
 });
 
 test("deny: a chat whose cwd or project leaves its bounds — every server of its agent known anywhere", () => {

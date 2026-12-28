@@ -117,13 +117,13 @@ fn deny_from_the_root_down_to_the_cwd() {
     assert_eq!(denials(thread(), &servers), ["outside", "root"], "at the project root: the root's and its ancestors'");
 }
 
-/// deny: a Codex project server in every home — trust (`loadedByHomes`) is display only
+/// deny: a Codex project server in every home
 #[test]
 fn deny_a_codex_project_server_in_every_home() {
-    for loaded_by_homes in [Some(vec!["acct-1".to_string()]), Some(vec![]), None] {
-        let codex = DaemonPointingServer { home: "system".into(), loaded_by_homes, ..of_codex(in_project("proj", "/w/acme/api")) };
-        let thread = ManifestThread { agent_id: AgentAdapterId::Codex, home: "system".into(), ..thread() };
-        assert_eq!(denials(thread, &[codex]), ["proj"]);
+    let codex = DaemonPointingServer { home: "system".into(), ..of_codex(in_project("proj", "/w/acme/api")) };
+    for home in ["system", "acct-1"] {
+        let thread = ManifestThread { agent_id: AgentAdapterId::Codex, home: home.into(), ..thread() };
+        assert_eq!(denials(thread, std::slice::from_ref(&codex)), ["proj"]);
     }
 }
 

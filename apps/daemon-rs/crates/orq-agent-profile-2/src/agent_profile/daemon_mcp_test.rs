@@ -258,7 +258,7 @@ async fn detect_every_user_config_shape() {
     assert_eq!(own.all_homes, None, "a Grok config.toml server stays in its home");
 }
 
-/// detect: every managed account home, each file read once, and project-level configs (all projects or one)
+/// detect: every managed account home, a file shared through symlinks under each of them, and project-level configs (all projects or one)
 #[rt::test]
 async fn detect_account_homes_and_project_configs() {
     let fx = Fixture::new();
@@ -276,6 +276,8 @@ async fn detect_account_homes_and_project_configs() {
     write(&join(&[&fx.project, ".codex/config.toml"]), "[mcp_servers.pc]\nurl = \"https://orq.example.com/mcp\"\n");
     let grok = format!("[mcp_servers.pg]\nheaders = {{ Authorization = \"Bearer {BEARER}\" }}\nurl = \"https://x.example/mcp\"\n");
     write(&join(&[&fx.project, ".grok/config.toml"]), grok);
+    mkdir(&join(&[&fx.other, ".grok"]));
+    sync::symlink(&join(&[&fx.project, ".grok/config.toml"]), &join(&[&fx.other, ".grok/config.toml"])).unwrap();
     write_json(&join(&[&fx.other, "opencode.json"]), json!({ "mcp": { "po": { "type": "remote", "url": LOOPBACK } } }));
     write(&join(&[&fx.other, ".mcp.json"]), "{ not json");
     let accounts = vec![
@@ -286,16 +288,20 @@ async fn detect_account_homes_and_project_configs() {
     let expected = sorted([
         "claude|acc1|user||mine|url".to_owned(),
         format!("claude|system|project|{}|proj|url", fx.project),
+        "codex|acc2|user||shared|url".into(),
         "codex|system|user||shared|url".into(),
         format!("codex|system|project|{}|pc|url", fx.project),
         format!("grok|system|project|{}|pg|bearer", fx.project),
+        format!("grok|system|project|{}|pg|bearer", fx.other),
         format!("opencode|system|project|{}|po|url", fx.other),
     ]);
     assert_eq!(by_key(&detector.detect(DaemonMcpDetectOptions::default()).await.unwrap()), expected);
     // A chat's manifest asks for its own project only: user configs plus that project's files.
     let expected = sorted([
         "claude|acc1|user||mine|url".to_owned(),
+        "codex|acc2|user||shared|url".into(),
         "codex|system|user||shared|url".into(),
+        format!("grok|system|project|{}|pg|bearer", fx.other),
         format!("opencode|system|project|{}|po|url", fx.other),
     ]);
     assert_eq!(by_key(&detector.detect(within(&fx.other, None)).await.unwrap()), expected);
@@ -416,30 +422,6 @@ async fn a_chat_in_a_subdirectory() {
     app.close().await.unwrap();
 }
 
-/// codexLoadingHomes: Codex's own trust rules (probed on 0.159.0)
-#[test]
-fn codex_trust_rules() {
-    const P: &str = "/w/acme/api";
-    const SUB: &str = "/w/acme/api/sub";
-    const DEEPER: &str = "/w/acme/api/sub/deeper";
-    let loading = |dir: &str, cwd: &str, git_root: Option<&str>, entries: &[(&str, &str)]| {
-        let levels = entries.iter().map(|&(dir, level)| (dir.to_owned(), level.to_owned())).collect();
-        codex_loading_homes(dir, cwd, git_root, &[CodexHomeTrust { home: "system".into(), levels }])
-    };
-    let none: [&str; 0] = [];
-    // In a git repository: each directory from its root down to the cwd, by its own entry, else the root's.
-    assert_eq!(loading(SUB, DEEPER, Some(P), &[(P, "trusted")]), ["system"]);
-    assert_eq!(loading(P, DEEPER, Some(P), &[(SUB, "trusted")]), none, "an inner directory's trust is not the root's");
-    assert_eq!(loading(DEEPER, DEEPER, Some(P), &[(SUB, "trusted")]), none, "nor its children's");
-    assert_eq!(loading(SUB, DEEPER, Some(P), &[(P, "trusted"), (SUB, "untrusted")]), none, "an explicit untrusted wins");
-    assert_eq!(loading("/w/acme/api/docs", SUB, Some(P), &[(P, "trusted")]), none, "never a sibling of the cwd");
-    // Outside a repository: the cwd's directory alone, by its own entry.
-    assert_eq!(loading(P, SUB, None, &[(P, "trusted")]), none);
-    assert_eq!(loading(SUB, SUB, None, &[(SUB, "trusted")]), ["system"]);
-    // No entry (or an unreadable table): nothing loads it.
-    assert_eq!(loading(P, P, Some(P), &[]), none);
-}
-
 /// a project reached through a symlink: its link path's ancestors are read for Codex too; listing follows project links only
 #[rt::test]
 async fn a_project_reached_through_a_symlink() {
@@ -465,29 +447,15 @@ async fn a_project_reached_through_a_symlink() {
     assert!(!listed.iter().any(|path| path.starts_with(&workspace_link)));
 }
 
-/// Not in the TS suite: a Codex project server names the homes that trust its directory (by the key as written or its real path), and an
-/// unparsable config is logged by path only.
+/// Not in the TS suite: a Codex server only named `orquester` is left alone, and an unparsable config is logged by path only.
 #[rt::test]
-async fn a_codex_project_server_names_the_homes_that_load_it() {
+async fn a_codex_server_named_orquester_is_left_alone() {
     let fx = Fixture::new();
-    let real = sync::realpath(fx.root.path()).unwrap();
-    let account = join(&[&real, "accounts/codex/acc/home"]);
-    let link = join(&[&real, "linked"]);
-    sync::symlink(&fx.project, &link).unwrap();
-    // The system home trusts the project through a symlink; the account does not trust it.
-    write(&join(&[&fx.homes.codex_home, "config.toml"]), format!("[projects.\"{link}\"]\ntrust_level = \"trusted\"\n"));
-    write(&join(&[&account, "config.toml"]), format!("[projects.\"{}\"]\ntrust_level = \"untrusted\"\n", fx.project));
-    mkdir(&join(&[&fx.project, ".git"]));
     write(&join(&[&fx.project, ".codex/config.toml"]), format!("[mcp_servers.pc]\nurl = \"{LOOPBACK}\"\n[mcp_servers.orquester]\ncommand = \"x\"\n"));
     write(&join(&[&fx.project, ".mcp.json"]), format!("{{ {BEARER}"));
     let logs = Rc::new(Lines::default());
-    let accounts = vec![(AgentProfileAgentId::Codex, DaemonMcpAccountHome { id: "acc".into(), home: account })];
-    let servers = fx.detector(false, accounts, Some(logs.clone())).detect(within(&fx.project, None)).await.unwrap();
-    let expected = format!(
-        r#"[{{"agent":"codex","home":"system","scope":"project","projectPath":"{}","name":"pc","reason":"url","loadedByHomes":["system"]}}]"#,
-        fx.project
-    );
-    assert_eq!(rt::json::stringify(&servers), expected, "a Codex server only named `orquester` is left alone");
+    let servers = fx.detector(false, Vec::new(), Some(logs.clone())).detect(within(&fx.project, None)).await.unwrap();
+    assert_eq!(by_key(&servers), [format!("codex|system|project|{}|pc|url", fx.project)]);
     let skipped = format!("daemon-pointing MCP scan: {}/.mcp.json could not be parsed (SyntaxError); skipped.", fx.project);
     assert_eq!(*logs.0.borrow(), [skipped]);
 }

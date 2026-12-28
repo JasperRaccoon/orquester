@@ -419,7 +419,7 @@ session tools. See `agent-host/adapters/opencode/session-tools.ts`.
   trusted project layer); a defined server gets `mcp_servers.<name>.enabled = false` (merged:
   keeps its transport), one the config does not define a complete disabled stub `{url:
   http://127.0.0.1:9/orquester-denied, enabled: false}` (never contacted). So the daemon denies
-  every daemon-pointing Codex server whatever Codex's trust (`loadedByHomes` is display only), and
+  every daemon-pointing Codex server whatever Codex's trust, and
   reads `.codex/config.toml` in every ancestor of a chat's project up to the filesystem root (Codex
   starts at its project root — the git root, or what `project_root_markers` names). Without the
   read, `enabled = false` is sent, and a refusal names the server and what to check. `config/read`

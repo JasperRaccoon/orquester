@@ -183,8 +183,8 @@ function denyFor(thread: ManifestThread, servers: readonly DaemonPointingServer[
       server.scope === "project"
         ? server.projectPath !== undefined && loadsProjectConfigIn(thread, server.projectPath)
         : server.allHomes === true || server.home === thread.home;
-    // `loadedByHomes` is display only: a Codex denial of a server its config does not load is
-    // harmless (the session sends a disabled stub for it), so trust is never predicted here.
+    // A Codex denial of a server its config does not load is harmless (the session sends a
+    // disabled stub for it), so Codex's directory trust is never predicted here.
     if (inScope) names.add(server.name);
   }
   return [...names].sort();

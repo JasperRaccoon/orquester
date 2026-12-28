@@ -78,7 +78,15 @@ fn tree(prefix: &str) -> Tree {
 #[rt::test]
 async fn a_server_carrying_the_daemon_bearer_is_denied_for_every_provider() {
     let Tree { root, homes, workspaces, project } = tree("orq-deny-e2e-");
-    let grok_account = rt::path::dirname(&root.write("accounts/grok/acct-g/home/config.toml", ""));
+    // The daemon links a managed account's config.toml to the system one.
+    let account = |home: &str, system: &str| {
+        let home = root.join(home);
+        mkdir(&home);
+        sync::symlink(&join(&[system, "config.toml"]), &join(&[&home, "config.toml"])).unwrap();
+        home
+    };
+    let grok_account = account("accounts/grok/acct-g/home", &homes.grok_home);
+    let codex_account = account("accounts/codex/acct-c/home", &homes.codex_home);
 
     // Each provider's user config holds one server with the bearer, beside a harmless one.
     let bearer = format!("Bearer {BEARER}");
@@ -104,12 +112,16 @@ async fn a_server_carrying_the_daemon_bearer_is_denied_for_every_provider() {
     root.write("home/.config/opencode/opencode.json", rt::json::stringify(&opencode));
 
     // The real detector and route, read through the daemon's in-process API shape.
-    let managed = Some((AgentProfileAgentId::Grok, vec![("acct-g", grok_account.as_str())]));
+    let managed = [
+        (AgentProfileAgentId::Grok, vec![("acct-g", grok_account.as_str())]),
+        (AgentProfileAgentId::Codex, vec![("acct-c", codex_account.as_str())]),
+    ];
     let (app, api) = detector_api(Some(BEARER), sources(&homes, managed, &workspaces)).await;
     let refresher = refresher(api, move |id| {
         let (agent, home) = match id {
             "claude-1" => (AgentAdapterId::Claude, "system"),
             "codex-1" => (AgentAdapterId::Codex, "system"),
+            "codex-account" => (AgentAdapterId::Codex, "acct-c"),
             "grok-system" => (AgentAdapterId::Grok, "system"),
             "grok-account" => (AgentAdapterId::Grok, "acct-g"),
             "opencode-1" => (AgentAdapterId::Opencode, "system"),
@@ -120,15 +132,16 @@ async fn a_server_carrying_the_daemon_bearer_is_denied_for_every_provider() {
 
     assert_eq!(deny(&refresher, "claude-1").await, ["claude_orq"]);
     assert_eq!(deny(&refresher, "codex-1").await, ["codex_orq"]);
+    assert_eq!(deny(&refresher, "codex-account").await, ["codex_orq"]);
     assert_eq!(deny(&refresher, "opencode-1").await, ["oc_orq"]);
     // Grok in the system home: its own config's server and the Claude server it inherits.
     assert_eq!(deny(&refresher, "grok-system").await, ["claude_orq", "grok_orq"]);
-    // Grok in a managed account (GROK_HOME only): the inherited Claude server still loads; the system Grok config's does not.
-    assert_eq!(deny(&refresher, "grok-account").await, ["claude_orq"]);
+    // Grok in a managed account (GROK_HOME only): the shared config's server and the inherited one.
+    assert_eq!(deny(&refresher, "grok-account").await, ["claude_orq", "grok_orq"]);
     app.close().await.unwrap();
 }
 
-/// "Codex: a project-level server is denied in every home, trusted or not; trust is display only"
+/// "Codex: a project-level server is denied in every home, trusted or not"
 #[rt::test]
 async fn a_codex_project_server_is_denied_in_every_home() {
     let Tree { root, homes, workspaces, project } = tree("orq-deny-trust-");
@@ -141,7 +154,7 @@ async fn a_codex_project_server_is_denied_in_every_home() {
     root.write("home/.codex/config.toml", "");
 
     let managed = vec![("acct-t", trusting.as_str()), ("acct-u", untrusting.as_str()), ("acct-x", unreadable.as_str())];
-    let (app, api) = detector_api(None, sources(&homes, Some((AgentProfileAgentId::Codex, managed)), &workspaces)).await;
+    let (app, api) = detector_api(None, sources(&homes, [(AgentProfileAgentId::Codex, managed)], &workspaces)).await;
     let refresher = refresher(api, move |id| Some(SessionToolsRefreshThread::new(AgentAdapterId::Codex, id, &project)));
 
     // Denied in every home, whatever its trust: where Codex loads it, it is switched off; where it does not (untrusted, no entry, an unreadable
@@ -149,10 +162,6 @@ async fn a_codex_project_server_is_denied_in_every_home() {
     for home in ["acct-t", "acct-u", "system", "acct-x"] {
         assert_eq!(deny(&refresher, home).await, ["proj_orq"], "{home}");
     }
-    // The panel still lists the server, saying which homes load it.
-    let listed: Value = app.inject("/api/agent-profile/daemon-mcp-servers").await.unwrap().json().unwrap();
-    let server = listed["servers"].as_array().unwrap().iter().find(|server| server["name"] == "proj_orq").expect("the server is listed");
-    assert_eq!(server["loadedByHomes"], json!(["acct-t"]));
     app.close().await.unwrap();
 }
 

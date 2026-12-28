@@ -255,7 +255,6 @@ fn read_pointing_server(server: &Value) -> Option<DaemonPointingServer> {
         name: name.to_owned(),
         reason: text("reason").and_then(DaemonPointingReason::from_name).unwrap_or_default(),
         all_homes: record.get("allHomes").and_then(Value::as_bool),
-        loaded_by_homes: record.get("loadedByHomes").and_then(|homes| json::from_value(homes.clone()).ok()),
     })
 }
 

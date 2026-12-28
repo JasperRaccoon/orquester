@@ -1808,12 +1808,6 @@ pub struct DaemonPointingServer {
     /// and must be denied in every Grok chat. Absent: only `home` loads it. Additive: an older reader ignores it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub all_homes: Option<bool>,
-    /// A Codex project-level server: the Codex homes (`"system"` or account ids) that load it: Codex reads a project's
-    /// `.codex/config.toml` only where that home trusts the directory. Absent: every home of `agent` loads it. Display only:
-    /// chats deny it in every home (a denial of a server Codex did not load is harmless). Additive: an older reader ignores
-    /// it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub loaded_by_homes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]

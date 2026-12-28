@@ -183,8 +183,8 @@ fn deny_for(thread: &ManifestThread, servers: &[DaemonPointingServer]) -> Vec<St
         } else {
             server.all_homes == Some(true) || server.home == thread.home
         };
-        // `loaded_by_homes` is display only: a Codex denial of a server its config does not load is harmless (the session sends a disabled stub for
-        // it), so trust is never predicted here.
+        // A Codex denial of a server its config does not load is harmless (the session sends a disabled stub for it), so Codex's directory trust
+        // is never predicted here.
         if in_scope {
             names.insert(&server.name);
         }

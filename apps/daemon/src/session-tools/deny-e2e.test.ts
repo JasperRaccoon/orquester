@@ -41,7 +41,12 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
   const project = join(workspaces, "acme", "api");
   await mkdir(project, { recursive: true });
   const grokAccount = join(root, "accounts", "grok", "acct-g", "home");
-  await write(join(grokAccount, "config.toml"), "");
+  const codexAccount = join(root, "accounts", "codex", "acct-c", "home");
+  // The daemon links a managed account's config.toml to the system one.
+  for (const [account, system] of [[grokAccount, homes.grokHome], [codexAccount, homes.codexHome]] as const) {
+    await mkdir(account, { recursive: true });
+    await symlink(join(system, "config.toml"), join(account, "config.toml"));
+  }
 
   // Each provider's user config holds one server with the bearer, beside a harmless one.
   await write(homes.claudeJson, JSON.stringify({
@@ -70,7 +75,7 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
     { verifyBearer: (token) => token === BEARER, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
     {
       homes,
-      accountHomes: async (agent) => (agent === "grok" ? [{ id: "acct-g", home: grokAccount }] : []),
+      accountHomes: async (agent) => (agent === "grok" ? [{ id: "acct-g", home: grokAccount }] : agent === "codex" ? [{ id: "acct-c", home: codexAccount }] : []),
       projects: () => listProjectDirs(workspaces),
       workspacesRoot: () => workspaces
     }
@@ -91,6 +96,7 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
   const threads: Record<string, { agentId: AgentAdapterId; home: string }> = {
     "claude-1": { agentId: "claude", home: "system" },
     "codex-1": { agentId: "codex", home: "system" },
+    "codex-account": { agentId: "codex", home: "acct-c" },
     "grok-system": { agentId: "grok", home: "system" },
     "grok-account": { agentId: "grok", home: "acct-g" },
     "opencode-1": { agentId: "opencode", home: "system" }
@@ -111,15 +117,15 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
 
   assert.deepEqual(await deny("claude-1"), ["claude_orq"]);
   assert.deepEqual(await deny("codex-1"), ["codex_orq"]);
+  assert.deepEqual(await deny("codex-account"), ["codex_orq"]);
   assert.deepEqual(await deny("opencode-1"), ["oc_orq"]);
   // Grok in the system home: its own config's server and the Claude server it inherits.
   assert.deepEqual(await deny("grok-system"), ["claude_orq", "grok_orq"]);
-  // Grok in a managed account (GROK_HOME only): the inherited Claude server still loads; the system
-  // Grok config's does not.
-  assert.deepEqual(await deny("grok-account"), ["claude_orq"]);
+  // Grok in a managed account (GROK_HOME only): the shared config's server and the inherited one.
+  assert.deepEqual(await deny("grok-account"), ["claude_orq", "grok_orq"]);
 });
 
-test("Codex: a project-level server is denied in every home, trusted or not; trust is display only", async (t) => {
+test("Codex: a project-level server is denied in every home, trusted or not", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-trust-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -180,9 +186,6 @@ test("Codex: a project-level server is denied in every home, trusted or not; tru
   // does not (untrusted, no entry, an unreadable trust table), the denial is a disabled stub —
   // harmless, never "invalid transport" (probed on 0.159.0).
   for (const home of ["acct-t", "acct-u", "system", "acct-x"]) assert.deepEqual(await deny(home), ["proj_orq"], home);
-  // The panel still lists the server, saying which homes load it.
-  const listed = (await app.inject({ method: "GET", url: "/api/agent-profile/daemon-mcp-servers" })).json() as { servers: Array<{ name: string; loadedByHomes?: string[] }> };
-  assert.deepEqual(listed.servers.find((server) => server.name === "proj_orq")?.loadedByHomes, ["acct-t"]);
 });
 
 test("a chat whose cwd resolves outside its project, or whose project's real path is outside the workspaces root, denies every server known — and what its real location configures", async (t) => {
