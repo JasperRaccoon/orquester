@@ -100,17 +100,11 @@ const SATURATED_LOAD_PER_CPU = 2;
 const STARVED_HOST_PATIENCE_MS = 10 * 60_000;
 
 /**
- * How long the daemon waits for a stopped host to actually EXIT before killing
- * its tmux session. `/stop` returns once the continuation markers are written;
- * the teardown that follows closes the socket first, then stops every provider
- * child (each with a 2 s kill grace, adapters in sequence), and only then
- * writes the last `session.exited`. The wait is on the process — the service
- * session ends when its command does — never on the socket going quiet, which
- * is the FIRST step of that teardown, not the last (owner incident
- * 2026-09-23: the session was killed ~400 ms after `/stop`, one "Task stopped"
- * row landed out of five, and the other threads got no notice at all). T3's
- * `TERMINATE_GRACE_MS` is 5 s against a socket that stays up through its
- * teardown; ours is generous because a wedged child costs the full grace.
+ * How long a stopped host may take to EXIT before its session is killed.
+ * `/stop` answers once the markers are written; the teardown then closes the
+ * socket FIRST, stops each provider child (2 s kill grace each, in sequence)
+ * and writes the last `session.exited`. So the wait is on the process, never
+ * on a quiet socket, and generous: a wedged child costs its full grace.
  */
 const HOST_EXIT_GRACE_MS = 30_000;
 
@@ -241,11 +235,8 @@ export interface DirectHostHandle {
 export interface SupervisorTmux {
   /** False only when the session (or the server) is gone; throws when tmux cannot tell. */
   hasServiceSession(name: string): Promise<boolean>;
-  /**
-   * The live service sessions whose names start with `prefix`; throws when tmux cannot tell.
-   * Optional: without it a registry the daemon cannot read is checked one generation at a time.
-   */
-  listServiceSessions?(prefix: string): Promise<string[]>;
+  /** The live service sessions whose names start with `prefix`; throws when tmux cannot tell. */
+  listServiceSessions(prefix: string): Promise<string[]>;
   killServiceSession(name: string): Promise<void>;
   newServiceSession(opts: {
     name: string;
@@ -389,8 +380,6 @@ export interface SupervisorOptions {
   codeStamp?: string | null;
   /** {@link PENDING_WAKE_DRAIN_CAP_MS} unless set: how long one pending wake holds a drain. */
   pendingWakeCapMs?: number;
-  /** {@link BACKGROUND_END_GRACE_MS} unless set: the older host's grace after background work ends. */
-  backgroundEndGraceMs?: number;
   /**
    * The platform the host sockets are named for (`agentHostSocketPath`); the daemon's own unless
    * set. Generation 0's socket is the one `env` already names.
@@ -447,7 +436,6 @@ interface AdoptionFailure {
 export interface AgentHostStatus {
   state: AgentHostState;
   hostInstanceId: string | null;
-  protocolVersion: number | null;
   /** True while a version-mismatch host is adopted and waiting to drain. */
   pendingVersionRestart: boolean;
   pid: number | null;
@@ -613,16 +601,6 @@ export class AgentHostSupervisor implements HostDirectory {
     return this.directHandles.get(this.primaryGeneration) ?? null;
   }
 
-  private set directHandle(handle: DirectHostHandle | null) {
-    if (handle === null) this.directHandles.delete(this.primaryGeneration);
-    else this.directHandles.set(this.primaryGeneration, handle);
-  }
-
-  /** The token the primary's client authenticates with. Null before the first adoption/spawn. */
-  currentToken(): string | null {
-    return this.token;
-  }
-
   /**
    * Every live host's token — the primary's and each retiring one's. A host calls back on the
    * daemon's socket with its own, so each must be accepted. Never logged.
@@ -723,7 +701,6 @@ export class AgentHostSupervisor implements HostDirectory {
     return {
       state: this.state,
       hostInstanceId: this.health?.hostInstanceId ?? null,
-      protocolVersion: this.health?.protocolVersion ?? null,
       pendingVersionRestart: this.pendingVersionRestart,
       pid: this.hostPid(),
       reason: this.reason
@@ -1019,14 +996,9 @@ export class AgentHostSupervisor implements HostDirectory {
         return;
       }
 
-      // A host whose event loop is blocked past the 5 s probe timeout — a large
-      // cold fold, a big `readThread`, the box under load — looks exactly like
-      // a dead one. Killing it on the FIRST miss takes down every live chat
-      // turn (and, before the grace above, leaked a detached OpenCode server on
-      // the way out). Require consecutive misses, and never count a miss while
-      // the last good health reported an active turn or live background work:
-      // that is positive evidence the host had work, so give it the full
-      // window.
+      // A blocked event loop looks exactly like a dead host, so consecutive
+      // misses are required, and more of them when the last good health reported
+      // work (UNREACHABLE_PROBES_BEFORE_RESTART*).
       if (this.missedProbes === 0) this.firstMissAt = this.opts.adapters.now();
       this.missedProbes++;
       const required =
@@ -1104,9 +1076,9 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Re-evaluate the drain window. Called when a turn settles —
-   * and when a thread's background work ends — so a deploy's version handover
-   * happens the moment the host goes quiet rather than on the next 15 s tick.
+   * Re-evaluate the drain window. Called when a turn settles, so a deploy's
+   * version handover happens the moment the host goes quiet rather than on the
+   * next 15 s tick.
    * Still blocked, it renews the hold instead.
    */
   handleTurnSettled(threadId?: string): void {
@@ -1216,23 +1188,14 @@ export class AgentHostSupervisor implements HostDirectory {
    * Restart only once the host is genuinely drained — decided on a FRESH probe,
    * never on `this.health`.
    *
-   * `handleTurnSettled()` fires whenever *any* thread's turn settles, so the
-   * cached snapshot can be up to a health interval (15 s) old: probe at T shows
-   * no active turn, thread A starts one at T+2 s, thread B settles at T+4 s —
-   * and the stale empty list would let the restart kill the host with A's turn
-   * live. Readiness and drain are decided on a fresh report, never a cached one
-   * (T3 `server-updates.md`). The mirror case only costs a delay.
+   * A settled turn says nothing about other threads and `this.health` can be
+   * 15 s old, so a restart decided on it could kill a turn started since.
    *
-   * "Drained" means no active turn AND no live background work. A subagent
-   * fleet or a background shell keeps running inside the provider process
-   * after the turn that launched it settled, and a restart kills it exactly
-   * as it kills a turn — the CLI then reports each one as "didn't finish
-   * before the previous session ended" on the next message, and nothing
-   * warned the user in between (owner incident 2026-09-23: a code-only deploy
-   * restarted the host the moment the parent's turn settled, under five
-   * working subagents). Background work ending is reported by the daemon's
-   * summary poll (`onBackgroundWorkEnded`, wired to `handleTurnSettled`); the
-   * 15 s health tick is the fallback.
+   * "Drained" is no active turn AND no live background work: a fleet or a
+   * background shell runs on inside the provider process after its turn
+   * settled, and a restart kills it too. Background work ending re-runs this
+   * through {@link handleBackgroundWorkEnded}; the 15 s health tick is the
+   * fallback.
    */
   private async restartIfDrained(): Promise<void> {
     if (!this.pendingVersionRestart) return;
@@ -1285,21 +1248,13 @@ export class AgentHostSupervisor implements HostDirectory {
         }
         this.armGraceTimer(deadline);
       }
-      // A continuing Codex goal starts its next turn within
-      // milliseconds of the last, so `activeTurnThreadIds` is almost never
-      // empty and this drain used to wait out the whole goal — hours. Ask the
-      // host to hold it between two turns: the running one finishes, none
-      // follows, and that settle re-runs this on a drained host
-      // (`handleTurnSettled`). Asked on EVERY blocked evaluation — boot
-      // adoption, a settled turn, ended background work, the 15 s tick —
-      // because the hold is a lease: when the asking stops (a withdrawn deploy)
-      // the host resumes what it held. Whatever the blocker: only the host can
-      // tell whether goals are all that is in the way, and it holds nothing
-      // while a fleet in another tab would leave a goal idle for as long as it
-      // ran. NOT awaited: supervision — boot adoption, before the daemon
-      // listens, above all — never waits on the host's answer. A `/stop` that
-      // overtakes a hold still being applied is safe: the host skips a pause
-      // queued behind it and keeps the mark of one it cut short.
+      // A continuing Codex goal starts its next turn within milliseconds, so it
+      // never leaves the host idle by itself: held between two turns, its last
+      // settle re-runs this (`handleTurnSettled`). Asked on EVERY blocked
+      // evaluation, because the hold is a lease, and whatever the blocker, because
+      // only the host can tell whether goals are all that is in the way. NOT
+      // awaited: boot adoption never waits on the answer, and a `/stop` that
+      // overtakes the hold is safe (the host keeps the mark of a pause it cut short).
       this.renewGoalHold(probed.health.hostInstanceId);
       const hold = this.goalHold;
       if (hold?.unsupported === true && hold.hostInstanceId === probed.health.hostInstanceId) {
@@ -1399,10 +1354,9 @@ export class AgentHostSupervisor implements HostDirectory {
         )
       ];
     }
-    const grace = this.opts.backgroundEndGraceMs ?? BACKGROUND_END_GRACE_MS;
     const waiting: string[] = [];
     for (const [threadId, endedAt] of this.backgroundEndedAt) {
-      if (now - endedAt < grace) waiting.push(threadId);
+      if (now - endedAt < BACKGROUND_END_GRACE_MS) waiting.push(threadId);
       else this.backgroundEndedAt.delete(threadId);
     }
     return waiting;
@@ -1553,19 +1507,10 @@ export class AgentHostSupervisor implements HostDirectory {
       } catch (error) {
         this.log("warn", "agent host stop request failed; restarting anyway", error);
       }
-      // `/stop` answers as soon as the continuation markers are written; the
-      // host's real teardown (server close → `adapter.stopAll()` → orchestrator
-      // drain → final head save) then runs asynchronously and needs SECONDS —
-      // `DEFAULT_KILL_GRACE_MS` is 2 s per child, sequential over four
-      // adapters. Killing the tmux session milliseconds later strands that
-      // teardown: the provider children die with the pane before their turns
-      // are settled and their tasks closed `stopped`, so the thread reads
-      // "running" for work that is already dead; and OpenCode's server is
-      // spawned `detached: true`, i.e. in its own process group, so it SURVIVES
-      // the kill holding its port and sessions while the replacement host
-      // starts a second one per project. Wait for the PROCESS to exit — the
-      // socket closing is the teardown's first step, not its last — bounded
-      // by {@link HOST_EXIT_GRACE_MS}.
+      // `/stop` answers before the teardown runs. Killed now, turns stay
+      // unsettled (threads read "running") and OpenCode's detached server
+      // survives, holding its port beside the replacement's. Wait for the
+      // process to exit, bounded by {@link HOST_EXIT_GRACE_MS}.
       await this.awaitHostExit();
     }
     const previousCode = this.health?.codeStamp ?? null;
@@ -1616,17 +1561,7 @@ export class AgentHostSupervisor implements HostDirectory {
    * hand-started one) is never mistaken for an exited one.
    */
   private async hostGone(generation: number): Promise<boolean> {
-    const tmux = this.opts.adapters.tmux;
-    if (tmux) {
-      const sessionAlive = await tmux
-        .hasServiceSession(agentHostServiceSession(generation))
-        // tmux itself failing to answer: not known to be gone.
-        .catch(() => true);
-      if (sessionAlive) return false;
-    } else if (this.directHandles.get(generation)?.isAlive?.() === true) {
-      return false;
-    }
-    return !(await this.safeProbe(generation)).ok;
+    return !(await this.hostProcessAlive(generation)) && !(await this.safeProbe(generation)).ok;
   }
 
   /**
@@ -1644,14 +1579,11 @@ export class AgentHostSupervisor implements HostDirectory {
     }
     this.setState("starting", null);
     this.health = null;
-    // Both of these throw on ordinary operational failures — a full disk on the
+    // Both steps fail on ordinary operational failures — a full disk on the
     // token write, and `tmux new-session` exiting non-zero because a kill raced
     // the respawn ("duplicate session: orqsvc-agent-host"), the cwd vanished,
-    // or the tmux socket died. Neither may escape: these run behind a bare
-    // `void` from the 15 s health interval, Node ≥15 throws on an unhandled
-    // rejection, and the daemon registers no handler — so one wedged respawn
-    // would take the whole daemon down with every live terminal on it. The
-    // contract is "latch error and retry", never "exit".
+    // or the tmux socket died. Neither may escape: the contract is "latch error
+    // and retry", never "exit".
     try {
       // The registry names this host before it exists.
       if (!(await this.persistRegistry())) throw new Error("the agent host registry could not be written");
@@ -1959,21 +1891,12 @@ export class AgentHostSupervisor implements HostDirectory {
   /** True once `pending` settles within `ms`; false when the time ran out first. */
   private settlesWithin(pending: Promise<unknown>, ms: number): Promise<boolean> {
     return new Promise((resolve) => {
-      let done = false;
-      const cancel = this.setTimer(ms, () => {
-        if (done) return;
-        done = true;
-        resolve(false);
-      });
-      void pending.then(
-        () => undefined,
-        () => undefined
-      ).then(() => {
-        if (done) return;
-        done = true;
+      const cancel = this.setTimer(ms, () => resolve(false));
+      const settled = (): void => {
         cancel();
         resolve(true);
-      });
+      };
+      pending.then(settled, settled);
     });
   }
 
@@ -2616,7 +2539,7 @@ export class AgentHostSupervisor implements HostDirectory {
     const recorded = new Set(registry?.entries.map((entry) => entry.generation) ?? []);
     let live: number[];
     try {
-      live = await this.liveHostGenerations(tmux, registry);
+      live = await this.liveHostGenerations(tmux);
     } catch (error) {
       return `tmux cannot list the agent host sessions (${error instanceof Error ? error.message : String(error)})`;
     }
@@ -2644,21 +2567,13 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /** The generations whose host session is live. Throws when tmux cannot tell. */
-  private async liveHostGenerations(tmux: SupervisorTmux, registry: HostRegistryFile | null): Promise<number[]> {
+  private async liveHostGenerations(tmux: SupervisorTmux): Promise<number[]> {
     const base = agentHostServiceSession(0);
-    if (tmux.listServiceSessions) {
-      const generations: number[] = [];
-      for (const name of await tmux.listServiceSessions(base)) {
-        if (name === base) generations.push(0);
-        const match = /^-(\d+)$/.exec(name.slice(base.length));
-        if (match) generations.push(Number(match[1]));
-      }
-      return generations;
-    }
-    const highest = registry === null ? 0 : Math.max(0, highestRecordedGeneration(registry));
     const generations: number[] = [];
-    for (let generation = 0; generation <= highest; generation += 1) {
-      if (await tmux.hasServiceSession(agentHostServiceSession(generation))) generations.push(generation);
+    for (const name of await tmux.listServiceSessions(base)) {
+      if (name === base) generations.push(0);
+      const match = /^-(\d+)$/.exec(name.slice(base.length));
+      if (match) generations.push(Number(match[1]));
     }
     return generations;
   }
@@ -2928,10 +2843,7 @@ function restartBlockers(
 }
 
 /** True while any thread has an active turn or live background work. */
-function hostHasWork(
-  health: AgentHostHealthResponse,
-  daemonView: readonly string[] | null = []
-): boolean {
+function hostHasWork(health: AgentHostHealthResponse, daemonView: readonly string[] | null): boolean {
   return (
     health.activeTurnThreadIds.length > 0 || backgroundWorkThreadIds(health, daemonView).length > 0
   );
@@ -2947,8 +2859,8 @@ function hostHasWork(
  */
 function drainBlockers(
   health: AgentHostHealthResponse,
-  daemonView: readonly string[] | null = [],
-  pendingWakes: readonly string[] = []
+  daemonView: readonly string[] | null,
+  pendingWakes: readonly string[]
 ): string | null {
   if (health.backgroundWorkThreadIds === undefined && daemonView === null) {
     return "background work not known yet (the host predates the health field; waiting for the first summary poll)";
@@ -3045,10 +2957,10 @@ export function buildAgentHostEnv(input: {
     ORQUESTER_AGENT_HOST: "1",
     ORQUESTER_AGENT_HOST_SOCK: input.socketPath,
     ...(input.daemonSocketPath !== undefined ? { ORQUESTER_DAEMON_SOCK: input.daemonSocketPath } : {}),
-    // tsx writes its transpile cache to TMPDIR and `/tmp` is unavailable under
-    // ProtectSystem=strict — the same reason the unit sets it for the daemon.
     NODE_ENV: "production"
   };
+  // tsx writes its transpile cache to TMPDIR and `/tmp` is unavailable under
+  // ProtectSystem=strict — the same reason the unit sets it for the daemon.
   if (input.tmpdir) env.TMPDIR = input.tmpdir;
   if (input.home) env.HOME = input.home;
   if (input.npmConfigPrefix) env.NPM_CONFIG_PREFIX = input.npmConfigPrefix;

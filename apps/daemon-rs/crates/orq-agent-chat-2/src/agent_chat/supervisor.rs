@@ -274,7 +274,6 @@ impl AgentHostSupervisor {
         AgentHostStatus {
             state: self.state.get(),
             host_instance_id: health.as_ref().map(|health| health.host_instance_id.clone()),
-            protocol_version: health.as_ref().map(|health| health.protocol_version),
             pending_version_restart: self.pending_version_restart.get(),
             pid: self.host_pid(),
             reason: self.reason.borrow().clone(),

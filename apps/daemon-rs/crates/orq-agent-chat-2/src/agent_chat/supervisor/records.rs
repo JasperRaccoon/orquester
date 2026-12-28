@@ -4,9 +4,7 @@ use super::drain::restart_blockers;
 use super::process::HOST_EXIT_GRACE_MS;
 use super::updates::EndCause;
 use super::{AgentHostSupervisor, ProbeOutcome, RetiringHost, SupervisorTmux, code_stamp_of, describe_host, sorted};
-use crate::agent_chat::host_registry::{
-    HostRegistryFile, HostRegistryUnreadableError, highest_recorded_generation, read_host_registry, write_host_registry,
-};
+use crate::agent_chat::host_registry::{HostRegistryFile, HostRegistryUnreadableError, read_host_registry, write_host_registry};
 use indexmap::IndexSet;
 use orq_agent_host_support_1::agent_host::host_protocol::{
     AGENT_HOST_PROTOCOL_VERSION, AGENT_HOST_RETIRE_MAX_MS, AgentHostHealthResponse, agent_host_service_session,
@@ -116,7 +114,7 @@ impl AgentHostSupervisor {
     pub(super) async fn account_for_live_hosts(&self, registry: Option<HostRegistryFile>) -> Result<Option<HostRegistryFile>, String> {
         // Direct hosts are daemon children: none outlives the daemon that started it.
         let Some(tmux) = &self.opts.adapters.tmux else { return Ok(registry) };
-        let live = live_host_generations(tmux.as_ref(), registry.as_ref())
+        let live = live_host_generations(tmux.as_ref())
             .await
             .map_err(|error| format!("tmux cannot list the agent host sessions ({})", error.message()))?;
         let unreadable = registry.is_none();
@@ -375,21 +373,11 @@ impl AgentHostSupervisor {
 }
 
 /// The generations whose host session is live. Fails when tmux cannot tell.
-async fn live_host_generations(tmux: &dyn SupervisorTmux, registry: Option<&HostRegistryFile>) -> rt::Result<Vec<i64>> {
+async fn live_host_generations(tmux: &dyn SupervisorTmux) -> rt::Result<Vec<i64>> {
     let base = agent_host_service_session(0);
-    if let Some(names) = tmux.list_service_sessions(&base).await? {
-        let generation = |name: &String| match name.get(base.len()..)? {
-            "" => Some(0),
-            suffix => suffix.strip_prefix('-').filter(|digits| digits.bytes().all(|b| b.is_ascii_digit()))?.parse().ok(),
-        };
-        return Ok(names.iter().filter_map(generation).collect());
-    }
-    let highest = registry.map_or(0, |registry| highest_recorded_generation(registry).max(0));
-    let mut generations = Vec::new();
-    for generation in 0..=highest {
-        if tmux.has_service_session(&agent_host_service_session(generation)).await? {
-            generations.push(generation);
-        }
-    }
-    Ok(generations)
+    let generation = |name: &String| match name.get(base.len()..)? {
+        "" => Some(0),
+        suffix => suffix.strip_prefix('-').filter(|digits| digits.bytes().all(|b| b.is_ascii_digit()))?.parse().ok(),
+    };
+    Ok(tmux.list_service_sessions(&base).await?.iter().filter_map(generation).collect())
 }

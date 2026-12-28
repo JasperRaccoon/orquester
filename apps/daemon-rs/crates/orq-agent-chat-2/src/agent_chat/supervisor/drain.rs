@@ -138,15 +138,12 @@ impl AgentHostSupervisor {
 
     /// Restart only once the host is genuinely drained, decided on a FRESH probe, never on `self.health`.
     ///
-    /// `handle_turn_settled()` fires whenever *any* thread's turn settles, so the cached snapshot can be up to a health interval
-    /// (15 s) old: probe at T shows no active turn, thread A starts one at T+2 s, thread B settles at T+4 s, and the stale empty
-    /// list would let the restart kill the host with A's turn live. Readiness and drain are decided on a fresh report, never a
-    /// cached one (T3 `server-updates.md`). The mirror case only costs a delay.
+    /// A settled turn says nothing about other threads and `self.health` can be 15 s old, so a restart decided on it could kill a turn
+    /// started since.
     ///
-    /// "Drained" means no active turn AND no live background work. A subagent fleet or a background shell keeps running inside the
-    /// provider process after the turn that launched it settled, and a restart kills it exactly as it kills a turn (owner incident
-    /// 2026-09-23: a code-only deploy restarted the host the moment the parent's turn settled, under five working subagents).
-    /// Background work ending is reported by the daemon's summary poll; the 15 s health tick is the fallback.
+    /// "Drained" is no active turn AND no live background work: a fleet or a background shell runs on inside the provider process
+    /// after its turn settled, and a restart kills it too. Background work ending re-runs this through
+    /// [`Self::handle_background_work_ended`]; the 15 s health tick is the fallback.
     pub(super) async fn restart_if_drained(&self) {
         if !self.pending_version_restart.get() {
             return;
@@ -209,15 +206,11 @@ impl AgentHostSupervisor {
             }
             self.arm_grace_timer(deadline);
         }
-        // A continuing Codex goal starts its next turn within milliseconds of the last, so
-        // `active_turn_thread_ids` is almost never empty and this drain used to wait out the whole goal: hours. Ask the host to hold
-        // it between two turns: the running one finishes, none follows, and that settle re-runs this on a drained host
-        // (`handle_turn_settled`). Asked on EVERY blocked evaluation (boot adoption, a settled turn, ended background work, the 15 s
-        // tick) because the hold is a lease: when the asking stops (a withdrawn deploy) the host resumes what it held. Whatever the
-        // blocker: only the host can tell whether goals are all that is in the way, and it holds nothing while a fleet in another
-        // tab would leave a goal idle for as long as it ran. NOT awaited: supervision (boot adoption, before the daemon listens,
-        // above all) never waits on the host's answer. A `/stop` that overtakes a hold still being applied is safe: the host skips a
-        // pause queued behind it and keeps the mark of one it cut short.
+        // A continuing Codex goal starts its next turn within milliseconds, so it never leaves the host idle by itself: held between
+        // two turns, its last settle re-runs this (`handle_turn_settled`). Asked on EVERY blocked evaluation, because the hold is a
+        // lease, and whatever the blocker, because only the host can tell whether goals are all that is in the way. NOT awaited: boot
+        // adoption never waits on the answer, and a `/stop` that overtakes the hold is safe (the host keeps the mark of a pause it cut
+        // short).
         self.renew_goal_hold(&health.host_instance_id);
         let hold = self.goal_hold.borrow().clone();
         if hold.is_some_and(|hold| hold.unsupported.get() && hold.host_instance_id == health.host_instance_id) {
@@ -308,9 +301,8 @@ impl AgentHostSupervisor {
             let held = wakes.iter().filter(|wake| rt::date::parse_ms(&wake.since).is_some_and(|since| now - since < cap));
             return held.map(|wake| wake.thread_id.clone()).collect::<IndexSet<_>>().into_iter().collect();
         }
-        let grace = self.opts.background_end_grace_ms.unwrap_or(BACKGROUND_END_GRACE_MS);
         let mut ended = self.background_ended_at.borrow_mut();
-        ended.retain(|_, ended_at| now - *ended_at < grace);
+        ended.retain(|_, ended_at| now - *ended_at < BACKGROUND_END_GRACE_MS);
         ended.keys().cloned().collect()
     }
 

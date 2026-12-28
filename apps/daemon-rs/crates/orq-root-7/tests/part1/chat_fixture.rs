@@ -285,6 +285,9 @@ impl SupervisorTmux for AdoptOnlyTmux {
     async fn has_service_session(&self, _name: &str) -> Result<bool> {
         Ok(false)
     }
+    async fn list_service_sessions(&self, _prefix: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
     async fn kill_service_session(&self, _name: &str) -> Result<()> {
         Err(Error::new("the fixture must never kill a host"))
     }

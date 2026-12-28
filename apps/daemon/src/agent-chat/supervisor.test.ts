@@ -195,6 +195,7 @@ async function makeHarness(
             }
             return sessionExists;
           },
+          listServiceSessions: async () => (sessionExists ? [AGENT_HOST_SERVICE_SESSION] : []),
           killServiceSession: async () => {
             harness.tokenAtKill = await readFile(tokenPath, "utf8").then((raw) => raw.trim(), () => null);
             harness.killedSessionWasAlive = sessionExists;
@@ -284,7 +285,7 @@ test("case 2: healthy + same protocol version adopts without spawning", async ()
   await h.supervisor.init();
   assert.equal(h.supervisor.status().state, "healthy");
   assert.equal(h.spawns.length, 0, "an adopted host is never respawned");
-  assert.equal(h.supervisor.currentToken(), "tok", "a live host's token must keep working");
+  assert.equal(h.supervisor.hostTokens()[0], "tok", "a live host's token must keep working");
   assert.equal(h.supervisor.status().hostInstanceId, "host-1");
   await h.cleanup();
 });
@@ -423,7 +424,7 @@ test("a token rejection from OUR OWN service session is a stale token, not a str
   await h.supervisor.init();
   assert.equal(h.supervisor.status().state, "healthy");
   assert.equal(h.spawns.length, 1);
-  assert.notEqual(h.supervisor.currentToken(), "tok", "a fresh token is minted for the new host");
+  assert.notEqual(h.supervisor.hostTokens()[0], "tok", "a fresh token is minted for the new host");
   await h.cleanup();
 });
 
@@ -434,7 +435,7 @@ test("case 5: nothing answers → spawn and poll READINESS", async () => {
   assert.equal(h.spawns.length, 1);
   assert.equal(h.spawns[0].killFirst, false, "a fresh start never kills an unrelated session");
   const token = (await readFile(h.tokenPath, "utf8")).trim();
-  assert.equal(h.supervisor.currentToken(), token);
+  assert.equal(h.supervisor.hostTokens()[0], token);
   assert.ok(token.length >= 32);
   await h.cleanup();
 });
@@ -1331,7 +1332,7 @@ test("the token is regenerated AFTER the old session is killed, never before", a
   await h.supervisor.init();
   assert.equal(h.tokenAtKill, "tok", "the old token works until the old process is killed");
   assert.notEqual(h.tokenAtSpawn, "tok", "the new host starts with a freshly minted token");
-  assert.equal(h.tokenAtSpawn, h.supervisor.currentToken());
+  assert.equal(h.tokenAtSpawn, h.supervisor.hostTokens()[0]);
   await h.cleanup();
 });
 

@@ -261,9 +261,9 @@ impl SupervisorTmux for FakeTmux {
         }
         Ok(h.sessions.borrow().contains(name))
     }
-    async fn list_service_sessions(&self, prefix: &str) -> rt::Result<Option<Vec<String>>> {
+    async fn list_service_sessions(&self, prefix: &str) -> rt::Result<Vec<String>> {
         let h = self.0.upgrade().unwrap();
-        Ok(Some(h.sessions.borrow().iter().filter(|name| name.starts_with(prefix)).cloned().collect()))
+        Ok(h.sessions.borrow().iter().filter(|name| name.starts_with(prefix)).cloned().collect())
     }
     async fn kill_service_session(&self, name: &str) -> rt::Result<()> {
         let h = self.0.upgrade().unwrap();
@@ -421,7 +421,6 @@ fn make_harness(direct: bool) -> Rc<Harness> {
         adapters,
         code_stamp: Some(new_code()),
         pending_wake_cap_ms: None,
-        background_end_grace_ms: None,
         platform: Some("linux".into()),
         create_client: None,
     });

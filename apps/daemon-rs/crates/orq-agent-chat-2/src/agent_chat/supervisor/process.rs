@@ -18,13 +18,9 @@ pub const AGENT_HOST_SUBCOMMAND: &str = "agent-host";
 /// Spawn→readiness poll interval. The gate can take a moment to open.
 const SPAWN_PROBE_INTERVAL_MS: i64 = 250;
 
-/// How long the daemon waits for a stopped host to actually EXIT before killing its tmux session. `/stop` returns once the
-/// continuation markers are written; the teardown that follows closes the socket first, then stops every provider child (each with a
-/// 2 s kill grace, adapters in sequence), and only then writes the last `session.exited`. The wait is on the process (the service
-/// session ends when its command does), never on the socket going quiet, which is the FIRST step of that teardown, not the last (owner
-/// incident 2026-09-23: the session was killed ~400 ms after `/stop`, one "Task stopped" row landed out of five, and the other
-/// threads got no notice at all). T3's `TERMINATE_GRACE_MS` is 5 s against a socket that stays up through its teardown; ours is
-/// generous because a wedged child costs the full grace.
+/// How long a stopped host may take to EXIT before its session is killed. `/stop` answers once the markers are written; the teardown
+/// then closes the socket FIRST, stops each provider child (2 s kill grace each, in sequence) and writes the last `session.exited`. So
+/// the wait is on the process, never on a quiet socket, and generous: a wedged child costs its full grace.
 pub(super) const HOST_EXIT_GRACE_MS: i64 = 30_000;
 const HOST_EXIT_POLL_MS: i64 = 100;
 
@@ -34,11 +30,6 @@ const HOST_EXIT_POLL_MS: i64 = 100;
 const HOST_KILL_GRACE_MS: i64 = 10_000;
 
 impl AgentHostSupervisor {
-    /// The token the primary's client authenticates with. `None` before the first adoption/spawn.
-    pub fn current_token(&self) -> Option<String> {
-        self.tokens.borrow().get(&self.primary_generation.get()).cloned()
-    }
-
     /// Every live host's token: the primary's and each retiring one's. A host calls back on the daemon's socket with its own,
     /// so each must be accepted. Never logged.
     pub fn host_tokens(&self) -> Vec<String> {

@@ -159,6 +159,7 @@ async function makeFixture(options: { capability?: boolean; profiles?: false } =
     env: {},
     tmux: {
       hasServiceSession: async () => false,
+      listServiceSessions: async () => [],
       killServiceSession: async () => { throw new Error("the fixture must never kill a host"); },
       newServiceSession: async () => { throw new Error("the fixture must adopt the fake host"); }
     },
@@ -564,7 +565,7 @@ test("onHostHealthy fires when a host becomes healthy (the leases are knowable a
   });
   const emit = (hostInstanceId: string) => {
     const status: AgentHostStatus = {
-      state: "healthy", hostInstanceId, protocolVersion: 1,
+      state: "healthy", hostInstanceId,
       pendingVersionRestart: false, pid: 111, reason: null
     };
     for (const listener of listeners) listener(status);

@@ -28,8 +28,8 @@ impl SupervisorTmux for ServiceTmux {
     async fn has_service_session(&self, name: &str) -> Result<bool> {
         self.0.has_service_session(name).await
     }
-    async fn list_service_sessions(&self, prefix: &str) -> Result<Option<Vec<String>>> {
-        self.0.list_service_sessions(prefix).await.map(Some)
+    async fn list_service_sessions(&self, prefix: &str) -> Result<Vec<String>> {
+        self.0.list_service_sessions(prefix).await
     }
     async fn kill_service_session(&self, name: &str) -> Result<()> {
         self.0.kill_service_session(name).await;

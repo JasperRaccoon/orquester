@@ -266,6 +266,7 @@ async function startDaemon(world: World, records = "{}"): Promise<Daemon> {
     env: {},
     tmux: {
       hasServiceSession: async () => false,
+      listServiceSessions: async () => [],
       killServiceSession: async () => {
         throw new Error("the test never kills its host");
       },

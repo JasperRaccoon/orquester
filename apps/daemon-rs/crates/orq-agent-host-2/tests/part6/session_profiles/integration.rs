@@ -232,6 +232,9 @@ impl SupervisorTmux for AdoptOnlyTmux {
     async fn has_service_session(&self, _: &str) -> Result<bool> {
         Ok(false)
     }
+    async fn list_service_sessions(&self, _: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
     async fn kill_service_session(&self, _: &str) -> Result<()> {
         Err(Error::new("the test never kills its host"))
     }

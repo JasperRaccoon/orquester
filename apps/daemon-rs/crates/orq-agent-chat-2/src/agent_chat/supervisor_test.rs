@@ -139,6 +139,10 @@ impl SupervisorTmux for FakeTmux {
         }
         Ok(h.session_exists.get())
     }
+    async fn list_service_sessions(&self, _prefix: &str) -> rt::Result<Vec<String>> {
+        let exists = self.0.upgrade().unwrap().session_exists.get();
+        Ok(exists.then(|| AGENT_HOST_SERVICE_SESSION.to_owned()).into_iter().collect())
+    }
     async fn kill_service_session(&self, _name: &str) -> rt::Result<()> {
         let h = self.0.upgrade().unwrap();
         *h.token_at_kill.borrow_mut() = h.token_file().await;
@@ -404,7 +408,6 @@ fn make_harness(probes: Vec<ProbeOutcome>, opts: Opts) -> Rc<Harness> {
         adapters,
         code_stamp: opts.code_stamp,
         pending_wake_cap_ms: opts.pending_wake_cap_ms,
-        background_end_grace_ms: None,
         platform: None,
         create_client: None,
     });
@@ -426,7 +429,7 @@ async fn case_2_healthy_and_the_same_protocol_version_adopts_without_spawning() 
     h.init().await;
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert_eq!(h.spawned(), 0, "an adopted host is never respawned");
-    assert_eq!(h.sup().current_token().as_deref(), Some("tok"), "a live host's token must keep working");
+    assert_eq!(h.sup().host_tokens().first().cloned().as_deref(), Some("tok"), "a live host's token must keep working");
     assert_eq!(h.instance().as_deref(), Some("host-1"));
 }
 
@@ -548,7 +551,7 @@ async fn a_token_rejection_from_our_own_service_session_is_a_stale_token_not_a_s
     h.init().await;
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert_eq!(h.spawned(), 1);
-    assert_ne!(h.sup().current_token().as_deref(), Some("tok"), "a fresh token is minted for the new host");
+    assert_ne!(h.sup().host_tokens().first().cloned().as_deref(), Some("tok"), "a fresh token is minted for the new host");
 }
 
 /// "case 5: nothing answers → spawn and poll READINESS"
@@ -559,7 +562,7 @@ async fn case_5_nothing_answers_so_spawn_and_poll_readiness() {
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert_eq!(*h.spawns.borrow(), [false], "a fresh start never kills an unrelated session");
     let token = h.token_file().await;
-    assert_eq!(h.sup().current_token(), token);
+    assert_eq!(h.sup().host_tokens().first().cloned(), token);
     assert!(token.unwrap().len() >= 32);
 }
 
@@ -1457,7 +1460,7 @@ async fn the_token_is_regenerated_after_the_old_session_is_killed_never_before()
     assert_eq!(h.token_at_kill.borrow().as_deref(), Some("tok"), "the old token works until the old process is killed");
     let at_spawn = h.token_at_spawn.borrow().clone();
     assert_ne!(at_spawn.as_deref(), Some("tok"), "the new host starts with a freshly minted token");
-    assert_eq!(at_spawn, h.sup().current_token());
+    assert_eq!(at_spawn, h.sup().host_tokens().first().cloned());
 }
 
 /// the host's OWN session-start / background refresh must broadcast too, not just the explicit refresh route.

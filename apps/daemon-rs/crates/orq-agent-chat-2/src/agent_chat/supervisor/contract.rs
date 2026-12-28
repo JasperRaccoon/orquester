@@ -7,7 +7,6 @@ use orq_config_3::config_pkg::RuntimePlatform;
 use rt::LocalBoxFuture;
 use rt::console::Logger;
 use rt::process::Signal;
-use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 /// `Stopped`: never started, or intentionally stopped. `Starting`: a spawn is in flight and readiness has not been reached.
@@ -29,13 +28,6 @@ pub enum ProbeOutcome {
     Unreachable,
 }
 impl ProbeOutcome {
-    /// The health of an `ok` outcome.
-    pub fn health(&self) -> Option<&AgentHostHealthResponse> {
-        match self {
-            Self::Healthy { health } => Some(health),
-            _ => None,
-        }
-    }
     /// `outcome.ok`.
     pub fn is_ok(&self) -> bool {
         matches!(self, Self::Healthy { .. })
@@ -72,11 +64,8 @@ pub struct NewServiceSessionOptions {
 pub trait SupervisorTmux {
     /// False only when the session (or the server) is gone; an error when tmux cannot tell.
     async fn has_service_session(&self, name: &str) -> rt::Result<bool>;
-    /// The live service sessions whose names start with `prefix`; an error when tmux cannot tell. `Ok(None)`: not implemented, and
-    /// a registry the daemon cannot read is then checked one generation at a time.
-    async fn list_service_sessions(&self, _prefix: &str) -> rt::Result<Option<Vec<String>>> {
-        Ok(None)
-    }
+    /// The live service sessions whose names start with `prefix`; an error when tmux cannot tell.
+    async fn list_service_sessions(&self, prefix: &str) -> rt::Result<Vec<String>>;
     async fn kill_service_session(&self, name: &str) -> rt::Result<()>;
     async fn new_service_session(&self, opts: NewServiceSessionOptions) -> rt::Result<()>;
 }
@@ -215,8 +204,6 @@ pub struct SupervisorOptions {
     pub code_stamp: Option<String>,
     /// [`PENDING_WAKE_DRAIN_CAP_MS`](super::PENDING_WAKE_DRAIN_CAP_MS) unless set: how long one pending wake holds a drain.
     pub pending_wake_cap_ms: Option<i64>,
-    /// [`BACKGROUND_END_GRACE_MS`](super::BACKGROUND_END_GRACE_MS) unless set: the older host's grace after background work ends.
-    pub background_end_grace_ms: Option<i64>,
     /// The platform the host sockets are named for (`agent_host_socket_path`); the daemon's own unless set. Generation 0's socket
     /// is the one `env` already names.
     pub platform: Option<RuntimePlatform>,
@@ -226,12 +213,10 @@ pub struct SupervisorOptions {
 }
 
 /// The primary host as supervised ([`AgentHostSupervisor::status`](super::AgentHostSupervisor::status)).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentHostStatus {
     pub state: AgentHostState,
     pub host_instance_id: Option<String>,
-    pub protocol_version: Option<i64>,
     /// True while a version-mismatch host is adopted and waiting to drain.
     pub pending_version_restart: bool,
     pub pid: Option<i64>,

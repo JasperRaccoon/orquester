@@ -233,10 +233,8 @@ impl AgentHostSupervisor {
         Ok(())
     }
 
-    /// A host whose event loop is blocked past the 5 s probe timeout (a large cold fold, a big `readThread`, the box under load) looks
-    /// exactly like a dead one. Killing it on the FIRST miss takes down every live chat turn. Require consecutive misses, and never
-    /// count a miss while the last good health reported an active turn or live background work: that is positive evidence the host had
-    /// work, so give it the full window.
+    /// A blocked event loop looks exactly like a dead host, so consecutive misses are required, and more of them when the last good
+    /// health reported work.
     async fn host_missed_a_probe(&self) {
         if self.missed_probes.get() == 0 {
             self.first_miss_at.set(self.now());
@@ -341,13 +339,9 @@ impl AgentHostSupervisor {
             if let Err(error) = (self.opts.adapters.request_stop)(primary).await {
                 self.warn(&format!("agent host stop request failed; restarting anyway {error:?}"));
             }
-            // `/stop` answers as soon as the continuation markers are written; the host's real teardown (server close →
-            // `adapter.stopAll()` → orchestrator drain → final head save) then runs asynchronously and needs SECONDS: 2 s per child,
-            // sequential over four adapters. Killing the tmux session milliseconds later strands that teardown: the provider children
-            // die with the pane before their turns are settled and their tasks closed `stopped`, so the thread reads "running" for work
-            // that is already dead; and OpenCode's server is spawned detached, in its own process group, so it SURVIVES the kill
-            // holding its port and sessions while the replacement host starts a second one per project. Wait for the PROCESS to exit
-            // (the socket closing is the teardown's first step, not its last), bounded by [`HOST_EXIT_GRACE_MS`].
+            // `/stop` answers before the teardown runs. Killed now, turns stay unsettled (threads read "running") and OpenCode's
+            // detached server survives, holding its port beside the replacement's. Wait for the process to exit, bounded by
+            // [`HOST_EXIT_GRACE_MS`].
             self.await_host_exit(primary, HOST_EXIT_GRACE_MS).await;
         }
         let previous_code = self.health.borrow().as_ref().and_then(|health| code_stamp_of(health).map(str::to_owned));

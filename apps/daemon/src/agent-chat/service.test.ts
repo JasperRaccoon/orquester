@@ -388,6 +388,7 @@ async function makeFixture(
     env: {},
     tmux: {
       hasServiceSession: async () => false,
+      listServiceSessions: async () => [],
       killServiceSession: async () => { throw new Error("the fixture must never kill a host"); },
       newServiceSession: async () => { throw new Error("the fixture must adopt the fake host"); }
     },

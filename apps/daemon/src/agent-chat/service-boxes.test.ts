@@ -88,6 +88,7 @@ async function makeFixture(options: { boxesCapability?: boolean; location?: (pat
     env: {},
     tmux: {
       hasServiceSession: async () => false,
+      listServiceSessions: async () => [],
       killServiceSession: async () => {
         throw new Error("the fixture must never kill a host");
       },
