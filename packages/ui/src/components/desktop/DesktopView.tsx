@@ -11,6 +11,7 @@ import {
 } from "@orquester/api";
 import { useAppStore } from "../../store/app";
 import { cn } from "../../lib/cn";
+import { useDocumentVisible } from "../../hooks/use-document-visible";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { useSoftKeyboardOpen } from "../../hooks/use-soft-keyboard-open";
 import { useDesktopAudio } from "../../lib/desktop-audio";
@@ -59,16 +60,6 @@ type ConnState = "idle" | "connecting" | "connected" | "reconnecting";
 const RECONNECT_BACKOFF = { baseMs: 500, maxMs: 10_000 };
 /** noVNC's own Mac/iOS test (`core/util/browser.js`): there it forwards Cmd as Alt. */
 const APPLE_PLATFORM = typeof navigator !== "undefined" && /mac|ipad|iphone|ipod/i.test(navigator.platform);
-
-function useDocumentVisible(): boolean {
-  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
-  useEffect(() => {
-    const onChange = () => setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", onChange);
-    return () => document.removeEventListener("visibilitychange", onChange);
-  }, []);
-  return visible;
-}
 
 /** Keyboard Lock (Chromium only; not in the DOM typings). */
 function navigatorKeyboard(): { lock?: () => Promise<void>; unlock?: () => void } | undefined {

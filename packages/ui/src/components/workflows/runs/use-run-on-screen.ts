@@ -7,21 +7,10 @@
  * once: a live run is judged when it finishes.
  */
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
+import { useDocumentVisible } from "../../../hooks/use-document-visible";
 import { markWorkflowRunViewed, setRunOnScreen } from "../../../lib/workflows/notifications";
-
-function subscribeVisibility(listener: () => void): () => void {
-  if (typeof document === "undefined") return () => undefined;
-  document.addEventListener("visibilitychange", listener);
-  return () => document.removeEventListener("visibilitychange", listener);
-}
-
-const documentVisible = (): boolean => typeof document === "undefined" || document.visibilityState !== "hidden";
-
-export function useDocumentVisible(): boolean {
-  return useSyncExternalStore(subscribeVisibility, documentVisible, () => true);
-}
 
 export function useRunOnScreen(runId: string | null, shown: boolean, finished: boolean): void {
   const [owner] = useState(() => ({}));
