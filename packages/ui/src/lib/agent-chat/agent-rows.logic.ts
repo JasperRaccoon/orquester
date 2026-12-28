@@ -89,6 +89,8 @@ export class AgentRowsLoader {
   private readonly requested = new Set<string>();
   /** Refused on {@link stream}: not asked again until the stream changes. */
   private readonly refused = new Set<string>();
+  /** Their request failed on {@link stream}: not asked again before the retry timer fires. */
+  private readonly backingOff = new Set<string>();
   /** Streams in a row each agent's request was lost on, its frame never landed. */
   private readonly lost = new Map<string, number>();
   private stream: string | null = null;
@@ -141,12 +143,13 @@ export class AgentRowsLoader {
       this.stream = view.streamId;
       this.requested.clear();
       this.refused.clear();
+      this.backingOff.clear();
       this.retryAttempt = 0;
       this.cancelRetry?.();
       this.cancelRetry = null;
     }
     const omitted = new Set(view.omitted ?? []);
-    for (const set of [this.touched, this.requested, this.refused]) {
+    for (const set of [this.touched, this.requested, this.refused, this.backingOff]) {
       for (const agentId of set) if (!omitted.has(agentId)) set.delete(agentId);
     }
     for (const agentId of this.lost.keys()) if (!omitted.has(agentId)) this.lost.delete(agentId);
@@ -187,7 +190,7 @@ export class AgentRowsLoader {
     if (view === null) return [];
     const due: string[] = [];
     for (const agentId of view.omitted ?? []) {
-      if (this.requested.has(agentId) || this.refused.has(agentId)) continue;
+      if (this.requested.has(agentId) || this.refused.has(agentId) || this.backingOff.has(agentId)) continue;
       if (this.wanted.has(agentId) || this.touched.has(agentId) || view.activeAgentIds.has(agentId)) {
         due.push(agentId);
       }
@@ -246,11 +249,13 @@ export class AgentRowsLoader {
       for (const agentId of agentIds) this.refused.add(agentId);
       return;
     }
+    for (const agentId of agentIds) this.backingOff.add(agentId);
     const delay = backoffDelayMs(this.retryAttempt, RETRY_POLICY);
     this.retryAttempt = Math.min(this.retryAttempt + 1, 16);
     this.cancelRetry?.();
     const timer = setTimeout(() => {
       this.cancelRetry = null;
+      this.backingOff.clear();
       this.resync();
     }, delay);
     this.cancelRetry = () => clearTimeout(timer);
