@@ -41,9 +41,12 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Bumped per opening: a request an earlier one sent neither closes nor marks this one. */
+  const opening = useRef(0);
 
   useEffect(() => {
     if (!open) return;
+    opening.current += 1;
     setForm(graph ? { name: graph.name, description: graph.description, subject: graph.subject, globalChats: graph.globalChats } : EMPTY);
     setTouched(false);
     setBusy(false);
@@ -65,6 +68,7 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
     setTouched(true);
     if (invalid) nameRef.current?.focus();
     if (invalid || !api) return;
+    const mine = opening.current;
     setBusy(true);
     setError(null);
     const name = form.name.trim();
@@ -81,8 +85,9 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
       } else {
         await createKnowledgeGraph(api, { name, description, subject, globalChats: form.globalChats });
       }
-      onClose();
+      if (opening.current === mine) onClose();
     } catch (err) {
+      if (opening.current !== mine) return;
       setError(knowledgeErrorText(err));
       setBusy(false);
     }
@@ -91,12 +96,14 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
   const remove = async () => {
     if (!api || !graph) return;
     setConfirmDelete(false);
+    const mine = opening.current;
     setBusy(true);
     setError(null);
     try {
       await deleteKnowledgeGraph(api, graph.id);
-      onClose();
+      if (opening.current === mine) onClose();
     } catch (err) {
+      if (opening.current !== mine) return;
       setError(knowledgeErrorText(err));
       setBusy(false);
     }

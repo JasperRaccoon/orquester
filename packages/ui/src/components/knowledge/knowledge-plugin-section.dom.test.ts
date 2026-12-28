@@ -412,6 +412,29 @@ describe("the Knowledge Graph plugin section", () => {
     }
   });
 
+  it("a refused rebuild's message goes when another graph is picked", async () => {
+    await show();
+    const whole = {
+      ...api,
+      listKnowledgeGraphs: async () => graphs([graph(), legalGraph()]),
+      getKnowledgeStatus: async (_signal?: AbortSignal, graphId?: string | null) => status({ graphId: graphId ?? "kg_root000000" }),
+      rebuildKnowledge: async () => {
+        throw new ApiError(409, "POST", "/api/knowledge/rebuild", {}, { code: "KNOWLEDGE_BUSY", message: "A run is already going." });
+      }
+    };
+    useAppStore.setState({ api: whole as never });
+    await settle();
+    // The graph picked is remembered between sessions.
+    await click(doc().querySelector('[data-knowledge-graph="kg_root000000"]')!);
+    await click(buttonNamed("Rebuild “Main”"));
+    await click(buttonNamed("Rebuild"));
+    assert.match(text(), /A run is already going\./);
+
+    await click(doc().querySelector('[data-knowledge-graph="kg_legal00000"]')!);
+    assert.ok(buttonNamed("Rebuild “Legal”"));
+    assert.doesNotMatch(text(), /A run is already going/);
+  });
+
   it("opens the Knowledge view and closes Settings, with no project open too", async () => {
     await show();
     useAppStore.setState({ currentProject: null, settingsOpen: true });

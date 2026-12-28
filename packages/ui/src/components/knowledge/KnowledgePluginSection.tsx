@@ -120,7 +120,8 @@ const KnowledgeActivity: React.FC = () => {
         />
       )}
       <div className="flex flex-wrap gap-2 px-4 py-3">
-        <RebuildButton disabled={status === null || !status.installed} graph={shown} />
+        {/* Keyed: a refusal is about the graph it was asked for. */}
+        <RebuildButton key={shown?.id ?? ""} disabled={status === null || !status.installed} graph={shown} />
         <Button size="sm" variant="secondary" onClick={openView}>
           <Waypoints size={13} /> Open Knowledge
         </Button>

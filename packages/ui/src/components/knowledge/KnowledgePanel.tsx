@@ -189,8 +189,14 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   // A merge that deletes the open entry moves to the kept one once done; until then its
   // "deleted" read is no news.
   const [merging, setMerging] = useState(false);
-  const selectedId = useRef(selection.id);
-  selectedId.current = selection.id;
+  /** The item shown; null once the panel closed (another opening is another panel). */
+  const selectedId = useRef<string | null>(null);
+  useEffect(() => {
+    selectedId.current = selection.id;
+    return () => {
+      selectedId.current = null;
+    };
+  }, [selection.id]);
   const merge = useCallback(
     async (plan: KnowledgeMergePlan) => {
       if (!api) throw new Error("Not connected.");
@@ -220,7 +226,14 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
         <span className={cn("min-w-0 flex-1 truncate text-xs font-medium text-neutral-500", onBack ? "pl-1" : "pl-3.5 [@container(width<30rem)]:pl-1.5")}>{label}</span>
         {load.status === "loading" && load.item && <ActivityPulse className="mr-2 text-neutral-500" />}
         {openEntry && editingId !== openEntry.id && (
-          <EntryActions key={openEntry.id} api={api} entry={openEntry} onEdit={() => setEditingId(openEntry.id)} onDeleted={onClose} />
+          <EntryActions
+            key={openEntry.id}
+            api={api}
+            entry={openEntry}
+            onEdit={() => setEditingId(openEntry.id)}
+            // Unless the user moved on meanwhile.
+            onDeleted={() => selectedId.current === openEntry.id && onClose()}
+          />
         )}
         {onExpanded && (
           <IconButton label={expanded ? "Show beside the view" : "Expand"} aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>

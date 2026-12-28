@@ -26,7 +26,9 @@ export const KnowledgeEntryEditor: React.FC<{
   collections: readonly KnowledgeCollectionView[];
   onDone: () => void;
 }> = ({ api, entry, collections, onDone }) => {
-  const [form, setForm] = useState<EntryForm>(() => entryFormOf(entry));
+  // The entry as the form opened with it: the panel may read a newer one meanwhile, whose changes a save must not undo.
+  const [original] = useState(entry);
+  const [form, setForm] = useState<EntryForm>(() => entryFormOf(original));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
@@ -34,7 +36,7 @@ export const KnowledgeEntryEditor: React.FC<{
   const toggle = (collectionId: string) =>
     set("collections", form.collections.includes(collectionId) ? form.collections.filter((c) => c !== collectionId) : [...form.collections, collectionId]);
 
-  const result = entryFormPatch(entry, form);
+  const result = entryFormPatch(original, form);
   const patch = "patch" in result ? result.patch : null;
   const changed = patch !== null && Object.keys(patch).length > 0;
 
