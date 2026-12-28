@@ -16,7 +16,6 @@ use rt::http::{self, ClientRequest, HttpHeaders, RequestOptions};
 use rt::promise::Deferred;
 use rt::stream::{Bytes, Readable};
 use rt::{Error, ErrorClass, json, str16};
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -85,44 +84,21 @@ impl HostStream {
     }
 }
 
-/// A bounded call's answer. `T` is what the caller casts the body to, as TS's `json<T>` does.
+/// A bounded call's answer.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct HostJsonResponse<T = Value> {
+pub struct HostJsonResponse {
     pub status: i64,
     /// Parsed body, or `None` when the body was empty or not JSON.
-    pub value: Option<T>,
+    pub value: Option<Value>,
     pub raw: String,
-}
-impl HostJsonResponse<Value> {
-    /// `json<T>()`: the body read as a `T`; a body that does not read as one is `None` (`raw` and `value` still tell it apart on
-    /// the original).
-    pub fn cast<T: DeserializeOwned>(self) -> HostJsonResponse<T> {
-        HostJsonResponse { status: self.status, value: self.value.and_then(|value| serde_json::from_value(value).ok()), raw: self.raw }
-    }
 }
 
 /// [`HostOpenInit::body`].
 #[derive(Clone)]
 pub enum HostBody {
     Text(String),
-    Bytes(Bytes),
     /// Never retried on another host: it cannot be replayed.
     Stream(Readable),
-}
-impl From<String> for HostBody {
-    fn from(text: String) -> Self {
-        Self::Text(text)
-    }
-}
-impl From<&str> for HostBody {
-    fn from(text: &str) -> Self {
-        Self::Text(text.into())
-    }
-}
-impl From<Bytes> for HostBody {
-    fn from(bytes: Bytes) -> Self {
-        Self::Bytes(bytes)
-    }
 }
 impl From<Readable> for HostBody {
     fn from(stream: Readable) -> Self {
@@ -198,13 +174,8 @@ impl HostClient for AgentHostClient {
             (AGENT_HOST_AUTH_HEADER.to_owned(), agent_host_auth_value(&token)),
         ]);
         headers.extend(init.headers);
-        let body_length = match &init.body {
-            Some(HostBody::Text(text)) => Some(text.len()),
-            Some(HostBody::Bytes(bytes)) => Some(bytes.len()),
-            _ => None,
-        };
-        if let Some(length) = body_length {
-            headers.insert("content-length".to_owned(), length.to_string());
+        if let Some(HostBody::Text(text)) = &init.body {
+            headers.insert("content-length".to_owned(), text.len().to_string());
         }
         let answer = Deferred::<rt::Result<HostStream>>::new();
         let req = http::request(RequestOptions {
@@ -297,7 +268,6 @@ impl HostClient for AgentHostClient {
                 body.pipe(&req);
             }
             Some(HostBody::Text(text)) => req.end_with(text),
-            Some(HostBody::Bytes(bytes)) => req.end_with(bytes),
             None => req.end(),
         }
         drop(req);

@@ -39,26 +39,3 @@ pub trait HostDirectory {
     /// implies) before the caller retries once.
     async fn ownership_stale(&self, thread_id: &str, generation: i64) -> rt::Result<()>;
 }
-
-/// One host that is always the primary and owns every thread: the daemon's directory while only one host exists. Routing over it
-/// is exactly a single-socket client. TS default generation: 0.
-pub fn single_host_directory(client: Rc<dyn HostClient>, generation: i64) -> Rc<dyn HostDirectory> {
-    Rc::new(SingleHost(HostEndpoint { generation, role: HostRole::Primary, client }))
-}
-
-struct SingleHost(HostEndpoint);
-#[async_trait(?Send)]
-impl HostDirectory for SingleHost {
-    fn primary(&self) -> Option<HostEndpoint> {
-        Some(self.0.clone())
-    }
-    fn hosts(&self) -> Vec<HostEndpoint> {
-        vec![self.0.clone()]
-    }
-    async fn host_for_thread(&self, _thread_id: &str) -> rt::Result<Option<HostEndpoint>> {
-        Ok(Some(self.0.clone()))
-    }
-    async fn ownership_stale(&self, _thread_id: &str, _generation: i64) -> rt::Result<()> {
-        Ok(())
-    }
-}

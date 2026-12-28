@@ -64,7 +64,7 @@ export interface HostJsonResponse<T> {
 }
 
 export interface HostOpenInit {
-  body?: string | Buffer | Readable;
+  body?: string | Readable;
   headers?: Record<string, string>;
   timeoutMs?: number;
   /** Aborts the upstream when it fires (client disconnect). */
@@ -111,8 +111,8 @@ export class AgentHostClient implements HostClient {
         [AGENT_HOST_AUTH_HEADER]: agentHostAuthValue(token),
         ...init.headers
       };
-      if (typeof init.body === "string" || Buffer.isBuffer(init.body)) {
-        headers["content-length"] = String(Buffer.byteLength(init.body as string | Buffer));
+      if (typeof init.body === "string") {
+        headers["content-length"] = String(Buffer.byteLength(init.body));
       }
       let settled = false;
       let req: ClientRequest;
@@ -202,31 +202,11 @@ export class AgentHostClient implements HostClient {
       headers: payload === undefined ? {} : { "content-type": "application/json" },
       timeoutMs: init.timeoutMs
     });
-    const chunks: Buffer[] = [];
-    let received = 0;
-    try {
-      for await (const chunk of stream.body) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
-        received += buffer.length;
-        // A bounded call must stay bounded in memory too: `GET …/thread` is a
-        // whole snapshot and is unbounded by construction, so a runaway host
-        // could otherwise push the daemon into an OOM one read at a time.
-        if (received > HOST_RESPONSE_LIMIT_BYTES) {
-          stream.abort();
-          throw new HostUnavailableError(
-            `agent host response exceeded ${HOST_RESPONSE_LIMIT_BYTES} bytes`
-          );
-        }
-        chunks.push(buffer);
-      }
-    } catch (error) {
-      stream.abort();
-      throw new HostUnavailableError(
-        error instanceof Error ? error.message : String(error),
-        error
-      );
-    }
-    const raw = Buffer.concat(chunks).toString("utf8");
+    // A bounded call must stay bounded in memory too: `GET …/thread` is a
+    // whole snapshot and is unbounded by construction, so a runaway host
+    // could otherwise push the daemon into an OOM one read at a time.
+    const tooLong = `agent host response exceeded ${HOST_RESPONSE_LIMIT_BYTES} bytes`;
+    const raw = (await readBody(stream, HOST_RESPONSE_LIMIT_BYTES, tooLong)).toString("utf8");
     let value: T | null = null;
     if (raw.trim()) {
       try {
@@ -237,6 +217,24 @@ export class AgentHostClient implements HostClient {
     }
     return { status: stream.status, value, raw };
   }
+}
+
+/** The whole body; past `limit` bytes, or on a read error, the stream is aborted and {@link HostUnavailableError} thrown. */
+async function readBody(stream: HostStream, limit: number, tooLong: string): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of stream.body) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      size += buffer.length;
+      if (size > limit) throw new Error(tooLong);
+      chunks.push(buffer);
+    }
+  } catch (error) {
+    stream.abort();
+    throw new HostUnavailableError(error instanceof Error ? error.message : String(error), error);
+  }
+  return Buffer.concat(chunks);
 }
 
 // ---------------------------------------------------------------------------
@@ -296,20 +294,7 @@ interface Answer<R> {
  */
 async function inspectStream(stream: HostStream, pathThreadId: string | null): Promise<Answer<HostStream>> {
   if (stream.status !== 409) return { misroute: null, result: stream };
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    for await (const chunk of stream.body) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-      size += buffer.length;
-      if (size > MISROUTE_BODY_LIMIT_BYTES) throw new Error("agent host 409 body is not an error envelope");
-      chunks.push(buffer);
-    }
-  } catch (error) {
-    stream.abort();
-    throw new HostUnavailableError(error instanceof Error ? error.message : String(error), error);
-  }
-  const raw = Buffer.concat(chunks);
+  const raw = await readBody(stream, MISROUTE_BODY_LIMIT_BYTES, "agent host 409 body is not an error envelope");
   let value: unknown = null;
   try {
     value = JSON.parse(raw.toString("utf8"));

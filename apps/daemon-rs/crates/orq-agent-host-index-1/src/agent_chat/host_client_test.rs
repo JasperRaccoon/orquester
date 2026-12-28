@@ -121,7 +121,6 @@ impl HostClient for FakeHost {
         let body = match init.body {
             Some(HostBody::Stream(_)) => "<stream>".into(),
             Some(HostBody::Text(text)) => text.into(),
-            Some(HostBody::Bytes(bytes)) => rt::stream::text(&bytes).into(),
             None => Value::Null,
         };
         let FakeAnswer { status, body, raw } = self.record(method, path, body);

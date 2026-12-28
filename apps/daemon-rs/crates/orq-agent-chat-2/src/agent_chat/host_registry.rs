@@ -9,12 +9,11 @@
 //! this daemon cannot parse is kept out of the live set but written back unchanged, and unknown fields of an entry it understands,
 //! or of the file, survive its rewrite.
 use indexmap::IndexSet;
+use orq_agent_host_support_1::agent_host::store::files::atomic_write_file;
 use orq_config_3::config_pkg::{AGENT_HOST_REGISTRY_ENTRY_SCHEMA, AGENT_HOST_REGISTRY_SCHEMA, AgentHostRegistry, AgentHostRegistryEntry};
-use rt::path::dirname;
 use rt::{Error, ErrorClass, fs, json};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::cell::Cell;
 
 /// The registry file as read, and as handed back to be written.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -98,13 +97,13 @@ pub async fn write_host_registry(path: &str, registry: &HostRegistryFile) -> rt:
     if !pending.is_empty() {
         file.insert("pendingAdoptions".into(), pending.into());
     }
-    write_atomic(path, format!("{}\n", json::stringify_pretty(&file, 2))).await
+    atomic_write_file(path, &format!("{}\n", json::stringify_pretty(&file, 2)), None).await
 }
 
 /// The `{ "threadIds": string[] }` file a host boots with, naming every thread another live host owns. Sorted,
 /// without duplicates. Atomic and 0600, like the token beside it.
 pub async fn write_foreign_threads(path: &str, thread_ids: impl IntoIterator<Item = String>) -> rt::Result<()> {
-    write_atomic(path, format!("{}\n", json::stringify(&serde_json::json!({ "threadIds": sorted_set(thread_ids) })))).await
+    atomic_write_file(path, &format!("{}\n", json::stringify(&serde_json::json!({ "threadIds": sorted_set(thread_ids) }))), None).await
 }
 
 /// The highest generation any registry record names, parsed or not: a generation a newer daemon recorded is never handed out
@@ -128,20 +127,6 @@ fn sorted_set(list: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut list: Vec<String> = list.into_iter().collect::<IndexSet<_>>().into_iter().collect();
     rt::sort::sort(&mut list);
     list
-}
-
-thread_local! {
-    static TMP_COUNTER: Cell<u64> = const { Cell::new(0) };
-}
-
-async fn write_atomic(path: &str, content: String) -> rt::Result<()> {
-    fs::mkdir(&dirname(path), fs::MkdirOptions::RECURSIVE).await?;
-    let counter = TMP_COUNTER.get() + 1;
-    TMP_COUNTER.set(counter);
-    let tmp = format!("{path}.{}.{counter}.tmp", rt::process::pid());
-    fs::write_file_with(&tmp, content, fs::WriteFileOptions::default().mode(0o600)).await?;
-    let _ = fs::chmod(&tmp, 0o600).await;
-    fs::rename(&tmp, path).await
 }
 
 #[cfg(test)]

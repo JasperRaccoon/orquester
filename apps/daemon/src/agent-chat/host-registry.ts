@@ -10,13 +10,14 @@
  * or of the file, survive its rewrite.
  */
 
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
 import {
   agentHostRegistryEntrySchema,
   agentHostRegistrySchema,
   type AgentHostRegistryEntry
 } from "@orquester/config";
+
+import { atomicWriteFile } from "../agent-host/store/files.ts";
 
 export interface HostRegistryFile {
   /** The entries this daemon understands, one per generation (the first of duplicates wins). */
@@ -80,7 +81,7 @@ export async function readHostRegistry(path: string): Promise<HostRegistryFile |
 export async function writeHostRegistry(path: string, registry: HostRegistryFile): Promise<void> {
   const hosts = [...[...registry.entries].sort((a, b) => a.generation - b.generation), ...registry.unparsed];
   const pending = [...new Set(registry.pendingAdoptions ?? [])].sort();
-  await writeAtomic(
+  await atomicWriteFile(
     path,
     `${JSON.stringify({ ...registry.extra, hosts, ...(pending.length > 0 ? { pendingAdoptions: pending } : {}) }, null, 2)}\n`
   );
@@ -91,7 +92,7 @@ export async function writeHostRegistry(path: string, registry: HostRegistryFile
  * live host owns. Atomic and 0600, like the token beside it.
  */
 export async function writeForeignThreads(path: string, threadIds: Iterable<string>): Promise<void> {
-  await writeAtomic(path, `${JSON.stringify({ threadIds: [...new Set(threadIds)].sort() })}\n`);
+  await atomicWriteFile(path, `${JSON.stringify({ threadIds: [...new Set(threadIds)].sort() })}\n`);
 }
 
 /**
@@ -108,15 +109,4 @@ export function highestRecordedGeneration(registry: HostRegistryFile): number {
     }
   }
   return highest;
-}
-
-let tmpCounter = 0;
-
-async function writeAtomic(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  tmpCounter += 1;
-  const tmp = `${path}.${process.pid}.${tmpCounter}.tmp`;
-  await writeFile(tmp, content, { encoding: "utf8", mode: 0o600 });
-  await chmod(tmp, 0o600).catch(() => undefined);
-  await rename(tmp, path);
 }
