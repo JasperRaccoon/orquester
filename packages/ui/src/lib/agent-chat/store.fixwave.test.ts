@@ -9,13 +9,7 @@ async function loadPage(): Promise<void> {
 }
 beforeEach(loadPage);
 afterEach(async () => { await page.dispose(); });
-/**
- * Regressions of the per-thread store.
- *
- * Each block fails without the matching fix.
- * Kept beside `store.test.ts` rather than inside it so the reviewer's
- * reproduction and the pre-existing coverage stay legible apart.
- */
+/** The thread store: queue flushing at tool boundaries, and reading back a plan the wire cut. */
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -43,15 +37,15 @@ function fakeTransport(): {
 } {
   const posted: Posted[] = [];
   const itemReads: string[] = [];
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
   let readItem: (itemId: string) => Promise<ThreadItemResponse> = async () => {
     throw new Error("unused");
   };
 
   const transport: AgentChatTransport = {
     stream(_sessionId, _options, handlers) {
-      onFrame = handlers.onFrame;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => {}, close: () => {} };
+      onFrames = handlers.onFrames;
+      return { lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} };
     },
     async command(_sessionId, name, body) {
       posted.push({ name, body: body as unknown as Record<string, unknown> });
@@ -98,7 +92,7 @@ function fakeTransport(): {
     transport,
     posted,
     itemReads,
-    push: (frame) => onFrame?.(frame),
+    push: (frame) => onFrames?.([frame]),
     onReadItem: (answer) => {
       readItem = answer;
     }
