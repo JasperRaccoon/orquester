@@ -81,11 +81,17 @@ export async function enablePush(api: ApiClient): Promise<PushSubscription> {
     throw new Error("Push subscription is missing encryption keys.");
   }
 
-  await api.pushSubscribe({
-    endpoint: subscription.endpoint,
-    keys: { p256dh, auth },
-    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined
-  });
+  try {
+    await api.pushSubscribe({
+      endpoint: subscription.endpoint,
+      keys: { p256dh, auth },
+      userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined
+    });
+  } catch (error) {
+    // A subscription the daemon does not know would read as "on" and never be notified.
+    await subscription.unsubscribe().catch(() => undefined);
+    throw error;
+  }
 
   return subscription;
 }
