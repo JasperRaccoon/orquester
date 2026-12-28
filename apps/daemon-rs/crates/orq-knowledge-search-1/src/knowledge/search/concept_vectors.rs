@@ -205,11 +205,11 @@ impl ConceptVectors {
     }
 
     /// The open cache of the embedder's model (another model's cache is flushed and replaced).
-    async fn cache_for(&self, embedder: &Rc<dyn KnowledgeEmbedder>) -> Result<Rc<VectorCache>> {
+    async fn cache_for(&self, embedder: &Rc<dyn KnowledgeEmbedder>) -> Rc<VectorCache> {
         let open = self.cache.borrow().clone();
         if let Some(cache) = open {
             if cache.model_id() == embedder.model_id() && cache.dimensions() == embedder.dimensions() {
-                return Ok(cache);
+                return cache;
             }
             let _ = cache.flush().await;
         }
@@ -222,9 +222,9 @@ impl ConceptVectors {
             input: CONCEPT_EMBEDDING_INPUT_VERSION.to_owned(),
             logger: Some(self.logger.clone()),
         })
-        .await?;
+        .await;
         *self.cache.borrow_mut() = Some(cache.clone());
-        Ok(cache)
+        cache
     }
 
     fn is_current(&self, embedder: &Rc<dyn KnowledgeEmbedder>) -> bool {
@@ -237,7 +237,7 @@ impl ConceptVectors {
         let (Some(embedder), Some(concepts)) = (embedder, concepts) else { return Ok(()) };
         // What follows never runs inside the caller of `update`, even with everything cached.
         after_microtasks(1).await;
-        let cache = self.cache_for(&embedder).await?;
+        let cache = self.cache_for(&embedder).await;
         let mut vectors: IndexMap<String, Rc<[f32]>> = IndexMap::new();
         // By cache key: concepts sharing a text are embedded once.
         let mut missing: IndexMap<String, MissingText> = IndexMap::new();

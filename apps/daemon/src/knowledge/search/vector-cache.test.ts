@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -63,6 +63,31 @@ test("rows survive a reopen; an interrupted append past the manifest is cut off"
   assert.deepEqual([...again.get(H2)!], [...rows(1, 20)]);
   assert.equal((await stat(join(path, bin))).size, 3 * 4 * 4);
   assert.equal(again.get(H3), null);
+});
+
+test("rows whose write failed stay readable, and the bytes it left never shift the rows after them", async (t) => {
+  const path = await dir(t);
+  const logger = silentLogger();
+  const cache = await open(path, "m", logger);
+  await cache.put(H1, rows(1, 1));
+  await cache.flush();
+  const bin = join(path, (await readdir(path)).find((n) => n.endsWith(".bin"))!);
+  await rename(bin, `${bin}.aside`);
+  await mkdir(bin); // nothing can be appended to a directory
+  await cache.put(H2, rows(1, 2));
+  await cache.put(H3, rows(1, 3));
+  assert.deepEqual([...cache.get(H2)!], [...rows(1, 2)]);
+  assert.equal(logger.lines.length, 1, "logged once while it keeps failing");
+  await rmdir(bin);
+  await rename(`${bin}.aside`, bin);
+  await appendFile(bin, Buffer.alloc(6)); // what a full disk took of the failed append
+  const H4 = "4".repeat(64);
+  await cache.put(H4, rows(1, 4));
+  await cache.flush();
+  const again = await open(path);
+  assert.deepEqual([...again.get(H1)!], [...rows(1, 1)]);
+  assert.equal(again.get(H2), null);
+  assert.deepEqual([...again.get(H4)!], [...rows(1, 4)]);
 });
 
 test("rows put but not flushed are dropped on reopen (the manifest is the truth)", async (t) => {

@@ -73,8 +73,7 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
   private changes = 0;
 
   private cache: VectorCache | null = null;
-  /** The cache being opened, and the embedder it is opened for. */
-  private cacheOpening: { embedder: KnowledgeEmbedder; done: Promise<VectorCache> } | null = null;
+  private cacheOpening: Promise<void> | null = null;
   private failedEmbedder: KnowledgeEmbedder | null = null;
   private backfilledModel: string | null = null;
   private readonly embedQueue: string[] = [];
@@ -185,13 +184,9 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
   async loadCached(): Promise<void> {
     const embedder = this.usableEmbedder();
     if (!embedder || this.stopped) return;
-    try {
-      const cache = await this.cacheFor(embedder);
-      if (!cache || !this.isCurrent(embedder, cache)) return;
-      for (const doc of this.docs.values()) this.attachCached(doc, cache, embedder);
-    } catch (error) {
-      this.logger.warn(`knowledge: the embedding cache could not be read (${(error as Error).message})`);
-    }
+    const cache = await this.cacheFor(embedder);
+    if (!cache || !this.isCurrent(embedder, cache)) return;
+    for (const doc of this.docs.values()) this.attachCached(doc, cache, embedder);
   }
 
   /**
@@ -336,6 +331,8 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
   }
 
   private embedderFailed(embedder: KnowledgeEmbedder, error: unknown): void {
+    // A replaced embedder (released by its source) failing is no news about the current one.
+    if (this.embedders.current() !== embedder) return;
     if (this.failedEmbedder !== embedder) {
       this.logger.warn(`knowledge: embeddings are unavailable, searching by text only (${(error as Error).message ?? String(error)})`);
       this.changes += 1;
@@ -363,14 +360,13 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
       if (this.cache && this.cacheMatches(this.cache, embedder)) return this.cache;
       const opening = this.cacheOpening;
       if (opening) {
-        // Another model's cache is being opened: wait for it, then look again.
-        if (opening.embedder !== embedder) await opening.done.catch(() => undefined);
-        else await opening.done;
+        // Maybe another model's: look again once it is open.
+        await opening;
         continue;
       }
       const done = (async () => {
         await this.cache?.flush().catch(() => undefined);
-        const cache = await VectorCache.open({
+        this.cache = await VectorCache.open({
           dir: this.indexDir,
           modelId: embedder.modelId,
           dimensions: embedder.dimensions,
@@ -378,12 +374,10 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
           input: EMBEDDING_INPUT_VERSION,
           logger: this.logger
         });
-        this.cache = cache;
-        return cache;
       })().finally(() => {
-        if (this.cacheOpening?.done === done) this.cacheOpening = null;
+        if (this.cacheOpening === done) this.cacheOpening = null;
       });
-      this.cacheOpening = { embedder, done };
+      this.cacheOpening = done;
     }
   }
 
@@ -486,13 +480,12 @@ export class InProcessVectorIndex implements KnowledgeVectorIndex {
           }
           sinceFlush += todo.length;
           if (sinceFlush >= FLUSH_EVERY && this.isCurrent(embedder, cache)) {
-            await cache.flush();
+            await cache.flush().catch(() => undefined);
             sinceFlush = 0;
           }
         }
       } catch (error) {
-        // A replaced embedder (released by its source) failing is no news about the current one.
-        if (this.embedders.current() === embedder) this.embedderFailed(embedder, error);
+        this.embedderFailed(embedder, error);
       } finally {
         this.release(ids);
       }
