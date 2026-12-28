@@ -38,7 +38,6 @@ pub struct CodexSendTurnInput {
     pub attachments: Vec<AttachmentRef>,
     pub model_selection: Option<ModelSelection>,
     pub interaction_mode: InteractionMode,
-    pub continuation: Option<bool>,
 }
 impl CodexSendTurnInput {
     /// A turn of `input` alone, in the default mode.
@@ -48,7 +47,6 @@ impl CodexSendTurnInput {
             attachments: Vec::new(),
             model_selection: None,
             interaction_mode: InteractionMode::Default,
-            continuation: None,
         }
     }
 }
