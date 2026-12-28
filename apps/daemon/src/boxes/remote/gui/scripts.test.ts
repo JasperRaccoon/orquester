@@ -134,12 +134,12 @@ test("a script run through sudo ends with everything it started when its runner 
   const exits = run('[ "$1" = arg ] && exit 3');
   assert.deepEqual(await once(exits, "close"), [3, null], "arguments and exit status pass through");
 
-  const child = run("echo started; sleep 20; echo finished");
+  const child = run("echo started; (sleep 3; echo survived); exit 0");
   let out = "";
   child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
   await once(child.stdout, "data");
   child.kill("SIGTERM");
-  // stdout closes only once nothing the script started holds it any more.
+  // stdout closes only once nothing the script started holds it: a surviving subshell would have printed by then.
   await once(child, "close");
   assert.equal(out, "started\n");
 });

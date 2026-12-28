@@ -1,9 +1,9 @@
 /**
  * The POSIX shell scripts that install the desktop stack and Google Chrome in a Linux box, and the
  * one that checks whether Chrome's sandbox starts there. The install scripts expect to run as root
- * (the installer runs them through {@link sudoRunnerScript} for a sudoer); every line they print is a progress line
- * for the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a required step
- * failed, 4 the box cannot have it (architecture). Pure: the installer runs them.
+ * (the installer runs them through {@link sudoRunnerScript} for a sudoer); every line they print is
+ * a progress line for the tab, so they `say` what they are about to do. Exit codes: 0 done, 3 a
+ * required step failed, 4 the box cannot have it (architecture). Pure: the installer runs them.
  */
 
 import { shQuote } from "../../service/box-exec.ts";

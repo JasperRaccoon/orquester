@@ -157,13 +157,13 @@ async fn a_stopped_sudo_runner_ends_what_it_started() {
     let status = run(r#"[ "$1" = arg ] && exit 3"#).close_event().await.unwrap();
     assert_eq!(status.code, Some(3), "arguments and exit status pass through");
 
-    let child = run("echo started; sleep 20; echo finished");
+    let child = run("echo started; (sleep 3; echo survived); exit 0");
     let closed = child.close_event();
     let output = rt::readline::create_interface(&child.stdout());
     let mut lines = output.lines();
     assert_eq!(lines.next().await.unwrap().unwrap(), "started");
     child.kill(SIGTERM);
-    // stdout closes only once nothing the script started holds it any more.
+    // stdout closes only once nothing the script started holds it: a surviving subshell would have printed by then.
     closed.await.unwrap();
     assert!(lines.next().await.is_none());
 }
