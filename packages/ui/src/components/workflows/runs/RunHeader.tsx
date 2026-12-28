@@ -33,8 +33,6 @@ export interface RunHeaderProps {
   now: number;
   actions: RunActionsState;
   variant?: RunsVariant;
-  /** Name the workflow in the title (a view outside its editor tab). */
-  showWorkflowName?: boolean;
   /** Take the user to the decision the run waits on; omitted while it is already on screen. */
   onDecide?: () => void;
   /** The decision itself, where it is the first thing to do (a phone): above the other actions. */
@@ -71,7 +69,6 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
   now,
   actions,
   variant = "docked",
-  showWorkflowName = false,
   onDecide,
   decision,
   aside,
@@ -91,7 +88,6 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
   const buttonClass = cn("whitespace-nowrap", sheet && "h-10 flex-1 basis-[calc(50%-0.25rem)] text-ui");
   const spinner = <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" />;
   const facts: React.ReactNode[] = [
-    ...(showWorkflowName ? [<span key="workflow">{run.workflowName}</span>] : []),
     <span key="trigger">{startedByText(run)}</span>,
     <span key="started" title={started}>
       {run.startedAt ? "Started" : "Queued"} {formatClock(started, now)}

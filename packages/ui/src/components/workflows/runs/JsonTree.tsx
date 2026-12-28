@@ -37,8 +37,6 @@ export interface JsonTreeProps {
   /** The root row's label (`output`, `input`). */
   rootLabel?: string;
   variant?: RunsVariant;
-  /** Levels open by default below the root (small containers only). Default 1. */
-  expandDepth?: number;
   className?: string;
 }
 
@@ -112,7 +110,6 @@ interface RowProps {
   keys: readonly (string | number)[];
   depth: number;
   sheet: boolean;
-  expandDepth: number;
   selectedPath: string | null;
   onSelect: (keys: readonly (string | number)[]) => void;
   toggled: ReadonlySet<string>;
@@ -124,11 +121,11 @@ interface RowProps {
 }
 
 const Row: React.FC<RowProps> = (props) => {
-  const { entry, keys, depth, sheet, expandDepth, selectedPath, toggled } = props;
+  const { entry, keys, depth, sheet, selectedPath, toggled } = props;
   const container = isJsonContainer(entry.value);
   const longString = isLongString(entry.value);
   const openable = container || longString;
-  const byDefault = container && jsonDefaultExpanded(depth, entry.value, expandDepth);
+  const byDefault = container && jsonDefaultExpanded(depth, entry.value);
   const open = openable && (toggled.has(entry.path) ? !byDefault : byDefault);
   const selected = selectedPath === entry.path;
   const count = jsonChildCount(entry.value);
@@ -245,7 +242,6 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
   rootPath = "",
   rootLabel = "value",
   variant = "docked",
-  expandDepth = 1,
   className
 }) => {
   const sheet = variant === "sheet";
@@ -298,7 +294,6 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
           keys={ROOT_KEYS}
           depth={0}
           sheet={sheet}
-          expandDepth={expandDepth}
           selectedPath={selectedEntry?.path ?? null}
           onSelect={setSelected}
           toggled={toggled}

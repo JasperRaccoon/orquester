@@ -140,18 +140,9 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   const logs = type === "code" || type === "shell";
   const runOver = entry.summary.status !== "queued" && entry.summary.status !== "running";
 
-  const [tab, setTab] = useState<BlockDetailsTab>(() => initialTab ?? defaultBlockTab(block, type));
+  const [tab, setTab] = useState<BlockDetailsTab>(() => initialTab ?? defaultBlockTab(latest, type));
   const [full, setFull] = useState<FullOutput>({ status: "idle" });
   const [sessionNote, setSessionNote] = useState<string | null>(null);
-
-  // Another block (or run): start fresh on its own default tab.
-  useEffect(() => {
-    setTab(initialTab ?? defaultBlockTab(entry.blocks[nodeId], type));
-    setFull({ status: "idle" });
-    setSessionNote(null);
-    // The block's state is read once per selection, not on every live update.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, nodeId]);
 
   // A retried block's new attempt (or another pass) has another output: a loaded whole one is stale.
   const attempt = block?.attempt ?? 0;

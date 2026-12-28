@@ -153,10 +153,10 @@ export function jsonCopyText(value: unknown): string {
 }
 
 /** Open by default: the root and — when small — its first level. */
-export function jsonDefaultExpanded(depth: number, value: unknown, maxDepth = 1): boolean {
+export function jsonDefaultExpanded(depth: number, value: unknown): boolean {
   if (!isJsonContainer(value)) return false;
   if (depth === 0) return true;
-  return depth <= maxDepth && jsonChildCount(value) <= 20;
+  return depth === 1 && jsonChildCount(value) <= 20;
 }
 
 /** Strings longer than this show their head and a "Show all" (a 2 MiB agent reply must not freeze the view). */
