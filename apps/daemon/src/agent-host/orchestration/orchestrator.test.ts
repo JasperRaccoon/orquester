@@ -1065,6 +1065,51 @@ describe("orchestrator — compaction", () => {
     });
   }
 
+  it("a stop that comes before the compaction's turn has opened interrupts that turn", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
+    await host.settle();
+    await host.orchestrator.ingestionSink(threadId, [
+      {
+        eventId: "settle",
+        threadId,
+        type: "thread.session-set",
+        payload: { session: { status: "ready", activeTurnId: null } },
+        occurredAt: host.clock.nowIso(),
+        commandId: null,
+        causationEventId: null,
+        metadata: {}
+      }
+    ]);
+    let asked: () => void = () => undefined;
+    const compacting = new Promise<void>((resolve) => (asked = resolve));
+    let open: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    // Answers as its turn begins, the way a slash command does.
+    host.adapter.compact = async (id: string) => {
+      asked();
+      await opened;
+      await host.adapter.sendTurn({ threadId: id, input: "/compact", attachments: [], interactionMode: "default" });
+    };
+    const interruptTurn = host.adapter.interruptTurn.bind(host.adapter);
+    host.adapter.interruptTurn = async (id: string, turnId?: string) => {
+      await interruptTurn(id, turnId);
+      open();
+    };
+
+    await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
+    await compacting;
+    await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
+    await host.settle();
+
+    assert.deepEqual(
+      host.adapter.calls.filter((call) => call.kind === "interruptTurn").map((call) => call.detail),
+      [null, "turn-2"]
+    );
+    await host.stop();
+  });
+
   it("a stop that comes before the provider was asked to compact leaves it unasked", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();

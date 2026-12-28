@@ -3080,8 +3080,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   const drainQueuedTurns = async (runtime: ThreadRuntime): Promise<void> => {
-    // Ordered replay, one awaited at a time (*T3: `ProviderCommandReactor.ts:327-370`*).
-    while (runtime.queuedTurns.length > 0 && runtime.compacting === null) {
+    // Ordered replay, one awaited at a time (*T3: `ProviderCommandReactor.ts:327-370`*). A thread
+    // deleted during its compaction sends nothing.
+    while (runtime.queuedTurns.length > 0 && runtime.compacting === null && servesRuntime(runtime)) {
       const turn = runtime.queuedTurns.shift();
       if (!turn) break;
       await sendTurnEffect(runtime, turn);
@@ -3122,26 +3123,34 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     runtime: ThreadRuntime,
     compaction: RunningCompaction
   ): Promise<void> => {
-    if (compaction.stopped) {
-      // The provider is asked nothing, so no frame of its own settles the `starting`
-      // that `ensureSession` persisted.
-      const session = currentSession(runtime);
-      if (session.status === "starting") {
-        await persistSession(runtime, { ...session, status: "ready" });
+    if (!compaction.stopped) {
+      const adapter = adapterFor(requireHead(runtime).adapter);
+      const compacting = adapter.compact(runtime.id);
+      compaction.asked.resolve();
+      try {
+        await compacting;
+      } catch (error) {
+        if (!compaction.stopped) throw error;
+        // How the provider reports the Stop, not a failure of the compaction.
+        logger.info("agent-host: a stopped compaction ended", {
+          threadId: runtime.id,
+          error: describeFailure(error)
+        });
       }
-      return;
+      if (!compaction.stopped) return;
+      // Codex, Grok and Antigravity answer once the compaction's turn has begun, so it may
+      // have opened after the Stop looked for a turn to interrupt.
+      await compaction.stops.drain();
+      const session = adapter.listSessions().find((entry) => entry.threadId === runtime.id);
+      if (session?.activeTurnId !== undefined) {
+        await interruptTurnNow(runtime, adapter, session.activeTurnId);
+        return;
+      }
     }
-    const compacting = adapterFor(requireHead(runtime).adapter).compact(runtime.id);
-    compaction.asked.resolve();
-    try {
-      await compacting;
-    } catch (error) {
-      if (!compaction.stopped) throw error;
-      // How the provider reports the Stop, not a failure of the compaction.
-      logger.info("agent-host: a stopped compaction ended", {
-        threadId: runtime.id,
-        error: describeFailure(error)
-      });
+    // No turn runs, so no frame of the provider settles the `starting` that `ensureSession` persisted.
+    const session = currentSession(runtime);
+    if (session.status === "starting") {
+      await persistSession(runtime, { ...session, status: "ready" });
     }
   };
 
