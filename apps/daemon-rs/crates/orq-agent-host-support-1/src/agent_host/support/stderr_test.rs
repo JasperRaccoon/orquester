@@ -50,8 +50,14 @@ fn redaction_collapses_a_percent_encoded_home_in_either_hex_case() {
 fn redaction_masks_auth_headers_bearer_values_and_token_shapes() {
     assert_eq!(redact("Authorization: Bearer abc.def-ghi"), "Authorization: [redacted]");
     assert_eq!(redact("x-api-key=supersecretvalue"), "x-api-key=[redacted]");
-    assert_eq!(redact(r#"{"x-api-key":"0123456789abcdef"}"#), r#"{"x-api-key":[redacted]"#);
-    assert_eq!(redact(r#"{\"authorization\": \"Basic dXNlcjpwYXNz\"}"#), r#"{\"authorization\": [redacted]"#);
+    assert_eq!(
+        redact(r#"{"authorization":"Digest name=\"u\", nonce=\"n\"","msg":"invalid api key"}"#),
+        r#"{"authorization":[redacted],"msg":"invalid api key"}"#
+    );
+    assert_eq!(redact(r#"{\"x-api-key\": \"0123456789abcdef\"}"#), r#"{\"x-api-key\": [redacted]}"#);
+    // No closing quote, or no string: the rest of the line goes.
+    assert_eq!(redact(r#"{"authorization":"Basic dXNl"#), r#"{"authorization":[redacted]"#);
+    assert_eq!(redact(r#"{"authorization":["Basic dXNl"]}"#), r#"{"authorization":[redacted]"#);
     assert_eq!(redact("used sk-abcdefghijklmnop and ghp_ABCDEFGHIJKLMNOPQR"), "used [redacted] and [redacted]");
     assert_eq!(redact("token xoxb-1234567890ab"), "token [redacted]");
     // A bare prefix in prose is not a credential and must survive.

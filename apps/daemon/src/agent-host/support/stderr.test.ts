@@ -41,8 +41,14 @@ test("redaction masks auth headers, bearer values and token shapes", () => {
     "Authorization: [redacted]"
   );
   assert.equal(redactStderr("x-api-key=supersecretvalue"), "x-api-key=[redacted]");
-  assert.equal(redactStderr('{"x-api-key":"0123456789abcdef"}'), '{"x-api-key":[redacted]');
-  assert.equal(redactStderr('{\\"authorization\\": \\"Basic dXNlcjpwYXNz\\"}'), '{\\"authorization\\": [redacted]');
+  assert.equal(
+    redactStderr('{"authorization":"Digest name=\\"u\\", nonce=\\"n\\"","msg":"invalid api key"}'),
+    '{"authorization":[redacted],"msg":"invalid api key"}'
+  );
+  assert.equal(redactStderr('{\\"x-api-key\\": \\"0123456789abcdef\\"}'), '{\\"x-api-key\\": [redacted]}');
+  // No closing quote, or no string: the rest of the line goes.
+  assert.equal(redactStderr('{"authorization":"Basic dXNl'), '{"authorization":[redacted]');
+  assert.equal(redactStderr('{"authorization":["Basic dXNl"]}'), '{"authorization":[redacted]');
   assert.equal(
     redactStderr("used sk-abcdefghijklmnop and ghp_ABCDEFGHIJKLMNOPQR"),
     "used [redacted] and [redacted]"

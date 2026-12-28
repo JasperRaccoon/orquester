@@ -100,9 +100,13 @@ pub fn redact_stderr(value: &str, options: RedactOptions<'_>) -> String {
 
     // A device-pairing URL is a bearer credential: anyone who opens it completes the sign-in.
     out = rt::re!(r"https?:\/\/[^\s]*\/pair#[^\s]*", "gi").replace(&out, "[pairing-url]");
-    // The whole header value, spaces included, without consuming the next line. The key may be quoted (JSON, also escaped inside
-    // a string).
-    out = rt::re!(r#"\b(authorization|x-api-key|proxy-authorization)\b(\\*["']?\s*[:=]\s*)\S.*$"#, "gim").replace(&out, "$1$2[redacted]");
+    // The whole header value, spaces included, without consuming the next line. In JSON, also escaped inside a string, only the
+    // quoted value goes: the line's message may follow it.
+    out = rt::re!(
+        r#"\b(authorization|x-api-key|proxy-authorization)\b(?:(\\*["'])(\s*:\s*)\2.*?(?<!\\)\2|(\\*["']?\s*[:=]\s*)\S.*$)"#,
+        "gim"
+    )
+    .replace(&out, "$1$2$3$4[redacted]");
     out = rt::re!(r"\bBearer\s+[A-Za-z0-9._~+/-]+=*", "gi").replace(&out, "Bearer [redacted]");
     // The length floors keep a bare `sk-` or a prose "ghp_" from being masked.
     out = rt::re!(r"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[abprs]-[A-Za-z0-9-]{8,})", "g").replace(&out, "[redacted]");

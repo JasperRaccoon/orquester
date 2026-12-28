@@ -52,10 +52,11 @@ export function stripAnsi(value: string): string {
  */
 const PAIRING_URL_RE = /https?:\/\/[^\s]*\/pair#[^\s]*/gi;
 /**
- * Mask the whole header value, including spaces, without consuming the next line. The key may be
- * quoted (JSON, also escaped inside a string).
+ * Mask the whole header value, including spaces, without consuming the next line. In JSON, also
+ * escaped inside a string, only the quoted value goes: the line's message may follow it.
  */
-const AUTH_HEADER_RE = /\b(authorization|x-api-key|proxy-authorization)\b(\\*["']?\s*[:=]\s*)\S.*$/gim;
+const AUTH_HEADER_RE =
+  /\b(authorization|x-api-key|proxy-authorization)\b(?:(\\*["'])(\s*:\s*)\2.*?(?<!\\)\2|(\\*["']?\s*[:=]\s*)\S.*$)/gim;
 const BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
 /**
  * `sk-`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, and Slack's `xox?-` shapes. The
@@ -139,7 +140,7 @@ export function redactStderr(value: string, options: RedactOptions = {}): string
   }
 
   out = out.replace(PAIRING_URL_RE, "[pairing-url]");
-  out = out.replace(AUTH_HEADER_RE, (_m, key: string, sep: string) => `${key}${sep}[redacted]`);
+  out = out.replace(AUTH_HEADER_RE, "$1$2$3$4[redacted]");
   out = out.replace(BEARER_RE, "Bearer [redacted]");
   out = out.replace(TOKEN_SHAPE_RE, "[redacted]");
   // Exact host-injected secrets last, so a value that also matched a shape
