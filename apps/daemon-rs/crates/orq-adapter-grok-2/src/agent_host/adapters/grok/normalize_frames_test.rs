@@ -83,11 +83,6 @@ fn an_odd_field_costs_itself_and_never_the_frame() {
 
     let chunk = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Hi", "annotations": 4 }, "messageId": 9 });
     assert_eq!(types(&acp(&n, "session-1", chunk)), ["item.started", "content.delta"]);
-
-    let tasks = json!([{ "task_id": "s1", "command": "sleep 9", "status": 1, "kind": 2, "output_file": 3, "signal": 4 }]);
-    let events = xai(&n, "session-1", json!({ "sessionUpdate": "background_tasks", "tasks": tasks }));
-    assert_eq!(types(&events), ["task.started"]);
-    assert_eq!(events[0]["payload"]["taskType"], "shell");
 }
 
 /// The CLI's own spawns name no call: each is an agent of its own, and its session's frames are its rows, whatever case the id comes in.

@@ -292,19 +292,35 @@ function reviveShell(
   state.endedTasks.delete(track.taskId.toLowerCase());
   const revived: BackgroundTrack = { ...track, status, revived: true };
   state.tasks.set(track.taskId, revived);
-  return [
-    event(
-      state,
-      "task.started",
-      {
-        ...shellLinkage(track.taskId, revived),
-        description: revived.description ?? revived.command,
-        ...(revived.outputFile === undefined ? {} : { outputFile: revived.outputFile })
-      },
-      revived.turnId,
-      raw
-    )
-  ];
+  return [shellStarted(state, revived, raw)];
+}
+
+/** A shell's or monitor's start row. */
+function shellStarted(state: GrokNormalizerState, track: BackgroundTrack, raw?: RuntimeEventRaw): RuntimeEvent {
+  const payload = {
+    ...shellLinkage(track.taskId, track),
+    description: track.description ?? track.command,
+    ...(track.outputFile === undefined ? {} : { outputFile: track.outputFile })
+  };
+  return event(state, "task.started", payload, track.turnId, raw);
+}
+
+/** A shell's or monitor's progress row, described by its title. */
+function shellProgress(
+  state: GrokNormalizerState,
+  track: BackgroundTrack,
+  summary: string | undefined,
+  status: RuntimeTaskStatus | undefined,
+  raw?: RuntimeEventRaw
+): RuntimeEvent {
+  const linkage = shellLinkage(track.taskId, track);
+  const payload = {
+    ...linkage,
+    description: linkage.title,
+    ...(summary === undefined ? {} : { summary }),
+    ...(status === undefined ? {} : { status })
+  };
+  return event(state, "task.progress", payload, track.turnId, raw);
 }
 
 /**
@@ -323,39 +339,13 @@ function reviveShell(
  */
 export function orphanAgentTasks(state: GrokNormalizerState, agentTaskId: string): RuntimeEvent[] {
   const events: RuntimeEvent[] = [];
-  for (const [taskId, task] of state.tasks) {
+  for (const task of state.tasks.values()) {
     if (task.scope.owner !== agentTaskId || task.ownerEnded === true) {
       continue;
     }
     task.ownerEnded = true;
-    const linkage = shellLinkage(taskId, task);
-    if (task.revived === true) {
-      events.push(
-        event(
-          state,
-          "task.started",
-          {
-            ...linkage,
-            description: task.description ?? task.command,
-            ...(task.outputFile === undefined ? {} : { outputFile: task.outputFile })
-          },
-          task.turnId
-        )
-      );
-      continue;
-    }
     events.push(
-      event(
-        state,
-        "task.progress",
-        {
-          ...linkage,
-          description: linkage.title,
-          ...(task.lastLine === undefined ? {} : { summary: task.lastLine }),
-          status: task.status
-        },
-        task.turnId
-      )
+      task.revived === true ? shellStarted(state, task) : shellProgress(state, task, task.lastLine, task.status)
     );
   }
   return events;
@@ -391,8 +381,9 @@ export function foldBackgroundTasks(
   const events: RuntimeEvent[] = [];
   const seen = new Set<string>();
   const listedSubagents = new Set<string>();
-  for (const task of tasks) {
-    if (typeof task.task_id !== "string" || task.task_id.length === 0) {
+  for (const entry of tasks) {
+    const task = listedTask(entry);
+    if (task === undefined) {
       continue;
     }
     seen.add(task.task_id);
@@ -415,6 +406,11 @@ export function foldBackgroundTasks(
     const reported = shellReport(state, task.task_id, status, raw);
     if (reported !== undefined) {
       events.push(...reported);
+      continue;
+    }
+    if (isEndedTaskStatus(status)) {
+      // Finished before this session knew it, or its end forgotten since: nothing to start.
+      rememberEndedTask(state, task.task_id, "cli");
       continue;
     }
     events.push(
@@ -451,6 +447,30 @@ export function foldBackgroundTasks(
     }
   }
   return events;
+}
+
+/**
+ * A snapshot's entry, its text fields read as strings: the frame is only cast, and an odd field
+ * costs itself, never the listing. `undefined` for one that names no task.
+ */
+function listedTask(entry: unknown): XaiBackgroundTask | undefined {
+  const task = asRecord(entry);
+  const text = (key: keyof XaiBackgroundTask): string | undefined => {
+    const value = task?.[key];
+    return typeof value === "string" ? value : undefined;
+  };
+  const taskId = text("task_id");
+  if (taskId === undefined || taskId.length === 0) {
+    return undefined;
+  }
+  return {
+    task_id: taskId,
+    command: text("command") ?? "",
+    kind: text("kind") ?? "",
+    status: text("status") ?? "",
+    description: text("description"),
+    output_file: text("output_file")
+  };
 }
 
 /**
@@ -554,19 +574,7 @@ function startBackgroundTask(
 ): RuntimeEvent[] {
   const track: BackgroundTrack = { ...fields, turnId: state.deps.activeTurnId() };
   state.tasks.set(fields.taskId, track);
-  return [
-    event(
-      state,
-      "task.started",
-      {
-        ...shellLinkage(fields.taskId, track),
-        description: track.description ?? track.command,
-        ...(track.outputFile === undefined ? {} : { outputFile: track.outputFile })
-      },
-      track.turnId,
-      raw
-    )
-  ];
+  return [shellStarted(state, track, raw)];
 }
 
 /**
@@ -721,21 +729,7 @@ export function monitorEvent(
   if (line !== undefined) {
     track.lastLine = line;
   }
-  const linkage = shellLinkage(taskId, track);
-  return [
-    event(
-      state,
-      "task.progress",
-      {
-        ...linkage,
-        description: linkage.title,
-        ...(track.lastLine === undefined ? {} : { summary: track.lastLine }),
-        ...(track.revived === true ? {} : { status: "running" })
-      },
-      track.turnId,
-      raw
-    )
-  ];
+  return [shellProgress(state, track, track.lastLine, track.revived === true ? undefined : "running", raw)];
 }
 
 /**
@@ -796,9 +790,6 @@ export function backgroundFromToolCall(
   const taskId = record["task_id"] ?? record["taskId"];
   const command = record["command"];
   if (typeof taskId !== "string" || taskId.length === 0 || typeof command !== "string") {
-    return [];
-  }
-  if (state.tasks.has(taskId)) {
     return [];
   }
   return taskBackgrounded(
@@ -887,20 +878,7 @@ function taskAnswers(
 function backgroundTaskRunning(state: GrokNormalizerState, id: string, raw: RuntimeEventRaw): RuntimeEvent[] {
   const shell = state.tasks.get(id);
   if (shell !== undefined) {
-    const linkage = shellLinkage(id, shell);
-    return [
-      event(
-        state,
-        "task.progress",
-        {
-          ...linkage,
-          description: linkage.title,
-          ...(shell.revived === true ? {} : { status: "running" })
-        },
-        shell.turnId,
-        raw
-      )
-    ];
+    return [shellProgress(state, shell, undefined, shell.revived === true ? undefined : "running", raw)];
   }
   // A child whose join still waits is decided before its agent is read.
   const decided = joinHeldSpawn(state, id);
@@ -1015,8 +993,8 @@ export function shellLinkage(
 }
 
 /** `killed`→`cancelled`, `paused`→`idle`, normalised at the adapter. */
-function normalizeTaskStatus(status: string | undefined): RuntimeTaskStatus {
-  switch (status?.trim().toLowerCase()) {
+function normalizeTaskStatus(status: string): RuntimeTaskStatus {
+  switch (status.trim().toLowerCase()) {
     case "pending":
       return "pending";
     case "running":
@@ -1064,15 +1042,11 @@ export type BackgroundTaskRun =
 
 export function backgroundTaskRun(state: GrokNormalizerState, taskId: string): BackgroundTaskRun {
   const track = state.tasks.get(taskId);
-  if (track !== undefined && !isTerminalStatus(track.status)) {
+  if (track !== undefined && !isEndedTaskStatus(track.status) && track.status !== "idle") {
     return { kind: "running", pid: track.pid };
   }
   if (track !== undefined) return { kind: "ended" };
   // A subagent first: a relaunched one shares the id of the run that ended.
   if (state.subagents.has(taskId)) return { kind: "agent" };
   return state.endedTasks.has(taskId.toLowerCase()) ? { kind: "ended" } : { kind: "unknown" };
-}
-
-function isTerminalStatus(status: RuntimeTaskStatus): boolean {
-  return status === "completed" || status === "failed" || status === "cancelled" || status === "interrupted" || status === "idle";
 }

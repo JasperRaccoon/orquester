@@ -318,6 +318,11 @@ pub fn fold_background_tasks(
             events.extend(reported);
             continue;
         }
+        if is_ended_task_status(status) {
+            // Finished before this session knew it, or its end forgotten since: nothing to start.
+            remember_ended_task(state, &task.task_id, TaskEndSource::Cli, None);
+            continue;
+        }
         let new = NewBackgroundTask {
             task_id: task.task_id.clone(),
             command: task.command.clone(),
@@ -629,9 +634,6 @@ pub fn background_from_tool_call(
     let task_id = record.get("task_id").filter(|id| !id.is_null()).or_else(|| record.get("taskId")).and_then(Value::as_str);
     let command = record.get("command").and_then(Value::as_str);
     let (Some(task_id), Some(command)) = (task_id.filter(|task_id| !task_id.is_empty()), command) else { return Vec::new() };
-    if state.tasks.borrow().contains_key(task_id) {
-        return Vec::new();
-    }
     update.insert("task_id".to_owned(), task_id.into());
     update.insert("command".to_owned(), command.into());
     update.insert("tool_call_id".to_owned(), tool_call_id.into());
