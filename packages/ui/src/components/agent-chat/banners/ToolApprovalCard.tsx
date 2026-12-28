@@ -284,7 +284,7 @@ export function ToolApprovalCard({
         fullLoaded={previewComplete}
         loadingFull={loadingFull}
         onLoadFull={loadFull}
-        expandAll={expandAll}
+        expandAll={expandAll || full !== null}
       />
       {previewCut && full === null ? (
         <button type="button" className={cn(LINK, "mt-2 font-medium text-accent")} disabled={loadingFull} onClick={loadFull} data-load-full="">

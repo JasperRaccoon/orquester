@@ -261,7 +261,8 @@ describe("ToolApprovalCard", () => {
 
   it("a cut preview keeps Approve disabled until View all loaded the whole preview", async () => {
     clock = START + 60_000;
-    full = card({ sections: [{ kind: "text", text: "the whole text" }, { kind: "file", path: "x.bin", size: 1, sha256: "aa", flag: "binary" }] });
+    const long = Array.from({ length: 200 }, (_, index) => `line ${index}`).join("\n");
+    full = card({ sections: [{ kind: "text", text: `the whole text\n${long}` }, { kind: "file", path: "x.bin", size: 1, sha256: "aa", flag: "binary" }] });
     render(card({ fullPreview: true, grantOptions: ["project"], sections: [{ kind: "text", text: "the who", partial: true }] }));
     const approve = q<HTMLButtonElement>("[data-approve]");
     assert.equal(approve.disabled, true);
@@ -278,6 +279,7 @@ describe("ToolApprovalCard", () => {
     assert.equal(q<HTMLButtonElement>("[data-grant-menu]").disabled, false);
     assert.equal(loads, 1);
     assert.match(mount.textContent ?? "", /the whole text/);
+    assert.ok(mount.querySelector("[data-view-all]") === null, "the fetched rest is open, however long");
     assert.ok(mount.querySelector('[data-file-flag="binary"]'));
   });
 

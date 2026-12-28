@@ -99,7 +99,7 @@ export function ToolApprovalPreview({
   expandAll = false
 }: ToolApprovalPreviewProps): React.ReactElement {
   const [expanded, setExpanded] = React.useState<ReadonlySet<number>>(() => new Set());
-  // New sections (a fetched full preview, another card): nothing stays expanded by index.
+  // Other sections: nothing stays expanded by index.
   React.useEffect(() => setExpanded(new Set()), [sections]);
 
   return (
