@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-chat/host-client.ts
 //!
-//! The daemon's HTTP client for the agent host's unix socket (spec §3.1, §6).
+//! The daemon's HTTP client for the agent host's unix socket.
 //!
 //! Every chat route is a proxy hop: the daemon authenticates the browser and then re-issues the request over
 //! `<appdir>/daemon/agent-host.sock` with the 0600 shared token. Nothing here is ever reachable from a browser.
 //!
 //! Two shapes, because the surface has two: `json()` for a bounded request/response (commands, reads, health) and `open()` for the
-//! long-lived NDJSON streams of §6.3, which must be piped with backpressure and cancelled the moment the client disconnects.
+//! long-lived NDJSON streams, which must be piped with backpressure and cancelled the moment the client disconnects.
 use super::host_directory::{HostDirectory, HostEndpoint};
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -33,7 +33,7 @@ const HOST_RESPONSE_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 const MISROUTE_BODY_LIMIT_BYTES: usize = 64 * 1024;
 
 /// The host is not answering: no socket, connection refused, or the request timed out. Every route maps this to 503
-/// `HOST_UNAVAILABLE` (§6.2), the one error the client is told to retry with the same `commandId`.
+/// `HOST_UNAVAILABLE`, the one error the client is told to retry with the same `commandId`.
 ///
 /// `cause` is the failure it wraps, kept whole. That includes a request body that failed, and one such failure is the CALLER's
 /// rather than the host's: a chat upload passing the daemon's cap must still answer 413, which is why `is_upload_too_large`
@@ -156,7 +156,7 @@ impl HostJsonInit {
 }
 
 /// What every caller of "the agent host" depends on, as `Rc<dyn HostClient>`: one socket's [`AgentHostClient`], or the
-/// [`RoutingHostClient`] that picks the host per request during an update (spec 2026-11-01 P2.4 R24). A caller cannot tell them
+/// [`RoutingHostClient`] that picks the host per request during an update. A caller cannot tell them
 /// apart, and must not need to. Both fail with [`HostUnavailableError`] only. A request already sent finishes on the host even
 /// when the returned future is dropped; `rt::spawn` a call nothing awaits.
 #[async_trait(?Send)]
@@ -186,7 +186,7 @@ impl AgentHostClient {
 }
 #[async_trait(?Send)]
 impl HostClient for AgentHostClient {
-    /// `timeout_ms` bounds the *headers*, never the body: a §6.3 stream is deliberately long-lived, and a socket timeout on it
+    /// `timeout_ms` bounds the *headers*, never the body: a stream is deliberately long-lived, and a socket timeout on it
     /// would cut a healthy subscription every N seconds.
     async fn open(&self, method: &str, path: &str, init: HostOpenInit) -> rt::Result<HostStream> {
         let Some(token) = (self.opts.token)().filter(|token| !token.is_empty()) else {
@@ -289,7 +289,7 @@ impl HostClient for AgentHostClient {
             Some(HostBody::Stream(body)) => {
                 // A body error can fire AFTER the headers came back (the host answers as soon as it starts reading), and `fail`
                 // no-ops once settled, so destroy the request explicitly or the half-written upload stays open until the host's
-                // own timeout. Covers both an aborting client and the §6.3 byte cap tripping mid-stream.
+                // own timeout. Covers both an aborting client and the byte cap tripping mid-stream.
                 body.on_error(move |error| {
                     destroy(&slot, Some(error));
                     fail(error);
@@ -351,7 +351,7 @@ async fn read_body(stream: &HostStream, limit: usize, too_long: impl Fn() -> Err
     Ok(body)
 }
 
-// Routing over several hosts (spec 2026-11-01 P2.4 R24)
+// Routing over several hosts
 
 /// The host-only 409 answers that mean "ask another host". Neither code is ever answered to a client.
 #[derive(Clone, Debug, PartialEq)]
@@ -425,7 +425,7 @@ fn misrouted(endpoint: &HostEndpoint, misroute: &Misroute, path: &str) -> Error 
     HostUnavailableError::new(format!("agent host generation {} answered {what} on {path}", endpoint.generation)).into()
 }
 
-/// "The agent host" while an update may have several (spec 2026-11-01 P2.4 R24), behind the same [`HostClient`] surface as one
+/// "The agent host" while an update may have several, behind the same [`HostClient`] surface as one
 /// socket's client, so no caller changes:
 ///
 /// - A thread-scoped path (`/threads/:id…`, the id decoded) goes to [`HostDirectory::host_for_thread`]: the retiring host that

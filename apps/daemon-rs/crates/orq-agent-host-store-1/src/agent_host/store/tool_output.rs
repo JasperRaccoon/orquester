@@ -3,7 +3,7 @@
 //! A tool call's streamed output, joined from its thread's log: the answer of `GET …/items/:itemId/output` ([`ThreadItemOutputResponse`]), or
 //! one window of it ([`ThreadItemOutputWindowResponse`]).
 //!
-//! Some output exists only as `tool.output` chunks: ingestion's §5.6 command-output buffer writes a row per flush, `payload.delta` carrying
+//! Some output exists only as `tool.output` chunks: ingestion's command-output buffer writes a row per flush, `payload.delta` carrying
 //! the text and `payload.toolUseId` the call's item id. The snapshot cannot give them back whole (per-agent windows evict chunks, the wire
 //! caps every string, history pages are slimmed), so the log is read.
 //!

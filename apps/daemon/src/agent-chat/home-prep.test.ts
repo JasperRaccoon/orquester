@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { markClaudeProjectTrusted } from "./home-prep.ts";
 
-// Claude project trust: a reality finding (SEAMS §2) whose write lands on the
+// Claude project trust: a reality finding whose write lands on the
 // user's own credential-bearing `~/.claude.json`, so the *how* matters as much
 // as the *what*.
 

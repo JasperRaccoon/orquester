@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph linking — pair checks: contradictions an LLM confirms (phase 2 spec, "Pair
- * checks"). Implements `KnowledgePairChecksPort` (read by insights and similar entries, W3).
+ * Knowledge Graph linking — pair checks: contradictions an LLM confirms.
+ * Implements `KnowledgePairChecksPort` (read by insights and similar entries).
  *
  * Candidates ({@link pairCheckCandidates}), taken tier by tier ({@link PAIR_CHECK_REASONS}); within a
  * tier saved posts by different authors first, one author's own entries last, closest first; at

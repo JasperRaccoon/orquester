@@ -1,6 +1,6 @@
 /**
- * Grok adapter — the provider's goal, mirrored (goals §3.3, §6.3:
- * `docs/superpowers/specs/2026-09-24-agent-goals-design.md`).
+ * Grok adapter — the
+ * provider's goal, mirrored.
  *
  * `/goal <objective>` is forwarded to the CLI, which runs the WHOLE goal inside
  * one `session/prompt` turn — a planner, worker rounds, one to three "goal
@@ -15,7 +15,7 @@
  *
  * Every read of a frame is field-wise with a fallback: a malformed field is
  * dropped, a malformed frame is a debug line — never a throw and never a
- * `runtime.warning` (goals §7 item 3).
+ * `runtime.warning`.
  *
  * Nothing here is ported: T3 Code has no goal surface.
  */
@@ -30,11 +30,11 @@ import {
   type GoalUpdatedPayload
 } from "@orquester/api/agent-chat";
 
-/** At most one `progress` update per thread in this window (goals §6). */
+/** At most one `progress` update per thread in this window. */
 const GROK_GOAL_PROGRESS_THROTTLE_MS = 30_000;
 
 /**
- * `lastCheck` for a `not_achieved` verdict (goals §6.3 item 2). On the `checked`
+ * `lastCheck` for a `not_achieved` verdict. On the `checked`
  * row a NEW verdict produces it is the whole last check — plus ` (attempt <n>
  * of <max>)` when the frame names both counts — and never `last_event_detail`,
  * which on a verdict frame is still the worker's own summary of its round.
@@ -42,7 +42,7 @@ const GROK_GOAL_PROGRESS_THROTTLE_MS = 30_000;
 const GROK_GOAL_NOT_ACHIEVED_CHECK = "Verification: not achieved";
 
 /**
- * Grok's goal status → the goal status set (goals §6.3 item 2). Observed:
+ * Grok's goal status → the goal status set. Observed:
  * `active` and `complete`; the binary also names `user_paused`,
  * `back_off_paused`, `no_progress_paused`, `infra_paused`, `blocked` and
  * `budget_limited`. `undefined` for anything else: the caller keeps the status
@@ -73,7 +73,7 @@ function grokGoalStatus(status: unknown): AgentGoalStatus | undefined {
 }
 
 /**
- * The change a `last_event` names when it is NEW (goals §6.3 item 3).
+ * The change a `last_event` names when it is NEW.
  * `goal_cleared` is not here: it is a level, handled on its own — and so is
  * 1.0.34's clear, a frame whose `status` is `cleared` (below). Every other
  * event — `planning_*`, `worker_*`, `context_rotated`, anything later — is
@@ -89,8 +89,8 @@ const EVENT_CHANGES: ReadonlyMap<string, AgentGoalChange> = new Map<string, Agen
 ]);
 
 /**
- * The change a status move names when no new event does. The spec's event
- * list has none for `blocked` or `failed`, and a status change is never a
+ * The change a status move names when no new event does. The event list
+ * has none for `blocked` or `failed`, and a status change is never a
  * hidden `progress` row.
  */
 function statusChange(to: AgentGoalStatus): AgentGoalChange {
@@ -228,7 +228,7 @@ function verificationCheck(frame: GoalFrame): string {
 }
 
 /**
- * The goal a frame describes (goals §6.3 item 2), or `null` without a usable
+ * The goal a frame describes, or `null` without a usable
  * objective and status. `same` is the goal already tracked when it IS this
  * one: its status stands in for a status this adapter does not know, and it
  * carries what the frames do not repeat — the set time, a budget. `lastCheck`
@@ -272,7 +272,7 @@ interface Step {
 }
 
 /**
- * One session's view of its goal (goals §6): the goal the thread SHOWS —
+ * One session's view of its goal: the goal the thread SHOWS —
  * seeded from `knownGoal`, then every update emitted — and the provider's own
  * latest state, which a throttled `progress` or a replay can put ahead of it.
  *
@@ -316,7 +316,7 @@ export class GrokGoalTracker {
   constructor(options: GrokGoalTrackerOptions) {
     this.options = options;
     // Parsed rather than trusted: this goal can be re-emitted as a `cleared`
-    // row's `previous`, which must carry exactly the goal fields (goals §4.1)
+    // row's `previous`, which must carry exactly the goal fields
     // and never, say, a `ThreadGoal`'s `updatedAt`.
     this.shown = parseAgentGoal(options.knownGoal);
   }
@@ -336,7 +336,7 @@ export class GrokGoalTracker {
   }
 
   /**
-   * A REPLAYED body (`session/load`, goals §6.3 item 4): the past. It moves the
+   * A REPLAYED body (`session/load`): the past. It moves the
    * provider's state and the frame memory and is never emitted — as it
    * arrives, the thread would take history for news.
    */
@@ -352,13 +352,13 @@ export class GrokGoalTracker {
   }
 
   /**
-   * Once, when the session is up (goals §6.3 item 4): the provider's goal as
+   * Once, when the session is up: the provider's goal as
    * its rows left it, against the goal the thread shows. `opened` says how
    * the session began, and it decides what NO goal row means:
    * - a FRESH session (`"new"`) has no goal by definition, so the provider's
    *   goal is none — as the Claude adapter treats a cursor-less new session;
    * - a LOAD (`"load"`) speaks only on evidence: a replay without goal rows
-   *   proves nothing (ruling: 1.0.34 persisting `goal_updated` is unverified
+   *   proves nothing (1.0.34 persisting `goal_updated` is unverified
    *   live, and a false `cleared` would hide a paused or blocked goal after
    *   every restart), so that is no update; the provider's next goal frame
    *   corrects the thread.
@@ -366,7 +366,7 @@ export class GrokGoalTracker {
    * - the provider has none — fresh, or its last row cleared the goal — and
    *   the thread shows one unfinished ⇒ `cleared`;
    * - the thread shows a goal running and the provider's last goal ENDED:
-   *   the same goal ⇒ `achieved`/`failed` (the rule goals §6.1 item 5 gives
+   *   the same goal ⇒ `achieved`/`failed` (the rule item 5 gives
    *   Claude); another goal ⇒ the one shown is gone, `cleared`, and nothing is
    *   said of the other, which the thread never showed running;
    * - a finished goal while the thread shows nothing running ⇒ nothing;
@@ -416,7 +416,7 @@ export class GrokGoalTracker {
 
   // ------------------------------------------------------------- internals
 
-  /** Read a body, dropping a byte-identical repeat (goals §6.3 item 1). */
+  /** Read a body, dropping a byte-identical repeat. */
   private read(update: unknown): GoalFrame | null {
     const frame = readGoalFrame(update);
     if (frame === null) {
@@ -466,7 +466,7 @@ export class GrokGoalTracker {
         : this.check !== undefined && this.check.event === eventKey && this.check.verdict === verdictKey
           ? this.check
           : undefined;
-    // The ruling on check rows: the verdict's own text while it stands, the
+    // Check rows: the verdict's own text while it stands, the
     // worker's `last_event_detail` otherwise (progress, blocked, …).
     const lastCheck =
       check?.text ??
@@ -619,7 +619,7 @@ function verdictKeyOf(frame: GoalFrame): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// The replayed goal user message (goals §6.3 item 5)
+// The replayed goal user message
 // ---------------------------------------------------------------------------
 
 const REMINDER_CLOSE = "</system-reminder>";

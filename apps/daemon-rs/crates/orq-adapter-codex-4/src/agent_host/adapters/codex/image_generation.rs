@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/image-generation.ts
 //!
-//! Codex adapter: Codex's own built-in image tool (design `2026-11-10-gpt-image-plugin-design.md` §9.4).
+//! Codex adapter: Codex's own built-in image tool.
 //!
 //! The app-server reports a generated image as an `imageGeneration` item whose completion carries the picture whole: `result` (base64), and
 //! on newer CLIs `savedPath` (the copy Codex wrote under `$CODEX_HOME/generated_images/`). The bytes never go into the event log: the session

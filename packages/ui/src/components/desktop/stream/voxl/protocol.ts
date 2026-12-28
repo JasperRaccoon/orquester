@@ -1,4 +1,4 @@
-// The voxl wire protocol as the browser speaks it (spec 2026-11-10 R4.5), through the daemon's 1:1
+// The voxl wire protocol as the browser speaks it, through the daemon's 1:1
 // relay at `desktopRoutes.voxlSocket(id)`. One WebSocket carries everything: binary messages start
 // with a type byte, text messages are JSON from the server and short comma-separated commands from
 // the client.

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/server.test.ts
 //!
-//! Server-pool tests against the **scripted mock peer** of `testing/peer.rs` (spec §9), launched through the *same* `spawn_provider_child`
+//! Server-pool tests against the **scripted mock peer** of `testing/peer.rs`, launched through the *same* `spawn_provider_child`
 //! path the real `opencode serve` uses. That means the spawn, the stdout scrape, the handshake deadline, the auth header, the version gate
 //! and the refcounted lifecycle are all exercised without an account, a network call or the real CLI. What the peer does and does not model is
 //! documented there.
@@ -118,7 +118,7 @@ fn profile_spec() -> OpenCodeServerPoolSpec {
     spec("profile-a", &env, &["DROP_ME"])
 }
 
-/// recycle (agent profile §4.8) stops only an unheld server, and the next start waits for the old child to be gone
+/// recycle stops only an unheld server, and the next start waits for the old child to be gone
 #[rt::test]
 async fn recycle_stops_only_an_unheld_server() {
     let w = World::new(&[("MOCK_MODE", "ok")]);

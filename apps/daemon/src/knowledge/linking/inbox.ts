@@ -1,6 +1,6 @@
 /**
  * Knowledge Graph linking — the inbox broker between myKG's agent provider and the worker chats
- * (spec "Indexing on the subscription"; myKG 0.4.10 `llm/agent_adapter.py`, `docs/agent-mode.md`).
+ * (myKG 0.4.10 `llm/agent_adapter.py`, `docs/agent-mode.md`).
  *
  * myKG writes every LLM call as `intermediate/agent_inbox/<task_id>.task.json` (temp + rename) and
  * polls `intermediate/agent_outbox/<task_id>.done`; it then reads `<task_id>.answer.json`
@@ -47,7 +47,7 @@
  * wait is an event or the injected clock — no sleeps.
  *
  * What a worker sees of a task (`view`) may say more than myKG's prompt: `contextFor` adds a block
- * after it (phase 2 spec, "Neighbour context": the concepts of similar entries for a Pass 2 task).
+ * after it (the concepts of similar entries for a Pass 2 task).
  * The block only gets the room the task leaves in one worker tool result (`contextRoom`): it is
  * shortened to fit; a task already too large for one result gets it in at most one more part (the
  * worker tool shows such a task in parts; `held` reads the held task again for them, with no side
@@ -72,7 +72,7 @@ export const REUSABLE_STEPS: ReadonlySet<string> = new Set(["normalize_names", "
 export const REUSE_INDEX_FILE = "orquester-answer-reuse.ndjson";
 
 /**
- * Defaults for one worker chat's life (spec: "Each session is retired before its context grows
+ * Defaults for one worker chat's life ("Each session is retired before its context grows
  * large"). Every tool round trip re-reads the whole conversation (prompt-cached), so a task's cost
  * grows with the tasks before it, while a fresh chat pays its fixed prompt (Claude Code's system
  * prompt, the tool list, the step instructions) once. With a ~10–20k token fixed part and ~4k
@@ -158,11 +158,11 @@ export interface InboxBrokerOptions {
    */
   contextFor?: (envelope: InboxTaskEnvelope, room: number) => Promise<string | null>;
   /**
-   * The system prompt worker chats are shown for a task, given the one myKG wrote (multiple graphs
-   * spec, "Indexing prompts": a graph other than the root graph is indexed with subject-neutral
-   * prompts and its own subject). Applied as a task is read, so the instructions sent, their
-   * sizes and the answers reused within the run are all of the prompt shown. The task file, its id
-   * and myKG's answer cache are untouched. Absent: myKG's own prompt.
+   * The system prompt worker chats are shown for a task, given the one myKG wrote (a
+   * graph other than the root graph is indexed with subject-neutral prompts and its
+   * own subject). Applied as a task is read, so the instructions sent, their sizes
+   * and the answers reused within the run are all of the prompt shown. The task
+   * file, its id and myKG's answer cache are untouched. Absent: myKG's own prompt.
    */
   systemPromptFor?: (system: string) => string;
   /** A stricter check of a parsed answer for some steps (or tasks): an error message refuses it like a parse error. */
@@ -881,7 +881,7 @@ export async function clearUnansweredTasks(intermediateDir: string): Promise<str
 
 /**
  * Removes the answered tasks whose envelope `match`es — their `.done`, answer and task file — so
- * myKG asks again instead of reusing the cached answer (phase 2 spec, "Automatic re-linking": an
+ * myKG asks again instead of reusing the cached answer (an
  * unchanged entry re-linked with neighbour context). Only while no myKG process runs on the session:
  * the caller runs it before spawning one. Answers the ids removed.
  */

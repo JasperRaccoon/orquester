@@ -1,6 +1,6 @@
 /**
  * The unix-socket API end to end: a real `node:http` server on a real socket,
- * driven by a real orchestrator over the in-memory fakes (spec §6).
+ * driven by a real orchestrator over the in-memory fakes.
  */
 
 import assert from "node:assert/strict";
@@ -215,7 +215,7 @@ async function harness(
   return h;
 }
 
-describe("agent host server — auth (§6)", () => {
+describe("agent host server — auth", () => {
   it("answers one identical 401 for a missing and for a wrong token", async () => {
     const h = await harness();
     const missing = await new Promise<{ status: number; body: unknown }>((resolve, reject) => {
@@ -240,7 +240,7 @@ describe("agent host server — auth (§6)", () => {
   });
 });
 
-describe("agent host server — readiness (§3.1, §8)", () => {
+describe("agent host server — readiness", () => {
   it("health reports the protocol version and host identity", async () => {
     const h = await harness();
     const result = await h.call("GET", agentHostRoutes.health);
@@ -253,7 +253,7 @@ describe("agent host server — readiness (§3.1, §8)", () => {
     // Agent Profiles: a daemon refuses to send a profile thread to a host without this; likewise a
     // fork into another agent or account ("Continue in another agent") without `crossAgentFork`.
     // boxes: and a box thread to a host that cannot run its CLI in the box.
-    // Host updates (spec 2026-11-01): a forced restart only of a host whose stop marks revivals,
+    // Host updates: a forced restart only of a host whose stop marks revivals,
     // and a retirement only of one that serves `/retire` and `/threads/:id/adopt`.
     assert.deepEqual(body.capabilities, { sessionProfiles: 1, crossAgentFork: 1, continuationRevival: 1, retire: 1, boxes: 1 });
     assert.equal(body.generation, 0);
@@ -280,7 +280,7 @@ describe("agent host server — readiness (§3.1, §8)", () => {
   });
 });
 
-describe("agent host server — commands and reads (§6.2, §6.3)", () => {
+describe("agent host server — commands and reads", () => {
   it("the daemon's timeline notice appends one runtime.warning row, idempotent by commandId", async (t) => {
     const h = await harness();
     t.after(() => h.stop());
@@ -297,7 +297,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
     assert.deepEqual(rows.map((row) => row.summary), [body.summary]);
   });
 
-  it("routes §6.2 commands to their recorded state changes and answers `{seq}`", async (t) => {
+  it("routes commands to their recorded state changes and answers `{seq}`", async (t) => {
     const h = await harness();
     t.after(() => h.stop());
     const threadId = await h.host.createThread();
@@ -338,7 +338,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
     assert.equal((await snapshot()).head.session.status, "stopped");
   });
 
-  it("maps every rejection to its §6.2 status", async () => {
+  it("maps every rejection to its status", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
 
@@ -628,7 +628,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
     );
   });
 
-  it("serves the §6.4 summary fields the daemon cannot derive from the log", async () => {
+  it("serves the summary fields the daemon cannot derive from the log", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
     await h.call("POST", agentHostRoutes.turn(threadId), { commandId: "sum-1", input: "go" });
@@ -686,7 +686,7 @@ describe("agent host server — commands and reads (§6.2, §6.3)", () => {
   });
 });
 
-describe("agent host server — the event stream (§6.3)", () => {
+describe("agent host server — the event stream", () => {
   it("opens with a snapshot, marks synchronized, then streams live events", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
@@ -767,7 +767,7 @@ describe("agent host server — the event stream (§6.3)", () => {
     live.close();
   });
 
-  it("two clients converge on the same order (§6.6)", async () => {
+  it("two clients converge on the same order", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
     const a = await h.stream(agentHostRoutes.events(threadId));
@@ -821,7 +821,7 @@ describe("agent host server — the event stream (§6.3)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// E9 - a deadline is a refusal, not an internal fault
+// a deadline is a refusal, not an internal fault
 // ---------------------------------------------------------------------------
 
 /** POST an attachment body: the one route that reaches the store ungated. */
@@ -855,7 +855,7 @@ function upload(h: Harness, threadId: string): Promise<{ status: number; body: u
   });
 }
 
-describe("agent host server - a deadline answers its specified status (E9)", () => {
+describe("agent host server - a deadline answers its specified status", () => {
   it("is a 409 COMMAND_REJECTED once the host is up, never a 500", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
@@ -902,7 +902,7 @@ describe("agent host server - a deadline answers its specified status (E9)", () 
     };
   }
 
-describe("agent host server — indexed history and search (design 2026-09-23, C)", () => {
+describe("agent host server — indexed history and search", () => {
   it("answers 503 INDEX_UNAVAILABLE for history without a usable index, 404 for no thread", async () => {
     for (const index of [undefined, createUnavailableThreadIndex()]) {
       const h = await harness(index ? { index } : {});
@@ -1299,7 +1299,7 @@ describe("agent host server — the thread's prompts (the right rail's History)"
   });
 });
 
-describe("agent host server — unified MCP §9.3, a thread's new session-tool manifest", () => {
+describe("agent host server, a thread's new session-tool manifest", () => {
   it("POST /threads/:id/session-tools/refresh hands the manifest over and answers what was applied", async () => {
     const seen: [string, unknown][] = [];
     const h = await harness({
@@ -1352,7 +1352,7 @@ describe("agent host server — Agent Profiles' prepared-dir leases", () => {
   });
 });
 
-describe("agent host server — agent profile §4.8, OpenCode server recycling", () => {
+describe("agent host server, OpenCode server recycling", () => {
   it("POST /opencode/recycle-idle answers the OpenCode adapter's counts", async () => {
     let calls = 0;
     const inputs: unknown[] = [];
@@ -1448,7 +1448,7 @@ describe("agent host server — a thread's session catalog (Agent Profiles compo
   });
 });
 
-describe("agent host server — goals §5.7, the deploy's goal hold", () => {
+describe("agent host server, the deploy's goal hold", () => {
   it("POST /goals/hold renews the lease and answers every thread held after it", async () => {
     const codex = createScriptedAdapter({
       id: "codex",
@@ -1527,7 +1527,7 @@ describe("agent host server — goals §5.7, the deploy's goal hold", () => {
   });
 });
 
-describe("agent host server — thread lineage's fork route (spec 2026-10-14 §6)", () => {
+describe("agent host server — thread lineage's fork route", () => {
   it("creates the child as a fork of the thread in the path, and refuses a malformed child id", async () => {
     const h = await harness();
     const parentId = await h.host.createThread();
@@ -1783,7 +1783,7 @@ describe("agent host server — on-demand agent rows", () => {
   });
 });
 
-describe("agent host server — host updates (spec 2026-11-01 P2.3)", () => {
+describe("agent host server — host updates", () => {
   const errorCode = (body: unknown): string | undefined => (body as { error?: { code?: string } } | null)?.error?.code;
 
   it("answers 409 THREAD_NOT_OWNED on every route of a foreign thread until it is adopted", async () => {

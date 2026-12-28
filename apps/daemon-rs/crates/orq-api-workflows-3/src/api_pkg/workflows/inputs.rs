@@ -1,12 +1,12 @@
 //! Port of packages/api/src/workflows/inputs.ts
 //!
-//! Automated workflows, typed manual-trigger inputs (spec 2026-11-10 §4). One module for the daemon (every run's input, a
+//! Automated workflows, typed manual-trigger inputs. One module for the daemon (every run's input, a
 //! sub-workflow block's input) and the MCP (`run_workflow`'s errors): the declaration rules `validate_workflow` reports, and the
 //! check that turns a run's raw input into the validated, defaulted one.
 //!
 //! The check applies defaults, refuses a missing required input, a wrong type, an enum value not among its values and an unknown
 //! key, and coerces only a plain decimal numeral → its number ("42", "-1.5") and "true"/"false" → booleans: agents often send
-//! every value as a string. Every problem is returned at once, each naming the input and the fix. Agent outputs (§5.2) use the
+//! every value as a string. Every problem is returned at once, each naming the input and the fix. Agent outputs use the
 //! same coercion ([`coerce_typed_value`]).
 use std::borrow::Borrow;
 use std::collections::HashSet;
@@ -23,7 +23,7 @@ use rt::{num, re, str16};
 
 use super::graph::EdgeLike;
 
-/// The type and allowed values of a typed value: an input (§4.1) or an agent output (§5.1). An input's or an output's declaration
+/// The type and allowed values of a typed value: an input or an agent output. An input's or an output's declaration
 /// converts into it: `coerce_typed_value(&decl, value)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkflowTypedValueSpec<'a> {
@@ -165,7 +165,7 @@ pub fn workflow_run_inputs<'a>(nodes: &'a [WorkflowNode], trigger_node_id: Optio
 /// The options of [`validate_workflow_input`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ValidateWorkflowInputOptions {
-    /// `Some(false)` for a test run or "Test one block" (§7.5): defaults still apply, but a required input that is missing is not
+    /// `Some(false)` for a test run or "Test one block": defaults still apply, but a required input that is missing is not
     /// an error. Default true.
     pub require_all: Option<bool>,
 }
@@ -183,7 +183,7 @@ pub struct WorkflowInputCheck {
 /// At most this many unknown keys are named one by one; the rest are counted.
 const MAX_UNKNOWN_NAMED: usize = 10;
 
-/// A run's input against its trigger's declared inputs (§4.2). Without declarations the input passes through untouched. With them
+/// A run's input against its trigger's declared inputs. Without declarations the input passes through untouched. With them
 /// it must be an object (`null` / absent counts as `{}`). `null` for an optional input counts as absent (its default applies);
 /// for a required one it is a wrong type, like any other value that does not fit.
 pub fn validate_workflow_input(
@@ -292,7 +292,7 @@ fn default_fits(decl: &WorkflowInputDecl, value: &Value) -> bool {
     }
 }
 
-/// A manual trigger's `inputs` against the rules the schema does not hold (§4.1): ≤ 30 inputs, unique names, an enum's 1–50 unique
+/// A manual trigger's `inputs` against the rules the schema does not hold: ≤ 30 inputs, unique names, an enum's 1–50 unique
 /// non-empty values, a default that fits, a description of at most 300 characters, `multiline` only on text.
 pub fn input_declaration_problems(node: WorkflowNodeOf<'_, TriggerManualConfig>) -> Vec<WorkflowProblem> {
     let Some(inputs) = declared_inputs(node.config.inputs.as_deref()) else { return Vec::new() };

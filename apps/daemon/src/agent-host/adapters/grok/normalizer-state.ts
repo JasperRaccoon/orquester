@@ -48,11 +48,11 @@ export interface GrokNormalizerDeps {
    */
   readonly launchNonce: string;
   /**
-   * The goal the thread shows (`StartSessionInput.knownGoal`, goals §5.3), so
-   * a goal row goes out only for a real change (goals §6).
+   * The goal the thread shows (`StartSessionInput.knownGoal`), so
+   * a goal row goes out only for a real change.
    */
   readonly knownGoal?: AgentGoal | null;
-  /** The clock the goal `progress` throttle reads (goals §6). Default `Date.now`. */
+  /** The clock the goal `progress` throttle reads. Default `Date.now`. */
   now?(): number;
   /** Frames this adapter drops on purpose say why here, never in a warning. */
   debug?(message: string, detail?: unknown): void;
@@ -67,7 +67,7 @@ export interface GrokNormalizerDeps {
 export interface GrokNormalizerState {
   readonly deps: GrokNormalizerDeps;
 
-  /** Assistant-message segmentation state (§4.5). */
+  /** Assistant-message segmentation state. */
   readonly runtimeId: string;
   nextSegmentIndex: number;
   activeAssistantItemId: string | undefined;

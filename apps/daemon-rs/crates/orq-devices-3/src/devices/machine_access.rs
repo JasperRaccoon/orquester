@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/machine-access.ts: how devices read the machines registry (tailnet machines spec 2026-11-22 §4.1,
-//! §4.4.5). The registry's [`DeviceMachineAccess`] is an optional dependency. With it, a paired machine's policy decides whether it is
+//! Port of apps/daemon/src/devices/machine-access.ts: how devices read the machines registry.
+//! The registry's [`DeviceMachineAccess`] is an optional dependency. With it, a paired machine's policy decides whether it is
 //! a device host at all: a Hidden machine, or one with "Device simulators" off, is never prepared, listed, placed on or opened by id.
 //! Without it (or for a box the registry does not know as a machine), the box's own "Use for device simulators" flag decides, as
 //! before the registry existed. Rented boxes are always allowed.

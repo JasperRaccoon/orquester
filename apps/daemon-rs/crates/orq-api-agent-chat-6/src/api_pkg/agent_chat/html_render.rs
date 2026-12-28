@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/html-render.ts
 //!
-//! Agent visuals: the page an agent publishes with the `orquester` MCP server's `html_render` tool (spec 2026-10-14 §2),
+//! Agent visuals: the page an agent publishes with the `orquester` MCP server's `html_render` tool,
 //! and the bridge between that page and the client that frames it. From T3 Code (MIT) `packages/shared/src/htmlRender.ts`
 //! (reference, sizing, theme tokens, bootstrap, JSON-RPC bridge), with Orquester's names.
 //!
@@ -151,7 +151,7 @@ pub fn html_render_file_name(title: &str) -> String {
 
 // --- Finding the reference in a tool row, whatever the provider ---
 
-/// The result field the reference travels in, and its slim-kept session-tool reference key (§1.5).
+/// The result field the reference travels in, and its slim-kept session-tool reference key.
 const HTML_RENDER_REFERENCE_KEY: &str = "htmlRender";
 
 /// The page reference on a tool row of the session tools' `html_render` call, or `None`. The row must carry the host
@@ -362,7 +362,7 @@ fn mix(top: Rgb, base: Rgb, amount: f64) -> Rgb {
     [(r, base_r), (g, base_g), (b, base_b)].map(|(top, base)| top * amount + base * (1.0 - amount))
 }
 
-/// Maps a palette to the variables a page styles against (spec §2.3), as hex. `--background` is the thread surface behind
+/// Maps a palette to the variables a page styles against, as hex. `--background` is the thread surface behind
 /// the frame; `--accent` is the first lane hue, since every scheme's neutrals are greys. A palette variable that does not
 /// read as a triple falls back to the stock palette's for the same mode, so a page always gets every token. `fonts`
 /// defaults to [`HTML_RENDER_DEFAULT_FONTS`].
@@ -748,11 +748,11 @@ pub fn inject_html_render_bootstrap(html: &str) -> String {
 
 // --- Serving ---
 
-/// The CSP every served page carries (spec §2.2): an opaque origin, scripts and forms, popups and downloads; no modals, no
+/// The CSP every served page carries: an opaque origin, scripts and forms, popups and downloads; no modals, no
 /// same-origin, no top navigation. The web's Caddy adds `frame-ancestors 'self'` on its own.
 pub const HTML_RENDER_CONTENT_SECURITY_POLICY: &str = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
-/// A signed page URL lives at most this long (spec §2.2).
+/// A signed page URL lives at most this long.
 pub const HTML_RENDER_URL_MAX_LIFETIME_MS: i64 = 15 * 60_000;
 /// A frame mounting with less life than this left on a cached URL mints a new one.
 pub const HTML_RENDER_URL_MIN_REMAINING_MS: i64 = 5 * 60_000;

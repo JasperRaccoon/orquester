@@ -1,5 +1,5 @@
 /**
- * Images in the chat (design 2026-11-10 §9): what one shown image is, and how
+ * Images in the chat: what one shown image is, and how
  * its bytes are read — a stored attachment of the chat being viewed, through
  * the chat's attachment route, or a file a Markdown image names, through the
  * file API. Both are read through the chat's host (`useChatHost`): in the

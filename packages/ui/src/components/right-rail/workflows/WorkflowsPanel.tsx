@@ -1,5 +1,5 @@
 /**
- * The right rail's Automated workflows panel (workflows spec §7.1): every
+ * The right rail's Automated workflows panel: every
  * workflow on this server as a card — enable it, run it now, open its editor,
  * see its last runs — plus New workflow, the starters, and the secrets.
  *
@@ -133,7 +133,7 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
     () => ({
       toggleExpanded: (workflow) => setExpanded(remembered.expandedId === workflow.id ? null : workflow.id),
       setEnabled: (workflow, enabled) => void setWorkflowEnabled(api, workflow.id, enabled),
-      // Declared inputs: the form first (spec 2026-11-10 §4.3); else a run at once, as before.
+      // Declared inputs: the form first; else a run at once, as before.
       run: (workflow) => (summaryRunInputs(workflow.triggers) ? setInputsFor(workflow) : void run(workflow)),
       edit: (workflow) => openEditor(workflow.id, { title: workflow.name }),
       // The one "open a run" path (a toast's, the Attention Center's): it also

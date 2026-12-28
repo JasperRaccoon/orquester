@@ -1,5 +1,5 @@
 /**
- * Agent SSH (spec 2026-11-22 §4.3): the text of the files Orquester writes for an `orq-<name>`
+ * Agent SSH: the text of the files Orquester writes for an `orq-<name>`
  * alias — its `~/.ssh/orquester/<name>.conf`, the pinned `known_hosts` lines — and the opt-in
  * `Include` line in the owner's `~/.ssh/config`. Pure; the service does the I/O.
  */

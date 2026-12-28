@@ -605,18 +605,18 @@ async fn traversal_names(session_ref: Option<&str>) {
     rt::sort::sort(&mut expected);
     assert_eq!(mirrored, expected);
 }
-/// S1: a box listing with traversal names never writes outside the session dir (sessionRef s1)
+/// a box listing with traversal names never writes outside the session dir (sessionRef s1)
 #[rt::test]
 async fn traversal_names_of_a_session() {
     traversal_names(Some("s1")).await;
 }
-/// S1: a box listing with traversal names never writes outside the session dir (sessionRef null)
+/// a box listing with traversal names never writes outside the session dir (sessionRef null)
 #[rt::test]
 async fn traversal_names_of_any_session() {
     traversal_names(None).await;
 }
 
-/// S1: host symlinks below the session dir are never followed (dirs, and appends to a linked file)
+/// host symlinks below the session dir are never followed (dirs, and appends to a linked file)
 #[rt::test]
 async fn host_symlinks_not_followed() {
     let f = fixture();
@@ -635,7 +635,7 @@ async fn host_symlinks_not_followed() {
     assert!(!f.warnings.0.borrow().is_empty(), "the refusals are logged");
 }
 
-/// S1: a session id that is not a plain name is refused
+/// a session id that is not a plain name is refused
 #[rt::test]
 async fn session_id_must_be_plain() {
     let f = fixture();
@@ -648,7 +648,7 @@ async fn session_id_must_be_plain() {
     }
 }
 
-/// S1: transcripts never land inside the daemon's deny roots
+/// transcripts never land inside the daemon's deny roots
 #[rt::test]
 async fn deny_roots_hold() {
     let f = fixture();
@@ -672,7 +672,7 @@ async fn box_temp_files_skipped() {
     assert_eq!(fs::readdir(&join(&[&f.host_dir(), "s1", "tool-results"])).unwrap(), ["r1.txt"]);
 }
 
-/// C9: a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead
+/// a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead
 #[rt::test]
 async fn resume_keeps_box_ahead() {
     let f = fixture();
@@ -704,7 +704,7 @@ async fn resume_keeps_box_ahead() {
     assert!(f.warned("diverged"), "{:?}", f.warnings.0);
 }
 
-/// C9: a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced
+/// a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced
 #[rt::test]
 async fn resume_keeps_changed_whole_file() {
     let f = fixture();

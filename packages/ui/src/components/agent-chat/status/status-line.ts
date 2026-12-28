@@ -1,5 +1,5 @@
 /**
- * What the status line says, as a pure function of connection + turn (§7.6).
+ * What the status line says, as a pure function of connection + turn.
  *
  * Two precedence decisions live here rather than in the component:
  *

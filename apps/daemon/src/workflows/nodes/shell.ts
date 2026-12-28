@@ -1,4 +1,4 @@
-// Automated workflows — the Shell block (spec §4, §5.6). The script is NEVER rendered: values reach
+// Automated workflows — the Shell block. The script is NEVER rendered: values reach
 // it only through `env`, whose values are templates (secrets allowed). Exit 0 = success. The output
 // is `{stdout, stderr, exitCode}`: each stream's tail within half the output cap, redacted.
 
@@ -35,7 +35,7 @@ async function readTail(path: string, maxBytes: number, secrets: Record<string, 
 
 export function createShellExecutor(): NodeExecutor<"shell"> {
   const maxOutputBytes = WORKFLOW_LIMITS.maxOutputBytes;
-  // Half the cap per stream, less room for the JSON around them (spec §3.2).
+  // Half the cap per stream, less room for the JSON around them.
   const tailBytes = Math.max(1024, Math.floor(maxOutputBytes / 2) - 4096);
 
   const collect = async (

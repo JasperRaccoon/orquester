@@ -62,7 +62,7 @@ export interface ChildSession {
   nextSegment: number;
 }
 
-/** One roster agent `spawn_subagent` launched, keyed by its task id (§7.6). */
+/** One roster agent `spawn_subagent` launched, keyed by its task id. */
 export interface SubagentTrack {
   readonly taskId: string;
   /** The call that launched the latest run, named on every row as `toolUseId`. */
@@ -305,7 +305,7 @@ function uuidsIn(value: unknown): string[] {
 }
 
 /**
- * A `spawn_subagent` call → a roster agent (§7.6). Captured (fixtures
+ * A `spawn_subagent` call → a roster agent. Captured (fixtures
  * 15–23): the call, then `subagent_spawned` naming the run's id and child
  * session ({@link subagentSpawned}), the child's own frames under that
  * session ({@link GrokNormalizer.childSessionUpdate}), `subagent_progress`
@@ -383,7 +383,7 @@ function launchSubagent(
   const background = input?.["background"] === true;
   // What THIS launch asked the agent to do, verbatim — its `prompt`
   // argument, a resume's own on a resume (fixtures 15, 17) — for the top of
-  // the agent's drill-in (§7.6). It rides the start of the run it opens
+  // the agent's drill-in. It rides the start of the run it opens
   // alone; the child's `user_message_chunk` repeats it after the start. A
   // launch that opens no run — a `resume_from` of an agent still live, which
   // the CLI refuses ("must be completed") — carries none: its words would

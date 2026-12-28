@@ -1,7 +1,7 @@
 /**
- * Knowledge Graph plugin — the graph file (spec
- * docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md): one graph, complete,
- * as a `.zip` another Orquester imports as a new graph without linking anything again.
+ * Knowledge Graph plugin — the graph file: one graph,
+ * complete, as a `.zip` another Orquester imports as
+ * a new graph without linking anything again.
  *
  * ## The format (`KNOWLEDGE_GRAPH_EXPORT_FORMAT`, version 1)
  *

@@ -1,4 +1,4 @@
-// Desktop automation for agents (spec 2026-11-10 §2.3–§3): one DesktopAutomation per running
+// Desktop automation for agents: one DesktopAutomation per running
 // desktop, opened on the first action and closed after 5 idle minutes (unless it owns the
 // clipboard: closing would lose what the agent copied, so it stays open while it does), when the
 // desktop stops or its X connection drops (the next action opens a new one); who controls each desktop's input

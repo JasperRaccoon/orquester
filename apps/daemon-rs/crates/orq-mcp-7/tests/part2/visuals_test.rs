@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/visuals.test.ts
 //!
-//! The `visuals` family (unified MCP design 2026-10-15 §4 rows 42–43; design 2026-10-14 §2.1) run through THE executor as a chat caller:
-//! what it may send and what it gets back. Advertised metadata and byte budgets live in the catalog's registry test.
+//! The `visuals` family run through THE executor as a chat caller: what it may send and what it gets back. Advertised metadata and byte
+//! budgets live in the catalog's registry test.
 use crate::assert_matches_re;
 use crate::support::*;
 use mcp_sdk::types::{CallToolResult, ContentBlock};

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/devices/hosts/box/problems.ts: environment problems of the owner's own device hosts that are not their
 //! probe's Linux findings (`android_remote.rs` `android_probe_problems`): a machine that is asleep or offline, and a Mac's Xcode path
-//! and developer mode (tailnet machines spec §4.4.8, §4.10). Each names the machine and the exact fix; never raw command output.
+//! and developer mode. Each names the machine and the exact fix; never raw command output.
 use orq_api_5::api_pkg::{MachineProblem, MachineProblemCode};
 
 rt::string_enum! {

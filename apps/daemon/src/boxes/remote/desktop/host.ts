@@ -8,7 +8,7 @@
  * - The shipped scripts (`desktops/assets/`) are copied into
  *   `~/.orquester/desktop-assets/<content hash>/` before the first desktop
  *   starts and whenever they change; they run from there unchanged. The host's
- *   voxl binary (spec 2026-11-10 §5) goes the same way, into
+ *   voxl binary goes the same way, into
  *   `desktop-assets/voxl-<content hash>/voxl`, when a `voxl` desktop first
  *   starts; it is used once `voxl --version` runs there (its libraries come
  *   with the GUI installer's packages), else that VM's desktops use RFB.

@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/mcp/tools/workflows-grants.test.ts: the `workflows` chat grant end to end (unified MCP design 2026-10-15 §7.6,
-//! §14.2.11, rulings): the REAL catalog tools, the executor and the REAL approval port, registry and `agent-tools.json` store (`connect_executor`,
+//! Port of apps/daemon/src/mcp/tools/workflows-grants.test.ts: the `workflows` chat grant end to end:
+//! the REAL catalog tools, the executor and the REAL approval port, registry and `agent-tools.json` store (`connect_executor`,
 //! as the daemon wires them), over a fake workflow backend. A person answers each card on the registry.
 //!
 //! - create → run → fix → run → delete under one chat grant (the create approved with "Allow in this chat" makes the grant and joins it);
@@ -374,7 +374,7 @@ async fn one_chat_grant_covers_the_whole_life() {
     ok(&r.uncarded("run_workflow", json!({ "workflowId": id, "revision": 1 })).await);
     let enable = json!([{ "op": "set_enabled", "enabled": true }]);
     ok(&r.uncarded("update_workflow", json!({ "workflowId": id, "revision": 1, "ops": enable })).await);
-    // The result carries the row's toolApproval reference (Task 6): allowed by the chat grant.
+    // The result carries the row's toolApproval reference: allowed by the chat grant.
     let mut deleted = ok(&r.uncarded("delete_workflow", json!({ "workflowId": id, "confirm": true })).await);
     let reference = deleted.as_object_mut().unwrap().shift_remove("toolApproval").unwrap();
     assert_eq!(deleted, json!({ "deleted": true, "workflowId": id }));

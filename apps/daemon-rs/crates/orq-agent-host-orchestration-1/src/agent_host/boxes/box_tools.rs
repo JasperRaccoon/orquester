@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/box-tools.ts
 //!
-//! Short commands in a box (spec 2026-10-19 §8.5): the box's login PATH, resolving an agent CLI there (`command -v` / `where.exe`,
+//! Short commands in a box: the box's login PATH, resolving an agent CLI there (`command -v` / `where.exe`,
 //! never the host's PATH), installing it on first use with the registry's own install command, and the `--version` probe.
 //!
 //! Every command is bounded and killed at its deadline. Output is kept in memory up to a cap; nothing here logs a command's output.

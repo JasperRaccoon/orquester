@@ -1,6 +1,6 @@
 // The "Model prices" editor's form model: rows drafted from the daemon's saved overrides and
 // "map to" aliases, the keystroke filter and parser for rate cells, per-row validation, and the
-// minimal `PUT /api/usage/prices` patch (spec §4.1, §4.4, §6.2 "Price editor").
+// minimal `PUT /api/usage/prices` patch.
 
 import type { UsageBuiltinPrice, UsageModelRates, UsagePriceModelInfo, UsagePricesPatch, UsagePricesResponse } from "@orquester/api";
 
@@ -8,7 +8,7 @@ export const RATE_FIELDS = ["input", "output", "cacheRead", "cacheWrite5m", "cac
 export type RateField = (typeof RATE_FIELDS)[number];
 export type RateTexts = Record<RateField, string>;
 
-/** The daemon rejects longer ids (§4.4). */
+/** The daemon rejects longer ids. */
 const MAX_MODEL_ID = 200;
 
 /** One row of the editor: a saved override or mapping, or one the user is adding. */

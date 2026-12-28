@@ -88,7 +88,7 @@ fn roster_row(drafts: Vec<RuntimeEventDraft>) -> Rc<RuntimeSubagent> {
     roster.pop().expect("the child's roster row")
 }
 
-// A settled child's own turn launches it again (I2)
+// A settled child's own turn launches it again
 
 /// "after ${label}: a start under a new id, before the run's progress row"
 #[test]
@@ -200,7 +200,7 @@ fn the_re_engaging_turn_reports_subagents() {
     assert_eq!(payload(completed)["tokenUsage"]["hasSubagents"], true);
 }
 
-// An end record never ends a run a relaunch opened (I4)
+// An end record never ends a run a relaunch opened
 //
 // How `subAgentActivity` records are ordered against the child's own notifications is unverified (fixtures README observation 19). A
 // `completed`/`interrupted` record that arrives while a turn a relaunch opened is in progress is about the run before: it writes no end, which
@@ -287,7 +287,7 @@ fn an_interaction_starts_no_run() {
     assert_eq!(registry.liveness("thread-1"), None);
 }
 
-// A child's start carries the prompt its collab call gave it (§7.6)
+// A child's start carries the prompt its collab call gave it
 
 /// A collab tool call: `prompt` is "Prompt text sent as part of the collab tool call, when available", and `receiverThreadIds` names the agents
 /// it addresses: for a spawn, "the newly spawned agent" (`ThreadItem`).

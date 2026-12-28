@@ -3,7 +3,7 @@
  * Browsers paint a `multipart/x-mixed-replace` part only once the next part begins, and the hub
  * writes a part only when the screen changes: left alone, an `<img>` viewer never shows a still
  * screen and always hides the last frame of a change. {@link repeatStillFrame} re-sends the last
- * complete part once after a short quiet period so it paints (devices spec §8).
+ * complete part once after a short quiet period so it paints.
  */
 
 import { Transform, type TransformCallback } from "node:stream";

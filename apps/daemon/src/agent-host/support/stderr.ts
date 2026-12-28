@@ -1,6 +1,6 @@
 /**
- * Agent host — provider stderr capture, classification and redaction
- * (spec §3.1 "stderr is captured, not discarded").
+ * Agent host — provider stderr capture,
+ * classification and redaction.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/acp/AcpStderr.ts`
  * (the 4 KiB ring tail and the redaction) and
@@ -13,7 +13,7 @@
  * `events.ndjson`.
  */
 
-/** The bounded tail an exit error carries an excerpt from (§3.1). */
+/** The bounded tail an exit error carries an excerpt from. */
 const STDERR_TAIL_BYTES = 4096;
 
 /** What one classified stderr line becomes. */
@@ -43,16 +43,16 @@ export function stripAnsi(value: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Redaction (§3.1)
+// Redaction
 // ---------------------------------------------------------------------------
 
 /**
  * A device-pairing URL is a bearer credential: anyone who opens it completes
- * the sign-in. §4.5 Grok names it explicitly in the stderr rule ("home dir,
+ * the sign-in. Grok names it explicitly in the stderr rule ("home dir,
  * **pairing URLs**, `Bearer`, `x-api-key`, …"), and it is the one path no
  * capture covers — a healthy Grok run writes nothing to stderr, so this only
  * ever appears when a login is needed, which is exactly when it must not be
- * written to `events.ndjson` (R4 #3).
+ * written to `events.ndjson`.
  *
  * *T3: `apps/server/src/provider/acp/AcpStderr.ts:7` (`PAIRING_URL_PATTERN`).*
  */
@@ -162,7 +162,7 @@ export function redactStderr(value: string, options: RedactOptions = {}): string
 }
 
 // ---------------------------------------------------------------------------
-// Classification (§3.1)
+// Classification
 // ---------------------------------------------------------------------------
 
 /**
@@ -197,7 +197,7 @@ const DEFAULT_FATAL_SNIPPETS: readonly string[] = [
   "fatal error"
 ];
 
-/** Log levels below ERROR that are dropped when a line carries one (§3.1). */
+/** Log levels below ERROR that are dropped when a line carries one. */
 const SUBERROR_LEVEL_RE = /\b(?:TRACE|DEBUG|INFO|NOTICE|VERBOSE)\b/;
 const ERROR_LEVEL_RE = /\b(?:ERROR|FATAL|CRITICAL)\b/;
 /** Any log level a child prints while it keeps running (everything below FATAL). */

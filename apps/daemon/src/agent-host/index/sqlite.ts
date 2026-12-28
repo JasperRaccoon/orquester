@@ -1,6 +1,6 @@
 /**
- * Agent host — the thread index's SQLite driver and file lifecycle (design
- * 2026-09-23 "thread index and lazy boot", §C, invariants 1, 5 and 8).
+ * Agent host — the thread index's
+ * SQLite driver and file lifecycle.
  *
  * **The driver is resolved exactly once, when this module loads** — never
  * lazily later. AGENTS.md forbids a lazy dynamic `import()` anywhere under
@@ -10,12 +10,12 @@
  * and the index runs unavailable (history 503, search `indexed: false`) rather
  * than failing anything else.
  *
- * The file is a cache (invariant 1): whatever is wrong with it — another
+ * The file is a cache: whatever is wrong with it — another
  * schema version, a failed `quick_check`, not a database at all — is fixed by
  * deleting it (plus `-wal`/`-shm`) and starting empty; the boot catch-up then
  * re-derives every thread from its log. It holds the full text of every
- * conversation, so it is created 0600 and chmodded 0600 on every open
- * (invariant 8). SQLite gives the `-wal`/`-shm` siblings the main file's mode.
+ * conversation, so it is created 0600 and chmodded 0600 on every open.
+ * SQLite gives the `-wal`/`-shm` siblings the main file's mode.
  */
 
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";

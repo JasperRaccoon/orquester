@@ -1,5 +1,5 @@
 /**
- * Codex adapter — replay tests against the REAL recorded traffic (spec §9).
+ * Codex adapter — replay tests against the REAL recorded traffic.
  *
  * Every fixture in `apps/daemon/test/fixtures/codex/` is fed through the
  * normaliser exactly as the transport would deliver it, and the emitted
@@ -90,7 +90,7 @@ function replay(name: string): {
   return { events, notifications };
 }
 
-describe("codex replay — no item is left dangling inProgress (R3 finding 1)", () => {
+describe("codex replay — no item is left dangling inProgress", () => {
   /**
    * The reviewer's exact reproduction: replay each capture and pair
    * `item.started` / `item.completed` by `itemId`. Before the fix, `06-…`,
@@ -356,7 +356,7 @@ describe("codex replay — 13 error envelopes", () => {
   });
 });
 
-describe("codex — account failures carry a structured reason (workflows §5.4)", () => {
+describe("codex — account failures carry a structured reason", () => {
   // No capture holds a limit or a refused login; the frames below follow the
   // recorded envelope of 13-error-envelopes exactly, only the
   // `codexErrorInfo` differs (and the rate-limit body follows 01's).
@@ -601,7 +601,7 @@ describe("codex replay — 15 MCP elicitation", () => {
 });
 
 describe("codex replay — hooks are a Codex notification too", () => {
-  it("emits hook.started/hook.completed, which §4.2 marks Claude-only", () => {
+  it("emits hook.started/hook.completed, first seen as Claude-only", () => {
     const { events } = replay("01-initialize-thread-start-text-turn.ndjson");
     const started = events.filter((event) => event.type === "hook.started");
     const completed = events.filter((event) => event.type === "hook.completed");

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/index/indexer.test.ts
 //!
-//! Events → rows (design 2026-09-23 §C "Maintenance"): turn rows, ordinals and byte ranges, message and activity text, markers, idempotency,
+//! Events → rows: turn rows, ordinals and byte ranges, message and activity text, markers, idempotency,
 //! gaps, reverts and a restart in the middle of a thread; what is in flight across losing the memory (a restart, the LRU); the text cap. A
 //! real SQLite file in a temp dir.
 use super::super::testing::{

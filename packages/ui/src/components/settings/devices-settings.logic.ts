@@ -246,7 +246,7 @@ export const PLACEMENT_HINTS: Readonly<Record<DevicePlacementMode, string>> = {
 };
 
 // ---------------------------------------------------------------------------
-// Device hosts (tailnet machines spec §4.4.7)
+// Device hosts
 // ---------------------------------------------------------------------------
 
 export type DeviceHostOwner = "this-host" | "own" | "rented";

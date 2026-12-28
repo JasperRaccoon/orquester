@@ -1,5 +1,5 @@
 // X-Resource extension (XRes 1.2) subset: QueryVersion and QueryClientIds, which gives the pid of the
-// client that owns a window even when the app does not set `_NET_WM_PID` (spec §6.1).
+// client that owns a window even when the app does not set `_NET_WM_PID`.
 
 import { extensionRequest } from "./protocol.ts";
 

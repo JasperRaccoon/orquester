@@ -166,7 +166,7 @@ async fn a_character_is_never_split() {
     assert_eq!((&small["text"], &small["nextOffset"]), (&json!("語語語"), &json!(12)));
 }
 
-// Unified MCP Task 9: chat callers read inside project directories only (§5.1 ruling S6)
+// Unified MCP: chat callers read inside project directories only
 
 /// read_file for a chat: a path inside its project reads (relative to its directory); a directory lists; outside every project is PERMISSION_DENIED
 #[rt::test]

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/session-tools/definitions.ts
 //!
-//! The static chat catalog as the in-chat `orquester` server lists it (unified MCP design 2026-10-15 §9.4): every
+//! The static chat catalog as the in-chat `orquester` server lists it: every
 //! `catalog_for(Chat)` tool serialised ONCE through the MCP SDK's own `tools/list` (a real client over an in-memory transport:
 //! exactly what a provider receives, and what the registry test measures the byte budgets on), keyed by name. A thread's provider
 //! session advertises the subset its manifest names; a name the catalog no longer serves falls back to the frozen legacy

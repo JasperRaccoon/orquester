@@ -1,5 +1,5 @@
 /**
- * How a loop edge is drawn (spec 2026-11-10 §7.4): it leaves its output to
+ * How a loop edge is drawn: it leaves its output to
  * the right, climbs to a lane above every card between its two ends, runs
  * back left along it and drops into the target's input — so it never cuts
  * through the cards of the loop body. Nested loops get higher lanes (an

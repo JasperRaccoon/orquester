@@ -1,17 +1,17 @@
 /**
- * Thread lineage's routes (spec 2026-10-14 §6): fork, merge back, and the
- * lineage read. Daemon-owned — none is a proxied §6.2 command — and answered
- * in the §6.2 error envelope, so the client's command error handling and the
+ * Thread lineage's routes: fork, merge back, and the
+ * lineage read. Daemon-owned — none is a proxied command — and answered
+ * in the error envelope, so the client's command error handling and the
  * MCP's `daemonError` read them as they read every chat route.
  *
  * Registered on BOTH transports, inheriting their auth unchanged (bearer on
  * HTTP, none on the unix socket), exactly as the chat routes are; the session
- * tools of Task 6 reach them through `DaemonApi`.
+ * tools reach them through `DaemonApi`.
  *
- * Unified MCP design 2026-10-15: the principal-gated lineage hints (`principal.ts`) are honoured
+ * The principal-gated lineage hints (`principal.ts`) are honoured
  * here — `ForkSessionRequest.agentCreated` and, through a hook on `POST /api/sessions`,
  * `lineage.agentCreated` reach the service only from the matching agent principal — and an agent
- * may act on merges only as itself. The reply-subscription routes (§8.3) are SOCKET-ONLY:
+ * may act on merges only as itself. The reply-subscription routes are SOCKET-ONLY:
  * {@link registerReplySubscriptionRoutes} is called for the unix app alone.
  */
 
@@ -70,7 +70,7 @@ function envelope(code: AgentChatErrorCode, message: string): AgentChatErrorEnve
   return { error: { code, message } };
 }
 
-/** A daemon-side refusal's code on the closed §6.2 list; anything else is a 409 rejection. */
+/** A daemon-side refusal's code on the closed list; anything else is a 409 rejection. */
 function codeOf(error: unknown): AgentChatErrorCode {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" && (AGENT_CHAT_ERROR_CODES as readonly string[]).includes(code)
@@ -93,7 +93,7 @@ function refuse(reply: FastifyReply, error: unknown, fallback: string): FastifyR
 const pattern = (path: string): string => decodeURIComponent(path);
 
 /**
- * The request's server-stamped principal (`principal.ts`): set by the principal hook (Task 2) on
+ * The request's server-stamped principal (`principal.ts`): set by the principal hook on
  * both apps; a request without one — the GUI, a local client, a build before the hook — is the user.
  */
 export function principalOf(request: FastifyRequest): CallerPrincipal | undefined {
@@ -236,7 +236,7 @@ function refuseReply(reply: FastifyReply, error: unknown, fallback: string): Fas
 }
 
 /**
- * The reply-subscription routes (unified MCP design 2026-10-15 §8.3) — SOCKET-ONLY: register them
+ * The reply-subscription routes — SOCKET-ONLY: register them
  * on the unix app alone, never on the remote transport. Every field is socket-trusted; with an
  * agent principal, it must be the requester (`fromThreadId`, or the subscription's).
  */

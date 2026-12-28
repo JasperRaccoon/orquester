@@ -1,7 +1,7 @@
 /**
- * E5 (a conversation already open elsewhere) and E6 (a resumed thread's
- * timeline is empty) — the two §6.1/§4.1 resume blockers the E2E run found
- * against real CLIs.
+ * A conversation already open elsewhere and an empty
+ * timeline (a resumed thread's timeline is empty) — the
+ * two resume blockers the E2E run found against real CLIs.
  */
 
 import assert from "node:assert/strict";
@@ -30,7 +30,7 @@ function activities(host: TestHost, threadId: string): ThreadActivityItem[] {
     .map((event) => event.payload.activity);
 }
 
-/** What an adapter's `projectHistory` is expected to produce (§4.1). */
+/** What an adapter's `projectHistory` is expected to produce. */
 function historyEvents(threadId: string, snapshot: ThreadSnapshot): RuntimeEvent[] {
   const out: RuntimeEvent[] = [];
   const raw = { source: HISTORICAL_RAW_SOURCE, payload: null };
@@ -88,7 +88,7 @@ const SNAPSHOT: ThreadSnapshot = {
   ]
 };
 
-describe("E6: a resumed thread replays the provider's own history", () => {
+describe("a resumed thread replays the provider's own history", () => {
 
   it("says so in the timeline when the resumed session cannot open at all", async () => {
     const grok = createScriptedAdapter({
@@ -180,7 +180,7 @@ describe("E6: a resumed thread replays the provider's own history", () => {
   });
 });
 
-describe("E5: a conversation already open elsewhere is never silently forked", () => {
+describe("a conversation already open elsewhere is never silently forked", () => {
   it("refuses the resume and names the tab that owns it", async () => {
     const host = createTestHost();
     const owner = await host.createThread({ threadId: "owner-1" });

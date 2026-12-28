@@ -1,5 +1,5 @@
 /**
- * The MCP server editor's rules (agent profile spec §7.4, §8): the form it
+ * The MCP server editor's rules: the form it
  * edits, the draft it sends, and what makes a form unsaveable.
  *
  * Secrets. An env or header entry already on disk arrives as `{key, set}` —

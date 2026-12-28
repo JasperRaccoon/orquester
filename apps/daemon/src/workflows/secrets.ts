@@ -1,4 +1,4 @@
-// Automated workflows — the secrets store, `<appdir>/daemon/workflow-secrets.json` (spec §5.7).
+// Automated workflows — the secrets store, `<appdir>/daemon/workflow-secrets.json`.
 //
 // `{version:1, global:{NAME:{value, updatedAt}}, workflows:{<id>:{NAME:{…}}}}`, always 0600. Names
 // (`[A-Z][A-Z0-9_]{0,63}`), scope and `updatedAt` are all that ever leave this module over the wire;

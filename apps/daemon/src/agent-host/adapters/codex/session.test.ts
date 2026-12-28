@@ -1,5 +1,5 @@
 /**
- * Codex adapter — lifecycle tests against a SCRIPTED MOCK PEER (spec §9).
+ * Codex adapter — lifecycle tests against a SCRIPTED MOCK PEER.
  *
  * The mock is a real child process launched through the same
  * `support/spawn.ts` path as the real CLI and speaking the same NDJSON
@@ -232,7 +232,7 @@ describe("codex session — start, turn, stop", () => {
   });
 
   it("only reloads MCP config before a turn once a server has announced itself", async () => {
-    // R3 finding 10: an MCP server added to `config.toml` mid-session is not
+    // an MCP server added to `config.toml` mid-session is not
     // picked up until the thread restarts, so the turn is preceded by a
     // `config/mcpServer/reload`. It is gated on the one live signal that MCP
     // is configured at all — paying a round trip before EVERY turn on the
@@ -365,7 +365,7 @@ describe("codex session — approvals", () => {
     });
   });
 
-  it("the file-change card carries the PATH and the diff, joined on itemId (E2E E7)", async () => {
+  it("the file-change card carries the PATH and the diff, joined on itemId", async () => {
     // Fixture `04-…`: the approval request carries no path and no diff at all
     // — they live on the `item/started` `fileChange` that precedes it. The
     // card cannot do that join (it never sees the item), so the adapter must,
@@ -418,7 +418,7 @@ describe("codex session — approvals", () => {
     );
   });
 
-  it("an item declined with no request behind it is a CLI policy deny (§4.2)", async () => {
+  it("an item declined with no request behind it is a CLI policy deny", async () => {
     const r = rig({ turns: [{ kind: "text", text: "a" }] });
     await r.session.start();
     await r.session.sendTurn({ input: "x", attachments: [], interactionMode: "default" });
@@ -442,7 +442,7 @@ describe("codex session — approvals", () => {
         durationMs: null
       },
       // The session's OWN provider thread id: a notification for any other
-      // thread is now routed as collab-child traffic (R3 finding 2), so a
+      // thread is now routed as collab-child traffic, so a
       // stray id here would silently become a `task.progress` row.
       threadId: (r.session.summary().resumeCursor as { threadId: string }).threadId,
       turnId: "turn-x",
@@ -473,7 +473,7 @@ describe("codex session — approvals", () => {
 
   it("declines a GENUINE MCP form rather than accepting it with no fields", async () => {
     // `mode:"form"` is used for both an approval and a real form;
-    // `_meta.codex_approval_kind` tells them apart (R3 finding 11). Answering
+    // `_meta.codex_approval_kind` tells them apart. Answering
     // a real form Approve/Decline sends `content: null`, i.e. the MCP server
     // gets an accepted elicitation with none of the fields it asked for.
     const r = rig({
@@ -498,9 +498,9 @@ describe("codex session — approvals", () => {
   });
 
   it("refuses a PARTIALLY renderable question set rather than answering half of it", async () => {
-    // §4.5 maps a per-question validation failure to `invalidParams`; answering
+    // a per-question validation failure maps to `invalidParams`; answering
     // only the survivors tells the model the dropped question never existed
-    // and it proceeds on an answer it never got (R3 finding 12).
+    // and it proceeds on an answer it never got.
     const r = rig({
       turns: [
         {
@@ -530,8 +530,8 @@ describe("codex session — approvals", () => {
   });
 
   it("asks the reply-less async questions as a dismissible message-mode card", async () => {
-    // §4.5's second question path: the answer is an ordinary turn, not a
-    // JSON-RPC reply, so there is no pending request (R3 finding 3).
+    // the second question path: the answer is an ordinary turn, not a
+    // JSON-RPC reply, so there is no pending request.
     const r = rig({
       turns: [{ kind: "async-questions", title: "Which branch?", options: ["main", "dev"] }]
     });
@@ -715,7 +715,7 @@ describe("codex session — interrupt ordering", () => {
   });
 
   it("a turn/interrupt failure that is NOT the benign race REJECTS", async () => {
-    // V1: the catch swallowed the whole `CodexRpcError` class, so every
+    // the catch swallowed the whole `CodexRpcError` class, so every
     // failure looked like a successful Stop. `-32600` is this server's
     // catch-all — a malformed `turn/interrupt` of OURS lands on it too
     // (`13-error-envelopes.ndjson` case (c)) — so only the message separates
@@ -743,7 +743,7 @@ describe("codex session — interrupt ordering", () => {
   });
 
   it("still swallows the benign \"no active turn\" race and clears the stale turn", async () => {
-    // The other half of the same branch (Q1 finding 3): the turn settled
+    // The other half of the same branch: the turn settled
     // underneath us, the user's Stop got what they asked for, and the session
     // must not stay `running` for ever.
     const r = rig({
@@ -762,11 +762,11 @@ describe("codex session — interrupt ordering", () => {
   });
 });
 
-describe("codex session — a live turn's children are interrupted first (R3 finding 4)", () => {
+describe("codex session — a live turn's children are interrupted first", () => {
   it("interrupts every child BEFORE the parent's own turn/interrupt", async () => {
     // Collab children are full threads on the same connection, so interrupting
     // only the parent leaves the fleet running and spending tokens. Order is
-    // load-bearing (§4.5 "Interrupt, in order"): the parent's interrupt can
+    // load-bearing: the parent's interrupt can
     // settle the turn and tear down the bookkeeping that names the children.
     const r = rig({
       turns: [{ kind: "spawn-child", childThreadId: "child-1", keepParentRunning: true }]
@@ -792,7 +792,7 @@ describe("codex session — a live turn's children are interrupted first (R3 fin
   });
 });
 
-describe("codex session — hasSubagents is per TURN (Q1 finding 19)", () => {
+describe("codex session — hasSubagents is per TURN", () => {
   it("reports true for the turn that had subagents and false for the next", async () => {
     // `knownAgentPaths` is pruned only by a terminal `subAgentActivity`, which
     // a turn whose fleet is still running never sends. Left alone it makes
@@ -827,18 +827,18 @@ describe("codex session — hasSubagents is per TURN (Q1 finding 19)", () => {
       "the next turn must start from an empty set"
     );
 
-    // And the clear did NOT take the child bookkeeping with it: §6.2's Stop
-    // still has something to reach the fleet with (R6).
+    // And the clear did NOT take the child bookkeeping with it: the Stop
+    // still has something to reach the fleet with.
 
   });
 });
 
-describe("codex session — session-scoped Stop with no running turn (R6)", () => {
+describe("codex session — session-scoped Stop with no running turn", () => {
   it("stops the background fleet instead of returning a no-op", async () => {
     const r = rig({ turns: [{ kind: "spawn-child", childThreadId: "child-1" }] });
     await r.session.start();
     await r.session.sendTurn({ input: "spawn", attachments: [], interactionMode: "default" });
-    // The parent turn finishes while the child keeps working — §3.1's
+    // The parent turn finishes while the child keeps working —
     // "background work outlives the turn".
     await r.events.waitForType("turn.completed");
     await wireBarrier(r);
@@ -867,7 +867,7 @@ describe("codex session — session-scoped Stop with no running turn (R6)", () =
   });
 });
 
-describe("codex session — Stop closes a child re-engaged after it completed (I5)", () => {
+describe("codex session — Stop closes a child re-engaged after it completed", () => {
   const childTurn = (id: string, status: CodexProtocol.v2.TurnStatus): CodexProtocol.v2.Turn => ({
     id,
     items: [],
@@ -930,7 +930,7 @@ describe("codex session — Stop closes a child re-engaged after it completed (I
   });
 });
 
-describe("codex session — a collab child's own calls (Task 3)", () => {
+describe("codex session — a collab child's own calls", () => {
   /** A child's item as its own thread reports it: the child's call, under the child's namespace. */
   const childCommand = (
     id: string,
@@ -1373,7 +1373,7 @@ describe("codex session — a collab child's open cards end with the child (foll
   it("the parent's own cards are untouched by a child's turn end, its thread's close, or another request's resolution", async () => {
     // A child's end reaches the child's cards only, and a resolution only the
     // card it names. A message-mode question is never a parked request, so
-    // nothing here can reach it either (§6.2).
+    // nothing here can reach it either.
     const r = rig({ turns: [{ kind: "command-approval", command: "ls -1" }] });
     await r.session.start();
     const turn = await r.session.sendTurn({ input: "ls", attachments: [], interactionMode: "default" });
@@ -1565,7 +1565,7 @@ describe("codex session — the parent's own card nobody answered (sweep, follow
   });
 });
 
-describe("codex session — the liveness watchdog really pauses (Q1 finding 16)", () => {
+describe("codex session — the liveness watchdog really pauses", () => {
   it("answering a card that outlived the window does not kill the turn", async (t) => {
     const r = rig({
       turns: [{ kind: "file-change-approval", path: "/tmp/a.txt", diff: "x\n", holdAfterApproval: true }]
@@ -1608,7 +1608,7 @@ describe("codex session — a dead child never leaves a running state", () => {
 
     // A SIGTERM'd child writes not one further byte (fixtures README obs. 16),
     // so `handleExit` is the ONLY thing that can close its in-progress item —
-    // the `14-…` capture's dangling `command_execution` (R3 finding 1).
+    // the `14-…` capture's dangling `command_execution`.
     const closed = r.events.events.filter((event) => event.type === "item.completed");
     const opened = r.events.events.filter((event) => event.type === "item.started");
     assert.ok(opened.length > 0, "the turn really opened a tool item");
@@ -1805,14 +1805,14 @@ describe("codex session — spawn and handshake failures", () => {
   });
 });
 
-describe("codex session — request ids are unique across a thread's SESSIONS (R2-1)", () => {
+describe("codex session — request ids are unique across a thread's SESSIONS", () => {
   it("a second session of the same thread never reuses the first's request ids", async () => {
     // A thread outlives its provider sessions (host restart → `thread/resume`),
     // but the request counter restarts at 1 with each one. Spelled
     // `codex-<threadId>-<n>`, the first approval of session two was identical
     // to the first approval of session one — which the host had already
     // resolved and TOMBSTONED — so the new card was swallowed and the turn
-    // hung on a prompt the user never saw (E2E round 2).
+    // hung on a prompt the user never saw.
     //
     // One shared context across both sessions, exactly as the host has one
     // adapter context for every session it opens.
@@ -1885,7 +1885,7 @@ describe("codex session — resume", () => {
     assert.equal(sentFrames(r.received(), "thread/start").length, 1, "fell back to a fresh thread");
     // A `runtime.warning` renders tone `info` and got buried among the host's
     // bubblewrap notices, so the user believed they had reopened their
-    // conversation (E2E E5/E19). Losing a conversation is an ERROR row.
+    // conversation. Losing a conversation is an ERROR row.
     const surfaced = r.events.events.find((event) => event.type === "runtime.error");
     assert.ok(surfaced !== undefined, "never a silent degrade");
     assert.equal(surfaced.type, "runtime.error", "not a tone-info warning");
@@ -2068,9 +2068,9 @@ describe("codex session — rollback", () => {
   });
 });
 
-describe("codex session — stderr is home-path redacted (S1 finding 4)", () => {
+describe("codex session — stderr is home-path redacted", () => {
   it("collapses the account home and HOME to ~ before the line leaves the host", async () => {
-    // §3.1: the excerpt is "redacted before it leaves the host — home paths
+    // the excerpt is "redacted before it leaves the host — home paths
     // collapsed to `~`". `redactStderr` only collapses the dirs it is HANDED,
     // so this is a call-site test: the function's own tests cannot catch a
     // `new StderrCapture()` built with no options.
@@ -2164,7 +2164,7 @@ describe("codex session — raw frame logging", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Goals (goals §6.2)
+// Goals
 // ---------------------------------------------------------------------------
 
 /** The mock's default stored goal, normalised — what the fold would hold. */
@@ -2226,7 +2226,7 @@ function isPause(frame: { method?: string; params?: unknown }): boolean {
   );
 }
 
-describe("codex session — /goal is mapped onto thread/goal/* (goals §6.2.3)", () => {
+describe("codex session — /goal is mapped onto thread/goal/*", () => {
   it("status with no goal says so, and asks only thread/goal/get", async () => {
     const r = rig({ turns: [{ kind: "silent" }] });
     await r.session.start();
@@ -2311,7 +2311,7 @@ describe("codex session — /goal is mapped onto thread/goal/* (goals §6.2.3)",
 
   it("edit with no goal says so and changes nothing — never a set", async () => {
     // A bare `set {objective}` would CREATE an active goal here, which is not
-    // what "edit" asked for (fix round 1, ruling 1).
+    // what "edit" asked for.
     const r = rig({ turns: [{ kind: "silent" }] });
     await r.session.start();
     assert.deepEqual(await r.session.goalCommand({ kind: "edit", objective: "Ship it" }), {
@@ -2399,7 +2399,7 @@ describe("codex session — /goal is mapped onto thread/goal/* (goals §6.2.3)",
     });
   });
 
-  it("a get a notification overtook is discarded (goals §6.2.5)", async () => {
+  it("a get a notification overtook is discarded", async () => {
     // #8615: re-emitting a stale `get` put an older goal back over a newer one.
     const r = rig(
       { goal: STORED_GOAL, goalMovesDuringGet: "paused", turns: [{ kind: "silent" }] },
@@ -2417,7 +2417,7 @@ describe("codex session — /goal is mapped onto thread/goal/* (goals §6.2.3)",
   });
 });
 
-describe("codex session — Stop pauses an active goal first (goals §6.2.4)", () => {
+describe("codex session — Stop pauses an active goal first", () => {
   it("still interrupts when the pause fails, and logs why", async () => {
     const r = rig(
       {
@@ -2516,7 +2516,7 @@ describe("codex session — Stop pauses an active goal first (goals §6.2.4)", (
   });
 });
 
-describe("codex session — the adapter's own watchdog stands down for an active goal (fix round 1)", () => {
+describe("codex session — the adapter's own watchdog stands down for an active goal", () => {
   it("with no goal it fires as it always did, and pauses nothing", async (t) => {
     const r = rig({ turns: [{ kind: "silent" }] });
     await r.session.start();
@@ -2567,7 +2567,7 @@ describe("codex session — the adapter's own watchdog stands down for an active
   });
 });
 
-describe("codex session — the resume snapshot against the fold's goal (goals §6.2.2)", () => {
+describe("codex session — the resume snapshot against the fold's goal", () => {
   it("the goal the fold already has is no news, and nothing is asked on session start", async () => {
     const r = rig({ goal: STORED_GOAL, turns: [{ kind: "silent" }] }, RESUMED_WITH_GOAL);
     await r.session.start();
@@ -2662,7 +2662,7 @@ describe("codex session — the resume snapshot against the fold's goal (goals �
   });
 });
 
-describe("codex adapter — the goal surface (goals §4.6)", () => {
+describe("codex adapter — the goal surface", () => {
   it("goalCommand needs a live session, exactly as sendTurn does", async () => {
     const { context } = createFakeContext();
     const adapter = await createCodexAdapter(context);
@@ -2718,7 +2718,7 @@ describe("codex adapter — the goal surface (goals §4.6)", () => {
     assert.ok(pauseIndex !== -1, "the adapter's Stop paused the goal");
     assert.ok(interruptIndex !== -1 && pauseIndex < interruptIndex);
 
-    // Goals §4.6 `GoalCommandOptions`: the adapter hands the model through.
+    // `GoalCommandOptions`: the adapter hands the model through.
     await adapter.goalCommand!(
       "thread-1",
       { kind: "status" },
@@ -2731,7 +2731,7 @@ describe("codex adapter — the goal surface (goals §4.6)", () => {
   });
 });
 
-describe("codex session — a /goal right after an account switch waits for the carry (fix round 1)", () => {
+describe("codex session — a /goal right after an account switch waits for the carry", () => {
   const SWITCHED: Partial<CodexSessionOptions> = {
     resumeCursor: { threadId: "prior-thread" },
     knownGoal: knownGoal({ status: "paused" }),
@@ -2782,7 +2782,7 @@ describe("codex session — a /goal right after an account switch waits for the 
   });
 });
 
-describe("codex session — replies are read only where no notification follows (fix round 1)", () => {
+describe("codex session — replies are read only where no notification follows", () => {
   it("a stale update trailing the pause's reply makes no `resumed` flicker", async () => {
     // Notifications can trail replies: a progress flush queued before the
     // pause goes out after its reply, still saying `active`.
@@ -2809,7 +2809,7 @@ describe("codex session — replies are read only where no notification follows 
   });
 });
 
-describe("codex session — the host's conditional resume of a held goal (goals §5.7)", () => {
+describe("codex session — the host's conditional resume of a held goal", () => {
   it("resumes a goal Codex holds paused; any other is left alone — only the get, and no text", async () => {
     const paused = rig(
       { goal: { ...STORED_GOAL, status: "paused" }, turns: [{ kind: "silent" }] },
@@ -2884,7 +2884,7 @@ describe("codex session — the host's conditional resume of a held goal (goals 
   });
 });
 
-describe("codex session — one deadline per /goal command (fix round 1)", () => {
+describe("codex session — one deadline per /goal command", () => {
   it("a slow goal store fails the whole command at ONE deadline, and starts nothing after it", async (t) => {
     const r = rig(
       { goal: STORED_GOAL, goalReplyDelayMs: 150, turns: [{ kind: "silent" }] },
@@ -2910,7 +2910,7 @@ describe("codex session — one deadline per /goal command (fix round 1)", () =>
   });
 });
 
-describe("codex session — a model picked with /goal reaches the goal's turns (final fix wave)", () => {
+describe("codex session — a model picked with /goal reaches the goal's turns", () => {
   const LUNA = { model: "gpt-5.6-luna", options: [{ id: "effort", value: "high" }] };
 
   it("thread/settings/update goes out BEFORE the goal request, and the session keeps the new model", async () => {
@@ -2965,7 +2965,7 @@ describe("codex session — a model picked with /goal reaches the goal's turns (
   });
 });
 
-describe("codex session — a pause never waits for the goal to settle (final fix wave)", () => {
+describe("codex session — a pause never waits for the goal to settle", () => {
   it("answers at once while a resume snapshot is still outstanding", async (t) => {
     // Pausing is idempotent, and a Stop's pause must not stall past the
     // host's own 1.5 s bound behind a snapshot that may never come.

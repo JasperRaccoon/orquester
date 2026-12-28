@@ -1,5 +1,5 @@
-//! The registry as the supervisor writes it, and the boot from what a previous daemon left (`supervisor.ts`, spec 2026-11-01 P2.2,
-//! P2.4 R29).
+//! The registry as the supervisor writes it, and the boot
+//! from what a previous daemon left (`supervisor.ts`).
 use super::drain::restart_blockers;
 use super::process::HOST_EXIT_GRACE_MS;
 use super::updates::EndCause;
@@ -20,7 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 impl AgentHostSupervisor {
-    /// Write the registry as the supervisor sees it now (P2.2, I5), keeping what it does not manage. A no-op before the registry is in
+    /// Write the registry as the supervisor sees it now, keeping what it does not manage. A no-op before the registry is in
     /// play. Resolves false when the write failed (logged).
     pub(super) fn persist_registry(&self) -> Promise<bool> {
         if !self.registry_in_use.get() {
@@ -109,12 +109,12 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// I1, a registry that may not list every live host: each live host session it does not name is accounted for from the host's own
+    /// A registry that may not list every live host: each live host session it does not name is accounted for from the host's own
     /// `/health` (its generation, whether it retires, what it owns) and added as an entry. The completed registry; `None` when only a
     /// plain generation 0 lives (the single-host layout); or why a live host cannot be accounted for (it does not answer, or tmux cannot
     /// list the sessions), in which case nothing may boot.
     pub(super) async fn account_for_live_hosts(&self, registry: Option<HostRegistryFile>) -> Result<Option<HostRegistryFile>, String> {
-        // Direct hosts are daemon children: none outlives the daemon that started it (P2.2).
+        // Direct hosts are daemon children: none outlives the daemon that started it.
         let Some(tmux) = &self.opts.adapters.tmux else { return Ok(registry) };
         let live = live_host_generations(tmux.as_ref(), registry.as_ref())
             .await
@@ -164,7 +164,7 @@ impl AgentHostSupervisor {
         self.probe(generation).await
     }
 
-    /// A recorded host that does not answer: kill whatever is left of it and its files. False when its death could not be confirmed (I1):
+    /// A recorded host that does not answer: kill whatever is left of it and its files. False when its death could not be confirmed:
     /// it is then `unstoppable`: killed again on the health tick, and nothing that would own its chats is spawned meanwhile.
     async fn discard_host(&self, generation: i64) -> bool {
         if !self.kill_host(generation).await {
@@ -177,14 +177,14 @@ impl AgentHostSupervisor {
         true
     }
 
-    /// P2.4 R29: boot from the registry. Every recorded host is probed and adopted in its role:
+    /// Boot from the registry. Every recorded host is probed and adopted in its role:
     ///   - a live `starting` host (the daemon died mid-update, after the spawn) is the primary: it booted with the foreign file of that
     ///     moment; a dead one is discarded;
     ///   - a live retiring host keeps retiring; the threads it released while the daemon was down, and every thread of one that is gone,
     ///     are adopted by the primary;
     ///   - a live primary is adopted as today (stale ⇒ the update flow);
     ///   - a primary that is gone while retiring hosts live is respawned as a NEW generation whose foreign file lists their owned sets;
-    ///     with none live it is respawned in place (§3.1).
+    ///     with none live it is respawned in place.
     pub(super) async fn boot_from_registry(&self, registry: HostRegistryFile) {
         let by_role = |role: AgentHostRole| {
             let mut entries: Vec<AgentHostRegistryEntry> = registry.entries.iter().filter(|entry| entry.role == role).cloned().collect();
@@ -213,7 +213,7 @@ impl AgentHostSupervisor {
                 }
             }
         }
-        // I5: adoptions a previous daemon started and did not see complete.
+        // Adoptions a previous daemon started and did not see complete.
         let mut to_adopt: IndexSet<String> = registry.pending_adoptions.iter().flatten().cloned().collect();
         let mut other_protocol: Vec<Rc<RetiringHost>> = Vec::new();
         for entry in retiring_entries {
@@ -232,7 +232,7 @@ impl AgentHostSupervisor {
                     self.log(&format!("retiring agent host {generation} adopted: {}, {} chat(s)", describe_host(&health), owned.len()));
                     let routable = health.protocol_version == AGENT_HOST_PROTOCOL_VERSION;
                     let host = self.add_retiring_host(generation, Some(health), owned, since);
-                    // P2.6: one this daemon cannot route to is ended through the cap path once a primary is up.
+                    // One this daemon cannot route to is ended through the cap path once a primary is up.
                     if !routable {
                         other_protocol.push(host);
                     }
@@ -240,7 +240,7 @@ impl AgentHostSupervisor {
                 // Unretired, and the daemon died before it recorded that: a primary candidate.
                 ProbeOutcome::Healthy { health } => candidates.push((generation, health)),
                 _ if self.host_process_alive(generation).await || !self.discard_host(generation).await => {
-                    // Alive but silent (busy, or a tmux that cannot tell) or its kill not confirmed: one missed probe is no death (R28).
+                    // Alive but silent (busy, or a tmux that cannot tell) or its kill not confirmed: one missed probe is no death.
                     // It keeps its chats; the poll's patience decides.
                     let chats = recorded.len();
                     let host = self.add_retiring_host(generation, None, recorded.into_iter().collect(), since);
@@ -280,7 +280,7 @@ impl AgentHostSupervisor {
                 self.emit();
             }
         } else if retiring > 0 {
-            // Never a host that reconciles every thread while retiring hosts own some (I3).
+            // Never a host that reconciles every thread while retiring hosts own some.
             if let Some(recorded_primary) = recorded_primary {
                 self.discard_host(recorded_primary).await;
             }
@@ -349,7 +349,7 @@ impl AgentHostSupervisor {
         self.discard_host(generation).await;
     }
 
-    /// R31: one retiring host as the Host status page lists it.
+    /// One retiring host as the Host status page lists it.
     pub(super) fn retiring_status(&self, host: &RetiringHost) -> AgentHostRetiringStatus {
         let health = host.health.borrow();
         let health = health.as_ref();

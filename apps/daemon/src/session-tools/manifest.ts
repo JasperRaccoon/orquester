@@ -1,13 +1,13 @@
 /**
- * The per-thread manifest of the in-chat `orquester` server (unified MCP design 2026-10-15 §9.4):
+ * The per-thread manifest of the in-chat `orquester` server:
  * which chat tools ONE provider session of a thread advertises — every chat tool, but no
- * always-Admin one to a workflow-owned chat (§5.4), the box tools only while a box can be
- * rented (Ephemeral AI VMs §13), the knowledge tools only while the Knowledge Graph plugin is
- * on (its spec, "Agent tools"), the device tools only while devices can be used (devices spec §9),
- * `generate_image` only while GPT Image can make images (GPT Image design 2026-11-10 §10)
- * — its instruction block (§10) and the MCP servers it must deny
- * (§12.1). The agent host asks for it at every provider-session start
- * (`daemonRoutesForHost.sessionToolsManifest`) and is handed a new one when the daemon pushes one
+ * always-Admin one to a workflow-owned chat, the box tools only while a box can be
+ * rented, the knowledge tools only while the Knowledge Graph plugin is
+ * on, the device tools only while devices can be used, `generate_image`
+ * only while GPT Image can make images — its instruction block and the MCP
+ * servers it must deny. The agent host asks for it at every
+ * provider-session start (`daemonRoutesForHost.sessionToolsManifest`) and
+ * is handed a new one when the daemon pushes one
  * (`agentHostRoutes.sessionToolsRefresh`).
  *
  * Pure: the daemon's service (`./session-tools-refresh.ts`) reads the thread and the
@@ -41,7 +41,7 @@ export interface ManifestThread {
    * scope or home is denied by name (an unrelated same-named server too — harmless otherwise).
    */
   denyEveryKnown?: boolean;
-  /** Spec §5.4: no Admin tool is advertised to it. */
+  /** No Admin tool is advertised to it. */
   workflowOwned: boolean;
   /** boxes: its CLI runs in a project box ({@link BOX_CHAT_TOOLS}). */
   inBox?: boolean;
@@ -51,7 +51,7 @@ export interface ManifestInput {
   thread: ManifestThread;
   /** The chat audience of the catalog, in catalog order (`catalogFor("chat")`). */
   catalog: readonly AnyOrquesterTool[];
-  /** The daemon-pointing MCP servers the agent-profile service found (Task 11's read; [] until known). */
+  /** The daemon-pointing MCP servers the agent-profile service found (the detector's read; [] until known). */
   daemonPointing: readonly DaemonPointingServer[];
   /** boxes: whether temporary boxes can be rented now (the Ephemeral AI VMs plugin is wired); absent = no. */
   boxesAvailable?: boolean;

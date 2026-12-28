@@ -1,5 +1,5 @@
 /**
- * Signed agent-page URLs (spec 2026-10-14 §2.2): minting, expiry, tampering.
+ * Signed agent-page URLs: minting, expiry, tampering.
  */
 
 import assert from "node:assert/strict";

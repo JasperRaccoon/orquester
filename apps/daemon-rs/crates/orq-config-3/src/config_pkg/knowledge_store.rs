@@ -47,7 +47,7 @@ fn timestamp() -> Schema {
 fn nullable_text() -> Schema {
     z::union([z::string(), z::null()]).optional().transform(|v| if v.str().is_empty() { Value::Null.into() } else { v })
 }
-/// The object the contract describes, or a bare session id (the spec's sketch); null: the user. `by` is any non-empty string: a value this
+/// The object the contract describes, or a bare session id (an early form); null: the user. `by` is any non-empty string: a value this
 /// build does not know still reads.
 fn saved_from() -> Schema {
     z::union([

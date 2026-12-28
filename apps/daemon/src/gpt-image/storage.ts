@@ -1,6 +1,6 @@
 /**
- * Writing a generated image into the caller's project (design
- * `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §7.2–7.4).
+ * Writing a generated image into
+ * the caller's project.
  *
  * - **Where:** `save_as` (a project-relative file, or a folder ending in `/`) wins over the
  *   plugin's `saveTo`; a folder gets a prompt slug name (`dog-in-snow.png`).

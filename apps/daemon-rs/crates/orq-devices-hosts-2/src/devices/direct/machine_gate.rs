@@ -1,6 +1,6 @@
-//! Port of apps/daemon/src/devices/direct/machine-gate.ts: the daemon's side of an owner's machine's stream gate (tailnet machines
-//! spec §4.5; the gate itself is `gate.mjs`, an asset Node runs there). One per own-machine device host (`hosts/box_host.rs` makes
-//! it; the iOS and Android box hosts call it after their hub is up). Over the machine's box link it:
+//! Port of apps/daemon/src/devices/direct/machine-gate.ts: the daemon's side of an owner's machine's stream gate (the gate itself
+//! is `gate.mjs`, an asset Node runs there). One per own-machine device host (`hosts/box_host.rs` makes it; the iOS and Android
+//! box hosts call it after their hub is up). Over the machine's box link it:
 //!
 //! 1. uploads `gate.mjs` and `hub-paths.mjs` into `<devices root>/gate/` and writes the gate's 0600 `config.json` (host id, machine
 //!    id, the per-host secret, the hub's state dir, the port it had before): the secret is made here once and read back after a daemon

@@ -1,12 +1,12 @@
 /**
- * Grok adapter — approvals (spec §4.3, §4.4).
+ * Grok adapter — approvals.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts`
  * (`:289-313` `selectGrokPermissionOptionId`, `:1152-1166` the approval hash
  * key) and `packages/shared/src/relaySigning.ts:5-17` (`stableStringify`).
  *
- * **Reality correction to the spec and to T3** (fixtures observation 8): §4.3
- * says Grok "advertises no options" and T3 carries the comment *"Grok 4.6
+ * **Reality correction to T3** (fixtures observation 8): Grok
+ * "advertises no options" and T3 carries the comment *"Grok 4.6
  * often omits allow_always"*. CLI 1.0.34 advertises **all three**, and
  * `allow_always` is **`options[0]`**:
  *
@@ -43,7 +43,7 @@ import { xaiToolMeta } from "./xai-meta.ts";
  * | `cancel` | never calls this | — |
  *
  * `acceptAlways` falls through to `reject_once` exactly as T3 does: there is
- * no permanent grant on this surface, and §4.3's four buttons never offer it.
+ * no permanent grant on this surface, and the four buttons never offer it.
  */
 export function selectPermissionOptionId(
   options: ReadonlyArray<PermissionOption>,
@@ -77,7 +77,7 @@ export function selectPermissionOptionId(
 }
 
 // ---------------------------------------------------------------------------
-// The session-scoped grant key (§4.3)
+// The session-scoped grant key
 // ---------------------------------------------------------------------------
 
 /**

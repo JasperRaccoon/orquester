@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/scheduler-queue.ts
 //!
-//! The engine's global concurrency caps (spec §3.4, §5.9): a FIFO slot pool per resource (agent blocks, sandbox processes). Pure and
+//! The engine's global concurrency caps: a FIFO slot pool per resource (agent blocks, sandbox processes). Pure and
 //! synchronous apart from the promise a waiter gets; no timers.
 use rt::abort::AbortSignal;
 use rt::{Deferred, ErrorClass, Promise, Result};

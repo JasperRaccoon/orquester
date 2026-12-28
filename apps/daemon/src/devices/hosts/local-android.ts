@@ -1,5 +1,5 @@
 /**
- * The local Android host (devices spec §6.2, spikes §2): Android emulators on this machine.
+ * The local Android host: Android emulators on this machine.
  *
  * - Readiness: /dev/kvm openable (directly, or through `sg kvm` while the daemon process lacks the
  *   group /etc/group gives its user), Node ≥ 22, ffmpeg with libx264, the SDK and system image, an

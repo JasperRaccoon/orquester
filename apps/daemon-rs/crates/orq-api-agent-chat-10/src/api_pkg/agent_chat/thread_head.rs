@@ -138,12 +138,12 @@ pub struct ThreadHeadResponse {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub matched_turns: Option<Vec<Turn>>,
     /// Host-only (the host's live read; never derived from a snapshot): a context compaction is running, or turns are queued
-    /// behind one. A busy account switch is refused while it is (spec 2026-11-14 §3), before anything is stopped. Absent from
+    /// behind one. A busy account switch is refused while it is, before anything is stopped. Absent from
     /// an older host and when not compacting.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub compacting: bool,
     /// Host-only: the thread's adapter continues a goal across turns by itself (`AdapterGoalSupport`'s
-    /// `continues_across_turns`, Codex), so a Stop pauses an `active` goal (goals §5.6) and a busy account switch must resume
+    /// `continues_across_turns`, Codex), so a Stop pauses an `active` goal and a busy account switch must resume
     /// it. Absent from an older host and when not.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub goal_continues_across_turns: bool,

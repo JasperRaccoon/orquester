@@ -1,5 +1,5 @@
 /**
- * Codex adapter — permission modes and launch configuration (spec §4.4).
+ * Codex adapter — permission modes and launch configuration.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexSessionRuntime.ts:509-666`.
@@ -12,7 +12,7 @@
  *
  * `approvalsReviewer` is **always sent explicitly**, including on resume:
  * omitting it keeps the thread's previous reviewer and leaves `auto_review`
- * sticky after a mode switch (§4.4).
+ * sticky after a mode switch.
  */
 
 import type { InteractionMode, RuntimeMode } from "@orquester/api/agent-chat";
@@ -25,7 +25,7 @@ interface CodexThreadConfig {
   approvalsReviewer: CodexProtocol.v2.ApprovalsReviewer;
 }
 
-/** §4.4, the Codex column. */
+/** The Codex column. */
 export function runtimeModeToThreadConfig(mode: RuntimeMode): CodexThreadConfig {
   switch (mode) {
     case "approval-required":
@@ -57,8 +57,8 @@ export function runtimeModeToThreadConfig(mode: RuntimeMode): CodexThreadConfig 
 }
 
 /**
- * The per-turn sandbox policy, whose spelling differs from the thread one
- * (§4.4): `readOnly`/`workspaceWrite`/`dangerFullAccess` here against
+ * The per-turn sandbox policy, whose spelling differs from the thread one:
+ * `readOnly`/`workspaceWrite`/`dangerFullAccess` here against
  * `read-only`/`workspace-write`/`danger-full-access` on `thread/start`.
  *
  * `networkAccess` is false everywhere but full access, matching what
@@ -93,14 +93,14 @@ export function runtimeModeToTurnSandboxPolicy(
 }
 
 /**
- * Normalise a skill mention to the `$name` Codex parses natively (§4.6.8).
+ * Normalise a skill mention to the `$name` Codex parses natively.
  *
  * Invocation is `$name` on the wire for every provider and the adapter
  * translates — for Codex that translation is only this: the composer's skill
  * trigger is `\p{Sc}` (ANY currency symbol), because a `€`, `£` or `¥` key is
  * where `$` sits on a non-US layout, and the CLI understands `$` alone. A
  * currency AMOUNT (`€50`, `$1.5k`) is left as prose, and an unknown `$foo`
- * stays literal — the CLI decides, not us (§4.6.5 c).
+ * stays literal — the CLI decides, not us.
  *
  * *Ported from T3 Code (MIT): `CodexSessionRuntime.ts:608-610`.*
  */

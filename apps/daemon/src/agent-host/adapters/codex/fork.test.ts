@@ -1,5 +1,5 @@
 /**
- * Thread lineage — Codex's native fork (spec 2026-10-14 §6): `thread/fork`
+ * Thread lineage — Codex's native fork: `thread/fork`
  * through the last kept turn, on a short-lived app-server, against the mock
  * server the session tests use.
  */

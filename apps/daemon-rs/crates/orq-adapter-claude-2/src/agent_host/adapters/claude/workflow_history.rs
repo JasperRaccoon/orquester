@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/workflow-history.ts
 //!
-//! Claude adapter: a resumed thread's `Workflow` runs, read back from what the CLI left on disk (spec §4.1 `readThread`, fixtures README
+//! Claude adapter: a resumed thread's `Workflow` runs, read back from what the CLI left on disk (`readThread`, fixtures README
 //! observation 24).
 //!
 //! A resume replays nothing onto the stream, and the transcript holds only the `Workflow` call and its launch text: the run's roster and its

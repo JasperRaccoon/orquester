@@ -548,7 +548,7 @@ test("box-only credential files are invisible to sync: never sent, deleted, list
   await sync.close();
 });
 
-test("C15: a host dir or file that cannot be read is never taken for a deletion", async (t) => {
+test("a host dir or file that cannot be read is never taken for a deletion", async (t) => {
   const f = await fixture(t);
   const sync = f.make();
   await sync.ensureSynced("b1", f.scope, signal());
@@ -594,7 +594,7 @@ test("C15: a host dir or file that cannot be read is never taken for a deletion"
   await sync.close();
 });
 
-test("S5: a large box file is applied only with the exact bytes its card was made of", async (t) => {
+test("a large box file is applied only with the exact bytes its card was made of", async (t) => {
   const f = await fixture(t);
   // A box that lies about a file it changed after the card: its hash tool keeps answering the old hash.
   const firstHash = new Map<string, string | null>();
@@ -630,7 +630,7 @@ test("S5: a large box file is applied only with the exact bytes its card was mad
   await sync.close();
 });
 
-test("S6: a nested permission or env change in settings.json is executable on the card", async (t) => {
+test("a nested permission or env change in settings.json is executable on the card", async (t) => {
   const f = await fixture(t);
   const sync = f.make();
   await sync.ensureSynced("b1", f.scope, signal());

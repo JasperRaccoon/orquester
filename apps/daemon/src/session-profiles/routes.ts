@@ -95,7 +95,7 @@ export interface SessionProfileRouteDeps {
   importsDir: string;
   /**
    * The workflow store's reference index, read per delete: a delete's `expectWorkflowUses` (the
-   * delete guard, spec §5.5) is checked against its `profileUses` in the delete's own step. Absent
+   * delete guard) is checked against its `profileUses` in the delete's own step. Absent
    * or null: no index — a delete that names the precondition is refused (never read as "no uses").
    */
   workflowReferences?: () => Pick<WorkflowReferenceIndex, "profileUses"> | null | undefined;
@@ -131,7 +131,7 @@ const P = {
 };
 
 /**
- * The delete guard's precondition (spec §5.5; the saved-prompt `expectWorkflowUses` pattern):
+ * The delete guard's precondition (the saved-prompt `expectWorkflowUses` pattern):
  * `?expectWorkflowUses=a,b` (empty: none) — the workflows the caller showed as using the profile.
  * Re-read from the reference index when the delete runs; unknown uses, or no index, refuse.
  */
@@ -285,7 +285,7 @@ export function registerSessionProfileRoutes(app: FastifyInstance, deps: Session
       run(request, reply, () => service.prepareStatus(profileParam(request.params)))
     );
 
-    // --- Filling a profile (spec §4.5) ------------------------------------------------------
+    // --- Filling a profile ------------------------------------------------------
 
     scope.get<{ Params: ProfileParams; Querystring: Record<string, unknown> }>(P.importGlobal, async (request, reply) =>
       run(request, reply, () => service.globalSource(profileParam(request.params), agentField(request.query?.agent, "agent query parameter")))

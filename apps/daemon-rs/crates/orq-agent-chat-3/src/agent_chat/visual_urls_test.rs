@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/visual-urls.test.ts
 //!
-//! Signed agent-page URLs (spec 2026-10-14 §2.2): minting, expiry, tampering.
+//! Signed agent-page URLs: minting, expiry, tampering.
 use super::*;
 use rt::url::Url;
 

@@ -1,6 +1,6 @@
 /**
- * Which projects are a workflow run's temporary project (workflows spec
- * §5.10: "the sidebar shows it with a small workflow marker").
+ * Which projects are a workflow run's temporary project ("the sidebar
+ * shows it with a small workflow marker").
  *
  * The workflows store is the evidence: every run it knows — a workflow row's
  * last and active runs, the recent-runs lists, the runs loaded whole —

@@ -1,5 +1,5 @@
 /**
- * Terminals in boxes (spec §8.8, §13.3 "Watch").
+ * Terminals in boxes.
  *
  * A terminal tab of a box project — or any tab created with
  * `CreateSessionRequest.boxId` (a temporary box's "Watch" terminal) — opens a

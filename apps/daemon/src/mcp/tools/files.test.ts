@@ -113,7 +113,7 @@ test("read_file never splits a character: nextOffset is where the page's text en
   assert.deepEqual([small.text, small.nextOffset], ["語語語", 12]);
 });
 
-// ---- Unified MCP Task 9: chat callers read inside project directories only (§5.1 ruling S6) ----
+// ---- Unified MCP: chat callers read inside project directories only ----
 
 const chatCaller = (sandbox: string, over: Partial<ThreadCaller> = {}): ThreadCaller => ({
   kind: "thread", threadId: "me", title: "Me", projectPath: join(sandbox, "acme", "api"), workspace: "acme", cwd: join(sandbox, "acme", "api"), agentId: "claude", callId: "call-1",

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/waits.test.ts
 //!
-//! The wait registry (unified MCP design 2026-10-15 §8.6): a wait that would close a cycle is refused at once, whatever project
+//! The wait registry: a wait that would close a cycle is refused at once, whatever project
 //! the chats are in; waits are counted and released.
 use super::*;
 use rt::promise::Deferred;

@@ -1,4 +1,4 @@
-/** E1 regression: a settled turn must stop the status line's live timer. */
+/** a settled turn must stop the status line's live timer. */
 import assert from "node:assert/strict";
 import { after,before,describe,it } from "node:test";
 import { createElement } from "react";
@@ -83,7 +83,7 @@ function statusOf(
 const at = (state: TurnState, session: ThreadSessionStatus): string | null =>
   statusOf(state, session).turnStartedAt;
 
-describe("E1 — the status timer stops when the turn does", () => {
+describe("the status timer stops when the turn does", () => {
   it("ticks only while the turn is unsettled AND the session is live", () => {
     assert.equal(at("running", "running"), "2026-01-01T00:00:00.000Z");
     assert.equal(at("pending", "starting"), "2026-01-01T00:00:00.000Z");

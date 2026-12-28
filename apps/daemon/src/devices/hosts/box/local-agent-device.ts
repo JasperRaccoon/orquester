@@ -3,8 +3,8 @@
  * host's 0600 `--config` pointing it at the box's agent-device daemon through the forwarded port.
  *
  * The device toolchain owns pinned installs (`toolchain/`): its `toolBin` and `ensureTool` are
- * used when it has them. Until it can install, the same layout is installed here (devices spec §5:
- * `<devicesToolsDir>/agent-device@<version>`, npm into a staging dir with this daemon's Node,
+ * used when it has them. Until it can install, the same layout is installed here
+ * (`<devicesToolsDir>/agent-device@<version>`, npm into a staging dir with this daemon's Node,
  * `.install-complete` sentinel, renamed into place; `npm ci --ignore-scripts` from the shipped
  * lockfile), so the toolchain finds it later.
  */

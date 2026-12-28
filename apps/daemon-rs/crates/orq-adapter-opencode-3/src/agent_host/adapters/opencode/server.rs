@@ -1,17 +1,17 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/server.ts
 //!
-//! Agent host: the ref-counted `opencode serve` pool (spec §3.2, §4.5).
+//! Agent host: the ref-counted `opencode serve` pool.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/opencodeRuntime.ts` (`startOpenCodeServerProcess`, the readiness scrape, the group
 //! kill) and `apps/server/src/provider/OpenCodeServerOwner.ts` (the refcount + idle close).
 //!
-//! **This is where Orquester deliberately differs from T3** (§3.2): T3 runs one chat server *per thread*; this pool runs **one per (project,
+//! **This is where Orquester deliberately differs from T3**: T3 runs one chat server *per thread*; this pool runs **one per (project,
 //! pool key)**, shared by the threads that name that pair. The key is [`OPENCODE_GLOBAL_POOL_KEY`] unless a thread's launch config names
 //! another one ([`OpenCodeServerPoolSpec`]): an opaque string plus env overrides applied only to that server. `opencode serve` reads its
-//! config once, at start, so a different config needs a different process (agent profiles design §6.4). The divergence from T3 holds on
+//! config once, at start, so a different config needs a different process. The divergence from T3 holds on
 //! exactly two invariants, both enforced elsewhere in this directory:
-//!   1. a thread-scoped registration never lets one thread act as another. The only one is the session-tool server (design 2026-10-14 §1.2,
-//!      `session_tools.rs`): each thread registers its OWN `orquester-<key>` MCP server, and each thread's session permission ruleset hides
+//!   1. a thread-scoped registration never lets one thread act as another. The only one is the session-tool server (`session_tools.rs`):
+//! each thread registers its OWN `orquester-<key>` MCP server, and each thread's session permission ruleset hides
 //!      every other thread's (OpenCode drops a tool whose last matching rule is a `*` deny), so co-tenant threads neither replace nor reach
 //!      each other's connection; and
 //!   2. an automatic approval is a one-shot `once` grant, never a persisted `always` (`normalize.rs`), because OpenCode stores `always` per
@@ -69,7 +69,7 @@ const OPENCODE_SERVER_READY_PREFIX: &str = "opencode server listening";
 const STARTUP_CAPTURE_MAX_CHARS: usize = 64 * 1024;
 /// How long a project's server survives its last thread (T3's 30 s).
 const SERVER_IDLE_CLOSE_MS: i64 = 30_000;
-/// §4.5: "SIGTERM to the **process group**, 1 s, then SIGKILL". `spawn.rs` defaults to 2 s, which doubles teardown latency on host shutdown.
+/// "SIGTERM to the **process group**, 1 s, then SIGKILL". `spawn.rs` defaults to 2 s, which doubles teardown latency on host shutdown.
 const OPENCODE_KILL_GRACE_MS: i64 = 1_000;
 const HOSTNAME: &str = "127.0.0.1";
 
@@ -143,7 +143,7 @@ pub struct OpenCodeServerPoolOptions {
     pub signal: AbortSignal,
     /// `(project_dir, line, pool_key)`: surfaced as `runtime.warning` / `runtime.error` on the owning thread.
     pub on_stderr: Option<Rc<dyn Fn(&str, &ClassifiedStderrLine, &str)>>,
-    /// `(project_dir, pool_key)`: a reference to this server was dropped. The adapter re-checks a recycle it had to defer (agent profile §4.8):
+    /// `(project_dir, pool_key)`: a reference to this server was dropped. The adapter re-checks a recycle it had to defer:
     /// a snapshot probe holding the server is in-flight work too.
     pub on_release: Option<Rc<dyn Fn(&str, &str)>>,
 }
@@ -300,7 +300,7 @@ struct AwaitReadyInput {
 }
 
 /// One `opencode serve` per (project directory, pool key), ref-counted by its threads and torn down shortly after the last one closes, so a
-/// project nobody is working in holds no process (§3.2). Two keys of one project are two independent servers: their own refcount, idle close,
+/// project nobody is working in holds no process. Two keys of one project are two independent servers: their own refcount, idle close,
 /// crash handling, recycle and retirement. In every query below a `pool_key` of `None` is [`OPENCODE_GLOBAL_POOL_KEY`].
 ///
 /// A call that answers a [`Promise`] has started when it returns, and runs to its end whether or not the promise is awaited.
@@ -312,7 +312,7 @@ pub struct OpenCodeServerPool {
     /// then its own `stop()`), and the second must not return while the first one's kills are still in their SIGTERM grace, or the host could
     /// exit before a `serve` that ignored SIGTERM got its SIGKILL.
     stopping: RefCell<Vec<Promise<Result<()>>>>,
-    /// Agent profile §4.8: a recycled server's stop, per entry id, until its child is gone. That server's next start waits for it, so one key
+    /// A recycled server's stop, per entry id, until its child is gone. That server's next start waits for it, so one key
     /// never has two `opencode serve` of its own config running at once. (Servers of DIFFERENT keys do share the data directory concurrently,
     /// by design: that is what lets a session move between them, verified on 1.18.34.)
     retiring: RefCell<IndexMap<String, Promise<()>>>,
@@ -362,7 +362,7 @@ impl OpenCodeServerPool {
         held.map(|entry| OpenCodeServerRef { project_dir: entry.project_dir.clone(), pool_key: entry.spec.key.clone() }).collect()
     }
 
-    /// Agent profile §4.8: stop this (project, key)'s server now, so the next acquire starts a fresh one: `opencode serve` reads its config
+    /// Stop this (project, key)'s server now, so the next acquire starts a fresh one: `opencode serve` reads its config
     /// once, at start, and keeps it for its whole life. Only a server nobody holds is stopped: `None` when a reference is held, a start is
     /// under way, or nothing runs (a dead child's entry is dropped). Other keys of the project are untouched. Resolves once the child is gone;
     /// that server's next start waits for it, and so does [`Self::stop_all`].
@@ -622,7 +622,7 @@ impl OpenCodeServerPool {
         }
         env.extend(spec.env.clone());
         // The provider env never spreads the process's own, so both variables are set explicitly. `{}` is only a fallback: setting
-        // `OPENCODE_CONFIG_CONTENT` unconditionally clobbers the user's own config and hides their providers (§4.5).
+        // `OPENCODE_CONFIG_CONTENT` unconditionally clobbers the user's own config and hides their providers.
         let base = env.get("OPENCODE_CONFIG_CONTENT").cloned().or_else(|| rt::env::get("OPENCODE_CONFIG_CONTENT")).unwrap_or_else(|| "{}".into());
         env.insert("OPENCODE_CONFIG_CONTENT".into(), base.clone());
         let run = SpawnProviderChildOptions { command: bin, args: vec![], env, cwd: project_dir.clone(), kill_grace_ms: None };
@@ -636,7 +636,7 @@ impl OpenCodeServerPool {
         let child = spawn_provider_child(SpawnProviderChildOptions {
             args: vec!["serve".into(), format!("--hostname={HOSTNAME}"), format!("--port={port}")],
             env: child_env.clone(),
-            // The whole process group is what a kill must signal (§3.1): `opencode serve` is a Bun binary that spawns its own children.
+            // The whole process group is what a kill must signal: `opencode serve` is a Bun binary that spawns its own children.
             kill_grace_ms: Some(OPENCODE_KILL_GRACE_MS),
             ..run
         })?;
@@ -659,7 +659,7 @@ impl OpenCodeServerPool {
         self.await_ready(entry, child, AwaitReadyInput { home_dir, password, context_maximums, to_host_url: None }).await
     }
 
-    /// boxes (spec 2026-10-19 §8.5): the project's server in its box. A free port THERE (the box's listening ports, `sys.ports`), the box env
+    /// boxes: the project's server in its box. A free port THERE (the box's listening ports, `sys.ports`), the box env
     /// with the launch's config content merged in, the readiness line scraped as for a local server, and then the box port forwarded to a
     /// loopback port HERE, which every client (the health check included) talks to. The child is detached: a dropped link reattaches rather
     /// than ending every thread on the server.
@@ -835,8 +835,8 @@ impl OpenCodeServerPool {
             }
         };
 
-        // Startup output is no longer needed, but the readers must keep draining: stopping them blocks OpenCode once its output buffers fill
-        // (§4.5).
+        // Startup output is no longer needed, but the readers must keep
+        // draining: stopping them blocks OpenCode once its output buffers fill.
         capture.take();
 
         let client = OpenCodeClient::new(OpenCodeClientOptions {
@@ -874,8 +874,8 @@ async fn free_box_port(launch: &BoxLaunch) -> Result<u16> {
     port.ok_or_else(|| Error::new("Could not find a free port in the box for the OpenCode server."))
 }
 
-/// `GET /global/health` must answer `{healthy:true, version}` within 5 s and satisfy the §4.1 minimum. The check runs against the
-/// **server**, not only the binary, because an already-running server can be older than the `opencode` on PATH (§3.2).
+/// `GET /global/health` must answer `{healthy:true, version}` within 5 s and satisfy the minimum. The check runs against the
+/// **server**, not only the binary, because an already-running server can be older than the `opencode` on PATH.
 async fn verify_server_version(client: &OpenCodeClient) -> Result<String> {
     let options = OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.health_ms).label("opencode global.health");
     let health: Value = client.get("/global/health", options).await?;

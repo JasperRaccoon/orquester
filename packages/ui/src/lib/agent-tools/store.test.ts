@@ -1,5 +1,5 @@
 /**
- * The agent-tools client store (unified MCP §7, §9): cards converge on the daemon through loads
+ * The agent-tools client store: cards converge on the daemon through loads
  * and bus events, a closed card never comes back, every payload is parsed before it reaches state
  * (an older daemon's toolset fields ignored), and `agentTools.changed` re-reads what is shown.
  */

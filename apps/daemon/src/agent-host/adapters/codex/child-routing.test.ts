@@ -1,9 +1,9 @@
 /**
- * Codex adapter — collab-child notification routing (R3 finding 2).
+ * Codex adapter — collab-child notification routing.
  *
  * No capture spawns a child, so these drive the normaliser directly with
- * synthetic child frames. The property under test is the one the spec's "Trap"
- * states: a child must never touch the parent's turn, usage baseline or thread
+ * synthetic child frames. The property under test: a
+ * child must never touch the parent's turn, usage baseline or thread
  * state, and an UNKNOWN child method is passed to the parent rather than
  * dropped ("two shipped bugs came from a catch-all").
  */
@@ -104,7 +104,7 @@ describe("a collab child never hijacks the parent's turn", () => {
     assert.deepEqual(events, [], "dropped, not folded onto the parent");
   });
 
-  it("a child's own goal never becomes the parent's (goals §6.2)", () => {
+  it("a child's own goal never becomes the parent's", () => {
     // Collab children get the goal tools too (only review subagents do not),
     // and a tool-set goal is announced on the CHILD's thread id.
     const { normaliser } = make();
@@ -157,7 +157,7 @@ describe("a collab child never hijacks the parent's turn", () => {
   });
 });
 
-describe("in-progress items are closed when a turn settles (R3 finding 1)", () => {
+describe("in-progress items are closed when a turn settles", () => {
   const startItem = (threadId: string, turnId: string, itemId: string): unknown => ({
     item: {
       type: "commandExecution",

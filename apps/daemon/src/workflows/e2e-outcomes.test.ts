@@ -1,4 +1,4 @@
-// End to end, in-process: typed outcomes (spec 2026-11-10 §5) through the whole chain — the agent's
+// End to end, in-process: typed outcomes through the whole chain — the agent's
 // `report_step_result` call runs through THE catalog executor (thread caller, agent principal),
 // the daemon's own `InjectDaemonApi` and the real route into the real engine, while the real agent
 // executor watches the `FakeChatHost` session. The run takes the reported outcome's connection, a

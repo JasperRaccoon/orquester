@@ -1,5 +1,5 @@
 // End to end: a gate's reviewer agent on the REAL agent executor, through the engine and the real
-// routes (spec 2026-11-10 §6.3), with the `FakeChatHost` for the chat routes and a fake clock:
+// routes, with the `FakeChatHost` for the chat routes and a fake clock:
 //
 //   - the reviewer's chat is owned by the gate's node and gets the gate section; a turn that ends
 //     without a decision gets ONE reminder in the same chat (session: continue), a second escalates;

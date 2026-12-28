@@ -1,6 +1,6 @@
 /**
- * Grok adapter — tool calls: a call's frames coalesced into its item rows
- * (§4.2), a finished call never started again, and the one-call close the
+ * Grok adapter — tool calls: a call's frames coalesced into its item rows,
+ * a finished call never started again, and the one-call close the
  * adapter writes itself (a Stop, a steer's cancel, the session's end, a
  * subagent's end). A call's answer may start or end background work — a
  * `spawn_subagent` call is a roster agent (`subagents.ts`); a shell, a
@@ -170,7 +170,7 @@ export function toolCall(
       finished?.itemType ??
       (spawnsSubagent
         ? "collab_agent_tool_call"
-        : // A session tool is an MCP call (design 2026-10-14 §1.5), whatever
+        : // A session tool is an MCP call, whatever
           // kind Grok files it under — sticky, as a later frame may not repeat
           // the `_meta` that named it (nothing else here is an MCP call).
           previous?.itemType === "mcp_tool_call" ||

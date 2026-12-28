@@ -18,7 +18,7 @@ import { inkOf } from "../../../files/code-ink";
 import { ChatIconButton } from "../../primitives";
 
 /**
- * A fenced code block (spec §7.3).
+ * A fenced code block.
  *
  * Two properties are load-bearing and easy to lose:
  *

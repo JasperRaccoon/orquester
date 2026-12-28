@@ -1,6 +1,6 @@
 /**
- * An agent-published page full screen, in the app's modal, with zoom
- * (spec 2026-10-14 §2.4).
+ * An agent-published page full screen,
+ * in the app's modal, with zoom.
  *
  * Ported from T3 Code (MIT): `apps/web/src/components/chat/HtmlRenderDialog.tsx`.
  */

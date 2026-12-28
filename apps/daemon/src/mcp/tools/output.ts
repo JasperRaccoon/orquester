@@ -1,5 +1,5 @@
-// Catalog family module `output` (Tool output: read_tool_output) — owned by plan Task 7 (unified MCP, Wave 3; design
-// 2026-10-15 §4 row 7): a content read, `chat-extras` for chat callers.
+// Catalog family module `output` (Tool output: read_tool_output) (unified MCP):
+// a content read, `chat-extras` for chat callers.
 import { z } from "zod";
 import {
   THREAD_ITEM_OUTPUT_MAX_BYTES,
@@ -91,7 +91,7 @@ async function streamedOutput(api: DaemonApi, sessionId: string, itemId: string,
  *
  * 1. a `command_execution` activity whose own data carries output answers it whole (`storedCommandOutput`, from
  *    `commandOutputText`: the first place, in the preview's reading order, that holds output in the unslimmed item) —
- *    unless the item is stored cut (`payload.truncated`): an update, persisted already slimmed (§5.6), whose data holds
+ *    unless the item is stored cut (`payload.truncated`): an update, persisted already slimmed, whose data holds
  *    only the preview, or a completion that kept only part of its output (Codex's head past 64 KiB, the end OpenCode's
  *    `bash` tool kept behind its "output truncated" note, the head OpenCode's generic cut kept of another command's);
  * 2. else a command's row naming its call (`payload.toolUseId`) — a `command_execution` activity, or a `tool.output`
@@ -202,7 +202,7 @@ function windowPage(args: { itemId: string } & ByteWindow, output: { kind: "comm
 /** A tool row's output window within `budget` bytes of result (the pre-catalog read_tool_output's answer at the full cap). */
 async function toolOutput(api: DaemonApi, args: { sessionId: string; itemId: string } & ByteWindow, budget: number): Promise<Record<string, unknown>> {
   await requireChatSession(api, args.sessionId);
-  // The unslimmed item (§5.6), the GUI's "Load full output" read: `GET /api/sessions/:id/items/:itemId`.
+  // The unslimmed item, the GUI's "Load full output" read: `GET /api/sessions/:id/items/:itemId`.
   const res = await api.request("GET", agentChatRoutes.item(args.sessionId, args.itemId));
   if (res.status === 404) {
     throw new ToolError("NOT_FOUND", `No item "${clipText(args.itemId, MAX_ECHO_CHARS)}" in this session: it is gone, or it never existed. Item ids come from read_transcript — a tool row's outputItemId.`);

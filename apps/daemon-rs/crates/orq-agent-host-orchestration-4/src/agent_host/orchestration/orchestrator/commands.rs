@@ -1,4 +1,4 @@
-//! Commands (§6.2): each one's invariants and the events it decides to, behind its receipt (orchestrator.ts 723–732, 3637–4743, 10521–10548,
+//! Commands: each one's invariants and the events it decides to, behind its receipt (orchestrator.ts 723–732, 3637–4743, 10521–10548,
 //! 10628–10649).
 use super::commit::{ActivityInput, PersistSessionOptions};
 use super::effects::{AttachmentsByQuestionId, answer_message_text};
@@ -186,8 +186,8 @@ impl Core {
             return Err(compaction_unavailable("Context compaction is unavailable while a provider turn is running.").into());
         }
         if matches!(session.status, ThreadSessionStatus::Starting | ThreadSessionStatus::Running) || self.turn_is_active(runtime) {
-            // Goals §5.5: under a continuing goal, waiting for the turn to finish is useless advice, the provider starts the next one by itself. Except a
-            // goal held for an Orquester update (§5.7): it is paused already and starts no next turn, so this turn ending is exactly what to wait for.
+            // Under a continuing goal, waiting for the turn to finish is useless advice, the provider starts the next one by itself. Except a
+            // goal held for an Orquester update: it is paused already and starts no next turn, so this turn ending is exactly what to wait for.
             let head = self.head_of(runtime);
             let adapter = head.as_ref().and_then(|head| self.adapter(head.adapter));
             let goal_goes_on = head.is_some_and(|head| self.goal_continuing_now(runtime, &head, adapter.as_ref())) && !self.goal_held(runtime, adapter.as_ref());
@@ -200,7 +200,7 @@ impl Core {
         }
         let message_id = self.ids.message_id("user:");
         let occurred_at = self.clock.now_iso();
-        // Persisted verbatim and rendered as a compaction marker (§4.6.5(b)).
+        // Persisted verbatim and rendered as a compaction marker.
         let message = ThreadMessageSentPayload { sent_by, ..ThreadMessageSentPayload::new(message_id.clone(), ThreadMessageRole::User, text) };
         let (core, runtime) = (self.clone(), runtime.clone());
         Ok(Decision {
@@ -215,7 +215,7 @@ impl Core {
         })
     }
 
-    /// goals §5.1: a `/goal …` the host parsed is a goal command, not a turn.
+    /// A `/goal …` the host parsed is a goal command, not a turn.
     ///
     /// The user's text is committed as their message, on the running turn when there is one, exactly like a steer's, and **no
     /// `thread.turn-start-requested`**: the host starts no turn, so no pending row opens for one. Any turn Codex then starts by itself (a goal set active
@@ -267,7 +267,7 @@ impl Core {
     /// nothing itself.
     ///
     /// Async for one branch only: a message-mode `answer` resolves its attachment paths before its events are built, because the text naming them commits
-    /// together with the resolved activity (§6.2). Safe because `command` calls this inside the thread's command queue, the queue every `commit` and
+    /// together with the resolved activity. Safe because `command` calls this inside the thread's command queue, the queue every `commit` and
     /// `append` takes, so nothing can move `runtime.state` across the await. That guarantee stops at the command queue: the fields the effect queue
     /// writes (`bound`, `compacting`, `queued_turns`, …) are not covered, so read them before the await or in `schedule`.
     pub(crate) async fn decide(
@@ -329,7 +329,7 @@ impl Core {
         let attachments = parse_attachments(body.get("attachments"), None)?;
         let context = parse_composer_context(body.get("context"))?;
         let interaction_mode = parse_interaction_mode(body.get("interactionMode"))?;
-        // The agent exchange another chat's tool (or Orquester delivering a reply or merge) caused this turn in (unified MCP design 2026-10-15 §8.4). The
+        // The agent exchange another chat's tool (or Orquester delivering a reply or merge) caused this turn in. The
         // daemon alone sets it (the remote transport strips it), so a value that does not parse is dropped, never a refusal.
         let caused_by = body.get("causedBy").and_then(parse_caused_by);
         // A redirect over pending approvals (`TurnCommandBody.declineApprovals`); parsed up front so a malformed list refuses before anything else is
@@ -349,7 +349,7 @@ impl Core {
         if input.is_empty() && attachments.is_empty() {
             return Err(invalid_command("A turn needs input or at least one attachment.").into());
         }
-        // R2-7: refuse BEFORE anything is committed. The adapter throws for the same text, but that happens in the turn effect, after the user's message is
+        // Refuse BEFORE anything is committed. The adapter throws for the same text, but that happens in the turn effect, after the user's message is
         // on disk and rendered, which is the bug.
         if let Some(blocked) = blocked_provider_command_message(head.adapter, &input) {
             return Err(invalid_command(blocked).into());
@@ -358,12 +358,12 @@ impl Core {
         if decline_approvals.is_some() && is_host_native_compact(&input, &attachments) {
             return Err(command_rejected(REDIRECT_COMPACT_REASON).into());
         }
-        // §4.6.5(b): the same host path as the `/compact` command, including its refusal and queueing rules.
+        // The same host path as the `/compact` command, including its refusal and queueing rules.
         if is_host_native_compact(&input, &attachments) {
             return self.decide_compaction(runtime, command_id, &input, None);
         }
-        // goals §5.1: where goals are the HOST's to parse (Codex), `/goal …` is a goal command and never reaches the model as text (T3 #13252). A malformed
-        // one is refused here, before anything is committed (R2-7).
+        // Where goals are the HOST's to parse (Codex), `/goal …` is a goal command and never reaches the model as text (T3 #13252). A malformed
+        // one is refused here, before anything is committed.
         let host_parses_goals = self.adapter(head.adapter).is_some_and(|adapter| {
             let capabilities = adapter.capabilities();
             capabilities.goals.as_ref().is_some_and(|goals| goals.command == AdapterGoalCommand::Host)
@@ -403,14 +403,14 @@ impl Core {
             attachments: Some(attachments.clone()).filter(|attachments| !attachments.is_empty()),
             context,
             // A steer carries its own mode: every adapter applies it to the running turn (Claude/Grok switch the live session, Codex and OpenCode send it
-            // with the steered prompt), so a default turn steered into plan now plans: `current_interaction_mode` reads it off this message (T6-M2). A new
+            // with the steered prompt), so a default turn steered into plan now plans: `current_interaction_mode` reads it off this message. A new
             // turn's mode is on its `turn-start-requested` instead. A subagent's answer steers nothing, so it carries none.
             interaction_mode: (session.active_turn_id.is_some() && !feedback_only).then_some(interaction_mode),
             ..ThreadMessageSentPayload::new(message_id.clone(), ThreadMessageRole::User, input.clone())
         };
         events.push(self.build_event.build(&runtime.id, message, under(command_id, Some(&occurred_at))));
-        // Steering: `send_turn` while a turn is active reuses the active turn id and injects into the running loop. It is neither an error nor a second turn
-        // (§4.1), so no pending turn row is opened for it. A subagent's answer is recorded as the user's message and starts nothing.
+        // Steering: `send_turn` while a turn is active reuses the active turn id and injects into the running loop. It is neither an error nor a second turn,
+        // so no pending turn row is opened for it. A subagent's answer is recorded as the user's message and starts nothing.
         if session.active_turn_id.is_none() && !feedback_only {
             let start = ThreadTurnStartRequestedPayload {
                 model_selection: model_selection.clone(),
@@ -422,7 +422,7 @@ impl Core {
         }
 
         // The upload cap keyed on the mime the CLIENT declared at upload time, and the command bounds key on the size it declares here, so a 40 MiB file
-        // uploaded as `application/octet-stream` could be sent as a 1 KB "image". §6.3's rule is that the bounds hold against the file the host STAT'd:
+        // uploaded as `application/octet-stream` could be sent as a 1 KB "image". The rule is that the bounds hold against the file the host STAT'd:
         // `send_turn_effect` re-checks it on EVERY path that sends, including a turn queued behind a compaction and a message-mode answer, which a check
         // here would miss.
         let queued_turn = QueuedTurn { message_id, input: input.clone(), attachments, interaction_mode, model_selection };
@@ -454,7 +454,7 @@ impl Core {
     }
 
     /// A `/turn` that arrives during a compaction is queued per thread and replayed in order afterwards, each awaited before the next is dispatched and the
-    /// original message id reused so the user sees one bubble, not two (§3.4).
+    /// original message id reused so the user sees one bubble, not two.
     fn send_or_queue(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, turn: QueuedTurn) {
         if self.compaction_in_the_way(runtime) {
             runtime.queued_turns.borrow_mut().push(turn);
@@ -470,7 +470,7 @@ impl Core {
         // stopped because its parent did. A cause that does not parse is dropped, never a refusal.
         let cause = body.get("cause").and_then(parse_interrupt_cause);
         let occurred_at = self.clock.now_iso();
-        // Host updates R4: a restart that lands while this Stop is under way does not undo it.
+        // Host updates: a restart that lands while this Stop is under way does not undo it.
         let stopped_turn = turn_id.clone().or_else(|| self.current_session(runtime).active_turn_id);
         *runtime.user_interrupted_turn_id.borrow_mut() = stopped_turn;
         let request = ThreadTurnInterruptRequestedPayload { turn_id: turn_id.clone(), origin: rt::Origin::new() };
@@ -531,7 +531,7 @@ impl Core {
             question_text_by_id.insert(entry.id.clone(), entry.question.clone());
         }
         // Every attachment must still resolve. An answer naming a file the host no longer has is refused HERE, before anything is committed, so the card
-        // stays open instead of closing on an answer that can never reach the agent intact (§6.3). The paths name each file in a message-mode echo.
+        // stays open instead of closing on an answer that can never reach the agent intact. The paths name each file in a message-mode echo.
         let attachments: Vec<AttachmentRef> = attachments_by_question_id.iter().flat_map(IndexMap::values).flatten().cloned().collect();
         let mut path_by_id: IndexMap<String, String> = IndexMap::new();
         for attachment in &attachments {
@@ -547,7 +547,7 @@ impl Core {
             origin: rt::Origin::new(),
         };
         let response_requested = self.build_event.build(&runtime.id, response, answering(command_id, None, &request_id));
-        // §4.5's second question path (Codex `delivery: "async"`, T3 `decider.ts:1629-1702`): the provider parked NO request, so there is nothing to reply to
+        // The second question path (Codex `delivery: "async"`, T3 `decider.ts:1629-1702`): the provider parked NO request, so there is nothing to reply to
         // over RPC: the answer IS an ordinary message, steered into the running turn (or starting one), and the card closes with the same deterministic
         // activity a dismissal writes.
         //
@@ -624,7 +624,7 @@ impl Core {
         }
         let created_at = self.clock.now_iso();
         let row = info_row(
-            // The deterministic id of §6.2.
+            // The deterministic id.
             format!("async-dismiss:{request_id}"),
             "user-input.resolved",
             "User input dismissed",
@@ -639,7 +639,7 @@ impl Core {
 
     fn decide_revert(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, body: &Map<String, Value>, command_id: &str) -> Result<Decision> {
         let target_turn_count = parse_target_turn_count(body.get("targetTurnCount"))?;
-        // Turns count by ORDER (§5.5), never by the checkpoint list, which a non-git project, a failed capture or a resumed history leaves sparse.
+        // Turns count by ORDER, never by the checkpoint list, which a non-git project, a failed capture or a resumed history leaves sparse.
         let current = started_turns(&runtime.state.borrow().turns).len() as i64;
         if target_turn_count > current {
             return Err(command_rejected(format!(
@@ -659,7 +659,7 @@ impl Core {
         })
     }
 
-    /// The user's Ctrl+B (§4.5). Refused, not ignored, where the provider cannot do it: the button is gated on the same capability, so a refusal here means
+    /// The user's Ctrl+B. Refused, not ignored, where the provider cannot do it: the button is gated on the same capability, so a refusal here means
     /// a stale client, and it should hear so.
     fn decide_background(
         self: &Rc<Self>,
@@ -834,7 +834,7 @@ impl Core {
         }
         let (core, on, adapter_id) = (self.clone(), runtime.clone(), head.adapter);
         let restarting = effect(move || async move {
-            // §3.4: the ensure step is the only thing that restarts a session, and it is a no-op when nothing changed. A thread with no live session is left
+            // The ensure step is the only thing that restarts a session, and it is a no-op when nothing changed. A thread with no live session is left
             // alone: the next `/turn` starts it with the new mode rather than spending a provider child on a setting change.
             if !core.adapter(adapter_id).is_some_and(|adapter| adapter.has_session(&on.id)) {
                 return Ok(());
@@ -894,7 +894,7 @@ impl Core {
 
         let receipt = CommitReceipt { command_id, status: CommandReceiptStatus::Accepted, error: None };
         let result = self.commit(runtime, decision.events, Some(receipt)).await?;
-        // Strictly after the receipt: `/turn` answers as soon as the command is recorded, and a provider refusal becomes a timeline row (§6.2).
+        // Strictly after the receipt: `/turn` answers as soon as the command is recorded, and a provider refusal becomes a timeline row.
         if let Some(schedule) = decision.schedule {
             schedule();
         } else if let Some(effect) = decision.effect {
@@ -962,8 +962,8 @@ pub(crate) fn is_unanswered(answers: Option<&Value>) -> bool {
     }
 }
 
-/// §6.4 / §7.3: true while nothing has implemented the thread's LATEST proposed plan, not "a plan was ever proposed": without the second half the flag is
-/// sticky for as long as that one row survives retention, so every surface reading it shows a permanent "Plan Ready" and §6.4's ranking puts it above
+/// True while nothing has implemented the thread's LATEST proposed plan, not "a plan was ever proposed": without the second half the flag is
+/// sticky for as long as that one row survives retention, so every surface reading it shows a permanent "Plan Ready" and the ranking puts it above
 /// Monitoring forever.
 pub(crate) fn has_actionable_proposed_plan(runtime: &ThreadRuntime) -> bool {
     let state = runtime.state.borrow();

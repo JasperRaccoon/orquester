@@ -7,7 +7,7 @@ import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester
 import { createServer } from "./index.js";
 import { testAuthSessions } from "./auth/testing.ts";
 
-// Route-level coverage for the two DevTools proxies (Tasks 2 & 3). The pure
+// Route-level coverage for the two DevTools proxies. The pure
 // helpers (devtools.test.ts) don't exercise the wiring these tests pin down:
 // the remote-only gate, the traversal 404 short-circuit, ?token= auth, the
 // pre-handshake client-message queue, and the loopback Host rewrite. A fake

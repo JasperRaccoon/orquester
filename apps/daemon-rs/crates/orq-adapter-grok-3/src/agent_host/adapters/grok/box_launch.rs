@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/box-launch.ts
 //!
-//! Grok adapter: `grok agent stdio` in a box (spec 2026-10-19 §7, §8.4, §8.5).
+//! Grok adapter: `grok agent stdio` in a box.
 //!
 //! - The launch (`boxes/mod.rs`): the System account refused, the account home (or the profile's prepared home) synced, the session's files
 //!   pushed for a `session/load`, the box's `grok` resolved or installed.

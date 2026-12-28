@@ -1,4 +1,4 @@
-/* The automated-workflow editor's canvas layer (workflows spec §7.2, §7.5).
+/* The automated-workflow editor's canvas layer.
  *
  * React Flow's own stylesheet, then its variables mapped onto Orquester's theme
  * (`--n-*` neutrals, `--sem-*` status) so every scheme × light/dark reads
@@ -267,7 +267,7 @@
   }
 }
 
-/* Loop edges (spec 2026-11-10 §7.4): dashed in every state; that is what they are. */
+/* Loop edges: dashed in every state; that is what they are. */
 .wf-edge-path.wf-edge-loop {
   stroke: rgb(var(--n-500));
   stroke-dasharray: 6 5;
@@ -475,7 +475,7 @@
 }
 
 /* ===========================================================================
- * 5. Phones (workflows spec §7.4)
+ * 5. Phones
  * ======================================================================== */
 
 /* Tap-to-connect: the blocks a tapped output may feed (their ring is Tailwind's; this breathes). */

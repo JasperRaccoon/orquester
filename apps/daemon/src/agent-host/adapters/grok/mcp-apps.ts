@@ -1,10 +1,10 @@
 /**
- * Grok adapter — MCP Apps (spec 2026-10-14 §3): what the CLI says about a UI
+ * Grok adapter — MCP Apps: what the CLI says about a UI
  * resource, and the client→agent extension requests that reach the thread's
  * MCP servers through the CLI's own MCP client. Pure; `session.ts` drives it.
  *
- * Evidence (Grok CLI 1.0.46, probed 2026-10-14 against a stub MCP Apps server,
- * recorded in the spec's appendix; xAI publishes no schema):
+ * Evidence (Grok CLI 1.0.46, probed 2026-10-14 against a stub MCP Apps server;
+ * xAI publishes no schema):
  *
  * - The CLI's MCP client always declares `extensions:
  *   {"io.modelcontextprotocol/ui": {mimeTypes: ["text/html;profile=mcp-app"]}}`
@@ -86,7 +86,7 @@ interface GrokMcpAppCall {
  * and the tool apart, in `rawOutput`. Those two fields are the call's
  * identity here and on the row (`mcpCallOfActivityPayload`); the qualified
  * name is never split, as a server name may itself hold `__`. A session-tools
- * server's call (Orquester's own `orquester`, design 2026-10-14 §1) is never
+ * server's call (Orquester's own `orquester`) is never
  * an app: its pages are `visual` rows.
  */
 export function grokMcpAppCallOf(notification: SessionNotification): GrokMcpAppCall | null {

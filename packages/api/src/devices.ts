@@ -1,6 +1,6 @@
 // Devices — iOS simulators and Android emulators beside agent chats, the "Device simulators"
-// built-in plugin (docs/superpowers/specs/2026-10-27-devices-phase-1-core.md; phase 2 pools:
-// `…-phase-2-fleet.md`; phase 3 bring-your-own hosts and vphone: `…-phase-3-byo-research.md`).
+// built-in plugin (phase 2 pools: `…-phase-2-fleet.md`; phase 3 bring-your-own hosts and
+// vphone: `…-phase-3-byo-research.md`).
 //
 // - Device hosts run devices: `local` (this host, Android), `box:<boxId>` (a rented box; `kind`
 //   `box`, or `byo` for an owner's own paired machine, phase 3).
@@ -209,7 +209,7 @@ export interface DeviceCapacity {
   used: number;
   /** How many it may run at once (the host's formula, clamped by Settings). */
   total: number;
-  /** What the last probe measured `total` from (tailnet machines spec 2026-11-22 §4.4.4). Absent: a fixed formula. */
+  /** What the last probe measured `total` from. Absent: a fixed formula. */
   basis?: DeviceCapacityBasis;
 }
 
@@ -300,7 +300,7 @@ export interface DeviceHostSummary {
 /** How a vphone research host's id starts: `vphone:<boxId>`. */
 export const VPHONE_HOST_PREFIX = "vphone:";
 
-/** The per-machine switch's label in Settings (phase 3 §2.3). */
+/** The per-machine switch's label in Settings. */
 export const VPHONE_RESEARCH_LABEL = "Virtual iPhones (research)";
 /** Shown with every vphone research host, in Settings and in the device picker. */
 export const VPHONE_RESEARCH_NOTICE = "Research — real iOS in a VM; not for App Store apps; Apple's licence terms may not allow this use";
@@ -352,7 +352,7 @@ export function isDeviceLeaseState(value: unknown): value is DeviceLeaseState {
   return typeof value === "string" && (DEVICE_LEASE_STATES as readonly string[]).includes(value);
 }
 
-/** Who may drive a leased device right now (spec §7). */
+/** Who may drive a leased device right now. */
 export type DeviceController = "agent" | "user";
 
 export function isDeviceController(value: unknown): value is DeviceController {
@@ -556,7 +556,7 @@ export function validateDeviceActionInput(input: DeviceActionInput): string | nu
 export type DeviceActor = "agent" | "user";
 
 /**
- * One action-log row (spec §9): the panel lists it and draws taps and swipes from `point` /
+ * One action-log row: the panel lists it and draws taps and swipes from `point` /
  * `from`–`to` (points, in the device's orientation at the time). The daemon keeps the last
  * {@link DEVICE_ACTION_LOG_LIMIT} per lease in memory.
  */
@@ -722,7 +722,7 @@ export interface DevicePoolSummary {
 }
 
 // ---------------------------------------------------------------------------
-// Direct stream routes (tailnet machines spec 2026-11-22 §4.5)
+// Direct stream routes
 // ---------------------------------------------------------------------------
 
 /**
@@ -785,7 +785,7 @@ export interface DeviceHostIdentity {
 }
 
 // ---------------------------------------------------------------------------
-// Port forwards to a device's machine (tailnet machines spec 2026-11-22 §4.6)
+// Port forwards to a device's machine
 // ---------------------------------------------------------------------------
 
 /** Metro's port: forwarded automatically when a device opens for a chat whose project runs Metro. */
@@ -890,8 +890,8 @@ export const deviceRoutes = {
    */
   hostDrain: (hostId: string): string => `${HOSTS}/${enc(hostId)}/drain`,
   /**
-   * POST {@link DeviceCacheWarmRequest} → {@link DeviceCacheWarmResponse} (phase 2 §2.6, "Warm
-   * caches"): dispatch the run that builds and saves a platform's device-host caches.
+   * POST {@link DeviceCacheWarmRequest} → {@link DeviceCacheWarmResponse}:
+   * dispatch the run that builds and saves a platform's device-host caches.
    */
   cacheWarm: "/api/devices/pool/caches/warm",
   /** GET → {@link DevicesListResponse}: every device of every ready host. */

@@ -1,5 +1,5 @@
 /**
- * Where a send that did not go out puts its draft back (spec §7.4): the thread
+ * Where a send that did not go out puts its draft back: the thread
  * it was sent FROM, whichever thread — if any — the composer that sent it
  * shows by the time it settles.
  *

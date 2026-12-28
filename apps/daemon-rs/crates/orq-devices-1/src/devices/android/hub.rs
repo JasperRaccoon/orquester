@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/android/hub.ts: the local expo-device-hub (devices spec §6.2, spikes §2), used only to stream
+//! Port of apps/daemon/src/devices/android/hub.ts: the local expo-device-hub, used only to stream
 //! and drive emulators by serial (`--platform android --hide-boot-device`), on a reserved loopback port with `--require-token`. It
 //! runs detached (output to `logs/hub.log`, the token redacted by `hub-launcher.mjs`) so a daemon restart reattaches to it; its
 //! pid and port are in the host's state file. Supervision polls (a reattached hub is not our child): a dead or unhealthy hub is

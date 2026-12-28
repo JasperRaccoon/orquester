@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/rollback.test.ts
 //!
-//! Rollback alignment (§4.5, §5.5) and the resume cursor (§4.1).
+//! Rollback alignment and the resume cursor.
 //!
 //! The rule under test is "refuse rather than guess": a fork rewrites every uuid, so the retained turns are matched from the truncated end on
 //! deep-equal body AND role, and anything that does not line up is a hard error. A rewind that names its cut by turn id resolves that id to
@@ -386,7 +386,7 @@ fn read(value: Value) -> Value {
     json::to_value(&read_claude_resume_cursor(Some(&value), None))
 }
 
-/// "accepts the minimal {threadId, resume} the §6.1 resume picker builds"
+/// "accepts the minimal {threadId, resume} the resume picker builds"
 #[test]
 fn accepts_the_resume_pickers_minimal_cursor() {
     // The host builds this shape in `orchestration/resume.rs`; a uuid-only rule here would silently degrade a real resume into a fresh session.
@@ -415,10 +415,10 @@ fn rejects_a_cursor_of_a_different_thread() {
         turn_start_message_ids: &known(&["t1"]),
         ..Default::default()
     }));
-    // "one live session per thread, a resume cursor must never be advanced by two processes" (§3.1) is what this guard protects.
+    // "one live session per thread, a resume cursor must never be advanced by two processes" is what this guard protects.
     assert_eq!(read_claude_resume_cursor(Some(&cursor), Some("thread-2")), None);
     assert!(read_claude_resume_cursor(Some(&cursor), Some("thread-1")).is_some());
-    // A cursor that names no thread is still usable: the minimal §6.1 form may omit it.
+    // A cursor that names no thread is still usable: the minimal form may omit it.
     assert!(read_claude_resume_cursor(Some(&json!({ "resume": SESSION_ID })), Some("thread-2")).is_some());
 }
 

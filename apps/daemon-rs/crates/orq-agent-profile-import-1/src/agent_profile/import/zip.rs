@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/import/zip.ts
 //!
-//! Agent profile imports: extracting an uploaded `.zip` (spec §6) with `zip_js` (yauzl), refusing the whole archive on any entry that
+//! Agent profile imports: extracting an uploaded `.zip` with `zip_js` (yauzl), refusing the whole archive on any entry that
 //! could land outside the destination or is not a plain file or directory:
 //!
 //! - absolute paths, drive letters, `..` segments, NUL (yauzl's own `validateFileName` runs first; backslashes are read as `/`);

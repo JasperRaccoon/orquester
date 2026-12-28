@@ -1,5 +1,5 @@
 /**
- * Which agents an item applies to (agent profiles spec §4.2): "All agents" or
+ * Which agents an item applies to: "All agents" or
  * a subset for skills, MCP servers and commands; exactly one agent for
  * plugins and hooks (a hook only on an agent with hooks of its own). Agent
  * chips with the agent's own icon; the problem, if any, under them.

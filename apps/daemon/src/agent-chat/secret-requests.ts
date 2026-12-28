@@ -1,6 +1,6 @@
 /**
- * Agent chat — the secrets agents ask the user for (`request_secret`, design
- * `2026-10-14-agent-visuals-and-session-tools-design.md` §5 "Secrets").
+ * Agent chat — the secrets agents ask
+ * the user for (`request_secret`).
  *
  * Adapted from T3 Code (MIT): `apps/server/src/secrets/SecretRequests.ts` and
  * the `requestSecret` wait in `apps/server/src/mcp/OrchestratorMcpService.ts`.

@@ -5,7 +5,7 @@
  * WebKit grants clipboard access only to a write that *starts* within the
  * user's gesture. A `writeText` made after an `await` is refused, so copying
  * text that has to be read first did nothing in Safari: a plan the wire cut
- * at 16 KiB (§5.6) is read back whole before it is copied. The fix is the
+ * at 16 KiB is read back whole before it is copied. The fix is the
  * write the Async Clipboard API was built for. `write()` starts at once with
  * a `ClipboardItem` whose data is a promise, and the browser waits for that
  * promise inside the write it has already allowed.

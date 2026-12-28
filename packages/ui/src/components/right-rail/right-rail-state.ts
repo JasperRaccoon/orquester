@@ -37,7 +37,7 @@ const RIGHT_RAIL_STATE_VERSION = 1;
 export const RIGHT_RAIL_WIDTH_DEFAULT = 320;
 export const RIGHT_RAIL_WIDTH_MIN = 260;
 export const RIGHT_RAIL_WIDTH_MAX = 560;
-/** The Device panel's own width (px): a phone frame and its toolbar need more room (devices spec §10.1). */
+/** The Device panel's own width (px): a phone frame and its toolbar need more room. */
 export const RIGHT_RAIL_DEVICE_WIDTH_DEFAULT = 420;
 export const RIGHT_RAIL_DEVICE_WIDTH_MIN = 320;
 export const RIGHT_RAIL_DEVICE_WIDTH_MAX = 900;

@@ -1,6 +1,6 @@
 /**
  * Agent isolation — the Orquester-generated local Claude Code plugin that
- * carries a profile's skills and commands (spec §6.1).
+ * carries a profile's skills and commands.
  *
  * A profile chat runs with `settingSources: ["project", "local"]`, so the
  * user's `~/.claude/skills` and `commands` are not loaded; the profile's own

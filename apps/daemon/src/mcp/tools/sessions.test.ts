@@ -20,7 +20,7 @@ import { catalogFamily } from "./catalog.ts";
 type ToolContext = Pick<CallContext, "api" | "signal" | "now">;
 /** An external caller's context (full trust), as the executor builds it for `/mcp`. */
 const external = (ctx: ToolContext): CallContext => ({ api: ctx.api, signal: ctx.signal, now: ctx.now, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
-/** Spec §11: the six session controls are control_session actions now — the ported tests call the old names through it. */
+/** the six session controls are control_session actions now — the ported tests call the old names through it. */
 const CONTROL_ACTIONS: Readonly<Record<string, string>> = {
   interrupt_session: "interrupt", stop_task: "stop_task", stop_session: "stop_process", close_session: "close", revert_session: "rewind", compact_session: "compact"
 };
@@ -137,7 +137,7 @@ const PROFILES = { profiles: [
   { id: "prof-2", name: "Ops", description: "", revision: "1", preparation: [{ agent: "claude", state: "failed", reason: "The MCP server \"pager\" has no command.", updatedAt: stamp(0) }] }
 ], errors: [] };
 
-test("create_session profile (Agent Profiles §5.5): by id or case-insensitive name, sent as profileId on an unattended launch; omitted = Global", async (t) => {
+test("create_session profile: by id or case-insensitive name, sent as profileId on an unattended launch; omitted = Global", async (t) => {
   const h = await harness(); t.after(h.close);
   h.api.on("GET", "/api/session-profiles", { status: 200, body: PROFILES });
   h.api.on("POST", "/api/sessions", ({ body }) => ({ status: 200, body: chatSummary({ id: "c1", profileId: (body as { profileId?: string }).profileId ?? null }) }));
@@ -384,7 +384,7 @@ test("update_session: a summary still saying continuing after the goal was pause
 });
 
 test("update_session: a goal an Orquester update holds refuses the switch with its own advice before anything is written; mid-turn, a mode change is told to wait", async (t) => {
-  // Goals §5.7: the host reports a held goal `paused` and continuing, and refuses the switch itself.
+  // Goals: the host reports a held goal `paused` and continuing, and refuses the switch itself.
   const held = await harness([chatSummary(summaryGoal("paused", true))], snapshot(threadGoal("paused"))); t.after(held.close);
   held.api.on("PUT", "/api/sessions/c1", { status: 200, body: chatSummary({ title: "Renamed" }) }).on("POST", "/api/sessions/c1/account", { status: 200, body: { seq: 12 } });
   for (const args of [{ accountId: "acc-1" }, { title: "Renamed", accountId: "acc-1" }]) {
@@ -811,7 +811,7 @@ test("get_turn_diff bounds a huge file list too: the head that fits, filesTrunca
 
 });
 
-test("spec §11: get_session_lineage is get_session's lineage and pending deliveries; the external surface names the unified tools only", async (t) => {
+test("get_session_lineage is get_session's lineage and pending deliveries; the external surface names the unified tools only", async (t) => {
   const h = await harness([chatSummary({ lineage: { parentThreadId: "p1", relation: "fork", createdAt: stamp(0) } }), shellSummary()]); t.after(h.close);
   const merge = { mergeId: "m1", parentSessionId: "p1", childSessionId: "c1", queuedAt: stamp(1), state: "queued", preview: "found it", attempts: 0 };
   h.api.on("GET", "/api/sessions/c1/lineage", { status: 200, body: { sessionId: "c1", lineage: { parentThreadId: "p1", relation: "fork", createdAt: stamp(0) }, parent: { sessionId: "p1", title: "Parent", exists: true }, children: [], pendingMerges: [merge] } });

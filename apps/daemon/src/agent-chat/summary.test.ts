@@ -20,7 +20,7 @@ import {
   type ThreadUsageReading
 } from "./summary.ts";
 
-// §6.4: the six derived fields, the coarse bus events, and the pushes the
+// the six derived fields, the coarse bus events, and the pushes the
 // protocol now produces instead of bells and hooks.
 
 interface Published {
@@ -167,7 +167,7 @@ test("a re-adopted thread (after forget) also seeds silently", async (t) => {
   assert.equal(h.pushes.length, before, "a host handover is not a new attention");
 });
 
-test("a continuing goal never feeds the drain's background-work view (goals §4.7)", async (t) => {
+test("a continuing goal never feeds the drain's background-work view", async (t) => {
   // A Codex goal survives a drain-restart — the resume continues it — so it
   // must never hold a deploy's handover open the way a subagent fleet does.
   const h = await harness(t);
@@ -180,7 +180,7 @@ test("a continuing goal never feeds the drain's background-work view (goals §4.
 });
 
 test("an errored thread keeps status 'running' — the TAB is live — and shows the error via activity", async (t) => {
-  // E2E E18: `SessionSummary.status` is the tab's liveness, not the thread's.
+  // `SessionSummary.status` is the tab's liveness, not the thread's.
   // `exited` would make every client drop a tab the user can still recover
   // with `/session/stop` or a new turn; the error reaches the tab strip and the
   // Attention Center through `activity` + `chatSessionStatus`.
@@ -213,7 +213,7 @@ test("needsAttentionAt is stamped when attention rises and cleared when it clear
   assert.equal(h.chat.get("t1")?.activity?.needsAttentionAt, null);
 });
 
-// --- the stamp is the MCP wait's cursor (MCP v2 spec §9.2) --------------------
+// --- the stamp is the MCP wait's cursor --------------------
 //
 // `wait_for_session` reports a session only once its `needsAttentionAt` passes
 // the caller's cursor, so the stamp must move whenever something NEW calls for
@@ -636,7 +636,7 @@ test("a summary body is validated field-wise before it reaches typed code", asyn
 });
 
 test("the daemon's own background-liveness view feeds the drain, and its ending reopens the window", async (t) => {
-  // The §3.1 drain-restart also waits on subagent fleets and watch loops. A
+  // The drain-restart also waits on subagent fleets and watch loops. A
   // host from before `/health` reported them cannot say so itself, so the
   // supervisor reads the summary poll's `backgroundLiveness` too.
   let reopened = 0;
@@ -721,7 +721,7 @@ test("a thread's live usage reading is handed on once per new reading, with the 
   assert.equal(readings.length, 2);
 });
 
-test("a pending request_secret card is a pending question: tab, attention, agentChat.pending, push (design 2026-10-14 §5)", async (t) => {
+test("a pending request_secret card is a pending question: tab, attention, agentChat.pending, push", async (t) => {
   const h = await harness(t);
   const cards = new Map<string, Array<{ requestId: string; name: string; prompt: string }>>();
   h.service.setSecretRequests({ list: (threadId) => cards.get(threadId) ?? [] });
@@ -761,7 +761,7 @@ test("a pending request_secret card is a pending question: tab, attention, agent
   );
 });
 
-test("a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push (unified MCP §7.5)", async (t) => {
+test("a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push", async (t) => {
   const approvalPushes: Array<{ id: string; title: string }> = [];
   const h = await harness(t, undefined, undefined, undefined, undefined, approvalPushes);
   const cards = new Map<string, Array<{ approvalId: string; title: string }>>();
@@ -880,7 +880,7 @@ test("a thread's usage-limit notice is handed on when it moves, never for a host
 });
 
 test("during an update every thread is read from its own host: liveness is the union, and a retiring host's thread fires every listener", async () => {
-  // Host updates (spec 2026-11-01 P2.4 R25). Each fake host answers only the threads it owns.
+  // Host updates. Each fake host answers only the threads it owns.
   const summaries = new Map<string, unknown>();
   let primaryDown = false;
   const host = (owned: string, down: () => boolean = () => false): HostClient => ({

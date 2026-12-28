@@ -1,5 +1,5 @@
 /**
- * Token usage and cost — the spec says Grok emits none; the CLI emits it in
+ * Token usage and cost — the CLI emits it in
  * four places. These tests pin the captured prompt result and fallback
  * sources that contribute to the user-visible usage meter.
  */

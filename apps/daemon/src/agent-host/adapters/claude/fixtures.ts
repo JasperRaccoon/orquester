@@ -1,11 +1,11 @@
 /**
- * Claude adapter — the fixture replay harness (spec §9).
+ * Claude adapter — the fixture replay harness.
  *
  * `apps/daemon/test/fixtures/claude/*.ndjson` is real traffic captured from
  * the CLI installed on this host. This module replays one of those files
  * through {@link ClaudeNormalizer} exactly as the live session would drive it,
  * so a replay test asserts the normalised `RuntimeEvent` sequence against
- * reality rather than against the design's guesses.
+ * reality rather than against guesses.
  *
  * Shared by the adapter replay and lifecycle tests.
  */
@@ -39,13 +39,13 @@ export function readClaudeFixture(name: string): FixtureLine[] {
     .map((line) => JSON.parse(line) as FixtureLine);
 }
 
-/** A clock that never moves, so a replay is byte-stable (§9). */
+/** A clock that never moves, so a replay is byte-stable. */
 export function fixedClock(iso = "2026-09-21T00:00:00.000Z"): Clock {
   const date = new Date(iso);
   return { now: () => date, nowIso: () => iso };
 }
 
-/** Counting id generators, so a replay is byte-stable (§9). */
+/** Counting id generators, so a replay is byte-stable. */
 export function countingIds(): IdGen {
   let events = 0;
   let messages = 0;

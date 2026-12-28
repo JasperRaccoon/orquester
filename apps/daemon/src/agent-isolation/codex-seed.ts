@@ -1,6 +1,6 @@
 /**
  * Agent isolation — seeding a prepared `CODEX_HOME`'s state DB before its
- * `sessions/` is linked to the shared one (spec §6.2 "Index seeding").
+ * `sessions/` is linked to the shared one.
  *
  * A fresh home's state DB backfills from every rollout under `sessions/`
  * (tens of seconds to minutes on a large history), and the app server

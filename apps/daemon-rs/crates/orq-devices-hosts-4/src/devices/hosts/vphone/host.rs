@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/vphone/host.ts: a vphone research host (phase 3 §2.3), an owner's own Mac (a `byo` box with "Use for
+//! Port of apps/daemon/src/devices/hosts/vphone/host.ts: a vphone research host, an owner's own Mac (a `byo` box with "Use for
 //! device simulators" and "Virtual iPhones (research)" on) running real iOS in vphone-cli VMs. Reached only through its `BoxConnection`.
 //!
 //! - Readiness (`readiness.rs`) over `exec`; the template can be built as a setup job.

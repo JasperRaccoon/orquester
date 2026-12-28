@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — Grok isolation against the REAL CLI (spec 2026-10-18 §6.3, §8). OPT-IN: runs
+ * Agent Profiles — Grok isolation against the REAL CLI. OPT-IN: runs
  * only with `ORQUESTER_GROK_LIVE=1` (it spawns the installed `grok`; `ORQUESTER_GROK_BIN`
  * overrides it). Nothing else in the suite runs the real CLI. No prompt is ever sent.
  *

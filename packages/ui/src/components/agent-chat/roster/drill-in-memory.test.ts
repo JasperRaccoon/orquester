@@ -1,7 +1,7 @@
 /**
- * The drill-in's per-agent memory (§7.6, S12): re-opening an agent returns to
+ * The drill-in's per-agent memory: re-opening an agent returns to
  * where the reader was — its disclosures, its reading position, its follow —
- * in memory only, never the thread's §7.2 LRU, bounded, and per thread.
+ * in memory only, never the thread's LRU, bounded, and per thread.
  */
 
 import assert from "node:assert/strict";

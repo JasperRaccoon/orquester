@@ -1,6 +1,6 @@
 /**
- * Agent host — thread lineage's fork, the parts that need no runtime (spec
- * 2026-10-14 §6): which turns a fork keeps, the transcript a provider without
+ * Agent host — thread lineage's fork, the parts that need no runtime:
+ * which turns a fork keeps, the transcript a provider without
  * a native fork is handed, and where that transcript waits for the child's
  * first message.
  *
@@ -295,7 +295,7 @@ export function continuationDetail(
 
 /**
  * The child's first real message, with the pending transcript in front of it.
- * A `/command` is never prefixed — it must still dispatch (§4.6.9) — so the
+ * A `/command` is never prefixed — it must still dispatch — so the
  * transcript waits for the next ordinary message.
  */
 export function withForkHandoff(input: string, transcript: string): string | null {

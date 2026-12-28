@@ -63,7 +63,7 @@ export interface AgentRowsFailure {
 }
 
 export interface AgentRowsLoaderDeps {
-  /** `POST …/agent-rows`; rejects with the §6.2 error (`AgentChatCommandError`). */
+  /** `POST …/agent-rows`; rejects with the error (`AgentChatCommandError`). */
   request(body: AgentRowsRequest): Promise<unknown>;
   /** The route is unknown to the daemon or host: stop asking, and have every row. */
   onUnsupported(): void;

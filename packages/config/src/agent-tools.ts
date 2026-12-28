@@ -1,5 +1,5 @@
-// agent-tools.json — the in-chat Orquester tools' approval grants (unified MCP design 2026-10-15
-// §7.6, §9.6).
+// agent-tools.json — the in-chat Orquester
+// tools' approval grants.
 //
 //   <appdir>/daemon/agent-tools.json   (`agentToolsFile`, index.ts)
 //
@@ -23,14 +23,14 @@
 import { z } from "zod";
 
 // ---------------------------------------------------------------------------
-// The grant table (§7.6) — shared with `@orquester/api` (`GRANT_TABLE` re-exports it)
+// The grant table — shared with `@orquester/api` (`GRANT_TABLE` re-exports it)
 // ---------------------------------------------------------------------------
 
 /** Where a grant applies: this chat only, or every chat of the caller's project. */
 export type AgentToolGrantScope = "chat" | "project";
 
 /**
- * Per approval family, the grant scopes a `full-access` caller may be offered (spec §7.6). Every
+ * Per approval family, the grant scopes a `full-access` caller may be offered. Every
  * family absent here, or mapped to `[]`, is never grantable: `agent-profile`, `workflow-secrets`,
  * `secret-files`, the read boundaries, older builds' toolset cards and `boxes` (spend cards).
  */
@@ -48,9 +48,9 @@ export const AGENT_TOOL_GRANT_SCOPES: Readonly<Record<string, readonly AgentTool
   "cross-project-read": [],
   "cross-workspace-read": [],
   toolset: [],
-  // boxes: renting a temporary box spends money — the owner approves every one (Ephemeral AI VMs spec §13.2).
+  // boxes: renting a temporary box spends money — the owner approves every one.
   boxes: [],
-  // devices: renting a device host spends money — a card per rental the owner did not pre-approve (devices spec §6.3).
+  // devices: renting a device host spends money — a card per rental the owner did not pre-approve.
   devices: [],
   // accounts: lending logins to a box uses subscription quota and exposes tokens — the owner approves every one.
   accounts: []
@@ -66,7 +66,7 @@ export function grantScopesOf(family: string): readonly AgentToolGrantScope[] {
 // ---------------------------------------------------------------------------
 
 /**
- * One grant (spec §7.6 "Records"). `family` and `scope` are plain strings on read so a newer
+ * One grant. `family` and `scope` are plain strings on read so a newer
  * build's grant survives an older build's rewrite; {@link findGrant} honours only the families and
  * scopes this build knows.
  */
@@ -162,7 +162,7 @@ export function serializeAgentToolsFile(file: AgentToolsFile): string {
 }
 
 // ---------------------------------------------------------------------------
-// Grants (§7.6)
+// Grants
 // ---------------------------------------------------------------------------
 
 /** One gated call, as the gate asks whether a grant already covers it. */
@@ -171,7 +171,7 @@ export interface AgentToolGrantQuery {
   family: string;
   /** The caller's permission mode NOW: only `full-access` is ever honoured a grant. */
   callerRuntimeMode: string;
-  /** A workflow-owned caller (spec §5.4) never uses a grant. */
+  /** A workflow-owned caller never uses a grant. */
   workflowOwned: boolean;
   /** The calling chat. */
   threadId: string;
@@ -198,7 +198,7 @@ export interface AgentToolGrantQuery {
 }
 
 /**
- * The grant that covers `query`, or null (spec §7.6, MUST 8): only a `full-access`, non
+ * The grant that covers `query`, or null: only a `full-access`, non
  * workflow-owned caller; only families and scopes the table allows; Admin only inside the caller's
  * own project (a workflow's whole union); `workflows` only for a workflow created or approved in
  * that chat; `cross-project` only for its one target project. Grants of unknown families or
@@ -243,7 +243,7 @@ function withoutKey(record: unknown, key: string): unknown {
 }
 
 /**
- * `file` without anything of `threadId` (spec §9.6: "thread entries and chat grants are deleted
+ * `file` without anything of `threadId` ("thread entries and chat grants are deleted
  * with their thread"): its chat grants, and its rows of older builds' legacy keys
  * (`toolsets.threads`, `toolsetDeclines`). Project grants stay. A new object, or `file` itself
  * when nothing of the thread is in it; `file` is not changed.

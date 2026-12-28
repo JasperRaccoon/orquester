@@ -1,4 +1,4 @@
-// Cloning at a ref (spec §5.10): a temp workflow project is cloned at the workflow's or the git
+// Cloning at a ref: a temp workflow project is cloned at the workflow's or the git
 // trigger's sha/branch/tag. Pure argument building, so the transport code stays in
 // AccountsService and every step is testable with a fake exec.
 

@@ -46,7 +46,7 @@ export type DesktopRoutesService = Pick<
 > &
   DesktopAutomationRoutesService;
 
-/** Automation, control and the action log (spec 2026-11-10 §2.4). */
+/** Automation, control and the action log. */
 export type DesktopAutomationRoutesService = Pick<DesktopManager, "runAction" | "setControl" | "actionLog" | "screenshot">;
 
 export interface DesktopRoutesDeps {
@@ -253,10 +253,10 @@ function sendError(reply: FastifyReply, error: unknown): FastifyReply {
 }
 
 /**
- * The desktop REST routes (desktop spec §7.1), on both transports like the
- * browser routes. `projectPath` and every `cwd` pass `assertInsideFsRoot`, and
- * the manager keeps the realpath next to the client's spelling (the UI's project key). The live view rides the WebSocket
- * routes (ws-routes.ts).
+ * The desktop REST routes, on both transports like the browser routes.
+ * `projectPath` and every `cwd` pass `assertInsideFsRoot`, and the
+ * manager keeps the realpath next to the client's spelling (the UI's
+ * project key). The live view rides the WebSocket routes (ws-routes.ts).
  *
  * boxes: for a Linux box project those paths are realpath'd in its VM and kept
  * inside the project there (`BoxProjectFs.assertInside`, as the file routes);
@@ -465,7 +465,7 @@ export function registerDesktopHttpRoutes(app: FastifyInstance, deps: DesktopRou
 }
 
 /**
- * Automation, control and the action log (spec 2026-11-10 §2.4, §3): one action per POST (the
+ * Automation, control and the action log: one action per POST (the
  * agent tools' `desktop_action`), the log, a kept screenshot's bytes (the store names them: no
  * path input), and the user's take over / give back.
  */

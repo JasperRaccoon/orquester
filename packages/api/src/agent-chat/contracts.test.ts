@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { agentChatCommandPath, agentChatRoutes, classifyTaskAgentKind, isThreadItemOutputWindow } from "./index.ts";
 
-test("route builders produce the §6 paths and encode their segments", () => {
+test("route builders produce the paths and encode their segments", () => {
   assert.equal(agentChatRoutes.turn("s1"), "/api/sessions/s1/turn");
   assert.equal(agentChatRoutes.account("a/b"), "/api/sessions/a%2Fb/account");
   assert.equal(agentChatRoutes.profile("a/b"), "/api/sessions/a%2Fb/profile");

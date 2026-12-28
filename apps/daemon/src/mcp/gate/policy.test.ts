@@ -1,7 +1,7 @@
 /**
- * The gate matrix (unified MCP design 2026-10-15 §14.2.2): tier × permission mode × planning ×
- * workflow-owned × target class (own / same workspace / other workspace / global / path outside a
- * project) × read class × own child × self → allow / card(kind, family) / deny(code).
+ * The gate matrix: tier × permission mode × planning × workflow-owned × target class (own / same
+ * workspace / other workspace / global / path outside a project) × read class × own child × self
+ * → allow / card(kind, family) / deny(code).
  */
 
 import assert from "node:assert/strict";
@@ -44,7 +44,7 @@ const CARD_XWS_READ = "card:boundary:cross-workspace-read";
 const CARD_XP_READ = "card:boundary:cross-project-read";
 const CARD_XP_ACT = "card:boundary:cross-project";
 
-/** The §5.2 matrix, written out per mode: [approval-required, auto-accept-edits, auto, full-access]. */
+/** The matrix, written out per mode: [approval-required, auto-accept-edits, auto, full-access]. */
 const MATRIX: Record<"metadata" | "content" | "act", Record<TargetClass | "global", string[]>> = {
   metadata: {
     own: [ALLOW, ALLOW, ALLOW, ALLOW],
@@ -66,7 +66,7 @@ const MATRIX: Record<"metadata" | "content" | "act", Record<TargetClass | "globa
   }
 };
 
-test("the §5.2 matrix: reads and acts by target class and permission mode", () => {
+test("the matrix: reads and acts by target class and permission mode", () => {
   assert.deepEqual([...RUNTIME_MODES], ["approval-required", "auto-accept-edits", "auto", "full-access"]);
   for (const [access, rows] of Object.entries(MATRIX)) {
     for (const [target, expected] of Object.entries(rows)) {
@@ -162,7 +162,7 @@ test("an unknown permission mode is the narrowest: every boundary cards", () => 
   assert.equal(short(gate(input({ tier: "act", caller: odd, targets: [SAME] }))), CARD_XP_ACT);
 });
 
-test("workspace-level targets (S13): own workspace = own row; another workspace = the other-workspace row (cards below Full access, Act always a card, never grantable)", () => {
+test("workspace-level targets: own workspace = own row; another workspace = the other-workspace row (cards below Full access, Act always a card, never grantable)", () => {
   const own = [{ workspace: "acme", class: "own" as const }];
   const away = [{ workspace: "beta", class: "other-workspace" as const }];
   // Own workspace: allowed like the caller's own project, in every mode.

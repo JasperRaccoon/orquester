@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/reconcile.ts
 //!
-//! Boot reconciliation (desktop spec §5.6), pure: records × live tmux sessions and windows × the ready/exit files → statuses, plus the
+//! Boot reconciliation, pure: records × live tmux sessions and windows × the ready/exit files → statuses, plus the
 //! sessions to kill. Status is never trusted from disk; the stored app status and pgid are hints.
 use super::host_env::{DESKTOP_HOST_WINDOW, app_window_name, desktop_session_name};
 use indexmap::{IndexMap, IndexSet};

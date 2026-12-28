@@ -204,9 +204,9 @@ export function tsRustPreloadPath(baseDir: string): string {
 }
 
 /**
- * `<appdir>/daemon/plugins/knowledge-graph` (docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md):
- * entries/ (durable record), collections.json, index/ (disposable search cache),
- * mykg/ (generated config, input/ mirror, myKG sessions), state.json (linking state),
+ * `<appdir>/daemon/plugins/knowledge-graph`: entries/ (durable record),
+ * collections.json, index/ (disposable search cache), mykg/ (generated
+ * config, input/ mirror, myKG sessions), state.json (linking state),
  * runtime/ (uv, the myKG venv versions, the embedding model).
  */
 export function knowledgeGraphPluginDir(baseDir: string): string {
@@ -215,7 +215,7 @@ export function knowledgeGraphPluginDir(baseDir: string): string {
 
 /**
  * Where the graphs other than the root graph live: `graphs/<graphId>/`, each with the layout the
- * plugin directory has for the root graph (docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Storage").
+ * plugin directory has for the root graph.
  */
 export function knowledgeGraphsDir(baseDir: string): string {
   return joinPath(knowledgeGraphPluginDir(baseDir), "graphs");
@@ -295,7 +295,7 @@ export function knowledgeMykgHomeDir(baseDir: string, graphDir: string = knowled
   return joinPath(graphDir, "mykg-home");
 }
 
-/** LLM pair checks of two entries (phase 2 spec, "Pair checks"; schema in `knowledge-linking.ts`). */
+/** LLM pair checks of two entries (schema in `knowledge-linking.ts`). */
 export function knowledgePairChecksPath(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
   return joinPath(graphDir, "pair-checks.json");
 }
@@ -373,7 +373,7 @@ export function boxToolingArchivePath(
   return joinPath(boxToolingCacheDir(baseDir), key.tool, key.version, `${platform}.tgz`);
 }
 
-/** Box → host config-change sets waiting for approval (spec §8.3). */
+/** Box → host config-change sets waiting for approval. */
 export function boxConfigChangesPath(baseDir: string): string {
   return joinPath(boxesDir(baseDir), "config-changes.json");
 }
@@ -390,7 +390,7 @@ export function boxPendingTerminalKillsPath(baseDir: string): string {
   return joinPath(boxesDir(baseDir), "pending-terminal-kills.json");
 }
 
-// boxes: the Agent config servers that run inside a box chat's box (`box-mcp.ts`, spec §8.4).
+// boxes: the Agent config servers that run inside a box chat's box (`box-mcp.ts`).
 export function boxMcpSettingsPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "box-mcp.json");
 }
@@ -448,7 +448,7 @@ export function devicePoolPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "device-pool.json");
 }
 
-// Machines (spec 2026-11-22-tailnet-machines-and-agent-ssh-design.md; schema in `machines.ts`).
+// Machines (schema in `machines.ts`).
 
 /** The owner's policy per tailnet or paired machine (`machines.json`, {@link parseMachinesFile}). */
 export function machinesStorePath(baseDir: string): string {
@@ -463,7 +463,7 @@ export function tailnetStorePath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "tailnet.json");
 }
 
-// Agent SSH (same spec §4.3): keys, the managed ssh config and the ProxyCommand socket.
+// Agent SSH: keys, the managed ssh config and the ProxyCommand socket.
 
 /**
  * `<appdir>/daemon/ssh` (0700): machine-level SSH keys, one per Free-use machine alias that every
@@ -482,7 +482,7 @@ export function machineSshKeyPath(baseDir: string, alias: string): string {
 /**
  * The Unix socket the ProxyCommand helper of every `orq-<name>` alias connects to (`@orquester/api`
  * `agent-ssh.ts`: one JSON request line, one JSON answer line, then raw SSH bytes). Like the box
- * relay sockets it is unauthenticated local control (spec §7.3).
+ * relay sockets it is unauthenticated local control.
  */
 export function sshProxySocketPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "ssh-proxy.sock");
@@ -554,7 +554,7 @@ export function savedPromptsPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "saved-prompts.json");
 }
 
-/** Daemon-owned repo identities: a label and icon per git repository (spec 2026-10-18 §2). */
+/** Daemon-owned repo identities: a label and icon per git repository. */
 export function repoIdentitiesPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "repo-identities.json");
 }
@@ -564,17 +564,17 @@ export function repoIconsDir(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "repo-icons");
 }
 
-/** Automated workflow definitions (docs/superpowers/specs/2026-09-28-automated-workflows-design.md §3.1). */
+/** Automated workflow definitions. */
 export function workflowsPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "workflows.json");
 }
 
-/** Workflow runtime state: schedule/git cursors, account cooldowns (§3.1). */
+/** Workflow runtime state: schedule/git cursors, account cooldowns. */
 export function workflowStatePath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "workflow-state.json");
 }
 
-/** Workflow secret values; 0600 — values never leave the daemon (§5.7). */
+/** Workflow secret values; 0600 — values never leave the daemon. */
 export function workflowSecretsPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "workflow-secrets.json");
 }
@@ -584,7 +584,7 @@ export function secretsStorePath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "secrets.json");
 }
 
-/** The Secret files vaults (spec 2026-10-19 §3): the index and the content blobs; mode 0700. */
+/** The Secret files vaults: the index and the content blobs; mode 0700. */
 export function secretFilesDir(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "secret-files");
 }
@@ -594,38 +594,38 @@ export function secretBlobsDir(baseDir: string): string {
   return joinPath(secretFilesDir(baseDir), SECRET_BLOBS_DIR_NAME);
 }
 
-/** Parent of every `<runId>/` run directory (§5.8). */
+/** Parent of every `<runId>/` run directory. */
 export function workflowRunsDir(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "workflow-runs");
 }
 
-/** Agent profile state (docs/superpowers/specs/2026-09-28-agent-profile-design.md §4): stash + backups. */
+/** Agent profile state: stash + backups. */
 export function agentProfileDir(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "agent-profile");
 }
 
-/** Items turned off where the agent has no native "off" (§4.4): `<agent>/<kind>/<id>/`. */
+/** Items turned off where the agent has no native "off": `<agent>/<kind>/<id>/`. */
 export function agentProfileStashDir(baseDir: string): string {
   return joinPath(agentProfileDir(baseDir), "stash");
 }
 
-/** The previous version of every file the agent profile rewrote (§4.1): `<agent>/…`, a ring per agent. */
+/** The previous version of every file the agent profile rewrote: `<agent>/…`, a ring per agent. */
 export function agentProfileBackupsDir(baseDir: string): string {
   return joinPath(agentProfileDir(baseDir), "backups");
 }
 
-/** Import scans in flight (§6): a git clone or an extracted upload per `<importId>/`. */
+/** Import scans in flight: a git clone or an extracted upload per `<importId>/`. */
 export function agentProfileImportsDir(baseDir: string): string {
   return joinPath(baseDir, "tmp", "agent-profile-imports");
 }
 
-// Agent Profiles (docs/superpowers/specs/2026-10-18-agent-profiles-design.md §4.4, §6.5). Every
-// directory below is daemon-owned and 0700; nothing here is ever a symlink target or merge source
-// of an account home. Every id-derived segment passes `assertSessionProfileSegment`.
+// Agent Profiles. Every directory below is daemon-owned and 0700; nothing here is ever a symlink
+// target or merge source of an account home. Every id-derived segment passes
+// `assertSessionProfileSegment`.
 //
 //   <appdir>/daemon/session-profiles/
 //     profiles/<profileId>/                       one profile's sources (`session-profile-store`)
-//     prepared/<profileId>/<agent>/<accountKey>/  one KEY's preparations (daemon `session-profiles/lifecycle.ts`)
+//     prepared/<profileId>/<agent>/<accountKey>/ one KEY's preparations (daemon `session-profiles/lifecycle.ts`)
 //       current.json                              the key's current version, replaced atomically (temp + rename)
 //       <version>/                                one immutable preparation: what a profile chat launches from
 //     staging/                                    preparations being built, renamed into `prepared/` when published
@@ -674,7 +674,7 @@ export function sessionProfilePreparedKeyDir(baseDir: string, profileId: string,
 export const SESSION_PROFILE_PREPARED_CURRENT_FILE = "current.json";
 
 /**
- * One published preparation of the key — what a profile chat of that agent launches from (spec §6)
+ * One published preparation of the key — what a profile chat of that agent launches from
  * and keeps using until its agent restarts. Never modified after it is published; a version name
  * is never reused.
  */
@@ -688,7 +688,7 @@ export function sessionProfilePreparedDir(
   return joinPath(sessionProfilePreparedKeyDir(baseDir, profileId, agent, accountKey), assertSessionProfileSegment(version));
 }
 
-/** The names of deleted profiles, by id (`deleted.json`): what a chat's fallback notice names (spec §5.6). */
+/** The names of deleted profiles, by id (`deleted.json`): what a chat's fallback notice names. */
 export function sessionProfileDeletedFile(baseDir: string): string {
   return joinPath(sessionProfilesDir(baseDir), "deleted.json");
 }
@@ -698,7 +698,7 @@ export function sessionProfileStagingDir(baseDir: string): string {
   return joinPath(sessionProfilesDir(baseDir), "staging");
 }
 
-/** The account key of the daemon user's own login (no managed account; spec §6.2 "System account"). */
+/** The account key of the daemon user's own login (no managed account). */
 export const SESSION_PROFILE_SYSTEM_ACCOUNT_KEY = "system";
 /** The account key of a prepared directory that is the same for every account of its agent. */
 export const SESSION_PROFILE_SHARED_ACCOUNT_KEY = "shared";
@@ -722,7 +722,7 @@ export function pushConfigPath(baseDir: string): string {
 }
 
 /**
- * Merge-backs waiting for a busy parent thread (spec 2026-10-14 §6): each is
+ * Merge-backs waiting for a busy parent thread: each is
  * delivered as an ordinary `/turn` once the parent is idle. 0600, the daemon's
  * own file, read tolerantly ({@link parseMergeOutbox}).
  */
@@ -731,9 +731,9 @@ export function agentChatMergeOutboxFile(baseDir: string): string {
 }
 
 /**
- * Reply subscriptions and their deliveries (unified MCP design 2026-10-15 §8.3): a
- * `send_message`/`create_session` with `reply: "wait" | "notify"` is written here BEFORE its turn
- * is posted or queued. 0600, the daemon's own file, read tolerantly ({@link parseReplyOutbox}).
+ * Reply subscriptions and their deliveries: a `send_message`/`create_session` with
+ * `reply: "wait" | "notify"` is written here BEFORE its turn is posted or queued. 0600, the
+ * daemon's own file, read tolerantly ({@link parseReplyOutbox}).
  */
 export function agentChatReplyOutboxFile(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "agent-reply-outbox.json");
@@ -741,14 +741,14 @@ export function agentChatReplyOutboxFile(baseDir: string): string {
 
 /**
  * The in-chat Orquester tools' settings, chat toolset overrides, toolset declines and approval
- * grants (unified MCP design 2026-10-15 §9.6). 0600, read tolerantly ({@link parseAgentToolsFile}).
+ * grants. 0600, read tolerantly ({@link parseAgentToolsFile}).
  */
 export function agentToolsFile(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "agent-tools.json");
 }
 
 /**
- * The ids of Orquester approval cards open right now (unified MCP design 2026-10-15 §7.4, §13), so
+ * The ids of Orquester approval cards open right now, so
  * a daemon that died with cards pending resolves each as `cancelled` at its next boot. Only ids,
  * kinds and times — never a title, preview, argument or value. 0600, beside `agent-tools.json`.
  */
@@ -784,18 +784,18 @@ export function subagentCacheTtlStateFile(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "subagent-cache-ttl.json");
 }
 
-// --- agent chat: the host-owned thread store (spec §5.1) -------------------
+// --- agent chat: the host-owned thread store -------------------
 //
 //   <appdir>/daemon/agent/
 //     threads/<sessionId>/
 //       meta.json          ThreadHead, rewritten atomically every 50 events
 //       events.ndjson      append-only domain events, per-thread monotonic seq
-//       raw.ndjson         provider frames, rotated (§3.1)
+//       raw.ndjson         provider frames, rotated
 //       attachments/<thread>-<uuid>.<ext>   the id `<thread>-<uuid>-<ext>`
 //   <appdir>/daemon/agent-host.sock    the host's HTTP-over-unix-socket API
 //   <appdir>/daemon/agent-host.token   0600 shared secret, daemon <-> host
 //
-// `raw.ndjson` is as sensitive as the repository it watched (§10) and lives
+// `raw.ndjson` is as sensitive as the repository it watched and lives
 // under the same permissions as the rest of `daemon/`.
 
 /** Root of the agent host's own state. */
@@ -823,13 +823,13 @@ export function agentChatThreadMetaPath(baseDir: string, threadId: string): stri
   return joinPath(agentChatThreadDir(baseDir, threadId), "meta.json");
 }
 
-/** The durable domain-event log. Not rotated — it is the record (§3.1). */
+/** The durable domain-event log. Not rotated — it is the record. */
 export function agentChatThreadEventsPath(baseDir: string, threadId: string): string {
   return joinPath(agentChatThreadDir(baseDir, threadId), "events.ndjson");
 }
 
 /**
- * Agent SSH (spec 2026-11-22 §4.3): the chat's SSH keys, one per box or machine it may reach
+ * Agent SSH: the chat's SSH keys, one per box or machine it may reach
  * (`ssh/<alias>`, private key 0600, `<alias>.pub` beside it; the directory 0700). Deleted when the
  * chat closes.
  */
@@ -842,7 +842,7 @@ export function agentChatThreadSshKeyPath(baseDir: string, threadId: string, ali
   return joinPath(agentChatThreadSshDir(baseDir, threadId), alias);
 }
 
-/** Attachment bytes. Never in an event and never inline on the wire (§5.1). */
+/** Attachment bytes. Never in an event and never inline on the wire. */
 export function agentChatThreadAttachmentsDir(baseDir: string, threadId: string): string {
   return joinPath(agentChatThreadDir(baseDir, threadId), "attachments");
 }
@@ -858,7 +858,7 @@ export function agentChatThreadLeftoverWorkPath(baseDir: string, threadId: strin
 }
 
 /**
- * A transcript-handoff fork's context (spec 2026-10-14 §6): the parent's
+ * A transcript-handoff fork's context: the parent's
  * conversation up to the fork point, which the host hands the provider
  * together with the child's first ordinary message. The record is kept for
  * the child's lifetime (`deliveredTurnId` says which turn carried it): that
@@ -891,8 +891,8 @@ export function agentChatIndexPath(baseDir: string): string {
 }
 
 /**
- * The agent host's control socket (named pipe on Windows). Host updates
- * (spec 2026-11-01 P2.2): every host instance has a **generation**; generation
+ * The agent host's control socket (named pipe on Windows). Host updates:
+ * every host instance has a **generation**; generation
  * 0 keeps the legacy names so a host started before generations existed stays
  * adoptable, and a retiring host and its replacement never share a socket.
  */
@@ -905,16 +905,16 @@ export function agentHostSocketPath(baseDir: string, platform: RuntimePlatform, 
 
 /**
  * The 0600 token file the daemon and the host authenticate with. Regenerated
- * only when no host of that generation is alive (§3.1) — a live host's token
+ * only when no host of that generation is alive — a live host's token
  * must keep working across a daemon restart, which is the whole point of
- * adoption. One file per generation (spec 2026-11-01 P2.2).
+ * adoption. One file per generation.
  */
 export function agentHostTokenPath(baseDir: string, generation = 0): string {
   return joinPath(daemonConfigDir(baseDir), generation === 0 ? "agent-host.token" : `agent-host-${generation}.token`);
 }
 
 /**
- * Host updates (spec 2026-11-01 P2.2): the daemon's record of every live agent
+ * Host updates: the daemon's record of every live agent
  * host generation and its role. A missing file means "generation 0 is the
  * primary", the single-host layout from before generations existed.
  */
@@ -923,7 +923,7 @@ export function agentHostRegistryPath(baseDir: string): string {
 }
 
 /**
- * Host updates (spec 2026-11-01 P2.3 R15): the `{ "threadIds": string[] }` file a host of
+ * Host updates: the `{ "threadIds": string[] }` file a host of
  * `generation` boots with, naming the threads other live hosts own — threads it must never touch
  * until it adopts them.
  */
@@ -931,7 +931,7 @@ export function agentHostForeignThreadsPath(baseDir: string, generation: number)
   return joinPath(daemonConfigDir(baseDir), `agent-host-${generation}.foreign.json`);
 }
 
-/** One host generation in {@link agentHostRegistryPath} (spec 2026-11-01 P2.2). */
+/** One host generation in {@link agentHostRegistryPath}. */
 export const agentHostRegistryEntrySchema = z
   .object({
     generation: z.number().int().nonnegative(),
@@ -940,7 +940,7 @@ export const agentHostRegistryEntrySchema = z
      * not have come up); `primary`: takes every new thread; `retiring`: keeps only `ownedThreadIds`.
      */
     role: z.enum(["starting", "primary", "retiring"]),
-    /** ISO time the host began retiring; the retirement cap (P2.4 R30) counts from it. */
+    /** ISO time the host began retiring; the retirement cap counts from it. */
     retiringSince: z.string().nullable().optional(),
     /** A retiring host's last known owned set — what the primary adopts if that host is gone. */
     ownedThreadIds: z.array(z.string()).optional()
@@ -958,7 +958,7 @@ export const agentHostRegistrySchema = z
     hosts: z.array(z.unknown()),
     /**
      * Threads a retiring host released (or that a gone host owned) whose adoption by the primary
-     * has not completed yet (P2.5 I5): a daemon that dies before it does adopts them at boot. A
+     * has not completed yet: a daemon that dies before it does adopts them at boot. A
      * malformed value reads as none.
      */
     pendingAdoptions: z.array(z.string()).optional().catch(undefined)
@@ -1450,10 +1450,10 @@ export const agentPrefsSchema = z.object({
    */
   claudeSubagentCacheTtl: z.enum(["auto", "1h", "5m"]).default("auto"),
   /**
-   * Agent chat §3.3: after the agent host restarts, whether a thread that was working is
+   * After the agent host restarts, whether a thread that was working is
    * continued from its saved provider resume cursor — a turn the restart cut short, and a thread
-   * whose subagents or background commands it stopped (spec 2026-11-01 R2), which the continue
-   * prompt tells the agent to relaunch. Host-wide default, **on** (spec 2026-11-01 R1): a chat a
+   * whose subagents or background commands it stopped, which the continue
+   * prompt tells the agent to relaunch. Host-wide default, **on**: a chat a
    * restart left silently stopped is worse than one that checks before repeating an action. A
    * stored `false` stays off; the per-project override below wins over either.
    */
@@ -1503,7 +1503,7 @@ export const agentPrefsSchema = z.object({
    * means "use the default"; an unreadable one is dropped.
    */
   /**
-   * Agent SSH (spec 2026-11-22 §4.3.4, Settings → Agents): whether the daemon keeps one
+   * Agent SSH (Settings → Agents): whether the daemon keeps one
    * `SSH_CONFIG_INCLUDE_LINE` in the daemon user's `~/.ssh/config` so a bare `ssh orq-<name>`
    * works. **Off** by default: that file is the owner's. Lives here because these are the
    * daemon-read, host-wide agent settings; the per-alias files are written either way.
@@ -1544,7 +1544,7 @@ export function autoCompactLimitsFor(prefs: Pick<AgentPrefs, "autoCompactLimits"
 
 /**
  * Whether an interrupted turn in this project is continued after a host
- * restart (agent chat §3.3). The single resolution point, so the host, the
+ * restart. The single resolution point, so the host, the
  * Settings panel and any future surface cannot disagree.
  */
 export function continueThreadsForProject(prefs: AgentPrefs, projectPath: string): boolean {
@@ -1850,10 +1850,10 @@ export function parseWorkspacesConfig(value: unknown): WorkspacesConfig {
   return workspacesConfigSchema.parse(value);
 }
 
-// plugins.json — built-in plugin state (docs/superpowers/specs/2026-10-14-plugins-ts-rust-design.md §5.1).
-// Keyed by plugin id. Tolerant like the other stores: unknown fields and unknown
-// plugin ids written by other app versions are preserved on rewrite. The tsc-rs
-// preload reads this file too, so it must stay plain JSON.
+// plugins.json — built-in plugin state. Keyed by plugin id.
+// Tolerant like the other stores: unknown fields and unknown plugin
+// ids written by other app versions are preserved on rewrite. The
+// tsc-rs preload reads this file too, so it must stay plain JSON.
 
 export const pluginInstalledVersionSchema = z
   .object({
@@ -2056,7 +2056,7 @@ export function storedTsCheckerEngine(state: PluginState): StoredTsCheckerEngine
 
 /**
  * Which home dir an agent-chat thread's provider child runs under. Mirrors
- * `AgentConversationHome` in the resume picker. Agent chat spec §5.2. A record
+ * `AgentConversationHome` in the resume picker. A record
  * written while the removed model proxy existed may say `"cliproxy"`; it reads
  * as the system home so the tab and its head still load.
  */
@@ -2177,7 +2177,7 @@ export const scheduledPromptsRecordSchema = z.array(z.unknown()).transform((item
 );
 
 /**
- * The agent-chat block on a tab record (spec §5.2). `sessions.json` stays tab
+ * The agent-chat block on a tab record. `sessions.json` stays tab
  * metadata only; the agent host is the source of truth for thread state, so
  * this holds just enough to re-bind the tab to its thread after a restart.
  */
@@ -2189,7 +2189,7 @@ export const sessionChatRecordSchema = z.object({
   /** Last sequence this tab is known to have been rendered at. */
   lastSeq: z.number().int().nonnegative().default(0),
   /**
-   * A fork tab opened under a `commandId` (spec 2026-10-14 §6): the fork point that key asked
+   * A fork tab opened under a `commandId`: the fork point that key asked
    * for, so a repeat after a restart is told from a reuse exactly. Opaque to everything else;
    * one that does not read is none.
    */
@@ -2216,8 +2216,8 @@ export const sessionChatRecordSchema = z.object({
   /**
    * An unattended chat (an MCP `create_session` or a workflow run, `CreateAgentChatSessionFields
    * .unattended`): a profile that is missing or not ready FAILS its agent's (re)start — it never
-   * falls back to Global with a notice, because nobody is there to read it (spec 2026-10-18
-   * §5.5). Anything else reads as absent (interactive).
+   * falls back to Global with a notice, because nobody is there to read it.
+   * Anything else reads as absent (interactive).
    */
   unattended: z.literal(true).optional().catch(undefined),
   /**
@@ -2241,7 +2241,7 @@ export const sessionChatRecordSchema = z.object({
 export type SessionChatRecord = z.infer<typeof sessionChatRecordSchema>;
 
 /**
- * The automated workflow run that started a chat tab (workflows spec §5.10). Mirrors
+ * The automated workflow run that started a chat tab. Mirrors
  * `WorkflowSessionOwner` in `@orquester/api`. The daemon validates a create request's `owner`
  * against this same schema (400 `INVALID_OWNER`), so what reaches `sessions.json` always parses.
  */
@@ -2269,7 +2269,7 @@ export const sessionOwnerSchema = z.union([workflowSessionOwnerSchema, knowledge
 export type SessionOwnerRecord = z.infer<typeof sessionOwnerSchema>;
 
 /**
- * A chat thread's parent (spec 2026-10-14 §6). Mirrors `ThreadLineage` in
+ * A chat thread's parent. Mirrors `ThreadLineage` in
  * `@orquester/api` (`parseThreadLineage`, the same rules). Read with `.catch`
  * wherever it is persisted: a lineage that does not parse is dropped, never
  * the record that carries it.
@@ -2277,8 +2277,8 @@ export type SessionOwnerRecord = z.infer<typeof sessionOwnerSchema>;
 const lineageIdSchema = z.string().min(1).max(200).regex(/\S/, "must not be blank");
 export const threadLineageRecordSchema = z.object({
   parentThreadId: lineageIdSchema,
-  // `opened`: a chat another chat opened through `create_session` without `delegate` (unified MCP
-  // design 2026-10-15 §4.1). An older build rejects it and drops the lineage, never the record.
+  // `opened`: a chat another chat opened through `create_session` without `delegate`.
+  // An older build rejects it and drops the lineage, never the record.
   relation: z.enum(["fork", "delegate", "opened"]),
   forkedFrom: z
     .object({ messageId: lineageIdSchema, turnId: lineageIdSchema })
@@ -2288,10 +2288,10 @@ export const threadLineageRecordSchema = z.object({
   // Delegate links above and including this thread (`ThreadLineage.delegationDepth`); a bad
   // value is dropped on its own, never the lineage.
   delegationDepth: z.number().int().min(0).max(64).optional().catch(undefined),
-  // Set when a chat tool created this child (`ThreadLineage.agentCreated`, §13 c): only such
+  // Set when a chat tool created this child (`ThreadLineage.agentCreated`): only such
   // children are the parent agent's own. Anything but `true` is dropped on its own.
   agentCreated: z.literal(true).optional().catch(undefined),
-  // Inherited workflow ownership (`ThreadLineage.workflowOwned`, §5.4), stamped at creation.
+  // Inherited workflow ownership (`ThreadLineage.workflowOwned`), stamped at creation.
   // Anything but `true` is dropped on its own.
   workflowOwned: z.literal(true).optional().catch(undefined),
   // A fork continued in another agent or account (`ThreadLineage.sourceAgent` / `sourceModel`):
@@ -2327,17 +2327,17 @@ export const sessionRecordSchema = z.object({
   // parseSessionsConfig: a bad chat block drops that ONE session, never the
   // index — an unparseable index disables orphan reaping for every terminal.
   chat: sessionChatRecordSchema.optional(),
-  // Set when an automated workflow run (workflows spec §5.10) or the Knowledge Graph indexer
+  // Set when an automated workflow run or the Knowledge Graph indexer
   // started this (chat) tab. Tolerant: a malformed owner — a newer shape, a hand edit — is
   // DROPPED, never the record (`.catch`), so a bad owner can't cost the user a tab. An older
   // daemon strips the key on rollback (a knowledge-indexer owner included), which only loses the
   // Workflow chip, or shows a former worker chat as an ordinary tab.
   owner: sessionOwnerSchema.optional().catch(undefined),
-  // Agent-chat tabs: the thread this one was forked from or delegated by (spec 2026-10-14 §6).
+  // Agent-chat tabs: the thread this one was forked from or delegated by.
   // Tolerant like `owner`: a malformed lineage is dropped, never the record; an older daemon
   // strips the key, which only loses the lineage chip.
   lineage: threadLineageRecordSchema.optional().catch(undefined),
-  // boxes: a terminal running in a box (Ephemeral AI VMs spec §8.8): its shell is a detached
+  // boxes: a terminal running in a box: its shell is a detached
   // `orq-agent` process (procId = the session id) the daemon reattaches to after a restart.
   // An older daemon strips the key, sees no tmux pane and forgets the tab.
   boxId: z.string().min(1).optional().catch(undefined)
@@ -2348,11 +2348,11 @@ export const sessionsConfigSchema = z.object({
   sessions: z.array(sessionRecordSchema).default([]),
   /**
    * Agent-chat threads whose tab is gone but whose host-side delete has not
-   * been acknowledged (chat spec §6.1's cascade).
+   * been acknowledged (cascade).
    *
    * The delete is one hop over the host socket, and the host can be down at the
    * moment the user closes a tab. Without this the `thread.deleted` event is
-   * never written, and §3.3's reconcile then finds an orphan with a cursor and
+   * never written, and the reconcile then finds an orphan with a cursor and
    * a continuation marker and RESUMES it — a provider child and tokens spent
    * for a tab nobody is looking at. Queued here so the retry survives the
    * daemon restart that is most likely to happen in between, and replayed the
@@ -2364,14 +2364,14 @@ export const sessionsConfigSchema = z.object({
 export type SessionRecord = z.infer<typeof sessionRecordSchema>;
 export type SessionsConfig = z.infer<typeof sessionsConfigSchema>;
 
-// --- agent chat: persisted thread head + receipt ring (spec §5.1) ----------
+// --- agent chat: persisted thread head + receipt ring ----------
 //
 // These schemas mirror `ThreadHead` / `CommandReceipt` in `@orquester/api`'s
 // `agent-chat` module. `@orquester/config` cannot import `@orquester/api`
 // (the dependency runs the other way), so the two must be kept in step by
 // hand; the api types carry the doc comments, these carry the validation.
 //
-// ROLLBACK BOUNDARY (§8): rolling the deploy back rolls back code, never
+// ROLLBACK BOUNDARY: rolling the deploy back rolls back code, never
 // `<appdir>/daemon/agent/threads/`. Add optional fields, never required ones,
 // and never repurpose a name — a head written by a newer host must still
 // decode here.
@@ -2385,7 +2385,7 @@ export const agentRuntimeModeSchema = z.enum([
 ]);
 export type AgentRuntimeMode = z.infer<typeof agentRuntimeModeSchema>;
 
-/** Chat adapters (spec §5.3). */
+/** Chat adapters. */
 export const agentAdapterIdSchema = z.enum(["claude", "codex", "opencode", "grok", "antigravity"]);
 export type AgentAdapterId = z.infer<typeof agentAdapterIdSchema>;
 
@@ -2439,16 +2439,16 @@ const continuationStoppedWorkSchema = z.object({
 const autoContinueSchema = z.object({ turnId: z.string().min(1), at: z.string().min(1) });
 
 /**
- * `meta.json`. `continueAfterRestart` is a TURN ID, never a boolean (§3.3), so
+ * `meta.json`. `continueAfterRestart` is a TURN ID, never a boolean, so
  * a marker left over from an older turn is ignored rather than replaying the
  * wrong work.
  *
- * `resumeGoalAfterRestart` (agent goals §5.5) is the deploy handover's mark on
+ * `resumeGoalAfterRestart` is the deploy handover's mark on
  * a thread whose goal was continuing: the next host resumes its provider
  * session. Additive — an older build strips it — and read with a fallback: a
  * malformed value is no mark, never an unreadable thread.
  *
- * `goalHeldForHandover` (agent goals §5.7) is the same kind of mark for a goal
+ * `goalHeldForHandover` is the same kind of mark for a goal
  * a deploy's drain paused between its turns: the next host resumes the session
  * AND the goal. Additive and read with the same fallback.
  */
@@ -2467,7 +2467,7 @@ export const agentThreadHeadSchema = z.object({
   turnCount: z.number().int().nonnegative().default(0),
   seq: z.number().int().nonnegative().default(0),
   // `markedAt` must be listed: a zod object strips unknown keys, and a stamp
-  // lost on load would make every marker read as an older host's (§3.3). A
+  // lost on load would make every marker read as an older host's. A
   // stamp that is not a string reads as none — the marker an older host wrote,
   // under its older rule — never as a head nothing can read, like the goal
   // marks below.
@@ -2479,7 +2479,7 @@ export const agentThreadHeadSchema = z.object({
       // Crash-safe resume: the attempt count of a prepared automatic resume. Unreadable reads
       // as none (a first attempt), never as a head nothing can read.
       crashAttempt: z.number().int().positive().optional().catch(undefined),
-      // Host updates (spec 2026-11-01 R2, R5): a revival (no turn was cut), what the stop
+      // Host updates: a revival (no turn was cut), what the stop
       // killed, and a cancelled request — each unreadable one reads as none, an unreadable entry
       // of the list is dropped. An older build strips all four and clears the marker.
       revival: z.literal(true).optional().catch(undefined),
@@ -2497,10 +2497,10 @@ export const agentThreadHeadSchema = z.object({
       requestCancelled: z.literal(true).optional().catch(undefined)
     })
     .optional(),
-  // Host updates (R3): background work runs in the thread, so a crash leaves it to revive.
+  // Host updates: background work runs in the thread, so a crash leaves it to revive.
   // Head-only; unreadable reads as none.
   backgroundWorkLive: z.literal(true).optional().catch(undefined),
-  // Host updates (R4): the automatic continue turns in a row, for the loop cap. Head-only; an
+  // Host updates: the automatic continue turns in a row, for the loop cap. Head-only; an
   // entry that does not read is dropped.
   autoContinues: z
     .array(z.unknown())
@@ -2540,7 +2540,7 @@ export const agentThreadHeadSchema = z.object({
     .catch(undefined),
   resumeGoalAfterRestart: z.literal(true).optional().catch(undefined),
   goalHeldForHandover: z.literal(true).optional().catch(undefined),
-  // Spec 2026-10-14 §6, as `thread.created` recorded it. Must be listed (zod strips unknown
+  // As `thread.created` recorded it. Must be listed (zod strips unknown
   // keys); a malformed one reads as none, never as a head nothing can read.
   lineage: threadLineageRecordSchema.optional().catch(undefined),
   // How a fork was carried over; head-only. Unreadable reads as none: the host then falls
@@ -2555,7 +2555,7 @@ export const agentThreadHeadSchema = z.object({
 export type AgentThreadHead = z.infer<typeof agentThreadHeadSchema>;
 
 /**
- * `fork-handoff.json` (spec 2026-10-14 §6): the conversation a transcript-handoff fork owes
+ * `fork-handoff.json`: the conversation a transcript-handoff fork owes
  * its provider with the first message. `null` for anything that does not read — the fork then
  * runs without it, which the host reports rather than guessing. Unknown fields a newer build
  * wrote survive a rewrite (`passthrough`).
@@ -2580,7 +2580,7 @@ export function parseForkHandoff(value: unknown): ForkHandoffRecord | null {
 }
 
 /**
- * `agent-merge-outbox.json` (spec 2026-10-14 §6): merge-backs queued for a busy parent. Entries
+ * `agent-merge-outbox.json`: merge-backs queued for a busy parent. Entries
  * are read one by one: a malformed entry is kept aside as it was (`unreadable`) and written back
  * unchanged, never dropped, and unknown fields of a good entry survive a rewrite (`passthrough`),
  * so a newer daemon's queue outlives a rollback.
@@ -2607,7 +2607,7 @@ export const mergeOutboxEntrySchema = z
     /** The parent's turn mode (`MergeBackRequest.interactionMode`); absent: default. */
     interactionMode: z.enum(["default", "plan"]).optional().catch(undefined),
     /**
-     * What the queued turn is (`PendingMergeBack.kind`, unified MCP design 2026-10-15 §8.3): a
+     * What the queued turn is (`PendingMergeBack.kind`): a
      * fork's `merge` (absent = merge, as every entry written before the field), a `reply`
      * delivered to the requester (`parentSessionId`) from the chat that replied
      * (`childSessionId`), or a queued `message` sent with `reply: "wait" | "notify"` to the busy
@@ -2617,7 +2617,7 @@ export const mergeOutboxEntrySchema = z
     kind: z.enum(["merge", "reply", "message"]).optional(),
     /** Whether automatic delivery can join a running turn. Older subscribed messages can steer. */
     steer: z.boolean().optional().catch(undefined),
-    /** The exchange the queued turn belongs to (`TurnCommandBody.causedBy`, §8.4). */
+    /** The exchange the queued turn belongs to (`TurnCommandBody.causedBy`). */
     causedBy: z
       .object({ threadId: z.string().min(1), exchangeId: z.string().min(1).max(200), hop: z.number().int().min(1) })
       .optional()
@@ -2679,7 +2679,7 @@ export function serializeMergeOutbox(outbox: MergeOutbox): string {
   );
 }
 
-// --- agent chat: reply subscriptions (unified MCP design 2026-10-15 §8.3) -----------------
+// --- agent chat: reply subscriptions -----------------
 //
 // `agent-reply-outbox.json`. A subscription is written BEFORE the turn it binds to is posted or
 // queued; every state transition is persisted (serialized writes) before its effect. Exactly one
@@ -2688,7 +2688,7 @@ export function serializeMergeOutbox(outbox: MergeOutbox): string {
 // router hands it the reply). A delivery is the reply (or a notice) bound for the requester, kept
 // here until the delivery queue has it under its fixed `commandId`.
 
-/** A subscription's state (§8.3). Order matters only for reading: `done` is final. */
+/** A subscription's state. Order matters only for reading: `done` is final. */
 export const REPLY_SUBSCRIPTION_STATES = ["waiting", "notify", "claimed-by-waiter", "claimed-by-router", "done"] as const;
 export type ReplySubscriptionState = (typeof REPLY_SUBSCRIPTION_STATES)[number];
 
@@ -2763,11 +2763,11 @@ export const replySubscriptionSchema = z
   .passthrough();
 export type ReplySubscriptionRecord = z.infer<typeof replySubscriptionSchema>;
 
-/** What a delivery carries: the final reply, or one of the §8.3 / §13 d notices. */
+/** What a delivery carries: the final reply, or one of the d notices. */
 export const REPLY_DELIVERY_OUTCOMES = ["reply", "empty", "failed", "interrupted", "closed", "exchange-limit"] as const;
 export type ReplyDeliveryOutcome = (typeof REPLY_DELIVERY_OUTCOMES)[number];
 
-/** A delivery to the requester (§8.3), persisted before it is handed to the delivery queue. */
+/** A delivery to the requester, persisted before it is handed to the delivery queue. */
 export const replyDeliverySchema = z
   .object({
     id: z.string().min(1).max(200),
@@ -2923,7 +2923,7 @@ export function serializeReplyOutbox(outbox: ReplyOutbox): string {
 
 /**
  * A thread directory that fails to parse marks THAT thread `error` with the
- * parse message; it never affects other threads or host startup (§5.1). So
+ * parse message; it never affects other threads or host startup. So
  * this returns null rather than throwing.
  */
 export function parseAgentThreadHead(value: unknown): AgentThreadHead | null {
@@ -2932,8 +2932,8 @@ export function parseAgentThreadHead(value: unknown): AgentThreadHead | null {
 }
 
 /**
- * `binding.json` — the durable provider-session binding beside `meta.json`
- * (§3.3, §4.1). Mirrors `ProviderSessionBinding` in `@orquester/api`.
+ * `binding.json` — the durable provider-session binding beside `meta.json`.
+ * Mirrors `ProviderSessionBinding` in `@orquester/api`.
  *
  * It is deliberately NOT part of the event log: a `thread.session-set` names
  * the whole session block, so an event that omits the cursor can erase it. This
@@ -2958,7 +2958,7 @@ export const agentProviderSessionBindingSchema = z.object({
 });
 export type AgentProviderSessionBinding = z.infer<typeof agentProviderSessionBindingSchema>;
 
-/** A binding that does not decode is treated as absent (§8), never as an error. */
+/** A binding that does not decode is treated as absent, never as an error. */
 export function parseAgentProviderSessionBinding(
   value: unknown
 ): AgentProviderSessionBinding | null {
@@ -2971,7 +2971,7 @@ export const agentCommandReceiptStatusSchema = z.enum(["accepted", "rejected"]);
 /**
  * One command receipt. A receipt proves only that THIS exact command was
  * handled, which is why `threadId` is recorded: the same `commandId` against a
- * different thread is a hard conflict, never a replay (§6.2).
+ * different thread is a hard conflict, never a replay.
  */
 export const agentCommandReceiptSchema = z.object({
   commandId: z.string().min(1),
@@ -3032,7 +3032,7 @@ export const agentDomainEventMetadataSchema = z
   .passthrough();
 
 /**
- * **`type` is an open string, deliberately (§8).** The thread log is outside
+ * **`type` is an open string, deliberately.** The thread log is outside
  * every rollback: events appended by a NEWER host stay on disk and the older
  * host must still fold them. A closed enum here made an event type this build
  * has never heard of indistinguishable from a corrupt line, so an older host
@@ -3043,7 +3043,7 @@ export const agentDomainEventMetadataSchema = z
  * So: the ENVELOPE is validated (it is what a reader needs to order, filter and
  * replay), the type is not constrained, and a type this build does not know
  * folds to a no-op that still advances `seq`. Truncation is reserved for
- * genuinely malformed JSON or a missing envelope field (§5.1).
+ * genuinely malformed JSON or a missing envelope field.
  */
 export const agentDomainEventEnvelopeSchema = z.object({
   seq: z.number().int().positive(),
@@ -3060,10 +3060,10 @@ export type AgentDomainEventEnvelope = z.infer<typeof agentDomainEventEnvelopeSc
 
 /**
  * Returns null rather than throwing: a malformed line TRUNCATES the fold at
- * that point (spec §5.1), it never discards the file and never fails the host.
+ * that point, it never discards the file and never fails the host.
  *
- * An unknown `type` is NOT malformed — it decodes, and the fold ignores it
- * (§8). Only a line that is not JSON, or whose envelope fields are missing or
+ * An unknown `type` is NOT malformed — it decodes, and the fold ignores it.
+ * Only a line that is not JSON, or whose envelope fields are missing or
  * the wrong shape, comes back null.
  */
 export function parseAgentDomainEvent(value: unknown): AgentDomainEventEnvelope | null {
@@ -3163,7 +3163,7 @@ export const desktopRecordSchema = z
     /** The host was started with PulseAudio (decided at create time). */
     audio: z.boolean().optional(),
     /**
-     * The video backend (spec 2026-11-10 §5): `rfb` or `voxl`. Kept as written (another version's
+     * The video backend: `rfb` or `voxl`. Kept as written (another version's
      * value survives a rewrite); read it with {@link desktopRecordVideo}, which takes anything else
      * (or nothing, in older records) as `rfb`.
      */
@@ -3314,7 +3314,7 @@ export function createDefaultSessionsConfig(): SessionsConfig {
 }
 
 /**
- * Entry-wise tolerant (the `parseRecentProjectsConfig` pattern, spec §5.2): a
+ * Entry-wise tolerant (the `parseRecentProjectsConfig` pattern): a
  * record that fails its schema — a malformed `chat` block written by a newer
  * or a half-migrated bundle — drops that ONE session and the rest of the index
  * survives. The OUTER shape still throws, because `sessions.ts` reads a throw
@@ -3481,7 +3481,7 @@ export const savedPromptRecordSchema = z
     lastUsedAt: z.string().datetime({ offset: true }).nullable().default(null),
     useCount: z.number().int().nonnegative().default(0),
     /**
-     * Who created the prompt (`SavedPrompt.createdBy`, unified MCP design 2026-10-15 D-16). Absent
+     * Who created the prompt (`SavedPrompt.createdBy`). Absent
      * or `null`: the user (a `null` reads, and is rewritten, as absent). Any object of the open
      * {@link savedPromptCreatedBySchema} is kept verbatim; only a structurally invalid non-null
      * value (a string, a list, an object without `kind`) sets the record aside (`rejected`, kept

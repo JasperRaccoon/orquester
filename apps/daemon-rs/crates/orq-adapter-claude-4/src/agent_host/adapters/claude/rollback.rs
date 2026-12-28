@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/rollback.ts
 //!
-//! Claude adapter: conversation rollback (spec §4.5 "Rollback is a native fork with a hard failure mode", §5.5).
+//! Claude adapter: conversation rollback.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts:146-225` (`isClaudeHumanTurnStart`,
 //! `remapClaudeForkTurnBoundaries`) and `:5306-5486` (the rollback itself).
@@ -112,7 +112,7 @@ pub fn is_claude_human_turn_start(message: &ClaudeHistoryMessage) -> bool {
 /// everything before the first prompt (the CLI's own preamble) is dropped. The items are the rows as JSON.
 ///
 /// The turn's id is the human row's uuid, which for a session this adapter started IS our own turn id (every `SDKUserMessage` is stamped with
-/// it, §4.5), so a projected turn and a live one agree.
+/// it), so a projected turn and a live one agree.
 pub fn group_claude_history_turns(messages: &[ClaudeHistoryMessage]) -> Vec<ProviderThreadTurnSnapshot> {
     let mut turns: Vec<ProviderThreadTurnSnapshot> = Vec::new();
     for message in messages {
@@ -186,7 +186,7 @@ pub struct PlanClaudeRollbackInput<'a> {
     pub num_turns: i64,
 }
 
-/// Decide what a rollback of `num_turns` removes, from the persisted boundaries and the native history. Fails with the exact §4.5 refusal when
+/// Decide what a rollback of `num_turns` removes, from the persisted boundaries and the native history. Fails with the exact refusal when
 /// the boundary cannot be established.
 pub fn plan_claude_rollback(input: PlanClaudeRollbackInput<'_>) -> Result<RollbackPlan> {
     let PlanClaudeRollbackInput { messages, num_turns, .. } = input;
@@ -271,7 +271,7 @@ pub struct ClaudeRollbackByIdPlan {
     /// The boundaries the cut removes: the target and every one after it.
     pub dropped: Vec<PlacedClaudeTurnBoundary>,
     /// The uuid to fork at: the entry just before the target's turn start. `None` means nothing of the conversation survives and the caller
-    /// starts a fresh session instead (§4.5's full rollback).
+    /// starts a fresh session instead (full rollback).
     pub rollback_at: Option<String>,
     /// Index of the first removed message, the target's turn start, in the raw history.
     pub first_removed: usize,
@@ -290,7 +290,7 @@ pub struct PlanClaudeRollbackByIdInput<'a> {
 }
 
 /// Decide what a rewind to BEFORE `first_removed_turn_id` removes, by id: the id is resolved to exactly one turn start in the native history
-/// through [`merge_claude_turn_boundaries`], and the cut lands there whatever any count says. Fails with the exact §4.5 refusal when it cannot:
+/// through [`merge_claude_turn_boundaries`], and the cut lands there whatever any count says. Fails with the exact refusal when it cannot:
 /// an id the history cannot place (or places twice) is [`ROLLBACK_BOUNDARY_UNAVAILABLE`], an anchor a later compaction dropped is
 /// [`ROLLBACK_COMPACTED`], both before any fork exists, so a doomed rewind leaves no orphan session on disk.
 pub fn plan_claude_rollback_by_id(input: PlanClaudeRollbackByIdInput<'_>) -> Result<ClaudeRollbackByIdPlan> {
@@ -309,14 +309,14 @@ pub fn plan_claude_rollback_by_id(input: PlanClaudeRollbackByIdInput<'_>) -> Res
         return Err(Error::new(ROLLBACK_BOUNDARY_UNAVAILABLE));
     };
 
-    // Nothing of the conversation precedes the cut: every turn goes, which is a fresh session, never a fork (§4.5).
+    // Nothing of the conversation precedes the cut: every turn goes, which is a fresh session, never a fork.
     let before = &messages[..first_removed];
     let Some(anchor) = before.last().filter(|_| before.iter().any(is_claude_conversation_message)) else {
         return Ok(ClaudeRollbackByIdPlan { dropped: boundaries.clone(), boundaries, retained: vec![], rollback_at: None, first_removed });
     };
 
     let rollback_at = anchor.uuid.clone();
-    // A compaction between the anchor and now makes the anchor unreachable (§4.5 "or a compaction in between", fixtures README obs. 17).
+    // A compaction between the anchor and now makes the anchor unreachable (fixtures README obs. 17).
     let anchor = AnchorReachableInput { anchor_uuid: &rollback_at, preserved_uuids: input.preserved_uuids, messages: Some(messages) };
     if !is_anchor_reachable_after_compaction(anchor) {
         return Err(Error::new(ROLLBACK_COMPACTED));
@@ -335,8 +335,8 @@ pub struct AnchorReachableInput<'a> {
     pub messages: Option<&'a [ClaudeHistoryMessage]>,
 }
 
-/// A compaction between the anchor and now makes a rollback unreachable: the CLI no longer holds the messages the rewind would restore (§4.5
-/// "or a compaction in between", fixtures/claude README observation 17).
+/// A compaction between the anchor and now makes a rollback unreachable: the CLI no longer
+/// holds the messages the rewind would restore (fixtures/claude README observation 17).
 ///
 /// Decided by POSITION in the transcript whenever it is at hand: the CLI writes its summary as a `user` row flagged `isCompactSummary`, and
 /// everything from that row onwards is the context the session runs on, so an anchor at or after the LAST summary is reachable whatever

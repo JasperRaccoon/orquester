@@ -1,7 +1,7 @@
-// Automated workflows — an agent block's later pass in a loop (spec 2026-11-10 §7.3).
+// Automated workflows — an agent block's later pass in a loop.
 //
 // A loop edge's `session` applies to every agent block of its reset set:
-//   continue  a follow-up turn in the chat of the block's previous pass: a header ("Workflow loop:
+//   continue a follow-up turn in the chat of the block's previous pass: a header ("Workflow loop:
 //             pass 2 of up to 3"), the feedback (the loop's target only) and the block's prompt
 //             rendered again against the new upstream outputs. A block that is not the target is told
 //             the earlier steps ran again and to re-check its earlier findings.
@@ -112,7 +112,7 @@ export function loopTemplate(loop: NodeLoopContext | undefined, mode: LoopTurnMo
 export type LoopSessionChoice = { mode: "continue"; sessionId: string; summary: SessionSummary } | { mode: "new"; reason?: string };
 
 /**
- * §7.3: where this pass talks to its agent. `new` when the loop says so; else the previous pass's
+ * Where this pass talks to its agent. `new` when the loop says so; else the previous pass's
  * chat when it is still there and settles (a reset may have stopped it mid-turn); else a new chat
  * and the reason. `agentUsable` is the executor's catalogue check of the chat's agent.
  */
@@ -154,7 +154,7 @@ export async function chooseLoopSession(input: {
   return { mode: "continue", sessionId, summary };
 }
 
-/** The note a pass records when its `continue` started a new chat (§7.3). */
+/** The note a pass records when its `continue` started a new chat. */
 export function newChatNote(reason: string): string {
   return `new chat: previous session unavailable (${reason})`;
 }

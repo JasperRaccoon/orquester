@@ -1,5 +1,5 @@
 /**
- * What every block has besides its own settings (workflows spec §3.1), as the
+ * What every block has besides its own settings, as the
  * inspector's "Run behaviour" section: the disabled switch (a disabled block
  * passes its input through), retries, the time limit where the block-level one
  * is the one that counts (Run workflow) — or an explanation of a stale one —,

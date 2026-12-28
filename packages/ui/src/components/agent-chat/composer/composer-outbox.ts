@@ -1,5 +1,5 @@
 /**
- * The tab's outbox (§7.4): everything this tab has on its way out — every
+ * The tab's outbox: everything this tab has on its way out — every
  * composer send still in flight and every queued message not yet delivered —
  * kept with its `commandId` until it settles, so a reload of the tab can
  * finish what the page it replaced started.
@@ -11,7 +11,7 @@
  * not at all. Now the thread store writes here as it sends and queues, and the
  * thread's first store after a reload takes what the previous page left for
  * its thread (`adoptOutboxLeftovers`): a send is re-posted under the SAME
- * `commandId` — the host's receipt makes a delivered one a no-op (§6.2) — or,
+ * `commandId` — the host's receipt makes a delivered one a no-op — or,
  * past {@link OUTBOX_REPLAY_MAX_AGE_MS}, comes back to the draft; the queue
  * comes back as it was — held for the user's Send now when nobody has seen it
  * for {@link OUTBOX_QUEUE_ABSENCE_MAX_MS}.
@@ -241,7 +241,7 @@ function parseModelSelection(value: unknown): ModelSelection | undefined {
     ...(typeof value.instanceId === "string" ? { instanceId: value.instanceId } : {}),
     model: value.model,
     // Kept as present or absent, as it was posted: a selection is compared
-    // whole when a Claude session decides whether to restart (§3.4).
+    // whole when a Claude session decides whether to restart.
     ...(Array.isArray(value.options)
       ? {
           options: value.options
@@ -489,7 +489,7 @@ export function writeOutboxQueue(
 /**
  * A held message put at the FRONT of this page's queue of a thread — a queued
  * send that failed while no store generation of the thread was live, whose
- * queue is then only here (§7.4): the next generation starts from it, the
+ * queue is then only here: the next generation starts from it, the
  * message first, so nothing queued behind it drains ahead of it. `behind`
  * names the messages (by id) it must follow, as `holdAtFront` has it: sends
  * failing one after the other keep the order they were posted in. `false`

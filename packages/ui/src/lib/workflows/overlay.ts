@@ -1,6 +1,6 @@
 /**
- * The run overlay the canvas draws over a run's frozen definition (workflows
- * spec §7.3): per block its state, duration, attempt, the handle it left by
+ * The run overlay the canvas draws over a run's frozen definition:
+ * per block its state, duration, attempt, the handle it left by
  * and — for agents — the account and hop count; per edge whether the run went
  * down it.
  *
@@ -12,7 +12,7 @@
  * handle is dead), so a run loaded before its edge lists caught up still draws
  * the path it took.
  *
- * Loop edges (spec 2026-11-10 §7.4) are read off the run's loop counters
+ * Loop edges are read off the run's loop counters
  * instead: `taken` once the run went back along one (`active` while its
  * target runs again), else `dead` when its source finished on another
  * handle. Each carries its counter (`loops`), which the canvas labels
@@ -58,7 +58,7 @@ export interface OverlayNodeState {
   pass?: number;
   passCount?: number;
   /**
-   * An agent block with outcomes (spec 2026-11-10 §5): the outcome it finished on, or — still
+   * An agent block with outcomes: the outcome it finished on, or — still
    * running — the one its agent reported so far (`final: false`, a later report may replace it).
    */
   outcome?: { id: string; label: string; final: boolean };

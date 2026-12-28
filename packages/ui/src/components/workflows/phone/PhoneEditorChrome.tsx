@@ -1,5 +1,5 @@
 /**
- * The editor tab's chrome on a phone (workflows spec §7.4): a compact top bar
+ * The editor tab's chrome on a phone: a compact top bar
  * (close, the name — renamed in place — the save state, the enabled switch,
  * an overflow menu), the Steps · Canvas · Runs switch, and a floating
  * thumb-reach toolbar: Add · Undo · Redo · Fit · Tidy · Run.

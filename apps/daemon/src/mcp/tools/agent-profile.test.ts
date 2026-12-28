@@ -1,9 +1,9 @@
 /**
- * The agent-profile family (unified MCP design 2026-10-15 §4 rows 38–39, §4.1, §7): the ported
- * external tests (now `get_agent_profile` / `edit_agent_profile`, run through the executor as an
- * external caller: full trust, no card) and the chat cases — batch validation before the card,
- * secret values only from the card, flagged values, daemon-pointing warnings, preview completeness
- * per item kind, pins and `PREVIEW_STALE`.
+ * The agent-profile family: the ported external tests (now `get_agent_profile`
+ * / `edit_agent_profile`, run through the executor as an external caller: full
+ * trust, no card) and the chat cases — batch validation before the card,
+ * secret values only from the card, flagged values, daemon-pointing warnings,
+ * preview completeness per item kind, pins and `PREVIEW_STALE`.
  */
 
 import { test } from "node:test";
@@ -634,7 +634,7 @@ test("chat gate: workflow-owned chats get ADMIN_NOT_AVAILABLE and planning chats
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1: daemon-pointing on copies, plugins and enables; marketplaces; kinds; written names
+// daemon-pointing on copies, plugins and enables; marketplaces; kinds; written names
 // ---------------------------------------------------------------------------
 
 test("chat: copying a bearer-carrying MCP server checks what it holds (by id) and flags it in red", async () => {

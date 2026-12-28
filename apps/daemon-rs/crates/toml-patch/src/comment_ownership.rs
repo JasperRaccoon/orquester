@@ -1,9 +1,9 @@
 //! Port of `comment-ownership.ts`: which comments belong to which key, table or element, so that they are removed and
 //! moved with it.
 //!
-//! R1: a comment on a member's last line (or inside its lines) is its own. R2: so is the block of comments directly
-//! above it. R3: a blank line severs that block. R4: a trailing block with nothing below is pinned. R5: a block at the
-//! end of a table that sits directly above the next header belongs to that header. R6: a commented-out entry
+//! A comment on a member's last line (or inside its lines) is its own. So is the block of comments directly
+//! above it. A blank line severs that block. A trailing block with nothing below is pinned. A block at the
+//! end of a table that sits directly above the next header belongs to that header. A commented-out entry
 //! (`# key = 1`) of another key is not owned.
 use crate::cst::Node;
 use crate::js::{is_ws, trim_end};
@@ -239,7 +239,7 @@ pub(crate) fn find_host_container(root: &Node, target: &Node) -> Option<Node> {
     None
 }
 
-/// R5 made structural: moves the comments that introduce a section out of the previous section into the document. The
+/// A section keeps its introduction: moves the comments that introduce a section out of the previous section into the document. The
 /// text stays the same, but no longer matches what parsing it would give, so only a reorder may start with this.
 pub(crate) fn normalize_section_comments(document: &Node) {
     let mut i = 0;
@@ -259,7 +259,7 @@ pub(crate) fn normalize_section_comments(document: &Node) {
     }
 }
 
-/// R5: the comments at the end of `container` that belong to `next_block`.
+/// The comments at the end of `container` that belong to `next_block`.
 fn trailing_owned_run(container: &Node, next_block: &Node) -> Option<Vec<Node>> {
     let last = resolve_groups(container).pop().filter(|g| g.member.is_none())?;
     let adjacent = last.end_line + 1 == next_block.start().line;

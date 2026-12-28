@@ -1,7 +1,7 @@
 /**
- * The index's reads (design 2026-09-23 §C "History page", "Search"): paging by
- * cursor and by turn, the rewind gate, search that can never be a query
- * syntax error, and the thread's own prompts (the right rail's History).
+ * The index's reads: paging by cursor and by turn, the rewind
+ * gate, search that can never be a query syntax error, and
+ * the thread's own prompts (the right rail's History).
  */
 
 import assert from "node:assert/strict";

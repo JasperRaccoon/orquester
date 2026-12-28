@@ -3,7 +3,7 @@
 //! A real desktop (Xvnc, Openbox) with `video: voxl` and a real voxl, in a temp appdir on a throwaway `tmux -S` server — never the daemon's: a
 //! viewer through the relay starts voxl, gets its `hello` and a key frame; switching to RFB stops voxl; stopping the desktop leaves nothing
 //! behind.
-//! voxl: ORQUESTER_VOXL_BIN, else the spike's build at /tmp/voxl-spike/voxl, else the host's.
+//! voxl: ORQUESTER_VOXL_BIN, else the build at /tmp/voxl-spike/voxl, else the host's.
 use super::super::audio::{DesktopAudioSink, DesktopAudioSpawn, DesktopAudioSubscribe};
 use super::super::host_env::desktop_session_name;
 use super::super::host_status::{DesktopHostProbe, resolve_tool};

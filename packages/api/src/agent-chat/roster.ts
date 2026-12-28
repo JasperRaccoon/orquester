@@ -1,5 +1,5 @@
 /**
- * Agent chat — the subagent roster fold (spec §7.6).
+ * Agent chat — the subagent roster fold.
  *
  * Ported from T3 Code (MIT): `packages/client-runtime/src/state/subagentRuntime.ts`.
  *
@@ -16,7 +16,7 @@
  *   newest-settled first, and updates must **never reshuffle rows that remain
  *   visible**.
  *
- * **Differs from T3 in one deliberate way (§7.6).** T3 drops background rows
+ * **Differs from T3 in one deliberate way.** T3 drops background rows
  * from the roster entirely ("a 'Run 12s stall' shell is not a subagent") and
  * renders them as ordinary work-log rows. This design lists them in the same
  * roster with a distinct icon, so the fold keeps them and stamps
@@ -152,7 +152,7 @@ type MutableAgent = {
  * the two rows that drive work rather than do it — a provider's scheduled
  * prompt (`scheduled`, a Grok `/loop`) and, read-only, an autonomous goal
  * (`goal`): no adapter writes that task type since 2026-09-27 (a Grok goal is
- * the thread's goal, goals §6.3), but a 2026-09-26/27 build did, and its logs
+ * the thread's goal), but a 2026-09-26/27 build did, and its logs
  * must still fold to this kind rather than to a background shell.
  */
 function kindOfTaskType(taskType: unknown): "subagent_batch" | "loop" | "goal" | undefined {
@@ -192,7 +192,7 @@ function kindFromPayload(
 
 /**
  * The task description, under either spelling: this design's task payloads
- * name it `description` (§4.2), T3's name it `detail`.
+ * name it `description`, T3's name it `detail`.
  */
 function taskDescription(payload: Record<string, unknown>): string | undefined {
   return asString(payload.description) ?? asString(payload.detail);
@@ -458,8 +458,8 @@ interface TaskCursor {
  * is decided by which row creates each agent, not by anything an arm reads. So
  * the roster is the per-task fold of each task's rows in list order, followed
  * by the cross-task post-passes of {@link rosterFromEngine} — which is what
- * lets the engine refold one task instead of the list (design
- * `2026-09-23-fold-performance-design.md` §A3).
+ * lets the engine refold one task
+ * instead of the list.
  */
 function applyTaskRow(
   cursor: TaskCursor,
@@ -655,8 +655,8 @@ function applyTaskRow(
  * It is a fresh {@link RosterEngine} read once, so the engine's invariant —
  * an engine's roster is this fold of the list it stands for — holds by
  * construction for a fresh engine, and the incremental paths are
- * property-tested against it (design `2026-09-23-fold-performance-design.md`
- * §A3).
+ * property-tested against
+ * it.
  */
 export function foldSubagentActivities(
   activities: readonly ThreadActivityItem[],
@@ -666,7 +666,7 @@ export function foldSubagentActivities(
 }
 
 // ---------------------------------------------------------------------------
-// The incremental roster (design `2026-09-23-fold-performance-design.md` §A3)
+// The incremental roster
 // ---------------------------------------------------------------------------
 
 /**
@@ -1002,7 +1002,7 @@ export function rosterFromEngine(
   // the order they come back in. Returning the ranked array reordered every
   // surviving row the moment a thread crossed 100 agents — settled rows came
   // back newest-first — which is exactly the "never reshuffle rows that stay
-  // visible" rule (§7.6).
+  // visible" rule.
   const roster: RuntimeSubagent[] = [];
   for (let i = 0; i < count; i += 1) {
     if (keep !== null && keep[i] === 0) continue;
@@ -1020,7 +1020,7 @@ const capRankings = new WeakMap<object, readonly number[]>();
 /**
  * Every roster index, best first — live, then idle, then settled, each newest
  * `updatedAt` first — of which the cap keeps the first {@link ROSTER_LIMIT}.
- * A live background row is never evicted ahead of a settled agent row (§7.6).
+ * A live background row is never evicted ahead of a settled agent row.
  *
  * The comparator is a STRICT total order: rank, then `updatedAt` by
  * `localeCompare`, newest first, then roster index. So the ranking is the one

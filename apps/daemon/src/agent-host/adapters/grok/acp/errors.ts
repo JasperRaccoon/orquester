@@ -1,5 +1,5 @@
 /**
- * ACP client — the JSON-RPC error taxonomy (spec §4.5 Grok, §10).
+ * ACP client — the JSON-RPC error taxonomy.
  *
  * Ported from T3 Code (MIT): `packages/effect-acp/src/errors.ts`, translated
  * from Effect's tagged errors into plain classes.
@@ -55,7 +55,7 @@ export class AcpRpcError extends Error {
   /**
    * The peer's own `message`, undecorated. `Error.message` additionally
    * carries the method and the data for a human; re-sending THAT over the wire
-   * produced `"boom: Invalid params (bad)"` plus a duplicated `data` (R4 #15).
+   * produced `"boom: Invalid params (bad)"` plus a duplicated `data`.
    */
   readonly wireMessage: string;
 
@@ -99,7 +99,7 @@ export class AcpProtocolError extends Error {
   }
 }
 
-/** The §4.2 `runtime.error` class for a failure that reached the adapter. */
+/** The  `runtime.error` class for a failure that reached the adapter. */
 export function classifyAcpError(
   error: unknown
 ): "provider_error" | "transport_error" | "validation_error" | "unknown" {
@@ -119,7 +119,7 @@ export function classifyAcpError(
 }
 
 /**
- * The account failure an RPC error names (workflows §5.4). By its CODE first — T3's typed
+ * The account failure an RPC error names. By its CODE first — T3's typed
  * rate-limit code is a usage limit, ACP's authentication-required code a refused login — and,
  * since CLI 1.0.34 produces neither code in any capture, by the CLI's own wording of a refused
  * login or an exhausted quota on the error's message or data ({@link grokAuthFailureText},

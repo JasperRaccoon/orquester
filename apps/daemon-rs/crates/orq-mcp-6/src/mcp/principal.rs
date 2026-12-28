@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/principal.ts
 //!
-//! The principal plumbing (unified MCP design 2026-10-15; `api_pkg::agent_chat::principal` is the contract): ONE process-wide
+//! The principal plumbing (`api_pkg::agent_chat::principal` is the contract): ONE process-wide
 //! `nonce → {principal, expires_at}` registry (a thread local: the daemon is one thread), the `on_request` hook both apps install, the
 //! external `/mcp` credential id, and the remote transport's stripping of socket-trusted body fields.
 //!
@@ -102,7 +102,7 @@ fn route_pattern(path: &str) -> String {
 
 /// Remote transport only: remove the socket-trusted fields (`causedBy`, an interrupt's `cause`) from turn, merge-back and interrupt bodies
 /// before any route sees them. Applies to every request on the remote app: the GUI, a direct REST client, and the external `/mcp`'s own
-/// in-process calls (external turns start a fresh exchange, spec §13).
+/// in-process calls (external turns start a fresh exchange).
 pub fn register_remote_field_stripping(app: &Fastify) {
     let turn = route_pattern(&agent_chat_command_path(":id", AgentChatCommandName::Turn));
     let merge_back = route_pattern(&agent_chat_routes::merge_back(":id"));

@@ -97,7 +97,7 @@ test("Grok in a box: signed in through grok.com's auth provider, its config over
       .split("\n")
       .filter((line) => line.length > 0)
       .map((line) => JSON.parse(line) as Frame);
-    // Spikes doc (c): `authenticate` with `grok.com` runs the auth provider before `session/new`.
+    // `authenticate` with `grok.com` runs the auth provider before `session/new`.
     const methods = received.filter((frame) => frame.method !== undefined).map((frame) => frame.method);
     assert.deepEqual(methods.slice(0, 3), ["initialize", "authenticate", "session/new"]);
     assert.deepEqual(received[1]?.params, { methodId: "grok.com" });

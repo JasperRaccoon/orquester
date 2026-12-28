@@ -91,7 +91,7 @@ pub type DaemonEventListener = Rc<dyn Fn(&EventMessage) -> Result<()>>;
 
 // Visual pages
 
-/// `html_render` (design 2026-10-14 §2.1): a page for the calling thread.
+/// `html_render`: a page for the calling thread.
 #[derive(Clone, Debug, Default)]
 pub struct HtmlRenderPublishRequest {
     pub thread_id: String,
@@ -101,7 +101,7 @@ pub struct HtmlRenderPublishRequest {
     pub signal: Option<AbortSignal>,
 }
 
-/// `html_preview` (design 2026-10-14 §2.1).
+/// `html_preview`.
 #[derive(Clone, Debug, Default)]
 pub struct HtmlPreviewRequest {
     pub thread_id: String,
@@ -201,7 +201,7 @@ pub struct ChatImageRoots {
     pub app_dir: Option<String>,
 }
 
-// Temporary boxes (Ephemeral AI VMs spec §13)
+// Temporary boxes
 
 /// One temporary-box operation's options: who acts (`with_principal` forces the caller's, as for `request`) and the call's
 /// abort. The daemon enforces ownership with that principal: an agent reaches only its own chat's boxes.
@@ -354,7 +354,7 @@ pub struct DaemonChatBox {
     pub uses_account: Rc<dyn Fn(&str) -> bool>,
 }
 
-// Devices (devices spec §9)
+// Devices
 
 /// One device operation's options: who acts (`with_principal` forces the caller's) and its abort.
 #[derive(Clone, Debug, Default)]
@@ -563,7 +563,7 @@ pub struct DeviceToolForwardResult {
     pub forwards: Vec<DevicePortForward>,
 }
 
-// Desktops (desktop agents spec 2026-11-10 §2.5)
+// Desktops
 
 /// `desktop_action`'s options: who acts (forced by `with_principal`, as for `request`) and the call's abort.
 #[derive(Clone, Debug, Default)]
@@ -579,7 +579,7 @@ pub trait DesktopActionPort {
     async fn run_action(&self, desktop_id: &str, request: Value, signal: Option<AbortSignal>) -> Result<DesktopActionResponse>;
 }
 
-// GPT Image (GPT Image design 2026-11-10 §6)
+// GPT Image
 
 /// One call's options: who acts (`with_principal` forces the caller's) and its abort.
 #[derive(Clone, Debug, Default)]
@@ -629,7 +629,7 @@ pub struct GptImageToolResult {
     pub note: Option<String>,
 }
 
-// Machines (tailnet machines spec §4.8)
+// Machines
 
 /// `machine_wake_approved`'s options: who acts (forced by `with_principal`, as for `request`).
 #[derive(Clone, Debug, Default)]
@@ -685,7 +685,7 @@ pub trait SecretRunsToolPort {
 
 // The seam
 
-/// The one seam between the MCP tools and the daemon (spec §4.2), used as `Rc<dyn DaemonApi>`. Production runs the daemon's own
+/// The one seam between the MCP tools and the daemon, used as `Rc<dyn DaemonApi>`. Production runs the daemon's own
 /// routes in-process with the caller's bearer, so every gate, validation and error code is the GUI's by construction.
 ///
 /// TS's optional methods are [`DaemonApi::optional`]'s fields: `if (!api.boxExec) …; await api.boxExec(..)` is
@@ -694,7 +694,7 @@ pub trait SecretRunsToolPort {
 pub trait DaemonApi {
     /// Fails only when the request cannot be made at all; every status is an answer.
     async fn request(&self, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<DaemonResponse>;
-    /// Owns `bytes`: reads it or destroys it. `InjectDaemonApi` never fails here: a failed upload is an answer (§4.5 codes), as
+    /// Owns `bytes`: reads it or destroys it. `InjectDaemonApi` never fails here: a failed upload is an answer (codes), as
     /// over HTTP.
     async fn upload_attachment(&self, session_id: &str, meta: UploadAttachmentMeta, bytes: Readable) -> Result<UploadAttachmentResponse>;
     /// Every bus event from now on; `off()` ends it (dropping the subscription does not).
@@ -718,14 +718,14 @@ pub trait DaemonApi {
 /// {…})` keeps one of these in a `RefCell` and returns a clone.
 #[derive(Clone, Default)]
 pub struct DaemonApiOptional {
-    /// `(path)`: a directory listing inside the sandbox (`FsTools::list_files`, D-19); a relative path is taken from `fs_root`.
+    /// `(path)`: a directory listing inside the sandbox (`FsTools::list_files`); a relative path is taken from `fs_root`.
     /// Fails with `ToolError`s written for the agent. Without it: UNAVAILABLE.
     pub list_directory: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<ListFilesResult>>>>,
     /// `(path, window)`: a text file's byte window inside the sandbox (`FsTools::read_file_window`); a directory fails with
     /// `FsDirectoryError`. Without it: UNAVAILABLE.
     pub read_file_range: Option<Rc<dyn Fn(String, ReadFileWindowOptions) -> LocalBoxFuture<'static, Result<ReadFileWindowResult>>>>,
 
-    // Images in chats (design 2026-11-10 §9.3): what `show_image` may read besides the sandbox. The thread is always the
+    // Images in chats: what `show_image` may read besides the sandbox. The thread is always the
     // CALLER's, never an argument. Without them only sandbox paths resolve.
     /// `(thread_id)`: its own attachments directory, the host's temp directories (the daemon's, and the one its agents get) and
     /// the appdir, whose agent threads' and pending uploads' directories are refused unless inside the thread's own.

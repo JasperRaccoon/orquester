@@ -99,12 +99,12 @@ export interface SystemStatusOptions {
   protectedPids?: () => Iterable<{ pid: number; label: string; role?: SystemProcessRole }>;
   /**
    * Extra tree ROOTS to descend from, beyond this process and the `orq-*` tmux
-   * panes — today the agent host (chat design spec §3.1 "Kill guard"). It runs
-   * in the `orqsvc-agent-host` service session, which `panePids()` deliberately
-   * excludes, so without this neither it nor any provider child it spawned
-   * descends from a root and the spec's "provider children remain legal kill
-   * targets" would be false on every tmux host. The host pid itself stays in
-   * `protectedPids`; only its descendants become reachable.
+   * panes — today the agent host. It runs in the `orqsvc-agent-host`
+   * service session, which `panePids()` deliberately excludes, so
+   * without this neither it nor any provider child it spawned descends
+   * from a root and "provider children remain legal kill
+   * targets" would be false on every tmux host. The host pid itself
+   * stays in `protectedPids`; only its descendants become reachable.
    */
   extraRootPids?: () => Iterable<number>;
 }
@@ -1422,9 +1422,9 @@ export class SystemStatusService {
     }
     // Service-session infrastructure whose CHILDREN are legal targets even
     // though its own pane is excluded from the scan — the agent host and every
-    // provider child it spawns (chat design spec §3.1 "Kill guard": "provider
-    // children remain legal kill targets"). The host pid itself is refused by
-    // `protectedPids`, which runs before the tree check.
+    // provider child it spawns. The host pid
+    // itself is refused by `protectedPids`,
+    // which runs before the tree check.
     try {
       for (const pid of this.options.extraRootPids?.() ?? []) {
         if (Number.isInteger(pid) && pid > 0 && !roots.has(pid)) roots.set(pid, undefined);

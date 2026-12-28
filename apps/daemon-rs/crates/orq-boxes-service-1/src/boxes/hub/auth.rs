@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/hub/auth.ts
 //!
-//! Box secrets the hub mints and checks (spec §5 "Authentication"). Bootstrap tokens and box credentials are both
+//! Box secrets the hub mints and checks. Bootstrap tokens and box credentials are both
 //! `<boxId>.<32 random bytes, base64url>`: the prefix names the record to check, so a bearer token alone authenticates the agent-binary
 //! route. Only SHA-256 hex digests are stored (`StoredBox.bootstrap_token_hash`, `StoredBox.credential_hash`), and they are compared in
 //! constant time.

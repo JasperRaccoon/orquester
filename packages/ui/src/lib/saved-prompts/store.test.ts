@@ -160,7 +160,7 @@ describe("wire validation", () => {
       assert.deepEqual(held(), [], JSON.stringify(bad));
     }
   });
-  it("keeps who created a prompt and the workflows that use it (unified MCP D-16); anything else reads as the user's", () => {
+  it("keeps who created a prompt and the workflows that use it (unified MCP); anything else reads as the user's", () => {
     applySavedPromptEvent({
       type: "savedPrompt.upserted",
       payload: {

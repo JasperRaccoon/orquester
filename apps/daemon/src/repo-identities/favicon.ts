@@ -4,7 +4,7 @@ import { sniffRepoIcon } from "./image-sniff";
 import { checkRequestUrl, guardedGet, hostnameProblem, SafeFetchError, type GuardedGetOptions, type LookupAll } from "./safe-fetch";
 
 /**
- * Fetching a website's favicon for a repo icon (spec 2026-10-18 §3b): the homepage over HTTPS,
+ * Fetching a website's favicon for a repo icon: the homepage over HTTPS,
  * a tolerant `<link>` scan, then up to four candidate fetches — every hop behind the SSRF guard
  * in `safe-fetch.ts`, every image capped and sniffed like an upload.
  */

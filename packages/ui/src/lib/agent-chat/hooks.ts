@@ -1,14 +1,14 @@
 /**
- * Agent chat — the view-model hooks (spec §7.2, §7.5, §7.6).
+ * Agent chat — the view-model hooks.
  *
  * The **only** React file in `lib/agent-chat/`: everything these hooks return
  * is computed by the `*.logic.ts` modules beside them, so the logic is testable
  * without a renderer and the components have one seam.
  *
  * Each hook reads the per-thread zustand slice `store.ts` owns. The slice is
- * created on tab open and dropped on tab close (§7.2); the registry is
+ * created on tab open and dropped on tab close; the registry is
  * refcounted, so every consumer of a thread — each chat tab owns its
- * `AgentChatView` and composer (§7.1's placement note in `AgentChatView.tsx`)
+ * `AgentChatView` and composer (placement note in `AgentChatView.tsx`)
  * — shares one stream, and a tab remounted within the dispose grace re-opens
  * none.
  */
@@ -125,7 +125,7 @@ export const useAgentChatThread: UseAgentChatThread = (sessionId) => {
  * The slice fields the chat view's chrome reads — head, turns, status,
  * banners, queue, history, scroll — each through its own subscription. The
  * reducer keeps every one of them by identity while a reply streams, so a
- * text delta re-renders none of their readers (spec §7.2's first layer; T3's
+ * text delta re-renders none of their readers (first layer; T3's
  * "quiet" thread atoms). What a delta does move — `entries`, `rows`, `seq` —
  * is deliberately absent: the timeline reads its rows itself
  * ({@link useAgentChatThreadSelector}), and the view reads the few facts it
@@ -330,12 +330,12 @@ export const useAgentChatStatus: UseAgentChatStatus = (sessionId) => {
   const turns = useThreadState(store, (state) => state.slice.turns);
   const refId = useThreadState(store, (state) => state.slice.head?.refId ?? "");
   // The live tool label, when there is one: the working row's label is a
-  // self-ticking leaf, but the *text* comes from the row model (§7.6). A
+  // self-ticking leaf, but the *text* comes from the row model. A
   // string, so a delta that leaves it as it was re-renders nothing.
   const liveToolLabel = useThreadState(store, (state) => liveToolLabelOf(state.rows));
   // The same phase the timeline's live placeholders render, read off the store
   // rather than re-derived: the status line and the timeline must never
-  // disagree about what the turn is doing (§7.6).
+  // disagree about what the turn is doing.
   const isCompacting = useThreadState(store, (state) => state.isCompacting);
   const snapshot = useProviderSnapshot(refId);
 
@@ -362,7 +362,7 @@ export const useAgentChatStatus: UseAgentChatStatus = (sessionId) => {
       // Handing it the last turn's `startedAt` regardless of state left the
       // line showing "● Working 1m 19s" climbing forever against a server that
       // had reported `ready`/`completed` — and it survived a reload, because
-      // the settled turn is in the snapshot (fix-wave E1). The status line
+      // the settled turn is in the snapshot. The status line
       // reads any non-null value as "a turn is running", so `null` is the
       // whole signal that it stopped.
       turnStartedAt: turnStartedAt(latestTurn, sessionStatus),
@@ -394,7 +394,7 @@ function liveToolLabelOf(rows: readonly AgentChatTimelineRow[]): string | null {
 /**
  * The start stamp the status line's live timer ticks from, or `null`.
  *
- * A turn is settled **by session status** (§5.1), so a session that is no
+ * A turn is settled **by session status**, so a session that is no
  * longer `running`/`starting` settles the row even when a late
  * `turn.completed` has not landed — which is exactly the race that left the
  * timer running.
@@ -477,7 +477,7 @@ export interface AgentChatDrillInView {
 }
 
 /**
- * The drill-in view: **one subagent's own timeline** (§7.6).
+ * The drill-in view: **one subagent's own timeline**.
  *
  * Its prompt at the top, then its items filtered by `agentId`, streaming live,
  * rendered with the same row components, **read-only**. The parent's slice is
@@ -646,11 +646,11 @@ export function useThreadCatalog(
 /**
  * The thread's **persisted** draft, and the actions that write it.
  *
- * This is the durable copy of everything unsent: W13's `ChatComposer` loads it
- * on mount (and, defensively, on a thread swap), and saves it back on every
- * change, so a half-typed message outlives the component. It is also where a
- * queued message returned by an interrupt lands while no composer is mounted,
- * and where a failed send goes back once no composer shows its thread
+ * This is the durable copy of everything unsent: the composer's `ChatComposer`
+ * loads it on mount (and, defensively, on a thread swap), and saves it back on
+ * every change, so a half-typed message outlives the component. It is also
+ * where a queued message returned by an interrupt lands while no composer is
+ * mounted, and where a failed send goes back once no composer shows its thread
  * (`updateThreadDraft`) — the next mount finds either there.
  */
 export function useAgentChatDraft(sessionId: string): {

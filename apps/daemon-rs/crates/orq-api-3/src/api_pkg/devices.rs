@@ -1,7 +1,7 @@
 //! Port of packages/api/src/devices.ts
 //!
 //! Devices: iOS simulators and Android emulators beside agent chats, the "Device simulators" built-in plugin
-//! (docs/superpowers/specs/2026-10-27-devices-phase-1-core.md; phase 2 pools: `…-phase-2-fleet.md`; phase 3 bring-your-own
+//! (phase 2 pools: `…-phase-2-fleet.md`; phase 3 bring-your-own
 //! hosts and vphone: `…-phase-3-byo-research.md`).
 //!
 //! - Device hosts run devices: `local` (this host, Android), `box:<boxId>` (a rented box; `kind` `box`, or `byo` for an
@@ -293,7 +293,7 @@ pub struct DeviceCapacity {
     /// How many it may run at once (the host's formula, clamped by Settings).
     #[serde(with = "rt::serde_ext::int")]
     pub total: i64,
-    /// What the last probe measured `total` from (tailnet machines spec 2026-11-22 §4.4.4). Absent: a fixed formula.
+    /// What the last probe measured `total` from. Absent: a fixed formula.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basis: Option<DeviceCapacityBasis>,
 }
@@ -407,7 +407,7 @@ pub struct DeviceHostSummary {
 /// How a vphone research host's id starts: `vphone:<boxId>`.
 pub const VPHONE_HOST_PREFIX: &str = "vphone:";
 
-/// The per-machine switch's label in Settings (phase 3 §2.3).
+/// The per-machine switch's label in Settings.
 pub const VPHONE_RESEARCH_LABEL: &str = "Virtual iPhones (research)";
 
 /// Shown with every vphone research host, in Settings and in the device picker.
@@ -471,7 +471,7 @@ pub fn is_device_lease_state(value: &Value) -> bool {
 }
 
 string_enum! {
-    /// Who may drive a leased device right now (spec §7).
+    /// Who may drive a leased device right now.
     pub enum DeviceController {
         Agent = "agent",
         User = "user",
@@ -789,7 +789,7 @@ string_enum! {
     }
 }
 
-/// One action-log row (spec §9): the panel lists it and draws taps and swipes from `point` / `from`–`to` (points, in the device's
+/// One action-log row: the panel lists it and draws taps and swipes from `point` / `from`–`to` (points, in the device's
 /// orientation at the time). The daemon keeps the last [`DEVICE_ACTION_LOG_LIMIT`] per lease in memory. (The fields are in
 /// the order the daemon writes them.)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1015,7 +1015,7 @@ pub struct DevicePoolSummary {
     pub updated_at: Option<String>,
 }
 
-// Direct stream routes (tailnet machines spec 2026-11-22 §4.5)
+// Direct stream routes
 
 string_enum! {
     /// How the owner's viewer reaches a host's hub, best first: `tailnet` — the machine's own `https://<machine>.ts.net:<port>`
@@ -1089,7 +1089,7 @@ pub struct DeviceHostIdentity {
     pub machine_id: Option<String>,
 }
 
-// Port forwards to a device's machine (tailnet machines spec 2026-11-22 §4.6)
+// Port forwards to a device's machine
 
 /// Metro's port: forwarded automatically when a device opens for a chat whose project runs Metro.
 pub const DEVICE_METRO_PORT: i64 = 8081;

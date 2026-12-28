@@ -1,6 +1,6 @@
 /**
  * "Continue in another agent" — the budgeted transcript a chat hands a NEW agent session (thread
- * lineage, spec 2026-10-14 §6, a fork whose target agent or account cannot take a native fork).
+ * lineage, a fork whose target agent or account cannot take a native fork).
  *
  * Pure and shared: the agent host renders the handoff with it, and the client's picker counts with
  * the same budget and selection what the handoff will carry ("23 of 41 messages, ≈58 KB").

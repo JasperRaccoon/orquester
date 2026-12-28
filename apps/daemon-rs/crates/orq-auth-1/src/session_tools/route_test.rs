@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/session-tools/route.test.ts: the daemon's socket-only session-tool route, driven by the agent host's own forwarder over a
-//! real unix socket (design 2026-10-14 §1.1). The context is derived server-side, the host's bearer is required, a cancelled call aborts its handler,
+//! real unix socket. The context is derived server-side, the host's bearer is required, a cancelled call aborts its handler,
 //! and a daemon that is gone is an error result: never a failure or a hang.
 use super::*;
 use crate::session_tools::testing::{TEST_PNG_BASE64, TestChatTool, test_chat_tool, test_chat_tools};

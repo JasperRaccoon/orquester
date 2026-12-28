@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session-tools.ts
 //!
-//! Claude adapter: the `orquester` session-tool server (design 2026-10-14 §1.2, §1.3; unified MCP design 2026-10-15 §9.3, §9.4, §12.1).
+//! Claude adapter: the `orquester` session-tool server.
 //!
 //! An in-process SDK server (`mcpServers.orquester = {type: "sdk", name, instance}`) bound to its thread when the session launches: no
 //! network and no credential. SDK 0.3.278 serialises `mcpServers` into `--mcp-config` argv for every server type but this one, which
@@ -10,14 +10,14 @@
 //! arguments raw; the daemon is the one validator.
 //!
 //! **The list is the thread's** (its manifest), and it changes IN-SESSION: Claude Code 2.1.285 re-lists on
-//! `notifications/tools/list_changed` from an in-process server (Task 6 probe), so a new list the daemon pushes mid-chat reaches the
+//! `notifications/tools/list_changed` from an in-process server (probed), so a new list the daemon pushes mid-chat reaches the
 //! model's next request ([`ClaudeSessionToolsLaunch::names`] follows it, for `can_use_tool`).
 //!
 //! Pre-approved in every permission mode: `allowed_tools` names each launched tool (`mcp__orquester__<tool>`), so the CLI never asks, and
 //! `can_use_tool` short-circuits the session's current names should it ask anyway (`session.rs`, a tool turned on later included). Each
 //! tool, never the server-wide `mcp__orquester` rule.
 //!
-//! **Denials (§12.1).** Every MCP server the manifest names is denied twice over: `disallowed_tools` `mcp__<name>` (the server-level rule;
+//! **Denials.** Every MCP server the manifest names is denied twice over: `disallowed_tools` `mcp__<name>` (the server-level rule;
 //! probed: it removes every tool of the server from the model's context) and the flag-settings `deniedMcpServers: [{serverName}]` (probed:
 //! the server is never even connected, the SDK's own server untouched). A user-config server named `orquester` is ALWAYS denied this way:
 //! probed, such a server and ours race, and its tools can land in our very `mcp__orquester__*` namespace, where by-name pre-approval would
@@ -42,7 +42,7 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// How long a live apply waits for the CLI's own `tools/list` after the notification (Task 6 probe: 2.1.285 re-lists within ~70 ms). Past it
+/// How long a live apply waits for the CLI's own `tools/list` after the notification (measured: 2.1.285 re-lists within ~70 ms). Past it
 /// the apply answers truthfully that only a restart is certain (`next-idle`), and the host restarts the session at its next idle point.
 const CLAUDE_RELIST_TIMEOUT_MS: i64 = 5_000;
 
@@ -62,7 +62,7 @@ pub struct ClaudeSessionToolsLaunch {
     pub instructions: String,
     /// `allowedTools`: each launched tool by its Claude name.
     pub allowed_tools: Vec<String>,
-    /// The MCP servers the manifest denies in this chat (§12.1), by their config names.
+    /// The MCP servers the manifest denies in this chat, by their config names.
     pub deny: Vec<String>,
     /// What [`Self::names`] reads.
     pub names: Rc<dyn Fn() -> Rc<IndexSet<String>>>,

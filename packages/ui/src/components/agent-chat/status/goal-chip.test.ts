@@ -17,7 +17,7 @@ const goal = (overrides: Partial<AgentGoal> = {}): AgentGoal => ({
 });
 
 // ---------------------------------------------------------------------------
-// The action matrix (goals §4.5, §8.2)
+// The action matrix
 // ---------------------------------------------------------------------------
 
 const CLAUDE: AdapterGoalSupport = {
@@ -141,7 +141,7 @@ test("only the actions an adapter honours are ever offered", () => {
   assert.deepEqual(goalActions({ goal: goal(), support: none, ...SITUATIONS.idle }), []);
 });
 
-test("each action sends exactly the §8.2 text, as the user's message", () => {
+test("each action sends exactly the text, as the user's message", () => {
   const text = (status: AgentGoalStatus, support: AdapterGoalSupport) =>
     Object.fromEntries(goalActions({ goal: goal({ status }), support, ...SITUATIONS.idle })
       .map((model) => [model.action, model.text]));

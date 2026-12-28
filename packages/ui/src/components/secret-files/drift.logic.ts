@@ -1,5 +1,5 @@
 /**
- * Secret files — where drift shows (spec §7), as pure rules: the project-row
+ * Secret files — where drift shows, as pure rules: the project-row
  * badge, the repo-header count, the project bar's message and dismissals,
  * and the compare modal's summaries. Names, states and counts only; nothing
  * here ever sees a secret value.
@@ -232,7 +232,7 @@ export function projectBarMessage(
   return { path: first.path, text: reason ? ` can't be synced here: ${reason}` : " can't be synced here" };
 }
 
-/** Another clone's states the daemon writes the pushed version into (spec §4); `missing` copies are created. */
+/** Another clone's states the daemon writes the pushed version into; `missing` copies are created. */
 export const RECEIVES_PUSH: readonly SecretFileState[] = ["synced", "outdated", "missing"];
 
 /**

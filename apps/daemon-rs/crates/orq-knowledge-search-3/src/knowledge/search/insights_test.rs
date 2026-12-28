@@ -14,7 +14,7 @@ use rt::re;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
-// Insights (phase 2 spec, "Cross-graph derivations and insights") over three topic clusters in the fake index (minimum 0.3, good 0.5, strong 0.7):
+// Insights over three topic clusters in the fake index (minimum 0.3, good 0.5, strong 0.7):
 // P1..P4, Q1..Q4 and R1..R3, each group 0.9 apart and orthogonal to the others; H is in the Ads collection (hidden from an SEO chat) beside R.
 
 struct Fixture {

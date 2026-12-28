@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/secret-files/service.test.ts
 //!
-//! The sync engine over in-memory fakes (`test_fakes`): every §4 row, the automatic actions, push / reset / setup, the plugin
+//! The sync engine over in-memory fakes (`test_fakes`): every row, the automatic actions, push / reset / setup, the plugin
 //! switch, the reconcile triggers, the watchers (fired by hand), events, and that no secret value or content hash ever leaves the
 //! service.
 use super::*;
@@ -203,9 +203,9 @@ fn user(project_name: &str) -> SecretFileUpdatedBy {
     updated_by_of(&SecretFilesActor::User, project_name)
 }
 
-// §4 table, row by row
+// table, row by row
 
-/// cloneFileState: every row of the §4 table
+/// cloneFileState: every row of the table
 #[test]
 fn clone_file_state_every_row_of_the_table() {
     use SecretFileState as S;

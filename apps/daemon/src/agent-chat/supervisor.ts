@@ -1,6 +1,6 @@
 /**
- * Supervision of the agent host process (spec §3.1 "Spawn and adoption",
- * "Readiness is a gate", "No-tmux hosts", "Kill guard"; §8).
+ * Supervision of the agent host
+ * process.
  *
  * The host is a tmux *service* session (`orqsvc-agent-host`) so
  * `KillMode=process` leaves it running across a deploy, boot adoption is an **authenticated probe first** (so "the socket
@@ -73,7 +73,7 @@ const MAX_RESPAWNS = 5;
  *
  * One miss is not evidence of death: the probe has a 5 s timeout, and a host
  * whose event loop is busy with a large cold fold or a big `readThread` answers
- * nothing. Restarting on that takes down every live turn (§8: "Restarting the
+ * nothing. Restarting on that takes down every live turn ("Restarting the
  * host interrupts live work"), which is precisely what the drain rule exists to
  * avoid. A supervised helper with no in-flight user work could restart on the
  * first miss; the host cannot.
@@ -138,7 +138,7 @@ export const PENDING_WAKE_DRAIN_CAP_MS = 2 * 60_000;
 export const BACKGROUND_END_GRACE_MS = 60_000;
 
 /**
- * Agent goals §5.7, a host from before the goal hold: how young a Codex goal's
+ * A host from before the goal hold: how young a Codex goal's
  * running turn must be for the daemon to stop that thread's session at the
  * turn's boundary (`stopLegacyGoalsAtTheirBoundary`) — at most this much of
  * its work is lost; an older one is left to finish, and its own boundary
@@ -150,7 +150,7 @@ export const BACKGROUND_END_GRACE_MS = 60_000;
 const LEGACY_GOAL_TURN_BOUNDARY_MS = 45_000;
 
 /**
- * Agent goals §5.7, a host from before the goal hold: how soon after the
+ * A host from before the goal hold: how soon after the
  * previous turn settled a turn must have started to be Codex continuing a
  * goal. Codex starts the next goal turn within milliseconds of the last one's
  * end; a turn with no user message that starts later — a `/compact` typed
@@ -160,31 +160,31 @@ const LEGACY_GOAL_TURN_BOUNDARY_MS = 45_000;
 const LEGACY_GOAL_CONTINUATION_GAP_MS = 3_000;
 
 /**
- * Host updates (spec 2026-11-01 P2.3 R20, P2.4 R26): how often each retiring host's `/health` is
+ * Host updates: how often each retiring host's `/health` is
  * read — the summary cadence — so a thread it released is adopted within about one poll.
  */
 export const RETIRING_HOST_POLL_MS = 1_500;
 
 /**
- * P2.4 R28: a retiring host whose process is alive but that has not answered for this long is
+ * A retiring host whose process is alive but that has not answered for this long is
  * treated as dead — killed, and its threads adopted (the crash path continues them). As patient
  * as the primary's busy miss streak, since a retiring host is busy by definition.
  */
 const RETIRING_HOST_UNRESPONSIVE_MS = 60_000;
 
-/** P2.4 R26: an adoption that failed is tried again after this, doubling up to the max. */
+/** An adoption that failed is tried again after this, doubling up to the max. */
 const ADOPT_RETRY_BASE_MS = 1_000;
 const ADOPT_RETRY_MAX_MS = 30_000;
 
 /**
- * P2.4 R26: after this many failed attempts a thread's adoption is reported on the Host status
+ * After this many failed attempts a thread's adoption is reported on the Host status
  * page (`stuckAdoptions`) and logged as an error — the chat is unreachable until it lands. It is
  * still retried.
  */
 const ADOPT_ATTEMPTS_BEFORE_REPORTING = 5;
 
 /**
- * I1/I4: how long a killed host has to be confirmed gone — its tmux session ended or its direct
+ * How long a killed host has to be confirmed gone — its tmux session ended or its direct
  * child exited, and its socket silent — before the kill is escalated (SIGKILL, the session killed
  * again), and again after that before the kill counts as unconfirmed. A direct child's SIGTERM
  * teardown is bounded at 3 s by the host itself.
@@ -194,12 +194,12 @@ const HOST_KILL_GRACE_MS = 10_000;
 /** A host whose death could not be confirmed is killed again this long after the last attempt. */
 const HOST_KILL_RETRY_MS = 30_000;
 
-/** P2.3 R21: `/unretire` attempts before an update's failure falls back to a Phase 1 restart. */
+/** `/unretire` attempts before an update's failure falls back to a Phase 1 restart. */
 const UNRETIRE_ATTEMPTS = 3;
 const UNRETIRE_RETRY_MS = 1_000;
 
 /**
- * P2.4 R23/R26: the longest {@link AgentHostSupervisor.hostForThread} holds a request for a
+ * The longest {@link AgentHostSupervisor.hostForThread} holds a request for a
  * switch or an adoption in flight before answering "no host now" (a 503 the client retries) —
  * the bound a host request has anyway.
  */
@@ -213,7 +213,7 @@ export type AgentHostState =
   /** Adopted: the socket answers with our token and the gate is open. */
   | "healthy"
   /**
-   * Something else owns the socket and rejects our token (§3.1 case 4). We
+   * Something else owns the socket and rejects our token. We
    * log, and never kill or adopt.
    */
   | "foreign"
@@ -258,40 +258,40 @@ export interface SupervisorTmux {
 
 export interface SupervisorAdapters {
   /**
-   * Authenticated `GET /health` on the socket of host `generation` (spec 2026-11-01 P2.2; 0 =
+   * Authenticated `GET /health` on the socket of host `generation` (0 =
    * the legacy names), through {@link AgentHostSupervisor.clientFor}. Must never throw.
    */
   probe(generation: number): Promise<ProbeOutcome>;
-  /** Ask a healthy host to write continuation markers and drain (§3.3, §6.3). */
+  /** Ask a healthy host to write continuation markers and drain. */
   requestStop(generation: number): Promise<void>;
   /**
-   * Host updates (P2.3 R18): `POST /retire` on host `generation` → the threads it keeps. `null`
+   * Host updates: `POST /retire` on host `generation` → the threads it keeps. `null`
    * when the host predates the route (its route-miss 404); throws on any other failure. Bounded.
    * Without it the supervisor never retires a host: every update is a Phase 1 restart.
    */
   requestRetire?(generation: number): Promise<readonly string[] | null>;
-  /** P2.3 R21: `POST /unretire` — undo a retire whose replacement failed. Bounded; throws on failure. */
+  /** `POST /unretire` — undo a retire whose replacement failed. Bounded; throws on failure. */
   requestUnretire?(generation: number): Promise<void>;
   /**
-   * P2.3 R17: `POST /threads/:id/adopt` on host `generation`. `adopted` / `owned` (it was not
+   * `POST /threads/:id/adopt` on host `generation`. `adopted` / `owned` (it was not
    * foreign there: nothing done) / `missing` (no such thread: nothing to adopt). Bounded; throws
    * on any other failure, which is retried.
    */
   requestAdopt?(generation: number, threadId: string): Promise<"adopted" | "owned" | "missing">;
   /**
-   * Agent goals §5.7: `POST /goals/hold` — a deploy's drain is blocked, so ask
+   * `POST /goals/hold` — a deploy's drain is blocked, so ask
    * the host to hold every continuing goal between two of its turns. Each call
    * renews a lease the host drops `GOAL_HOLD_LEASE_MS` after the last one.
    * Resolves to every thread the host holds after the request, or `null` when
    * the host predates the route (its route-miss 404); throws on anything else.
    * Must be bounded. Never awaited by a transition — one request at a time,
    * the next evaluation asks again. Optional — without it the drain waits
-   * exactly as it did before §5.7.
+   * exactly as it did before the goal hold.
    */
   requestHoldGoals?(): Promise<readonly string[] | null>;
   /**
-   * Agent goals §5.7, a host that predates `POST /goals/hold` — the one the
-   * deploy shipping §5.7 replaces: one blocking thread's running turn, read
+   * A host that predates `POST /goals/hold` — the one the
+   * deploy shipping replaces: one blocking thread's running turn, read
    * off the host's own snapshot (`GET /threads/:id/thread`). `null` when it
    * cannot be read. Bounded; never throws.
    */
@@ -306,7 +306,7 @@ export interface SupervisorAdapters {
   /** `POST /threads/:id/session/stop` on the host. Bounded; throws on a failure. */
   stopThreadSession?(threadId: string): Promise<void>;
   /**
-   * `POST /goals/resume-sessions` (agent goals §5.7): resume these threads'
+   * `POST /goals/resume-sessions`: resume these threads'
    * provider sessions WITHOUT a turn. Resolves to the threads the host took,
    * or `null` when it predates the route; throws on anything else. Bounded.
    */
@@ -320,12 +320,12 @@ export interface SupervisorAdapters {
   /**
    * Run `fn` once after `ms`; the returned function cancels it. Defaults to an unref'd
    * `setTimeout`, so a test drives it with `mock.timers`. For deadlines that must fire without a
-   * health tick: the update grace (spec 2026-11-01 P1.4 R12).
+   * health tick: the update grace.
    */
   setTimer?(ms: number, fn: () => void): () => void;
   /**
    * The host reported a NEW `providersRevision` — its own background /
-   * session-start refresh changed a snapshot (§4.6.4). The daemon raises the
+   * session-start refresh changed a snapshot. The daemon raises the
    * coarse `agent.providers.changed` from here; without it only the explicit
    * `POST /api/agent/providers/:id/refresh` ever reaches the bus, and a client
    * keeps a stale catalog after a CLI upgrade or an expired login until a page
@@ -334,7 +334,7 @@ export interface SupervisorAdapters {
   onProvidersRevision?(): void;
   /**
    * The daemon's OWN view of which threads have live background work — the
-   * `backgroundLiveness` its §6.4 summary poll already reads per thread. It is
+   * `backgroundLiveness` its summary poll already reads per thread. It is
    * unioned with the host's `backgroundWorkThreadIds`, so a host from before
    * that field existed (the one a deploy is about to replace) is still drained
    * only once its fleets are done. `null` means "not known yet" (the poll has
@@ -352,7 +352,7 @@ export interface SupervisorAdapters {
 }
 
 /**
- * Agent goals §5.7 on a host from before the goal hold: one blocking thread's
+ * On a host from before the goal hold: one blocking thread's
  * running turn, as that host's own snapshot records it.
  */
 export interface LegacyGoalTurn {
@@ -375,14 +375,14 @@ export interface SupervisorOptions {
   tokenPath: string;
   /** cwd for the host process. */
   cwd: string;
-  /** The explicit launch environment (§3.1/§8: never a spread of `process.env`). */
+  /** The explicit launch environment (never a spread of `process.env`). */
   env: Record<string, string>;
   /** The node binary; `process.execPath` in production. */
   nodeBin: string;
   adapters: SupervisorAdapters;
   /**
    * The stamp of the agent-host code in the DAEMON's checkout (`support/code-stamp.ts`). A
-   * healthy host reporting a different known stamp is a §3.1 case-3
+   * healthy host reporting a different known stamp is a case-3
    * drain-restart exactly like a protocol mismatch: after a deploy the old
    * host would otherwise keep running old code for as long as it lived.
    */
@@ -401,7 +401,7 @@ export interface SupervisorOptions {
 }
 
 /**
- * Host updates (spec 2026-11-01 P2.4): a previous-version host that keeps the threads that were
+ * Host updates: a previous-version host that keeps the threads that were
  * working when it retired, until each is idle.
  */
 interface RetiringHost {
@@ -409,14 +409,14 @@ interface RetiringHost {
   health: AgentHostHealthResponse | null;
   /** What it owns, as last seen — only ever shrinks; what the primary adopts if it is gone. */
   owned: Set<string>;
-  /** When it began retiring (epoch ms): the cap (R30) counts from here. */
+  /** When it began retiring (epoch ms): the cap counts from here. */
   retiringSince: number;
   /** Start of its current unanswered-probe streak, or null. */
   firstMissAt: number | null;
   /** Being ended (drained, capped, dead): never ended twice. */
   ending: boolean;
   /**
-   * I1: since when the daemon has been ending it without being able to confirm its process is
+   * Since when the daemon has been ending it without being able to confirm its process is
    * gone, or null. Until it is confirmed, its threads stay its own; it is killed again on the
    * poll, at most every {@link HOST_KILL_RETRY_MS}.
    */
@@ -426,7 +426,7 @@ interface RetiringHost {
 }
 
 /**
- * I1: a host the daemon tried to kill without being able to confirm it is gone, and that may own
+ * A host the daemon tried to kill without being able to confirm it is gone, and that may own
  * threads no other host's foreign file lists — an update's failed replacement, or a recorded host
  * that did not answer at boot. While any exists, no host that would own every thread is spawned.
  */
@@ -437,7 +437,7 @@ interface UnstoppableHost {
   onGone?: () => Promise<void>;
 }
 
-/** P2.4 R26: a thread whose adoption keeps failing. */
+/** A thread whose adoption keeps failing. */
 interface AdoptionFailure {
   attempts: number;
   since: number;
@@ -448,20 +448,20 @@ export interface AgentHostStatus {
   state: AgentHostState;
   hostInstanceId: string | null;
   protocolVersion: number | null;
-  /** True while a version-mismatch host is adopted and waiting to drain (§3.1 case 3). */
+  /** True while a version-mismatch host is adopted and waiting to drain. */
   pendingVersionRestart: boolean;
   pid: number | null;
   reason: string | null;
 }
 
 /**
- * Agent goals §5.7 bookkeeping for the host a pending version restart waits
+ * Bookkeeping for the host a pending version restart waits
  * on, so each fact is logged once rather than per evaluation. Scoped to ONE
  * host instance: whatever another instance answered says nothing about this one.
  */
 interface GoalHoldState {
   hostInstanceId: string;
-  /** The host answered its route-miss 404: it predates §5.7 and is not asked again. */
+  /** The host answered its route-miss 404: it predates the goal hold and is not asked again. */
   unsupported: boolean;
   /** The held set last logged, sorted and space-joined; "" while nothing is held. */
   held: string;
@@ -479,7 +479,7 @@ export class AgentHostSupervisor implements HostDirectory {
   /** The primary's last fresh health. */
   private health: AgentHostHealthResponse | null = null;
   /**
-   * Host updates (spec 2026-11-01 P2.2): the primary's generation — every field above and below
+   * Host updates: the primary's generation — every field above and below
    * that is not per generation describes this host. 0 until a registry or an update says else.
    */
   private primaryGeneration = 0;
@@ -489,11 +489,11 @@ export class AgentHostSupervisor implements HostDirectory {
   private readonly directHandles = new Map<number, DirectHostHandle>();
   /** Each generation's plain client, built once. */
   private readonly clients = new Map<number, AgentHostClient>();
-  /** P2.4: the retiring hosts, by generation. At most {@link MAX_RETIRING_HOSTS}. */
+  /** The retiring hosts, by generation. At most {@link MAX_RETIRING_HOSTS}. */
   private readonly retiring = new Map<number, RetiringHost>();
   /**
    * True once the registry is in play — it existed at boot, or an update retired a host. Until
-   * then nothing writes it, so a daemon that never updates keeps the single-host layout (R29).
+   * then nothing writes it, so a daemon that never updates keeps the single-host layout.
    */
   private registryInUse = false;
   /** What the registry held that this daemon does not manage: written back as it was. */
@@ -502,7 +502,7 @@ export class AgentHostSupervisor implements HostDirectory {
   private highestGeneration = 0;
   /** Registry writes, one after another (each writes the state at its turn). */
   private registryWrites: Promise<unknown> = Promise.resolve();
-  /** P2.4 R23: set while the primary retires and its replacement starts; settles when done. */
+  /** Set while the primary retires and its replacement starts; settles when done. */
   private switching: Promise<void> | null = null;
   /**
    * …once the old primary's `/retire` answered: its generation, the threads it keeps, since
@@ -517,7 +517,7 @@ export class AgentHostSupervisor implements HostDirectory {
    * Null once it has.
    */
   private retireAnswer: { promise: Promise<void>; resolve: () => void } | null = null;
-  /** I1: hosts whose kill could not be confirmed and that may own unlisted threads, by generation. */
+  /** Hosts whose kill could not be confirmed and that may own unlisted threads, by generation. */
   private readonly unstoppable = new Map<number, UnstoppableHost>();
   /**
    * The registry was unreadable, or named hosts this daemon cannot parse, and a live host could
@@ -527,21 +527,21 @@ export class AgentHostSupervisor implements HostDirectory {
   private bootBlocked: string | null = null;
   /** One {@link HostEndpoint} per generation and role. */
   private readonly endpoints = new Map<string, HostEndpoint>();
-  /** P2.4 R26: each thread being adopted by the primary, until it is. */
+  /** Each thread being adopted by the primary, until it is. */
   private readonly adoptions = new Map<string, Promise<void>>();
   /** Which run of each thread's adoption is current ({@link cancelAdoption} supersedes one). */
   private readonly adoptionTokens = new Map<string, object>();
   /**
-   * I5: every thread whose adoption has not completed, persisted as the registry's
+   * Every thread whose adoption has not completed, persisted as the registry's
    * `pendingAdoptions` — removed only once the primary adopted it, so a daemon that dies in
    * between adopts it at boot.
    */
   private readonly pendingAdoptionIds = new Set<string>();
-  /** P2.4 R26: the adoptions that failed, by thread, until they land. */
+  /** The adoptions that failed, by thread, until they land. */
   private readonly adoptFailures = new Map<string, AdoptionFailure>();
-  /** The `POST …/adopt` requests on the wire: a `/retire` waits for them (I2). */
+  /** The `POST …/adopt` requests on the wire: a `/retire` waits for them. */
   private readonly adoptRequests = new Set<Promise<unknown>>();
-  /** The host instance whose retire or replacement failed: Phase 1 for it (P2.6). */
+  /** The host instance whose retire or replacement failed: Phase 1 for it. */
   private phase2RefusedInstance: string | null = null;
   /** Cancels the next retiring-host poll. */
   private cancelRetiringPoll: (() => void) | null = null;
@@ -560,11 +560,11 @@ export class AgentHostSupervisor implements HostDirectory {
   private pendingRestartSince: number | null = null;
   /** When {@link warnIfRestartLongPending} last warned, or null. */
   private lastPendingWarnAt: number | null = null;
-  /** Cancels the timer that re-evaluates the drain when the update grace runs out (R12). */
+  /** Cancels the timer that re-evaluates the drain when the update grace runs out. */
   private cancelGraceTimer: (() => void) | null = null;
-  /** What the host a deploy waits on answered to its §5.7 goal hold ({@link GoalHoldState}). */
+  /** What the host a deploy waits on answered to its goal hold ({@link GoalHoldState}). */
   private goalHold: GoalHoldState | null = null;
-  /** The §5.7 hold request still waiting for its answer, if any: one at a time. */
+  /** The hold request still waiting for its answer, if any: one at a time. */
   private goalHoldInFlight: Promise<void> | null = null;
   /**
    * For a host from before `pendingWakes`: when each thread's background work
@@ -575,7 +575,7 @@ export class AgentHostSupervisor implements HostDirectory {
   /** The threads with background work at the last fresh probe, to see an end between two. */
   private lastBackgroundThreads = new Set<string>();
   /**
-   * Agent goals §5.7, a host from before the goal hold: the Codex threads whose
+   * A host from before the goal hold: the Codex threads whose
    * session this daemon stopped at a turn boundary so the deploy could go
    * ahead, their goals still active in Codex's own store — each owed a session
    * resume on the next host, which lets Codex continue the goal by itself.
@@ -625,7 +625,7 @@ export class AgentHostSupervisor implements HostDirectory {
 
   /**
    * Every live host's token — the primary's and each retiring one's. A host calls back on the
-   * daemon's socket with its own (design 2026-10-14 §1.1), so each must be accepted. Never logged.
+   * daemon's socket with its own, so each must be accepted. Never logged.
    */
   hostTokens(): string[] {
     const live = new Set([this.primaryGeneration, ...this.retiring.keys()]);
@@ -657,7 +657,7 @@ export class AgentHostSupervisor implements HostDirectory {
     return this.clientFor(this.primaryGeneration);
   }
 
-  // --- HostDirectory (spec 2026-11-01 P2.4 R24) ------------------------------
+  // --- HostDirectory ------------------------------
 
   /** The primary, or null while none is ready — a restart, or an update's switch. */
   primary(): HostEndpoint | null {
@@ -680,7 +680,7 @@ export class AgentHostSupervisor implements HostDirectory {
 
   /**
    * The host `threadId`'s requests go to: the retiring host that owns it, else the primary —
-   * once no switch and no adoption of it is in flight (I2). Null when no host can serve it within
+   * once no switch and no adoption of it is in flight. Null when no host can serve it within
    * {@link ROUTE_WAIT_MS} (no primary, or an adoption still failing): the caller answers 503.
    */
   async hostForThread(threadId: string): Promise<HostEndpoint | null> {
@@ -706,7 +706,7 @@ export class AgentHostSupervisor implements HostDirectory {
    * A host answered 409 `THREAD_NOT_OWNED` for `threadId` (from `generation`). Every retiring
    * host's owned set is re-read: one that released the thread before our poll saw it has it
    * adopted now, and a thread none of them still owns is the primary's to adopt. A thread a
-   * retiring host still lists — or that cannot be re-read — is never moved on a 409 alone (I1).
+   * retiring host still lists — or that cannot be re-read — is never moved on a 409 alone.
    * Either way the adoption is awaited (bounded) before the caller retries once.
    */
   async ownershipStale(threadId: string, _generation: number): Promise<void> {
@@ -794,14 +794,14 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Pids the `/api/system/processes/kill` guard must refuse (§3.1 "Kill
-   * guard"). With tmux the host lives in the `orqsvc-` service session the
+   * Pids the `/api/system/processes/kill` guard must refuse.
+   * With tmux the host lives in the `orqsvc-` service session the
    * guard already excludes; without it the host is a plain daemon child and
    * would otherwise be a legal target. **Provider children stay legal targets**
    * — only the host itself is protected.
    */
   protectedPids(): number[] {
-    // Every host (P2.4 R28): the primary and each retiring one.
+    // Every host: the primary and each retiring one.
     const pids: number[] = [];
     const add = (pid: unknown): void => {
       if (typeof pid === "number" && pid > 0 && !pids.includes(pid)) pids.push(pid);
@@ -815,14 +815,14 @@ export class AgentHostSupervisor implements HostDirectory {
     return pids;
   }
 
-  /** Fires on every state change, including a `hostInstanceId` change (§8). */
+  /** Fires on every state change, including a `hostInstanceId` change. */
   onChange(listener: (status: AgentHostStatus) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
   /**
-   * Boot adoption — the five cases of §3.1, in order:
+   * Boot adoption — the five cases, in order:
    *   1. probe the socket with the token;
    *   2. healthy and the same protocol version → adopt;
    *   3. healthy but a version mismatch → adopt, then drain-restart;
@@ -862,10 +862,10 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Host updates (spec 2026-11-01 P2.4 R29): a registry names the hosts a previous daemon left
+   * Host updates: a registry names the hosts a previous daemon left
    * running; without one, the single-host boot is unchanged. A registry that exists but cannot be
    * read, or names hosts this daemon cannot parse, is completed from the live hosts' own `/health`
-   * first; while a live host cannot be accounted for, nothing boots (I1) and this is tried again
+   * first; while a live host cannot be accounted for, nothing boots and this is tried again
    * on every health tick.
    */
   private async boot(): Promise<void> {
@@ -900,7 +900,7 @@ export class AgentHostSupervisor implements HostDirectory {
     await this.bootPrimary();
   }
 
-  /** The five §3.1 cases, for the primary's generation. */
+  /** The five cases, for the primary's generation. */
   private async bootPrimary(): Promise<void> {
     this.token = await this.readToken(this.primaryGeneration);
     const probed = this.token ? await this.safeProbe() : ({ ok: false, reachable: false } as ProbeOutcome);
@@ -1002,7 +1002,7 @@ export class AgentHostSupervisor implements HostDirectory {
         const previous = this.health?.hostInstanceId ?? null;
         this.adopt(probed.health);
         if (previous && previous !== probed.health.hostInstanceId) {
-          // §8: a restarted host is not a reconnect. Subscribers re-read.
+          // A restarted host is not a reconnect. Subscribers re-read.
           this.log("log", `agent host instance changed ${previous} -> ${probed.health.hostInstanceId}`);
         }
         if (this.isStale(probed.health)) {
@@ -1076,22 +1076,22 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * The §6.3 `POST /api/agent-host/stop`: ask the host to write continuation
+   * The  `POST /api/agent-host/stop`: ask the host to write continuation
    * markers and drain, then restart it. Returns the new instance id, or null
    * when the replacement never reached readiness.
    *
-   * It never asks for an agent goals §5.7 hold: a manual stop restarts at once
+   * It never asks for a hold: a manual stop restarts at once
    * rather than waiting for a quiet moment, and the host's `/stop` writes the
-   * §5.5 resume marks that carry a continuing goal across it.
+   * resume marks that carry a continuing goal across it.
    *
-   * Host updates (spec 2026-11-01 P2.4 R30): with hosts retiring, it ends each of them at once,
+   * Host updates: with hosts retiring, it ends each of them at once,
    * as the retirement cap would (their `/stop` marks what they cut; the primary adopts and
    * continues it), and restarts the primary only when it is stale or not healthy — first, so
    * the threads it adopts land on the new one.
    */
   restartNow(): Promise<string | null> {
     return this.transition(async () => {
-      // A host that could not be stopped is tried again first; while one is, nothing restarts (I1).
+      // A host that could not be stopped is tried again first; while one is, nothing restarts.
       if (this.unstoppable.size > 0) await this.retryUnstoppable(true);
       if (this.switchKeeps !== null) return null;
       const retiring = [...this.retiring.values()];
@@ -1107,10 +1107,10 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Re-evaluate the drain window (§3.1 case 3). Called when a turn settles —
+   * Re-evaluate the drain window. Called when a turn settles —
    * and when a thread's background work ends — so a deploy's version handover
    * happens the moment the host goes quiet rather than on the next 15 s tick.
-   * Still blocked, it renews the agent goals §5.7 hold instead.
+   * Still blocked, it renews the hold instead.
    */
   handleTurnSettled(threadId?: string): void {
     // A turn that settled after the thread's background work ended was the
@@ -1142,7 +1142,7 @@ export class AgentHostSupervisor implements HostDirectory {
 
   /**
    * Daemon shutdown. Under tmux the host is deliberately LEFT RUNNING — that is
-   * the whole point of §3.1 — so this only stops supervising. The no-tmux
+   * the whole point — so this only stops supervising. The no-tmux
    * direct child is not detached and dies with the daemon regardless; killing
    * it explicitly just leaves nothing headless.
    */
@@ -1153,7 +1153,7 @@ export class AgentHostSupervisor implements HostDirectory {
     this.cancelRetiringPoll?.();
     this.cancelRetiringPoll = null;
     if (!this.opts.adapters.tmux) {
-      // Every host is a direct child here (P2.2), retiring ones too.
+      // Every host is a direct child here, retiring ones too.
       for (const handle of this.directHandles.values()) {
         try {
           handle.kill();
@@ -1185,7 +1185,7 @@ export class AgentHostSupervisor implements HostDirectory {
    * Whether our host's process still exists: its tmux service session (which
    * ends with its command), or the direct child. A host adopted from outside
    * our session reads as not alive, so it is restarted as before. A tmux that cannot tell reads
-   * as alive: a death is never assumed (I1).
+   * as alive: a death is never assumed.
    */
   private async hostProcessAlive(generation = this.primaryGeneration): Promise<boolean> {
     const tmux = this.opts.adapters.tmux;
@@ -1198,7 +1198,7 @@ export class AgentHostSupervisor implements HostDirectory {
   /**
    * The daemon-side liveness view (`null` = not known yet); a failing reader
    * never blocks supervision, and no reader at all means "none". Only the
-   * primary's threads: the summary merges every host's (P2.4 R25), and work on a
+   * primary's threads: the summary merges every host's, and work on a
    * thread a retiring host owns neither holds the primary's drain nor is cut by
    * its restart.
    */
@@ -1224,7 +1224,7 @@ export class AgentHostSupervisor implements HostDirectory {
    * no active turn, thread A starts one at T+2 s, thread B settles at T+4 s —
    * and the stale empty list would let the restart kill the host with A's turn
    * live. Readiness and drain are decided on a fresh report, never a cached one
-   * (§8, T3 `server-updates.md`). The mirror case only costs a delay.
+   * (T3 `server-updates.md`). The mirror case only costs a delay.
    *
    * "Drained" means no active turn AND no live background work. A subagent
    * fleet or a background shell keeps running inside the provider process
@@ -1239,7 +1239,7 @@ export class AgentHostSupervisor implements HostDirectory {
    */
   private async restartIfDrained(): Promise<void> {
     if (!this.pendingVersionRestart) return;
-    // I1: no replacement may start while a host that could not be stopped may own chats.
+    // No replacement may start while a host that could not be stopped may own chats.
     if (this.unstoppable.size > 0) return;
     const probed = await this.safeProbe();
     if (!probed.ok) return; // not healthy right now — the health tick owns it
@@ -1252,9 +1252,9 @@ export class AgentHostSupervisor implements HostDirectory {
     this.observeBackgroundEnds(probed.health, daemonView);
     const blockers = drainBlockers(probed.health, daemonView, this.pendingWakeThreads(probed.health));
     if (blockers !== null) {
-      // Host updates (spec 2026-11-01 P2.4 R23): a host that can retire keeps its working chats
+      // Host updates: a host that can retire keeps its working chats
       // while a new host on this checkout's code takes everything else — nothing is waited on or
-      // interrupted. Phase 1 below is the fallback (P2.6).
+      // interrupted. Phase 1 below is the fallback.
       if (this.phase2Available(probed.health)) {
         const outcome = await this.retireAndSwitch(probed.health, blockers);
         if (outcome === "switched" || outcome === "blocked") return;
@@ -1272,7 +1272,7 @@ export class AgentHostSupervisor implements HostDirectory {
         this.log("log", `agent host restart deferred: ${blockers}`);
       }
       this.warnIfRestartLongPending(blockers);
-      // Spec 2026-11-01 P1.4 R12/R13: a host that resumes what a restart cuts waits for the
+      // A host that resumes what a restart cuts waits for the
       // drain only for the update grace, then restarts through the same `/stop`, which marks
       // every working chat for continuation. One that cannot keeps waiting without limit.
       const deadline = this.graceDeadline(probed.health);
@@ -1288,7 +1288,7 @@ export class AgentHostSupervisor implements HostDirectory {
         }
         this.armGraceTimer(deadline);
       }
-      // Agent goals §5.7. A continuing Codex goal starts its next turn within
+      // A continuing Codex goal starts its next turn within
       // milliseconds of the last, so `activeTurnThreadIds` is almost never
       // empty and this drain used to wait out the whole goal — hours. Ask the
       // host to hold it between two turns: the running one finishes, none
@@ -1315,12 +1315,12 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * One agent goals §5.7 hold request against the host instance the drain
+   * One hold request against the host instance the drain
    * waits on. It never throws and decides nothing about the drain. A failure
    * is logged once per change of reason and simply asked again on the next
    * evaluation — the lease outlives several missed renewals. A host that
    * predates the route (`null`) is remembered and not asked again until a
-   * different instance is adopted: the deploy that ships §5.7 falls back to
+   * different instance is adopted: the deploy that ships falls back to
    * stopping Codex goal loops at their turn boundaries
    * ({@link stopLegacyGoalsAtTheirBoundary}), the next one holds. The held
    * set is logged when it changes, never per tick — the host answers the
@@ -1428,7 +1428,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Agent goals §5.7 for a host from before the goal hold (its route-miss
+   * For a host from before the goal hold (its route-miss
    * 404). Such a host knows nothing of goals and cannot pause one, and a
    * continuing Codex goal starts its next turn within milliseconds of the
    * last, so its drain would wait out the whole goal. So once the drain's ONLY
@@ -1533,10 +1533,10 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * §3.3 + §8. Ask the old host to write every continuation marker and drain,
+   * Ask the old host to write every continuation marker and drain,
    * then replace it and hold the prepared deadline on the replacement.
    *
-   * *Differs from T3/§8:* T3 starts the replacement, waits for `prepared` and
+   * *Differs from T3:* T3 starts the replacement, waits for `prepared` and
    * keeps the old version on failure. Both hosts would have to bind the same
    * socket path here, so a trial-then-commit handover is not expressible; the
    * restart is instead **deferred until the host is drained** and a replacement
@@ -1546,7 +1546,7 @@ export class AgentHostSupervisor implements HostDirectory {
   private async drainAndRestart(stopRetired = false): Promise<void> {
     this.clearGraceTimer();
     if (this.unstoppable.size > 0) {
-      // I1: its replacement could not be started (`spawnAndWait`), so the host is not stopped.
+      // Its replacement could not be started (`spawnAndWait`), so the host is not stopped.
       this.log("error", `agent host restart deferred: ${this.unstoppableReason()}`);
       return;
     }
@@ -1619,7 +1619,7 @@ export class AgentHostSupervisor implements HostDirectory {
     if (tmux) {
       const sessionAlive = await tmux
         .hasServiceSession(agentHostServiceSession(generation))
-        // tmux itself failing to answer: not known to be gone (I1).
+        // tmux itself failing to answer: not known to be gone.
         .catch(() => true);
       if (sessionAlive) return false;
     } else if (this.directHandles.get(generation)?.isAlive?.() === true) {
@@ -1629,13 +1629,13 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Regenerate the token (only ever after the previous host is gone — §3.1's
+   * Regenerate the token (only ever after the previous host is gone —
    * "regenerated only when no host is alive"), spawn, and poll READINESS — not
    * the socket.
    */
   private async spawnAndWait(killFirst: boolean): Promise<boolean> {
     if (this.unstoppable.size > 0) {
-      // I1: the new host would own every chat that one may still be writing.
+      // The new host would own every chat that one may still be writing.
       const reason = this.unstoppableReason()!;
       this.setState("error", reason);
       this.log("error", `${reason}; not starting an agent host until it is`);
@@ -1652,10 +1652,10 @@ export class AgentHostSupervisor implements HostDirectory {
     // would take the whole daemon down with every live terminal on it. The
     // contract is "latch error and retry", never "exit".
     try {
-      // I5 (spec 2026-11-01 P2.5): the registry names this host before it exists.
+      // The registry names this host before it exists.
       if (!(await this.persistRegistry())) throw new Error("the agent host registry could not be written");
       // The token is regenerated AFTER the kill, immediately before the new
-      // session: §3.1 says "regenerated only when no host is alive", and
+      // session: the rule is "regenerated only when no host is alive", and
       // rewriting it while the old host still answers would leave the daemon
       // unable to authenticate to the host it is waiting on.
       await this.spawn(this.primaryGeneration, killFirst);
@@ -1682,9 +1682,9 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Start host `generation`: its own tmux service session (or direct child), socket and token
-   * (spec 2026-11-01 P2.2), regenerating the token after the kill. With hosts retiring, it boots
-   * with a foreign-threads file naming every thread they own (I3), so it never touches one.
+   * Start host `generation`: its own tmux service session (or direct child), socket and token,
+   * regenerating the token after the kill. With hosts retiring, it boots
+   * with a foreign-threads file naming every thread they own, so it never touches one.
    */
   private async spawn(generation: number, killFirst: boolean): Promise<void> {
     const args = [
@@ -1701,7 +1701,7 @@ export class AgentHostSupervisor implements HostDirectory {
       }
     } else {
       // No-tmux hosts (Windows, stock macOS dev): a direct child that dies with
-      // the daemon (§3.1). The §3.3 reconcile recovers on the next boot.
+      // the daemon. The reconcile recovers on the next boot.
       this.directHandles.get(generation)?.kill();
       this.directHandles.delete(generation);
     }
@@ -1721,7 +1721,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * The launch environment of host `generation` (§8, P2.3 R15): the daemon's explicit one, with
+   * The launch environment of host `generation`: the daemon's explicit one, with
    * this generation's socket, token file and number, and — while other hosts own threads — the
    * foreign-threads file, written here. Generation 0 alone, as before generations, names none.
    */
@@ -1777,8 +1777,8 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   private adopt(health: AgentHostHealthResponse): void {
-    // A moved revision means the host refreshed a provider snapshot on its own
-    // (§4.6.4). A host restart resets the counter, and the instance id changing
+    // A moved revision means the host refreshed a provider snapshot on its own.
+    // A host restart resets the counter, and the instance id changing
     // is itself a "re-read everything" signal, so only compare within one
     // instance.
     const sameInstance = this.health?.hostInstanceId === health.hostInstanceId;
@@ -1807,7 +1807,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Spec 2026-11-01 P1.4 R12/R13: when a pending restart of `health`'s host goes ahead although
+   * When a pending restart of `health`'s host goes ahead although
    * the host has not drained — {@link AGENT_HOST_UPDATE_GRACE_MS} after the restart was first
    * deferred. Null before that, and for a host without `continuationRevival`: its `/stop` would
    * leave the chats it cut stopped, so it is never forced.
@@ -1860,7 +1860,7 @@ export class AgentHostSupervisor implements HostDirectory {
     this.log("warn", `agent host restart pending for ${Math.floor(pendingMs / 3_600_000)} h: ${blockers}`);
   }
 
-  /** §3.1 case 3: a protocol mismatch, or a known code stamp that moved. */
+  /** A protocol mismatch, or a known code stamp that moved. */
   private isStale(health: AgentHostHealthResponse): boolean {
     return (
       health.protocolVersion !== AGENT_HOST_PROTOCOL_VERSION ||
@@ -1905,7 +1905,7 @@ export class AgentHostSupervisor implements HostDirectory {
     }
   }
 
-  /** 0600, written atomically. Only ever called when no host of `generation` is alive (§3.1). */
+  /** 0600, written atomically. Only ever called when no host of `generation` is alive. */
   private async regenerateToken(generation: number): Promise<string> {
     const path = this.tokenPathOf(generation);
     const token = randomBytes(32).toString("base64url");
@@ -1917,7 +1917,7 @@ export class AgentHostSupervisor implements HostDirectory {
     return token;
   }
 
-  // --- host updates (spec 2026-11-01 Phase 2) --------------------------------
+  // --- host updates --------------------------------
   //
   // State: one primary (`primaryGeneration` and the fields above) and up to MAX_RETIRING_HOSTS
   // retiring hosts (`retiring`). An update moves the primary through `switching` (retire →
@@ -1982,7 +1982,7 @@ export class AgentHostSupervisor implements HostDirectory {
     });
   }
 
-  /** P2.6: whether a busy stale primary can retire instead of waiting for its drain. */
+  /** Whether a busy stale primary can retire instead of waiting for its drain. */
   private phase2Available(health: AgentHostHealthResponse): boolean {
     return (
       this.opts.adapters.requestRetire !== undefined &&
@@ -1990,7 +1990,7 @@ export class AgentHostSupervisor implements HostDirectory {
       // A protocol change is still a hard restart: the daemon cannot route to both versions.
       health.protocolVersion === AGENT_HOST_PROTOCOL_VERSION &&
       this.phase2RefusedInstance !== health.hostInstanceId &&
-      // I1/I3: a foreign file cannot list what a host that could not be stopped owns.
+      // A foreign file cannot list what a host that could not be stopped owns.
       this.unstoppable.size === 0
     );
   }
@@ -2001,15 +2001,15 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * P2.4 R23, the update flow. The busy stale primary retires (keeping K, its working threads),
-   * the next generation starts with a foreign file naming every thread a retiring host keeps
-   * (I3), and becomes the primary; on any failure the new host is killed, the old one unretired
+   * The update flow. The busy stale primary retires (keeping K, its working threads),
+   * the next generation starts with a foreign file naming every thread a retiring host keeps,
+   * and becomes the primary; on any failure the new host is killed, the old one unretired
    * and the registry restored, and the caller falls back to Phase 1. While it runs, `primary()`
    * is null and requests for threads outside K wait for it (`hostForThread`).
    *
    * `restart`: the old host could not be unretired, so it is never left as a retiring primary —
    * the caller restarts it (Phase 1, its `/stop` marks what it keeps). `blocked`: the new host's
-   * kill could not be confirmed (I1), so the old one keeps K and takes nothing back until it is
+   * kill could not be confirmed, so the old one keeps K and takes nothing back until it is
    * ({@link retryUnstoppable}).
    */
   private async retireAndSwitch(
@@ -2019,7 +2019,7 @@ export class AgentHostSupervisor implements HostDirectory {
     const requestRetire = this.opts.adapters.requestRetire;
     if (!requestRetire) return "unavailable";
     const oldGeneration = this.primaryGeneration;
-    // P2.2: room for one more — the oldest retiring host is ended through the cap path first.
+    // Room for one more — the oldest retiring host is ended through the cap path first.
     while (this.retiring.size >= MAX_RETIRING_HOSTS) {
       const oldest = [...this.retiring.values()]
         .filter((host) => !host.ending)
@@ -2042,7 +2042,7 @@ export class AgentHostSupervisor implements HostDirectory {
     };
     this.setState("starting", "updating the agent host");
     try {
-      // I2: an adoption already sent to this host lands (or fails) before it decides what it keeps.
+      // An adoption already sent to this host lands (or fails) before it decides what it keeps.
       await Promise.allSettled([...this.adoptRequests]);
       let keep: readonly string[] | null;
       try {
@@ -2068,14 +2068,14 @@ export class AgentHostSupervisor implements HostDirectory {
       };
       // Requests for K that waited on the switch go to the old host now (`hostForThread`).
       this.settleRetireAnswer();
-      // I1/I4: an adoption of a kept thread still waiting (in backoff) must never reach the new
+      // An adoption of a kept thread still waiting (in backoff) must never reach the new
       // primary while the old host runs it; its release starts a fresh one.
       for (const threadId of keep) this.cancelAdoption(threadId);
       this.log(
         "log",
         `agent host update: generation ${oldGeneration} retires keeping ${keep.length} working chat(s) (${blockers}); starting generation ${generation}`
       );
-      // I5: the registry names both before the spawn.
+      // The registry names both before the spawn.
       this.registryInUse = true;
       let ready: ProbeOutcome = { ok: false, reachable: false };
       let failure: unknown;
@@ -2091,7 +2091,7 @@ export class AgentHostSupervisor implements HostDirectory {
       }
       if (!ready.ok) {
         const why = `generation ${generation} never became ready`;
-        // I1: the new host may have booted far enough to own every chat the old one released;
+        // The new host may have booted far enough to own every chat the old one released;
         // the old one takes them back only once it is confirmed gone.
         if (!(await this.killHost(generation))) {
           const reason = `agent host generation ${generation}, started by an update that failed, could not be confirmed stopped`;
@@ -2121,7 +2121,7 @@ export class AgentHostSupervisor implements HostDirectory {
       this.lastBackgroundThreads = new Set();
       this.endSwitch();
       this.adopt(ready.health);
-      // I5: persisted right after the promotion.
+      // Persisted right after the promotion.
       await this.persistRegistry();
       this.log(
         "log",
@@ -2152,7 +2152,7 @@ export class AgentHostSupervisor implements HostDirectory {
 
   /**
    * A failed update's replacement is confirmed gone: drop its files, give the old host back what
-   * it released (P2.3 R21) and fall back to Phase 1 — or, when it cannot be unretired, restart it.
+   * it released and fall back to Phase 1 — or, when it cannot be unretired, restart it.
    */
   private async undoSwitch(
     health: AgentHostHealthResponse,
@@ -2169,7 +2169,7 @@ export class AgentHostSupervisor implements HostDirectory {
     return this.switchFellBack(health, why, failure);
   }
 
-  /** The update did not happen and the old host serves everything again: Phase 1 for it (P2.6). */
+  /** The update did not happen and the old host serves everything again: Phase 1 for it. */
   private switchFellBack(health: AgentHostHealthResponse, why: string, error?: unknown): "unavailable" {
     this.log(
       "warn",
@@ -2190,7 +2190,7 @@ export class AgentHostSupervisor implements HostDirectory {
     return "restart";
   }
 
-  /** P2.3 R21, retried a few times. False when the host still refuses (or cannot be reached). */
+  /** Retried a few times. False when the host still refuses (or cannot be reached). */
   private async unretire(generation: number): Promise<boolean> {
     const request = this.opts.adapters.requestUnretire;
     if (!request) return true;
@@ -2207,7 +2207,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * I1: kill each host whose kill could not be confirmed again — when due, or at once when
+   * Kill each host whose kill could not be confirmed again — when due, or at once when
    * `now` — and run what its confirmed death unblocks. Once none is left and no primary serves,
    * the primary boots as on a fresh start.
    */
@@ -2228,7 +2228,7 @@ export class AgentHostSupervisor implements HostDirectory {
     }
   }
 
-  /** Why nothing may be spawned (I1), or null. */
+  /** Why nothing may be spawned, or null. */
   private unstoppableReason(): string | null {
     const reasons = [...this.unstoppable.values()].map((host) => host.reason);
     return reasons.length === 0 ? null : reasons.join("; ");
@@ -2250,13 +2250,13 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * One round over the retiring hosts (R26–R28, R30): adopt what each released, end one that
+   * One round over the retiring hosts: adopt what each released, end one that
    * owns nothing or reached the cap, and take over the threads of one that died.
    */
   private async pollRetiringHosts(): Promise<void> {
     for (const host of [...this.retiring.values()]) {
       if (host.ending) {
-        // Being ended, its exit not confirmed (I1): killed again when due; its chats stay there.
+        // Being ended, its exit not confirmed: killed again when due; its chats stay there.
         if (host.killUnconfirmedSince !== null && this.opts.adapters.now() >= host.nextKillAt) {
           await this.forgetRetiringHost(host);
         }
@@ -2266,7 +2266,7 @@ export class AgentHostSupervisor implements HostDirectory {
       const now = this.opts.adapters.now();
       if (probed.ok) {
         if (probed.health.protocolVersion !== AGENT_HOST_PROTOCOL_VERSION) {
-          // P2.6: a protocol change is a hard restart — the daemon cannot route to that host.
+          // A protocol change is a hard restart — the daemon cannot route to that host.
           await this.endRetiringHost(host, "protocol");
           continue;
         }
@@ -2311,7 +2311,7 @@ export class AgentHostSupervisor implements HostDirectory {
     );
   }
 
-  /** R26: `host` no longer owns these: the primary adopts each. */
+  /** `host` no longer owns these: the primary adopts each. */
   private async releaseThreads(host: RetiringHost, threadIds: readonly string[]): Promise<void> {
     for (const threadId of threadIds) {
       // The owner changes and the adoption is registered in the same tick: no request routes in
@@ -2324,8 +2324,8 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * R26: adopt `threadId` on the primary, retried with backoff until it is — never dropped. It
-   * stays in the registry's `pendingAdoptions` until then (I5): the caller persists the registry
+   * Adopt `threadId` on the primary, retried with backoff until it is — never dropped. It
+   * stays in the registry's `pendingAdoptions` until then: the caller persists the registry
    * after registering it, and its completion persists it again.
    */
   private startAdoption(threadId: string): void {
@@ -2351,7 +2351,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * I1/I4: `threadId` belongs to a retiring host again (its `/retire` kept it): an adoption of it
+   * `threadId` belongs to a retiring host again (its `/retire` kept it): an adoption of it
    * still waiting — in backoff, say — must never reach the primary. Its entries go; a later
    * release starts a fresh one.
    */
@@ -2365,7 +2365,7 @@ export class AgentHostSupervisor implements HostDirectory {
 
   /**
    * `adopted` once the primary adopted it (or had it, or it is gone); `owned` when a retiring host
-   * owns it now (nothing to adopt: never sent to the primary, I1/I4); `halted` when supervision
+   * owns it now (nothing to adopt: never sent to the primary); `halted` when supervision
    * stopped or the run was cancelled.
    */
   private async adoptUntilDone(threadId: string, current: () => boolean): Promise<"adopted" | "owned" | "halted"> {
@@ -2415,7 +2415,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * End a retiring host (R27, R30, `restartNow`): `/stop` (which marks what it cuts for
+   * End a retiring host (`restartNow`): `/stop` (which marks what it cuts for
    * continuation; nothing when it owns nothing), wait for its process to exit, then forget it —
    * the primary adopts what it still owned.
    */
@@ -2438,7 +2438,7 @@ export class AgentHostSupervisor implements HostDirectory {
               : "a restart was asked for";
       this.log("warn", `ending agent host ${host.generation} (${cause}): its ${host.owned.size} chat(s) are interrupted and resumed on the current host`);
     }
-    // I5: what it owns is on disk before the stop — a daemon that dies from here adopts it at boot.
+    // What it owns is on disk before the stop — a daemon that dies from here adopts it at boot.
     await this.persistRegistry();
     try {
       await this.opts.adapters.requestStop(host.generation);
@@ -2449,7 +2449,7 @@ export class AgentHostSupervisor implements HostDirectory {
     await this.forgetRetiringHost(host);
   }
 
-  /** R28: a retiring host died or stopped answering: its last-known threads move to the primary. */
+  /** A retiring host died or stopped answering: its last-known threads move to the primary. */
   private async retiringHostGone(host: RetiringHost, reason: string): Promise<void> {
     if (host.ending) return;
     host.ending = true;
@@ -2459,7 +2459,7 @@ export class AgentHostSupervisor implements HostDirectory {
 
   private async forgetRetiringHost(host: RetiringHost): Promise<void> {
     if (!(await this.killHost(host.generation))) {
-      // I1: a host that may still run keeps its chats — it may still be writing them. It stays
+      // A host that may still run keeps its chats — it may still be writing them. It stays
       // listed (and in every foreign file); the poll kills it again.
       const now = this.opts.adapters.now();
       if (host.killUnconfirmedSince === null) {
@@ -2472,9 +2472,9 @@ export class AgentHostSupervisor implements HostDirectory {
       host.nextKillAt = now + HOST_KILL_RETRY_MS;
       return;
     }
-    // The host leaves the set and each adoption is registered in the same tick (I2) — in this
+    // The host leaves the set and each adoption is registered in the same tick — in this
     // order, so the adoption's own check sees no retiring owner. Its process is gone, so none of
-    // its provider sessions is resumed twice (I4).
+    // its provider sessions is resumed twice.
     this.retiring.delete(host.generation);
     for (const threadId of host.owned) this.startAdoption(threadId);
     await this.removeHostFiles(host.generation);
@@ -2483,7 +2483,7 @@ export class AgentHostSupervisor implements HostDirectory {
 
   /**
    * Kill host `generation` — its tmux service session, or its direct child — and wait until it is
-   * confirmed gone (I1/I4: nothing moves its threads while it may still write them, and a direct
+   * confirmed gone (nothing moves its threads while it may still write them, and a direct
    * child's SIGTERM teardown writes them). Not gone within {@link HOST_KILL_GRACE_MS}: SIGKILL,
    * the session killed again, and as long again. False when its death still is not confirmed.
    */
@@ -2509,7 +2509,7 @@ export class AgentHostSupervisor implements HostDirectory {
     return gone;
   }
 
-  /** R27: a gone host's socket, token and foreign file, and what the daemon held of it. */
+  /** A gone host's socket, token and foreign file, and what the daemon held of it. */
   private async removeHostFiles(generation: number): Promise<void> {
     const paths = [this.tokenPathOf(generation), agentHostForeignThreadsPath(this.opts.appdir, generation)];
     if ((this.opts.platform ?? process.platform) !== "win32") paths.push(this.socketPathOf(generation));
@@ -2521,7 +2521,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * Write the registry as the supervisor sees it now (P2.2, I5), keeping what it does not manage.
+   * Write the registry as the supervisor sees it now, keeping what it does not manage.
    * A no-op before the registry is in play. Resolves false when the write failed (logged).
    */
   private persistRegistry(): Promise<boolean> {
@@ -2602,7 +2602,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * I1, a registry that may not list every live host: each live host session it does not name is
+   * A registry that may not list every live host: each live host session it does not name is
    * accounted for from the host's own `/health` — its generation, whether it retires, what it owns
    * — and added as an entry. The completed registry; null when only a plain generation 0 lives (the
    * single-host layout); or why a live host cannot be accounted for (it does not answer, or tmux
@@ -2610,7 +2610,7 @@ export class AgentHostSupervisor implements HostDirectory {
    */
   private async accountForLiveHosts(registry: HostRegistryFile | null): Promise<HostRegistryFile | null | string> {
     const tmux = this.opts.adapters.tmux;
-    // Direct hosts are daemon children: none outlives the daemon that started it (P2.2).
+    // Direct hosts are daemon children: none outlives the daemon that started it.
     if (!tmux) return registry;
     const recorded = new Set(registry?.entries.map((entry) => entry.generation) ?? []);
     let live: number[];
@@ -2672,7 +2672,7 @@ export class AgentHostSupervisor implements HostDirectory {
 
   /**
    * A recorded host that does not answer: kill whatever is left of it and its files. False when
-   * its death could not be confirmed (I1): it is then {@link unstoppable} — killed again on the
+   * its death could not be confirmed: it is then {@link unstoppable} — killed again on the
    * health tick, and nothing that would own its chats is spawned meanwhile.
    */
   private async discardHost(generation: number): Promise<boolean> {
@@ -2688,14 +2688,14 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * P2.4 R29: boot from the registry. Every recorded host is probed and adopted in its role:
+   * Boot from the registry. Every recorded host is probed and adopted in its role:
    *   - a live `starting` host (the daemon died mid-update, after the spawn) is the primary — it
    *     booted with the foreign file of that moment; a dead one is discarded;
    *   - a live retiring host keeps retiring; the threads it released while the daemon was down,
    *     and every thread of one that is gone, are adopted by the primary;
    *   - a live primary is adopted as today (stale ⇒ the update flow);
    *   - a primary that is gone while retiring hosts live is respawned as a NEW generation whose
-   *     foreign file lists their owned sets; with none live it is respawned in place (§3.1).
+   *     foreign file lists their owned sets; with none live it is respawned in place.
    */
   private async bootFromRegistry(registry: HostRegistryFile): Promise<void> {
     const byRole = (role: AgentHostRegistryEntry["role"]): AgentHostRegistryEntry[] =>
@@ -2722,7 +2722,7 @@ export class AgentHostSupervisor implements HostDirectory {
         await this.discardHost(entry.generation);
       }
     }
-    // I5: adoptions a previous daemon started and did not see complete.
+    // Adoptions a previous daemon started and did not see complete.
     for (const threadId of registry.pendingAdoptions ?? []) toAdopt.add(threadId);
     const otherProtocol: RetiringHost[] = [];
     for (const entry of retiringEntries) {
@@ -2736,14 +2736,14 @@ export class AgentHostSupervisor implements HostDirectory {
         for (const threadId of recorded) if (!owned.has(threadId)) toAdopt.add(threadId);
         const host = this.addRetiringHost(entry.generation, probed.health, owned, since);
         this.log("log", `retiring agent host ${entry.generation} adopted: ${describeHost(probed.health)}, ${owned.size} chat(s)`);
-        // P2.6: one this daemon cannot route to is ended through the cap path once a primary is up.
+        // One this daemon cannot route to is ended through the cap path once a primary is up.
         if (probed.health.protocolVersion !== AGENT_HOST_PROTOCOL_VERSION) otherProtocol.push(host);
       } else if (probed.ok) {
         // Unretired, and the daemon died before it recorded that: a primary candidate.
         candidates.push({ generation: entry.generation, health: probed.health });
       } else if ((await this.hostProcessAlive(entry.generation)) || !(await this.discardHost(entry.generation))) {
         // Alive but silent — busy, or a tmux that cannot tell — or its kill not confirmed: one
-        // missed probe is no death (R28). It keeps its chats; the poll's patience decides.
+        // missed probe is no death. It keeps its chats; the poll's patience decides.
         const host = this.addRetiringHost(entry.generation, null, new Set(recorded), since);
         host.firstMissAt = now;
         this.unstoppable.delete(entry.generation);
@@ -2771,7 +2771,7 @@ export class AgentHostSupervisor implements HostDirectory {
         this.emit();
       }
     } else if (this.retiring.size > 0) {
-      // Never a host that reconciles every thread while retiring hosts own some (I3).
+      // Never a host that reconciles every thread while retiring hosts own some.
       if (recordedPrimary !== null) await this.discardHost(recordedPrimary);
       this.primaryGeneration = this.nextGeneration();
       this.log("warn", `the primary agent host is gone while ${this.retiring.size} retiring host(s) live; starting generation ${this.primaryGeneration}`);
@@ -2830,7 +2830,7 @@ export class AgentHostSupervisor implements HostDirectory {
     await this.discardHost(generation);
   }
 
-  /** R31: one retiring host as the Host status page lists it. */
+  /** One retiring host as the Host status page lists it. */
   private retiringStatus(host: RetiringHost): AgentHostRetiringStatus {
     const health = host.health;
     const blockers =
@@ -2937,7 +2937,7 @@ function hostHasWork(
 }
 
 /**
- * Why the §3.1 drain cannot proceed yet, as one log-ready sentence, or null
+ * Why the drain cannot proceed yet, as one log-ready sentence, or null
  * when the host is drained. A host that does not report background work
  * itself is held while the daemon's own view is still unknown: at boot the
  * supervisor adopts before the summary poll has run, and an empty view would
@@ -2964,7 +2964,7 @@ function drainBlockers(
 }
 
 /**
- * Agent goals §5.7: {@link LegacyGoalTurn} off what a host from before the
+ * {@link LegacyGoalTurn} off what a host from before the
  * goal hold answered `GET /threads/:id/thread` — `{kind: "snapshot", thread}`,
  * another version's wire data, read field-wise. `null` when it names no
  * running turn to judge (the turn settled since `/health` was read, or the
@@ -3015,7 +3015,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * The explicit launch environment of §8: the host inherits `TMPDIR`,
+ * The explicit launch environment: the host inherits `TMPDIR`,
  * `NPM_CONFIG_PREFIX`, `PATH` and `HOME` **by explicit copy**, never by
  * spreading `process.env` — the daemon's own environment holds push and
  * daemon secrets.
@@ -3033,7 +3033,7 @@ export function buildAgentHostEnv(input: {
   socketPath: string;
   /**
    * The DAEMON's own unix socket, which the host calls back on for session
-   * tools (design 2026-10-14 §1.1). Without it the host falls back to the
+   * tools. Without it the host falls back to the
    * appdir's default socket path.
    */
   daemonSocketPath?: string;

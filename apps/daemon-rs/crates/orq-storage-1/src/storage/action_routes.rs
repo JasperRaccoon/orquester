@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/storage/action-routes.ts
 //!
-//! The Storage view's guarded actions (design §4): delete, rename and download any scanned path on the host the service user may touch,
+//! The Storage view's guarded actions: delete, rename and download any scanned path on the host the service user may touch,
 //! outside the /api/fs sandbox; a delete it lacks permission for is finished as root where the host gives it passwordless sudo. Every
 //! request is re-judged by the guard against the real filesystem (a symlinked parent is judged where it points), then mirrors its /api/fs
 //! sibling: DELETE /api/fs's side effects (closing what is rooted in the tree on every delete, the workspaces notice inside the workspaces

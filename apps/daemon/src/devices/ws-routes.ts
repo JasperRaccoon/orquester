@@ -1,5 +1,5 @@
 /**
- * The devices WebSocket relay (devices spec §8): `/ws-device/:hostId/*` to the host's hub, on
+ * The devices WebSocket relay: `/ws-device/:hostId/*` to the host's hub, on
  * the desktops' model — a child context under the root @fastify/websocket, `?token=` checked after
  * the upgrade (close 1008). Viewing needs a live lease on the host; the hub proxy (`hub-proxy.ts`)
  * owns the allowlist, back-pressure and the controller handoff on the first input frame.

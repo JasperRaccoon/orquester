@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/import/scan.ts
 //!
-//! Agent profile imports: finding the skills and commands in a cloned or extracted tree (spec §6). The walk never follows a symlink
+//! Agent profile imports: finding the skills and commands in a cloned or extracted tree. The walk never follows a symlink
 //! (`lstat` and `Dirent` types only):
 //!
 //! - every directory up to [`SCAN_MAX_DEPTH`] levels below the root (skipping `.git`, `node_modules`, `__MACOSX`) that holds a

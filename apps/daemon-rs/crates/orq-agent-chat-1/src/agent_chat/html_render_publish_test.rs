@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/html-render-publish.test.ts
 //!
-//! Publishing an agent page (spec 2026-10-14 §2.1, §2.2). Image cases derived from T3 Code (MIT):
+//! Publishing an agent page. Image cases derived from T3 Code (MIT):
 //! `apps/server/src/htmlRender/HtmlRender.test.ts`.
 use super::*;
 use rt::abort::AbortController;
@@ -231,7 +231,7 @@ async fn an_image_path_swapped_for_a_symlink_after_its_realpath_was_checked_cann
     assert!(open_inside_root(&secret, &project).await.is_none());
 }
 
-/// a FIFO in an image's place never blocks the open: refused at once, not waited on (S-M2)
+/// a FIFO in an image's place never blocks the open: refused at once, not waited on
 #[rt::test]
 async fn a_fifo_in_an_images_place_never_blocks_the_open() {
     let project = temp_dir("orq-html-fifo-");

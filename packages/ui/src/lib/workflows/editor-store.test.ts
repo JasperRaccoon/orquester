@@ -339,7 +339,7 @@ function providerSnapshot(id: string, status: ProviderSnapshot["status"], slugs:
   } as unknown as ProviderSnapshot;
 }
 
-describe("editor-store: Agent Profiles (spec 2026-10-18 §5.5)", () => {
+describe("editor-store: Agent Profiles", () => {
   it("a block naming a profile the loaded list does not hold is flagged as the daemon flags it; none is checked before the list loads", async () => {
     const chain = [{ agent: "claude", model: "opus", accounts: { strategy: "least-used" } }];
     const { timers, editor } = await setup(

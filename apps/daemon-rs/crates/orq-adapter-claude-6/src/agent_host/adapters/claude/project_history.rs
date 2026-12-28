@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/project-history.ts
 //!
-//! Claude adapter: projecting the native transcript into §4.2 events.
+//! Claude adapter: projecting the native transcript into events.
 //!
 //! A resume replays **nothing** onto the message stream: the model answers from the loaded history, but not one `user` or `assistant` frame
 //! crosses `query()` first (fixtures/claude README observation 8, `replayUuids: []`). So a resumed thread's timeline is rebuilt from the
@@ -344,7 +344,7 @@ impl TurnProjection<'_> {
             }
             let blocks = content_blocks(message.content);
             // A skill dispatch with attachments and no prose sends the block as a text block of its OWN, ahead of the command block
-            // (`build_user_message`, §4.5). Per block it is a whole message and the strip keeps it; per message it is provider input beside the
+            // (`build_user_message`). Per block it is a whole message and the strip keeps it; per message it is provider input beside the
             // user's text: replayed, it would be a bubble the user never wrote, and it once hid the `/command` they typed. It is dropped exactly
             // when another text block of the same message carries text; alone, it stays as the turn's only evidence.
             let drop_block_only_text = message.role == HistoryRole::User

@@ -1,4 +1,4 @@
-// The storage action guard (design §4): which scanned paths the Storage view may
+// The storage action guard: which scanned paths the Storage view may
 // delete, rename or download. Separate from the /api/fs `fsRoot` sandbox — storage
 // actions reach the whole host — so it refuses, with a reason the UI shows:
 //

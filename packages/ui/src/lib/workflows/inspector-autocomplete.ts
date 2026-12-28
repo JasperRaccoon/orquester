@@ -1,5 +1,5 @@
 /**
- * The inspector's template autocompletion (workflows spec §3.3, §7.2): what a
+ * The inspector's template autocompletion: what a
  * `{{ … }}` can read at the caret, and the saved-prompt `{variables}` an agent
  * prompt takes.
  *
@@ -9,7 +9,7 @@
  * The scope — the blocks upstream of the one being edited, the triggers, the
  * secret names, whether a loop runs it again — comes from `completionScopeFor`.
  *
- * `loop.pass` / `loop.feedback` (spec 2026-11-10 §7.2) are offered inside a
+ * `loop.pass` / `loop.feedback` are offered inside a
  * loop's body once `loop` is an expression root of this build (until then the
  * validator would refuse them, so they are not suggested).
  */
@@ -77,7 +77,7 @@ function inputOptions(scope: CompletionScope): CompletionOption[] {
   return (scope.inputs ?? []).map((decl) => prop(decl.name, decl.required ? `${decl.type}, required` : decl.type, decl.description));
 }
 
-/** What a block's `output` is known to hold (spec §3.2). */
+/** What a block's `output` is known to hold. */
 export const KNOWN_OUTPUT_FIELDS: Partial<Record<WorkflowNodeType, readonly string[]>> = {
   "trigger.manual": ["kind", "input"],
   "trigger.schedule": ["kind", "firedAt", "scheduledFor"],

@@ -1,5 +1,5 @@
-// Automated workflows — keeping secret values out of the agent block's persisted state (spec §5.7,
-// §5.8).
+// Automated workflows — keeping secret values out of the agent block's
+// persisted state.
 //
 // An agent block's prompt may carry `{{ secrets.X }}`, and the block persists what it is about to
 // send (its template, its prompt, the pending input, the command body) in its `WaitingOn` BEFORE the

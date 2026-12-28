@@ -1,5 +1,5 @@
 /**
- * The fold snapshot, `threads/<id>/state.json` (thread-index spec, A2): a
+ * The fold snapshot, `threads/<id>/state.json`: a
  * cache of the folded state as of one `seq`, so a cold load folds only the
  * log's tail. A cache, never an authority — anything wrong with the file loads
  * as `null` and the caller folds the log from the top.

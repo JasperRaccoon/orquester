@@ -17,7 +17,7 @@ import {
 import type { GraphEdge } from "./graph.ts";
 import { knowledgeScope } from "./visibility.ts";
 
-// The phase 2 spec's contradiction rules over a hand-built concept graph (edges carry the
+// The contradiction rules over a hand-built concept graph (edges carry the
 // `context` attribute concept merges keep): either direction, both entries visible, the edge's
 // context as the note, pair checks confirming or overriding.
 

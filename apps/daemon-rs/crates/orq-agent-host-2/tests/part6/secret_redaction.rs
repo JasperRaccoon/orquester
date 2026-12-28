@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/session-tools/secret-redaction.test.ts
 //!
-//! `request_secret` end to end (design 2026-10-14 §5 "Secrets"): the value reaches the requesting call, and nothing the host persists or serves.
+//! `request_secret` end to end: the value reaches the requesting call, and nothing the host persists or serves.
 //!
 //! The daemon's real tool (the catalog's, through the executor) answers a call through the host's real session-tools service; each provider's REAL
 //! normaliser then reports that result the way its protocol carries it (Claude's `tool_result`, Codex's `mcpToolCall` item, Grok's ACP

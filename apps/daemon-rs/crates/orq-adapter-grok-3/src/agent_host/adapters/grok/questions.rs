@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/questions.ts
 //!
-//! Grok adapter: `_x.ai/ask_user_question` answers (spec §4.5 Grok, §4.3). Ported from T3 Code (MIT):
+//! Grok adapter: `_x.ai/ask_user_question` answers. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/acp/XAiAcpExtension.ts:119-200`.
 //!
 //! The answer envelope is keyed **by question TEXT**, not by id, and on this CLI that is the only rule that *can* work, because the question
@@ -14,7 +14,6 @@
 //! `{outcome:{outcome}}`.
 use indexmap::IndexMap;
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::XaiAskUserQuestionParams;
-pub use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::XaiAskUserQuestionResponseAcceptedAnnotations as XaiAnswerAnnotation;
 use rt::{json, str16};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -36,6 +35,15 @@ pub struct XaiAnswerEnvelope {
     /// By question text; absent when no question has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotations: Option<IndexMap<String, XaiAnswerAnnotation>>,
+}
+
+/// One question's entry in [`XaiAnswerEnvelope::annotations`].
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct XaiAnswerAnnotation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 /// A string, or an array of strings, trimmed, blanks dropped.

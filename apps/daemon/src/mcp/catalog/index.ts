@@ -1,29 +1,29 @@
 /**
- * The Orquester tool catalog (unified MCP design 2026-10-15 §3.1, §4): every tool defined once,
- * in catalog order — one import per family module, written once by Task 2 and never edited by the
- * family tasks (plan "Shared files"). The external `/mcp` server is generated from
- * `catalogFor("external")`, the in-chat `orquester` server from `catalogFor("chat")`; the executor
- * (`../executor.ts`) is the only caller of a tool's `run`.
+ * The Orquester tool catalog: every tool defined once, in catalog
+ * order — one import per family module, and nothing else. The
+ * external `/mcp` server is generated from `catalogFor("external")`,
+ * the in-chat `orquester` server from `catalogFor("chat")`; the
+ * executor (`../executor.ts`) is the only caller of a tool's `run`.
  *
  * The agent host loads this module statically: everything reachable from it must be pure (types,
  * zod, `@orquester/*` contracts, the `DaemonApi`-only tool helpers).
  */
 
 import { agentProfileFamily } from "../tools/agent-profile.ts";
-// boxes: temporary boxes for agent chats (Ephemeral AI VMs spec §13).
+// boxes: temporary boxes for agent chats.
 import { boxesFamily } from "../tools/boxes.ts";
 import { catalogFamily } from "../tools/catalog.ts";
 import { desktopsFamily } from "../tools/desktops.ts";
-// Device simulators plugin: iOS simulators and Android emulators for agent chats (devices spec §9).
+// Device simulators plugin: iOS simulators and Android emulators for agent chats.
 import { devicesFamily } from "../tools/devices.ts";
 import { filesFamily } from "../tools/files.ts";
 import { gitFamily } from "../tools/git.ts";
-// GPT Image plugin: generate_image for agent chats (GPT Image design 2026-11-10 §6).
+// GPT Image plugin: generate_image for agent chats.
 import { imagesFamily } from "../tools/images.ts";
-// Knowledge Graph plugin: the shared knowledge base for agent chats (its spec, "Agent tools").
+// Knowledge Graph plugin: the shared knowledge base for agent chats.
 import { knowledgeFamily } from "../tools/knowledge.ts";
 import { lineageFamily } from "../tools/lineage.ts";
-// The owner's tailnet and paired machines: list_machines (tailnet machines spec 2026-11-22 §4.1.8).
+// The owner's tailnet and paired machines: list_machines.
 import { machinesFamily } from "../tools/machines.ts";
 import { messagesFamily } from "../tools/messages.ts";
 import { notifyFamily } from "../tools/notify.ts";
@@ -36,9 +36,9 @@ import { secretFilesFamily } from "../tools/secret-files.ts";
 import { secretRunsFamily } from "../tools/secret-runs.ts";
 import { secretsFamily } from "../tools/secrets.ts";
 import { sessionsFamily } from "../tools/sessions.ts";
-// Workflow steps with outcomes/outputs: report_step_result, chat-only (spec 2026-11-10 §5.2).
+// Workflow steps with outcomes/outputs: report_step_result, chat-only.
 import { stepReportFamily } from "../tools/step-report.ts";
-// Tailnet previews: share_preview / unshare_preview for agent chats (tailnet machines spec 2026-11-22 §4.7.4).
+// Tailnet previews: share_preview / unshare_preview for agent chats.
 import { tailnetFamily } from "../tools/tailnet.ts";
 import { todosFamily } from "../tools/todos.ts";
 import { usageFamily } from "../tools/usage.ts";
@@ -47,7 +47,7 @@ import { watchFamily } from "../tools/watch.ts";
 import { workflowsFamily } from "../tools/workflows.ts";
 import type { AnyOrquesterTool, Audience } from "./contract.ts";
 
-/** `^[a-z][a-z0-9_]{0,47}$` (spec §4.3). */
+/** `^[a-z][a-z0-9_]{0,47}$`. */
 const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,47}$/;
 
 /** Build the ordered catalog; throws on a bad or duplicate name. */

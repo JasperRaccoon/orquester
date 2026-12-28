@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — the on-disk profile store (spec §4.4). Every profile is one directory under
+ * Agent Profiles — the on-disk profile store. Every profile is one directory under
  * `sessionProfileSourcesDir(appdir)` laid out as `layout.ts` describes; this is the ONLY writer.
  *
  * - Concurrency: one optimistic `revision` per profile (the manifest's counter, a decimal string
@@ -454,7 +454,7 @@ export class SessionProfileStore {
     return file !== null && Object.hasOwn(file.profiles, profileId) ? file.profiles[profileId]!.name : undefined;
   }
 
-  /** A plugin item's cache slot: where the plugin flow puts its files (spec §4.5). */
+  /** A plugin item's cache slot: where the plugin flow puts its files. */
   pluginCacheDir(profileId: string, itemId: string): string {
     return this.layout(profileId).pluginCacheDir(itemId);
   }
@@ -580,7 +580,7 @@ export class SessionProfileStore {
       if (isManaged(file.manifest)) throw errors.notFound(profileId);
       if (String(file.manifest.revision) !== revision) throw errors.conflict();
       // Its name first (kept for good): a chat of this profile falls back to Global at its next
-      // start, maybe after a restart, with a notice that names the profile (spec §5.6).
+      // start, maybe after a restart, with a notice that names the profile.
       await this.queue.run(DELETED, () => this.recordDeleted(profileId, file.manifest.name));
       options.precondition?.();
       const trash = join(this.root, `.trash-${profileId}-${randomUUID()}`);
@@ -691,7 +691,7 @@ export class SessionProfileStore {
   }
 
   // -------------------------------------------------------------------------
-  // Imports, copies, plugins, export (spec §4.5)
+  // Imports, copies, plugins, export
   // -------------------------------------------------------------------------
 
   /**

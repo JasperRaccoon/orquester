@@ -174,7 +174,7 @@ describe("deriveRunOverlay", () => {
   });
 });
 
-describe("deriveRunOverlay: agent outcomes (spec 2026-11-10 §5)", () => {
+describe("deriveRunOverlay: agent outcomes", () => {
   const outcomes = [{ id: "approved", label: "Approved" }, { id: "changes_requested" }];
   const graph = workflow(
     [node("t", "trigger.manual"), node("r", "agent", { outcomes }), node("s", "stop"), node("f", "stop")],

@@ -1,7 +1,7 @@
 // The Knowledge view (the Knowledge Graph plugin): the server's knowledge graphs,
 // shown over the main area whatever project (or none) is open. One graph at a
-// time, picked in the toolbar's graph selector (multiple graphs spec, "Knowledge
-// tab"); everything else — the concept graph first, with List and (where the
+// time, picked in the toolbar's graph selector;
+// everything else — the concept graph first, with List and (where the
 // daemon serves them) Insights toggles, a side panel for the selected entry or
 // concept, the status bar at the bottom — is that graph's.
 // MainView lazy-loads this module, and the graph canvas (Cytoscape) loads with

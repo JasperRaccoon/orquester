@@ -1,7 +1,7 @@
 /**
- * Agent tools — the daemon's `agent-tools.json` (unified MCP design 2026-10-15 §9.6, §7.6): the
- * approval grants. Every chat tool is on in every chat; there are no toolset switches to store
- * (an older build's are kept in the file verbatim and never read, `@orquester/config`).
+ * Agent tools — the daemon's `agent-tools.json`: the approval grants. Every chat tool is on in
+ * every chat; there are no toolset switches to store (an older build's are kept in the file
+ * verbatim and never read, `@orquester/config`).
  *
  * The durability model of `saved-prompts.ts`:
  * - in-memory state mirrored to the file with an atomic tmp+rename write (0600); writes are
@@ -14,7 +14,7 @@
  * - whatever the file holds that this build does not know is written back verbatim
  *   (`@orquester/config`'s tolerant parse/serialize).
  *
- * Grants (§7.6, MUST 8): honoured only for `full-access`, non workflow-owned callers
+ * Grants: honoured only for `full-access`, non workflow-owned callers
  * (`findGrant`), stamped `lastUsedAt` on use; a chat's grants are deleted with its thread; a
  * project grant whose project is missing is dropped only after REPEATED misses over time
  * ({@link PROJECT_GRANT_PRUNE_MISSES} checks spanning {@link PROJECT_GRANT_PRUNE_AFTER_MS}, counted by
@@ -227,7 +227,7 @@ export class AgentToolsService {
   }
 
   // -------------------------------------------------------------------------
-  // Grants (§7.6)
+  // Grants
   // -------------------------------------------------------------------------
 
   /** The grant covering a gated call, or null (config `findGrant`); a hit is stamped `lastUsedAt`. */
@@ -296,9 +296,9 @@ export class AgentToolsService {
   }
 
   /**
-   * Add `workflowId` to the chat's `workflows` grant `grantId` (§7.6) — only when `grantId` IS that
+   * Add `workflowId` to the chat's `workflows` grant `grantId` — only when `grantId` IS that
    * chat's `workflows` chat grant in that project. Returns the grant id, or null (a no-op): there is
-   * no fallback to "the chat's grant" (ruling: approving once never widens a standing grant).
+   * no fallback to "the chat's grant" (approving once never widens a standing grant).
    */
   recordWorkflowInGrant(input: { threadId: string; callerProjectPath: string; workflowId: string; grantId: string }): string | null {
     const grant = this.state.grants.find(

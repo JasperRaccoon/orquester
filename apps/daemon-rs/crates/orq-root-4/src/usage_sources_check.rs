@@ -104,7 +104,7 @@ async fn codex_falls_back_to_the_rollout_logs() {
     home.write(".codex/auth.json", json!({ "OPENAI_API_KEY": "sk-x" }).to_string());
     assert_eq!(codex(&home, None).await, None, "api-key mode");
 
-    // REGRESSION (F8): auth.json missing (or no access_token) must NOT return null: usage rendered purely from rollout token_count
+    // REGRESSION: auth.json missing (or no access_token) must NOT return null: usage rendered purely from rollout token_count
     // events must still fall back to the log-scrape reading.
     let no_auth = temp_dir("usage-codex-noauth-");
     set_time(&no_auth.write(&format!("{day}/rollout-2026-07-07T06-00-00-cccc.jsonl"), &count), now() - 3_600_000);

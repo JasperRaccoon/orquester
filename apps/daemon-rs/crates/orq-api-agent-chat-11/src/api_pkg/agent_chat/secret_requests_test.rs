@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/secret-requests.test.ts
 //!
-//! `request_secret` results without their value (design 2026-10-14 §5 "Secrets"): the structural strip, wherever a provider
+//! `request_secret` results without their value: the structural strip, wherever a provider
 //! keeps the result.
 use orq_api_1::api_pkg::agent_chat::session_tools::{SESSION_TOOL_REFERENCE_KEYS, project_session_tool_data};
 use orq_api_agent_chat_8::api_pkg::agent_chat::slim::slim_activity_payload;

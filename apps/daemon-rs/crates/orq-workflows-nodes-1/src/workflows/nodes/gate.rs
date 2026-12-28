@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/gate.ts
 //!
-//! The Gate block (spec 2026-11-10 §6). It pauses the run for a decision between named choices; each choice is an output handle
+//! The Gate block. It pauses the run for a decision between named choices; each choice is an output handle
 //! `choice:<id>`.
 //!
 //! Opening renders the question and details, stores the gate's record (`PersistedRun.gates`, through the engine's gate host) and
@@ -223,7 +223,7 @@ impl GateRun {
             WorkflowGateDecider::Other(decider) => (json::from_ref(&decider["kind"]).unwrap_or_default(), None),
         };
         let who = if test {
-            // A test run's gate is the editor's to answer (§7.5): no agent, no launcher, no push.
+            // A test run's gate is the editor's to answer: no agent, no launcher, no push.
             if kind != WorkflowGateDeciderKind::Human {
                 warnings.push("A test run's gate is answered in the editor: its agent decider is not asked.".into());
             }
@@ -273,7 +273,7 @@ impl GateRun {
             root_run_id: (root != ctx.run_id).then_some(root),
             node_id: ctx.node.id.clone(),
             node_name: ctx.node.name.clone(),
-            // A loop's later pass asks again with a gate of its own (spec 2026-11-10 §7.2).
+            // A loop's later pass asks again with a gate of its own.
             pass: ctx.r#loop.as_ref().map(|own| own.pass),
             source: WorkflowGateSource::Gate,
             question: question.text,
@@ -472,7 +472,7 @@ impl GateRun {
         match result {
             NodeResult::Succeeded { .. } => {
                 if self.extras.borrow().reminders.unwrap_or(0) < 1 {
-                    // One reminder in the same chat (§6.3), persisted before it is sent.
+                    // One reminder in the same chat, persisted before it is sent.
                     let rest = GateExtras { agent: None, turn_ended: None, ..self.extras.take() };
                     self.extras.replace(GateExtras { reminders: Some(1), ..rest });
                     return self.persist_extras().await;

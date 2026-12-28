@@ -1,7 +1,7 @@
 /**
- * The secret-files sync engine (spec docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md
- * §3–§6): one vault per (workspace, repoKey), the per-clone file states of §4, the automatic copy /
- * update actions, Push / Reset, the setup scan, the watchers and the reconcile pass.
+ * The secret-files sync engine: one vault per (workspace, repoKey),
+ * the per-clone file states, the automatic copy / update actions,
+ * Push / Reset, the setup scan, the watchers and the reconcile pass.
  *
  * Invariants:
  *
@@ -225,11 +225,11 @@ export interface SecretFilesServiceOptions {
   now?: () => Date;
   realpath?: (path: string) => Promise<string>;
   logger?: SecretFilesLogger;
-  /** Per-clone watcher debounce (spec §5: 500 ms). */
+  /** Per-clone watcher debounce (500 ms). */
   debounceMs?: number;
   /** Debounce of the reconcile a projects listing asks for. */
   listDebounceMs?: number;
-  /** The safety-net reconcile interval (spec §5: 5 minutes). */
+  /** The safety-net reconcile interval (5 minutes). */
   intervalMs?: number;
 }
 
@@ -294,7 +294,7 @@ function updatedByOf(actor: SecretFilesActor, projectName: string): SecretFileUp
 }
 
 // ---------------------------------------------------------------------------
-// States (spec §4)
+// States
 // ---------------------------------------------------------------------------
 
 /** One managed file in one clone, as last evaluated. `sha256`/`mode` are host-only. */
@@ -311,7 +311,7 @@ export function sha256Of(content: Uint8Array): string {
 }
 
 /**
- * The §4 state of one clone file: `read` is the clone's copy (already known not to be tracked),
+ * The state of one clone file: `read` is the clone's copy (already known not to be tracked),
  * `baselineId` the vault version that clone last had. A missing file whose directory is gone is
  * `missing-dir` whether or not it had a baseline (nothing can be restored there).
  */
@@ -498,7 +498,7 @@ interface RefreshOptions {
   /** Re-run the candidate scan / tracked check for every clone (else only for clones without one). */
   scan: boolean;
   git: boolean;
-  /** Apply §4's automatic actions (only while enabled and writable). */
+  /** Apply the automatic actions (only while enabled and writable). */
   auto: boolean;
 }
 
@@ -1433,7 +1433,7 @@ export class SecretFilesService {
       })
     );
 
-    // §4's automatic actions — only while on; re-checked before every write, so turning the plugin
+    // The automatic actions — only while on; re-checked before every write, so turning the plugin
     // off (or stopping) during a pass stops it there.
     const live = () => this.enabled && !this.stopped;
     const changes: Array<{ clonePath: string; entries: Array<{ path: string; versionId: string }> }> = [];
@@ -1668,7 +1668,7 @@ export class SecretFilesService {
     return promise;
   }
 
-  // -- internals: watchers (spec §5) -------------------------------------------
+  // -- internals: watchers -------------------------------------------
 
   /**
    * Bring a vault's watches in line with its clones and files (`only`: that clone's alone). A watch

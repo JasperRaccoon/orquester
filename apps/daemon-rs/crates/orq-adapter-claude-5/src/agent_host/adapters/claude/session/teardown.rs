@@ -22,11 +22,11 @@ pub struct ClaudeTeardownInput {
 }
 
 impl ClaudeSession {
-    /// §3.1: a dead child never leaves a running turn. Pending requests are settled **before** the process is signalled (§4.1 "settle before
-    /// interrupt"), then every live task is closed `stopped`, then the turn is settled, and `session.exited` is the very last event.
+    /// A dead child never leaves a running turn. Pending requests are settled **before** the process is signalled,
+    /// then every live task is closed `stopped`, then the turn is settled, and `session.exited` is the very last event.
     ///
-    /// ONE teardown per session, and every caller waits for all of it: a second call joins the first. Teardown awaits the goal reads in flight
-    /// (goals §6.1.4), so between `closed` and `session.exited` there is time, and a replacement session started in that gap had the old
+    /// ONE teardown per session, and every caller waits for all of it: a second call joins the first. Teardown awaits the goal reads in flight,
+    /// so between `closed` and `session.exited` there is time, and a replacement session started in that gap had the old
     /// `session.exited` land after its own events (the host unbound a live thread on it) and the old `on_closed` overwrite the new start record.
     /// [`Self::until_closed`] is how the adapter waits the gap out before it starts anything.
     pub fn teardown(self: &Rc<Self>, input: ClaudeTeardownInput) -> Promise<()> {
@@ -87,11 +87,11 @@ impl ClaudeSession {
             }
         });
 
-        // A goal met at the turn end that just settled is only in the transcript; a stop right behind that `result` must not lose it (goals
-        // §6.1.4). Bounded, after the turn's own events.
+        // A goal met at the turn end that just settled is only in the transcript; a stop right behind that `result` must not lose it.
+        // Bounded, after the turn's own events.
         self.settle_goal_work().await;
         // The background work a `waiting-background` goal waited on dies with this process, and a throttled `progress` has no timer left to flush
-        // it (goals §6): both go out now, still before `session.exited`.
+        // it: both go out now, still before `session.exited`.
         self.emit(self.normalizer.goal_at_session_end());
         self.goal_output_open.set(false);
 

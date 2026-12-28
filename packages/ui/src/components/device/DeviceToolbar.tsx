@@ -1,5 +1,5 @@
 /**
- * The Device panel's controls (spec §10.1): a compact vertical rail beside the device with its
+ * The Device panel's controls: a compact vertical rail beside the device with its
  * tooltips on the left (t3code's `DeviceControlsRail`), or a bottom bar on a phone. Every disabled
  * control says why in its tooltip. Fold controls appear for Android foldables. More holds Restart
  * app (the daemon's user action), Copy device key, Release and Power off.

@@ -1,5 +1,5 @@
 /**
- * Catalog family `boxes` (Ephemeral AI VMs spec §13): temporary cloud machines an agent chat rents
+ * Catalog family `boxes`: temporary cloud machines an agent chat rents
  * for a task — `create_box`, `list_boxes`, `box_exec`, `box_exec_output`, `box_upload`,
  * `box_download`, `box_forward_port`, `destroy_box` — and lending it logins (`box_lend_accounts`,
  * `box_return_accounts`). Chat-only (like `request_secret`): external MCP clients do not get them;
@@ -16,24 +16,24 @@
  *   "Use your machine" card (same family, same rules, never grantable) naming the machine; the
  *   approved machine is lent to the chat until its time limit, `destroy_box` or the chat closing,
  *   then given back (never destroyed). It is used only when asked for by provider, or when no
- *   rented provider rents the kind. Machines (tailnet machines spec 2026-11-22 §4.1): the daemon
+ *   rented provider rents the kind. Machines: the daemon
  *   offers an agent only machines it may run commands on (a Hidden one is unknown to it), a machine
  *   the owner set to Free use with Commands and SSH on is lent without a card, and `list_boxes`
  *   shows an owner's machine only while the daemon lists it to the chat.
  * - **Ownership** is the daemon's: the temporary-box routes and the `DaemonApi` box operations reach
  *   only the calling chat's own boxes (`boxes/temporary/tools.ts`).
  * - **Nothing is copied into a box**: the agent moves what it needs itself — over plain `ssh`, `scp`
- *   and `rsync` with the box's `orq-<name>` alias (agent SSH, spec 2026-11-22 §4.3: `create_box`
+ *   and `rsync` with the box's `orq-<name>` alias (agent SSH: `create_box`
  *   and `list_boxes` return `ssh_alias` and the exact `ssh_command`; the daemon tunnels it through
  *   its connection to the box, `boxes/agent-ssh/`), or with `box_upload` / `box_download`
  *   (streamed by the daemon, never through JSON; paths inside the chat's project, spelled as host
  *   paths, whose files are in the project's own box for a box project), which stay available.
- * - **Lending** (spec docs/superpowers/specs/2026-11-03-lend-accounts-to-boxes-design.md §8, §9):
- *   `box_lend_accounts` uses subscription quota and exposes tokens to the box, so it opens a `spend`
- *   card like `create_box`. The accounts, box and minutes are resolved BEFORE the card and pinned;
- *   no token ever passes through this module.
+ * - **Lending**: `box_lend_accounts` uses subscription quota and
+ *   exposes tokens to the box, so it opens a `spend` card like
+ *   `create_box`. The accounts, box and minutes are resolved BEFORE
+ *   the card and pinned; no token ever passes through this module.
  *
- * Everything goes through `DaemonApi` (D-1): this module imports types and pure contracts only.
+ * Everything goes through `DaemonApi`: this module imports types and pure contracts only.
  */
 
 import { z } from "zod";
@@ -348,7 +348,7 @@ export function byoMachineCard(plan: BoxPlan, purpose: string, unattended: boole
   return { title: `Use your machine: ${plan.size.label}`, scopeLabel: "Runs on your own machine", sections, pins: planPins(plan), ungrantable: true };
 }
 
-/** The card (spec §13.2): what is rented, what it costs per hour and at worst. */
+/** The card: what is rented, what it costs per hour and at worst. */
 export function boxCard(plan: BoxPlan, purpose: string, unattended: boolean): ApprovalPreview {
   if (plan.provider.id === BYO_PROVIDER_ID) return byoMachineCard(plan, purpose, unattended);
   const worst = plan.hourlyUsd !== null ? (plan.hourlyUsd * plan.lifetimeMinutes) / 60 : null;
@@ -392,7 +392,7 @@ function planPins(plan: BoxPlan): Record<string, string> {
 }
 
 /**
- * Machines (tailnet machines spec §4.1.3): whether the plan borrows one of the owner's machines that
+ * Machines: whether the plan borrows one of the owner's machines that
  * is Free use with Commands and SSH on — then no card is shown. Asked of the daemon with the chat's
  * principal: a machine it does not list (Hidden, or unknown) or a failed read means a card (fail closed).
  */
@@ -532,7 +532,7 @@ const listBoxes = defineTool({
     if (lends.status >= 400) throw daemonError(lends);
     let listed = noRental ? [] : (boxes.body as TemporaryBoxesResponse).boxes;
     if (listed.some((box) => box.provider === BYO_PROVIDER_ID)) {
-      // Machines (tailnet machines spec §4.1.3): an owner's machine shows only while the daemon lists
+      // Machines: an owner's machine shows only while the daemon lists
       // it to this chat (never a Hidden one); a failed read shows none of them.
       const machines = await api.request("GET", machineRoutes.list);
       const visible = new Set(machines.status < 400 ? (machines.body as MachinesResponse).machines.map((machine) => machine.boxId) : []);
@@ -761,7 +761,7 @@ async function defaultLendBox(api: DaemonApi, caller: ThreadCaller): Promise<str
   throw new ToolError("LEND_NO_BOX", `This chat has several VMs: pass box_id (${live.map((box) => box.id).join(", ")}).`);
 }
 
-/** The card (spec §9): what is lent, to what, until when, and what approving exposes. */
+/** The card: what is lent, to what, until when, and what approving exposes. */
 function lendCard(boxId: string, plan: LendAccountsPreviewResponse, purpose: string, caller: ThreadCaller, now: number): ApprovalPreview {
   const count = plan.accounts.length;
   const sections: ApprovalPreviewSection[] = [
@@ -943,7 +943,7 @@ export interface BoxAccountExposure {
 /**
  * A chat using an account makes `token.get` answer for it on that box, so a process there could get
  * and renew its token. The box this chat would newly open to `accountId`, or null: on the host, the
- * box already uses it, or the System login (a box chat refuses it, spec §7).
+ * box already uses it, or the System login (a box chat refuses it).
  */
 export function exposedBox(api: DaemonApi, target: { projectPath: string; threadId?: string }, accountId: string | undefined): DaemonChatBox | null {
   if (accountId === undefined || accountId === "" || accountId === SYSTEM_ACCOUNT_ID) return null;

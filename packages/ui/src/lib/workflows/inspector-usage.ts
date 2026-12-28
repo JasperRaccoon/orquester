@@ -1,5 +1,5 @@
 /**
- * The agent inspector's account list (workflows spec §5.2, §7.2): each managed
+ * The agent inspector's account list: each managed
  * account of a chain entry's family — and the System login — with the usage
  * windows the Settings usage overview reads, joined by account id, so the
  * account policy editor shows live 5h / weekly / scoped bars beside the

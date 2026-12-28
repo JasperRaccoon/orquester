@@ -22,7 +22,7 @@ const FLUSH_EVERY: usize = 64;
 
 /// Chunks a save waits to embed (~0.1 s each on two CPU threads); the rest are embedded after it returns.
 pub const SYNC_EMBED_CHUNKS: usize = 12;
-/// The longest a save waits for those embeddings (spec: a save returns within about 2 s). The first one after a start also loads the model;
+/// The longest a save waits for those embeddings (a save returns within about 2 s). The first one after a start also loads the model;
 /// whatever is not done by then finishes in the background, and the entry is searchable by text meanwhile.
 pub const SYNC_EMBED_WAIT_MS: i64 = 1_200;
 
@@ -42,7 +42,7 @@ impl From<&KnowledgeEntry> for VectorEntryText {
     }
 }
 
-/// The vector cache key of an entry (retrieval spec, "Contextual chunks"): the sha256 of its embedding header and body, so a title, author,
+/// The vector cache key of an entry: the sha256 of its embedding header and body, so a title, author,
 /// handle or kind edit re-embeds and a relabel never does.
 fn vector_cache_key(header: &str, body: &str) -> String {
     crypto::sha256().update(header).update("\0").update(body).digest_hex()
@@ -91,7 +91,7 @@ pub struct InProcessVectorIndexOptions {
     pub logger: Option<Rc<dyn KnowledgeLogger>>,
 }
 
-/// The in-process [`KnowledgeVectorIndex`] (retrieval spec, "The vector index port"): every entry's chunk vectors in memory, filled from the
+/// The in-process [`KnowledgeVectorIndex`]: every entry's chunk vectors in memory, filled from the
 /// on-disk `VectorCache` and by an embed queue (saves first, then a once-per-model backfill), scored brute force. Each chunk is embedded as a
 /// passage with its entry's context header; queries are embedded as queries.
 ///

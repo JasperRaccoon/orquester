@@ -1,9 +1,9 @@
 /**
- * The chat transport's daemon half (unified MCP design 2026-10-15 §9.4, §12.1, spec §14.2.5): the
- * socket-only manifest route — every chat tool for every chat, none always-Admin for a
- * workflow-owned one — the daemon-pointing reads behind its deny list (fail closed), and the
- * pushes to the host (a refused launch's manifest once its denials are known; a refresh of every
- * open chat).
+ * The chat transport's daemon half: the socket-only manifest route —
+ * every chat tool for every chat, none always-Admin for a
+ * workflow-owned one — the daemon-pointing reads behind its deny list
+ * (fail closed), and the pushes to the host (a refused launch's
+ * manifest once its denials are known; a refresh of every open chat).
  */
 
 import assert from "node:assert/strict";
@@ -60,7 +60,7 @@ function rig(over: Partial<SessionToolsRefreshDeps> = {}) {
     ...over
   };
   api.on("GET", "/api/sessions", { status: 200, body: [chatSummary({ id: "claude-1" }), chatSummary({ id: "codex-1", refId: "codex" })] });
-  // A daemon without the detection (Task 11 not merged): Fastify's own route-miss 404.
+  // A daemon without the detection (an older one): Fastify's own route-miss 404.
   api.on("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { status: 404, body: ROUTE_MISS });
   const refresher = new SessionToolsRefresher(deps);
   return { api, pushed, warnings, refresher, setHostAnswer: (answer: SessionToolsRefreshResponse["applied"] | null) => (hostAnswer = answer) };
@@ -86,7 +86,7 @@ test("the manifest: every chat tool, for any agent with nothing configured; its 
   assert.doesNotMatch(manifest.instructions, /request_toolset|Off at chat start/);
   assert.equal(manifest.toolsets, undefined);
   assert.equal(await r.refresher.manifest("nobody"), null);
-  // Owned by a workflow run: no always-Admin tool advertised (§5.4).
+  // Owned by a workflow run: no always-Admin tool advertised.
   r.api.on("GET", "/api/sessions", { status: 200, body: [chatSummary({ id: "claude-1", owner: { kind: "workflow", workflowId: "wf", runId: "r" } } as Partial<SessionSummary>)] });
   assert.deepEqual((await manifestOf(r, "claude-1")).tools, ["list_sessions", "list_workflows", "update_todos"]);
   // Unreadable: fail closed (treated as owned).
@@ -128,7 +128,7 @@ test("only a route-miss 404 means \"no detection\"; a 404 with our own code is a
   assert.deepEqual(await r.refresher.daemonPointing(), []);
 });
 
-test("Task 11's own refusals (its {error: {code}} envelope: a 404, a 400 for a projectPath outside the workspaces root) are failed reads: the last good list, else unavailable (503)", async () => {
+test("the route's own refusals (its {error: {code}} envelope: a 404, a 400 for a projectPath outside the workspaces root) are failed reads: the last good list, else unavailable (503)", async () => {
   const t11NotFound = { status: 404, body: { error: { code: "AGENT_NOT_FOUND", message: "x" } } };
   const t11Outside = { status: 400, body: { error: { code: "INVALID_REQUEST", message: "projectPath is not a project under the workspaces root." } } };
   for (const answer of [t11NotFound, t11Outside]) {

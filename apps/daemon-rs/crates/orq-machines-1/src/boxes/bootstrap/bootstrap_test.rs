@@ -680,7 +680,7 @@ fn the_windows_pairing_script_is_one_ascii_statement() {
     refused(byo_windows_pairing_command("https://orq.example.com/x';Stop-Computer;'"), "characters");
 }
 
-// Pairing over SSH: probes, fixes and OOM protection (tailnet machines spec §4.2.5, §4.9)
+// Pairing over SSH: probes, fixes and OOM protection
 
 /// Root on a sandboxed machine: `sudo` runs only the commands the fixes use, with `/etc` and `/proc` paths moved under `<dir>/root`, and refuses
 /// everything when `allow` is false. `systemctl` and `loginctl` answer as Ubuntu 24.04 with systemd 255 would (user manager pid 4444 at 100,

@@ -36,7 +36,7 @@ test("every adapter binds its account home through its own variable", () => {
     });
     assert.equal(env[variable], "/var/lib/orquester/daemon/agent-accounts/x/home");
   }
-  // Claude binds CLAUDE_CONFIG_DIR and must NOT move HOME (§4.5).
+  // Claude binds CLAUDE_CONFIG_DIR and must NOT move HOME.
   const claude = buildProviderEnv({
     adapter: "claude",
     ...base,

@@ -1,5 +1,5 @@
 /**
- * What the owner sees of accounts lent to boxes (lending spec 2026-11-03 §9): a box's "Lent logins"
+ * What the owner sees of accounts lent to boxes: a box's "Lent logins"
  * rows, and the chip on an account in Settings. No React, no store.
  */
 

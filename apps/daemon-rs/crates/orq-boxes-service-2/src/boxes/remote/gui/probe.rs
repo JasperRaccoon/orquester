@@ -70,7 +70,7 @@ pub struct VoxlLibrary {
     pub rpm: &'static [&'static str],
 }
 
-/// voxl's runtime libraries (spec 2026-11-10 §5: the host's voxl binary runs in the VM when they are there; its direct `NEEDED` entries beside libc),
+/// voxl's runtime libraries (the host's voxl binary runs in the VM when they are there; its direct `NEEDED` entries beside libc),
 /// with their packages. Optional like sound: a VM without them streams with RFB.
 pub const VOXL_LIBRARIES: &[VoxlLibrary] = &[
     VoxlLibrary { soname: "libx264.so.164", apt: "libx264-164", rpm: &["x264-libs"] },

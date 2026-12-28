@@ -1,5 +1,5 @@
 /**
- * The provider-session binding — `threads/<id>/binding.json` (spec §3.3, §4.1).
+ * The provider-session binding — `threads/<id>/binding.json`.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/persistence/ProviderSessionRuntime.ts` (the
@@ -12,7 +12,7 @@
  * projection. {@link mergeSessionBinding} merges fields individually, so a
  * status change that omits the cursor cannot erase the provider conversation.
  *
- * Rollback boundary (§8): a missing or undecodable `binding.json` means "use
+ * Rollback boundary: a missing or undecodable `binding.json` means "use
  * the head's cursor". An older host that never writes one still reads a head
  * written by a newer one, and a newer host reads a thread that has no binding.
  */

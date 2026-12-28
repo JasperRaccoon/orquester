@@ -1,5 +1,5 @@
 /**
- * The provider-session binding's merge contract (§3.3, §4.1).
+ * The provider-session binding's merge contract.
  *
  * The whole point of the file is that a write which says nothing about the
  * cursor cannot erase it, so that is what most of this asserts.
@@ -40,7 +40,7 @@ const merge = (
     now: "2026-09-22T01:00:00.000Z"
   });
 
-describe("mergeSessionBinding (§3.3)", () => {
+describe("mergeSessionBinding", () => {
   it("an omitted field is UNCHANGED — the rule the cursor exists for", () => {
     const next = merge(base(), { status: "ready" });
     assert.deepEqual(next.resumeCursor, { resume: "sess-1" });
@@ -91,7 +91,7 @@ describe("mergeSessionBinding (§3.3)", () => {
   });
 });
 
-describe("the store's binding file (§8 rollback boundary)", () => {
+describe("the store's binding file (rollback boundary)", () => {
   const withStore = async (
     run: (input: { store: ReturnType<typeof createThreadStore>; rootDir: string }) => Promise<void>
   ): Promise<void> => {

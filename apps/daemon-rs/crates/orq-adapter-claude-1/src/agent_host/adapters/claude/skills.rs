@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/skills.ts
 //!
-//! Claude adapter: skill discovery (spec §4.6.2, §4.6.4, §4.6.8).
+//! Claude adapter: skill discovery.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Drivers/ClaudeSkills.ts`, with T3's `yaml` dependency replaced by a
 //! line-scanner over the frontmatter keys this file actually reads.
@@ -588,7 +588,7 @@ async fn read_frontmatter(skill_path: &str) -> Option<SkillFrontmatter> {
     parse_skill_frontmatter(&read_file_or_none(skill_path).await?).ok()
 }
 
-/// The set handed to the dispatcher (§4.6.4): disabled and agent-reserved skills are excluded, so a rewritten `/name` can never be one
+/// The set handed to the dispatcher: disabled and agent-reserved skills are excluded, so a rewritten `/name` can never be one
 /// the CLI would answer with a notice.
 pub fn dispatchable_skill_names(skills: &[Skill]) -> IndexSet<String> {
     skills.iter().filter(|skill| skill.enabled && skill.user_invocable != Some(false)).map(|skill| skill.name.clone()).collect()

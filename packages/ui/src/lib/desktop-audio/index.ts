@@ -1,5 +1,5 @@
 // Desktop tab audio player: Opus over the desktop audio socket → WebCodecs (or WASM) decoder →
-// AudioWorklet jitter buffer → per-desktop GainNode (spec §8.2, §8.3, §10.5).
+// AudioWorklet jitter buffer → per-desktop GainNode.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { DesktopAudioStateMessage } from "@orquester/api";
 

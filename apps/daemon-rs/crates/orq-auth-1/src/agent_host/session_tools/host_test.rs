@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/agent-host/session-tools/host.test.ts: the host's session-tool service end to end, through a real MCP client over the
-//! loopback endpoint (design 2026-10-14 §1.1–§1.2). The thread a call acts as is the credential's, an unknown or revoked credential is a 401, and a
+//! loopback endpoint. The thread a call acts as is the credential's, an unknown or revoked credential is a 401, and a
 //! call is cancelled by the provider, by an interrupt or by its credential's revocation. The daemon is replaced by a recording forwarder, except
 //! where the daemon being gone is the point.
 use crate::session_tools::testing::test_chat_tools;
@@ -441,7 +441,7 @@ async fn an_adapter_without_a_grant_starts_without_tools() {
 }
 
 // ---------------------------------------------------------------------------
-// Per-thread lists (unified MCP design 2026-10-15 §9.4, §9.3, §14.1)
+// Per-thread lists
 // ---------------------------------------------------------------------------
 
 /// each thread lists its own manifest's tools, instructions and denials

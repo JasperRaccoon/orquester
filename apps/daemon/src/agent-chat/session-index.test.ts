@@ -9,10 +9,10 @@ import type { RegistryService } from "../registry.ts";
 import type { Tmux } from "../tmux.ts";
 import { ChatSessionManager } from "./chat-sessions.ts";
 
-// `sessions.json` is shared by two owners (chat spec §5.2). These pin the three
+// `sessions.json` is shared by two owners. These pin the three
 // rules that makes safe: the PTY manager is the only WRITER, a chat record is
 // routed to its contributor instead of being reattached or reaped, and a legacy
-// `kind: "agent"` record is migrated per §5.2.
+// `kind: "agent"` record is migrated.
 
 const REGISTRY = { get: () => undefined } as unknown as RegistryService;
 
@@ -129,7 +129,7 @@ test("a chat record is never reaped as an orphan tmux session", async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-test("§5.2 migration: a legacy `agent` record with a live pane stays a terminal, flagged", async () => {
+test("migration: a legacy `agent` record with a live pane stays a terminal, flagged", async () => {
   const h = await harness([terminalRecord("legacy-1", "agent", 0)], ["legacy-1"]);
   await h.manager.reattach();
   const summary = h.manager.get("legacy-1");
@@ -139,7 +139,7 @@ test("§5.2 migration: a legacy `agent` record with a live pane stays a terminal
   await h.cleanup();
 });
 
-test("§5.2 migration: a legacy `agent` record with NO live pane is forgotten", async () => {
+test("migration: a legacy `agent` record with NO live pane is forgotten", async () => {
   const h = await harness([terminalRecord("legacy-1", "agent", 0)], []);
   await h.manager.reattach();
   assert.equal(h.manager.get("legacy-1"), undefined);
@@ -186,7 +186,7 @@ test("concurrent writes retain the latest complete session index", async () => {
   }
 });
 
-test("an unreadable sessions index fails reattach, so nothing takes a missing tab for a deleted thread (D-M2)", async () => {
+test("an unreadable sessions index fails reattach, so nothing takes a missing tab for a deleted thread", async () => {
   const h = await harness([], []);
   await writeFile(h.indexPath, "{ torn", "utf8");
   const errors: unknown[] = [];
@@ -202,7 +202,7 @@ test("an unreadable sessions index fails reattach, so nothing takes a missing ta
   await h.cleanup();
 });
 
-test("the direct-PTY backend's reattach also fails on an unreadable index, and not on a missing one (D-M2)", async () => {
+test("the direct-PTY backend's reattach also fails on an unreadable index, and not on a missing one", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-session-index-local-"));
   const indexPath = join(dir, "sessions.json");
   const chat = new ChatSessionManager({ requestPersist: () => undefined });

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/html-preview/browser.ts
 //!
-//! Headless Chromium for agent pages (design 2026-10-14 §2.1, §2.2): the `html_preview` screenshot and the heights `html_render` publishes with.
+//! Headless Chromium for agent pages: the `html_preview` screenshot and the heights `html_render` publishes with.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/htmlRender/headlessChrome.ts`, on puppeteer-core (the `cdp` crate) and the Chromium the daemon's browser
 //! tabs already use (`resolve_chromium`, the registry's probed Chromium-family entry; the same sandbox-then-`--no-sandbox` launch as `browsers.rs`).
@@ -542,7 +542,7 @@ impl HtmlPreviewBrowser {
         })
     }
 
-    /// The daemon is stopping (D-M4): every preview or measurement in flight is cancelled (its Chromium process group killed, its profile and proxy removed)
+    /// The daemon is stopping: every preview or measurement in flight is cancelled (its Chromium process group killed, its profile and proxy removed)
     /// and none starts after this.
     pub async fn stop(&self) {
         self.closed.set(true);
@@ -555,7 +555,7 @@ impl HtmlPreviewBrowser {
         rt::promise::all_settled(calls.into_iter().map(|(_, finished)| finished)).await;
     }
 
-    /// At boot (D-M4): remove the temporary profiles a daemon that died mid-preview left behind, this process's own [`PREVIEW_PROFILE_PREFIX`] directories
+    /// At boot: remove the temporary profiles a daemon that died mid-preview left behind, this process's own [`PREVIEW_PROFILE_PREFIX`] directories
     /// older than [`STALE_PROFILE_AGE_MS`] (younger ones may be another daemon's running preview sharing the temp dir). Answers their names. `now` is unix
     /// ms, the clock's when `None`.
     pub async fn sweep_stale_profiles(&self, now: Option<i64>) -> Vec<String> {
@@ -771,7 +771,7 @@ impl HtmlPreviewBrowser {
             "--proxy-bypass-list=<-loopback>",
             // WebRTC would otherwise send UDP, which no proxy carries.
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            // QUIC is UDP, which no SOCKS proxy here carries: TCP only, as every other connection (S-M3 hardening; HTTP/3 falls back to HTTP/2).
+            // QUIC is UDP, which no SOCKS proxy here carries: TCP only, as every other connection (HTTP/3 falls back to HTTP/2).
             "--disable-quic",
         ]
         .map(str::to_owned)

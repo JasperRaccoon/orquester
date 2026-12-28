@@ -262,7 +262,7 @@ describe("createWorkflowFromRequest", () => {
   });
 });
 
-describe("loop edges in patches (spec 2026-11-10 §7.1)", () => {
+describe("loop edges in patches", () => {
   it("connect with loop makes a loop edge, session defaulting to continue", () => {
     const result = patch([{ op: "connect", source: "Post", target: "Fix", loop: { maxLoops: 3 } }]);
     const added = result.edges.at(-1)!;

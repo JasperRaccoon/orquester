@@ -1,5 +1,5 @@
 /**
- * The history page cursor (design 2026-09-23 "thread index and lazy boot").
+ * The history page cursor.
  */
 
 import assert from "node:assert/strict";

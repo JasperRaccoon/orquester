@@ -348,7 +348,7 @@ fn turn_of_row(row: &ThreadActivityItem, ordered: &[StartedTurn<'_>]) -> i64 {
 
 /// The first turn a page holds whole, read off the cursor of the page below it, which ends where this one begins: at the start of the
 /// turn `k` the cursor names, so `k` is whole; or, with `before_seq`, inside it, so `k + 1` is. The walk stops once that reaches turn
-/// `start`, which is the design's rule: `k <= start` without `before_seq`, `k < start` with it. `None` for a cursor that names no
+/// `start`, which is the rule: `k <= start` without `before_seq`, `k < start` with it. `None` for a cursor that names no
 /// started turn of this thread: nothing below it can be placed.
 fn whole_from_cursor(cursor: &str, session_id: &str, ordered: &[StartedTurn<'_>]) -> Option<i64> {
     let decoded = decode_history_cursor(cursor, session_id)?;

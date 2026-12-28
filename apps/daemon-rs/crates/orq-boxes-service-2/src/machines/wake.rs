@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/wake.ts
 //!
-//! Wake-on-LAN (tailnet machines spec §4.8): wakes a paired machine that sleeps by having another machine on its LAN broadcast the magic packet. The
+//! Wake-on-LAN: wakes a paired machine that sleeps by having another machine on its LAN broadcast the magic packet. The
 //! daemon is often not on that LAN (a server elsewhere), so the packet is sent by a connected paired machine whose `orq-agent` lists `wake-sender`
 //! (`net.wake`), or by the daemon's own host when it is on that LAN.
 //!

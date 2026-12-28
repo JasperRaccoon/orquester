@@ -1,5 +1,5 @@
 /**
- * Thread store durability (spec §5.1): the sequence, the torn trailing line,
+ * Thread store durability: the sequence, the torn trailing line,
  * a corrupt `meta.json`, one bad thread never touching another, the atomic
  * head checkpoint, the receipt ring and the attachment rules.
  */
@@ -140,7 +140,7 @@ test("concurrent appends never reuse a sequence", async (t) => {
 });
 
 test("a first-touch read racing a first-touch append never re-uses a seq", async (t) => {
-  // Q1 #2: `ensureLoaded` used to mark a thread loaded BEFORE its disk reads,
+  // `ensureLoaded` used to mark a thread loaded BEFORE its disk reads,
   // so a read that arrived in that window returned `seq: 0` and the queued
   // append stamped 1 over sequences already on disk. On-disk seqs came back
   // `[1, 2, 3, 1]`, and `readLog` then truncated the thread at the duplicate
@@ -176,8 +176,8 @@ test("a first-touch read racing a first-touch append never re-uses a seq", async
   assert.equal(tail.events.length, 4);
 });
 
-test("an event type from a NEWER host folds inertly and never truncates (R1-8, §8)", async (t) => {
-  // §8: the thread log is outside every rollback — events appended by a newer
+test("an event type from a NEWER host folds inertly and never truncates", async (t) => {
+  // the thread log is outside every rollback — events appended by a newer
   // host stay on disk and the older host must still fold them. A closed type
   // enum made a new event type indistinguishable from a malformed line, so an
   // older host silently dropped the whole tail after it.
@@ -246,7 +246,7 @@ test("an event type from a NEWER host folds inertly and never truncates (R1-8, �
 });
 
 test("an unknown type as the LAST line still seeds seq, so no append re-uses it", async (t) => {
-  // The seq-reuse half of R1-8: when the undecodable line was the last one,
+  // When the undecodable line was the last one,
   // `entry.seq` was seeded from the TRUNCATED scan (line N-1) while `append`
   // stamped `++entry.seq` regardless — permanently corrupting the ordering
   // that the fold and `/events?after=` depend on.
@@ -284,7 +284,7 @@ test("an unknown type as the LAST line still seeds seq, so no append re-uses it"
   assert.equal((await reopened.readAll("t1")).truncated, false);
 });
 
-test("genuinely malformed lines still truncate — §5.1's rule is unchanged", async (t) => {
+test("genuinely malformed lines still truncate — the rule is unchanged", async (t) => {
   // Not JSON at all, and a JSON object missing the envelope's own fields:
   // both are corruption, not a newer build.
   for (const bad of ['{"seq":2,"type":', JSON.stringify({ seq: 2, type: "thread.deleted" })]) {
@@ -342,7 +342,7 @@ test("a thread whose meta.json is corrupt is marked error and still readable", a
   t.after(() => reopened.close());
   assert.equal(await reopened.loadHead("bad"), null);
   assert.match(reopened.threadError("bad") ?? "", /meta\.json/);
-  // The other thread is untouched: one bad directory never spreads (§5.1).
+  // The other thread is untouched: one bad directory never spreads.
   assert.equal(reopened.threadError("good"), null);
   const good = await reopened.readAll("good");
   assert.equal(good.events.length, 1);
@@ -486,13 +486,13 @@ test("saveHead wins over the store's own projection and survives a reopen", asyn
   const reopened = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => reopened.close());
   const loaded = await headOf(reopened, "t1");
-  // The stamp too (§3.3): `meta.json` is parsed by a zod object, which drops
+  // The stamp too: `meta.json` is parsed by a zod object, which drops
   // a key it does not list, and a marker that lost its stamp could never
   // continue a turn the host's own teardown settled.
   assert.deepEqual(loaded.continueAfterRestart, marker);
 });
 
-test("goal-resume and goal-hold markers survive appends and a reopen, and clear explicitly (goals §5.5, §5.7)", async (t) => {
+test("goal-resume and goal-hold markers survive appends and a reopen, and clear explicitly", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -700,7 +700,7 @@ test("putAttachment copies the file, names the thread in the id and stats the si
   assert.ok(ref.id.startsWith("t1-"), `id ${ref.id} names its thread`);
 
   const resolved = await store.resolveAttachment("t1", ref.id);
-  // The reply names the absolute path the composer puts in the prompt (§7.4).
+  // The reply names the absolute path the composer puts in the prompt.
   assert.equal(ref.path, resolved);
   assert.equal(path.dirname(resolved), attachmentsDirOf(rootDir, "t1"));
   assert.equal(path.basename(resolved), `${ref.id.slice(0, -"-png".length)}.png`, "the extension is not doubled");
@@ -744,7 +744,7 @@ test("an attachment id belonging to another thread is refused, not looked up", a
   t.after(() => store.close());
   const source = await writeSource(path.join(rootDir, "src"), "a.bin", 8);
   const ref = await store.putAttachment({ threadId: "t1", name: "a.bin", sourcePath: source });
-  // The file arm names its absolute path too (§7.4).
+  // The file arm names its absolute path too.
   assert.equal(ref.type, "file");
   assert.equal(ref.path, await store.resolveAttachment("t1", ref.id));
 
@@ -795,7 +795,7 @@ test("pruneAttachments keeps referenced files and sweeps stale orphans", async (
   await store.drain();
 
   // Right now nothing is swept: an unreferenced upload inside the grace window
-  // is a turn that has not dispatched yet (§6.3).
+  // is a turn that has not dispatched yet.
   await store.pruneAttachments({ threadId: "t1", now: hoursFromNow(1) });
   await store.resolveAttachment("t1", orphanRef.id);
 
@@ -805,7 +805,7 @@ test("pruneAttachments keeps referenced files and sweeps stale orphans", async (
   await assert.rejects(store.resolveAttachment("t1", orphanRef.id), /not found/);
 });
 
-test("a published page stays while any log line names it, past the fold's window (spec 2026-10-14 §2.2)", async (t) => {
+test("a published page stays while any log line names it, past the fold's window", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -901,7 +901,7 @@ test("a published page stays while any log line names it, past the fold's window
   await store.resolveAttachment("t1", page.id);
 });
 
-test("an inline image row's picture stays while its row is held or named in the log (design 2026-11-10 §9)", async (t) => {
+test("an inline image row's picture stays while its row is held or named in the log", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -966,7 +966,7 @@ test("an inline image row's picture stays while its row is held or named in the 
   await assert.doesNotReject(store.resolveAttachment("t1", image.id));
 });
 
-test("an image an image row shows stays past the fold's window; an image never shown goes (design 2026-11-10 §9)", async (t) => {
+test("an image an image row shows stays past the fold's window; an image never shown goes", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -1095,10 +1095,10 @@ test("readItem serves the FULL payload, even for a row past the fold's window", 
   assert.equal(await store.readItem("t1", "never-written"), null);
 });
 
-// --- fix-wave regressions ---------------------------------------------------
+// --- regressions ---------------------------------------------------
 
 test("an unusable thread id is refused before it reaches path.join or rm -rf", async (t) => {
-  // S1 #11: the host is a separate process with its own trust boundary; one
+  // the host is a separate process with its own trust boundary; one
   // wrong caller would turn a DELETE into an arbitrary recursive delete.
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
@@ -1110,7 +1110,7 @@ test("an unusable thread id is refused before it reaches path.join or rm -rf", a
 });
 
 test("the image cap follows the stored extension, not just the declared mime", async (t) => {
-  // S1 #7: `?name=x.png&type=application/octet-stream` carried 40 MiB in under
+  // `?name=x.png&type=application/octet-stream` carried 40 MiB in under
   // the 50 MiB FILE limit and was then re-declared `image/png` on the turn.
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });

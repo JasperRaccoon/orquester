@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/tool-approvals.test.ts
 //!
-//! Orquester approval cards (unified MCP design 2026-10-15 §7): the answer validator, secret stripping, the text sanitiser,
+//! Orquester approval cards: the answer validator, secret stripping, the text sanitiser,
 //! summary sizing, the tolerant summary read and the row reference.
 use indexmap::{IndexMap, IndexSet};
 use orq_api_1::api_pkg::agent_chat::session_tools::session_tool_marked_data;
@@ -262,7 +262,7 @@ fn a_reference_carries_scope_and_reason() {
     assert_eq!(reason(json!({ "outcome": "approved", "reason": "why" })), None, "only a denial has a reason");
 }
 
-// --- Fix round 1 ---
+// --- More cases ---
 
 /// every format character is unsafe: tag characters, interlinear annotations, the grapheme joiner, fillers
 #[test]

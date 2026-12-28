@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/http.ts
 //!
-//! Automated workflows, the HTTP block (spec §4, §5.9). Global `fetch`; method, URL, query, headers and body are templates (secrets
+//! Automated workflows, the HTTP block. Global `fetch`; method, URL, query, headers and body are templates (secrets
 //! allowed). The response body is read as a stream and refused past `maxHttpBodyBytes`; JSON responses are parsed. A status outside
 //! `successStatuses` fails the block with `http_status` and the response still attached (the failure edge can read it). After a
 //! restart a GET/HEAD is re-issued; any other method fails `interrupted` (retryable by policy).

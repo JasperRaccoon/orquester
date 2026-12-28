@@ -43,7 +43,7 @@ const bound = (overrides: Partial<BoundSessionShape> = {}): BoundSessionShape =>
   ...overrides
 });
 
-describe("session restart policy (§3.4)", () => {
+describe("session restart policy", () => {
   it("a profile change restarts as a PROFILE change, carrying the cursor — never an account switch", () => {
     const profile = { profileId: "p1", revision: "3", preparedDir: "/prepared/p1/codex/acc1" };
     for (const [from, to] of [

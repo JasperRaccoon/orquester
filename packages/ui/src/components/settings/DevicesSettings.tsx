@@ -1,5 +1,5 @@
 /**
- * Settings → Devices (devices spec §10.5): the "Device simulators" plugin's own page.
+ * Settings → Devices: the "Device simulators" plugin's own page.
  *
  * - **Simulator access**: the same per-machine permission as Settings → Machines.
  * - **Device hosts**: every host — this one, the owner's machines, rented ones — with its state,

@@ -1,6 +1,6 @@
 // Pure helpers over git remote URLs: the repo key one git-trigger poller is shared under, the
 // display name a trigger card shows, and the shape check every URL passes before it reaches
-// `git ls-remote` / `git clone` (spec 2026-09-28-automated-workflows-design.md §6.2, §5.10).
+// `git ls-remote` / `git clone`.
 
 /** A remote URL split into its host (lowercased, no port, no userinfo) and its path segments. */
 export interface ParsedRemote {

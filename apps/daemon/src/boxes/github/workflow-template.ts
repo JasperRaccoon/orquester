@@ -1,5 +1,5 @@
 /**
- * The Blacksmith control repo's workflows (spec §11.2; Devices phase 2 §5). `orquester-box.yml`:
+ * The Blacksmith control repo's workflows. `orquester-box.yml`:
  * one workflow run = one box — macOS on a Blacksmith M4 runner, or Linux on a Blacksmith x64
  * runner (nested virtualization: KVM for Android emulators). It is dispatched with
  * `workflow_dispatch` inputs (box id, lifetime, daemon URL, runner label, OS, what to prepare —
@@ -215,7 +215,7 @@ printf '%s' "$REQUEST_ID" | grep -Eq '^[A-Za-z0-9-]{8,64}$' || { echo "::error::
 ${RUNNER_CHECK}`;
 
 /**
- * Box host paths (spec §8.6) live under the daemon's appdir; orq-agent creates the rest itself.
+ * Box host paths live under the daemon's appdir; orq-agent creates the rest itself.
  * The runner user owns /var/lib/orquester (user and group: on Linux the group is not `staff`),
  * so the device caches restore into it without sudo.
  */

@@ -6,7 +6,7 @@ use crate::config_pkg::{
 use rt::json::{self, Value};
 use serde_json::json;
 
-/// machine and agent SSH paths sit where the spec puts them
+/// machine and agent SSH paths are fixed
 #[test]
 fn machine_and_agent_ssh_paths() {
     assert_eq!(machines_store_path("/a"), "/a/daemon/machines.json");

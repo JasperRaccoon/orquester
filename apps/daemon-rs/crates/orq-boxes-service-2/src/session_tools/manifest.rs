@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/session-tools/manifest.ts
 //!
-//! The per-thread manifest of the in-chat `orquester` server (unified MCP design 2026-10-15 §9.4): which chat tools ONE provider session of a
-//! thread advertises: every chat tool, but no always-Admin one to a workflow-owned chat (§5.4), the box tools only while a box can be rented
-//! (Ephemeral AI VMs §13), the knowledge tools only while the Knowledge Graph plugin is on (its spec, "Agent tools"), the device tools only while
-//! devices can be used (devices spec §9), `generate_image` only while GPT Image can make images (GPT Image design 2026-11-10 §10); its
-//! instruction block (§10) and the MCP servers it must deny (§12.1). The agent host asks for it at every provider-session start
+//! The per-thread manifest of the in-chat `orquester` server: which chat tools ONE provider session of a
+//! thread advertises: every chat tool, but no always-Admin one to a workflow-owned chat, the box tools only while a box can be rented,
+//! the knowledge tools only while the Knowledge Graph plugin is on, the device tools only while
+//! devices can be used, `generate_image` only while GPT Image can make images; its
+//! instruction block and the MCP servers it must deny. The agent host asks for it at every provider-session start
 //! (`daemon_routes_for_host::SESSION_TOOLS_MANIFEST`) and is handed a new one when the daemon pushes one
 //! (`agent_host_routes::SESSION_TOOLS_REFRESH`).
 //!
@@ -31,7 +31,7 @@ pub struct ManifestThread {
     /// Its cwd's real path leaves its project, or its project's real path leaves the workspaces root: what its CLI loads cannot be told, so EVERY
     /// daemon-pointing server of its agent known in any scope or home is denied by name (an unrelated same-named server too; harmless otherwise).
     pub deny_every_known: bool,
-    /// Spec §5.4: no Admin tool is advertised to it.
+    /// No Admin tool is advertised to it.
     pub workflow_owned: bool,
     /// boxes: its CLI runs in a project box ([`BOX_CHAT_TOOLS`]).
     pub in_box: bool,

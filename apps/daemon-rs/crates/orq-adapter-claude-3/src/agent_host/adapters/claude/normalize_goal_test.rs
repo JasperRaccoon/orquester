@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/normalize.goal.test.ts
 //!
-//! The Claude normaliser's goal surface (goals §6.1): never-streamed synthetic text renders at once (item 1), the `/goal` command's output (2),
+//! The Claude normaliser's goal surface: never-streamed synthetic text renders at once (item 1), the `/goal` command's output (2),
 //! Stop-hook feedback and the check-in (3), what the transcript said after a turn and on resume (4, 5), and `active_goal` (6).
 //!
-//! The frames are shaped like the CLI's own (Claude Code 2.1.280, goals §3.1); the conditions are invented.
+//! The frames are shaped like the CLI's own (Claude Code 2.1.280); the conditions are invented.
 use super::super::{ClaudeTurnStart, NormalizerOptions};
 use super::*;
 use crate::agent_host::adapters::claude::fixtures::{counting_ids, fixed_clock};
@@ -176,7 +176,7 @@ fn at_turn_end(turn_id: Option<&str>, background_live: bool) -> GoalTranscriptRe
 
 const RENDERED: [&str; 3] = ["item.started:assistant_message", "content.delta:assistant_text", "item.completed:assistant_message"];
 
-// --- never-streamed synthetic text renders at once (goals §6.1.1) ---
+// --- never-streamed synthetic text renders at once ---
 
 /// "completes a <synthetic> frame's text at the frame, not at the result"
 #[test]
@@ -215,7 +215,7 @@ fn an_ordinary_snapshot_only_frame_waits_for_the_result() {
     assert!(at_result.iter().any(|name| name == "item.completed:assistant_message"), "and completes there");
 }
 
-// --- the /goal command's output (goals §6.1.2) ---
+// --- the /goal command's output ---
 
 /// "a set emits `set` after the text, with the whole goal and the set time"
 #[test]
@@ -306,7 +306,7 @@ fn falls_back_to_local_command_source() {
     assert_eq!(set[0].goal.as_ref().unwrap().objective, "ship the release");
 }
 
-// --- Stop-hook feedback and the check-in (goals §6.1.3) ---
+// --- Stop-hook feedback and the check-in ---
 
 /// "the tracked goal's feedback is `checked`, one round more, and never a user message"
 #[test]
@@ -359,7 +359,7 @@ fn the_re_prompt_after_a_cut_turn_drops_the_waiting_phase() {
     assert_eq!(feed(&normalizer, synthetic_user(text)), []);
 }
 
-// --- active_goal (goals §6.1.6) ---
+// --- active_goal ---
 
 fn active_goal(value: Value) -> Value {
     json!({ "type": "active_goal", "value": value, "uuid": "ag-1", "session_id": "s" })
@@ -418,7 +418,7 @@ fn a_malformed_value_is_ignored() {
     assert_eq!(feed(&make_in_turn(Some(ship())), active_goal(json!({ "condition": 42 }))), []);
 }
 
-// --- what the transcript said after a turn (goals §6.1.4) ---
+// --- what the transcript said after a turn ---
 
 /// "a met row is `achieved`, with the CLI's own totals on the goal that ended"
 #[test]
@@ -530,7 +530,7 @@ fn with_no_goal_tracked_nothing_is_read_into_it() {
     assert_eq!(make(None).apply_goal_transcript_rows(&rows, at_turn_end(None, true)), []);
 }
 
-// --- the restore rule on resume (goals §6.1.5) ---
+// --- the restore rule on resume ---
 
 /// "the same goal on both sides is no news"
 #[test]

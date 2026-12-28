@@ -1,5 +1,5 @@
 /**
- * What a command row shows under its label (§7.2): the provider's `detail`,
+ * What a command row shows under its label: the provider's `detail`,
  * or the output its data carries where that detail says less. These pin the
  * rule the GUI's timeline and the MCP's transcript share — the output
  * locations and their order, and when a `detail` is an echo of the command.
@@ -180,7 +180,7 @@ test("storedCommandOutput: a completion stored cut holds its output's head — C
 });
 
 test("storedCommandOutput: an update stored cut holds no part of the output — its data is the wire's one-line preview", () => {
-  // Ingestion persists every tool.updated already slimmed (§5.6): what `GET …/items/:itemId` serves back.
+  // Ingestion persists every tool.updated already slimmed: what `GET …/items/:itemId` serves back.
   const lines = `${Array.from({ length: 50 }, (_, i) => `test ${i} passed`).join("\n")}\n`;
   const stored = slimActivityPayload(command({ status: "inProgress", data: { item: { command: "pnpm test", aggregatedOutput: lines } } }));
   assert.equal((stored as { truncated?: unknown }).truncated, true);

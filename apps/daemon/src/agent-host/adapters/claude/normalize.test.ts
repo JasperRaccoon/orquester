@@ -1,5 +1,5 @@
 /**
- * Captured Claude protocol behavior and normalization regressions (§9).
+ * Captured Claude protocol behavior and normalization regressions.
  * Assertions protect the content, identity and terminal state delivered to
  * callers; fixture provenance is recorded in test/fixtures/claude/README.md.
  */
@@ -253,7 +253,7 @@ describe("claude normaliser — fixture replay", () => {
   });
 });
 
-describe("claude normaliser — the unknown-frame contract (§10)", () => {
+describe("claude normaliser — the unknown-frame contract", () => {
   function make(): { normalizer: ClaudeNormalizer } {
     return {
       normalizer: new ClaudeNormalizer({
@@ -1186,7 +1186,7 @@ describe("claude normaliser — a turn the CLI starts itself keeps its opening m
   });
 
   it("a woken message says the session is working at its message_start, before its turn exists", () => {
-    // Workflows §5.5: the first block of a woken reply can stream for many seconds (a long
+    // Workflows: the first block of a woken reply can stream for many seconds (a long
     // thinking block) before the frame that opens its turn; the thread must not read idle then.
     const normalizer = newNormalizer();
     normalizer.sessionStateChanged("ready", "session:started");
@@ -3215,7 +3215,7 @@ describe("claude normaliser — a background subagent outlives the parent's turn
   });
 });
 
-describe("claude normaliser — account failures carry a structured reason (workflows §5.4)", () => {
+describe("claude normaliser — account failures carry a structured reason", () => {
   // No capture holds a rejected window or a refused login (fixtures README
   // observation 16 records only `allowed` frames): these frames follow the
   // recorded `rate_limit_event` and the 16-errors failed `result` shapes.

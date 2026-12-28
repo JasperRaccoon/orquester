@@ -1,4 +1,4 @@
-// `POST /api/workspaces/:ws/projects {source:"clone", ref}` — the optional clone ref (spec §5.10)
+// `POST /api/workspaces/:ws/projects {source:"clone", ref}` — the optional clone ref
 // is validated at the route (400 INVALID_REF) and handed to AccountsService.cloneFromInput.
 // Inject-only harness (project-create-routes.test.ts's): nothing listens, nothing clones.
 

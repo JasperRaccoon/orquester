@@ -1,6 +1,6 @@
 /**
- * Agent host — the static chat catalog as the in-chat `orquester` server lists it (unified MCP
- * design 2026-10-15 §9.4): every `catalogFor("chat")` tool serialised ONCE through the MCP SDK's own
+ * Agent host — the static chat catalog as the in-chat `orquester` server lists it:
+ * every `catalogFor("chat")` tool serialised ONCE through the MCP SDK's own
  * `tools/list` (a real client over an in-memory transport — exactly what a provider receives, and
  * what `mcp/catalog/registry.test.ts` measures the byte budgets on), keyed by name. A thread's
  * provider session advertises the subset its manifest names; a name the catalog no longer serves

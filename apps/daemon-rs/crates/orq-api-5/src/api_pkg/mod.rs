@@ -46,7 +46,7 @@ pub use orq_api_4::api_pkg::gpt_image::*;
 pub use orq_api_3::api_pkg::devices::*;
 pub use orq_api_1::api_pkg::boxes::*;
 pub use orq_api_1::api_pkg::box_protocol::*;
-// Tailnet machines, agent SSH and the daemon's own Tailscale (spec 2026-11-22-tailnet-machines-and-agent-ssh-design.md).
+// Tailnet machines, agent SSH and the daemon's own Tailscale.
 pub use orq_api_2::api_pkg::machines::*;
 pub use self::agent_ssh::*;
 pub use self::tailnet::*;
@@ -144,9 +144,9 @@ pub struct WorkspaceSummary {
     /// UI resolves the id to a label from its accounts store; this contract carries only the id.
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub git_account_id: Option<Option<String>>,
-    /// The bound git account's public identity (unified MCP design 2026-10-15 §5.5): label, login, provider: never a key, key
+    /// The bound git account's public identity: label, login, provider: never a key, key
     /// path or token. `null` with no binding (or an account that no longer exists); absent from daemons that predate the
-    /// field. Filled by joining `gitAccountId` with the accounts store (`/api/accounts`); `list_projects` (Task 9) does the
+    /// field. Filled by joining `gitAccountId` with the accounts store (`/api/accounts`); `list_projects` does the
     /// join.
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub git_account: Option<Option<WorkspaceGitAccount>>,
@@ -213,7 +213,7 @@ pub struct ProjectSummary {
     /// went over, and a notice when it is not the one it started on (the SSH key was refused, so it was cloned over HTTPS).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clone: Option<ProjectCloneOutcome>,
-    /// Set when the project runs in a box (Ephemeral AI VMs plugin, spec 2026-10-19 §8). Absent = this host. For a box
+    /// Set when the project runs in a box. Absent = this host. For a box
     /// project the repo fields above come from the project's record, since the host directory is only a stub.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub r#box: Option<ProjectBoxInfo>,
@@ -271,7 +271,7 @@ pub struct UpdateProjectRequest {
 }
 
 /// Body for PUT /api/config/daemon/protect-archived: the one daemon-config field writable over remote HTTP (it guards a UI
-/// curtain, not daemon security posture; see the spec).
+/// curtain, not daemon security posture).
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SetProtectArchivedRequest {
@@ -458,12 +458,12 @@ pub struct OwnerSummary {
 pub struct CreateProjectRequest {
     #[serde(flatten)]
     pub source: CreateProjectSource,
-    /// Where the project runs. Absent or `{ kind: "host" }` = this host (Ephemeral AI VMs spec §8.1).
+    /// Where the project runs. Absent or `{ kind: "host" }` = this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<ProjectLocationRequest>,
     // boxes: the Template tab's command for a project created in a box.
     /// Box locations only: the Template tab's assembled scaffold command. On the host the client types it into a setup terminal itself;
-    /// for a box the daemon types it into the box project's first terminal once setup is done (spec §8.2 step 5). Ignored for
+    /// for a box the daemon types it into the box project's first terminal once setup is done. Ignored for
     /// `{ kind: "host" }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_command: Option<String>,
@@ -835,7 +835,7 @@ pub struct FsCapabilitiesResponse {
     pub folder_zip: bool,
     /// Resolved zip tool basename for diagnostics ("bsdtar"|"zip"|"7z"|…), or null.
     pub zip_tool: Option<String>,
-    // boxes: answered only for `?path=` inside a box project (the box's own tools, spec §8.7).
+    // boxes: answered only for `?path=` inside a box project (the box's own tools).
     /// The archive-listing tool the box has ("7z"|"bsdtar"|…), or null.
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub archive_tool: Option<Option<String>>,
@@ -1696,7 +1696,7 @@ pub struct PushTestResponse {
     pub sent: i64,
 }
 
-/// `notify_user` caps (unified MCP design 2026-10-15 §4.1).
+/// `notify_user` caps.
 pub const PUSH_NOTIFY_TITLE_MAX_CHARS: usize = 120;
 
 pub const PUSH_NOTIFY_BODY_MAX_CHARS: usize = 300;
@@ -1761,12 +1761,12 @@ pub struct PushNotificationEvent {
     pub workflow_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
-    /// A gate waiting for the person (`kind: "workflow"`, spec 2026-11-10 §6.4): the run opens with this gate selected.
+    /// A gate waiting for the person (`kind: "workflow"`): the run opens with this gate selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gate_id: Option<String>,
 }
 
-// Daemon-pointing MCP servers (unified MCP design 2026-10-15 §12.1): MCP servers in an agent CLI's config that reach THIS
+// Daemon-pointing MCP servers: MCP servers in an agent CLI's config that reach THIS
 // daemon's full-trust `/mcp`: denied inside every Orquester chat.
 
 /// `GET [?projectPath=<abs>[&cwd=<abs>]]` → [`DaemonMcpServersResponse`]. Both transports, bearer on HTTP. Without
@@ -1836,8 +1836,8 @@ rt::string_enum! {
     // Registry: shells & agents share the same shape.
 
     /// `"agent-chat"` is a SESSION kind, never a catalog kind: no `REGISTRY` entry carries it. An agent-chat tab still names an
-    /// agent entry through `refId`, and that entry's `chat.adapter` (see `@orquester/registry`) picks the adapter. Agent chat
-    /// design spec §5.2/§5.3, §7.1.
+    /// agent entry through `refId`, and that entry's `chat.adapter`
+    /// (see `@orquester/registry`) picks the adapter.
     pub enum RegistryKind {
         Shell = "shell",
         Agent = "agent",
@@ -1935,7 +1935,7 @@ pub struct RegistryEntry {
     pub update_cmd: Option<String>,
     /// Live install/update status (daemon-managed, streamed over events).
     pub install_state: RegistryInstallState,
-    /// Agent-chat adapter this entry opens a chat tab with (chat design spec §5.3), mirrored from the static catalog. **An
+    /// Agent-chat adapter this entry opens a chat tab with, mirrored from the static catalog. **An
     /// agent row without `chat` cannot open a chat tab**: that is the whole gate the launch flow reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<RegistryEntryChat>,
@@ -2334,20 +2334,20 @@ pub struct SessionSummary {
     pub created_at: String,
     #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
-    /// boxes: the box this terminal's shell runs in (Ephemeral AI VMs spec §8.8); absent = this host.
+    /// boxes: the box this terminal's shell runs in; absent = this host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub box_id: Option<String>,
-    /// Chat design spec §5.2 migration: a `kind: "agent"` tab reattached from a record written before agent tabs became chat
+    /// Migration: a `kind: "agent"` tab reattached from a record written before agent tabs became chat
     /// tabs. It keeps working as a terminal until the user closes it and the UI tags it "legacy terminal". Set only by
     /// `reattach()`; a fresh agent launch can no longer produce one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_agent_terminal: Option<bool>,
-    /// Set when Orquester itself started this session: an automated workflow run (workflows spec §5.10: the tab shows a
+    /// Set when Orquester itself started this session: an automated workflow run (the tab shows a
     /// Workflow chip linking to the run, and the workflow tab sweeper may close it) or the Knowledge Graph plugin's indexer
     /// (a worker chat, never shown in the sidebar). Narrow on `owner.kind`; a client must ignore a kind it does not know.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<SessionOwner>,
-    /// Agent-chat tabs only: the thread this one was forked from or delegated by (spec 2026-10-14 §6). Persisted on the tab
+    /// Agent-chat tabs only: the thread this one was forked from or delegated by. Persisted on the tab
     /// record; a parent's children are the tabs naming it here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lineage: Option<ThreadLineage>,
@@ -2357,7 +2357,7 @@ pub struct SessionSummary {
     /// `session.updated` once the host has the thread (a client merges summaries field-wise).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_pending: Option<bool>,
-    /// Agent-chat tabs only: the Agent Profile the chat launches with (spec 2026-10-18), or `null` for Global. Always present
+    /// Agent-chat tabs only: the Agent Profile the chat launches with, or `null` for Global. Always present
     /// on a chat tab's summary: `null` rather than absent, because a client merges summaries field-wise and a switch back to
     /// Global must clear what it held. Read it through a sanitizer: an older daemon omits it (= unknown, treat as Global).
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
@@ -2384,8 +2384,8 @@ pub struct SessionSummary {
     /// none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scheduled_prompts: Option<Vec<ScheduledPromptView>>,
-    // agent chat (kind "agent-chat") The seven derived fields of the chat design spec §6.4 / §7.1 (and the goals spec §4.7
-    // for `goal`), so the tab strip, Attention Center, command palette and push gate render a chat tab's status without
+    // agent chat (kind "agent-chat") The seven derived chat fields (and `goal`),
+    // so the tab strip, Attention Center, command palette and push gate render a chat tab's status without
     // opening a thread stream. This list is the contract those surfaces read; no surface may invent a name for one of them.
     // Absent for every other kind and for persisted records.
 
@@ -2396,13 +2396,13 @@ pub struct SessionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activity: Option<SessionActivity>,
     /// Agent-chat tabs only, never persisted: the merges this tab sent that its parent has not taken yet, and those addressed
-    /// to it (spec 2026-10-14 §6). Absent when there are none.
+    /// to it. Absent when there are none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_merges: Option<Vec<PendingMergeBack>>,
 }
 extends!(SessionSummary.chat: AgentChatSessionSummaryFields);
 
-// Thread lineage (spec 2026-10-14 §6)
+// Thread lineage
 
 /// `POST /api/sessions/:id/fork`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2439,7 +2439,7 @@ pub struct LineageChild {
     pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<ThreadForkPoint>,
-    /// The child's own §6.4 status, for the children list.
+    /// The child's own status, for the children list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_session_status: Option<ThreadSessionStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2488,7 +2488,7 @@ pub struct CreateSessionRequest {
     /// frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_command: Option<String>,
-    /// The agent-chat launch block (agent chat design spec §6.1), required in practice for `kind: "agent-chat"` and ignored
+    /// The agent-chat launch block, required in practice for `kind: "agent-chat"` and ignored
     /// for every other kind: the model selection, the permission mode the session is started in, and an optional conversation
     /// to resume: one the adapter cannot use is refused at creation with 400 `RESUME_UNAVAILABLE` rather than opening a fresh
     /// thread the user believes is their old one.
@@ -2503,11 +2503,11 @@ pub struct CreateSessionRequest {
     /// terminal launch always uses the agent's Global setup.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
-    /// Who starts this session (persisted on the tab record): a workflow run (workflows spec §5.10) or the Knowledge Graph
+    /// Who starts this session (persisted on the tab record): a workflow run or the Knowledge Graph
     /// plugin's indexer. Agent-chat sessions only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<SessionOwner>,
-    /// boxes: run this terminal in that box (Ephemeral AI VMs spec §8.8, §13.3 "Watch"), whatever `projectPath` is: a
+    /// boxes: run this terminal in that box, whatever `projectPath` is: a
     /// temporary box's terminal sits in its chat's project. `cwd` defaults to the box user's home. Only plain shells; refused
     /// for a destroyed box. Without it, a terminal in a box project runs in that project's box anyway.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2522,11 +2522,11 @@ pub const MAX_INITIAL_COMMAND: usize = 4096;
 pub struct RenameSessionRequest {
     /// New label; empty/whitespace reverts to the registry entry's default name.
     pub title: String,
-    /// This title is the client's **auto-seed** from the thread's first message (agent chat spec §7.7), not a rename the user
+    /// This title is the client's **auto-seed** from the thread's first message, not a rename the user
     /// typed.
     ///
     /// The two must be told apart: a provider that later reports a better name through `thread.metadata.updated` may replace
-    /// a seed but must never overwrite a manual rename (§5.1). Without this flag the seed travels the same route as a rename,
+    /// a seed but must never overwrite a manual rename. Without this flag the seed travels the same route as a rename,
     /// marks the thread manually renamed, and no provider retitle can ever fire: which is every real thread, because the
     /// client seeds on the first message.
     ///

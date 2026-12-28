@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/tool-calls.ts
 //!
-//! Grok adapter: tool calls: a call's frames coalesced into its item rows (§4.2), a finished call never started again, and the
+//! Grok adapter: tool calls: a call's frames coalesced into its item rows, a finished call never started again, and the
 //! one-call close the adapter writes itself (a Stop, a steer's cancel, the session's end, a subagent's end). A call's answer may
 //! start or end background work: a `spawn_subagent` call is a roster agent (`subagents.rs`); a shell, a monitor, a poll or a kill
 //! answer is `background_tasks.rs`'s; and a plan-mode write proposes the plan card. `normalize.rs` routes `tool_call` and
@@ -179,7 +179,7 @@ pub fn tool_call(
 
     // `_meta["x.ai/tool"].kind` is Grok's own authoritative discriminant, it is finer-grained than ACP's, and it is present on the FIRST
     // frame of a call where ACP's `kind` is still absent, so it leads. A subagent's launch is an agent launch, as Claude's `Agent` call
-    // is. A session tool is an MCP call (design 2026-10-14 §1.5), whatever kind Grok files it under, and sticky, as a later frame may
+    // is. A session tool is an MCP call, whatever kind Grok files it under, and sticky, as a later frame may
     // not repeat the `_meta` that named it (nothing else here is an MCP call).
     let item_type = if let Some(finished) = &finished {
         finished.item_type

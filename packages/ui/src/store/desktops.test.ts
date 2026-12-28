@@ -1,5 +1,5 @@
 /**
- * Desktop tabs in the app store (spec §10.1, §10.6): the `desktop` channel's
+ * Desktop tabs in the app store: the `desktop` channel's
  * events, the launch actions and the close flow, run on the actual store with
  * a stub API client.
  */

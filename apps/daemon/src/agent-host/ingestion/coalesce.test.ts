@@ -34,7 +34,7 @@ describe("stable nested tool-call identity", () => {
   });
 });
 
-describe("snapshot tool updates (§5.6)", () => {
+describe("snapshot tool updates", () => {
   it("drops an update a LATER completion in the same turn supersedes", () => {
     const kept = projectSnapshotActivities([
       activity("u1", "tool.updated", { toolUseId: "c1" }),
@@ -76,7 +76,7 @@ describe("snapshot tool updates (§5.6)", () => {
   });
 });
 
-describe("snapshot context usage (§5.6)", () => {
+describe("snapshot context usage", () => {
   it("keeps only the newest resolvable row per turn", () => {
     const kept = projectSnapshotActivities([
       activity("c1", "context-window.updated", { usedTokens: 10 }, "turn-1"),

@@ -1,5 +1,5 @@
 /**
- * Codex adapter — test support (spec §9).
+ * Codex adapter — test support.
  *
  * Two things live here: a deterministic {@link AdapterContext} so an event
  * stream is byte-stable, and a **scripted mock peer** — a real child process
@@ -106,15 +106,15 @@ export type MockTurnScript =
   | { kind: "async-questions"; title: string; options: string[] }
   /**
    * Spawn a collab child that keeps running after the parent turn settles —
-   * §3.1's "background work outlives the turn". The child is a separate thread
-   * on the SAME connection, which is what R3 finding 2 and R6 are about.
+   * "background work outlives the turn". The child is a separate thread
+   * on the SAME connection, which is what the routing tests need.
    */
   | {
       kind: "spawn-child";
       childThreadId: string;
       /**
        * Leave the PARENT turn running too, so a turn-scoped Stop has both a
-       * live child and a live parent — the R3 finding 4 shape.
+       * live child and a live parent —both must be stopped.
        */
       keepParentRunning?: boolean;
     }
@@ -262,7 +262,7 @@ export interface MockConfig {
    */
   goalMovesDuringGet?: string;
   /**
-   * MCP Apps (spec 2026-10-14 §3): what `mcpServer/resource/read` answers as
+   * MCP Apps: what `mcpServer/resource/read` answers as
    * its `contents` — `"hang"` never answers — and the tools
    * `mcpServerStatus/list` lists for the server `apps`. `mcpServer/tool/call`
    * echoes the tool and its arguments.
@@ -330,7 +330,7 @@ function readReceived(logPath: string): MockReceived[] {
 }
 
 // ---------------------------------------------------------------------------
-// Waiting on events, never on sleeps (§9)
+// Waiting on events, never on sleeps
 // ---------------------------------------------------------------------------
 
 /** Collect runtime events into an array and let a test await a predicate. */

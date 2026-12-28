@@ -3,7 +3,7 @@
  * `GET …/items/:itemId/output` ({@link ThreadItemOutputResponse}), or one
  * window of it ({@link ThreadItemOutputWindowResponse}).
  *
- * Some output exists only as `tool.output` chunks: ingestion's §5.6
+ * Some output exists only as `tool.output` chunks: ingestion's
  * command-output buffer writes a row per flush, `payload.delta` carrying the
  * text and `payload.toolUseId` the call's item id — a Claude background
  * shell's output, tailed from the file the CLI writes (≤ 1 MiB per shell plus

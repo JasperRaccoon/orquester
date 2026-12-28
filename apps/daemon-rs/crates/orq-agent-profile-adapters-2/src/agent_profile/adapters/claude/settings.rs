@@ -201,7 +201,7 @@ pub struct SettingsHook {
     pub managed: bool,
 }
 
-/// A stashed hook's fragment (spec §4.4): everything needed to put it back.
+/// A stashed hook's fragment: everything needed to put it back.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HookFragment {

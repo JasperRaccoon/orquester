@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/events.ts
 //!
-//! Agent host: building the persisted envelope (spec §5.1).
+//! Agent host: building the persisted envelope.
 //!
 //! Only the store may assign `seq`, so everything built here is an [`AppendableDomainEvent`] (its `seq` is 0 and means nothing).
 use super::runtime_seams::{Clock, IdGen};

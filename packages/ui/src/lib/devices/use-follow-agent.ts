@@ -1,5 +1,5 @@
 /**
- * Devices — "Show the device when an agent opens one" (spec §10.2) wired to the app: the reducer in
+ * Devices — "Show the device when an agent opens one" wired to the app: the reducer in
  * `follow.logic.ts` fed by the devices store, the visible chat and the docked rail. Mounted once,
  * by the desktop rail frame (`RightRailFrame`); a phone never jumps away from the chat on its own —
  * the chat row's "Show device" brings the section up there.

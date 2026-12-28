@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/android/emulator.ts: launching, finding and stopping Android emulators (spikes §2). Orquester
+//! Port of apps/daemon/src/devices/android/emulator.ts: launching, finding and stopping Android emulators. Orquester
 //! launches every emulator itself (the hub only streams them by serial): read-only instances of a profile's AVD booted from its
 //! golden snapshot, a console/adb port pair in 5554–5682, a gRPC port with a token, output to a per-device log file, detached in
 //! its own process group so a daemon restart keeps it. Everything runs through a [`DeviceExecutor`]: this machine by default, or
@@ -13,7 +13,7 @@ use rt::time::now_ms;
 use rt::{Env, Error, LocalBoxFuture, num, str16};
 use std::rc::Rc;
 
-/// The GPU mode every AVD is configured, snapshotted and booted with (spikes §2: fastest without a GPU).
+/// The GPU mode every AVD is configured, snapshotted and booted with (fastest without a GPU).
 pub const EMULATOR_GPU_MODE: &str = "swangle_indirect";
 
 /// Console ports: even, 5554–5682 (adb uses the odd port above each).
@@ -40,7 +40,7 @@ pub struct EmulatorLaunch {
     pub cold_boot: bool,
 }
 
-/// The emulator's arguments (spikes §2 flags).
+/// The emulator's arguments (flags).
 pub fn emulator_args(launch: &EmulatorLaunch) -> Vec<String> {
     let console_port = launch.console_port.to_string();
     let grpc_port = launch.grpc_port.to_string();

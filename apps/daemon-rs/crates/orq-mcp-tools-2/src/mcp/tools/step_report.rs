@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/step-report.ts
 //!
-//! Catalog family module `step-report` (`report_step_result`): spec 2026-11-10 §5.2, §8.
+//! Catalog family module `step-report` (`report_step_result`).
 //!
 //! Chat audience only. Every chat sees it (there is no per-chat tool switch), but it succeeds only for the current session of a running
 //! pass of an agent block that declared outcomes/outputs: the daemon finds that pass from the calling chat (the request's agent
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 use zod::z;
 
-/// What the agent reads back on success (§5.2): the tool does not end the turn itself.
+/// What the agent reads back on success: the tool does not end the turn itself.
 pub const STEP_REPORT_RECORDED: &str = "Recorded. End your turn now.";
 
 /// The arguments, and the route's body as they stand.
@@ -48,7 +48,7 @@ fn report_step_result() -> AnyOrquesterTool {
         annotations: ToolAnnotations { idempotent_hint: Some(true), open_world_hint: Some(false), ..MUTATING },
         result_kind: ToolResultKind::Text,
     };
-    // No project, session or turn: nothing for the gate to card (never an approval card, §5.2).
+    // No project, session or turn: nothing for the gate to card (never an approval card).
     let scope = async |_: ReportArgs, _| Ok(ScopeClaim { writes: true, ..Default::default() });
     let run = async |args: ReportArgs, ctx: CallContext| {
         if ctx.caller.thread().is_none() {

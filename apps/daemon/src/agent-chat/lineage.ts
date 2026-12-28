@@ -1,15 +1,15 @@
 /**
- * Thread lineage, the daemon side (spec 2026-10-14 §6): a thread's parent and
+ * Thread lineage, the daemon side: a thread's parent and
  * children as the tab records name them, and the merge back — a child's result
  * sent to its parent as an ordinary `/turn`, queued while the parent is busy.
  *
- * The same queue is the DELIVERY QUEUE of the agent conversation protocol (unified MCP design
- * 2026-10-15 §8.3): an entry is a fork's `merge` (no `kind`, as every entry before the field), a
+ * The same queue is the DELIVERY QUEUE of the agent conversation protocol:
+ * an entry is a fork's `merge` (no `kind`, as every entry before the field), a
  * `reply` the reply router (`replies.ts`) delivers to the chat that asked for it, or a `message`
  * sent with `reply: "wait" | "notify"`. Direct messages and their notifications may steer a running
  * turn. In every case `parentSessionId` receives the turn and `childSessionId` is the
  * other chat; either may Deliver now or Discard it. Each entry's turn carries its exchange
- * (`causedBy`, §8.4). The router hears every post and discard of its entries BEFORE the entry
+ * (`causedBy`). The router hears every post and discard of its entries BEFORE the entry
  * leaves the queue ({@link DeliveryListener}), so a crash in between never loses which turn a
  * message became.
  *
@@ -72,7 +72,7 @@ import { parseMergeOutbox, serializeMergeOutbox, type MergeOutbox, type MergeOut
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { assistantTextForTurn } from "@orquester/api/agent-chat";
 
-/** A refusal the route maps onto the §6.2 envelope. */
+/** A refusal the route maps onto the envelope. */
 export class LineageError extends Error {
   constructor(
     message: string,
@@ -264,7 +264,7 @@ export class LineageService {
 
   /**
    * Merges whose parent AND fork tabs are both closed: nobody can deliver or discard them any more,
-   * so they leave the outbox instead of staying in it forever (D-T2). Only once the tab records
+   * so they leave the outbox instead of staying in it forever. Only once the tab records
    * are known to have loaded.
    */
   pruneOrphans(): Promise<void> {
@@ -372,7 +372,7 @@ export class LineageService {
       throw new LineageError('interactionMode must be "default" or "plan".', "INVALID_COMMAND");
     }
     // SOCKET-TRUSTED (`MergeBackRequest.causedBy`; the remote transport strips it): the merge's
-    // turn is agent-caused, one hop on in the fork's exchange (§8.4). Past the cap, refused.
+    // turn is agent-caused, one hop on in the fork's exchange. Past the cap, refused.
     const causedBy = body.causedBy === undefined || body.causedBy === null ? undefined : parseCausedBy(body.causedBy);
     if (body.causedBy !== undefined && body.causedBy !== null && causedBy === undefined) {
       throw new LineageError("causedBy must be {threadId, exchangeId, hop}.", "INVALID_COMMAND");
@@ -611,11 +611,11 @@ export class LineageService {
           commandId,
           input: entry.input,
           interactionMode,
-          // The marker that Orquester delivered it (T6-M3): a merge's own chip, else the one the
+          // The marker that Orquester delivered it: a merge's own chip, else the one the
           // entry carries (the thread-message or reply chip).
           context: entry.context ?? [mergeBackContext(entry.mergeId)],
           ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
-          // The exchange the turn belongs to (§8.4); socket-trusted, this is the daemon itself.
+          // The exchange the turn belongs to; socket-trusted, this is the daemon itself.
           ...(entry.causedBy ? { causedBy: entry.causedBy } : {}),
           ...((entry.kind === "message" || entry.kind === "reply") && entry.subscriptionId !== undefined
             ? manual || canSteer(entry) ? { ifReady: true } : { ifIdle: true }
@@ -652,7 +652,7 @@ export class LineageService {
   }
 
   /**
-   * The reply router's way in (§8.3): queue `entry` — a `message` for a target or a `reply` for a
+   * The reply router's way in: queue `entry` — a `message` for a target or a `reply` for a
    * requester — persisted before posting. Send the oldest eligible entry now and keep the rest
    * queued until the receiver can take them. A first
    * refusal of a `message` that waiting will not cure takes it back out and throws (the sender
@@ -709,7 +709,7 @@ export class LineageService {
 
   /**
    * Take a queued entry back if no post of it has started (the router hands a waiter a reply it
-   * had queued for the requester, §8.3): true when it was still queued and is now gone. Runs in the
+   * had queued for the requester): true when it was still queued and is now gone. Runs in the
    * receiver's lane, so it never races a drain posting it.
    */
   async retract(mergeId: string): Promise<boolean> {

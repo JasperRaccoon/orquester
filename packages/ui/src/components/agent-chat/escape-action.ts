@@ -1,8 +1,8 @@
 /**
- * What Escape does inside a chat tab (§7.4 "Escape interrupts when a turn is
- * active", §7.6 "read-only, with a breadcrumb and Escape back to main", and
- * the CLI's double Escape — "press Esc twice to jump to a previous message" —
- * which opens the rewind picker, §5.5).
+ * What Escape does inside a chat tab (and
+ * the CLI's double Escape — "press Esc
+ * twice to jump to a previous message" —
+ * which opens the rewind picker).
  *
  * Pure, because the listener that used to hold this logic had no test at all:
  * it is a `window` handler in a package with no DOM, so the only way to pin the
@@ -44,7 +44,7 @@ export interface ChatEscapeInput {
   key: string;
   /** Another listener already acted on this event. */
   defaultPrevented: boolean;
-  /** This tab is the visible one (every tab stays mounted, §7.1). */
+  /** This tab is the visible one (every tab stays mounted). */
   isActiveTab: boolean;
   /**
    * A layer that closes on Escape is up anywhere in the app —

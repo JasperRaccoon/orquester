@@ -1,4 +1,4 @@
-// Automated workflows — which repository a git trigger watches, and with which account (spec §6.2).
+// Automated workflows — which repository a git trigger watches, and with which account.
 //
 //   repo.kind "url"      → the URL as given, its `accountId` (none = a public repository).
 //   repo.kind "project"  → an existing project: its `origin` URL (credentials stripped by

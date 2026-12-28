@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/voxl-streams.ts
 //!
-//! The voxl process of each running `voxl` desktop (spec 2026-11-10 §5, R4.3/R4.9).
+//! The voxl process of each running `voxl` desktop.
 //!
 //! voxl costs CPU whenever the screen changes, viewers or not, so it runs only while someone watches: the first relay viewer starts it (as
 //! the `voxl` window of the desktop's tmux service session, torn down with the desktop), the last one leaving stops it after a grace period (a

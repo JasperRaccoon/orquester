@@ -4,7 +4,7 @@
  *
  * There is no sixth tone and no per-component colour: an icon, a dot, a banner
  * and a row heading that mean the same thing must pick the same tone here, or
- * the surface stops being readable at a glance. In particular (spec §7.3):
+ * the surface stops being readable at a glance. In particular:
  *
  *   - a non-zero command exit is `muted`, not `danger` — only a `runtime.error`
  *     or a `*.failed` lifecycle event earns the destructive treatment;

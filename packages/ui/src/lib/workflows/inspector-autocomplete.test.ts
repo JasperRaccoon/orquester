@@ -46,7 +46,7 @@ describe("templateCompletions", () => {
     assert.deepEqual(labels("{{ input.te"), ["text"]);
   });
 
-  it("offers the manual trigger's declared inputs after trigger.input. (spec 2026-11-10 §4)", () => {
+  it("offers the manual trigger's declared inputs after trigger.input.", () => {
     const typed = workflow(
       [
         node("t", "trigger.manual", { inputs: [{ name: "env", type: "enum", values: ["stg"], required: true, description: "Where" }, { name: "count", type: "number" }] }, { name: "Start" }),
@@ -83,7 +83,7 @@ describe("templateCompletions", () => {
   });
 });
 
-describe("loops (spec 2026-11-10 §7.2)", () => {
+describe("loops", () => {
   // Start → Fix → Check(if) ─true→ Ship; false loops back to Fix. Side hangs off Start.
   const looped = workflow(
     [

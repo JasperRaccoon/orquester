@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/orchestration/testing/fakes.ts
 //!
-//! Agent host: in-memory fakes of the `services` seams (spec §9).
+//! Agent host: in-memory fakes of the `services` seams.
 //!
 //! Every package under the host codes against `ThreadStore`, `Ingestion` and `CheckpointService`; these are the doubles that let one be built and
 //! tested before its neighbour exists. They implement the interfaces honestly (the store assigns a per-thread monotonic `seq` and writes the receipt
-//! in the same step that appends the events, so a receipt never exists for events that did not land, §5.1) and they never sleep.
+//! in the same step that appends the events, so a receipt never exists for events that did not land) and they never sleep.
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{
@@ -88,10 +88,10 @@ pub struct FakeThreadStore {
     /// Every event ever appended, per thread. A test may push onto it.
     pub logs: Rc<RefCell<IndexMap<String, Vec<Rc<DomainEvent>>>>>,
     pub heads: Rc<RefCell<IndexMap<String, ThreadHead>>>,
-    /// `binding.json`, per thread (§3.3).
+    /// `binding.json`, per thread.
     pub bindings: Rc<RefCell<IndexMap<String, ProviderSessionBinding>>>,
     pub receipts: Rc<RefCell<IndexMap<String, CommandReceipt>>>,
-    /// `state.json` per thread, as `save_fold_snapshot` wrote it (A2). Plant a stale or broken snapshot here to drive the fallback:
+    /// `state.json` per thread, as `save_fold_snapshot` wrote it. Plant a stale or broken snapshot here to drive the fallback:
     /// `load_fold_snapshot` validates it exactly as the real store validates the file.
     pub snapshots: Rc<RefCell<IndexMap<String, Value>>>,
     pub overrides: FakeThreadStoreOverrides,
@@ -102,7 +102,7 @@ pub struct FakeThreadStore {
 }
 
 impl FakeThreadStore {
-    /// Cut the log at `index`, as a malformed line would (§5.1).
+    /// Cut the log at `index`, as a malformed line would.
     pub fn truncate_at(&self, thread_id: &str, index: usize) {
         self.truncated.borrow_mut().insert(thread_id.to_owned(), index);
     }
@@ -334,7 +334,7 @@ impl ThreadStore for FakeThreadStore {
             name: input.name,
             mime_type: input.mime_type,
             size_bytes: 0,
-            // Mirrors the real store: the upload reply names the absolute path (§7.4).
+            // Mirrors the real store: the upload reply names the absolute path.
             path: Some(input.source_path),
             origin: rt::Origin::new(),
         })))
@@ -353,7 +353,7 @@ impl ThreadStore for FakeThreadStore {
 }
 
 impl HostThreadStore for FakeThreadStore {
-    /// Host updates (P2.3 R16): another host's thread, read with no write.
+    /// Host updates: another host's thread, read with no write.
     fn read_thread_read_only(&self, thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
         let head = self.heads.borrow().get(thread_id).cloned();
         if head.is_none() && !self.logs.borrow().contains_key(thread_id) {

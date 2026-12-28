@@ -43,7 +43,7 @@ export interface SecretRequestCardProps {
 }
 
 /**
- * An agent's `request_secret`, docked like a question (design 2026-10-14 §5).
+ * An agent's `request_secret`, docked like a question.
  *
  * The typed value lives only in this component's state and the answer's
  * request body: never logged, toasted, carried into the draft or persisted;

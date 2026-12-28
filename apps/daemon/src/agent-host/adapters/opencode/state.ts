@@ -1,6 +1,6 @@
 /**
- * Agent host — the per-thread OpenCode session state and its pure helpers
- * (spec §4.5 OpenCode).
+ * Agent host — the per-thread OpenCode
+ * session state and its pure helpers.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/OpenCodeAdapter.ts`
@@ -348,7 +348,7 @@ export function makeTurnTokenUsageAccumulator(): OpenCodeTurnTokenUsageAccumulat
 
 /**
  * `input + cache.read + cache.write` into input, `output + reasoning` into
- * output (§4.5). Every field is present on every `step-finish` in 1.18.5
+ * output. Every field is present on every `step-finish` in 1.18.5
  * (fixtures README observation 23), so the arithmetic needs no guards — but
  * the defaults keep a future sparse step from producing `NaN`.
  */
@@ -377,7 +377,7 @@ export function accumulateStepUsage(
 
 /**
  * One step's own total — the size of the context that model call carried, and
- * therefore the context meter's numerator (§7.6).
+ * therefore the context meter's numerator.
  *
  * `tokens.total` is present on every step in 1.18.5 (fixtures README
  * observation 23) and equals the parts summed; the sum is the guard for a
@@ -398,7 +398,7 @@ export function stepTotalTokens(tokens: OpenCodeTokens): number {
 
 /**
  * Settles `complete` only when the turn completed *and* every step resolved;
- * otherwise `partial`, or `unavailable` when no part carried tokens (§4.5).
+ * otherwise `partial`, or `unavailable` when no part carried tokens.
  */
 export function takeTurnTokenUsage(
   state: OpenCodeSessionState,
@@ -427,7 +427,7 @@ export function takeTurnTokenUsage(
 }
 
 // ---------------------------------------------------------------------------
-// Completion machines (§4.5 "Turn completion is three machines, not a flag")
+// Completion machines
 // ---------------------------------------------------------------------------
 
 /**
@@ -466,7 +466,7 @@ export interface OpenCodeIdleReconciliation {
 }
 
 // ---------------------------------------------------------------------------
-// Subagents (§7.6 roster)
+// Subagents (roster)
 // ---------------------------------------------------------------------------
 
 /**
@@ -507,7 +507,7 @@ export interface OpenCodeChildAgent {
    * What the launching `task` part asked the CURRENT run to do — its
    * `input.prompt`, verbatim, on its `running` frame and later — held until the
    * run's start carries it, once (`emitTaskStarted`): the top of the agent's
-   * drill-in (§7.6). A run that started before any part named it
+   * drill-in. A run that started before any part named it
    * (`opencode-child:<session id>`) carries none, since a start row is never
    * rewritten. Cleared by a relaunch, whose own part gives its own.
    */
@@ -782,11 +782,11 @@ export interface OpenCodeSessionState {
   /**
    * The thread model's `limit.context` from the server's provider catalogue.
    * Absent for a model the catalogue does not describe, in which case the
-   * meter degrades to a bare count rather than inventing a denominator (§7.6).
+   * meter degrades to a bare count rather than inventing a denominator.
    */
   contextMaxTokens?: number;
   /**
-   * Every owned `step-finish` total, summed across the thread — §7.6's "total
+   * Every owned `step-finish` total, summed across the thread — "total
    * processed". Deliberately NOT reset with the per-turn accumulator, and
    * deliberately never fed by a child session's steps: those are a different
    * session's spend.

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/ports.ts
 //!
-//! The seams between the machines registry and the features that act on machines (spec 2026-11-22-tailnet-machines-and-agent-ssh-design.md). The
+//! The seams between the machines registry and the features that act on machines. The
 //! registry (`machines/`) owns policy and summaries; pairing, agent SSH and Wake-on-LAN implement these ports and are wired in at startup, and
 //! boxes and devices read [`MachineAccessPort`] to enforce visibility and capabilities.
 use async_trait::async_trait;

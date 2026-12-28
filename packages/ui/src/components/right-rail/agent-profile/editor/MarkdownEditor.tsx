@@ -1,5 +1,5 @@
 /**
- * Skills and commands (agent profile spec §6, §7.4). Creating one offers four
+ * Skills and commands. Creating one offers four
  * sources — Write · Git URL · Upload · Copy from agent — under a switcher that
  * stays put while the body scrolls; editing one is Write on its file. The
  * Write form shows the frontmatter fields the agent knows for that kind, the

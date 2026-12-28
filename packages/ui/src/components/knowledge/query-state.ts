@@ -1,4 +1,4 @@
-// What the Knowledge view is searching for (retrieval spec, "Search everywhere"): one value
+// What the Knowledge view is searching for: one value
 // shared by the List view, the Graph view's search box and the side panel's "More like this",
 // owned by KnowledgeView. Pure helpers; no React.
 

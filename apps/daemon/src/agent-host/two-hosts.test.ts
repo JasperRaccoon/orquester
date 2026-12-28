@@ -1,5 +1,5 @@
 /**
- * Host updates (spec 2026-11-01 P2.7): two real agent host processes on one appdir — the retiring
+ * Host updates: two real agent host processes on one appdir — the retiring
  * generation 0 and its replacement, generation 1 — each the real host (`startAgentHost`) with a
  * scripted provider (`two-hosts.fixture.ts`). A thread keeps running on the old host while a new
  * thread runs on the new one; at the end of its turn the old host releases it (session closed),
@@ -168,7 +168,7 @@ async function logSeqs(appdir: string, threadId: string): Promise<number[]> {
     .map((line) => (JSON.parse(line) as { seq: number }).seq);
 }
 
-describe("two agent hosts on one appdir (host updates P2.7)", () => {
+describe("two agent hosts on one appdir (host updates)", () => {
   it("a running thread stays on the retiring host, new work runs on the new one, then it moves with one writer", async () => {
     const appdir = await mkdtemp(join(tmpdir(), "agent-host-two-"));
     const hosts: HostProcess[] = [];

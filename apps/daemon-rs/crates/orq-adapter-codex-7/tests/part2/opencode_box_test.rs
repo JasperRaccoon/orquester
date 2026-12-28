@@ -81,7 +81,7 @@ impl Setup {
     }
 }
 
-/// OpenCode in a box refuses a host whose OpenCode is signed in with OAuth (spec §7, §17)
+/// OpenCode in a box refuses a host whose OpenCode is signed in with OAuth
 #[rt::test]
 async fn open_code_in_a_box_refuses_a_host_signed_in_with_oauth() {
     let s = setup(json!({ "anthropic": { "type": "oauth", "refresh": "never-leaves", "access": "x", "expires": 0 } }));

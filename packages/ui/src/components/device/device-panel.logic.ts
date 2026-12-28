@@ -156,7 +156,7 @@ const BOOT_STEPS: readonly { id: string; label: string; ios?: true }[] = [
 ];
 
 /**
- * A booting lease's steps (spec §10.1): the iOS host rental first (with its cost), each step done,
+ * A booting lease's steps: the iOS host rental first (with its cost), each step done,
  * active (with its elapsed time) or pending. A host's own step id shows in place of "Preparing host".
  */
 export function bootSteps(
@@ -190,7 +190,7 @@ export function bootElapsed(lease: Pick<DeviceLeaseSummary, "createdAt">, now: n
 }
 
 // ---------------------------------------------------------------------------
-// Control handoff (spec §7)
+// Control handoff
 // ---------------------------------------------------------------------------
 
 export interface ControllerPill {
@@ -245,7 +245,7 @@ function addQuery(url: string, params: Record<string, string>): string {
 }
 
 /**
- * Where a ready lease streams (spec §8): Android's serve-emu WebSocket (video + input) and its
+ * Where a ready lease streams: Android's serve-emu WebSocket (video + input) and its
  * screenshot route; iOS's serve-sim `stream.avcc` (MJPEG swapped in by the stream client) and its
  * input WebSocket. The fetched URLs carry no token: `headers` authenticates them. Null off HTTP or
  * without a stream.

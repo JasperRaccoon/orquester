@@ -1,5 +1,5 @@
 /**
- * Agent host — the minimum-CLI-version gate (spec §3.2).
+ * Agent host — the minimum-CLI-version gate.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/opencodeRuntime.ts:42`
  * + `:143-177` (`MINIMUM_OPENCODE_VERSION`) and
@@ -17,7 +17,7 @@ import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
 /**
  * OpenCode and Antigravity have a pinned floor. Other adapters declare their
- * validated range in their own adapter (§10). A `null` here means "no host-side
+ * validated range in their own adapter. A `null` here means "no host-side
  * floor".
  */
 const MINIMUM_CLI_VERSIONS: Readonly<Record<AgentAdapterId, string | null>> = {

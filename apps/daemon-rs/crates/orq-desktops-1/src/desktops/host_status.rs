@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/host-status.ts
 //!
-//! Host prerequisites for desktops (desktop spec §4): which tools resolve, whether ffmpeg can capture PulseAudio and encode Opus, GL and
+//! Host prerequisites for desktops: which tools resolve, whether ffmpeg can capture PulseAudio and encode Opus, GL and
 //! system checks, and one apt install hint for whatever is missing.
 use super::voxl::ReadVoxlStatus;
 use async_trait::async_trait;
@@ -41,7 +41,7 @@ pub const DESKTOP_TOOLS: &[DesktopToolSpec] = &[
 /// Ubuntu package of Mesa's software OpenGL driver (recommended, not required).
 const MESA_DRI_PACKAGE: &str = "libgl1-mesa-dri";
 
-/// Package order in the hint (the spec's list).
+/// Package order in the hint.
 const PACKAGE_ORDER: &[&str] =
     &["tigervnc-standalone-server", "openbox", "pulseaudio", "pulseaudio-utils", "dbus-x11", "libgl1-mesa-dri", "tmux", "ffmpeg", "xcompmgr"];
 
@@ -68,14 +68,14 @@ pub fn parse_ffmpeg_opus_encoder(encoders_output: &str) -> bool {
     encoders_output.split('\n').any(|line| rt::re!(r"^ [A-Z.]{6} libopus(\s|$)").test(line))
 }
 
-/// Each package once: the spec's first, in its order, then any other.
+/// Each package once: the listed ones first, in their order, then any other.
 fn order_packages(missing_packages: &[impl AsRef<str>]) -> Vec<String> {
     let missing: IndexSet<&str> = missing_packages.iter().map(AsRef::as_ref).collect();
     let known = PACKAGE_ORDER.iter().copied().filter(|pkg| missing.contains(pkg));
     known.chain(missing.iter().copied().filter(|pkg| !PACKAGE_ORDER.contains(pkg))).map(str::to_owned).collect()
 }
 
-/// The apt command for the missing packages in the spec's order, or `None` when nothing is missing.
+/// The apt command for the missing packages in list order, or `None` when nothing is missing.
 pub fn build_install_hint(missing_packages: &[impl AsRef<str>]) -> Option<String> {
     let ordered = order_packages(missing_packages);
     (!ordered.is_empty()).then(|| format!("sudo apt-get install -y {}", ordered.join(" ")))
@@ -358,7 +358,7 @@ impl DesktopHostProbe {
         let DesktopHostEvaluation { status, missing_packages } = self.probe().await;
         let install_hint = build_install_hint(&missing_packages);
         let can_install = install_hint.is_some() && self.apt.available().await?;
-        // voxl is optional (spec 2026-11-10 R4.7): it never makes desktops unavailable.
+        // voxl is optional: it never makes desktops unavailable.
         let voxl = match &self.options.voxl {
             Some(voxl) => Some(voxl().await.unwrap_or_else(|error| voxl_probe_failed(&error))),
             None => None,

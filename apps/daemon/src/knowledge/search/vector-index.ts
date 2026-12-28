@@ -16,7 +16,7 @@ const FLUSH_EVERY = 64;
 /** Chunks a save waits to embed (~0.1 s each on two CPU threads); the rest are embedded after it returns. */
 export const SYNC_EMBED_CHUNKS = 12;
 /**
- * The longest a save waits for those embeddings (spec: a save returns within about 2 s). The
+ * The longest a save waits for those embeddings (a save returns within about 2 s). The
  * first one after a start also loads the model; whatever is not done by then finishes in the
  * background, and the entry is searchable by text meanwhile.
  */
@@ -26,8 +26,8 @@ export const SYNC_EMBED_WAIT_MS = 1_200;
 export type VectorEntryText = { title: string; author: string | null; handle: string | null; kind: string; body: string };
 
 /**
- * The vector cache key of an entry (retrieval spec, "Contextual chunks"): the sha256 of its
- * embedding header and body, so a title, author, handle or kind edit re-embeds and a relabel never does.
+ * The vector cache key of an entry: the sha256 of its embedding header and body, so a title, author,
+ * handle or kind edit re-embeds and a relabel never does.
  */
 function vectorCacheKey(header: string, body: string): string {
   return createHash("sha256").update(`${header}\u0000${body}`, "utf8").digest("hex");
@@ -55,10 +55,10 @@ export interface InProcessVectorIndexOptions {
 }
 
 /**
- * The in-process {@link KnowledgeVectorIndex} (retrieval spec, "The vector index port"): every
- * entry's chunk vectors in memory, filled from the on-disk {@link VectorCache} and by an embed
- * queue (saves first, then a once-per-model backfill), scored brute force. Each chunk is embedded
- * as a passage with its entry's context header; queries are embedded as queries.
+ * The in-process {@link KnowledgeVectorIndex}: every entry's chunk vectors in memory, filled from
+ * the on-disk {@link VectorCache} and by an embed queue (saves first, then a once-per-model
+ * backfill), scored brute force. Each chunk is embedded as a passage with its entry's context
+ * header; queries are embedded as queries.
  *
  * Vectors are only answered for the current, usable embedder's model: while there is none (no
  * runtime, or the model failed) every read is empty and callers fall back to text.

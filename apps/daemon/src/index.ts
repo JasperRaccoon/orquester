@@ -205,7 +205,7 @@ import { ensureKnowledgeIndexerProfile } from "./knowledge/linking/indexer-profi
 import { isBoxLocation, sendBoxError, type BoxService } from "./boxes/service/index.ts";
 // Device simulators plugin: the device service, its routes and the device tools' backend.
 import { createDaemonDevices, type DaemonDevices } from "./devices/wiring.ts";
-// GPT Image plugin (GPT Image design 2026-11-10): generate_image's service and its settings routes.
+// GPT Image plugin: generate_image's service and its settings routes.
 import { registerGptImageRoutes } from "./gpt-image/routes.ts";
 import { GptImageService } from "./gpt-image/service.ts";
 import { detectRepoInfo, remoteRepoFields } from "./repo-id";
@@ -283,7 +283,7 @@ import { HtmlPreviewBrowser } from "./html-preview/index.ts";
 import { registerMcp } from "./mcp/server.ts";
 import { externalCredentialId, registerPrincipalHook, registerRemoteFieldStripping } from "./mcp/principal.ts";
 import { registerSessionToolsRoute } from "./session-tools/route.ts";
-// boxes: file routes of box projects (spec §8.7).
+// boxes: file routes of box projects.
 import type { BoxRegistry } from "./boxes/contracts.ts";
 import { registerBoxFsRouting } from "./boxes/remote/fs/routes.ts";
 import { boxAwareSecretFileIo } from "./boxes/remote/fs/secret-files.ts";
@@ -373,12 +373,12 @@ import { fsPathFromQuery } from "./fs-path-query.js";
 import { randomUUID } from "node:crypto";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { hashPassword, loadDaemonConfig, migrateHttpPassword } from "./daemon-config.ts";
-// boxes: temporary boxes for agent chats (Ephemeral AI VMs spec §13).
+// boxes: temporary boxes for agent chats.
 import { registerTemporaryBoxRoutes, TemporaryBoxTools } from "./boxes/temporary/index.ts";
 // boxes: every box module wired over the daemon's services.
 import { createDaemonBoxes, type DaemonBoxes } from "./boxes/wiring.ts";
 import { createDaemonMachines, type DaemonMachines } from "./machines/wiring.ts";
-// Tailscale on the daemon host (tailnet machines spec 2026-11-22 §4.7): one LocalTailscale for the
+// Tailscale on the daemon host: one LocalTailscale for the
 // boxes and the daemon-level tailnet service (Settings → Server's HTTPS address, previews).
 import { createLocalTailscale } from "./boxes/tailscale/local.ts";
 import { registerTailnetRoutes } from "./tailnet/routes.ts";
@@ -389,7 +389,7 @@ const daemonId = randomUUID();
 
 /**
  * Hard ceiling on a single /api/fs/raw read: the in-memory + in-app download
- * limit for binary preview. See docs/superpowers/specs/2026-06-24-file-preview-design.md.
+ * limit for binary preview.
  */
 const RAW_MAX_BYTES = 100 * 1024 * 1024;
 
@@ -422,13 +422,13 @@ interface ResolvedPaths {
   recentProjectsFile: string;
   /** <appdir>/daemon/saved-prompts.json — the shared saved-prompt library. */
   savedPromptsFile: string;
-  /** <appdir>/daemon/workflows.json — automated workflow definitions (workflows spec §3.1). */
+  /** <appdir>/daemon/workflows.json — automated workflow definitions. */
   workflowsFile: string;
   /** <appdir>/daemon/workflow-state.json — schedule/git cursors, account cooldowns. */
   workflowStateFile: string;
   /** <appdir>/daemon/workflow-secrets.json — secret values (0600; names only leave the daemon). */
   workflowSecretsFile: string;
-  /** <appdir>/daemon/workflow-runs — one directory per run (§5.8). */
+  /** <appdir>/daemon/workflow-runs — one directory per run. */
   workflowRunsDir: string;
   /** <appdir>/daemon/push.json — Web Push VAPID keypair + subscriptions (0600). */
   pushConfigFile: string;
@@ -592,7 +592,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await prepareDirs(resolved);
 
   const buildInfo = daemonBuildInfo();
-  // Self-update (spec 2026-11-13): the running commit against its origin's branch on GitHub, at
+  // Self-update: the running commit against its origin's branch on GitHub, at
   // start and hourly. ORQUESTER_SELF_UPDATE_STATUS is set only by a unit installed with the update units.
   const selfUpdate = new SelfUpdateService({
     repoRoot: daemonRepoRoot(),
@@ -661,14 +661,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
    * The full launch env for one agent — account home and the Claude harness options.
    * Lifted out of the
    * session manager's `resolveExtraEnv` seam because a chat thread must get
-   * EXACTLY the env a terminal launch gets today (chat spec §3.1 "Launch
-   * environment"); two copies would drift on the first change.
+   * EXACTLY the env a terminal launch gets today;
+   * two copies would drift on the first change.
    */
   const resolveAgentLaunchEnv = async (entry: RegistryEntry, ctx: { accountId?: string }) => {
-    // Claude harness stream/API timeout (spec
-    // 2026-07-29-claude-agent-timeout-setting-design.md §3). Read fresh per
-    // launch so a settings change applies to the next session with no daemon
-    // restart; readAppConfigFile already falls back to schema defaults on a
+    // Claude harness stream/API timeout. Read fresh per
+    // launch so a settings change applies to the next
+    // session with no daemon restart; readAppConfigFile
+    // already falls back to schema defaults on a
     // missing or corrupt file, so this cannot throw.
     const { claudeTimeoutMinutes, claudeSubagentCacheTtl } = (await readAppConfigFile(resolved.appConfigFile)).agents;
     return buildAgentLaunchEnv(
@@ -685,7 +685,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // Web push and the event bus are dependency-free and are built here (rather
   // than below with the rest) because the agent-chat service needs both, and it
   // in turn has to exist before the session manager, which persists its tab
-  // records (chat spec §5.2).
+  // records.
   const broadcaster = new Broadcaster();
   // Every push also goes on the event bus: the desktop app shows it as a native notification.
   const push = new PushService(resolved.pushConfigFile, console, {
@@ -699,12 +699,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   const resolveChromium = (): string | undefined =>
     registry.list().browsers.find((b) => CHROMIUM_FAMILY_IDS.has(b.id) && b.enabled && b.resolvedBin)?.resolvedBin;
 
-  // The supervised agent host (chat spec §3.1). `init()` runs after
+  // The supervised agent host. `init()` runs after
   // `sessions.reattach()`, so the chat tab records are already loaded.
   const agentChatTmux = tmuxAvailable() && tmuxVersionOk() ? tmux : null;
-  // Agent pages (design 2026-10-14 §2.1): previews and publish-time heights, in a browser of their
+  // Agent pages: previews and publish-time heights, in a browser of their
   // own per call, never the browser tabs' process. Stopped with the daemon (its previews killed);
-  // the profiles a daemon that died mid-preview left behind are swept at boot (D-M4).
+  // the profiles a daemon that died mid-preview left behind are swept at boot.
   const htmlPreview = new HtmlPreviewBrowser({
     resolveChromium,
     log: (message, error) => console.warn(message, error ?? "")
@@ -726,7 +726,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     registryEntry: (refId) => registry.get(refId),
     resolveLaunchEnv: (entry, ctx) => resolveAgentLaunchEnv(entry, ctx),
     htmlPreview,
-    // §7.7: "sign in again" only when NO account of the family is valid — the
+    // "sign in again" only when NO account of the family is valid — the
     // host probes under the daemon user's own login, which may well be stale
     // while every managed account is fine.
     listManagedAccounts: () => agentAccounts.list(),
@@ -740,7 +740,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // scoped passwordless sudo) — and, for a system-home thread, for every
     // future terminal `claude` tab on that path too. Same confinement the fs
     // routes use: realpath, must be inside `fsRoot`.
-    // §6.3 attachment read-back. The host resolved and guarded the path (it
+    // Attachment read-back. The host resolved and guarded the path (it
     // owns that namespace); the daemon only streams it, with the same
     // attachment headers the other download routes use.
     sendAttachment: async (reply, path) => {
@@ -762,7 +762,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         return null;
       }
     },
-    // boxes: html_render / html_preview read a box project's images in its box (spec §8.9).
+    // boxes: html_render / html_preview read a box project's images in its box.
     // `services` is read per call: no page is published before it exists.
     localImages: (projectDir) => boxImageReader(services.boxRegistry, projectDir),
     // "Continue in another agent": the working tree handed over with the transcript, read as the
@@ -775,7 +775,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // Git hosting accounts and the built-in plugins are built here (started below, where they were)
   // because the box modules need both before the session manager exists.
   const accounts = new AccountsService(resolved.accountsFile, resolved.keysDir);
-  // Built-in plugins (Settings → Plugins; plugins spec §4–5): plugins.json, the TypeScript engine install and
+  // Built-in plugins (Settings → Plugins): plugins.json, the TypeScript engine install and
   // its hourly update check, and the preload new sessions load through NODE_OPTIONS. Started before
   // any transport serves or any chat or workflow run starts, so new sessions already see the
   // preload; its update checks run in the background.
@@ -788,9 +788,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   publishPluginEvents(plugins, broadcaster);
-  // Ephemeral AI VMs (spec 2026-10-19): the hub, the box service, sync, tooling and the box
+  // Ephemeral AI VMs: the hub, the box service, sync, tooling and the box
   // terminals the session manager wraps (`boxes/wiring.ts` says what is wired when).
-  // voxl, the optional H.264 desktop streamer (spec 2026-11-10 §5): this host's binary, which VM
+  // voxl, the optional H.264 desktop streamer: this host's binary, which VM
   // desktops get a copy of.
   const voxlProbe = new VoxlProbe({ baseDir: paths.baseDir, env: () => env });
   // Tailscale on this host: the boxes' Connection card and the tailnet service below share it (and
@@ -819,7 +819,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   // boxes: end
-  // Tailnet (spec 2026-11-22 §4.7): the daemon's tailnet HTTPS address with its 30 s repair, the
+  // Tailnet: the daemon's tailnet HTTPS address with its 30 s repair, the
   // operator grant and shared previews, whether or not the boxes plugin is on. It compares serve
   // routes with where the HTTP transport actually listens (`httpListening`, set by startHttp).
   let httpListening: { host: string; port: number } | null = null;
@@ -865,7 +865,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 
   // One session list over both backends, so every existing surface (tab strip,
   // Attention Center, palette, upload sweep, delete cascade, kill guard) treats
-  // `agent-chat` as the agent kind without learning a second service (§7.1).
+  // `agent-chat` as the agent kind without learning a second service.
   const sessions: ChatAwareSessionManager = new ChatAwareSessionManager(
     ptySessions,
     agentChat.chat,
@@ -882,7 +882,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       onRename: (id, title, opts) => agentChat.renameThread(id, title, opts)
     }
   );
-  // Thread lineage (spec 2026-10-14 §6): the merge-back queue survives a restart; its delivery
+  // Thread lineage: the merge-back queue survives a restart; its delivery
   // starts once the daemon's own API exists (`attachApi` below).
   // Whether the tab records loaded (set by the reattach below): until then a queued merge never
   // takes a missing tab for a deleted thread.
@@ -921,7 +921,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   await savedPrompts.load();
-  // Repo identities (a label and icon per git repo, spec 2026-10-18 §2). A file it cannot read
+  // Repo identities (a label and icon per git repo). A file it cannot read
   // is moved aside, never written over; unreferenced icon files are swept.
   const repoIdentities = new RepoIdentitiesService({
     file: repoIdentitiesPath(paths.baseDir),
@@ -947,7 +947,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await plugins.start();
   // boxes: the box records load (a reattached box terminal finds its box) and the plugin switch is followed.
   await boxes.start().catch((error) => console.error("Box service start failed", error instanceof Error ? error.message : error));
-  // Machines (tailnet machines spec §4.1): tailnet peers and paired machines with the owner's
+  // Machines: tailnet peers and paired machines with the owner's
   // policy, after the box records loaded. Its agent tool follows whether any machine is visible.
   const machines: DaemonMachines = createDaemonMachines({
     baseDir: paths.baseDir,
@@ -981,7 +981,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   await secrets.start().catch((error) => console.error("Secrets start failed", error instanceof Error ? error.name : error));
-  // Secret files (the "Secret files" plugin, spec 2026-10-19): one vault per repo per workspace,
+  // Secret files (the "Secret files" plugin): one vault per repo per workspace,
   // synced to every clone while the plugin is on. A store it cannot load leaves it read-only (503).
   const secretVaults = new SecretVaultStore({ dir: secretFilesDir(paths.baseDir), logger: console });
   await secretVaults.load().catch((error) => console.error("Secret files store load failed", error instanceof Error ? error.name : error));
@@ -1012,11 +1012,11 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // Every clone write checks the clone root's realpath stays inside the (current) workspaces root.
     workspacesRoot: () => resolved.workspacesDir,
     logger: console,
-    // boxes: a clone in a box project is read, written and watched in its box (spec §8.7).
+    // boxes: a clone in a box project is read, written and watched in its box.
     // `services` is read per call: the service starts only after it exists.
     ...boxAwareSecretFileIo(() => services.boxRegistry)
   });
-  // Automated workflows (workflows spec §3, §5.7, §5.8): definitions, secrets, runs and runtime
+  // Automated workflows: definitions, secrets, runs and runtime
   // state. Each store is tolerant at load — a file it cannot parse is moved aside, one it cannot
   // read leaves that store read-only (503 WORKFLOWS_UNAVAILABLE) — so none of them blocks boot.
   // The ENGINE is attached later (attachWorkflowEngine, after agentChat.init()); until then the
@@ -1053,7 +1053,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // finished or that an agent's version moved, so it is also where the agent
   // host is told to re-probe that provider — otherwise a CLI updated from
   // Settings → Agents leaves the host serving the catalog it probed under the
-  // old binary (chat design spec §3.2; fire-and-forget, debounced per adapter).
+  // old binary (fire-and-forget, debounced per adapter).
   registry.events.on("changed", (entry: RegistryEntry) => {
     broadcaster.publish("registry", "registry.changed", entry);
     agentChat.onRegistryEntryChanged(entry);
@@ -1127,7 +1127,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     if (managed.length === 0) return base;
     // Otherwise always surface every managed account so the panel can show them all.
     const accounts: UsageAccount[] = [];
-    // boxes: only host-local sessions refresh their account (spec 2026-10-19 boxes §7).
+    // boxes: only host-local sessions refresh their account.
     const live = sessions.hostLocalAccountIds();
     for (const acct of managed) {
       // Keep an idle account's token warm so its usage never renders stale.
@@ -1259,7 +1259,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       for (const dir of removed) console.warn(`Removed orphan account home ${dir}`);
     })
     .catch((error) => console.error("Orphan account home sweep failed", error));
-  // boxes: box sessions never refresh, so they never stop the daemon refresher (spec 2026-10-19 boxes §7).
+  // boxes: box sessions never refresh, so they never stop the daemon refresher.
   agentAccounts.startRefresher(() => sessions.hostLocalAccountIds());
   // First usage reading only now: managed accounts are loaded and reattached
   // sessions are known (its token-freshness pass consults liveAccountIds()).
@@ -1306,7 +1306,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         id: event.id,
         activity: event.activity
       } satisfies SessionActivityEvent);
-      // Chat spec §6.4 widens this gate from "agent" to include "agent-chat".
+      // This gate was widened from "agent" to include "agent-chat".
       // A chat tab produces no bells and no managed-hook events, so in practice
       // its pushes come from the protocol path in `agent-chat/summary.ts`; the
       // gate is widened anyway so a future chat-side `activity` emission is not
@@ -1329,7 +1329,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   );
 
   // To-do list lifecycle → event bus (channel "todos"). Each payload is a full
-  // TodoListRecord; clients reconcile their cache/tabs by id (§6).
+  // TodoListRecord; clients reconcile their cache/tabs by id.
   todos.lifecycle.on("created", (r) => broadcaster.publish("todos", "todo.created", r));
   todos.lifecycle.on("updated", (r) => broadcaster.publish("todos", "todo.updated", r));
   todos.lifecycle.on("deleted", (r) => broadcaster.publish("todos", "todo.deleted", r));
@@ -1346,13 +1346,13 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // Repo identities → event bus (channel "repo-identities"), `repoIdentity.changed`.
   publishRepoIdentityEvents(repoIdentities, broadcaster);
 
-  // ---- Agent profile (agent profile spec §4.2) ------------------------------------------------
+  // ---- Agent profile ------------------------------------------------
   // Settings → Agent config: the manager of each agent CLI's own global config. Built here, after
   // `registry.init()` (an adapter takes its CLI's resolved bin) and `agentAccounts.init()` (Codex
   // writes hook trust for every managed home). Its watchers are armed once the transports serve
   // (`agentProfile.start()` below) and closed in `stop()`; changes go out on "agent-profile".
   const agentProfileHomes = resolveAgentHomes(env, resolved.vars.userhome);
-  // Git and upload imports (spec §6); `existing` marks the candidates the agent already has.
+  // Git and upload imports; `existing` marks the candidates the agent already has.
   const agentProfileImports: ProfileImportStore = new ProfileImportStore({
     dir: agentProfileImportsDir(paths.baseDir),
     existing: async (agent): Promise<Set<string>> => {
@@ -1389,14 +1389,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     converter: createProfileConverter({ tempRoot: agentProfileImportsDir(paths.baseDir) }),
     imports: agentProfileImports,
     // `opencode serve` caches its global config for its whole life: after an OpenCode write the
-    // host recycles its idle servers so the next turn reads the new config (spec §4.8).
+    // host recycles its idle servers so the next turn reads the new config.
     afterWrite: (agent) => (agent === "opencode" ? agentChat.recycleIdleOpenCodeServers() : undefined),
     logger: console
   });
   publishAgentProfileEvents(agentProfile, broadcaster);
   // ---- end agent profile ----------------------------------------------------------------------
 
-  // ---- Agent Profiles (spec 2026-10-18) ------------------------------------------------------
+  // ---- Agent Profiles ------------------------------------------------------
   // Orquester-owned per-session profiles under `<appdir>/daemon/session-profiles/`; changes go out
   // on "session-profiles". The preparation lifecycle builds each profile's prepared dirs (per agent,
   // per account for Codex) in the background and answers launches through `ensureReady`; it
@@ -1426,7 +1426,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     },
     logger: console
   });
-  // Filling profiles (spec §4.5): Import from Global through Agent config (copies; Global is never
+  // Filling profiles: Import from Global through Agent config (copies; Global is never
   // written), git / zip / md scans through Agent config's import store, copies between profiles,
   // marketplace plugins into each profile's own plugin cache, export and import of a profile.
   const sessionProfileImports = new SessionProfileImports({
@@ -1584,7 +1584,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   browsers.lifecycle.on("updated", (b) => broadcaster.publish("browser", "browser.updated", b));
   browsers.lifecycle.on("closed", (p) => broadcaster.publish("browser", "browser.closed", p));
 
-  // Desktop tabs (desktop spec §5): virtual X displays in tmux service sessions
+  // Desktop tabs: virtual X displays in tmux service sessions
   // on the sessions' tmux server, so they outlive the daemon like terminals do.
   // Reattached after `sessions.reattach()` (above); best-effort like it.
   const desktopHost = new DesktopHostProbe({ voxl: () => voxlProbe.status() });
@@ -1601,7 +1601,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     audio: desktopAudio,
     // boxes: desktops of Linux box projects run in their VM.
     boxes: boxes.desktops,
-    // Agents' screenshots, input and waits (spec 2026-11-10 §2).
+    // Agents' screenshots, input and waits.
     openAutomation: openDesktopAutomation,
     encodeScreenshot: encodeDesktopScreenshot,
     voxlStatus: () => voxlProbe.status()
@@ -1641,7 +1641,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     importAccount: (content, identity) => agentAccounts.importAccount({ content }, identity)
   });
   claudeOAuthLink.events.on("changed", (status) => broadcaster.publish("agent-accounts", "claude-link.changed", status));
-  // `request_secret` cards (design 2026-10-14 §5): in memory only, values
+  // `request_secret` cards: in memory only, values
   // handed straight to the waiting session-tool call.
   const secretRequests = new SecretRequestRegistry({
     publish: (payload) => broadcaster.publish("sessions", SECRET_REQUEST_EVENT_TYPE, payload),
@@ -1649,7 +1649,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     onChange: (threadId) => agentChat.secretRequestsChanged(threadId)
   });
   agentChat.setSecretRequests(secretRequests);
-  // Knowledge Graph plugin (specs 2026-10-23, 2026-12-03): the server's knowledge graphs for agent chats. Built
+  // Knowledge Graph plugin: the server's knowledge graphs for agent chats. Built
   // here (it follows the plugin record, the chats' tabs and the Agent Profiles), started below once
   // the daemon's in-process API exists; while the plugin is off nothing of it is read, indexed or loaded.
   const knowledge = new KnowledgeService({
@@ -1723,7 +1723,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // The login second factor: absent file → off; a file it cannot use → on and unusable (fail closed).
   const secondFactor = new SecondFactorStore({ file: authSecondFactorPath(paths.baseDir), logger: console });
   await secondFactor.load();
-  // Device simulators (devices spec 2026-10-27): the device service exists while the plugin is on
+  // Device simulators: the device service exists while the plugin is on
   // (`devices/wiring.ts`); it follows the plugin from `devices.start()` below. Chats are read from
   // their tab records (loaded by the reattach above; a failed reattach releases nothing).
   const devices: DaemonDevices = createDaemonDevices({
@@ -1834,10 +1834,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   const disconnectExecutor = connectExecutor(agentToolsRuntime, executorPorts);
   // umcp:t3 end
   // boxes: begin
-  // Temporary boxes for agent chats (Ephemeral AI VMs spec §13): the box MCP tools' daemon side.
+  // Temporary boxes for agent chats: the box MCP tools' daemon side.
   // The box service attaches itself with `temporaryBoxTools.connect({ boxes, hub, registry })` once
   // its records are loaded; until then the box tools are not advertised and answer BOXES_DISABLED.
-  // A closed chat's temporary boxes are destroyed (`chat-closed`, spec §13.3).
+  // A closed chat's temporary boxes are destroyed (`chat-closed`).
   const temporaryBoxTools = new TemporaryBoxTools({ isChatOpen: (id) => agentChat.chat.has(id), logger: console });
   agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
     if (!rolledBack) temporaryBoxTools.chatClosed(id);
@@ -1867,10 +1867,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     .catch((error) => console.error("Box wiring failed", error instanceof Error ? error.message : error));
   // boxes: end
   // umcp:t6 begin
-  // The chat transport (unified MCP design 2026-10-15 §9.4, §12.1): per-thread manifests for the
-  // agent host (every chat tool; no always-Admin one for a workflow-owned chat), pushed to it when a
-  // refused launch's denials become known (applied in-session where the provider re-lists, else at
-  // the chat's next idle point).
+  // The chat transport: per-thread manifests for the agent host (every
+  // chat tool; no always-Admin one for a workflow-owned chat), pushed to
+  // it when a refused launch's denials become known (applied in-session
+  // where the provider re-lists, else at the chat's next idle point).
   const sessionToolsRefresher = new SessionToolsRefresher({
     thread: (id) => {
       const tab = agentChat.chat.get(id);
@@ -1951,7 +1951,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   services.sessionToolsRefresher = sessionToolsRefresher;
   // umcp:t6 end
 
-  // The agent host (chat spec §3.1), adopted or spawned AFTER reattach so the
+  // The agent host, adopted or spawned AFTER reattach so the
   // chat tab records are already loaded, and before any transport serves.
   // Best-effort: a host failure must not block the daemon — every chat route
   // then answers 503 HOST_UNAVAILABLE.
@@ -1974,7 +1974,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     mode: "local"
   });
   // umcp:t5 begin
-  // Reply subscriptions (unified MCP design 2026-10-15 §8.3): persisted before posting, delivered
+  // Reply subscriptions: persisted before posting, delivered
   // through the lineage delivery queue. The router starts and stops with that queue (its
   // `attachApi` below binds both); its routes are SOCKET-ONLY — the unix app alone.
   const replies = new ReplyRouter({
@@ -1994,8 +1994,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // umcp:t5 end
   await unixServer.listen({ path: paths.socketPath });
 
-  // The daemon's in-process client of its OWN REST API for the workflow engine's agent blocks
-  // (workflows spec §2 "Driving agents"). Bound to the UNIX app on purpose: it is always on and
+  // The daemon's in-process client of its OWN REST API for the workflow engine's agent blocks.
+  // Bound to the UNIX app on purpose: it is always on and
   // never rebuilt, and it needs no bearer — the HTTP app is hot-reloadable (a reference to it goes
   // stale on the next config change) and would 401 an unauthenticated call. Every route gate the
   // GUI meets applies to the engine through it by construction. `fsRoot`/`workspacesDir` are read
@@ -2162,7 +2162,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     await usageState.flush();
     await usageHistory.flush();
     // Workflows first: the engine stops its timers, triggers and sweepers (never a sandbox child —
-    // those are detached and survive, §5.8), then every workflow store's write chain is flushed.
+    // those are detached and survive), then every workflow store's write chain is flushed.
     // Both are fast; the 3 s backstop in cli.ts bounds them regardless.
     await workflowDaemon.stop().catch((error) => console.error("Workflow engine stop failed", error));
     await Promise.all([workflows.flush(), workflowSecrets.flush(), workflowRuns.flush(), workflowState.flush()]);
@@ -2205,7 +2205,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // terminates the child PTYs (they'd die with the daemon regardless).
     sessions.shutdown();
     // Stops supervising only: under tmux the agent host is deliberately left
-    // running so in-flight turns survive the deploy (chat spec §3.1).
+    // running so in-flight turns survive the deploy.
     delegateStops.stop();
     await lineage.stop();
     limitRecovery.stop();
@@ -2329,21 +2329,21 @@ interface Services {
   selfUpdate?: SelfUpdateService;
   /** The Knowledge Graph plugin: ONE instance both transports share. Optional: route tests build a partial `services`. */
   knowledge?: KnowledgeService;
-  // boxes: the Ephemeral AI VMs box service (spec 2026-10-19). Optional: route tests build a partial `services`.
+  // boxes: the Ephemeral AI VMs box service. Optional: route tests build a partial `services`.
   boxes?: BoxService;
-  /** Each agent CLI's own global config (agent profile spec §4): Settings → Agent config. */
+  /** Each agent CLI's own global config: Settings → Agent config. */
   agentProfile: AgentProfileService;
-  /** Orquester-owned per-session Agent Profiles (spec 2026-10-18). */
+  /** Orquester-owned per-session Agent Profiles. */
   sessionProfiles: SessionProfileService;
   /** Agent Profiles' prepared dirs: `ensureReady(profileId, agent, accountId)` for launches, `status`, `markStale`. */
   sessionProfileLifecycle: SessionProfileLifecycle;
-  /** Automated workflow definitions (workflows spec §3.1). */
+  /** Automated workflow definitions. */
   workflows: WorkflowService;
-  /** Workflow secrets — names out, values only to the engine (§5.7). */
+  /** Workflow secrets — names out, values only to the engine. */
   workflowSecrets: WorkflowSecretsService;
-  /** Workflow runs on disk (§5.8). */
+  /** Workflow runs on disk. */
   workflowRuns: FileRunStore;
-  /** Schedule/git cursors and account cooldowns (§3.1); the engine and triggers own its contents. */
+  /** Schedule/git cursors and account cooldowns; the engine and triggers own its contents. */
   workflowState: WorkflowStateStore;
   /**
    * The workflow engine, once `attachWorkflowEngine` (in `startDaemon`) has run; null before.
@@ -2362,11 +2362,11 @@ interface Services {
   /** Pending `request_secret` cards, memory only (optional: route-level tests build a partial `services`). */
   secretRequests?: SecretRequestRegistry;
   // umcp:t3 begin
-  /** Approval cards and their grants (unified MCP §7, §9.6). Optional: route tests build a partial `services`. */
+  /** Approval cards and their grants. Optional: route tests build a partial `services`. */
   agentToolsRuntime?: AgentToolsRuntime;
   // umcp:t3 end
   // umcp:t6 begin
-  /** The chat transport's manifests and manifest pushes (unified MCP §9.4). Optional: route tests build a partial `services`. */
+  /** The chat transport's manifests and manifest pushes. Optional: route tests build a partial `services`. */
   sessionToolsRefresher?: SessionToolsRefresher;
   // umcp:t6 end
   // boxes: temporary boxes for agent chats (routes and the box tools' operations). Optional: route tests build a partial `services`.
@@ -2387,7 +2387,7 @@ interface Services {
   broadcaster: Broadcaster;
   agentAccounts: AgentAccountsService;
   browsers: BrowserManager;
-  /** Desktop tabs (desktop spec §5). */
+  /** Desktop tabs. */
   desktops: DesktopManager;
   /** Per-desktop Opus encoders behind /ws-desktop-audio. */
   desktopAudio: DesktopAudioHub;
@@ -2395,11 +2395,11 @@ interface Services {
   urlWatcher: UrlWatcher;
   /**
    * The agent-chat half: the supervised agent host, the chat tab records and
-   * the §6.2/§6.3 proxy routes (chat design spec §3.1, §5.2, §6).
+   * the proxy routes.
    */
   agentChat: AgentChatService;
   /**
-   * Thread lineage (spec 2026-10-14 §6): parents, children and the merge-back queue. Optional:
+   * Thread lineage: parents, children and the merge-back queue. Optional:
    * route-level tests build a partial `services`.
    */
   lineage?: LineageService;
@@ -2566,7 +2566,7 @@ export function createServer(
     // An agent's page is framed by an iframe, which cannot send the bearer:
     // the route matched here is authorised by its own HMAC signature
     // (`agent-chat/visual-urls.ts`) and refuses anything that does not carry
-    // one (spec 2026-10-14 §2.2). Only the matched route pattern lets it
+    // one. Only the matched route pattern lets it
     // through, never a path prefix.
     if (routePath === AGENT_VISUAL_ROUTE_PATTERN) {
       return;
@@ -2612,9 +2612,9 @@ export function createServer(
     const queryToken = queryTokenRoute ? (request.query as { token?: string }).token : undefined;
     // The token is checked BEFORE the IP's lockout: the lockout counts invalid tokens from an IP,
     // and a stale tab's revoked token polling from the owner's home IP must not refuse the owner's
-    // live session from the same address (second-factor spec, "Keeping the signed-in owner in").
-    // Answering a guess while locked is no new oracle worth the lockout: a token is 256 random bits
-    // matched in constant time, so the lockout is defence in depth, not what keeps tokens secret.
+    // live session from the same address. Answering a guess while locked is no new oracle worth the
+    // lockout: a token is 256 random bits matched in constant time, so the lockout is defence in
+    // depth, not what keeps tokens secret.
     const ip = clientIp(request);
     const session = authSessions.verify(headerToken ?? queryToken);
     if (!session) {
@@ -2640,7 +2640,7 @@ export function createServer(
     endOnRevoke(session.id, reply);
   });
 
-  // umcp:t2 begin — principals (unified MCP design 2026-10-15; `@orquester/api` principal.ts).
+  // umcp:t2 begin — principals (`@orquester/api` principal.ts).
   // After the bearer hook: an unauthenticated request never reaches the token registry. Both apps
   // resolve the in-process principal token; a request without one is the user's (the GUI, a local
   // CLI, a direct REST call with the bearer). The remote app also strips socket-trusted body
@@ -2798,8 +2798,8 @@ export function createServer(
   // "Protect archived data" toggle. Deliberately allowed on BOTH transports —
   // unlike the full daemon-config PUT above — because it guards a client-side
   // UI curtain, not daemon security posture, and the remote web client must be
-  // able to flip it. The UI enforces retype-to-disable on its side. (Spec:
-  // docs/superpowers/specs/2026-07-26-archive-workspaces-projects-design.md)
+  // able to flip it. The UI enforces
+  // retype-to-disable on its side.
   app.put<{ Body: SetProtectArchivedRequest }>(
     "/api/config/daemon/protect-archived",
     async (request, reply): Promise<DaemonConfig | void> => {
@@ -3097,7 +3097,7 @@ export function createServer(
       const body = request.body ?? ({ name: "" } as CreateProjectRequest);
       const workspaceDir = join(resolved.workspacesDir, workspace);
 
-      // boxes: a project in a new box (Ephemeral AI VMs §8.1) — validated, stubbed on the host and
+      // boxes: a project in a new box — validated, stubbed on the host and
       // set up in the background by the box service; this answers at once with the project.
       const location: unknown = body.location;
       if (location !== undefined && location !== null && (location as { kind?: unknown }).kind !== "host") {
@@ -4471,9 +4471,9 @@ export function createServer(
     tmuxSocket: resolved.tmuxSocket,
     listSessionIds: () => new Set(sessions.list().map((session) => session.id)),
     // The agent host is infrastructure, not a user process: refuse it the way
-    // the tmux server is refused (chat spec §3.1 "Kill guard"). Provider
-    // CHILDREN stay legal targets — see `extraRootPids` below, which is what
-    // actually makes them reachable on a tmux host.
+    // the tmux server is refused. Provider CHILDREN stay
+    // legal targets — see `extraRootPids` below, which is
+    // what actually makes them reachable on a tmux host.
     protectedPids: () => {
       const pids: Array<{ pid: number; label: string; role: "agent-host" }> = [];
       for (const hostPid of services.agentChat?.protectedPids() ?? []) {
@@ -4484,7 +4484,7 @@ export function createServer(
     // The agent host runs in the `orqsvc-agent-host` service session, which
     // `panePids()` excludes from the daemon-tree roots — so without this a
     // runaway `codex`/`opencode` child of a chat thread answers
-    // PROCESS_NOT_MANAGED, contradicting §3.1.
+    // PROCESS_NOT_MANAGED.
     extraRootPids: () => services.agentChat?.protectedPids() ?? []
   });
 
@@ -4814,9 +4814,9 @@ export function createServer(
     return registry.openTarget(body.targetId, body.path);
   });
 
-  // Agent chat — every §6.2 command and §6.3 read, proxied to the agent host
+  // Agent chat — every command and read, proxied to the agent host
   // over its unix socket. Registered on BOTH transports, inheriting their auth
-  // unchanged (chat spec §6): bearer on HTTP, none on the socket. Declared
+  // unchanged: bearer on HTTP, none on the socket. Declared
   // before `/api/sessions/:id` so the more specific paths are unambiguous.
   // (Optional-chained: route-level tests build a partial `services`.)
   const agentChatDeps = services.agentChat?.routeDeps();
@@ -4826,7 +4826,7 @@ export function createServer(
       onStopCommand: (id, command, body) => services.delegateStops?.commandAccepted(id, command, body),
       beforeStopCommand: (id, command, body) => services.delegateStops?.commandRequested(id, command, body) ?? (() => undefined)
     });
-    // Thread lineage (spec 2026-10-14 §6): fork, merge back, the lineage read.
+    // Thread lineage: fork, merge back, the lineage read.
     registerLineageRoutes(app, {
       lineage: () => services.lineage ?? null,
       isChatSession: (id) => services.agentChat.chat.has(id),
@@ -4877,7 +4877,7 @@ export function createServer(
 
   app.post("/api/sessions", async (request, reply): Promise<SessionSummary | void> => {
     const body = (request.body ?? {}) as CreateSessionRequest;
-    // workflows §5.10: only a chat tab can be a workflow's, and its owner must parse.
+    // Only a chat tab can be a workflow's, and its owner must parse.
     if (body.owner !== undefined) {
       const owner = parseSessionOwner(body.owner);
       if (!owner.ok || body.kind !== "agent-chat") {
@@ -4896,7 +4896,7 @@ export function createServer(
         message: "profileId is only accepted for agent-chat sessions: a terminal launch always uses the agent's own (Global) setup."
       });
     }
-    // A chat tab takes the §6.1 path: the tab record, then the host thread. It
+    // A chat tab takes the path: the tab record, then the host thread. It
     // shares nothing with the PTY branch below.
     if (body.kind === "agent-chat") {
       try {
@@ -5046,7 +5046,7 @@ export function createServer(
     }
   );
 
-  // Desktop tabs (desktop spec §7.1) — CRUD, apps and window actions; the view
+  // Desktop tabs — CRUD, apps and window actions; the view
   // and sound ride /ws-desktop and /ws-desktop-audio. Launch bodies may carry
   // credentials in `env`: the request logger above logs only method + URL.
   registerDesktopHttpRoutes(app, {
@@ -5062,7 +5062,7 @@ export function createServer(
   // Unauthenticated within remote by design: these are generic Chrome files at
   // the same trust level as the SPA bundle, behind an unguessable tab UUID —
   // the sensitive channel is the authenticated /ws-devtools proxy, and the
-  // DevTools frontend is sandboxed + CSP-locked client-side (see Task 5/6).
+  // DevTools frontend is sandboxed + CSP-locked client-side.
   // Chromium's /json/* discovery endpoints are deliberately NOT reachable here
   // (the sanitizer pins the path under /devtools/).
   if (options.mode === "remote") {
@@ -5117,8 +5117,8 @@ export function createServer(
   }
 
   if (options.mode === "local") {
-    // Managed agent hooks report lifecycle events here (see the agent-status
-    // design doc). Socket-only: sessions always run on the daemon's host, and
+    // Managed agent hooks report lifecycle events here.
+    // Socket-only: sessions always run on the daemon's host, and
     // the unix socket is the single-user trust boundary — the HTTP transport
     // never exposes this surface. 204 fail-open on unknown events so a hook
     // can never break an agent.
@@ -5143,7 +5143,7 @@ export function createServer(
 
   // Accept a file dropped/pasted onto a terminal, persist it to a daemon-private
   // dir, and return the absolute on-disk path (the client injects that path into
-  // the session so the running agent can read it — see the file-drop design doc).
+  // the session so the running agent can read it).
   // The client supplies only bytes + a name hint; the daemon fully controls the
   // directory and final name (random-prefixed, sanitized), so there is no
   // path-traversal surface. Inherits the bearer-auth hook (it lives under /api).
@@ -5163,10 +5163,10 @@ export function createServer(
           return refuseUpload(reply, 413, "UPLOAD_TOO_LARGE", new UploadTooLargeError().message);
         }
 
-        // Chat spec §6.3: a chat upload reuses this exact raw-binary path, but
+        // A chat upload reuses this exact raw-binary path, but
         // the bytes stream straight through to the agent host, which claims the
         // file into the thread's attachment namespace, mints its id, re-checks
-        // the §4.1 bounds against the file it stat'd, and cleans it up with the
+        // the bounds against the file it stat'd, and cleans it up with the
         // rest of the thread on delete. A terminal upload keeps its own dir.
         if (sessions.get(id)?.kind === "agent-chat") {
           // Every refusal here leaves `request.raw` unread, so it must answer
@@ -5329,8 +5329,8 @@ export function createServer(
     }
   });
 
-  // umcp:t12 begin — the saved-prompt routes live with their service (unified MCP design
-  // 2026-10-15 D-16): `createdBy` and the pin refusal read the server-stamped principal, and the
+  // umcp:t12 begin — the saved-prompt routes live with their service:
+  // `createdBy` and the pin refusal read the server-stamped principal, and the
   // list rows carry `usedByWorkflows` (with each workflow's workspace) from the workflow store's
   // reference index. The atomic todo-item toggle beside the other /api/todos routes (update_todos toggle).
   registerSavedPromptRoutes(app, {
@@ -5341,7 +5341,7 @@ export function createServer(
   registerTodoToggleRoute(app, todos);
   // umcp:t12 end
 
-  // Repo identities (spec 2026-10-18 §2). Both transports; the bearer hook gates HTTP like every
+  // Repo identities. Both transports; the bearer hook gates HTTP like every
   // /api route — no ?token= exemption (clients fetch icon bytes with auth).
   registerRepoIdentityRoutes(app, { service: services.repoIdentities });
   // GitHub link previews (the chat's link pills). Both transports; the bearer hook gates HTTP.
@@ -5358,13 +5358,13 @@ export function createServer(
     registerSelfUpdateRoutes(app, { service: services.selfUpdate });
   }
 
-  // Built-in plugins (plugins spec §5.3). Both transports, like the protect-archived toggle:
+  // Built-in plugins. Both transports, like the protect-archived toggle:
   // enabling downloads and runs a verified binary, which is no more than a remote user can do
   // already (installing agent CLIs, running shells), and nothing here is secret.
   registerPluginRoutes(app, { plugins: services.plugins });
-  // Knowledge Graph (its spec, "Agent tools", "Settings → Plugins entry"): settings, the data routes,
-  // status and rebuild on both transports (the bearer hook gates HTTP). In-chat tools reach them
-  // through the unix app's in-process client with the agent's stamped principal — the only
+  // Knowledge Graph: settings, the data routes, status and rebuild on both
+  // transports (the bearer hook gates HTTP). In-chat tools reach them through the
+  // unix app's in-process client with the agent's stamped principal — the only
   // identity the worker routes accept, which are therefore the unix app's alone.
   services.knowledge?.registerRoutes(app, options.mode);
   // boxes: the Ephemeral AI VMs routes (boxRoutes), on both transports like the plugin routes above.
@@ -5378,7 +5378,7 @@ export function createServer(
   // Tailnet (`tailnetRoutes`): both transports (the bearer hook gates HTTP); owner-only but for previews.
   if (services.tailnet) registerTailnetRoutes(app, { service: services.tailnet });
 
-  // Automated workflows (workflows spec §8.1) — definitions, runs, logs, secrets. Both
+  // Automated workflows — definitions, runs, logs, secrets. Both
   // transports; the bearer hook above gates HTTP. Secret values are write-only.
   registerWorkflowRoutes(app, {
     service: services.workflows,
@@ -5398,16 +5398,16 @@ export function createServer(
     }
   });
 
-  // Agent profile (agent profile spec §8): each agent CLI's global config. Both transports; the
+  // Agent profile: each agent CLI's global config. Both transports; the
   // bearer hook above gates HTTP. MCP secret values never leave the daemon.
   registerAgentProfileRoutes(app, {
     service: services.agentProfile,
     importsDir: agentProfileImportsDir(resolved.baseDir)
   });
 
-  // Agent Profiles (spec 2026-10-18 §4): Orquester-owned per-session profiles. Both transports;
+  // Agent Profiles: Orquester-owned per-session profiles. Both transports;
   // the bearer hook above gates HTTP. MCP secret values never leave the daemon.
-  // A delete's `expectWorkflowUses` (the delete guard, §5.5) is checked against the workflow
+  // A delete's `expectWorkflowUses` (the delete guard) is checked against the workflow
   // store's reference index in the delete's own step.
   registerSessionProfileRoutes(app, {
     service: services.sessionProfiles,
@@ -5415,7 +5415,7 @@ export function createServer(
     workflowReferences: () => services.workflows.references
   });
 
-  // umcp:t11 begin — daemon-pointing MCP servers (unified MCP design 2026-10-15 §12.1): every MCP
+  // umcp:t11 begin — daemon-pointing MCP servers: every MCP
   // server in a CLI's user config (system home and every managed account home) or a project-level
   // config that reaches THIS daemon's /mcp, by its bearer (the transport's own constant-time check;
   // the credential never leaves the daemon) or its URL. GET on both transports (the chat manifest's
@@ -5480,7 +5480,7 @@ export function createServer(
   // Send a test push to every subscription; returns how many were delivered.
   app.post("/api/push/test", async (): Promise<PushTestResponse> => ({ sent: await push.sendTest() }));
 
-  // umcp:t9 begin — `notify_user`'s push (unified MCP design 2026-10-15 §4.1): rate-limited by request.principal.
+  // umcp:t9 begin — `notify_user`'s push: rate-limited by request.principal.
   registerPushNotifyRoute(app, push);
   // umcp:t9 end
 
@@ -5692,7 +5692,7 @@ export function createServer(
     });
   });
 
-  // Desktop RFB relay and Opus audio (desktop spec §7.2), in their own child
+  // Desktop RFB relay and Opus audio, in their own child
   // context like /ws-browser; `?token=` is checked after the upgrade (1008).
   void app.register(async (instance) => {
     await registerDesktopWsRoutes(instance, {
@@ -5707,7 +5707,7 @@ export function createServer(
     });
   });
 
-  // Device streams (devices spec §8): the hub relay, `?token=` checked after the upgrade like the
+  // Device streams: the hub relay, `?token=` checked after the upgrade like the
   // desktop relay above.
   if (services.devices) {
     const devicesWiring = services.devices;
@@ -5822,7 +5822,7 @@ export function createServer(
     });
   }
 
-  // umcp:t6 begin — the in-chat server's per-thread manifest (unified MCP design 2026-10-15 §9.4):
+  // umcp:t6 begin — the in-chat server's per-thread manifest:
   // SOCKET-ONLY, and the agent host's bearer besides (it names a thread's MCP denials).
   if (options.mode === "local" && services.sessionToolsRefresher) {
     registerSessionToolsManifestRoute(app, {
@@ -5832,7 +5832,7 @@ export function createServer(
   }
   // umcp:t6 end
 
-  // Agent Profiles (spec 2026-10-18 §6.5): the agent host's refresh before every session start
+  // Agent Profiles: the agent host's refresh before every session start
   // of a profile thread. SOCKET-ONLY, and the agent host's bearer besides (it answers a thread's
   // launch environment).
   if (options.mode === "local" && services.agentChat) {
@@ -5844,13 +5844,13 @@ export function createServer(
     });
   }
 
-  // umcp:t2 begin — both transports of the unified catalog (design 2026-10-15 §3.3), through ONE
+  // umcp:t2 begin — both transports of the unified catalog, through ONE
   // executor whose port (`executorPorts.approvals`) the umcp:t3 block wires.
-  // Session tools (design 2026-10-14 §1.1) — the agent host's call-back
-  // route, SOCKET-ONLY: never on remote HTTP. It also requires the host's
-  // own bearer, and derives the caller from the thread's tab record and
-  // snapshot. Handlers reach the daemon through the unix app's in-process
-  // client, as the workflow engine does, each request carrying the agent's principal.
+  // Session tools — the agent host's call-back route, SOCKET-ONLY: never
+  // on remote HTTP. It also requires the host's own bearer, and derives
+  // the caller from the thread's tab record and snapshot. Handlers reach
+  // the daemon through the unix app's in-process client, as the workflow
+  // engine does, each request carrying the agent's principal.
   if (options.mode === "local") {
     registerSessionToolsRoute(app, {
       authorizeHost: (authorization) => services.agentChat?.authorizeHostRequest(authorization) ?? false,
@@ -5863,7 +5863,7 @@ export function createServer(
   // Orquester MCP — HTTP-only. The unix socket is unauthenticated, so full
   // session drive must never be reachable there; register /mcp only on remote.
   // Each request's tools call this app's own routes in-process with the
-  // caller's bearer (spec §4.2), so every gate and error code is the GUI's;
+  // caller's bearer, so every gate and error code is the GUI's;
   // each call acts as the external principal of the authenticated credential.
   if (options.mode === "remote") {
     registerMcp(app, {
@@ -5898,11 +5898,11 @@ export function createServer(
   // fallback below; more-specific /api,/health,/events,/ws routes are never
   // shadowed by /*.
   //
-  // `/embed/` holds the embeddable chat's build (spec 2026-11-13 §5.2): public, data-free files that
+  // `/embed/` holds the embeddable chat's build: public, data-free files that
   // foreign origins load as cross-origin module scripts and fonts. Every response under it — hit,
   // miss or preflight — is open to any origin, and a miss is a JSON 404, never index.html.
   //
-  // `webFallback` is the previous release's build (staged releases, spec 2026-11-13): a page loaded
+  // `webFallback` is the previous release's build: a page loaded
   // before the switch still asks for its own lazy chunks, which the new build does not have. A hashed
   // asset the live build lacks is served from there, with the live headers; everything else —
   // index.html, the service worker, the manifest, any unhashed file — only ever comes from the live

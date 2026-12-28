@@ -1,6 +1,6 @@
-// Automated workflows — an agent block's typed outcomes and outputs (spec 2026-11-10 §5): whether a
+// Automated workflows — an agent block's typed outcomes and outputs: whether a
 // block needs a report, how a `report_step_result` call is checked against its declarations, and the
-// handle a disabled or pinned block with outcomes takes (§7.5). Pure; shared by the daemon (the
+// handle a disabled or pinned block with outcomes takes. Pure; shared by the daemon (the
 // engine and the tool), the validator and the editor.
 
 import { agentOutcomeIds, choiceHandle, gateChoiceIds, outcomeHandle, outputHandles } from "./graph.ts";
@@ -25,7 +25,7 @@ export function stepReportDecl(node: NodeLike): StepReportDecl {
   };
 }
 
-/** A block that declared outcomes or outputs must report with `report_step_result` (§5.1). */
+/** A block that declared outcomes or outputs must report with `report_step_result`. */
 export function reportRequired(decl: StepReportDecl): boolean {
   return (decl.outcomes?.length ?? 0) > 0 || (decl.outputs?.length ?? 0) > 0;
 }
@@ -68,9 +68,9 @@ function jsonBytes(value: unknown): number {
 }
 
 /**
- * Check a report against the block's declarations (§5.2): the outcome is a declared id (required when
+ * Check a report against the block's declarations: the outcome is a declared id (required when
  * outcomes are declared, refused when none are), the summary is text of at most
- * `reportSummaryChars`, every required output is present, each output fits its type (with §4.2's
+ * `reportSummaryChars`, every required output is present, each output fits its type (with the
  * coercion) and enum values, there is no undeclared output, and the outputs are at most
  * `reportOutputsBytes` as JSON. Every problem is listed, each naming what is allowed.
  */
@@ -121,7 +121,7 @@ export function checkStepReport(decl: StepReportDecl, args: StepReportArgs): Ste
         if (outputRequired(output)) problems.push(`outputs.${output.name} is required: ${outputTypeText(output)}.`);
         continue;
       }
-      // The run inputs' coercion (§4.2): numbers and booleans may come as their text.
+      // The run inputs' coercion: numbers and booleans may come as their text.
       const coerced = coerceTypedValue(output, given[output.name]);
       if (!coerced.ok) problems.push(`outputs.${output.name} must be ${outputTypeText(output)}.`);
       else outputs[output.name] = coerced.value;
@@ -147,11 +147,11 @@ export function checkStepReport(decl: StepReportDecl, args: StepReportArgs): Ste
 }
 
 /**
- * The handle a disabled block passes through on (§7.5): a gate takes its first choice, an agent
+ * The handle a disabled block passes through on: a gate takes its first choice, an agent
  * block with outcomes its first outcome; every other block `success` (a trigger's only handle).
  */
 export function passThroughHandle(node: NodeLike): string {
-  // A disabled gate takes its first choice (spec 2026-11-10 §7.5).
+  // A disabled gate takes its first choice.
   const choices = gateChoiceIds(node);
   if (choices.length > 0) return choiceHandle(choices[0]!);
   const outcomes = agentOutcomeIds(node);
@@ -159,12 +159,12 @@ export function passThroughHandle(node: NodeLike): string {
 }
 
 /**
- * The handle a pinned output takes (§7.5): `success` for a block that has one; for an agent block
+ * The handle a pinned output takes: `success` for a block that has one; for an agent block
  * with outcomes, the pin's `outcome`, and for a gate its `choice` (each must be a declared id). Null when the pin cannot stand
  * in for the block (no `success` handle, or an agent pin without a valid `outcome`).
  */
 export function pinnedHandle(node: NodeLike, value: unknown): string | null {
-  // A pinned gate takes the choice its pin names (§7.5); a pin without a valid one is not used.
+  // A pinned gate takes the choice its pin names; a pin without a valid one is not used.
   if (node.type === "gate") {
     const choice = isRecord(value) ? value.choice : undefined;
     return typeof choice === "string" && gateChoiceIds(node).includes(choice) ? choiceHandle(choice) : null;

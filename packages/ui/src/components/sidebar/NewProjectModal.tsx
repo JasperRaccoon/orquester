@@ -31,7 +31,7 @@ import { CommandPreview, DialogHeader, Field, SelectTrigger } from "./dialog-par
 import { ApiError } from "../../lib/api-client";
 import { ProjectSetupError } from "../../lib/project-setup-error";
 import type { AccountSummary, OwnerSummary, RepoSummary } from "../../types";
-// boxes: the "Runs on" row (Ephemeral AI VMs spec §8.1; hidden while the plugin is off).
+// boxes: the "Runs on" row (hidden while the plugin is off).
 import { RunsOnRow, useRunsOn } from "../boxes/location/RunsOnRow";
 import { useOpenBoxesSettings } from "../../lib/boxes/hooks";
 

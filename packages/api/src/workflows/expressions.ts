@@ -1,12 +1,12 @@
-// Automated workflows — the `{{ … }}` expression language (spec §3.3).
+// Automated workflows — the `{{ … }}` expression language.
 //
 // A hand-written parser and evaluator: NO eval, NO Function, no WASM, no node-only import — it runs
 // in the daemon, the browser (whose CSP forbids eval) and the MCP alike. The grammar:
 //
-//   template   := ( text | "\{{" | "{{" expression "}}" )*
-//   expression := path ( "|" filter )*
-//   path       := root ( "." ident | "[" index "]" | "[" string "]" )*
-//   filter     := ident ( "(" literal ( "," literal )* ")" )?
+//   template   := (text | "\{{" | "{{" expression "}}" )*
+//   expression := path ("|" filter )*
+//   path       := root ("." ident | "[" index "]" | "[" string "]" )*
+//   filter     := ident ("(" literal ("," literal )* ")" )?
 //   literal    := string | number | true | false | null
 //
 // Roots: nodes, input, trigger, run, project, secrets, workflow. Filters: json, compact,
@@ -111,7 +111,7 @@ export interface ExpressionNodeState {
   error?: unknown;
 }
 
-/** What an expression reads (§3.2). */
+/** What an expression reads. */
 export interface ExpressionContext {
   nodes: Record<string, ExpressionNodeState>;
   input: unknown;
@@ -122,7 +122,7 @@ export interface ExpressionContext {
   secrets: Record<string, string>;
   workflow?: unknown;
   /**
-   * The `loop` namespace (spec 2026-11-10 §7.2): the current block's pass and the feedback the loop
+   * The `loop` namespace: the current block's pass and the feedback the loop
    * edge carried into it. The engine always sets it (`{ pass: 1 }` outside loops).
    */
   loop?: ExpressionLoopContext;

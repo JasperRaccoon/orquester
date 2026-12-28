@@ -1,5 +1,5 @@
 /**
- * Agent profile imports — extracting an uploaded `.zip` (spec §6) with
+ * Agent profile imports — extracting an uploaded `.zip` with
  * `yauzl`, refusing the whole archive on any entry that could land outside
  * the destination or is not a plain file or directory:
  *

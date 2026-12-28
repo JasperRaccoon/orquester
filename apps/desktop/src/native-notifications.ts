@@ -40,7 +40,7 @@ function parseTarget(raw: unknown): NotificationTarget | null | undefined {
     const workflowId = idOf(raw.workflowId);
     if (!workflowId) return undefined;
     const runId = raw.runId === null || raw.runId === undefined ? null : idOf(raw.runId);
-    // A gate's notification (spec 2026-11-10 §6.4) names the gate of its run.
+    // A gate's notification names the gate of its run.
     const gateId = runId ? idOf(raw.gateId) : null;
     return gateId ? { kind: "workflow", workflowId, runId, gateId } : { kind: "workflow", workflowId, runId };
   }

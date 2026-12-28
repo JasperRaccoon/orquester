@@ -43,7 +43,7 @@ pub struct SessionProfileRouteDeps {
     pub service: Rc<SessionProfileService>,
     /// Where an upload is streamed before the service reads it (`agent_profile_imports_dir(appdir)`).
     pub imports_dir: String,
-    /// The workflow store's reference index, read per delete: a delete's `expectWorkflowUses` (the delete guard, spec §5.5) is checked
+    /// The workflow store's reference index, read per delete: a delete's `expectWorkflowUses` (the delete guard) is checked
     /// against its `profile_uses` in the delete's own step. Absent or answering `None`: no index; a delete that names the precondition is
     /// refused (never read as "no uses").
     pub workflow_references: Option<Rc<dyn Fn() -> Option<Rc<WorkflowReferenceIndex>>>>,
@@ -62,7 +62,7 @@ fn pattern(path: impl AsRef<str>) -> String {
     path.as_ref().replacen("/PID", "/:profileId", 1).replacen("/IID", "/:itemId", 1).replacen("/imports/IMPORT", "/imports/:importId", 1)
 }
 
-/// The delete guard's precondition (spec §5.5; the saved-prompt `expectWorkflowUses` pattern): `?expectWorkflowUses=a,b` (empty: none), the
+/// The delete guard's precondition (the saved-prompt `expectWorkflowUses` pattern): `?expectWorkflowUses=a,b` (empty: none), the
 /// workflows the caller showed as using the profile. Re-read from the reference index when the delete runs; unknown uses, or no index, refuse.
 fn workflow_uses_precondition(
     profile_id: &str,
@@ -240,7 +240,7 @@ fn register_scope(scope: &Fastify, deps: &SessionProfileRouteDeps) {
 
     scope.get(&pattern(routes::prepare_status("PID")), run!(|service, request| service.prepare_status(profile_param(&request)?).await));
 
-    // --- Filling a profile (spec §4.5) ---
+    // --- Filling a profile ---
 
     let import_global = pattern(routes::import_global("PID"));
     scope.get(

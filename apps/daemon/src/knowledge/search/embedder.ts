@@ -22,7 +22,7 @@ export interface KnowledgeEmbedder {
   embed(texts: readonly string[], kind?: KnowledgeEmbedKind): Promise<Float32Array[]>;
 }
 
-/** all-MiniLM-L6-v2's cut-offs (the model shipped before the retrieval spec). */
+/** all-MiniLM-L6-v2's cut-offs (the model shipped before hybrid retrieval). */
 export const MINILM_THRESHOLDS: KnowledgeVectorThresholds = { minimum: 0.25, good: 0.4, strong: 0.55, duplicate: 0.92 };
 
 /** The embedder to use right now (null while the runtime is not installed). */

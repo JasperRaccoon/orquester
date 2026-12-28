@@ -1,5 +1,5 @@
-// Catalog family module `secret-files` (spec docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md §8):
-// `secret_files_status` (read; chat and external) and `push_secret_files` (Admin, chat only, never grantable).
+// Catalog family module `secret-files`: `secret_files_status` (read; chat and external) and `push_secret_files`
+// (Admin, chat only, never grantable).
 //
 // Both are in-process clients of the daemon's secret-files routes (`secretFilesRoutes`) through DaemonApi only. A vault
 // is `(workspace, repoKey)`: the project's workspace and its `ProjectSummary.repoKey` (the workspace's project listing).

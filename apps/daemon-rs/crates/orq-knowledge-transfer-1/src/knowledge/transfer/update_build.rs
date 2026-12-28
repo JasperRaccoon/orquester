@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/transfer/update-build.ts
 //!
-//! Knowledge Graph plugin: building an updated copy (update-from-file spec, "Keep their own", "Mirror"): the unpacked file, made into the
+//! Knowledge Graph plugin: building an updated copy: the unpacked file, made into the
 //! copy's new graph directory, in place. The service then swaps it with the copy's directory (`graphs.rs`) and writes the record.
 use super::baseline::{BaselineOfOptions, baseline_of, write_graph_baseline};
 use super::update_plan::KnowledgeGraphUpdatePlan;

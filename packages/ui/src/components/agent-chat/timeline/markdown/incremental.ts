@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT): apps/web/src/markdown-incremental.ts
 
 /**
- * The incremental markdown prefix cache (spec §7.3).
+ * The incremental markdown prefix cache.
  *
  * A streaming assistant message re-parses its whole text on every token. For a
  * long, code-heavy answer that is the single most expensive thing the timeline

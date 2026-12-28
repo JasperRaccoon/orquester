@@ -1,5 +1,5 @@
 /**
- * The phone's Steps view (workflows spec §7.4), as pure functions: the rows
+ * The phone's Steps view, as pure functions: the rows
  * it draws — the shared outline (`buildStepOutline`) dressed with each
  * block's name, summary, problems and outputs — and the edits it makes, each
  * a recipe over a definition the editor store turns into one undo step:
@@ -7,7 +7,7 @@
  * output to a block, move a block to another output, delete a block and heal
  * the chain around it, duplicate a block right after itself, disable it.
  *
- * Loop edges (spec 2026-11-10 §7.1) are never rows: the outline is the
+ * Loop edges are never rows: the outline is the
  * forward graph, and each loop is a "↺ back to …" line of its source's row,
  * with its settings. Connecting an output to a block that runs before it
  * makes a loop; moving, deleting and duplicating leave loops where they are.

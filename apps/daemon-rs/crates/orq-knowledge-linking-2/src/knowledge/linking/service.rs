@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/service.ts
 //!
-//! Knowledge Graph linking: the coalesced, single-flight run queue (implements `KnowledgeLinkingPort`; spec "Linking runs", "Schema growth").
+//! Knowledge Graph linking: the coalesced, single-flight run queue (implements `KnowledgeLinkingPort`).
 //!
 //! Queue:
 //! - `entries_changed`: `Relabelled` never links (collections are not in the graph). Anything else adds its entries to the pending set (persisted) and starts a
@@ -22,7 +22,7 @@
 //!   succeed (interrupted, failed, cancelled) first puts back the last good run's `file_manifest.json` (`mykg_files.rs` `guard_mykg_manifest`), else myKG would
 //!   never see that run's edits and deletes again.
 //!
-//! Schema growth policy (spec: thresholds are the builder's call). myKG's `detect-schema-drift` only reports schema entries the graph no longer uses (a prune
+//! Schema growth policy (thresholds are the builder's call). myKG's `detect-schema-drift` only reports schema entries the graph no longer uses (a prune
 //! signal), not new topics, so growth is driven by volume: a run uses `--append-with-grow-schema` once the entries changed since the schema was last induced or grown
 //! reach `max(GROW_MIN_ENTRIES, GROW_RATIO × entries at that time)`: at least 20, and at least half as many as the schema was built from.
 //!
@@ -30,8 +30,8 @@
 //! (the pool waits, the myKG child keeps waiting on its inbox; its task timeout is 48 h), `error` (a failed run, retried later; also, with no retry, a `state.json` a
 //! newer Orquester wrote: nothing is linked or written over (`state.rs`) while the graph it built is still loaded).
 //!
-//! Phase 2 (docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, section L), all through `graph_view` (search and the concept graph, injected;
-//! `None`: none of it):
+//! Phase 2 (section L), all through `graph_view` (search and the concept
+//! graph, injected; `None`: none of it):
 //! - Neighbour context: a run's broker shows Pass 2 tasks with the concepts of the entry's nearest neighbours (`context.rs`); the entries whose task was shown a block
 //!   (`context_entry_ids`, persisted with the run) record `LINK_CONTEXT_VERSION` when the run links them (`KnowledgeStorePort::set_link_context`).
 //! - Automatic re-linking (`relink.rs`): with no save waiting, a run takes up to 25 entries with a vector linked with an older context version, queued by a link gap, or
@@ -321,7 +321,7 @@ impl KnowledgeLinkingTurnMember for TurnMember {
 /// got.
 pub struct KnowledgeLinkingService {
     pub events: KnowledgeLinkingEvents,
-    /// LLM pair checks of two entries (`KnowledgePairChecksPort`, phase 2 spec "Pair checks"): hand it to search/insights. Loaded by [`start`](Self::start).
+    /// LLM pair checks of two entries (`KnowledgePairChecksPort`): hand it to search/insights. Loaded by [`start`](Self::start).
     pub pair_checks: Rc<KnowledgePairChecks>,
     /// Itself, for the work it starts.
     this: Weak<Self>,
@@ -662,7 +662,7 @@ impl KnowledgeLinkingService {
 
     // Rebuild
 
-    /// Asks for a full re-extraction (spec "Rebuild graph"): now, or after the run in flight.
+    /// Asks for a full re-extraction: now, or after the run in flight.
     pub async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
         let Some(this) = self.this.upgrade() else { return Err(not_started()) };
         rt::spawn(async move { this.rebuild_now().await }).await
@@ -685,7 +685,7 @@ impl KnowledgeLinkingService {
         self.maybe_start().await?;
         Ok(KnowledgeRebuildRequested { queued: false, running: self.active.borrow().is_some() })
     }
-    /// Expected myKG tasks for a rebuild: an APPROXIMATION shown as information only (spec "Schema growth"); the rebuild induces its schema afresh, so its types, and
+    /// Expected myKG tasks for a rebuild: an APPROXIMATION shown as information only; the rebuild induces its schema afresh, so its types, and
     /// myKG's batching, may differ:
     /// - Pass 1: one call per ~16k-token batch of the corpus (at most 25), plus harmonize and review;
     /// - Pass 2: one call per ~16k tokens of each entry (one entry per call, `batch_per_file`);
@@ -775,7 +775,7 @@ impl KnowledgeLinkingService {
         }
         snapshot
     }
-    /// Entries queued for re-linking by link gaps (phase 2 spec, "Link gaps"), until a run re-links them: the insights' `queued` flag of a gap is "both of its entries are
+    /// Entries queued for re-linking by link gaps, until a run re-links them: the insights' `queued` flag of a gap is "both of its entries are
     /// in here".
     pub fn gap_queued(&self) -> IndexSet<String> {
         self.state.borrow().as_ref().map(|state| state.relink.gap_queue.iter().cloned().collect()).unwrap_or_default()

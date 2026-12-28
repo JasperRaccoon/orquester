@@ -1,4 +1,4 @@
-// `POST desktopRoutes.actions` bodies (spec 2026-11-10 §2.4): a DesktopActionRequest checked
+// `POST desktopRoutes.actions` bodies: a DesktopActionRequest checked
 // field by field — each action takes only its own fields (as `control_desktop` does), every number
 // in its range. What needs the display (bounds, a screenshot's size) is checked when the action runs.
 

@@ -95,7 +95,7 @@ function activities(state: ReturnType<typeof fold>): ThreadActivityItem[] {
   return state.items.filter((item): item is ThreadActivityItem => item.kind === "activity");
 }
 
-describe("ingestion output folded by the real fold (§5.1)", () => {
+describe("ingestion output folded by the real fold", () => {
 
   it("the turn settles from session status, and the head tracks the session", async () => {
     const { ingestion, sink } = harness();
@@ -214,7 +214,7 @@ describe("ingestion output folded by the real fold (§5.1)", () => {
     assert.equal(messages(state)[0]?.text, "one\n\ntwo");
   });
 
-  // E3 confirmed R5 #2 in the running system: an Escape-interrupted Codex turn
+  // Seen in the running system: an Escape-interrupted Codex turn
   // rendered "Worked for 9.7s" as completed. All four adapters end an
   // interrupt through one of these two frames, so both are covered end to end.
   const interruptCases: [
@@ -227,7 +227,7 @@ describe("ingestion output folded by the real fold (§5.1)", () => {
   ];
   for (const [type, turnState] of interruptCases) {
     const label = turnState === undefined ? type : `${type} {state:"${turnState}"}`;
-    it(`E3/R5 #2: a user Stop via ${label} settles the turn INTERRUPTED`, async () => {
+    it(`a user Stop via ${label} settles the turn INTERRUPTED`, async () => {
       const { ingestion, sink } = harness();
       await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
       await ingestion.ingest(
@@ -252,7 +252,7 @@ describe("ingestion output folded by the real fold (§5.1)", () => {
     });
   }
 
-  it("E10: turn.completed's tokenUsage and cost reach Turn", async () => {
+  it("turn.completed's tokenUsage and cost reach Turn", async () => {
     const { ingestion, sink } = harness();
     await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
     await ingestion.ingest(
@@ -284,7 +284,7 @@ describe("ingestion output folded by the real fold (§5.1)", () => {
     assert.equal(turn.totalCostUsd, 0.0412);
   });
 
-  it("E10: an interrupted turn keeps the usage it managed to report", async () => {
+  it("an interrupted turn keeps the usage it managed to report", async () => {
     const { ingestion, sink } = harness();
     await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
     await ingestion.ingest(
@@ -309,7 +309,7 @@ describe("ingestion output folded by the real fold (§5.1)", () => {
     assert.equal(turn?.tokenUsage?.inputTokens, 120);
   });
 
-  it("E10: a replayed terminal event never rewrites a settled turn's numbers", async () => {
+  it("a replayed terminal event never rewrites a settled turn's numbers", async () => {
     const { ingestion, sink } = harness();
     await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
     await ingestion.ingest(

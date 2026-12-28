@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/html-render-publish.ts
 //!
-//! Publishing an agent's HTML page into its thread (spec 2026-10-14 §2.1, §2.2): what the `orquester` server's `html_render`
+//! Publishing an agent's HTML page into its thread: what the `orquester` server's `html_render`
 //! handler calls.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.ts` (`prepare`, `publish`, local image inlining), adapted to
@@ -25,9 +25,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 const MIB: i64 = 1024 * 1024;
-/// One inlined image (spec §2.1).
+/// One inlined image.
 const HTML_RENDER_MAX_IMAGE_BYTES: i64 = 10 * MIB;
-/// The whole stored page, images inlined (spec §2.1).
+/// The whole stored page, images inlined.
 const HTML_RENDER_MAX_PAGE_BYTES: i64 = 25 * MIB;
 
 fn format_mib(bytes: i64) -> String {
@@ -95,7 +95,7 @@ pub struct LocalImageStat {
     pub size: i64,
 }
 
-/// boxes: local images read from somewhere other than this host's disk (a box project's files, spec §8.9). Paths in and out are
+/// boxes: local images read from somewhere other than this host's disk (a box project's files). Paths in and out are
 /// host paths; every answer carries the same guarantees as the host code below. An `Err` fails the whole publish.
 #[async_trait(?Send)]
 pub trait LocalImageReader {
@@ -257,7 +257,7 @@ fn is_inside(root: &str, child: &str) -> bool {
 /// inside `root`. Elsewhere, the path is resolved again and must name the very file the descriptor holds (same device and inode).
 /// `None` when it does not: the image is then treated as outside the project.
 pub async fn open_inside_root(real: &str, root: &str) -> Option<FileHandle> {
-    // O_NONBLOCK: a FIFO swapped in for the image must not block a pool thread on open waiting for a writer (S-M2); a regular file
+    // O_NONBLOCK: a FIFO swapped in for the image must not block a pool thread on open waiting for a writer; a regular file
     // reads the same either way, and anything that is not one is refused by the stat below.
     let handle = fs::open(real, constants::O_RDONLY | constants::O_NOFOLLOW | constants::O_NONBLOCK).await.ok()?;
     if holds_file_inside(&handle, real, root).await.unwrap_or(false) {

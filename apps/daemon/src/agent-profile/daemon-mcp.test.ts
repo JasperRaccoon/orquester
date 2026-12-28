@@ -1,8 +1,8 @@
 /**
- * Daemon-pointing MCP detection (unified MCP design 2026-10-15 §12.1, §14.2.8): bearer and URL
- * matches, the `orquester` name, every CLI's config shape, user configs of the system home and of
- * every managed account home, project-level configs, the per-project filter, and the routes —
- * which never echo a credential.
+ * Daemon-pointing MCP detection: bearer and URL matches, the `orquester`
+ * name, every CLI's config shape, user configs of the system home and of
+ * every managed account home, project-level configs, the per-project
+ * filter, and the routes — which never echo a credential.
  */
 
 import assert from "node:assert/strict";

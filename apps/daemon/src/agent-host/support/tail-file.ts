@@ -1,6 +1,6 @@
 /**
- * Agent host — an incremental, bounded tail of a file a provider child writes
- * (spec §4.5 Claude, "background shells").
+ * Agent host — an incremental, bounded
+ * tail of a file a provider child writes.
  *
  * The Claude CLI does not stream a `run_in_background` Bash's output on the
  * SDK channel at all: it writes it to a file under its own tmp tree and tells
@@ -164,7 +164,7 @@ interface JsonlFileTailRead {
 
 /**
  * An incremental tail of a JSONL file a provider appends to — a Claude
- * workflow agent's transcript (spec §4.5). Unlike {@link FileTail} it has no
+ * workflow agent's transcript. Unlike {@link FileTail} it has no
  * total cap: the reader turns records into items, not text, so the log grows
  * by what the agent did, and a transcript's bulk (the CLI's own context
  * attachments) is parsed and dropped. A partial last line waits for its

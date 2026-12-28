@@ -304,7 +304,7 @@ export const MobileSectionNav: React.FC = () => {
     () => visibleRailPanels(MOBILE_SECTION_ORDER, { devices: devicesOn, secrets: secretsOn }),
     [devicesOn, secretsOn]
   );
-  // Workflows: a failed run, or a gate waiting for the user (spec 2026-11-10 §6.4).
+  // Workflows: a failed run, or a gate waiting for the user.
   const workflowFailed = useWorkflowAttention().length > 0;
   const gateWaiting = useGateAttention().length > 0;
   const badges = React.useMemo<Partial<Record<RightRailPanelId, MobileSectionBadge>>>(

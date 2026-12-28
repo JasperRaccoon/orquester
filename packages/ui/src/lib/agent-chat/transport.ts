@@ -1,5 +1,5 @@
 /**
- * Agent chat — `Transporter.agentChat` (spec §6.3 client side, §6.5, §7.1).
+ * Agent chat — `Transporter.agentChat` (client side).
  *
  * The chat stream is a long-lived chunked NDJSON `GET`, so it needs nothing
  * the transporter layer does not already have: every runtime already exposes
@@ -7,7 +7,7 @@
  * NDJSON over IPC — the same path `/events` and terminal output ride). That is
  * why {@link createAgentChatTransport} is built from `request` + `openStream`
  * alone and works unchanged on the HTTP transporter *and* on the desktop
- * unix-socket transporter the Electron host injects (§6.5: "nothing in the
+ * unix-socket transporter the Electron host injects ("nothing in the
  * chat UI depends on WebSockets").
  *
  * A transporter may still override it by implementing `agentChat()`.
@@ -95,7 +95,7 @@ export interface AgentChatStreamOptions {
   after?: number;
   /**
    * The instance id the caller last synchronized with. When the host answers
-   * with a different one, the client re-reads instead of resuming (§6.3, §8).
+   * with a different one, the client re-reads instead of resuming.
    */
   hostInstanceId?: string | null;
   /**
@@ -124,9 +124,9 @@ export interface AgentChatStreamHandle extends StreamHandle {
    * Drop the sequence floor and ask for a snapshot on the next connection.
    *
    * The store calls this when it detects a changed `hostInstanceId` and
-   * re-reads (§6.3, §8). Without it the reader keeps its own `lastSeq` floor
+   * re-reads. Without it the reader keeps its own `lastSeq` floor
    * across the resync, so a host that restarted its sequence space *lower*
-   * would have its live frames silently suppressed (fix-wave Q2-8).
+   * would have its live frames silently suppressed.
    */
   resetCursor(): void;
 }
@@ -138,7 +138,7 @@ export interface AgentChatUploadMeta {
 
 /**
  * What `Transporter.agentChat` exposes. `stream`, `command` and `read` are the
- * three §7.1 names; the rest are the remaining §6.3 reads, kept here rather
+ * three names; the rest are the remaining reads, kept here rather
  * than on `ApiClient` so the whole chat surface has one seam.
  */
 export interface AgentChatTransport {
@@ -154,7 +154,7 @@ export interface AgentChatTransport {
     signal?: AbortSignal
   ): Promise<CommandReceiptResponse>;
   /**
-   * §3.4's account switch. A separate seam from {@link command} because the
+   * The account switch. A separate seam from {@link command} because the
    * route is daemon-owned rather than proxied — it is not in
    * `AGENT_CHAT_COMMAND_NAMES` — but it answers the same receipt and the same
    * error envelope, so the store retries it on the same rules.
@@ -177,7 +177,7 @@ export interface AgentChatTransport {
   /**
    * `POST …/agent-rows`: have the host write the agents' on-demand rows into
    * the stream `body.streamId` names, as one `agent-rows` frame in order with
-   * its events. Answers only that it did; rejects with the §6.2 error — 404
+   * its events. Answers only that it did; rejects with the error — 404
    * `STREAM_NOT_FOUND` for a stream that is gone (ask on the next one), the
    * generic 404 `THREAD_NOT_FOUND` route miss of a host that predates it.
    *
@@ -214,9 +214,9 @@ export interface AgentChatTransport {
   ): Promise<ThreadItemOutputResponse | null>;
   /**
    * `GET …/history` — a page of turns OLDER than what the client holds,
-   * folded from the log by the host (design 2026-09-23 §C "History page").
-   * No `before` asks for the turns just below the retained window. Answers
-   * 503 `INDEX_UNAVAILABLE` while the host has no usable index.
+   * folded from the log by the host. No `before` asks for the turns just
+   * below the retained window. Answers 503 `INDEX_UNAVAILABLE` while the
+   * host has no usable index.
    */
   readHistory(
     sessionId: string,
@@ -225,7 +225,7 @@ export interface AgentChatTransport {
   ): Promise<ThreadHistoryPage>;
   /**
    * `GET /api/agent/search` — full-text search over every indexed thread on
-   * the host (design 2026-09-23 §C "Search"). Host-level, not per session.
+   * the host. Host-level, not per session.
    */
   search(query: ThreadSearchQuery, signal?: AbortSignal): Promise<ThreadSearchResponse>;
   turnDiff(
@@ -239,14 +239,14 @@ export interface AgentChatTransport {
     body?: { cwd?: string },
     signal?: AbortSignal
   ): Promise<RefreshProviderResponse>;
-  /** The existing raw-binary upload route; returns the §6.3 attachment reference. */
+  /** The existing raw-binary upload route; returns the attachment reference. */
   upload(
     sessionId: string,
     data: BinaryBody,
     meta: AgentChatUploadMeta,
     onProgress?: (sent: number, total: number) => void
   ): Promise<AttachmentRef>;
-  /** §6.3 read-back: the attachment's bytes, for a chip's thumbnail/preview. */
+  /** read-back: the attachment's bytes, for a chip's thumbnail/preview. */
   fetchAttachment(sessionId: string, attachmentId: string, signal?: AbortSignal): Promise<ArrayBuffer>;
 }
 
@@ -255,7 +255,7 @@ export interface AgentChatTransport {
 // ---------------------------------------------------------------------------
 
 /**
- * A failed §6.2 command. Carries the daemon's code so a caller can retry
+ * A failed command. Carries the daemon's code so a caller can retry
  * `HOST_UNAVAILABLE` with the **same** `commandId` (the receipt makes that
  * free) and surface everything else.
  */
@@ -275,10 +275,10 @@ export class AgentChatCommandError extends Error {
   /**
    * The host is restarting, or the response never arrived. Either way the same
    * `commandId` may be re-posted: the receipt makes a retry free, and a
-   * reconnect must never replay a *different* mutation (§6.2, §6.6).
+   * reconnect must never replay a *different* mutation.
    *
    * `status: 0` is our marker for "the transport threw before a response" —
-   * a dropped socket mid-post, which is exactly the case §6.6 names.
+   * a dropped socket mid-post, which is exactly the case to retry.
    */
   get retryable(): boolean {
     return this.code === "HOST_UNAVAILABLE" || this.status === 0;
@@ -317,7 +317,7 @@ function commandErrorFrom(status: number, data: unknown, fallback: string): Agen
  * Reconnect is owned here rather than by the store: the store applies frames
  * and does not know that a dropped socket is different from a quiet thread.
  * A reconnect re-asks with the highest sequence we actually applied, so the
- * host decides snapshot-vs-replay (§6.3) and neither loses nor duplicates.
+ * host decides snapshot-vs-replay and neither loses nor duplicates.
  */
 export function createAgentChatTransport(transporter: Transporter): AgentChatTransport {
   const send = async <T>(
@@ -339,7 +339,7 @@ export function createAgentChatTransport(transporter: Transporter): AgentChatTra
         ...(init?.signal === undefined ? {} : { signal: init.signal })
       });
     } catch (error) {
-      // The response never arrived. §6.6: the client retries the SAME
+      // The response never arrived. The client retries the SAME
       // `commandId`, which the receipt makes free — so this is retryable, not
       // a failure to surface.
       throw transportError(error, path);
@@ -579,7 +579,7 @@ function nextWindowOffset(
 
 /**
  * The command wire takes metadata only — `{type, id, name, mimeType, sizeBytes}`,
- * never bytes and never a data URL (§6.3).
+ * never bytes and never a data URL.
  *
  * Two upload shapes reach this: a CHAT session's upload is streamed through
  * the daemon to the agent host, which claims the file into the thread's
@@ -592,7 +592,7 @@ function nextWindowOffset(
  * every chat upload an attachment without an `id` ("attachments[0].id is
  * required." on send, the chip gone) — 2026-09-22.
  *
- * The host's answer now also carries the absolute `path` (§7.4); it rides the
+ * The host's answer now also carries the absolute `path`; it rides the
  * ref verbatim — the host strips it from every command body.
  */
 export function attachmentRefFromUpload(
@@ -653,7 +653,7 @@ function openAgentChatStream(
   /**
    * The instance id this reader last *connected under*, so a reconnect can
    * compare it to the one it observes. Tracking only the caller's initial
-   * option made the resume-vs-resync check unreachable (fix-wave Q2-8).
+   * option made the resume-vs-resync check unreachable.
    */
   let knownHostInstanceId: string | null = options.hostInstanceId ?? null;
   let inner: StreamHandle | null = null;
@@ -720,7 +720,7 @@ function openAgentChatStream(
       return;
     }
     lines.reset();
-    // A changed host instance id means resync, not resume (§6.3).
+    // A changed host instance id means resync, not resume.
     const after = resumeCursorFor({
       lastSeq,
       knownHostInstanceId,

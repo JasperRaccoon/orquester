@@ -1,5 +1,5 @@
 /**
- * The daemon's leg of a chat stream (§6.3): the host's NDJSON, forwarded to a
+ * The daemon's leg of a chat stream: the host's NDJSON, forwarded to a
  * client that may sit behind a slow, lossy mobile link.
  *
  * Two things happen here that the host cannot do for every client:

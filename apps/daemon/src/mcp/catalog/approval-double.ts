@@ -1,5 +1,5 @@
 /**
- * A test double of the `ApprovalPort` (Task 1's contract; Task 3 ships the real one in
+ * A test double of the `ApprovalPort` (the real one is in
  * `agent-tools/approval-port.ts`): records every card and grant query, answers cards with a
  * scripted outcome, and honours grants by `@orquester/config`'s real `findGrant` rules over an
  * in-memory `agent-tools.json`. For the executor's tests and every family task's.

@@ -1,16 +1,16 @@
-// Catalog family module `desktops` (get_desktops, control_desktop, desktop_action) — unified MCP design
-// 2026-10-15 §4 rows 40–41, §4.1 (ruling S4), plan Task 12; desktop_action: desktop agents spec
-// 2026-11-10 §2.5. Both audiences, toolset `desktops`.
+// Catalog family module `desktops` (get_desktops,
+// control_desktop, desktop_action). Both
+// audiences, toolset `desktops`.
 //
 // A desktop is a virtual X display on the daemon's host that GUI apps run in, shown to the user as
-// a tab (docs/superpowers/specs/2026-09-30-desktop-tab-design.md §7.4). Every call is an in-process
-// client of the daemon's desktop routes (`desktopRoutes`) through DaemonApi only, so a desktop an
-// agent opens appears in every client as the GUI's own would (`desktop.created`).
+// a tab. Every call is an in-process client of the daemon's desktop routes
+// (`desktopRoutes`) through DaemonApi only, so a desktop an agent opens
+// appears in every client as the GUI's own would (`desktop.created`).
 //
 // Chat tiers: `open` and `launch_app` start processes on the host — Admin (`desktops`), with a card
 // naming the command, the working directory and every env value in full (`./desktop-preview.ts`);
-// `stop_app`, `close_window` and `close` only stop things — Act. A desktop's project is its target
-// (§5.2); a chat caller's `cwd` must lie inside a project (ruling S6). `desktop_action` (screen,
+// `stop_app`, `close_window` and `close` only stop things — Act. A desktop's project is its target;
+// a chat caller's `cwd` must lie inside a project. `desktop_action` (screen,
 // pointer, keys, clipboard) raises no card: Read for screenshot / wait / clipboard_get, Act otherwise.
 
 import { basename, resolve } from "node:path";
@@ -198,7 +198,7 @@ const getDesktops = defineTool({
     const claim: ScopeClaim = { projects: [], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] };
     if (args.desktopId !== undefined) {
       const desktop = await findDesktop(ctx.api, args.desktopId);
-      // An app's output is content (§5.2), like a tool's output.
+      // An app's output is content, like a tool's output.
       return { ...claim, projects: [desktop.projectPath], reads: args.appId !== undefined ? "content" : "metadata" };
     }
     const projectPath = await projectOf(args.project, ctx);
@@ -341,7 +341,7 @@ const controlDesktop = defineTool({
       reads: "none",
       writes: true,
       causesTurnIn: [],
-      // Ruling S6: a chat caller's working directory must lie inside a project.
+      // A chat caller's working directory must lie inside a project.
       ...(args.cwd !== undefined ? { paths: [cwdIn(ctx.caller, projectPath, args.cwd)] } : {})
     };
   },

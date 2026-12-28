@@ -1,5 +1,5 @@
 // XTEST extension (2.2) subset: GetVersion and FakeInput, the automation engine's only way to
-// press keys and buttons and move the pointer (spec 2026-11-10 §2.2).
+// press keys and buttons and move the pointer.
 
 import { extensionRequest } from "./protocol.ts";
 

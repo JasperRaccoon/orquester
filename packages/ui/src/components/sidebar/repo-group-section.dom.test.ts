@@ -1,5 +1,5 @@
 /**
- * A repo group's header in a DOM (spec 2026-10-18 §1, §3): it toggles its
+ * A repo group's header in a DOM: it toggles its
  * saved collapse, its "+" starts a fresh clone, and its ⋯ menu renames the
  * label inline — a blank name resets it, a bad one stays open with the reason.
  */

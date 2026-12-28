@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/tools-port.ts: what the `devices` MCP tools reach through `DaemonApi` (devices spec §9), the
+//! Port of apps/daemon/src/devices/tools-port.ts: what the `devices` MCP tools reach through `DaemonApi`, the
 //! device service's agent-facing operations, always for ONE chat: the calling agent's, taken from its principal by the injected
 //! `DaemonApi` (never from arguments).
 //!

@@ -1,5 +1,5 @@
 /**
- * The pre-slimmed simulator pool of one Mac device host (devices phase 2 §2 goal 7): up to `size`
+ * The pre-slimmed simulator pool of one Mac device host: up to `size`
  * shut-down, slimmed, booted-once simulators per profile, so a lease's boot starts from one (a
  * renamed `orq-pool-*` simulator boots in a fraction of a fresh one's time: its first-boot data
  * migration and the slimming are done).

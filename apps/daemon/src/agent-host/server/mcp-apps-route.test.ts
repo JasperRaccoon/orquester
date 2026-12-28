@@ -1,8 +1,8 @@
 /**
- * `POST /threads/:id/mcp-apps/:operation` end to end inside the host (spec
- * 2026-10-14 §3): the route, the orchestrator's resolution of the app from the
+ * `POST /threads/:id/mcp-apps/:operation` end to end inside the host:
+ * the route, the orchestrator's resolution of the app from the
  * stored row, and the request reaching the thread's adapter against the
- * app's own server — or the §6.2 refusal the app is shown.
+ * app's own server — or the refusal the app is shown.
  */
 
 import assert from "node:assert/strict";

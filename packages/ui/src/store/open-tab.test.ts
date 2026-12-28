@@ -122,7 +122,7 @@ describe("openTab — resuming a conversation", () => {
   });
 });
 
-describe("openTab — the agent's remembered Agent Profile (agent profiles §5.3)", () => {
+describe("openTab — the agent's remembered Agent Profile", () => {
   function recordCreates(): Record<string, unknown>[] {
     const requests: Record<string, unknown>[] = [];
     useAppStore.setState({

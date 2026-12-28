@@ -1,5 +1,5 @@
 /**
- * `BoxToolingProvisioner` (spec §10): puts every per-session tooling plugin
+ * `BoxToolingProvisioner`: puts every per-session tooling plugin
  * (today Better TS Typecheck) into a box, and tells new sessions in that box
  * what to load — in the box's own paths, so a host path never reaches it.
  *

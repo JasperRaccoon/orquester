@@ -50,7 +50,7 @@ const CREATOR_AGENT_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The "by <agent>" badge of a prompt an agent created (unified MCP D-16), or null for the user's
+ * The "by <agent>" badge of a prompt an agent created (unified MCP), or null for the user's
  * own. Only `kind: "agent"` is an agent's; the label is the agent's name, the title says which chat.
  */
 function promptCreatorBadge(prompt: Pick<SavedPrompt, "createdBy">): { label: string; title: string } | null {
@@ -251,7 +251,7 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
           {expanded ? (
             <>
               {/* One label, "Pin"; whether it is pinned is `aria-pressed` (and the filled star).
-                  An agent's prompt has no one-click pin (unified MCP D-16): pinning puts it first
+                  An agent's prompt has no one-click pin (unified MCP): pinning puts it first
                   everywhere, so it is done deliberately, from Edit, after reading it. An already
                   pinned one can still be unpinned here. */}
               <button

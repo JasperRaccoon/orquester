@@ -1,4 +1,4 @@
-// Parked runs (spec 2026-11-10 §6.2): a run whose every active block waits on a gate, a timer or a
+// Parked runs: a run whose every active block waits on a gate, a timer or a
 // parked child frees the global run cap (and is held when it would come back over it), its parked
 // time does not count toward `runTimeoutMinutes` (also across a restart), and it still counts for
 // its own workflow's overlap policy — whose skip or queue then says why.

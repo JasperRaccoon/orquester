@@ -1,5 +1,5 @@
 /**
- * Agent chat — Orquester approval cards (unified MCP design 2026-10-15 §7): the registry of
+ * Agent chat — Orquester approval cards: the registry of
  * pending cards and their routes. Modelled on `secret-requests.ts`.
  *
  * A chat agent's Admin call and a call across a project boundary its permission mode does not
@@ -436,7 +436,7 @@ export class ToolApprovalRegistry {
     }
     for (const entry of entries) {
       if (this.pending.has(entry.approvalId)) continue;
-      // Not remembered: an answer to it is 404 like any card a restart dropped (spec §13).
+      // Not remembered: an answer to it is 404 like any card a restart dropped.
       this.publish({ threadId: entry.threadId, closed: { approvalId: entry.approvalId, outcome: "cancelled" } });
       this.decisionLog(entry, entry.approvalId, "cancelled", "Orquester restarted");
     }
@@ -546,7 +546,7 @@ function pattern(path: string): string {
   return decodeURIComponent(path);
 }
 
-/** The request's server-stamped principal (Task 2's `onRequest` hook); none = the user. */
+/** The request's server-stamped principal (the `onRequest` hook); none = the user. */
 export function requestPrincipal(request: FastifyRequest): CallerPrincipal {
   const principal = (request as FastifyRequest & { principal?: CallerPrincipal }).principal;
   return principal ?? { kind: "user" };

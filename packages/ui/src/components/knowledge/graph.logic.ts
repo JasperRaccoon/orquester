@@ -176,7 +176,7 @@ export function searchSummary(hits: readonly KnowledgeSearchHit[], onCanvas: Rea
 }
 
 // ---------------------------------------------------------------------------
-// The similarity layer (retrieval spec R7, "Graph view (U3)")
+// The similarity layer
 // ---------------------------------------------------------------------------
 
 /** What the canvas draws: concepts and their relations, or entries joined by meaning. */

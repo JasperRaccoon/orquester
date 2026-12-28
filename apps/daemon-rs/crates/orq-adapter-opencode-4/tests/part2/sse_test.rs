@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/sse.test.ts
 //!
-//! `read_sse_frames` protocol tests (spec §9). The committed fixtures store already-decoded frames, so the replay harness never exercises
+//! `read_sse_frames` protocol tests. The committed fixtures store already-decoded frames, so the replay harness never exercises
 //! this parser: multi-line `data:`, `:`-comment keep-alives, CRLF and chunk boundaries landing mid-frame are checked here.
 use orq_adapter_opencode_4::agent_host::adapters::opencode::sse::{SseFrame, read_sse_frames};
 use rt::fetch::{ReadableStream, UnderlyingSource};

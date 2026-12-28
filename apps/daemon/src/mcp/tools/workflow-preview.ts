@@ -1,19 +1,19 @@
-// Workflows family (unified MCP design 2026-10-15 §4.1, §7.1, §7.2, D-25) — owned by plan Task 10.
+// Workflows family.
 //
-// The pure half the workflow tools (`./workflows.ts`) and the saved-prompt tools (Task 12) share,
+// The pure half the workflow tools (`./workflows.ts`) and the saved-prompt tools share,
 // reaching the daemon through `DaemonApi` only (the catalog's import-graph rule):
 //
 // - the workflow route helpers (errors, problems, reads);
-// - a workflow's project UNION (D-25): its project (an existing one, or a temporary one in a
+// - a workflow's project UNION: its project (an existing one, or a temporary one in a
 //   workspace), every block's `projectOverride`, a `set_project` op's project, and — recursively —
 //   every sub-workflow a `workflow` block runs;
-// - the Admin cards' COMPLETE previews (§7.1): triggers, every block with code/shell sources, HTTP
+// - the Admin cards' COMPLETE previews: triggers, every block with code/shell sources, HTTP
 //   requests and agent prompts in full (a saved prompt's current body in full, labelled with its
 //   title), the union with each workspace's git identity, validation problems, and for an edit the
 //   ops and a graph diff;
-// - the pins those previews freeze (§7.2: the workflow revision, each shown prompt's SHA-256) and
+// - the pins those previews freeze (the workflow revision, each shown prompt's SHA-256) and
 //   their re-verification (`PREVIEW_STALE`);
-// - for Task 12: which workflows reference a saved prompt (`workflowsReferencingPrompt`);
+// - which workflows reference a saved prompt (`workflowsReferencingPrompt`);
 // - the workflows that run one as a sub-workflow (`workflowCallers`).
 // The last two read the daemon's reference index (`workflowRoutes.workflowReferences` /
 // `promptReferences`), which the workflow store keeps in step with every save; an answer the index
@@ -237,7 +237,7 @@ function canonicalLabel(path: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// The project union (D-25)
+// The project union
 // ---------------------------------------------------------------------------
 
 export interface WorkflowUnion {
@@ -266,7 +266,7 @@ async function addMembers(api: DaemonApi, union: WorkflowUnion, members: Workflo
 }
 
 /**
- * The union of every project `definitions` touch (D-25), sub-workflows included (a `workflow` block
+ * The union of every project `definitions` touch, sub-workflows included (a `workflow` block
  * runs its child in the child's own projects: they are part of what the parent does). Stored
  * members are lenient — a project removed since is listed in `missing`, not refused, so a broken
  * workflow can still be fixed or deleted; members a caller names in ARGUMENTS are resolved strictly
@@ -306,7 +306,7 @@ export async function workflowUnion(api: DaemonApi, definitions: readonly { id?:
 }
 
 /**
- * What a card needs for grants (§7.6): every sub-workflow the call runs must be covered by the same
+ * What a card needs for grants: every sub-workflow the call runs must be covered by the same
  * grant (`childWorkflowIds`), and a member that no longer resolves to a project can be judged by no
  * grant — fail closed (`ungrantable`).
  */
@@ -319,7 +319,7 @@ export function unionGrantFields(union: WorkflowUnion): { childWorkflowIds?: str
 }
 
 // ---------------------------------------------------------------------------
-// Callers: the workflows that run one as a sub-workflow (final review: the reverse direction)
+// Callers: the workflows that run one as a sub-workflow (the reverse direction)
 // ---------------------------------------------------------------------------
 
 export interface WorkflowCaller {
@@ -394,7 +394,7 @@ export function callerParts(callers: readonly WorkflowCaller[] | null, verb: "ch
 }
 
 // ---------------------------------------------------------------------------
-// Secrets: a change to what a workflow does with one is never granted (final review)
+// Secrets: a change to what a workflow does with one is never granted
 // ---------------------------------------------------------------------------
 
 /** A `{{ … secrets … }}` template (any field); in a Code block, `secrets` in its source beyond the argument list. */
@@ -539,13 +539,13 @@ export interface PromptWorkflowUse {
 }
 
 /**
- * For Task 12's `update_saved_prompts` (spec §4.1 "Saved prompts", §7.1 "saved prompt edit"):
- * every workflow whose agent blocks reference `promptId`. A non-empty answer makes an agent's
- * update/delete of that prompt Admin `workflows` (`ApprovalPreview.workflowReferencedPrompt: true`,
- * never grantable); the card names these workflows, and `workflowUnion(api, <their definitions>)`
- * is the scope such an edit touches. From the daemon's reference index (one read). Null when the
- * answer may be incomplete (a definition this build cannot read) or cannot be read: the caller treats
- * the prompt as used — fail closed.
+ * For `update_saved_prompts`: every workflow whose agent blocks reference
+ * `promptId`. A non-empty answer makes an agent's update/delete of that prompt Admin
+ * `workflows` (`ApprovalPreview.workflowReferencedPrompt: true`, never grantable);
+ * the card names these workflows, and `workflowUnion(api, <their definitions>)` is
+ * the scope such an edit touches. From the daemon's reference index (one read). Null
+ * when the answer may be incomplete (a definition this build cannot read) or cannot
+ * be read: the caller treats the prompt as used — fail closed.
  */
 export async function workflowsReferencingPrompt(api: DaemonApi, promptId: string): Promise<PromptWorkflowUse[] | null> {
   const res = await api.request("GET", workflowRoutes.promptReferences(promptId));
@@ -568,7 +568,7 @@ export async function workflowsReferencingPrompt(api: DaemonApi, promptId: strin
 }
 
 // ---------------------------------------------------------------------------
-// Pins (§7.2)
+// Pins
 // ---------------------------------------------------------------------------
 
 const WORKFLOW_PIN = "workflow:";
@@ -603,7 +603,7 @@ const stale = (what: string, via: PassedBy | undefined) =>
   new ToolError("PREVIEW_STALE", `${what} changed ${passedPhrase(via)}; nothing was done. Re-read it (get_workflow) and call again: what was allowed is what runs.`);
 
 /**
- * Re-verify a card's pins immediately before the write (§7.2): the workflow's revision, then each
+ * Re-verify a card's pins immediately before the write: the workflow's revision, then each
  * shown prompt's body hash. Any mismatch is `PREVIEW_STALE`, nothing written. `current` is the
  * definition the caller just read (it saves a read).
  */
@@ -657,7 +657,7 @@ export function frozenChildMismatch(pins: Readonly<Record<string, string>>, pare
 }
 
 // ---------------------------------------------------------------------------
-// Preview sections (§7.1)
+// Preview sections
 // ---------------------------------------------------------------------------
 
 /** Each workspace's git account label (best effort: a card still opens without them). */
@@ -678,7 +678,7 @@ export async function gitIdentities(api: DaemonApi): Promise<Map<string, string>
 }
 
 /**
- * The union with each member's git identity (§5.5: a workflow runs with each member project's
+ * The union with each member's git identity (a workflow runs with each member project's
  * workspace identity), the caller's own project marked, temp workspaces and missing members named.
  */
 export async function unionSections(api: DaemonApi, union: WorkflowUnion, caller: ToolCaller, opts: { childrenJoinGrant?: boolean } = {}): Promise<ApprovalPreviewSection[]> {
@@ -705,7 +705,7 @@ export async function unionSections(api: DaemonApi, union: WorkflowUnion, caller
     sections.push({ kind: "text", title: "Sub-workflow", text: `Runs the workflow "${child.name}" (${child.workflowId}, revision ${child.revision ?? "?"}) in ${child.project ? workflowProjectLabel(child.project, api.workspacesDir) : "its project"}; its projects are counted above.${disabled}` });
   }
   if (union.children.length > 0) {
-    // A chat grant chosen on this card covers these too (§7.6): each is named, with the revision it is at.
+    // A chat grant chosen on this card covers these too: each is named, with the revision it is at.
     sections.push({
       kind: "fields",
       // Only where a grant chosen on this card really records them (grantable update / run / create cards).
@@ -743,7 +743,7 @@ const keyValues = (list: unknown): { name: string; value: string }[] =>
   Array.isArray(list) ? list.filter(isRecord).map((entry) => ({ name: String(entry.name ?? ""), value: String(entry.value ?? "") })) : [];
 
 /**
- * One block, complete (§7.1): code and shell sources in full, an HTTP request whole (secret refs by
+ * One block, complete: code and shell sources in full, an HTTP request whole (secret refs by
  * name — a definition never holds a value), an agent's chain, session, accounts and its prompt in
  * full (a saved prompt's current body, labelled with its title), anything else as its config JSON.
  */
@@ -953,7 +953,7 @@ export interface GraphDiff {
   sections: ApprovalPreviewSection[];
 }
 
-/** The graph diff of an edit (§7.1): blocks, connections, settings, project, name, enabled, pinned data. */
+/** The graph diff of an edit: blocks, connections, settings, project, name, enabled, pinned data. */
 export function graphDiff(before: Workflow, after: Workflow, workspacesDir: string): GraphDiff {
   const items: { label: string; change: "added" | "removed" | "changed"; detail?: string }[] = [];
   const diffs: ApprovalPreviewSection[] = [];

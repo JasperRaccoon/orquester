@@ -1,6 +1,6 @@
 /**
  * Agent profile — this client's copy of the connected daemon's per-agent
- * profiles (`/api/agent-profile`, agent profile spec §7.2).
+ * profiles (`/api/agent-profile`).
  *
  * One module-level store, like the saved prompts': every panel instance
  * (docked, a phone's section) and the editor read the same snapshots. The

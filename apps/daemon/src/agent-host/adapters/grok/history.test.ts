@@ -1,5 +1,5 @@
 /**
- * `projectHistory` (E6), replayed from the real `session/load` capture.
+ * `projectHistory`, replayed from the real `session/load` capture.
  *
  * Fixture `06-session-load-replay.ndjson` is a fresh process loading the
  * session `02` created: the agent replays the transcript as `session/update`
@@ -222,7 +222,7 @@ test("a replayed prompt loses the `Attached files:` block the adapter appended, 
 });
 
 test("a replayed goal <system-reminder> projects as the /goal that set it, and the goal rows project nothing", () => {
-  // Goals §6.3 items 4–5, shaped on a real goal session (fixtures README
+  // shaped on a real goal session (fixtures README
   // observation 57): the goal's `goal_updated` rows arrive BEFORE its user
   // message, and that message is a ~6 KB reminder block, never what the user
   // typed. Text invented.

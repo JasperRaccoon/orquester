@@ -5,8 +5,8 @@ use indexmap::IndexSet;
 use orq_api_5::api_pkg::{SessionOwner, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadLineage, ThreadLineageRelation};
 
-/// How many agent-made links lie above and including the tab whose `lineage` this is (spec 2026-10-14 §5 "Delegation"; unified MCP design
-/// 2026-10-15 §5.6, §13 c, [`counts_toward_delegation_depth`]): its recorded `delegation_depth`, else (a record from before the field) counted up
+/// How many agent-made links lie above and including the tab whose `lineage` this is ([`counts_toward_delegation_depth`]):
+/// its recorded `delegation_depth`, else (a record from before the field) counted up
 /// through the open tabs (`tabs`) its lineage names.
 pub fn lineage_delegation_depth(lineage: Option<&ThreadLineage>, tabs: &dyn Fn(&str) -> Option<SessionSummary>) -> i64 {
     let mut depth = 0;
@@ -27,8 +27,8 @@ pub fn lineage_delegation_depth(lineage: Option<&ThreadLineage>, tabs: &dyn Fn(&
     depth
 }
 
-/// Whether a chat created from the tab with this `owner` and `lineage` (its delegate, opened chat or fork) inherits workflow ownership (unified MCP
-/// design 2026-10-15 §5.4): the creator or an ancestor over the open tabs is owned by a workflow, or carries the inherited marker
+/// Whether a chat created from the tab with this `owner` and `lineage` (its delegate, opened chat or fork) inherits workflow ownership:
+/// the creator or an ancestor over the open tabs is owned by a workflow, or carries the inherited marker
 /// (`ThreadLineage::workflow_owned`). Only proven ownership is stamped: the marker is permanent; a walk that meets a closed ancestor stops here, and
 /// the gate's own walk (fail-closed behind agent-made links) still applies.
 pub fn lineage_inherits_workflow_ownership(
@@ -60,8 +60,8 @@ pub struct CreatedChildLink {
     pub agent_created: bool,
 }
 
-/// The lineage the daemon records for a `delegate` or `opened` child of `parent` (spec 2026-10-14 §6; unified MCP design 2026-10-15 §4.1, §5.4,
-/// §5.6, §13 c): its depth (recorded even at 0, so no later read walks the chain for this link), `agent_created` when a chat tool made it (the
+/// The lineage the daemon records for a `delegate` or `opened` child of `parent`:
+/// its depth (recorded even at 0, so no later read walks the chain for this link), `agent_created` when a chat tool made it (the
 /// route's principal gate already removed a forged one), and the inherited workflow-ownership marker.
 pub fn created_child_lineage(
     parent: &SessionSummary,
@@ -79,13 +79,13 @@ pub fn created_child_lineage(
 }
 
 /// `lineage` with the daemon's own stamps: the delegation depth, unless it is 0 (a fork's lineage without one reads as its parent's), `agent_created`
-/// when a chat tool made the child (unified MCP design 2026-10-15 §13 c), and workflow ownership from the forked chat's tab (§5.4). Never the host's
+/// when a chat tool made the child, and workflow ownership from the forked chat's tab. Never the host's
 /// answer, which does not know.
 pub(super) fn with_lineage_stamps(lineage: ThreadLineage, depth: i64, agent_created: bool, workflow_owned: bool) -> ThreadLineage {
     ThreadLineage { delegation_depth: (depth > 0).then_some(depth), agent_created, workflow_owned, ..lineage }
 }
 
-/// Whether a lineage link counts toward `delegation_depth` (unified MCP design 2026-10-15 §5.6, §13 c; D-15): a chat tool's `opened` child
+/// Whether a lineage link counts toward `delegation_depth`: a chat tool's `opened` child
 /// (`agent_created`) and every `delegate`: only the delegation tools make delegates, and a delegate from a build before `agent_created` carries no
 /// flag, so counting every one keeps that older chain's cap. A fork never counts, nor does an `opened` chat the user or an external client made.
 pub fn counts_toward_delegation_depth(relation: ThreadLineageRelation, agent_created: bool) -> bool {

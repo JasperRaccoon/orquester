@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/index/sqlite.test.ts
 //!
-//! The index file's lifecycle: bootstrap, 0600, WAL, and "any doubt → delete and start empty" (design 2026-09-23 §C, invariants 1, 5 and 8).
+//! The index file's lifecycle: bootstrap, 0600, WAL, and "any doubt → delete and start empty".
 use super::super::testing::{Draft, TestLog, created, test_logger, user_message};
 use super::super::{IndexCursor, IndexedThreadMeta, ObserveInput, SearchInput, ThreadIndex, ThreadIndexOptions, create_thread_index};
 use ::sqlite::{Database, Options, Value};

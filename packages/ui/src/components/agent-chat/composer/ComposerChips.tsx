@@ -51,7 +51,7 @@ import {
 import { shortcutLabelFor, type ComposerShortcutCommand } from "./composer-shortcuts";
 
 /**
- * The composer's controls that say how the next message runs (spec §7.4): the
+ * The composer's controls that say how the next message runs: the
  * access level, plan mode, the account, and the model with its options.
  *
  * They read as a sentence of the current choices — "Full access … Opus 5.6
@@ -62,9 +62,9 @@ import { shortcutLabelFor, type ComposerShortcutCommand } from "./composer-short
  * **Every one that does something is a `<button>` carrying a
  * `data-composer-shortcut` token**, which is what lets one keybinding handler
  * drive them all (see `composer-shortcuts.ts`); the model's button answers both
- * `model` and `effort`. The account's carries one too now that it is a picker
- * (§3.4), but no chord is bound to it — a token makes a control addressable, a
- * chord is a separate decision (§7.4).
+ * `model` and `effort`. The account's carries one too now that it is a picker,
+ * but no chord is bound to it — a token makes a control addressable, a
+ * chord is a separate decision.
  */
 
 /** What `openControl` is opening right now; null for a click. Read in the click it causes. */
@@ -421,7 +421,7 @@ export function RuntimeModeRows({
  * The access level.
  *
  * Its menu says out loud that a change restarts the session — every provider
- * expresses the mode as launch configuration (§4.4), so this is not a setting
+ * expresses the mode as launch configuration, so this is not a setting
  * that quietly takes effect next turn.
  */
 export function RuntimeModeChip({
@@ -579,12 +579,12 @@ export function accountShownInRow(props: AccountChipProps, now: number): boolean
 /**
  * The account chip.
  *
- * It is a **picker** (§3.4's account switch): the switch is applied on the
+ * It is a **picker** (account switch): the switch is applied on the
  * next message by restarting the provider child. On a busy chat the pick goes
- * through the view's warning modal, which has the daemon stop the work first
- * (spec 2026-11-14 §3). It carries a
- * `data-composer-shortcut` token so the one keybinding handler can address it,
- * but deliberately **no chord** (§7.4).
+ * through the view's warning modal, which has the daemon stop the work first.
+ * It carries a `data-composer-shortcut`
+ * token so the one keybinding handler can
+ * address it, but deliberately **no chord**.
  */
 export function AccountChip(props: AccountChipProps): React.ReactElement {
   const { label, options, selectedId, returnFocusTo, note } = props;

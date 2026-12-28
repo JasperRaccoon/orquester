@@ -198,7 +198,7 @@ impl ClaudeNormalizer {
         RuntimeEvent::new(self.active_base(None), RuntimeEventBody::RuntimeError(payload))
     }
 
-    /// `request.opened`. Every native-callback approval blocks the provider until it is answered or cancelled, so none is dismissible (§4.2).
+    /// `request.opened`. Every native-callback approval blocks the provider until it is answered or cancelled, so none is dismissible.
     pub fn request_opened(&self, input: ClaudeRequestOpened) -> RuntimeEvent {
         let mut args = json!({ "toolName": input.tool_name, "input": input.tool_input });
         let raw = permission_raw("canUseTool/request", args.clone());
@@ -230,7 +230,7 @@ impl ClaudeNormalizer {
         RuntimeEvent::new(self.request_base(input.request_id, input.tool_use_id, raw), RuntimeEventBody::RequestResolved(payload))
     }
 
-    /// `user-input.requested`. The provider's own callback is blocked on the answer, so it is not dismissible (§4.2).
+    /// `user-input.requested`. The provider's own callback is blocked on the answer, so it is not dismissible.
     pub fn user_input_requested(&self, input: ClaudeUserInputRequested) -> RuntimeEvent {
         let raw = permission_raw("canUseTool/AskUserQuestion", json!({ "toolName": "AskUserQuestion", "input": input.tool_input }));
         let payload =
@@ -245,7 +245,7 @@ impl ClaudeNormalizer {
         RuntimeEvent::new(self.request_base(input.request_id, input.tool_use_id, raw), RuntimeEventBody::UserInputResolved(payload))
     }
 
-    /// `ExitPlanMode`: the plan is a client-owned card, never the SDK's gate (§4.5). Deduped per turn on the plan body plus the tool-use id,
+    /// `ExitPlanMode`: the plan is a client-owned card, never the SDK's gate. Deduped per turn on the plan body plus the tool-use id,
     /// because the same plan arrives twice: once on the assistant snapshot and once through `canUseTool`.
     pub fn proposed_plan_completed(&self, input: ClaudeProposedPlan) -> Vec<RuntimeEvent> {
         if let Some(turn) = self.turn_state() {

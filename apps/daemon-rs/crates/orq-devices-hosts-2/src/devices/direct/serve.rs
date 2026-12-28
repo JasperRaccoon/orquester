@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/direct/serve.ts: `tailscale serve` on the owner's device machine (tailnet machines spec §4.5 item
-//! 1), the stream gate's loopback port behind the machine's own MagicDNS HTTPS name, so an HTTPS Orquester page can stream from it (a
+//! Port of apps/daemon/src/devices/direct/serve.ts: `tailscale serve` on the owner's device machine,
+//! the stream gate's loopback port behind the machine's own MagicDNS HTTPS name, so an HTTPS Orquester page can stream from it (a
 //! valid certificate, no mixed-content block). Everything runs ON the machine through its box link, with the same CLI handling as the
 //! daemon's own serve route (`boxes/tailscale/local.rs`: no shell, short timeouts, `sudo -n` only when Tailscale refuses the user,
 //! never a password prompt) and the same ownership rules (`tailnet/decide.rs`: a route is ours when it proxies to the live gate or

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/fork-session-tools.test.ts
 //!
-//! Thread lineage × session tools (spec 2026-10-14 §1.2, §6), at the adapter: a fork's child thread runs under its OWN per-thread `orquester-<key>`
+//! Thread lineage × session tools, at the adapter: a fork's child thread runs under its OWN per-thread `orquester-<key>`
 //! registration and its own grant, and its ruleset allows only its own server, never the parent's, whose ruleset OpenCode's fork may have copied.
 //!
 //! The REAL adapter and server pool against a real peer process (`testing/peer.rs`) forwarding to an in-process OpenCode fake, as `recycle_test.rs`
@@ -254,7 +254,7 @@ async fn a_forks_child_registers_its_own_server_under_its_own_grant() {
     r.dispose().await;
 }
 
-/// the thread's denied MCP servers are disconnected and ruled out — also without a grant (§12.1)
+/// the thread's denied MCP servers are disconnected and ruled out — also without a grant
 #[rt::test]
 async fn denied_mcp_servers_are_disconnected_and_ruled_out() {
     for fail_grant in [false, true] {

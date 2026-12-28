@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/resume-history.test.ts
 //!
-//! E5 (a conversation already open elsewhere) and E6 (a resumed thread's timeline is empty): the two §6.1/§4.1 resume blockers the E2E run found against
+//! A conversation already open elsewhere and an empty timeline (a resumed thread's timeline was empty): the two resume blockers the E2E run found against
 //! real CLIs.
 use crate::kit::{EPOCH_ISO, activities, assert_code, command, immediate, only, resume, runtime, turn};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
@@ -18,7 +18,7 @@ use rt::Error;
 use serde_json::json;
 use std::rc::Rc;
 
-/// What an adapter's `project_history` is expected to produce (§4.1).
+/// What an adapter's `project_history` is expected to produce.
 fn history_events(thread_id: &str, snapshot: &ThreadSnapshot) -> Vec<RuntimeEvent> {
     let mut out = vec![];
     let raw = json!({ "source": HISTORICAL_RAW_SOURCE, "payload": null });
@@ -65,7 +65,7 @@ fn info_warning(host: &TestHost, thread_id: &str) -> Option<Rc<ThreadActivityIte
     rows.into_iter().find(|row| row.activity_kind == "runtime.warning" && row.tone == ThreadActivityTone::Info)
 }
 
-// E6: a resumed thread replays the provider's own history
+// a resumed thread replays the provider's own history
 
 /// "says so in the timeline when the resumed session cannot open at all"
 #[rt::test]
@@ -149,7 +149,7 @@ async fn does_not_replay_history_twice() {
     host.stop().await.unwrap();
 }
 
-// E5: a conversation already open elsewhere is never silently forked
+// a conversation already open elsewhere is never silently forked
 
 /// A second thread resuming `conversation_id`.
 fn second(thread_id: &str, conversation_id: &str) -> CreateHostThreadRequest {

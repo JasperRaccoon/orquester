@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/support/stderr.ts
 //!
-//! Provider stderr capture, classification and redaction (spec §3.1 "stderr is captured, not discarded"). Ported from T3 Code
+//! Provider stderr capture, classification and redaction. Ported from T3 Code
 //! (MIT): `apps/server/src/provider/acp/AcpStderr.ts` (the 4 KiB ring tail and the redaction) and
 //! `apps/server/src/provider/Layers/CodexSessionRuntime.ts:670-688` (`classifyCodexStderrLine`).
 //!

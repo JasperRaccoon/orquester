@@ -10,7 +10,7 @@ import {
 const activeComposer = { defaultPrevented: false, insideComposerShell: true, isTextarea: false, isTurnActive: true, drillInOpen: false, layerOpen: false };
 
 // ---------------------------------------------------------------------------
-// Escape ownership (V1 §10.1) — one Escape must yield exactly one interrupt
+// Escape ownership — one Escape must yield exactly one interrupt
 // ---------------------------------------------------------------------------
 
 test("while a layer is up, the composer yields Escape", () => {
@@ -51,7 +51,7 @@ test("Escape with no turn running never interrupts from the composer", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The textarea's own Escape (§7.4) — the composer's other arm
+// The textarea's own Escape — the composer's other arm
 // ---------------------------------------------------------------------------
 
 const idleTextarea: ComposerEscapeInput = {

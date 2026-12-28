@@ -1,8 +1,8 @@
 /**
- * What the `generate_image` tool reaches through `DaemonApi` (design
- * `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §6): the GPT Image service's one
- * agent operation. Types and one adapter: the tool module (`mcp/tools/images.ts`) imports this
- * file's types alone.
+ * What the `generate_image` tool reaches through `DaemonApi`:
+ * the GPT Image service's one agent operation. Types and
+ * one adapter: the tool module (`mcp/tools/images.ts`)
+ * imports this file's types alone.
  */
 
 import type { CallerPrincipal, ChatImageMimeType } from "@orquester/api/agent-chat";

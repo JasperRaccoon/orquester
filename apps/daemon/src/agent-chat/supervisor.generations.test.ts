@@ -21,7 +21,7 @@ import {
 import { writeHostRegistry } from "./host-registry.ts";
 import { AgentHostSupervisor, RETIRING_HOST_POLL_MS, type ProbeOutcome, type SupervisorTmux } from "./supervisor.ts";
 
-// Host updates (spec 2026-11-01 P2.4, P2.7 daemon tests): the multi-generation supervisor against
+// Host updates, the daemon side: the multi-generation supervisor against
 // fake hosts — one per generation, each in its own fake tmux session — with `mock.timers` driving
 // the clock and every timer. No process is ever spawned.
 
@@ -439,7 +439,7 @@ test("a 409 THREAD_NOT_OWNED from the retiring host adopts the thread before the
   const h = await makeHarness(t);
   await staleBusyPrimary(h);
   await h.supervisor.init();
-  // A 409 alone moves nothing while the retiring host still lists the thread as its own (I1).
+  // A 409 alone moves nothing while the retiring host still lists the thread as its own.
   await h.supervisor.ownershipStale("t-busy", 0);
   assert.deepEqual(h.adoptions, []);
   assert.equal((await h.supervisor.hostForThread("t-busy"))?.generation, 0);
@@ -788,7 +788,7 @@ test("daemon restart: a retiring host of another protocol version is ended throu
   await h.cleanup();
 });
 
-test("I5: a released chat stays in the registry until its adoption completes", async (t) => {
+test("a released chat stays in the registry until its adoption completes", async (t) => {
   const h = await makeHarness(t);
   await staleBusyPrimary(h);
   await h.supervisor.init();
@@ -863,7 +863,7 @@ test("daemon restart, unreadable registry: live hosts are accounted for from the
   await h.cleanup();
 });
 
-test("I1/I4: an adoption in backoff when its primary retires keeping the chat never reaches the new primary", async (t) => {
+test("an adoption in backoff when its primary retires keeping the chat never reaches the new primary", async (t) => {
   const h = await makeHarness(t);
   // The previous daemon left t-busy's adoption pending; the stale, busy primary runs it now.
   await staleBusyPrimary(h);

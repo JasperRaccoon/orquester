@@ -1,5 +1,5 @@
-// The voxl stream client: H.264 stripes over the daemon's voxl relay (`/ws-desktop-voxl/:id`, spec
-// 2026-11-10 R4.4–R4.5), decoded with WebCodecs, behind `DesktopStreamClient`.
+// The voxl stream client: H.264 stripes over the daemon's voxl relay (`/ws-desktop-voxl/:id`),
+// decoded with WebCodecs, behind `DesktopStreamClient`.
 //
 // Portions derived from voxl (https://github.com/tembo/voxl), MIT License, Copyright (c) 2026 Tembo
 // (web/src/client/{main,video,cursor,keyboard,pointer,clipboard,resize}.ts).
@@ -695,7 +695,7 @@ export class VoxlStreamClient implements DesktopStreamClient {
     e.preventDefault();
     const id = e.code || `key:${e.key}`;
     const held = this.heldKeys.get(id);
-    // The desktop repeats a held key itself (spec R3.7).
+    // The desktop repeats a held key itself.
     if (e.repeat && held !== undefined) return;
     // macOS sends no keyup for keys released while Cmd is down: tap them (as noVNC does).
     if (APPLE_PLATFORM && e.metaKey && !isModifierCode(e.code)) {

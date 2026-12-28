@@ -743,7 +743,7 @@ fn unavailable_turns_reserve_room_for_their_hint() {
 
 // Transcript details: command output, failed hooks, commentary, the compaction rule.
 
-/// The item as every read serves it (§5.6 slimming, `truncated` stamped where it cut).
+/// The item as every read serves it (slimming, `truncated` stamped where it cut).
 fn slimmed(item: &ThreadItem) -> ThreadItem {
     match item {
         ThreadItem::Activity(a) => ThreadActivityItem { payload: slim_activity_payload(&a.payload).into_owned(), ..ThreadActivityItem::clone(a) }.into(),
@@ -825,7 +825,7 @@ fn output_item_id_names_the_cut_completion() {
 #[test]
 fn output_item_id_is_never_an_update() {
     let started = || suite("tool.started", "inProgress", None);
-    // A running call's update, as ingestion persists it (§5.6: a `tool.updated` row is written already slimmed): what
+    // A running call's update, as ingestion persists it (a `tool.updated` row is written already slimmed): what
     // `GET …/items/:itemId` would serve for it is the preview again, `truncated` and all.
     let stored = slimmed(&suite("tool.updated", "inProgress", Some(passed(50))));
     // So a running call offers no id, and a completion the read did not cut leaves none behind an update either.
@@ -1294,7 +1294,7 @@ fn failed_goals_are_error_rows_and_unreadable_ones_lines() {
     assert_eq!(kinds(&lean), [Kind::User], "error-toned goal rows are activity rows too");
 }
 
-// An old Claude log's re-emitted opening paragraph (spec §7.3): no row of the parent view, as the GUI leaves it out.
+// An old Claude log's re-emitted opening paragraph: no row of the parent view, as the GUI leaves it out.
 
 const OPENING: &str = "The subagent finished; merging its findings.";
 const ANSWER: &str = "Merged: the parser now skips empty lines.";

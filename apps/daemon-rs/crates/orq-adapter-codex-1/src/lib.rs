@@ -1,6 +1,6 @@
-//! orq-adapter-codex-1: port of 472 TypeScript modules (see plan/PORTMAP.tsv): half of the types `codex app-server
-//! generate-ts` writes. `generate.mjs` writes the modules under `generated/protocol`; do not edit those by hand.
-//! The other half is written the same way: `node crates/orq-adapter-codex-1/generate.mjs orq-adapter-codex-2` (and `-3`,
+//! orq-adapter-codex-1: port of 300 TypeScript modules (see plan/PORTMAP.tsv): most of the types of `codex app-server`
+//! that this program uses. `generate.mjs` writes the modules under `generated/protocol`; do not edit those by hand.
+//! The others are written the same way: `node crates/orq-adapter-codex-1/generate.mjs orq-adapter-codex-2` (and `-3`,
 //! with its barrels); those crates need `indexmap.workspace = true` and a `pub mod` chain like the one below.
 //!
 //! How they read a frame. The daemon never validates one (TS only casts), so these types are lenient:

@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/agent-host/adapters/codex/session.ts (lines 3262-3337, 3661-3664, 3681-3695): MCP Apps (spec 2026-10-14 §3). An app's
+//! Port of apps/daemon/src/agent-host/adapters/codex/session.ts (lines 3262-3337, 3661-3664, 3681-3695): MCP Apps. An app's
 //! requests, through Codex's own MCP client: any server the user configured works without Orquester connecting to it, under the thread's own
 //! credentials.
 use super::CodexSession;

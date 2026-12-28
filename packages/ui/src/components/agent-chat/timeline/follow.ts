@@ -3,7 +3,7 @@
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
 
 /**
- * Live-follow's re-arm rule (spec §7.3).
+ * Live-follow's re-arm rule.
  *
  * Follow is a **render-visible flag, never a ref**, and it re-arms only inside
  * a 40 px band at the very bottom of the content. The band is strict on
@@ -71,7 +71,7 @@ export function shouldAnimateFollow(input: {
  * Whether the rows show work in progress — the `working` input above.
  *
  * Read off the rows alone: a response is live exactly when the projection says
- * so, with its live rows (§7.2: the UI renders, it does not fold). That holds
+ * so, with its live rows (the UI renders, it does not fold). That holds
  * in the thread's timeline and in the drill-in alike, where a live agent's
  * current run projects the same live rows (`agentRunStartIndex`,
  * `rows.logic.ts`) — so a child's streamed prose glides as the thread's does.
@@ -121,7 +121,7 @@ const IDLE_SETTLE_LATCH: TimelineSettleLatch = { identity: null, frames: 0 };
 /**
  * One list's identity.
  *
- * The drill-in's timeline is a second list under the same session id (§7.6),
+ * The drill-in's timeline is a second list under the same session id,
  * so the agent id is part of the identity. Today that is defence: the thread's
  * own timeline is unmounted while a child is open (not hidden), and the
  * drill-in mounts afresh per agent (`AgentChatView` keys it), so every change

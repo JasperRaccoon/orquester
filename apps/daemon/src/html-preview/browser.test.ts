@@ -591,7 +591,7 @@ describe("html preview browser: slots, queue and cancellation", () => {
     assert.deepEqual(await readdir(scratch), []);
   });
 
-  it("launches Chromium with every connection through the proxy, loopback and QUIC included (S-M3)", async (t) => {
+  it("launches Chromium with every connection through the proxy, loopback and QUIC included", async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "orq-args-chromium-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const argsFile = join(dir, "args");
@@ -660,7 +660,7 @@ describe("html preview browser: slots, queue and cancellation", () => {
     assert.ok(!args.includes("--no-sandbox"), args.join(" "));
   });
 
-  it("the daemon's stop kills a preview in flight, removes its profile, and refuses any after it (D-M4)", async (t) => {
+  it("the daemon's stop kills a preview in flight, removes its profile, and refuses any after it", async (t) => {
     const fake = await hangingChromium();
     t.after(() => fake.cleanup());
     const own = await mkdtemp(join(tmpdir(), "orq-html-preview-stop-"));
@@ -679,7 +679,7 @@ describe("html preview browser: slots, queue and cancellation", () => {
     );
   });
 
-  it("at boot, sweeps the stale preview profiles a dead daemon left, never a young one or another name (D-M4)", async (t) => {
+  it("at boot, sweeps the stale preview profiles a dead daemon left, never a young one or another name", async (t) => {
     const own = await mkdtemp(join(tmpdir(), "orq-html-preview-sweep-"));
     t.after(() => rm(own, { recursive: true, force: true }));
     const now = Date.parse("2026-10-01T12:00:00Z");

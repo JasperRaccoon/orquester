@@ -1,5 +1,5 @@
 /**
- * The top-bar popover's Cost tab (spec §6.7): today, the last 7 days, 14 daily bars and the
+ * The top-bar popover's Cost tab: today, the last 7 days, 14 daily bars and the
  * per-day groups of per-model rows. Built from the Usage view's 14-day history (local days,
  * every agent), or — from a daemon too old for it — from `/api/usage/tokens` rows (UTC days).
  *

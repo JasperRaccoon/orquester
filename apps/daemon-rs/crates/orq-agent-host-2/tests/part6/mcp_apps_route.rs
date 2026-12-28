@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/server/mcp-apps-route.test.ts
 //!
-//! `POST /threads/:id/mcp-apps/:operation` end to end inside the host (spec 2026-10-14 §3): the route, the orchestrator's resolution of the app from
-//! the stored row, and the request reaching the thread's adapter against the app's own server, or the §6.2 refusal the app is shown.
+//! `POST /threads/:id/mcp-apps/:operation` end to end inside the host: the route, the orchestrator's resolution of the app from
+//! the stored row, and the request reaching the thread's adapter against the app's own server, or the refusal the app is shown.
 use crate::common::*;
 use orq_agent_host_2::agent_host::session_tools::secret_redaction::SessionSecretRedactor;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterMcpApps, AdapterMcpTool, McpAppCallToolInput, McpAppReadResourceInput, McpAppResourceContents};

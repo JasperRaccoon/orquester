@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/catalog/index.ts
 //!
-//! The Orquester tool catalog (unified MCP design 2026-10-15 §3.1, §4): every tool defined once, in
+//! The Orquester tool catalog: every tool defined once, in
 //! catalog order. The external `/mcp` server is generated from `catalog_for(External)`, the in-chat
 //! `orquester` server from `catalog_for(Chat)`; the executor (`mcp/executor.rs`) is the only caller
 //! of a tool's `run`.
@@ -29,7 +29,7 @@ use orq_mcp_tools_6::mcp::tools::{knowledge::knowledge_family, lineage::lineage_
 /// Build the ordered catalog; panics on a bad or duplicate name (TS throws while the module loads:
 /// a mistake in the static families, never in input).
 fn build_catalog(families: &[Rc<[AnyOrquesterTool]>]) -> Rc<[AnyOrquesterTool]> {
-    // `^[a-z][a-z0-9_]{0,47}$` (spec §4.3).
+    // `^[a-z][a-z0-9_]{0,47}$`.
     let name_pattern = rt::re!(r"^[a-z][a-z0-9_]{0,47}$");
     let mut seen = HashSet::new();
     let mut tools = Vec::new();

@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/actions.ts: `device_action`, `device_install` and `open_device`'s `app` on a leased device
-//! (devices spec §9).
+//! Port of apps/daemon/src/devices/actions.ts: `device_action`,
+//! `device_install` and `open_device`'s `app` on a leased device.
 //!
 //! Every action kind maps onto agent-device (the table in the README), or onto the host's own `adb` / `simctl` (`DeviceHost::run`)
 //! where agent-device lacks it or ends the session (`close_app`, `open_url`, `logs`, Android emulator rotation). A host that drives

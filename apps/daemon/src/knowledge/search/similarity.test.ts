@@ -564,7 +564,7 @@ test("graph: two clusters never share a label when another one fits", async () =
 });
 
 // ---------------------------------------------------------------------------
-// Crossed with the concept graph (phase 2 spec, "Cross-graph derivations")
+// Crossed with the concept graph
 // ---------------------------------------------------------------------------
 
 /** A pair check of two entries, ids sorted as the port gives them. */

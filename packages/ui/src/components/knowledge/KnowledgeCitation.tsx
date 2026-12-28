@@ -20,8 +20,8 @@ import { CollectionChip } from "./parts";
 import { entryByline, entryDate } from "./knowledge.logic";
 
 /**
- * A knowledge citation in an agent's answer (Knowledge Graph spec,
- * "Citations"): `[Title · @handle](orquester-knowledge:entry/<id>)` renders as
+ * A knowledge citation in an agent's answer:
+ * `[Title · @handle](orquester-knowledge:entry/<id>)` renders as
  * a small chip that opens the entry in the server-level Knowledge view.
  *
  * It is a `<button>`, never a link: there is no href to follow, so neither the
@@ -29,8 +29,8 @@ import { entryByline, entryDate } from "./knowledge.logic";
  * entry still exists is asked when the chip is hovered, focused or clicked
  * (`lib/knowledge/citations.ts`); a deleted one is struck through. Hover, or
  * keyboard focus, opens a card with the entry's title, byline, date,
- * collections and opening lines, from that same answer (retrieval spec,
- * "Entry panel and citations"); Escape or leaving closes it. While the plugin
+ * collections and opening lines, from that same answer;
+ * Escape or leaving closes it. While the plugin
  * is off it is the link's plain text.
  *
  * The app's chat host provides it (`ChatHost.KnowledgeCitation`), so the chat's

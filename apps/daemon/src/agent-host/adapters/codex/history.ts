@@ -1,7 +1,7 @@
 /**
  * Codex adapter — projecting a resumed thread's native history into runtime
- * events (spec §4.5 "`readThread` must read the provider's native history
- * out-of-band"; §7.3 renders it; E2E finding E6).
+ * events (renders
+ * it).
  *
  * A resumed thread's timeline is otherwise empty: `thread/resume` hands back
  * `turns: []` by design and the conversation is re-hydrated through
@@ -43,7 +43,7 @@ const HISTORICAL_USAGE: TurnTokenUsage = {
 };
 
 /**
- * Project one `readThread` result into the events §7.3 renders.
+ * Project one `readThread` result into the events renders.
  *
  * Per turn, in order: `turn.started`, one `item.completed` per message or
  * tool-lifecycle item, then `turn.completed {state:"completed"}`. Turns arrive
@@ -179,7 +179,7 @@ function projectItem(
 
   // Everything else — reasoning, plan, the two review markers, compaction,
   // subagent bookkeeping, hook prompts — is either already represented
-  // elsewhere or never a timeline row (§4.2). A resumed transcript shows the
+  // elsewhere or never a timeline row. A resumed transcript shows the
   // conversation, not the provider's internal chatter.
   return null;
 }

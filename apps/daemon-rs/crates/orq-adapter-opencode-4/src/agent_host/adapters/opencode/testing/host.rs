@@ -50,7 +50,7 @@ pub struct HostIngestion {
 }
 
 impl HostIngestion {
-    /// Ingest `events` in order, as the session emits them, then move the ingestion clock past the §5.6 buffer's 250 ms flush and wait for what
+    /// Ingest `events` in order, as the session emits them, then move the ingestion clock past the buffer's 250 ms flush and wait for what
     /// it writes, so a step that streamed text or output has written its rows.
     pub async fn ingest(&self, events: &[RuntimeEvent]) -> Result<()> {
         for event in events {

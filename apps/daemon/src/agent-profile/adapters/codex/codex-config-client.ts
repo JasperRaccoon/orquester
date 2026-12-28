@@ -1,6 +1,6 @@
 /**
  * Agent profile — a short-lived `codex app-server` for Codex's own config API
- * (spec §4.1 `codex-config-client.ts`, §4.6 Codex).
+ * (`codex-config-client.ts`).
  *
  * The chat adapter's transport is reused as it is: `spawnProviderChild` (own
  * process group, SIGTERM then SIGKILL), `CodexPeer` (NDJSON, no `jsonrpc`
@@ -23,11 +23,10 @@
  * the redacted stderr tail. Nothing the server writes is logged verbatim.
  *
  * The request and result types below are the subset of the app-server's v2
- * protocol this module calls, typed from the generated 0.154 bindings
- * (`agent-host/adapters/codex/_generated/protocol/v2/`) and checked against
- * the installed 0.155.1 binary on a temp `CODEX_HOME` (where they disagree the
- * binary wins). They are kept here, not regenerated into `_generated`, so the
- * chat adapter's bindings are not touched by this feature.
+ * protocol this module calls, typed from the output of `codex app-server
+ * generate-ts` 0.154 and checked against the installed 0.155.1 binary on a temp
+ * `CODEX_HOME` (where they disagree the binary wins). They are kept here: the
+ * chat adapter's `_generated` bindings hold only what the chat adapter sends.
  */
 
 import { withDeadline, DeadlineExceededError } from "../../../agent-host/support/deadline.ts";

@@ -1,6 +1,6 @@
 /**
- * Codex adapter — `codex app-server` in a box (spec 2026-10-19 §7, §8.4,
- * §8.5).
+ * Codex adapter —
+ * `codex app-server` in a box.
  *
  * - The launch (`boxes/index.ts`): the System account refused, the config
  *   (the account home, or a profile's prepared home) synced, the thread's

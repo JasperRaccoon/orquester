@@ -58,7 +58,7 @@ fn claude_task_patch_status(status: &str) -> Option<RuntimeTaskStatus> {
     }
 }
 
-/// One line of the command, bounded: the row is fixed-height (§7.6).
+/// One line of the command, bounded: the row is fixed-height.
 fn background_shell_detail(command: Option<&str>) -> Option<String> {
     let first_line = str16::trim(command?.split('\n').next().unwrap_or(""));
     if first_line.is_empty() {
@@ -186,7 +186,7 @@ impl ClaudeNormalizer {
         // command. Housekeeping tasks are not activity at all and the SDK says so outright.
         let flagged = |key: &str| message.get(key) == Some(&Value::Bool(true));
         let suppressed = flagged("ambient") || flagged("skip_transcript") || (is_backgrounded == Some(false) && is_shell);
-        // The prompt THIS launch was given, verbatim, for the top of the agent's drill-in (§7.6): the frame's own (fixture 07, line 38), else
+        // The prompt THIS launch was given, verbatim, for the top of the agent's drill-in: the frame's own (fixture 07, line 38), else
         // its launching call's input. A resume's frame and call are the resume's own, so a relaunch never repeats the first launch's prompt.
         // Never a shell's: its command is its description.
         let prompt = if is_shell {
@@ -304,7 +304,7 @@ impl ClaudeNormalizer {
         vec![RuntimeEvent::new(self.shell_base(task_id, Some(input.raw)), RuntimeEventBody::ItemCompleted(payload))]
     }
 
-    /// One chunk of a background shell's output file, as an ordinary `command_output` delta on the shell's own item (§4.5). Nothing for an empty
+    /// One chunk of a background shell's output file, as an ordinary `command_output` delta on the shell's own item. Nothing for an empty
     /// one.
     pub fn background_shell_output(&self, task_id: &str, delta: &str) -> Vec<RuntimeEvent> {
         if delta.is_empty() {
@@ -326,7 +326,7 @@ impl ClaudeNormalizer {
             agent.description = trimmed_string(message.get("description"));
         }
         // A subagent's `usage.total_tokens` is ITS cumulative spend, and it is roster data only. Only the main agent's own frames move the
-        // meter (§7.6).
+        // meter.
         let usage = normalize_task_usage(message.get("usage"));
         let snapshot = parse_workflow_progress(message);
         let agents = snapshot.map(|snapshot| {
@@ -525,7 +525,7 @@ impl ClaudeNormalizer {
         agents.get(task_id).is_some_and(|agent| agent.surfaced && agent.task_type.as_deref() == Some("local_agent"))
     }
 
-    /// The identity every row of a task repeats (§4.2); empty for a task nobody named.
+    /// The identity every row of a task repeats; empty for a task nobody named.
     pub(super) fn task_linkage_for(&self, task_id: &str) -> TaskAgentLinkage {
         let agents = self.task_agents.borrow();
         let Some(agent) = agents.get(task_id) else {

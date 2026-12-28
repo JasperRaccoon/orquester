@@ -1,5 +1,5 @@
 /**
- * Math in chat markdown (spec §4): `$…$` and `\(…\)` inline, `$$…$$`,
+ * Math in chat markdown: `$…$` and `\(…\)` inline, `$$…$$`,
  * `\[…\]` and a ```` ```math ```` fence as display math. This file parses;
  * `MarkdownMath.tsx` renders, typeset by a lazily loaded KaTeX
  * (`math-typeset.ts`), so a message without math never loads it.

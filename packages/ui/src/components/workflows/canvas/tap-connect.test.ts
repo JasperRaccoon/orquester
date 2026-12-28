@@ -38,7 +38,7 @@ describe("tap-to-connect", () => {
     assert.deepEqual(ok.connect, { source: "b", sourceHandle: "error", target: "s" });
   });
 
-  it("tapping a block that runs before connects a loop back to it (spec 2026-11-10 §7.1)", () => {
+  it("tapping a block that runs before connects a loop back to it", () => {
     const picking: TapConnectState = { mode: "picking", from: { nodeId: "b", handle: "success" }, refusal: null };
     const loop = reduceTapConnect(picking, { type: "tap-node", nodeId: "a" }, wf());
     assert.deepEqual(loop.connect, { source: "b", sourceHandle: "success", target: "a" });

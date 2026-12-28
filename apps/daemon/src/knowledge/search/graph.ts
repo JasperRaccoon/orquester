@@ -26,7 +26,7 @@ export interface GraphConcept extends KnowledgeConcept {
   /** Entry ids from the node's `source_files` (only files named `<entryId>.md`). */
   entryIds: readonly string[];
   /**
-   * Set on a concept other concepts were merged into (phase 2 spec, "Concept merges"): every concept
+   * Set on a concept other concepts were merged into: every concept
    * of the merge as myKG wrote it, the kept one first, each with the entries it came from. A scoped
    * caller is shown only what the sources a visible entry backs say (their names, descriptions,
    * attributes, aliases, confidence; `View.present`): the fields above are the unions, read by
@@ -67,7 +67,7 @@ export interface GraphEdge extends KnowledgeEdge {
 }
 
 /**
- * A merge the overlay applies (`concept-merges.json`, phase 2 spec "Concept merges"): `merged`
+ * A merge the overlay applies (`concept-merges.json`): `merged`
  * concepts of `type` folded into `into`.
  */
 export interface ConceptMergeOverlay {
@@ -403,7 +403,7 @@ function edgeSourceOf(edge: GraphEdge): GraphEdgeSource {
 }
 
 /**
- * The merge overlay over myKG's graph (phase 2 spec, "Concept merges"): each merge whose kept
+ * The merge overlay over myKG's graph: each merge whose kept
  * concept exists folds in its other concepts that exist (same type, not claimed by an earlier
  * merge). The kept concept gets the union of their entries, their names and aliases as aliases,
  * and its edges; edges are re-pointed, and self-loops and repeated (type, from, to) edges dropped.
@@ -808,11 +808,11 @@ export interface KnowledgeConceptView {
 }
 
 /**
- * myKG's graph in memory (spec "Querying"), with every query scoped while it walks: hidden
+ * myKG's graph in memory, with every query scoped while it walks: hidden
  * entries never make a concept, an edge or a path visible. `load` swaps in a new snapshot
  * atomically; a query holds the snapshot it started with.
  *
- * The concept-merge overlay (phase 2 spec, "Concept merges") is applied to every load, and
+ * The concept-merge overlay is applied to every load, and
  * {@link setConceptMerges} re-applies a changed one over the graph last loaded.
  */
 export class KnowledgeGraph implements KnowledgeGraphPort {
@@ -1353,8 +1353,8 @@ export class KnowledgeGraph implements KnowledgeGraphPort {
   }
 
   /**
-   * Visible edges of one relation type, compared without case (`contradicts` for the phase 2
-   * spec's "Contradictions"), with whatever attributes the snapshot keeps; `around`: only those
+   * Visible edges of one relation type, compared without case (`contradicts` for "Contradictions"),
+   * with whatever attributes the snapshot keeps; `around`: only those
    * touching one of these concepts. Each as the scope sees it (`View.presentEdge`: a folded edge's
    * id, confidence and context are its visible sources'), with the graph's own ids as `from`/`to`.
    */

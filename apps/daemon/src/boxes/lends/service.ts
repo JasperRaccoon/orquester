@@ -1,5 +1,5 @@
 /**
- * Lending managed agent accounts to a box (lending spec 2026-11-03): the lend records on
+ * Lending managed agent accounts to a box: the lend records on
  * `StoredBox.accountLends`, resolving and validating what an agent asks for, the all-or-nothing
  * install, one {@link LendKeeper} per active lend, and every way a lend ends.
  *

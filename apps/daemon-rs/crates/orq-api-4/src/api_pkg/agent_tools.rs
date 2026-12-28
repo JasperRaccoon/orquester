@@ -1,9 +1,9 @@
 //! Port of packages/api/src/agent-tools.ts
 //!
-//! Agent tools: the in-chat Orquester tools' tiers, toolsets and grants (unified MCP design 2026-10-15 §6, §7.6).
+//! Agent tools: the in-chat Orquester tools' tiers, toolsets and grants.
 //!
 //! One catalog serves external MCP clients and in-chat agents. Every chat tool is advertised to every chat (a workflow-owned chat
-//! gets no always-Admin tool, §5.4); there is no per-agent or per-chat switch. [`TOOLSETS`] only GROUP the tools (a label, and the
+//! gets no always-Admin tool); there is no per-agent or per-chat switch. [`TOOLSETS`] only GROUP the tools (a label, and the
 //! `orquester/toolset` `_meta` tag external clients see). Admin calls and project boundaries raise approval cards; the daemon
 //! persists the grants a card makes in `agent-tools.json` (config's `parse_agent_tools_file`, `find_grant`).
 //!
@@ -17,7 +17,7 @@ use orq_config_1::config_pkg::agent_tools::AGENT_TOOL_GRANT_SCOPES;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
-// Tiers and toolsets (§6, §9.1)
+// Tiers and toolsets
 
 rt::string_enum! {
     /// A tool's tier for chat callers (external callers are full trust).
@@ -43,19 +43,19 @@ rt::string_enum! {
         AgentProfileEditing = "agent-profile-editing",
         Desktops = "desktops",
         SecretFiles = "secret-files",
-        /// Temporary boxes for agent chats (Ephemeral AI VMs spec §13).
+        /// Temporary boxes for agent chats.
         Boxes = "boxes",
         /// Knowledge Graph plugin: the shared knowledge base.
         Knowledge = "knowledge",
-        /// Device simulators plugin: iOS simulators and Android emulators (devices spec §9).
+        /// Device simulators plugin: iOS simulators and Android emulators.
         Devices = "devices",
-        /// GPT Image plugin: generate and edit images on a ChatGPT plan (GPT Image design 2026-11-10 §6).
+        /// GPT Image plugin: generate and edit images on a ChatGPT plan.
         Images = "images",
-        /// The owner's tailnet and paired machines (tailnet machines spec 2026-11-22 §4.1.8).
+        /// The owner's tailnet and paired machines.
         Machines = "machines",
         /// Secrets management: commands run with the owner's saved secrets, which agents never read.
         Secrets = "secrets",
-        /// Tailnet previews: share a dev-server port on the daemon host's tailnet (tailnet machines spec §4.7.4).
+        /// Tailnet previews: share a dev-server port on the daemon host's tailnet.
         Tailnet = "tailnet",
     }
 }
@@ -89,7 +89,7 @@ const fn admin(name: &'static str) -> ToolsetToolSpec {
     ToolsetToolSpec { name, tier: ToolTier::Admin }
 }
 
-/// Every toolset, with its tools in catalog order (spec §9.1), advertised to every chat (the `boxes` ones while boxes can be rented,
+/// Every toolset, with its tools in catalog order, advertised to every chat (the `boxes` ones while boxes can be rented,
 /// the `knowledge` ones while the Knowledge Graph plugin is on, the `devices` ones while a device platform is on, the `images` one
 /// while GPT Image can make images, the `tailnet` ones while Tailscale on the daemon host can serve HTTPS).
 pub static TOOLSETS: &[ToolsetSpec] = &[
@@ -168,7 +168,7 @@ pub static TOOLSETS: &[ToolsetSpec] = &[
     ToolsetSpec {
         id: ToolsetId::Desktops,
         label: "Desktops (opening needs your approval)",
-        // `desktop_action` (desktop agents spec 2026-11-10 §2.5): Read for screenshots, waits and reading the clipboard.
+        // `desktop_action`: Read for screenshots, waits and reading the clipboard.
         tools: &[read("get_desktops"), admin("control_desktop"), act("desktop_action")],
     },
     ToolsetSpec {
@@ -254,7 +254,7 @@ pub static TOOLSETS: &[ToolsetSpec] = &[
     },
 ];
 
-// Grants (§7.6)
+// Grants
 
 pub type GrantScope = ToolApprovalGrantScope;
 
@@ -268,7 +268,7 @@ rt::string_enum! {
     }
 }
 
-/// Per card family, the grant scopes a `full-access` caller may be offered (spec §7.6): config's `AGENT_TOOL_GRANT_SCOPES`, typed. A
+/// Per card family, the grant scopes a `full-access` caller may be offered: config's `AGENT_TOOL_GRANT_SCOPES`, typed. A
 /// family absent here is never grantable. The per-call rules on top (full-access only, never for workflow-owned callers, never
 /// across projects for Admin, never for workflow-referenced prompt edits) are [`grant_options_for`]'s (cards) and `find_grant`'s
 /// (config, honouring).
@@ -294,7 +294,7 @@ pub struct GrantOptionsInput {
     pub workflow_referenced_prompt: bool,
 }
 
-/// The `grantOptions` a card offers (spec §7.6, MUST 8): empty unless every rule allows one.
+/// The `grantOptions` a card offers: empty unless every rule allows one.
 pub fn grant_options_for(input: &GrantOptionsInput) -> Vec<GrantScope> {
     if input.caller_runtime_mode != RuntimeMode::FullAccess || input.workflow_owned {
         return Vec::new();
@@ -308,7 +308,7 @@ pub fn grant_options_for(input: &GrantOptionsInput) -> Vec<GrantScope> {
     GRANT_TABLE.get(&input.family).cloned().unwrap_or_default()
 }
 
-/// A grant as the wire shows it (`agent-tools.json`'s record; spec §7.6 "Records").
+/// A grant as the wire shows it (`agent-tools.json`'s record).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentToolGrant {
@@ -350,7 +350,7 @@ pub struct AgentToolsResponse {
 pub struct ThreadAgentToolsResponse {
     pub thread_id: String,
     pub agent: AgentAdapterId,
-    /// Workflow-owned chats get no Admin tools and no cards (spec §5.4).
+    /// Workflow-owned chats get no Admin tools and no cards.
     pub workflow_owned: bool,
     /// This chat's grants and its project's project grants.
     pub grants: Vec<AgentToolGrant>,

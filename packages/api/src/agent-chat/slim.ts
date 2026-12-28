@@ -1,5 +1,5 @@
 /**
- * Agent chat — activity payload slimming (spec §5.6).
+ * Agent chat — activity payload slimming.
  *
  * Ported from T3 Code (MIT): `apps/server/src/orchestration/ActivityPayloadProjection.ts`.
  *
@@ -39,12 +39,12 @@
  *
  * Only `payload.data` is rebuilt; every other top-level field survives
  * untouched (bar the string cap). That is load-bearing: the roster fold
- * (§7.6) and the presentation resolver (§7.2) read the task linkage bundle
+ * and the presentation resolver read the task linkage bundle
  * and {@link ThreadActivityPayloadFields} straight off the top level of a
  * SLIMMED payload, so stripping there would empty the roster on the wire.
- * The same holds for a `goal.updated` row's `goal`, `change` and `previous`
- * (goals §4.3): the client folds the thread's goal off the slimmed row
- * (goals §4.4), so they must reach it whole.
+ * The same holds for a `goal.updated` row's `goal`, `change` and `previous`:
+ * the client folds the thread's goal off the slimmed row,
+ * so they must reach it whole.
  */
 
 import { IMAGE_GENERATION_ITEM_TYPE, readImageToolReference } from "./chat-images.ts";
@@ -55,7 +55,7 @@ import { projectSessionToolData } from "./session-tools.ts";
  * Any string in an activity payload is capped at this many UTF-8 **bytes** on
  * the wire. Measured with a byte count, not `String.length`: the latter counts
  * UTF-16 code units, so a 16 384-character CJK or emoji string was ~64 KB on
- * the wire — four times the stated cap (R5 #16). The fold must stay Node-free,
+ * the wire — four times the stated cap. The fold must stay Node-free,
  * so the measurement is `TextEncoder`, not `Buffer.byteLength`.
  */
 export const SLIM_MAX_STRING_BYTES = 16 * 1024;
@@ -374,7 +374,7 @@ function projectMcpToolCallData(data: Record<string, unknown>): Record<string, u
     projected.sessionToolsServer = data.sessionToolsServer;
   }
   // A session tool's name and the reference fields its UI renders from
-  // (`session-tools.ts`, design 2026-10-14 §1.5), in one place for every
+  // (`session-tools.ts`), in one place for every
   // provider's result layout — and a row slimmed before keeps what it kept.
   const sessionTool = projectSessionToolData(data);
   if (sessionTool) {
@@ -484,7 +484,7 @@ function capStrings(value: unknown, flag: { truncated: boolean }, depth: number)
 }
 
 /**
- * The single choke point every read passes through (§5.6). Returns the value
+ * The single choke point every read passes through. Returns the value
  * unchanged (same reference) when nothing needed slimming, so a snapshot of
  * small rows costs no allocation.
  */
@@ -498,7 +498,7 @@ export function slimActivityPayload(payload: unknown): unknown {
   const data = asRecord(record.data);
 
   // The status re-stamp runs even when there is no `data` record to rebuild:
-  // a failed tool must never render as a success (§5.6).
+  // a failed tool must never render as a success.
   const itemStatus = asRecord(data?.item)?.status;
   const restamped =
     record.status === "completed" && (itemStatus === "failed" || itemStatus === "declined")
@@ -548,7 +548,7 @@ export function slimActivityPayload(payload: unknown): unknown {
     }
   }
 
-  // MCP Apps (spec 2026-10-14 §3): the app a call produced, kept whole so
+  // MCP Apps: the app a call produced, kept whole so
   // the timeline frames it from the slim row. Checked against the call's own
   // server and tool here, on the full row, where that identity still is.
   const mcpApp = mcpAppReferenceOfActivityPayload(record);
@@ -565,7 +565,7 @@ export function slimActivityPayload(payload: unknown): unknown {
   const next: Record<string, unknown> = { ...restamped, data: projectedData };
   if (changedFiles.length > 0) {
     // Promoted to the top level: `changedFiles` is one of the allow-listed
-    // fields the §7.2 presentation resolver reads (differs from T3, which
+    // fields the presentation resolver reads (differs from T3, which
     // leaves the list at `data.files`).
     next.changedFiles = changedFiles;
   }
@@ -576,7 +576,7 @@ export function slimActivityPayload(payload: unknown): unknown {
     return capped;
   }
   // `truncated` is a promise the reader can act on: it means
-  // `GET …/items/:itemId` really does hold more than this row (§5.6).
+  // `GET …/items/:itemId` really does hold more than this row.
   capped.truncated = true;
   return capped;
 }

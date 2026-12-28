@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/codex/hooks.ts
 //!
-//! Codex hooks (spec §4.6 Codex): `<CODEX_HOME>/hooks.json` and its `[hooks.state."<key>"]` entries in `config.toml`.
+//! Codex hooks: `<CODEX_HOME>/hooks.json` and its `[hooks.state."<key>"]` entries in `config.toml`.
 //!
 //! `hooks.json` is `{hooks: {Event: [{matcher?, hooks: [{type, command, timeout?, statusMessage?, async?}]}]}}`. Codex parses it with
 //! `deny_unknown_fields`, so a handler this module writes carries only those fields; everything already in the file is kept as it is.
@@ -245,7 +245,7 @@ pub fn codex_hook_hash(snake: &str, handler: &CodexHookHandler, matcher: Option<
     Some(format!("sha256:{}", sha256_hex(stable_stringify(&identity))))
 }
 
-/// The fields a hook item's id hashes (spec §4.3): matcher plus the handler as written.
+/// The fields a hook item's id hashes: matcher plus the handler as written.
 pub fn hook_identity(entry: &CodexHookEntry) -> Map<String, Value> {
     let mut identity = Map::new();
     identity.insert("matcher".to_owned(), entry.matcher.as_deref().into());
@@ -361,7 +361,7 @@ impl Pending<'_> {
     }
 }
 
-/// The re-keying (spec §4.6). Every state entry under one of `paths` moves to a handler after the edit, decided in three passes so an
+/// The re-keying. Every state entry under one of `paths` moves to a handler after the edit, decided in three passes so an
 /// entry stays with its own handler whenever it can:
 ///
 ///  1. the position the edit moved its old position to, when that handler's hash equals the entry's `trusted_hash` (or the entry has

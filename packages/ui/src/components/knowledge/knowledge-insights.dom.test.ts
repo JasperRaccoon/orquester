@@ -1,5 +1,5 @@
 /**
- * The Insights view in a DOM (phase 2 spec, "Insights view"): the four sections with their
+ * The Insights view in a DOM: the four sections with their
  * counts, each item opening its entry or concept, the collection chips narrowing it, a refetch on
  * `knowledge.changed`, and its loading, empty, error and older-daemon states.
  */

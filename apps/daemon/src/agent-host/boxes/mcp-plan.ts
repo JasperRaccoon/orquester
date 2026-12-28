@@ -1,6 +1,6 @@
 /**
  * Box MCP bridge — what happens to each MCP server a box chat's CLI is
- * configured with (spec 2026-10-19 §8.4).
+ * configured with.
  *
  * - **Bridged** (the default for anything that must run, or reach, HERE): a
  *   stdio server — its command runs on the host, its secrets with it; an HTTP

@@ -1,5 +1,5 @@
 /**
- * Host path ⇄ box path for the file features of box projects (spec §8.6, §8.7).
+ * Host path ⇄ box path for the file features of box projects.
  *
  * Every path that enters or leaves a file route is a host path (POSIX, absolute):
  * the UI, the session records and every path-keyed store know only those. A box

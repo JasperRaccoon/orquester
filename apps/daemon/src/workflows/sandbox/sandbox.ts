@@ -1,4 +1,4 @@
-// Automated workflows — the sandbox runner the code and shell blocks run through (spec §5.6, §5.8).
+// Automated workflows — the sandbox runner the code and shell blocks run through.
 //
 // `spawn()` lays the attempt out on disk and starts `runner.mjs` DETACHED (a session and process
 // group of its own, stdio on /dev/null, unref'd), so the attempt survives a daemon restart and its
@@ -40,7 +40,7 @@ import { isSameProcessAlive, readStarttime, signalGroupIfOurs } from "./proc.ts"
 
 const SANDBOX_RUNNER_PATH = fileURLToPath(new URL("./runner.mjs", import.meta.url));
 
-/** SIGTERM → SIGKILL grace, the runner's and `kill()`'s (spec §5.6). */
+/** SIGTERM → SIGKILL grace, the runner's and `kill()`'s. */
 const SANDBOX_KILL_GRACE_MS = 5_000;
 /** How far past the deadline + grace `wait()` steps in for a runner that did not. */
 const SANDBOX_DEADLINE_BACKSTOP_MS = 10_000;

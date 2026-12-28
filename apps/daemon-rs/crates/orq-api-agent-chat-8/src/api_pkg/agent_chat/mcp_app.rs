@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/mcp-app.ts
 //!
-//! MCP Apps (https://github.com/modelcontextprotocol/ext-apps, spec 2026-01-26; spec 2026-10-14 §3): an MCP tool can name
+//! MCP Apps (https://github.com/modelcontextprotocol/ext-apps, spec 2026-01-26): an MCP tool can name
 //! a `ui://` HTML resource that hosts render as an interactive view of its result. The adapter whose provider exposes
 //! that resource (Codex, Grok) snapshots it when the call completes, stores it as a thread attachment (id suffix `-html`,
 //! served by the agent-visuals route), and writes an [`McpAppReference`] on the completed tool row as `data.mcpApp`. The
@@ -28,7 +28,7 @@ pub const MCP_APP_RESOURCE_SCHEME: &str = "ui://";
 const MCP_APP_MIN_HEIGHT: i64 = 80;
 pub const MCP_APP_DEFAULT_HEIGHT: i64 = 320;
 pub const MCP_APP_MAX_HEIGHT: i64 = 2000;
-/// Largest app document a thread stores (spec §3: ≤ 5 MiB).
+/// Largest app document a thread stores (≤ 5 MiB).
 pub const MCP_APP_MAX_HTML_BYTES: usize = 5 * 1024 * 1024;
 /// Largest context one app may keep for the agent's next turn, in UTF-8 bytes.
 pub const MCP_APP_MODEL_CONTEXT_MAX_BYTES: usize = 16 * 1024;

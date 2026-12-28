@@ -23,7 +23,7 @@ import { KnowledgeSearch } from "./search/search.ts";
 import { FakeEmbedderSource, silentLogger } from "./search/test-fakes.ts";
 import { KnowledgeStore } from "./store/store.ts";
 
-// The retrieval routes of the D2 stream: POST /facets, GET /similarity-graph, `similar` and
+// The retrieval routes: POST /facets, GET /similarity-graph, `similar` and
 // `possibleDuplicates` on entry details, and `similar` on save results. Controlled embeddings
 // exercise the real index and the routes' save/index synchronization.
 

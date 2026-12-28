@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-/// Every tool failure. `code` is a daemon code passed through or an MCP-level one (spec §4.5).
+/// Every tool failure. `code` is a daemon code passed through or an MCP-level one.
 /// Thrown with `Err(ToolError::new(..).into())`; `err.downcast_ref::<ToolError>()` is `err instanceof ToolError`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolError {
@@ -77,7 +77,7 @@ fn deliberate_error(source: &Map<String, Value>) -> Option<ToolError> {
     Some(ToolError { code: code.into(), message: message.into(), detail: source.get("detail").cloned() })
 }
 
-/// Map a failed daemon response to a [`ToolError`] (spec §4.5). A deliberate code passes through: the chat envelope
+/// Map a failed daemon response to a [`ToolError`]. A deliberate code passes through: the chat envelope
 /// `{error: {code, message, detail?}}` or a route's flat `{code, message}`. A 5xx without one is a crash or an unreachable
 /// service whose text can carry a host path or a stack, so it is never echoed: it becomes INTERNAL (HOST_UNAVAILABLE for
 /// 502/503). A 4xx `{error: "…"}` or `{message: "…"}` is the route's own validation text and is kept: from Fastify's own shape

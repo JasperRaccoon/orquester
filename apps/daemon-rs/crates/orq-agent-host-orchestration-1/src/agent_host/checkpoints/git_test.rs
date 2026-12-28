@@ -163,7 +163,7 @@ async fn stdin_reaches_the_child_byte_for_byte() {
     assert_eq!(result.stdout, payload.bytes().map(|byte| format!("{byte:02x}")).collect::<String>());
 }
 
-/// "R5 #13: a streaming scanner is never replayed by the retry"
+/// "a streaming scanner is never replayed by the retry"
 ///
 /// Same flaky command as above, but with a stateful consumer attached: the retry must be off STRUCTURALLY, not by the caller remembering.
 #[rt::test]
@@ -183,7 +183,7 @@ async fn a_streaming_scanner_is_never_replayed_by_the_retry() {
     assert_eq!(*chunks.borrow(), b"record\0", "the scanner receives one real record, never a replay");
 }
 
-/// "Q1 #44: an already-aborted signal never spawns a process"
+/// "an already-aborted signal never spawns a process"
 #[rt::test]
 async fn an_already_aborted_signal_never_spawns() {
     let dir = fake_git().await;
@@ -196,7 +196,7 @@ async fn an_already_aborted_signal_never_spawns() {
     assert_eq!(fs::read_file_to_string(&trace).await.unwrap_err().code(), Some("ENOENT"), "nothing ever ran");
 }
 
-/// "Q1 #44: an abort mid-run kills the child and reports the abort"
+/// "an abort mid-run kills the child and reports the abort"
 #[rt::test]
 async fn an_abort_mid_run_kills_the_child() {
     let dir = fake_git().await;

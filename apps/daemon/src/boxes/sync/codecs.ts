@@ -8,10 +8,10 @@
  * pending box change is only stale when the host's view moved.
  *
  * **Secrets.** MCP server env and header values and credential-named keys (`apiKey`,
- * `GITHUB_TOKEN`, `experimental_bearer_token`, …) are blanked to `""` in the box copy (spec §2:
- * no secret on disk in a box; MCP servers run on the host by default, §8.4). Approving a box
- * edit restores every value the box left blank from the host file, so an agent that adds a key
- * next to a secret never wipes the secret. A config that does not parse cannot be checked for
+ * `GITHUB_TOKEN`, `experimental_bearer_token`, …) are blanked to `""` in the box copy (no
+ * secret on disk in a box; MCP servers run on the host by default). Approving a box edit
+ * restores every value the box left blank from the host file, so an agent that adds a key next
+ * to a secret never wipes the secret. A config that does not parse cannot be checked for
  * secrets and does not sync (its `hostView` is null).
  *
  * **Codex project trust** (`codex-toml`). Codex trusts the project it runs in by adding

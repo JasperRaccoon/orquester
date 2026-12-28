@@ -136,7 +136,7 @@ const Highlighted: React.FC<{ text: string; query: string }> = ({ text, query })
  * ones, which is exactly the curtain leak this is here to avoid; the index is
  * cached across opens, so in practice only the very first open waits.
  *
- * **"Search conversations"** (design 2026-09-23 §C "Search") is a second mode
+ * **"Search conversations"** is a second mode
  * over the same input — entered by typing `?` first or by the chip beside the
  * input, left by the chip or by Backspace on an empty query. It searches the
  * text of every open chat on the host (debounced), lists one row per hit, and

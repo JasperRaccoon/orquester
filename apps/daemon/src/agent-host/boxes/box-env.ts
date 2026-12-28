@@ -1,6 +1,6 @@
 /**
- * Agent host — the environment of a CLI launched in a box (spec 2026-10-19
- * §8.5, §10, §7).
+ * Agent host — the environment of
+ * a CLI launched in a box.
  *
  * Built FROM the host launch env (`buildProviderEnv` + the daemon's launch
  * env, so the account binding, the launch marker and the launcher's own
@@ -15,7 +15,7 @@
  *   EVERY vendor's, since the box receives only the brokered token the
  *   adapter adds itself;
  * - the box's own login PATH, with the tooling plugins' `pathPrepend` first,
- *   their `env`, and their `nodeRequire` files as `NODE_OPTIONS` (§10), all in
+ *   their `env`, and their `nodeRequire` files as `NODE_OPTIONS`, all in
  *   the box's path syntax;
  * - Claude Code's auto-updater off: its plugin updates would come back from
  *   every box as changes to approve (config sync), and it has no plugin-only
@@ -81,7 +81,7 @@ export function buildBoxProviderEnv(input: {
   if (accountHome !== undefined && accountHome.startsWith("/")) {
     env[homeVar] = mapHostValue(box.paths, accountHome);
   }
-  // Tooling (§10): already in the box's own syntax.
+  // Tooling: already in the box's own syntax.
   for (const [key, value] of Object.entries(box.tooling.env)) {
     if (!stripped.has(key)) env[key] = value;
   }

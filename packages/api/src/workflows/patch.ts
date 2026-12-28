@@ -1,4 +1,4 @@
-// Automated workflows — patch operations (spec §8.2) and the create request's materialisation.
+// Automated workflows — patch operations and the create request's materialisation.
 //
 // `applyWorkflowPatch` applies ops IN ORDER to a copy and throws `WorkflowPatchError` naming the
 // first op that cannot apply — the caller then keeps the original (the batch is atomic). It checks

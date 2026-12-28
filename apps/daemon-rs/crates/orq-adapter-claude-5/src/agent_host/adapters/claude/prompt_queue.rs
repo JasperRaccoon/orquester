@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/prompt-queue.ts
 //!
-//! Claude adapter: the long-lived streaming input (spec §4.5).
+//! Claude adapter: the long-lived streaming input.
 //!
 //! One unbounded queue per session becomes the SDK prompt. `send_turn` only offers onto it and `query()` is never re-made per turn, which is
-//! what makes steering (§4.1) an injection into the running loop rather than a second turn.
+//! what makes steering an injection into the running loop rather than a second turn.
 //!
 //! Closing the queue ends the stream, which is how a session's input is shut without touching the query, **never** by breaking out of the
 //! message loop, which would close the query and kill the CLI (fixtures/claude README, "Breaking out of `for await (… of query)`").

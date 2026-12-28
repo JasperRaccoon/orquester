@@ -28,7 +28,7 @@ export interface BackgroundLivenessBannerProps {
  *
  * Two rules that look like details and are not:
  *
- *  - **Stop posts `/interrupt` with no `turnId`** (§6.2), which stops every
+ *  - **Stop posts `/interrupt` with no `turnId`**, which stops every
  *    live subagent, shell and watch loop of the thread at once. There is no
  *    per-row stop: a fleet is stopped as a fleet.
  *  - **"Stopping…" holds until `backgroundLiveness` clears**, not until the

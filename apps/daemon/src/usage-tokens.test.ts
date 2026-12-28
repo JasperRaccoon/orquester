@@ -30,7 +30,7 @@ test("unknown model yields null cost", () => {
   assert.equal(estimateCostParts("made-up-model", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }), null);
 });
 
-test("versioned model ids stay priced (F1)", () => {
+test("versioned model ids stay priced", () => {
   const tokens = { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
   assert.notEqual(estimateCostParts("claude-opus-4-8-20260115", tokens), null);
   assert.notEqual(estimateCostParts("gpt-5.4-codex-preview", tokens), null);
@@ -99,7 +99,7 @@ test("scanClaude reads the 1h cache-write split and skips zero-usage rows", asyn
   assert.equal(snap.rows[0].cacheWrite1hTokens, 30);
 });
 
-test("scanClaude dedupes repeated message.id+requestId across files (F2)", async () => {
+test("scanClaude dedupes repeated message.id+requestId across files", async () => {
   const home = await mkdtemp(join(fixtureRoot, "orq-utok-dedup-"));
   const pdir = join(home, ".claude", "projects", "p");
   await mkdir(pdir, { recursive: true });
@@ -120,7 +120,7 @@ test("scanClaude dedupes repeated message.id+requestId across files (F2)", async
   assert.equal(row?.outputTokens, 4);
 });
 
-test("recompute caches unchanged files and stays correct on partial rescan (F5)", async () => {
+test("recompute caches unchanged files and stays correct on partial rescan", async () => {
   const home = await mkdtemp(join(fixtureRoot, "orq-utok-cache-"));
   const pdir = join(home, ".claude", "projects", "p");
   await mkdir(pdir, { recursive: true });

@@ -1,13 +1,13 @@
 /**
- * The head arms of the fold, kept as a standalone projection (spec §5.1).
+ * The head arms of the fold, kept as a standalone projection.
  *
  * `meta.json` exists so boot never replays from zero, which means the store
  * has to be able to advance the head on its own, once every 50 events, WITHOUT
- * carrying the whole timeline in memory beside W1's fold.
+ * carrying the whole timeline in memory beside the orchestrator's fold.
  *
  * **These are the same arms as `applyDomainEvent` in `@orquester/api`, and they
  * are kept in step by hand.** The fold stays authoritative —
- * `ThreadStore.saveHead` overwrites whatever this tracked, which is also how `continueAfterRestart` (§3.3) survives: it has no
+ * `ThreadStore.saveHead` overwrites whatever this tracked, which is also how `continueAfterRestart` survives: it has no
  * domain event, so it only ever reaches disk through an explicit `saveHead`,
  * and this projection carries the field forward untouched.
  */
@@ -59,7 +59,7 @@ function projectHead(head: ThreadHead | null, event: DomainEvent): ThreadHead | 
         ...head,
         ...(title !== undefined ? { title } : {}),
         ...(modelSelection !== undefined ? { modelSelection } : {}),
-        // §3.4's account switch, mirrored from the shared fold.
+        // The account switch, mirrored from the shared fold.
         ...(accountId !== undefined ? { accountId } : {}),
         ...(home !== undefined ? { home } : {}),
         // The Agent Profiles switch: a profile, or `""` — back to Global.

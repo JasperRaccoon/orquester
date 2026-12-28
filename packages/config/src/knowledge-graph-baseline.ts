@@ -1,7 +1,7 @@
-// The Knowledge Graph plugin's baseline of a copy (spec
-// docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md, "The baseline"):
-// what an imported graph received from its source the last time (the import, or the last update).
-// One file in the copy's own directory (`knowledgeGraphBaselinePath`), never exported.
+// The Knowledge Graph plugin's baseline of a copy: what an
+// imported graph received from its source the last time (the
+// import, or the last update). One file in the copy's own
+// directory (`knowledgeGraphBaselinePath`), never exported.
 //
 // This module imports only zod (`@orquester/config` does not depend on `@orquester/api`).
 //

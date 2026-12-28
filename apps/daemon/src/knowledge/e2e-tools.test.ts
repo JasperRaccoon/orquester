@@ -1,13 +1,13 @@
 /**
- * The knowledge tools end to end (Knowledge Graph plugin spec, "Agent tools", goal 2): the real
- * `KnowledgeService` behind the daemon's own app (`createServer`, unix transport), driven through
- * the catalog executor and the in-process client with each chat's principal, as an in-chat call
- * runs. Real store, search (a fake embedder), Agent Profiles and visibility; the chats' tab records
- * are a map. Covers: collections, saving from a Global and a profile chat, visibility in search and
- * get, a relabel leaving the myKG mirror alone, deletes, the manifest read and the manifests the
- * session-tools refresher builds from it, the manifest pushes, the plugin switch — and a linking
- * run: the real linking service and a fake `mykg` child (`linking/fixtures/fake-mykg.mjs`), its
- * tasks answered by fake worker chats calling the real worker tools (executor → in-process client
+ * The knowledge tools end to end: the real `KnowledgeService` behind the daemon's own app
+ * (`createServer`, unix transport), driven through the catalog executor and the in-process
+ * client with each chat's principal, as an in-chat call runs. Real store, search (a fake
+ * embedder), Agent Profiles and visibility; the chats' tab records are a map. Covers:
+ * collections, saving from a Global and a profile chat, visibility in search and get, a relabel
+ * leaving the myKG mirror alone, deletes, the manifest read and the manifests the session-tools
+ * refresher builds from it, the manifest pushes, the plugin switch — and a linking run: the
+ * real linking service and a fake `mykg` child (`linking/fixtures/fake-mykg.mjs`), its tasks
+ * answered by fake worker chats calling the real worker tools (executor → in-process client
  * with the worker's principal → worker routes → inbox broker), ending with the graph loaded and
  * `knowledge_search` returning concept hits, scoped like entries.
  */

@@ -1,13 +1,13 @@
 /**
- * Chat tabs as first-class sessions beside the PTY sessions (spec §5.2, §6.1).
+ * Chat tabs as first-class sessions beside the PTY sessions.
  *
  * A chat tab is a `SessionSummary` with `kind: "agent-chat"` that no PTY backs.
  * It shares one per-project `order` space with the terminals — a user drags a
  * chat tab and a bash tab into one strip — and it shares `sessions.json`, where
- * the record carries the §5.2 `chat` block.
+ * the record carries the  `chat` block.
  *
  * `sessions.json` stays **tab metadata only**; the agent host is the source of
- * truth for thread state (§5.2). Nothing here folds events or holds a timeline.
+ * truth for thread state. Nothing here folds events or holds a timeline.
  */
 
 import { EventEmitter } from "node:events";
@@ -56,7 +56,7 @@ export interface ChatSessionCreateInput {
   createdAt?: string;
   /** The workflow run or knowledge indexer run that started this tab, already validated by the route. */
   owner?: SessionOwner;
-  /** The thread this one was forked from or delegated by (spec 2026-10-14 §6), already checked. */
+  /** The thread this one was forked from or delegated by, already checked. */
   lineage?: ThreadLineage;
   /** A keyed fork's requested fork point (`AgentChatService.forkSession`), persisted with the tab. */
   forkFingerprint?: string;
@@ -72,7 +72,7 @@ export interface ChatSessionCreateInput {
 
 interface ChatSession {
   summary: SessionSummary;
-  /** The §5.2 block persisted into `sessions.json`. */
+  /** The block persisted into `sessions.json`. */
   chat: {
     threadId: string;
     accountId: string;
@@ -231,7 +231,7 @@ export class ChatSessionManager {
     return rows;
   }
 
-  /** A keyed fork tab's requested fork point, if it was opened as one (spec 2026-10-14 §6). */
+  /** A keyed fork tab's requested fork point, if it was opened as one. */
   forkFingerprint(id: string): string | undefined {
     return this.sessions.get(id)?.chat.forkFingerprint;
   }
@@ -246,7 +246,7 @@ export class ChatSessionManager {
     return [...this.sessions.values()].filter((s) => s.chat.createUnconfirmed === true).map((s) => s.summary.id);
   }
 
-  /** The last sequence this tab was rendered at, for a §6.3 reconnect. */
+  /** The last sequence this tab was rendered at, for a reconnect. */
   lastSeq(id: string): number {
     return this.sessions.get(id)?.chat.lastSeq ?? 0;
   }
@@ -290,7 +290,7 @@ export class ChatSessionManager {
       // for as long as the tab exists — including while the thread's session is
       // in `error`, which is a recoverable state the user retries into with
       // `/session/stop` or a new turn. `exited` would make every client drop
-      // the tab. The thread's own state is `chatSessionStatus` (§6.4), and the
+      // the tab. The thread's own state is `chatSessionStatus`, and the
       // ladder already surfaces an error as `activity` — which is what the tab
       // strip and the Attention Center colour a chat row from.
       status: "running",
@@ -335,11 +335,11 @@ export class ChatSessionManager {
    */
   private readonly pendingDeletes = new Set<string>();
 
-  /** Forget the tab. The host-side thread delete is the caller's job (§6.1). */
+  /** Forget the tab. The host-side thread delete is the caller's job. */
   close(id: string): boolean {
     if (!this.sessions.delete(id)) return false;
     // Queue the cascade BEFORE the tab is forgotten is announced: if the host
-    // is down right now, §3.3's reconcile would otherwise find an orphan with a
+    // is down right now, the reconcile would otherwise find an orphan with a
     // cursor and a continuation marker and resume it — a provider child and
     // tokens spent for a tab nobody is looking at.
     this.pendingDeletes.add(id);
@@ -380,7 +380,7 @@ export class ChatSessionManager {
   }
 
   /**
-   * Re-point a tab at another managed account (§3.4's account switch).
+   * Re-point a tab at another managed account (account switch).
    *
    * Both spellings move together on purpose: `summary.accountId` is what the
    * tab badge and {@link liveAccountIds} read, and `chat.accountId`/`chat.home`
@@ -551,7 +551,7 @@ export class ChatSessionManager {
   }
 
   /**
-   * Record the lineage the host resolved for a fork (spec 2026-10-14 §6): its fork point is
+   * Record the lineage the host resolved for a fork: its fork point is
    * only known once the host has cut the parent's conversation.
    */
   setLineage(id: string, lineage: ThreadLineage): SessionSummary | null {
@@ -586,7 +586,7 @@ export class ChatSessionManager {
   }
 
   /**
-   * The merges a tab sent or is owed that the parent has not taken (spec 2026-10-14 §6),
+   * The merges a tab sent or is owed that the parent has not taken,
    * published by the lineage service. Derived, never persisted; "updated" only on a change.
    */
   setPendingMerges(id: string, merges: readonly PendingMergeBack[]): SessionSummary | null {
@@ -610,7 +610,7 @@ export class ChatSessionManager {
   }
 
   /**
-   * Merge the seven §6.4 fields onto a tab and publish "updated" only when
+   * Merge the seven fields onto a tab and publish "updated" only when
    * something actually changed — the summary service runs off a live stream and
    * must not turn every heartbeat into a broadcast.
    */
@@ -619,7 +619,7 @@ export class ChatSessionManager {
     if (!session) return null;
     // REPLACE, never merge: a `hello` frame from a restarted host carries the
     // whole truth, and a merge would leave a stale `backgroundLiveness` from an
-    // in-memory registry that no longer exists (§3.1, §6.4).
+    // in-memory registry that no longer exists.
     const next: SessionSummary = {
       ...session.summary,
       hasPendingApprovals: fields.hasPendingApprovals,
@@ -640,7 +640,7 @@ export class ChatSessionManager {
     return { ...next };
   }
 
-  /** Attach the live activity snapshot the ladder resolved (§6.4). */
+  /** Attach the live activity snapshot the ladder resolved. */
   setActivity(id: string, activity: SessionSummary["activity"]): SessionSummary | null {
     const session = this.sessions.get(id);
     if (!session) return null;
@@ -661,9 +661,9 @@ export class ChatSessionManager {
       createdAt: s.summary.createdAt,
       accountId: s.summary.accountId,
       chat: { ...s.chat },
-      // workflows §5.10: persisted so the Workflow chip and the tab sweeper survive a restart.
+      // Persisted so the Workflow chip and the tab sweeper survive a restart.
       ...(s.summary.owner ? { owner: { ...s.summary.owner } } : {}),
-      // Spec 2026-10-14 §6: a parent's children are the tabs naming it here.
+      // A parent's children are the tabs naming it here.
       ...(s.summary.lineage ? { lineage: cloneLineage(s.summary.lineage) } : {})
     }));
   }
@@ -672,7 +672,7 @@ export class ChatSessionManager {
    * Boot: adopt the `agent-chat` records read out of `sessions.json`. A record
    * whose `chat` block did not survive the tolerant parse is not one of ours —
    * `parseSessionsConfig` already dropped the malformed ones, so one bad chat
-   * record can never poison the index (§5.2) — and a record without the block
+   * record can never poison the index — and a record without the block
    * is skipped here rather than resurrected as a half-thread.
    */
   adopt(records: readonly SessionRecord[]): void {
@@ -753,9 +753,9 @@ function lineageFromRecord(record: NonNullable<SessionRecord["lineage"]>): Threa
     ...(record.forkedFrom ? { forkedFrom: { ...record.forkedFrom } } : {}),
     createdAt: record.createdAt,
     ...(record.delegationDepth !== undefined ? { delegationDepth: record.delegationDepth } : {}),
-    // Unified MCP design 2026-10-15 §13 c: only a child a chat tool created is its parent agent's.
+    // Only a child a chat tool created is its parent agent's.
     ...(record.agentCreated === true ? { agentCreated: true as const } : {}),
-    // §5.4: inherited workflow ownership, stamped at creation; survives the creator's tab closing.
+    // Inherited workflow ownership, stamped at creation; survives the creator's tab closing.
     ...(record.workflowOwned === true ? { workflowOwned: true as const } : {}),
     // A continuation in another agent or account: the parent's adapter and model at the fork.
     ...(record.sourceAgent !== undefined ? { sourceAgent: record.sourceAgent } : {}),
@@ -763,7 +763,7 @@ function lineageFromRecord(record: NonNullable<SessionRecord["lineage"]>): Threa
   };
 }
 
-/** Only the derived §6.4 fields are compared — never `activity`, which is derived from them. */
+/** Only the derived fields are compared — never `activity`, which is derived from them. */
 function sameDerivedFields(a: SessionSummary, b: SessionSummary): boolean {
   return (
     Boolean(a.hasPendingApprovals) === Boolean(b.hasPendingApprovals) &&
@@ -792,7 +792,7 @@ function sameDelegateView(
   return a.model === b.model && (pa === null || pb === null ? pa === pb : pa.kind === pb.kind && pa.text === pb.text);
 }
 
-/** goals §4.7: every field of the goal summary is what a surface renders. */
+/** Every field of the goal summary is what a surface renders. */
 function sameGoal(
   a: SessionSummary["goal"] | null,
   b: SessionSummary["goal"] | null

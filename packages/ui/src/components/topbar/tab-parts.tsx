@@ -43,7 +43,7 @@ export const canRenameTab = (tab: ProjectTab): boolean => isSessionTab(tab) || t
 
 /**
  * The unread mark: this client has not looked at the tab since its latest turn
- * finished (§7.7). Deliberately separate from the status dot — needs-attention
+ * finished. Deliberately separate from the status dot — needs-attention
  * is the daemon's ladder and is spent on three colours; unread is a private
  * reading mark and gets none of them.
  *
@@ -77,12 +77,12 @@ export function useTabActions({
         items.push({ label: "Rename", icon: <Pencil size={14} />, onClick: () => onRename(tab) });
       }
       if (tab.type === "agent-chat") {
-        // Unread is a per-device reading mark, not the daemon's attention state
-        // (§7.7), so it is offered only where there is a turn to have missed.
+        // Unread is a per-device reading mark, not the daemon's attention state,
+        // so it is offered only where there is a turn to have missed.
         if (tab.session.latestTurn?.completedAt) {
           items.push({ label: "Mark unread", icon: <Dot size={14} />, onClick: () => markTabUnread(tab.id) });
         }
-        // Thread lineage §6: the whole conversation forked onto another agent, model or account;
+        // The whole conversation forked onto another agent, model or account;
         // the chat's own view opens the picker. Offered once there is a conversation to carry.
         if (tab.session.latestTurn) {
           items.push({

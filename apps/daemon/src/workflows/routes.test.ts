@@ -458,7 +458,7 @@ test("an engine refusal keeps its status, code and problems (never a generic 500
   assert.equal(tested.json().error.code, "ENGINE_UNAVAILABLE");
 });
 
-test("an INVALID_INPUT refusal carries every input error (spec 2026-11-10 §4.2)", async () => {
+test("an INVALID_INPUT refusal carries every input error", async () => {
   const h = await harness();
   const workflow = await createWorkflow(h);
   const engine = fakeEngine(() => h);

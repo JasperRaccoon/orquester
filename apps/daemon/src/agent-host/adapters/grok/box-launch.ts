@@ -1,5 +1,5 @@
 /**
- * Grok adapter — `grok agent stdio` in a box (spec 2026-10-19 §7, §8.4, §8.5).
+ * Grok adapter — `grok agent stdio` in a box.
  *
  * - The launch (`boxes/index.ts`): the System account refused, the account
  *   home (or the profile's prepared home) synced, the session's files pushed

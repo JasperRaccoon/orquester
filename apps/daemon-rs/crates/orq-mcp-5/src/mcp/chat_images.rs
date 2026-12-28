@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/chat-images.ts
 //!
-//! Images in chats (design 2026-11-10 §6.1, §9.3): the one resolver every image-taking tool uses (`show_image`,
+//! Images in chats: the one resolver every image-taking tool uses (`show_image`,
 //! `generate_image`), and the store that puts an image in the calling chat.
 //!
 //! An input names an image by `path` or by `ref`, and is read only from:

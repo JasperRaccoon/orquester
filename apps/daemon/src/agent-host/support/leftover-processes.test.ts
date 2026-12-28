@@ -369,7 +369,7 @@ test("the real /proc: a recorded session's members are stopped, a daemon and a s
   }
 });
 
-test("an adopting host stops the CLI another host left for the thread, and nothing of another thread (host updates P2.3 R17)", {
+test("an adopting host stops the CLI another host left for the thread, and nothing of another thread (host updates)", {
   skip: process.platform !== "linux"
 }, async () => {
   /** A stand-in CLI through the real lifeline, in its own group; answers once it runs. */

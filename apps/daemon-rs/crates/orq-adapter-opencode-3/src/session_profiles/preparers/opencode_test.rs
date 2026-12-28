@@ -387,7 +387,7 @@ async fn writes_the_prepared_version() {
     );
     let expected = json!({
         "$schema": "https://opencode.ai/config.json",
-        // §6.0: the runtime settings of every Global file, merged as OpenCode merges them…
+        // the runtime settings of every Global file, merged as OpenCode merges them…
         "model": "anthropic/claude-sonnet-4",
         "provider": { "acme": { "options": { "apiKey": format!("{{file:{}/acme.key}}", f.global_dir), "other": "{file:~/k}" } } },
         "theme": "dark",

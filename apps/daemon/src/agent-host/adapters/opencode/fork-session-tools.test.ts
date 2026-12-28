@@ -1,5 +1,5 @@
 /**
- * Thread lineage × session tools (spec 2026-10-14 §1.2, §6), at the adapter:
+ * Thread lineage × session tools, at the adapter:
  * a fork's child thread runs under its OWN per-thread `orquester-<key>`
  * registration and its own grant, and its ruleset allows only its own server —
  * never the parent's, whose ruleset OpenCode's fork may have copied.
@@ -225,7 +225,7 @@ test("a fork's child registers its own server under its own grant, and its rules
   assert.equal(parentGrant!.revoked, false);
 });
 
-test("the thread's denied MCP servers are disconnected and ruled out — also without a grant (§12.1)", async (t) => {
+test("the thread's denied MCP servers are disconnected and ruled out — also without a grant", async (t) => {
   for (const failGrant of [false, true]) {
     const fake = new FakeOpenCode();
     await new Promise<void>((resolve) => fake.http.listen(0, "127.0.0.1", resolve));

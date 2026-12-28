@@ -1,10 +1,10 @@
 /**
- * Finding the row the reading position is anchored to (§7.2, §7.3).
+ * Finding the row the reading position is anchored to.
  *
  * The naive version — walk every `[data-timeline-row-id]` calling
  * `getBoundingClientRect()` until one's bottom clears the viewport top — is
  * O(rows) **forced layout flushes per scroll event**. There is no virtualiser
- * (§7.3 starts plain on purpose), so on a thread at the retention cap that is
+ * (starts plain on purpose), so on a thread at the retention cap that is
  * ~2 500 rect reads per scroll tick, and scrolling near the bottom is the worst
  * case because the loop breaks only after passing everything above the
  * viewport.
@@ -79,7 +79,7 @@ export interface ScrollHost {
  * Measured against where the row is NOW and written as an absolute target, so
  * whatever moved above it (a history page prepended, the load row going away)
  * is absorbed exactly once — including when the browser's own scroll
- * anchoring has already moved the scroll for us (design 2026-09-23 "Client").
+ * anchoring has already moved the scroll for us.
  */
 export function scrollRowTo(
   scroller: ScrollHost,

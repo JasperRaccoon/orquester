@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/child-items.test.ts
 //!
-//! A collab child's own calls are its rows: items, output and all (plan `2026-09-24-follow-ups-adapters-output-composer-history`, Task 3).
+//! A collab child's own calls are its rows: items, output and all.
 //!
 //! A child's items become item events owned by the child (its thread id on the envelope AND the payload) under ids namespaced by the child's
 //! thread, because a child's `call_1` must never be the parent's `call_1`. Every row of one call rides the PARENT turn that was live when the
@@ -72,7 +72,7 @@ fn refs(turn_id: &str, item_id: &str) -> Option<ProviderRefs> {
     Some(item_refs(Some(turn_id), Some(item_id)))
 }
 
-// A collab child's calls are its own rows (Task 3)
+// A collab child's calls are its own rows
 
 /// "a child's command is item.started, its output chunks and item.completed — owned by the child, under a namespaced id"
 #[test]
@@ -144,7 +144,7 @@ fn a_call_rides_the_turn_it_started_in() {
     let n = launched();
     let first_id = item_id_of(&item_started(&n, CHILD, CHILD_TURN, running("call_a")), "item.started");
 
-    // The parent's turn settles while the child works on (§3.1: background work outlives the turn): it closes the parent's calls, not the
+    // The parent's turn settles while the child works on (background work outlives the turn): it closes the parent's calls, not the
     // child's.
     let settled = turn_completed(&n, PARENT, PARENT_TURN, "completed");
     assert!(!settled.iter().any(|draft| draft.item_id.as_ref() == Some(&first_id)), "a child's call is the child's to end");
@@ -264,7 +264,7 @@ fn a_childs_messages_are_no_rows() {
     assert_eq!(item_completed(&n, CHILD, CHILD_TURN, agent_message("msg_1", "done")), []);
 }
 
-// A child's call through ingestion and the fold (Task 3)
+// A child's call through ingestion and the fold
 
 /// The roster the steps fold to.
 async fn roster(steps: &[Vec<RuntimeEventDraft>]) -> Rc<Vec<Rc<RuntimeSubagent>>> {

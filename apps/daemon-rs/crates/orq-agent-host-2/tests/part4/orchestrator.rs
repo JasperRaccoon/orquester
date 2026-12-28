@@ -117,7 +117,7 @@ async fn a_turn_persists_the_message_opens_a_turn_and_sends_it() {
     stop(&host).await;
 }
 
-/// "never rewrites the turn text of a slash invocation (§4.6.9)"
+/// "never rewrites the turn text of a slash invocation "
 #[rt::test]
 async fn never_rewrites_the_text_of_a_slash_invocation() {
     let host = test_host();
@@ -180,7 +180,7 @@ async fn steering_reuses_the_active_turn() {
 #[rt::test]
 async fn a_steer_records_its_own_interaction_mode() {
     let host = test_host();
-    // A real adapter answers a steer with the turn it steers (§4.1); the scripted one mints a new id.
+    // A real adapter answers a steer with the turn it steers; the scripted one mints a new id.
     let original = host.adapter.original();
     let steered: Rc<RefCell<Option<String>>> = Rc::default();
     host.adapter.overrides.send_turn.set(Rc::new(move |input: SendTurnInput| {
@@ -237,7 +237,7 @@ async fn dismiss_closes_a_dismissible_question_only() {
     stop(&host).await;
 }
 
-// receipts (§6.2)
+// receipts
 
 /// "replays the recorded sequence for a repeated commandId"
 #[rt::test]
@@ -490,7 +490,7 @@ impl Consumed {
     }
 }
 
-// a card waiting on the user is never a stall (§3.1)
+// a card waiting on the user is never a stall
 
 /// "a question an earlier turn raised keeps a turn the provider started from being cancelled; closed, a quiet turn is"
 #[rt::test(paused)]
@@ -534,7 +534,7 @@ async fn a_question_of_an_earlier_turn_keeps_a_quiet_turn_alive() {
     stream.finish().await;
 }
 
-// a quiet shell is live until its work ends, never swept by a turn (§3.1)
+// a quiet shell is live until its work ends, never swept by a turn
 
 fn liveness(host: &TestHost, thread_id: &str) -> Value {
     summary(host, thread_id).get("backgroundLiveness").cloned().unwrap_or_default()
@@ -598,7 +598,7 @@ async fn an_adapter_that_reports_the_shell_gone_ends_it_at_once() {
     stream.finish().await;
 }
 
-// interrupt (§4.1, §6.2)
+// interrupt
 
 /// "ends the thread's session-tool calls before the adapter is interrupted"
 #[rt::test]
@@ -743,7 +743,7 @@ async fn orquesters_own_interrupt_with_no_session_writes_no_failure() {
     stop(&host).await;
 }
 
-// compaction (§3.4)
+// compaction
 
 /// "refuses compaction while a turn is running"
 #[rt::test]
@@ -840,7 +840,7 @@ async fn refuses_compaction_on_an_empty_conversation() {
     stop(&host).await;
 }
 
-// session restart policy (§3.4)
+// session restart policy
 
 /// "a runtime-mode change at an idle point restarts the session carrying the cursor"
 #[rt::test]
@@ -1062,7 +1062,7 @@ fn checkpointed(turn_count: i64) -> SeedTurn {
     SeedTurn { checkpoint: Some(turn_count), running: false }
 }
 
-/// One turn, seeded the way a real thread gets it (§5.1): the user's message and the `/turn` command's pending row, the provider's id adopted by a
+/// One turn, seeded the way a real thread gets it: the user's message and the `/turn` command's pending row, the provider's id adopted by a
 /// `running` session, the turn settled by `ready`; each through the sink, in that order.
 async fn seed_turn(host: &TestHost, turn_id: &str, seed: SeedTurn) {
     let message_id = format!("user:{turn_id}");
@@ -1116,7 +1116,7 @@ async fn revert(host: &TestHost, thread_id: &str, target_turn_count: i64) {
     settle(host).await;
 }
 
-/// Yield until `done()` holds: `consume` runs on the adapter's stream, so there is no receipt to wait on. Bounded, and never a timed sleep (§9).
+/// Yield until `done()` holds: `consume` runs on the adapter's stream, so there is no receipt to wait on. Bounded, and never a timed sleep.
 async fn until(done: impl Fn() -> bool) {
     for _ in 0..100 {
         if done() {
@@ -1131,7 +1131,7 @@ fn turn_boundary(host: &TestHost, r#type: &str, turn_id: &str) {
     emit(host, "thread-1", r#type, json!({ "turnId": turn_id, "payload": payload }));
 }
 
-// revert (§5.5)
+// revert
 
 /// "resumes a stopped conversation from its binding before the first rewind after a restart"
 #[rt::test]
@@ -1381,7 +1381,7 @@ async fn a_restart_rederives_the_revert_guard() {
     finish(&next, consumed).await;
 }
 
-// error state and session stop (§6.2)
+// error state and session stop
 
 async fn error_session(host: &TestHost, thread_id: &str) {
     let session = json!({ "session": { "status": "error", "activeTurnId": null, "lastError": "boom" } });
@@ -1526,7 +1526,7 @@ async fn session_stop_cancels_a_pending_question() {
     stop(&host).await;
 }
 
-// readiness gate (§3.1)
+// readiness gate
 
 fn gated_host() -> TestHost {
     create_test_host(TestHostOptions { open_gate: Some(false), ..Default::default() })
@@ -1574,7 +1574,7 @@ async fn a_failed_gate_fails_every_command() {
     stop(&host).await;
 }
 
-// reads (§6.3)
+// reads
 
 /// "forces a snapshot when the range contains the thread's creation"
 #[rt::test]
@@ -1616,7 +1616,7 @@ async fn forces_a_snapshot_when_the_log_was_truncated() {
     stop(&host).await;
 }
 
-// queue while the session is down (§3.4)
+// queue while the session is down
 
 /// "persists the user message before any provider work, even when the start fails"
 #[rt::test]
@@ -1744,7 +1744,7 @@ async fn a_provider_that_fails_the_stop_lands_a_failure_row() {
     stop(&host).await;
 }
 
-// answering a question (§6.2)
+// answering a question
 
 /// "answers a message-mode (Codex async) question as a steered message, never over RPC"
 #[rt::test]
@@ -1827,7 +1827,7 @@ async fn folds_attachments_into_the_answer_text() {
     });
     send(&host, &id, "answer", answer).await;
     settle(&host).await;
-    // The same `Attached file: <name> (<absolute path>)` line a message-mode echo prints (§6.2).
+    // The same `Attached file: <name> (<absolute path>)` line a message-mode echo prints.
     let answers = &details(&host.adapter, RespondToUserInput)[0]["answers"];
     assert_eq!(answers["Which branch?"], "main\n\nAttached file: notes.md (/tmp/notes.md)");
     // The question text is persisted so an answered card renders without the original request.
@@ -1859,7 +1859,7 @@ async fn keeps_a_multi_select_answers_selections() {
     stop(&host).await;
 }
 
-// the §6.4 summary fields
+// the summary fields
 
 /// "reports pending approvals, questions and the latest turn"
 #[rt::test]
@@ -1884,13 +1884,13 @@ async fn reports_pending_approvals_questions_and_the_latest_turn() {
     let pending = summary(&host, &id);
     assert_eq!(pending["hasPendingApprovals"], true);
     assert_eq!(pending["hasPendingUserInput"], true);
-    // The ids and labels `agentChat.pending` needs (§6.4): a boolean says that something is pending, not which.
+    // The ids and labels `agentChat.pending` needs: a boolean says that something is pending, not which.
     let named: Vec<_> = list(&pending["pendingRequests"]).iter().map(|each| (text(&each["requestId"]), text(&each["kind"]))).collect();
     assert_eq!(named, [("req-1", "approval"), ("q-1", "question")]);
     stop(&host).await;
 }
 
-// the ingestion hooks (§5.1, §5.4)
+// the ingestion hooks
 
 async fn ingest_diff(host: &TestHost, turn_id: &str) {
     let orchestrator = Rc::downgrade(&host.orchestrator);
@@ -1922,7 +1922,7 @@ async fn the_first_message_seed_does_not_mark_the_title_manual() {
         settle(&host).await;
         host.orchestrator.thread_context(&id).unwrap().title_manual
     };
-    // §7.7: the client seeds every thread's title from its first message through this same route. Treating that as a rename marked EVERY real thread
+    // the client seeds every thread's title from its first message through this same route. Treating that as a rename marked EVERY real thread
     // manually-renamed, so a provider's generated name could never land.
     assert!(!retitle("fix the login bug", true).await);
     // …and a rename the user actually typed still locks it, seed or no seed.
@@ -1998,7 +1998,7 @@ async fn keeps_each_threads_live_usage_for_its_summary() {
     stop(&host).await;
 }
 
-// the §6.1 launch config (§3.1)
+// the launch config
 
 fn env<const N: usize>(entries: [(&str, &str); N]) -> Option<IndexMap<String, String>> {
     Some(entries.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect())
@@ -2045,7 +2045,7 @@ async fn resolves_a_projects_launcher_env() {
         ..Default::default()
     };
     host.create_thread(input).await.unwrap();
-    // The server is per PROJECT and belongs to no single thread (§3.2).
+    // The server is per PROJECT and belongs to no single thread.
     let config = host.orchestrator.launch_config_for_cwd("/work/project").unwrap();
     assert_eq!(config.launch_env, env([("OPENCODE_CONFIG_CONTENT", r#"{"provider":{}}"#)]));
     assert!(host.orchestrator.launch_config_for_cwd("/work/elsewhere").is_none());
@@ -2159,7 +2159,7 @@ async fn reports_threads_with_live_background_work() {
     finish(&host, consumed).await;
 }
 
-// fold-ops: the chunked fold (design 2026-09-23, invariant 7)
+// fold-ops: the chunked fold
 
 /// `count` parent-visible activity rows for `turn_id`, numbered from `from`, in one batch through the sink like ingestion.
 async fn bulk_activities(host: &TestHost, turn_id: Option<&str>, count: usize, thread_id: &str, from: usize) {
@@ -2194,7 +2194,7 @@ async fn a_long_cold_fold_yields_to_the_event_loop() {
     stop(&host).await;
 }
 
-// the fold snapshot (design 2026-09-23, A2)
+// the fold snapshot
 
 fn ids(items: &Value) -> Vec<String> {
     list(items).iter().map(|item| text(&item["id"]).to_owned()).collect()
@@ -2310,7 +2310,7 @@ async fn carries_the_manual_title_and_the_revert_guard() {
     finish(&next, consumed).await;
 }
 
-// the thread index (design 2026-09-23, C)
+// the thread index
 
 /// A host on a real thread index, in a directory of its own.
 struct Indexed {
@@ -2380,7 +2380,7 @@ async fn walk_history(host: &TestHost, thread_id: &str, before: &Value, turns: O
 
 /// The pages and the window between them hold every activity the log ever appended, no activity on two pages, and no message on two pages. A page may
 /// repeat only the window's OLDEST activities, only at the newest page's newest end, and at most a slack's worth: under batch retention the window
-/// holds up to `ACTIVITY_RETENTION_SLACK` rows past its positional boundary between trims (design 2026-09-23 fold performance), and the client
+/// holds up to `ACTIVITY_RETENTION_SLACK` rows past its positional boundary between trims, and the client
 /// renders such a row once.
 fn assert_lossless(host: &TestHost, thread_id: &str, window: &Value, pages: &[Value]) {
     let every: HashSet<String> = activities(host, thread_id).iter().map(|row| text(&row["id"]).to_owned()).collect();
@@ -2406,7 +2406,7 @@ fn window_first(window: &Value) -> String {
 }
 
 /// Every page names the row it ends at: the first page the window's first row, every older page the first row of the page above it; what the client
-/// needs to keep the timeline in log order (design 2026-09-23 fold performance, "Client").
+/// needs to keep the timeline in log order.
 fn assert_page_ends(window: &Value, pages: &[Value]) {
     assert_eq!(pages[0]["page"]["endItemId"], window_first(window), "the first page ends at the window");
     for (at, pair) in pages.windows(2).enumerate() {
@@ -2453,7 +2453,7 @@ async fn offers_older_history_exactly_when_the_window_has_evicted() {
     let host = &indexed.host;
     let id = thread(host).await;
     seed_turn(host, "f-1", SETTLED).await;
-    // Batch retention (design 2026-09-23 fold performance) lets the window grow past its limit before the first trim. As long as every row is still
+    // Batch retention lets the window grow past its limit before the first trim. As long as every row is still
     // there, there is nothing older to offer, however many rows it holds.
     let nothing_older = json!({ "indexed": true, "hasOlder": false, "beforeCursor": null, "oldestRetainedOrdinal": 1, "totalTurns": 1 });
     bulk_activities(host, Some("f-1"), ACTIVITY_RETENTION_LIMIT, &id, 0).await;
@@ -2934,9 +2934,9 @@ async fn searches_through_the_index() {
     indexed.finish().await;
 }
 
-// attachment delivery (§4.1, §6.3)
+// attachment delivery
 //
-// Real files, because the turn effect stats every attachment before it sends (§6.3). The fake store maps an id straight to its `source_path`, so
+// Real files, because the turn effect stats every attachment before it sends. The fake store maps an id straight to its `source_path`, so
 // `<dir>/<name>` is also the path `resolve_attachment` answers (and a message-mode echo names).
 
 /// A file of that many bytes in `dir`; its path.
@@ -3054,7 +3054,7 @@ async fn a_turn_naming_a_missing_attachment_is_refused_as_a_row() {
     stop(&host).await;
 }
 
-// the box turn-start hook (boxes spec 2026-10-19 §8.3)
+// the box turn-start hook
 
 /// "is told of every live turn start with the thread's launch, never of a replayed one"
 #[rt::test]
@@ -3478,7 +3478,7 @@ async fn fleet(host: &TestHost) -> String {
     let rows = vec![
         row("a-launch", "task.started", json!({ "taskId": "a", "agentKind": "agent" }), None),
         row("b-launch", "task.started", json!({ "taskId": "b", "agentKind": "agent" }), None),
-        // Persisted whole, slimmed on the way to the wire (§5.6).
+        // Persisted whole, slimmed on the way to the wire.
         row("a1-done", "tool.completed", json!({ "toolUseId": "a1", "output": "x".repeat(200_000) }), Some("a")),
         row("b1-start", "tool.started", json!({ "toolUseId": "b1" }), Some("b")),
         row("a-end", "task.completed", json!({ "taskId": "a", "agentKind": "agent", "status": "completed" }), None),

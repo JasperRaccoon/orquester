@@ -1,7 +1,7 @@
 /**
- * Knowledge Graph linking — the turn the graphs share (multiple graphs spec, "Linking across
- * graphs"): one graph does LLM work at a time, runs go before rounds across graphs, and runs wait
- * for each other in the order they asked.
+ * Knowledge Graph linking — the turn the graphs share: one
+ * graph does LLM work at a time, runs go before rounds across
+ * graphs, and runs wait for each other in the order they asked.
  */
 
 import assert from "node:assert/strict";

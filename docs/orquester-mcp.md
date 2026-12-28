@@ -2606,8 +2606,7 @@ emulators: Android emulators on the daemon's host (Linux with KVM), iPhones and 
 macOS boxes ("Mac device hosts"). The owner watches the same device live in the chat's **Device
 panel** and can take control at any moment. These 5 tools are **chat-only** (external MCP clients
 do not get them) and are advertised to a chat only while the plugin is on, Settings → Devices lets
-agents use devices, and at least one platform is enabled. Design:
-`docs/superpowers/specs/2026-10-27-devices-phase-1-core.md` §9.
+agents use devices, and at least one platform is enabled.
 
 | Tool | Tier | Input | Returns |
 |---|---|---|---|
@@ -2671,7 +2670,6 @@ tool, `generate_image`, is **chat-only** (toolset `images`) and is advertised on
 is on and at least one Codex account can make images (not flagged "needs signing in", not on the
 Free plan). It calls the ChatGPT image endpoint the Codex CLI uses
 (`chatgpt.com/backend-api/codex/images/generations`, `…/edits`), which OpenAI does not document.
-Design: `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md`.
 
 | Tool | Tier | Input | Returns |
 |---|---|---|---|
@@ -2706,9 +2704,7 @@ Design: `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md`.
 
 ---
 
-*Design references: `docs/superpowers/specs/2026-10-15-unified-orquester-mcp-design.md` (the unified
-catalog, tiers, approval cards, toolsets, the conversation protocol; §11 is the migration above) and
-`docs/superpowers/specs/2026-09-22-orquester-mcp-v2-design.md`. Implementation:
+*Implementation:
 `apps/daemon/src/mcp/` — `catalog/` (the tool contract and the catalog), `executor.ts` (the one
 runner of a tool), `gate/` (tiers, scope and the turn policy), `server.ts` (this server: the mount,
 the instructions and the external audience), `daemon-api.ts` (the in-process client), `views.ts`,

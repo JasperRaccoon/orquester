@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/output.ts
 //!
-//! Catalog family module `output` (Tool output: `read_tool_output`; unified MCP design 2026-10-15 §4 row 7): a content read,
+//! Catalog family module `output` (Tool output: `read_tool_output`): a content read,
 //! `chat-extras` for chat callers.
 use super::session_access::{SessionCardMore, chat_frame, session_among_tabs, session_card, session_claim};
 use super::sessions::SESSION_ID_FIELD;
@@ -124,7 +124,7 @@ async fn streamed_output(api: &dyn DaemonApi, session_id: &str, item_id: &str, w
 ///
 /// 1. a `command_execution` activity whose own data carries output answers it whole ([`stored_command_output`], from
 ///    `command_output_text`: the first place, in the preview's reading order, that holds output in the unslimmed item), unless the item
-///    is stored cut (`payload.truncated`): an update, persisted already slimmed (§5.6), whose data holds only the preview, or a
+///    is stored cut (`payload.truncated`): an update, persisted already slimmed, whose data holds only the preview, or a
 ///    completion that kept only part of its output (Codex's head past 64 KiB, the end OpenCode's `bash` tool kept behind its "output
 ///    truncated" note, the head OpenCode's generic cut kept of another command's);
 /// 2. else a command's row naming its call (`payload.toolUseId`), a `command_execution` activity or a `tool.output` chunk of
@@ -269,7 +269,7 @@ fn window_page(item_id: &str, asked: ByteWindow, window: &ThreadItemOutputWindow
 async fn tool_output(api: &dyn DaemonApi, args: &OutputArgs, budget: i64) -> Result<Map<String, Value>> {
     let asked = ByteWindow { offset: args.offset, max_bytes: args.max_bytes };
     require_chat_session(api, &args.session_id).await?;
-    // The unslimmed item (§5.6), the GUI's "Load full output" read: `GET /api/sessions/:id/items/:itemId`.
+    // The unslimmed item, the GUI's "Load full output" read: `GET /api/sessions/:id/items/:itemId`.
     let res = api.request(DaemonMethod::Get, &agent_chat_routes::item(&args.session_id, &args.item_id), DaemonRequestOptions::default()).await?;
     if res.status == 404 {
         let id = clip_text(&args.item_id, MAX_ECHO_CHARS);

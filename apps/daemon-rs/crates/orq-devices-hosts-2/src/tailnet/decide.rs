@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/tailnet/decide.ts: the tailnet service's decisions as pure functions, what one check of `tailscale serve`
-//! should do about the daemon's HTTPS route and about each shared preview (spec 2026-11-22 §4.7.3–4). The service (`service.rs`)
+//! should do about the daemon's HTTPS route and about each shared preview. The service (`service.rs`)
 //! gathers the facts, calls these, and runs what they answer.
 //!
 //! Ownership, the one rule: a route is Orquester's when it proxies to the daemon's live listener, or when it sits on the port and target

@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/re-emitted.ts
 //!
-//! Re-emitted assistant copies in an old Claude log (spec §7.3): one rule for every reader that shows a thread's
+//! Re-emitted assistant copies in an old Claude log: one rule for every reader that shows a thread's
 //! messages. Hosts before the pre-turn-stream fix wrote a CLI-started Claude turn's opening paragraph a SECOND time at
 //! `result`, and `events.ndjson` is never rewritten, so those logs keep the copy. Two readers leave it out, both in the
 //! parent view only: the GUI's timeline and the Orquester MCP (`last_reply`, `reply`, the transcript's rows).

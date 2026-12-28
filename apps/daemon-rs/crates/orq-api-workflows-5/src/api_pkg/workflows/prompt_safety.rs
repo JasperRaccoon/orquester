@@ -15,7 +15,7 @@
 //! - a sub-workflow's `trigger.input` when the parent passed untrusted data in.
 //! - the output of a Code, Shell or flow block (IF, Switch, Merge, Wait, Stop) when the run carries untrusted data it could have
 //!   read: a git-triggered run, a child given untrusted input, or an HTTP / Run workflow block that is not after it in the graph.
-//! - a loop's feedback (`loop.feedback`, spec 2026-11-10 §7.2): a reviewer's summary or a gate decision's comment, carried back into
+//! - a loop's feedback (`loop.feedback`): a reviewer's summary or a gate decision's comment, carried back into
 //!   the step a loop edge runs again.
 //!
 //! Agent outputs, secrets, project, run and workflow fields, a manual run's input and a schedule's times are the author's own and

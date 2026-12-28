@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/broker/refresh-scheduling.test.ts
 //!
-//! Refresh scheduling with the real pieces (spec 2026-10-19 boxes §7): the session router's host-local account set, `AgentAccountsService`'s
+//! Refresh scheduling with the real pieces: the session router's host-local account set, `AgentAccountsService`'s
 //! single refresher (fetch mocked), and the broker over real files.
 use crate::agent_chat::chat_sessions::{ChatSessionCreateInput, ChatSessionManager, ChatSessionManagerOptions};
 use crate::agent_chat::session_router::{ChatAwareSessionManager, ChatSessionLifecycle};

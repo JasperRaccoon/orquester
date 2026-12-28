@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/support/code-stamp.ts
 //!
-//! The identity of the code the agent host RUNS. The host survives a deploy on purpose (§3.1), so it reports the stamp it
-//! started from in `/health`; the daemon computes its own at boot; a difference is the §3.1 case-3 drain-restart.
+//! The identity of the code the agent host RUNS. The host survives a deploy on purpose, so it reports the stamp it
+//! started from in `/health`; the daemon computes its own at boot; a difference is the case-3 drain-restart.
 //!
 //! With an `entry`, the stamp names the STATIC import graph reachable from that TypeScript entry (relative imports and the
 //! workspace packages' `exports`; a literal `import("…")` is followed too): every reached file's path and bytes,

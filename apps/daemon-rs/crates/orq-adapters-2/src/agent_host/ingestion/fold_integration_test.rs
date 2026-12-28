@@ -116,7 +116,7 @@ fn agent<'a>(state: &'a ThreadFoldState, id: &str) -> &'a Rc<RuntimeSubagent> {
     state.roster.iter().find(|row| row.id == id).unwrap_or_else(|| panic!("roster had {:?}", ids()))
 }
 
-// ingestion output folded by the real fold (§5.1)
+// ingestion output folded by the real fold
 
 /// "the turn settles from session status, and the head tracks the session"
 #[rt::test(paused)]
@@ -196,10 +196,10 @@ async fn a_later_delta_never_strips_the_fields() {
     assert_eq!(messages[0].text, "one\n\ntwo");
 }
 
-/// "E3/R5 #2: a user Stop via ${label} settles the turn INTERRUPTED"
+/// "a user Stop via ${label} settles the turn INTERRUPTED"
 #[rt::test(paused)]
 async fn a_user_stop_settles_the_turn_interrupted() {
-    // E3 confirmed R5 #2 in the running system: an Escape-interrupted Codex turn rendered "Worked for 9.7s" as completed. All four adapters end
+    // Seen in the running system: an Escape-interrupted Codex turn rendered "Worked for 9.7s" as completed. All four adapters end
     // an interrupt through one of these two frames, so both are covered end to end.
     for (r#type, payload) in [
         ("turn.completed", json!({ "state": "interrupted" })),
@@ -220,7 +220,7 @@ async fn a_user_stop_settles_the_turn_interrupted() {
     }
 }
 
-/// "E10: turn.completed's tokenUsage and cost reach Turn"
+/// "turn.completed's tokenUsage and cost reach Turn"
 #[rt::test(paused)]
 async fn token_usage_and_cost_reach_the_turn() {
     let usage = json!({
@@ -241,7 +241,7 @@ async fn token_usage_and_cost_reach_the_turn() {
     assert_eq!(turn.total_cost_usd, Some(0.0412));
 }
 
-/// "E10: an interrupted turn keeps the usage it managed to report"
+/// "an interrupted turn keeps the usage it managed to report"
 #[rt::test(paused)]
 async fn an_interrupted_turn_keeps_its_usage() {
     let usage = json!({ "usageScope": "main_agent", "usageStatus": "partial", "inputTokens": 120, "hasSubagents": false });
@@ -257,7 +257,7 @@ async fn an_interrupted_turn_keeps_its_usage() {
     assert_eq!(usage.input_tokens, Some(120));
 }
 
-/// "E10: a replayed terminal event never rewrites a settled turn's numbers"
+/// "a replayed terminal event never rewrites a settled turn's numbers"
 #[rt::test(paused)]
 async fn a_replayed_terminal_event_rewrites_nothing() {
     let completed = |cost: i64, input: i64, output: i64| {

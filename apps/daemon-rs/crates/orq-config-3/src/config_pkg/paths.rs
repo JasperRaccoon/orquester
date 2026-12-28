@@ -295,7 +295,7 @@ pub fn knowledge_mykg_home_dir(base_dir: &str, graph_dir: Option<&str>) -> Strin
     join_path(&[&graph_or_root(base_dir, graph_dir), "mykg-home"])
 }
 
-/// LLM pair checks of two entries (phase 2 spec, "Pair checks"; schema in `knowledge-linking.ts`).
+/// LLM pair checks of two entries (schema in `knowledge-linking.ts`).
 pub fn knowledge_pair_checks_path(base_dir: &str, graph_dir: Option<&str>) -> String {
     join_path(&[&graph_or_root(base_dir, graph_dir), "pair-checks.json"])
 }

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/service.graph-update.test.ts
 //!
-//! Which graph a graph file updates (update-from-file spec, "Which graph a file updates"), as the service decides it on import: lineage ids minted by an export and
+//! Which graph a graph file updates, as the service decides it on import: lineage ids minted by an export and
 //! kept, a copy's record and baseline written by its import, and the refusals that never offer an update (the source's own graph, a graph made here, a copy of another
 //! lineage, a file two graphs could be the copy of). The preview and the update themselves are tested with `update_preview.rs` and `update_build.rs`.
 use super::service_test::Harness;

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/goal-legacy-handover.test.ts
 //!
-//! Goals §5.7, the other half of a legacy handover. A host from before the goal hold cannot pause a goal, so the daemon stopped a Codex goal thread's
+//! the other half of a legacy handover. A host from before the goal hold cannot pause a goal, so the daemon stopped a Codex goal thread's
 //! session at a turn boundary to let the deploy go ahead, the goal still active in Codex's own store. The next host takes those threads
 //! (`POST /goals/resume-sessions`) and resumes each session WITHOUT a turn, after its gate: Codex continues the goal by itself.
 //!

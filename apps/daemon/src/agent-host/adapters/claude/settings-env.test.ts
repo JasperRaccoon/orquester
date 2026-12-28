@@ -2,7 +2,7 @@
  * `claudeSettingsEnvs` and the two values read from it: which settings files the CLI applies, in
  * which order — the local file at the repository's main checkout (a worktree's included), a
  * leftover one in the cwd under it, the user's at the flag tier in a profile chat — and, for a box
- * chat (Ephemeral AI VMs §8.5), the project's files read through the box's filesystem while the
+ * chat, the project's files read through the box's filesystem while the
  * user file stays the host account home's.
  */
 

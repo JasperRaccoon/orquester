@@ -1,5 +1,5 @@
 /**
- * The editor tab's Runs mode, as decisions (workflows spec §7.3, §7.4): which
+ * The editor tab's Runs mode, as decisions: which
  * run it shows when none was asked for, which block of it is selected, and
  * where a phone starts. Pure; `components/workflows/RunsMode.tsx` composes the
  * run components around them.

@@ -1,6 +1,6 @@
 /**
- * One agent-published page in a sandboxed frame, wearing the app's theme
- * (spec 2026-10-14 §2.4).
+ * One agent-published page in a sandboxed
+ * frame, wearing the app's theme.
  *
  * Ported from T3 Code (MIT): `apps/web/src/components/files/BrowserDocumentFrame.tsx`
  * (`HtmlRenderDocument`: the frame, its bridge and its shortcut forwarding),

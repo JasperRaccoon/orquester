@@ -1,5 +1,5 @@
 /**
- * A profile's settings (agent profiles spec §4.3): name, icon, description,
+ * A profile's settings: name, icon, description,
  * and per agent "Hide built-in skills" (default on) plus Claude's Workflow
  * tool (default on). The header's gear opens it on a profile; "+ New" opens
  * it empty to create one (`mode: "create"`): a name is enough there, so what

@@ -182,7 +182,7 @@ function sanitizeSavedPrompt(value: unknown): SavedPrompt | null {
 }
 
 /**
- * Who created a prompt (unified MCP D-16), kept only when it reads: an agent-created prompt shows
+ * Who created a prompt (unified MCP), kept only when it reads: an agent-created prompt shows
  * a "by <agent>" badge and no one-click pin. Any other shape reads as the user's (absent).
  */
 function sanitizeCreatedBy(value: unknown): SavedPrompt["createdBy"] {

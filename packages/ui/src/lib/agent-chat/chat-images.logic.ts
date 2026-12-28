@@ -1,8 +1,8 @@
 /**
- * Agent chat — images in the chat (design 2026-11-10 §9): the pure half of
+ * Agent chat — images in the chat: the pure half of
  * the inline image row's actions. "Save to project…" proposes a project path
- * and never overwrites a file (`-v2`, `-v3`, … as the image service does,
- * §7.3); "Copy image" needs to know what the bytes are.
+ * and never overwrites a file (`-v2`, `-v3`, … as the image service does);
+ * "Copy image" needs to know what the bytes are.
  *
  * No React import.
  */
@@ -41,7 +41,7 @@ export function sniffImageMimeType(bytes: ArrayBuffer | Uint8Array): ChatImageMi
   return null;
 }
 
-/** ASCII words of `text`, hyphen-joined, at most about 40 characters (the image service's slug, §7.2). */
+/** ASCII words of `text`, hyphen-joined, at most about 40 characters (the image service's slug). */
 function slug(text: string): string {
   const words = text
     .normalize("NFKD")

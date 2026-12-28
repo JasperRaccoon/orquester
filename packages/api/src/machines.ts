@@ -1,7 +1,7 @@
 /**
  * Machines — every tailnet machine and paired bring-your-own machine in one list, with the
- * owner's per-machine policy (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md
- * §4.1, §4.2, §4.8, §4.10).
+ * owner's per-machine
+ * policy.
  *
  * - A **machine** is a tailnet peer read from the daemon host's Tailscale LocalAPI, a paired BYO box
  *   (`boxes.ts`, `provider: "byo"`), or both once matched (by tailnet IP or node key). Its id is
@@ -106,7 +106,7 @@ export function byoKindOfMachineOs(os: MachineOs): ByoMachineKind | null {
 }
 
 /**
- * One state per machine (spec §4.1.1):
+ * One state per machine:
  * - `not-paired` — a tailnet peer with no `orq-agent` pairing;
  * - `pairing` — a pairing (by command or over SSH) is under way;
  * - `ready` — paired and `orq-agent` is connected;
@@ -116,7 +116,7 @@ export function byoKindOfMachineOs(os: MachineOs): ByoMachineKind | null {
 export type MachineState = "not-paired" | "pairing" | "ready" | "offline" | "asleep";
 export const MACHINE_STATES: readonly MachineState[] = ["not-paired", "pairing", "ready", "offline", "asleep"];
 
-/** Whether and how a machine can be woken (spec §4.8). */
+/** Whether and how a machine can be woken. */
 export interface MachineWakeInfo {
   /** A magic packet can be sent: WoL details are known and a sender is on its subnet. */
   canWake: boolean;
@@ -124,7 +124,7 @@ export interface MachineWakeInfo {
   via?: string;
 }
 
-/** What the probes know about elevation on a paired machine (spec §7.4). */
+/** What the probes know about elevation on a paired machine. */
 export interface MachineSudoInfo {
   /** Passwordless sudo (Administrator on Windows): a chat with SSH there is effectively root. Absent: unknown. */
   passwordless?: boolean;
@@ -154,7 +154,7 @@ export interface MachineSummary {
   boxId: string | null;
   /** The daemon's own machine (Tailscale `Self`): listed, never pairable or removable. */
   self?: boolean;
-  /** The `orq-<name>` alias the caller may `ssh` to right now; absent when none (spec §4.3.7). */
+  /** The `orq-<name>` alias the caller may `ssh` to right now; absent when none. */
   sshAlias?: string;
   /** The owner's saved "Pair over SSH" settings (owner only; absent when none are saved). */
   sshOverrides?: MachineSshOverrides;
@@ -165,11 +165,11 @@ export interface MachineSummary {
 }
 
 // ---------------------------------------------------------------------------
-// Problems: errors that name the fix (spec §4.10)
+// Problems: errors that name the fix
 // ---------------------------------------------------------------------------
 
 /**
- * Stable classification of every failure in the spec. The member doc says what it means; the
+ * Stable classification of every machine failure. The member doc says what it means; the
  * {@link MachineProblem} carrying it names the machine and the exact fix.
  */
 export type MachineProblemCode =
@@ -205,7 +205,7 @@ export type MachineProblemCode =
   | "no-desktop-session"
   /** Windows: Windows Hypervisor Platform is off or unusable (`emulator -accel-check`). */
   | "whpx-off"
-  /** Linux: `tailscaled`, `sshd` or `orq-agent` lacks its `OOMScoreAdjust` drop-in (spec §4.9). */
+  /** Linux: `tailscaled`, `sshd` or `orq-agent` lacks its `OOMScoreAdjust` drop-in. */
   | "oom-protection-missing"
   /** The `tailscale serve` port Orquester wants is owned by another live app (never taken over). */
   | "serve-port-taken"
@@ -292,7 +292,7 @@ export interface UpdateMachineRequest {
 }
 
 /**
- * `POST machineRoutes.pairSsh(id)` (owner only, spec §4.2.1–4.2.4). The first call omits
+ * `POST machineRoutes.pairSsh(id)` (owner only). The first call omits
  * `acceptHostKeyFingerprint`. An unknown host key reached straight over the tailnet is trusted
  * (Tailscale authenticated the peer); one reached any other way answers `confirm-host-key`, and the
  * owner's second call passes the shown fingerprint. The overrides given here replace the saved
@@ -333,7 +333,7 @@ export type PairMachineOverSshResponse =
   | { status: "failed"; problem: MachineProblem };
 
 /**
- * `DELETE machineRoutes.machine(id)` (owner only, spec §4.2.7): a paired machine's `orq-agent`
+ * `DELETE machineRoutes.machine(id)` (owner only): a paired machine's `orq-agent`
  * uninstalls, its credential is revoked and every key or alias Orquester added for it is removed;
  * an unpaired peer's policy resets to `NEW_TAILNET_PEER_POLICY`.
  */

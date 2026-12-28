@@ -1,1 +1,0 @@
-[{"title":"box project files, search, secret files, the exec fakes and the VM browser, with their tests","modules":["src/boxes/remote/fs/exec.rs","src/boxes/remote/fs/images.rs","src/boxes/remote/fs/project_fs.rs","src/boxes/remote/fs/search.rs","src/boxes/remote/fs/secret_files.rs","src/boxes/remote/exec/testing.rs","src/boxes/remote/browser/box_browsers.rs"]}]

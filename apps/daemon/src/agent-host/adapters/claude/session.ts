@@ -1,5 +1,5 @@
 /**
- * Claude adapter — one live session per thread (spec §3.1, §4.1, §4.5).
+ * Claude adapter — one live session per thread.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts` (`startSession`,
@@ -125,12 +125,12 @@ import type { ClaudeScopedLimitNames } from "./usage.ts";
 
 /**
  * The fixed message `ExitPlanMode` is always denied with: the plan is a
- * client-owned card, never the SDK's gate (§4.5).
+ * client-owned card, never the SDK's gate.
  */
 const EXIT_PLAN_MODE_DENY_MESSAGE =
   "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.";
 
-/** The literal turn a `/compact` compaction sends (§4.1 `compaction`). */
+/** The literal turn a `/compact` compaction sends (`compaction`). */
 const COMPACT_COMMAND = "/compact";
 
 /**
@@ -144,7 +144,7 @@ const BACKGROUND_SHELL_TAIL_INTERVAL_MS = 750;
 
 /**
  * A file read that has not answered in this long is treated as failed, like
- * every other wait on a child (§3.1). A stuck FUSE/NFS mount must not hold the
+ * every other wait on a child. A stuck FUSE/NFS mount must not hold the
  * message loop, which is what the final drain awaits.
  */
 const BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS = 5_000;
@@ -161,14 +161,14 @@ const BACKGROUND_SHELL_DRAIN_MAX_READS = Math.ceil(TAIL_MAX_TOTAL_BYTES / TAIL_M
 
 /**
  * One incremental read of the CLI's transcript for `goal_status` rows, or one
- * set-point jump (goals §6.1.4). Local-file work of a turn's worth of bytes;
+ * set-point jump. Local-file work of a turn's worth of bytes;
  * past this a stuck mount is given up on, like a background shell's tail.
  */
 const GOAL_TRANSCRIPT_READ_DEADLINE_MS = 5_000;
 
 /**
  * The resume scan reads a WHOLE transcript for its last `goal_status` row
- * (goals §6.1.5) — tens of megabytes on a long thread — so it gets longer.
+ * — tens of megabytes on a long thread — so it gets longer.
  */
 const GOAL_TRANSCRIPT_SCAN_DEADLINE_MS = 30_000;
 
@@ -186,7 +186,7 @@ const GOAL_WORK_SETTLE_DEADLINE_MS = 5_000;
  * The CLI writes a goal's met / impossible `goal_status` row only to its
  * transcript, and an SDK session does NOT flush the transcript before
  * `result`: the hard flush is gated on `CLAUDE_CODE_EAGER_FLUSH` /
- * `CLAUDE_CODE_IS_COWORK` (never set here — the chat spec keeps the Claude
+ * `CLAUDE_CODE_IS_COWORK` (never set here — chats keep the Claude
  * env to `CLAUDE_CONFIG_DIR`), and the row is queued for the store's 100 ms
  * write timer (2.1.280). Read at `result` alone, the verdict was missed and
  * the goal read "active" until the next turn ended.
@@ -194,8 +194,8 @@ const GOAL_WORK_SETTLE_DEADLINE_MS = 5_000;
 const GOAL_VERDICT_REREAD_DELAYS_MS = [300, 1_200] as const;
 
 /**
- * One read of the transcript's new rows, walked chunk by chunk (goals
- * §6.1.4). What the walk judges by is taken when it is asked for: the turn
+ * One read of the transcript's new rows, walked chunk by chunk.
+ * What the walk judges by is taken when it is asked for: the turn
  * that ended, whether background work was live then, and the goal epoch.
  */
 interface TranscriptWalk {
@@ -233,7 +233,7 @@ interface WorkflowAgentTail {
 const IMAGE_MIME_TYPES = new Set<string>(SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES);
 
 /**
- * §4.1: Claude ingests an attachment natively — as an inline base64 image
+ * Claude ingests an attachment natively — as an inline base64 image
  * block — only for a supported MIME type within the encoded size limit. Everything else
  * (a PDF, a CSV, a pasted-text file, an image of any other mime) reaches the
  * agent as a line of the `Attached files:` block `appendAttachmentPathLines`
@@ -293,18 +293,18 @@ interface ClaudeSessionOptions {
   scopedLimitNames: ClaudeScopedLimitNames;
   emit: (events: readonly RuntimeEvent[]) => void;
   onClosed: (session: ClaudeSession) => void;
-  /** Marks the cached provider snapshot stale (§4.1). */
+  /** Marks the cached provider snapshot stale. */
   onUsageLimitsStale?: () => void;
   /** `StartSessionInput.autoCompactLimits`: every model's, since a chat can switch models in-session. */
   autoCompactLimits?: Readonly<Record<string, number>>;
-  /** The fold's goal (goals §5.3); the session reports only what changes from it. */
+  /** The fold's goal; the session reports only what changes from it. */
   knownGoal?: AgentGoal | null;
   /** Begin the resumed transcript's read during `start` (`StartSessionInput.prefetchHistory`). */
   prefetchHistory?: boolean;
   /** An Agent Profile thread's launch (`profile-launch.ts`); absent = Global. */
   profileLaunch?: ClaudeProfileLaunch;
   /**
-   * boxes (spec 2026-10-19 §8.5, `box-launch.ts`): the CLI runs in this box. `cwd`, `env` and
+   * boxes (`box-launch.ts`): the CLI runs in this box. `cwd`, `env` and
    * `executablePath` above stay the HOST's (the history and goal readers read the host's mirror);
    * the query gets the box's, and its profile launch replaces `profileLaunch`.
    */
@@ -330,7 +330,7 @@ export class ClaudeSession {
   private closed = false;
   /**
    * The session's life, for its session-tool calls: a teardown aborts every
-   * call still in flight (design 2026-10-14 §1.1).
+   * call still in flight.
    */
   private readonly sessionToolsLife = new AbortController();
   /** The bare names of the session tools this session advertises now (none without the server). */
@@ -370,13 +370,13 @@ export class ClaudeSession {
     | undefined;
   /**
    * The CLI's own transcript, read for what stdout never says about a goal:
-   * met, impossible, cleared by an error (goals §6.1.4), and what `--resume`
-   * re-arms (§6.1.5).
+   * met, impossible, cleared by an error, and what `--resume`
+   * re-arms.
    */
   private readonly goalTranscript: ClaudeGoalTranscript;
   /** Goal transcript work, one item at a time, never on the message loop. */
   private goalWork: Promise<void> = Promise.resolve();
-  /** A throttled goal `progress`, flushed when its window ends (goals §6). */
+  /** A throttled goal `progress`, flushed when its window ends. */
   private goalFlushTimer: NodeJS.Timeout | undefined;
   /** False once `session.exited` is out: nothing may follow it. */
   private goalOutputOpen = true;
@@ -392,7 +392,7 @@ export class ClaudeSession {
   /**
    * A per-task Stop (`stopTask`) reached a subagent in THIS CLI process, so the CLI holds its
    * `stoppedByUser` mark in memory and would refuse to resume it until it restarts
-   * ({@link wantsRestart}; spec 2026-11-14 §2). A new session starts without it.
+   * ({@link wantsRestart}). A new session starts without it.
    */
   private subagentStopped = false;
 
@@ -467,7 +467,7 @@ export class ClaudeSession {
 
   /**
    * The goal this session last reported — what the host's fold now holds, and
-   * so the `knownGoal` a restart of this thread must compare against (goals §6).
+   * so the `knownGoal` a restart of this thread must compare against.
    */
   get trackedGoal(): AgentGoal | null {
     return this.normalizer.goals.lastEmitted;
@@ -475,7 +475,7 @@ export class ClaudeSession {
 
   /**
    * Whether this session asks the host to restart its CLI, resuming the same conversation, at the
-   * next send (spec 2026-11-14 §2): a per-task Stop reached a subagent, and nothing of this
+   * next send: a per-task Stop reached a subagent, and nothing of this
    * process runs any more — no turn, no live task — so a restart kills nothing. The restart clears
    * the meta files' marks before the new CLI starts (`clearStopMarkers`). Never in a box: its
    * CLI's meta files are the box's, which that clear does not reach, so a restart would not help.
@@ -521,7 +521,7 @@ export class ClaudeSession {
       this.historyPrefetch = { sessionId: this.resumeSessionId, messages };
     }
     const sessionTools = this.options.context.sessionTools;
-    // The thread's manifest (unified MCP §9.4): its tools, instruction block and MCP denials; a
+    // The thread's manifest: its tools, instruction block and MCP denials; a
     // new list the daemon pushes later reaches this session in-session (`session-tools.ts`).
     const toolsLaunch =
       sessionTools !== undefined
@@ -613,7 +613,7 @@ export class ClaudeSession {
       this.profileFiles = profileFiles;
     }
 
-    // Spec 2026-11-14 §2: a resumed session's subagents lose the `stoppedByUser` mark a per-task
+    // A resumed session's subagents lose the `stoppedByUser` mark a per-task
     // Stop left, before the CLI that would read it starts. Not in a box (see `wantsRestart`).
     const markerProblems =
       box === undefined && built.options.resume !== undefined ? await this.clearStopMarkers(built.options.resume) : [];
@@ -683,7 +683,7 @@ export class ClaudeSession {
         timeoutMs: AGENT_HOST_DEADLINES.handshakeMs,
         onTimeout: () => {
           // An expired deadline kills the child rather than leaving the thread
-          // `starting` forever (§3.1).
+          // `starting` forever.
           this.closeQuery();
         }
       });
@@ -746,7 +746,7 @@ export class ClaudeSession {
 
   /**
    * Ask the CLI for its own `/context` accounting and fold the answer into the
-   * meter (§7.6).
+   * meter.
    *
    * Deliberately best-effort in every direction: an older CLI rejects the
    * control request, an SDK that predates it has no method at all, and a busy
@@ -838,7 +838,7 @@ export class ClaudeSession {
           ? this.normalizer.turnState?.turnId
           : undefined;
         // A goal's met / impossible verdict is written to the transcript at
-        // the turn end and nowhere else (goals §6.1.4). Read after the frame,
+        // the turn end and nowhere else. Read after the frame,
         // so the turn's own events are out first, and against the turn that
         // ended — read before the frame settles it.
         const endsTurn = (message as { type?: unknown }).type === "result";
@@ -914,7 +914,7 @@ export class ClaudeSession {
   }
 
   // -------------------------------------------------------------------------
-  // Background shells (§4.5)
+  // Background shells
   // -------------------------------------------------------------------------
 
   private onBackgroundShell(change: BackgroundShellChange): void {
@@ -1060,7 +1060,7 @@ export class ClaudeSession {
   }
 
   // -------------------------------------------------------------------------
-  // Workflow agents' transcripts (§4.5)
+  // Workflow agents' transcripts
   // -------------------------------------------------------------------------
 
   private onWorkflowAgent(change: WorkflowAgentChange): void {
@@ -1209,7 +1209,7 @@ export class ClaudeSession {
   }
 
   // -------------------------------------------------------------------------
-  // Goals: what only the transcript knows (goals §6.1.4-5)
+  // Goals: what only the transcript knows
   // -------------------------------------------------------------------------
 
   /** The CLI session whose transcript is current: a fork or a re-init moves it. */
@@ -1220,7 +1220,7 @@ export class ClaudeSession {
   /**
    * `--resume` re-arms whatever goal the transcript's last `goal_status` row
    * left running, and says nothing about it: compare that with the thread's
-   * goal once, now (goals §6.1.5). A new CLI session holds no goal at all, so
+   * goal once, now. A new CLI session holds no goal at all, so
    * a thread goal that a fresh start meets — a rewind to the very start, a
    * lost cursor — is over.
    */
@@ -1266,8 +1266,8 @@ export class ClaudeSession {
 
   /**
    * Read what the transcript gained since the last read, after a `result`
-   * (`atTurnEnd`) or an `active_goal: null`, while a goal is running (goals
-   * §6.1.4, §6.1.6). Whether background work was live, and which goal run
+   * (`atTurnEnd`) or an `active_goal: null`, while a goal is running.
+   * Whether background work was live, and which goal run
    * this is, are taken NOW: by the time the read lands a task may have
    * finished and the next goal may have been set.
    */
@@ -1327,7 +1327,7 @@ export class ClaudeSession {
   /**
    * Read the transcript again after the next of
    * {@link GOAL_VERDICT_REREAD_DELAYS_MS}, for a verdict the CLI had not
-   * written yet when `walk` looked (goals §6.1.4). Bounded, and only while it
+   * written yet when `walk` looked. Bounded, and only while it
    * can still come: the goal is unfinished, the walk's epoch still current
    * (no stdout goal news since), and the turn end evaluated at all. The walk
    * the re-read queues is stamped with the turn that ended, judges no phase
@@ -1372,7 +1372,7 @@ export class ClaudeSession {
   }
 
   /**
-   * One chunk of a transcript walk (goals §6.1.4) — one `read()`, its position
+   * One chunk of a transcript walk — one `read()`, its position
    * committed and its rows applied together — and the next chunk queued
    * behind it while the transcript has more. Each chunk is its own bounded
    * step, so a delta too big for one deadline still finishes. The turn-end
@@ -1434,7 +1434,7 @@ export class ClaudeSession {
     });
   }
 
-  /** A goal (re)started: judge it by rows written from here on (goals §6.1.4). */
+  /** A goal (re)started: judge it by rows written from here on. */
   private markGoalSetPoint(): void {
     const sessionId = this.transcriptSessionId();
     if (this.closed || sessionId === undefined) {
@@ -1452,7 +1452,7 @@ export class ClaudeSession {
    * One piece of goal transcript work, after every piece before it. The read
    * is bounded; the normaliser is only touched once it has landed, so a read
    * that outlived its deadline changes nothing (and moves no read position:
-   * `abandonPending`). A failure is a debug line, never an error (§6.1.4).
+   * `abandonPending`). A failure is a debug line, never an error.
    */
   private queueGoalWork<T>(work: {
     label: string;
@@ -1570,14 +1570,14 @@ export class ClaudeSession {
   // -------------------------------------------------------------------------
 
   /**
-   * §3.1: a dead child never leaves a running turn. Pending requests are
-   * settled **before** the process is signalled (§4.1 "settle before
-   * interrupt"), then every live task is closed `stopped`, then the turn is
+   * A dead child never leaves a running turn. Pending requests are
+   * settled **before** the process is signalled,
+   * then every live task is closed `stopped`, then the turn is
    * settled, and `session.exited` is the very last event.
    *
    * ONE teardown per session, and every caller waits for all of it: a second
-   * call joins the first. Teardown awaits the goal reads in flight (goals
-   * §6.1.4), so between `closed` and `session.exited` there is time — and a
+   * call joins the first. Teardown awaits the goal reads in flight,
+   * so between `closed` and `session.exited` there is time — and a
    * replacement session started in that gap had the old `session.exited`
    * land after its own events (the host unbound a live thread on it) and the
    * old `onClosed` overwrite the new start record. {@link untilClosed} is how
@@ -1694,12 +1694,12 @@ export class ClaudeSession {
       });
 
       // A goal met at the turn end that just settled is only in the
-      // transcript; a stop right behind that `result` must not lose it
-      // (goals §6.1.4). Bounded, never rejects, after the turn's own events.
+      // transcript; a stop right behind that `result` must not lose it.
+      // Bounded, never rejects, after the turn's own events.
       await this.settleGoalWork();
       // The background work a `waiting-background` goal waited on dies with
-      // this process, and a throttled `progress` has no timer left to flush it
-      // (goals §6): both go out now, still before `session.exited`.
+      // this process, and a throttled `progress` has no timer left to flush it:
+      // both go out now, still before `session.exited`.
       step("the goal", () => this.emit(this.normalizer.goalAtSessionEnd()));
       this.goalOutputOpen = false;
 
@@ -1781,7 +1781,7 @@ export class ClaudeSession {
       return this.handleAskUserQuestion(toolInput, callbackOptions);
     }
 
-    // Session tools are pre-approved in every mode (design 2026-10-14 §1.3):
+    // Session tools are pre-approved in every mode:
     // `allowedTools` already covers them, this is the belt to its braces. Only
     // the tools this session attached — never a user's own server's that
     // happen to share its name.
@@ -1807,7 +1807,7 @@ export class ClaudeSession {
     }
 
     if (this.options.runtimeMode === "full-access") {
-      // Allow with no event at all — nothing is written to the timeline (§4.3).
+      // Allow with no event at all — nothing is written to the timeline.
       return { behavior: "allow", updatedInput: toolInput };
     }
 
@@ -1884,7 +1884,7 @@ export class ClaudeSession {
       })
     ]);
     // A pending request pauses the liveness watchdog: a turn waiting on a
-    // human is not a stalled turn (§3.1).
+    // human is not a stalled turn.
     this.noteActivity();
 
     const onAbort = (): void => {
@@ -2019,7 +2019,7 @@ export class ClaudeSession {
 
   /**
    * The CLI's "this resume is old, compact it?" dialog, turned into an
-   * ordinary question so the same card answers it (§4.5).
+   * ordinary question so the same card answers it.
    */
   private readonly onUserDialog = async (
     request: UserDialogRequest,
@@ -2155,7 +2155,7 @@ export class ClaudeSession {
     // A `sendTurn` while a real turn runs is a steer: the message is queued
     // into the live agent loop and the work continues as the SAME turn. A
     // stale SYNTHETIC turn (background output between prompts) is auto-closed
-    // instead so it cannot block the user's next turn (§4.5).
+    // instead so it cannot block the user's next turn.
     const current = this.normalizer.turnState;
     const steering = current !== undefined && !current.synthetic ? current : undefined;
     if (current !== undefined && steering === undefined) {
@@ -2166,7 +2166,7 @@ export class ClaudeSession {
     await this.applyInteractionMode(input.interactionMode);
 
     // Skills are re-scanned on EVERY send: they are added and switched off
-    // mid-session and the scan is a few directory reads (§4.6.4).
+    // mid-session and the scan is a few directory reads.
     const skills = await this.discoverSkills();
     const message = await this.buildUserMessage({
       text: input.text,
@@ -2203,7 +2203,7 @@ export class ClaudeSession {
     return { turnId, resumeCursor: this.currentCursor() };
   }
 
-  /** `/compact` as an ordinary turn, awaited to a terminal turn state (§4.1). */
+  /** `/compact` as an ordinary turn, awaited to a terminal turn state. */
   async compact(): Promise<void> {
     await this.sendTurn({
       text: COMPACT_COMMAND,
@@ -2216,7 +2216,7 @@ export class ClaudeSession {
     if (settled === undefined) {
       return;
     }
-    // Bounded like every other wait on a child (§3.1). A `/compact` whose CLI
+    // Bounded like every other wait on a child. A `/compact` whose CLI
     // keeps streaming status frames but never emits a terminal `result` would
     // otherwise leave the host's `compacting` latch set forever, and every
     // message the user sent afterwards would queue silently with no error and
@@ -2237,11 +2237,11 @@ export class ClaudeSession {
   /**
    * Interrupt has **two** scopes.
    *
-   * §4.1, turn-scoped: an interrupt that NAMES a turn is a no-op when that turn
+   * turn-scoped: an interrupt that NAMES a turn is a no-op when that turn
    * is no longer the active one, so a Stop that races a settling turn cannot
    * kill the next one.
    *
-   * §6.2, session-scoped: *"`/interrupt` is also the only way to stop
+   * session-scoped: *"`/interrupt` is also the only way to stop
    * background work, and it stops all of it. It is addressed to the session,
    * not to a turn, so it is **valid with no turn running**"*. The client omits
    * `turnId` whenever the session is not `running`, and this must then kill
@@ -2285,7 +2285,7 @@ export class ClaudeSession {
       throw new Error("No live Claude session to stop a task in.");
     }
     // Before the control goes out: a stop that times out may still have landed, and the mark it
-    // left is what a later resume trips on (spec 2026-11-14 §2).
+    // left is what a later resume trips on.
     if (this.normalizer.stopMayMarkSubagent(taskId)) {
       this.subagentStopped = true;
     }
@@ -2314,7 +2314,7 @@ export class ClaudeSession {
       return;
     }
 
-    // Settle before the interrupt reaches the provider (§4.1): a transport
+    // Settle before the interrupt reaches the provider: a transport
     // that answers server requests inline is blocked by an open prompt.
     this.emit(this.cancelPendingRequests());
 
@@ -2336,7 +2336,7 @@ export class ClaudeSession {
     // `still_queued` is the `interrupt_receipt_v1` contract: uuids of async
     // user messages that WILL still run unless cancelled first
     // (fixtures README observation 14). Stop means stop, so anything left
-    // queued escalates to closing the query — which is §4.5's "interrupt is a
+    // queued escalates to closing the query — which is "interrupt is a
     // process kill", now reached only when it is actually needed.
     if ((receipt?.still_queued?.length ?? 0) > 0) {
       await this.stop("Stop: queued work remained after the interrupt.");
@@ -2392,7 +2392,7 @@ export class ClaudeSession {
   }
 
   /**
-   * The thread as the PROVIDER holds it (§4.1).
+   * The thread as the PROVIDER holds it.
    *
    * A live session has its turns in memory. A **resumed** one does not: a
    * resume replays nothing onto the message stream, so the in-memory turns are
@@ -2493,7 +2493,7 @@ export class ClaudeSession {
 
   /**
    * Compute the fork for a rollback of `numTurns` and return the cursor the
-   * restarted session must use. Throws the §4.5 refusal when the boundary
+   * restarted session must use. Throws the refusal when the boundary
    * cannot be established — refuse rather than guess.
    *
    * With a `target` the cut is resolved from its turn ID and `numTurns` is only
@@ -2513,7 +2513,7 @@ export class ClaudeSession {
     }
     const boundaries = [...this.normalizer.turnStartMessageIds];
     // Rolling back EVERY turn short-circuits to a fresh session rather than a
-    // fork (§4.5).
+    // fork.
     if (
       boundaries.length > 0 &&
       !boundaries.some((id) => id === null) &&
@@ -2546,8 +2546,8 @@ export class ClaudeSession {
     // A compaction between the anchor and now makes the anchor unreachable.
     // Checked BEFORE the fork, so a doomed rewind says why instead of creating
     // an orphan fork session on disk and then failing the deep-equal scan with
-    // a misleading "did not preserve the retained turn boundaries" (§4.5 "or a
-    // compaction in between", fixtures README obs. 17).
+    // a misleading "did not preserve the retained
+    // turn boundaries" (fixtures README obs. 17).
     if (
       !isAnchorReachableAfterCompaction({
         anchorUuid: plan.rollbackAt,
@@ -2588,7 +2588,7 @@ export class ClaudeSession {
   }
 
   /**
-   * The id path (§5.5, `RollbackTarget`). The host's `numTurns` is counted over
+   * The id path (`RollbackTarget`). The host's `numTurns` is counted over
    * its own fold, and that is not the list this session's boundaries count: a
    * transcript resumed from the CLI has history turns no cursor recorded, and a
    * compaction writes rows shaped like turn starts that the host never counted.
@@ -2629,7 +2629,7 @@ export class ClaudeSession {
     };
   }
 
-  /** The native-history reader, under this thread's own config dir (§4.5). */
+  /** The native-history reader, under this thread's own config dir. */
   private historyReader(): ClaudeHistoryReader {
     return createClaudeHistoryReader({
       env: this.options.env,
@@ -2694,9 +2694,9 @@ export class ClaudeSession {
   }
 
   /**
-   * Plan mode is **per turn** (§4.4): `setPermissionMode("plan")` before the
+   * Plan mode is **per turn**: `setPermissionMode("plan")` before the
    * turn, and back to the session's base mode otherwise. A RuntimeMode change
-   * restarts the session instead (§3.4) — it is never applied here.
+   * restarts the session instead — it is never applied here.
    */
   private async applyInteractionMode(mode: InteractionMode): Promise<void> {
     if (this.query === undefined) {
@@ -2757,12 +2757,12 @@ export class ClaudeSession {
   // -------------------------------------------------------------------------
 
   /**
-   * Content-block order is load-bearing (§4.5): optional leading text (skill
+   * Content-block order is load-bearing: optional leading text (skill
    * dispatch) → base64 image blocks → the final text block **last**. The CLI
    * only reads a streamed user message as a slash-command invocation when the
    * last block is text, so leading with the text drops a hand-typed
    * `/command` back to plain prose on every image-carrying turn. A non-image
-   * attachment is a path line in the text, never a content block (§4.1, §4.5).
+   * attachment is a path line in the text, never a content block.
    */
   private async buildUserMessage(input: {
     text: string;
@@ -2775,15 +2775,15 @@ export class ClaudeSession {
     // Claude ingests images natively. Everything else reaches the agent as a
     // path line it can `Read` without an approval — the thread's attachments
     // dir is an `additionalDirectories` entry (`launch.ts`) — appended by
-    // `appendAttachmentPathLines` (§4.1, §4.5), which skips a path the text
-    // already names because the composer inserts it at upload time (§7.4).
+    // `appendAttachmentPathLines`, which skips a path the text
+    // already names because the composer inserts it at upload time.
     const imageBlocks: Array<Record<string, unknown>> = [];
     const pathLines: AttachmentPathLine[] = [];
     // Bound the in-memory base64 payload too. 20 MiB of raw images expands to about 27 MiB.
     const planned = planAttachments(input.attachments, claudeIngestsAttachment, 20 * 1024 * 1024);
     for (const { attachment, native, pathLabel } of planned) {
       // Resolved for every ref, native or not: one that no longer resolves
-      // fails the turn instead of vanishing from it (§4.1).
+      // fails the turn instead of vanishing from it.
       const path = await this.options.context.resolveAttachmentPath(this.threadId, attachment.id);
       if (!native) {
         pathLines.push({ name: pathLabel, path });
@@ -2797,7 +2797,7 @@ export class ClaudeSession {
     }
 
     if (dispatch) {
-      // The command block must stay LAST and untouched (§4.5), so the path
+      // The command block must stay LAST and untouched, so the path
       // lines ride the leading text block, created when the prose was empty,
       // while "already named" reads the whole prompt: a path typed after the
       // `$skill` mention lives in the command block.
@@ -2847,7 +2847,7 @@ export class ClaudeSession {
   }
 
   // -------------------------------------------------------------------------
-  // Liveness watchdog (§3.1)
+  // Liveness watchdog
   // -------------------------------------------------------------------------
 
   private noteActivity(): void {
@@ -2862,8 +2862,8 @@ export class ClaudeSession {
   }
 
   private scheduleWatchdog(): void {
-    // No goal window here, on purpose (goals §5.2 widens only the host's
-    // watchdog): a Claude goal turn ends whenever its evaluation is deferred,
+    // No goal window here, on purpose (only the host's watchdog is widened):
+    // a Claude goal turn ends whenever its evaluation is deferred,
     // so it is never silent for longer than an ordinary turn.
     const window = this.hasOpenTool
       ? TURN_LIVENESS_WINDOWS.activeToolMs
@@ -2890,7 +2890,7 @@ export class ClaudeSession {
       return;
     }
     // Paused entirely while an approval or a user-input request is pending: a
-    // turn waiting on a human is not a stalled turn (§3.1).
+    // turn waiting on a human is not a stalled turn.
     if (this.pendingApprovals.size > 0 || this.pendingUserInputs.size > 0) {
       this.scheduleWatchdog();
       return;

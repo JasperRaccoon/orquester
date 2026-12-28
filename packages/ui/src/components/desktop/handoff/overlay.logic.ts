@@ -1,5 +1,5 @@
 /**
- * The desktop agent overlay's geometry and marks, pure (spec 2026-11-10 R2.4): which action entries
+ * The desktop agent overlay's geometry and marks, pure: which action entries
  * draw a mark over the desktop (a click ripple, a drag trail, scroll chevrons, a typed-text bubble,
  * a key chip), and where in the view a display point lands.
  *
@@ -13,7 +13,7 @@ import type { DesktopActionEntry, DesktopMouseButton, DesktopScrollDirection, De
 
 import { DESKTOP_TYPED_TEXT_MAX, formatDesktopKeys } from "../../../lib/desktops/handoff.logic";
 
-/** How long a mark stays (R2.4: each fades in ~1.2 s). */
+/** How long a mark stays (each fades in ~1.2 s). */
 export const DESKTOP_MARK_MS = 1200;
 
 export interface ViewPoint {

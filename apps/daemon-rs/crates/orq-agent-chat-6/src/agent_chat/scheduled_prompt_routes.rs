@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/scheduled-prompt-routes.ts
 //!
 //! Scheduled prompts' routes (`agent_chat_routes::scheduled_prompts`, `scheduled_prompts.rs`): schedule, cancel, send now. Daemon-owned
-//! (never proxied to the host) and answered in the §6.2 error envelope, so the client's command error handling reads them as every chat
+//! (never proxied to the host) and answered in the error envelope, so the client's command error handling reads them as every chat
 //! route. Registered on BOTH transports, inheriting their auth unchanged (bearer on HTTP, none on the unix socket).
 use super::scheduled_prompts::{ChatScheduledPrompts, ScheduledPromptError};
 use fastify::{Fastify, Payload, Reply, Request};

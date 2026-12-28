@@ -1,5 +1,5 @@
 /**
- * Switching a thread's managed account (spec §3.4 "account changed").
+ * Switching a thread's managed account.
  *
  * The rule the whole feature rests on: the switch writes `launch.json` and the
  * head, and starts NOTHING. The provider child is replaced by the ordinary
@@ -71,7 +71,7 @@ const switchToAcc2 = {
   launchEnv: { CLAUDE_CONFIG_DIR: "/homes/acc2" }
 };
 
-describe("switching a thread's account (§3.4)", () => {
+describe("switching a thread's account", () => {
   it("records the new identity, rewrites launch.json and starts NOTHING", async () => {
     const { host, threadId } = await idleThreadWithACursor();
     const before = startCalls(host);
@@ -252,8 +252,8 @@ describe("switching a thread's account (§3.4)", () => {
 
   it("a thread whose session is in ERROR may still switch — that is the escape hatch", async () => {
     // A stale login is exactly when the user wants another account, and the
-    // switch starts nothing, so §6.2's "409 for any command in error" carve-out
-    // covers it the way `/session/stop` and `/revert` are covered.
+    // switch starts nothing, so carve-out covers it the way `/session/stop` and
+    // `/revert` are covered.
     const { host, threadId } = await idleThreadWithACursor();
     await host.orchestrator.ingestionSink(threadId, [
       {
@@ -309,7 +309,7 @@ describe("switching a thread's account (§3.4)", () => {
   });
 });
 
-describe("the daemon's timeline notice (spec 2026-11-14 §3)", () => {
+describe("the daemon's timeline notice", () => {
   it("appends one runtime.warning row, once per commandId", async () => {
     const { host, threadId } = await idleThreadWithACursor();
     const notice = { commandId: cmd(), summary: "Account switch failed after stopping the work", detail: "The host refused it." };
@@ -327,7 +327,7 @@ describe("the daemon's timeline notice (spec 2026-11-14 §3)", () => {
   });
 });
 
-describe("the identity gate (§3.4, mirrored by the composer chip §7.4)", () => {
+describe("the identity gate (mirrored by the composer chip)", () => {
   const idle: IdentitySwitchState = {
     status: "idle",
     activeTurnId: null,

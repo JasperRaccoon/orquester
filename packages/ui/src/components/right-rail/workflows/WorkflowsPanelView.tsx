@@ -65,7 +65,7 @@ export interface WorkflowsPanelViewProps {
   onTemplate: (id: WorkflowTemplateId) => void;
   /** The starter being created, if any. */
   creatingTemplate: WorkflowTemplateId | "blank" | null;
-  /** A card's decisions waiting on the user (spec 2026-11-10 §6.4), drawn by the container. */
+  /** A card's decisions waiting on the user, drawn by the container. */
   renderGates?: (workflow: WorkflowSummary) => React.ReactNode;
 }
 

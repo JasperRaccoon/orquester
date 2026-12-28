@@ -19,7 +19,7 @@ use rt::{Error, Result, intl, json, num, str16};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
-/// The fixed message `ExitPlanMode` is always denied with: the plan is a client-owned card, never the SDK's gate (§4.5).
+/// The fixed message `ExitPlanMode` is always denied with: the plan is a client-owned card, never the SDK's gate.
 const EXIT_PLAN_MODE_DENY_MESSAGE: &str =
     "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.";
 
@@ -79,7 +79,7 @@ impl ClaudeSession {
             return answer;
         }
 
-        // Session tools are pre-approved in every mode (design 2026-10-14 §1.3): `allowedTools` already covers them, this is the belt to its
+        // Session tools are pre-approved in every mode: `allowedTools` already covers them, this is the belt to its
         // braces. Only the tools this session attached, never a user's own server's that happen to share its name.
         let session_tool_names = self.session_tool_names.borrow().clone();
         if is_claude_session_tool(&tool_name, &session_tool_names()) {
@@ -101,7 +101,7 @@ impl ClaudeSession {
         }
 
         if self.options.runtime_mode == RuntimeMode::FullAccess {
-            // Allow with no event at all: nothing is written to the timeline (§4.3).
+            // Allow with no event at all: nothing is written to the timeline.
             return PermissionResult::allow(tool_input);
         }
 
@@ -171,7 +171,7 @@ impl ClaudeSession {
             options: presentation.options,
             app_name: options.mcp_server.as_ref().map(|server| server.name.clone()).filter(|name| !name.is_empty()),
         })]);
-        // A pending request pauses the liveness watchdog: a turn waiting on a human is not a stalled turn (§3.1).
+        // A pending request pauses the liveness watchdog: a turn waiting on a human is not a stalled turn.
         self.note_activity();
 
         // The CLI withdrew it: nobody answered.
@@ -292,7 +292,7 @@ impl ClaudeSession {
         }
     }
 
-    /// The CLI's "this resume is old, compact it?" dialog, turned into an ordinary question so the same card answers it (§4.5).
+    /// The CLI's "this resume is old, compact it?" dialog, turned into an ordinary question so the same card answers it.
     async fn on_user_dialog(&self, request: UserDialogRequest, options: DialogOptions) -> Option<UserDialogResult> {
         if request.dialog_kind != "resume_return" {
             // `None`, never `Cancelled`. The SDK's contract is explicit: a host that receives a kind it did not declare MUST NOT answer it:

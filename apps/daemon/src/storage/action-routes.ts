@@ -1,4 +1,4 @@
-// The Storage view's guarded actions (design §4): delete, rename and download any
+// The Storage view's guarded actions: delete, rename and download any
 // scanned path on the host the service user may touch, outside the /api/fs
 // sandbox; a delete it lacks permission for is finished as root where the host
 // gives it passwordless sudo. Every request is re-judged by the guard against the

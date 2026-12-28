@@ -1,11 +1,11 @@
 /**
- * Filling an Agent Profile in a DOM (agent profiles spec §4.5, §5.1, §5.2):
- * the editor's quick actions open their dialogs; Import from Global asks
- * Replace / Keep both / Skip for a pick that exists and sends the profile's
- * revision; a stale revision reloads and says so; Git scans then takes with a
- * scope; Copy from profile and Add plugin send their sources; "⋯ → Export"
- * downloads the zip; the library's "+ New → Import profile from file" uploads
- * the file and opens the new profile.
+ * Filling an Agent Profile in a DOM: the editor's quick actions
+ * open their dialogs; Import from Global asks Replace / Keep both
+ * / Skip for a pick that exists and sends the profile's revision;
+ * a stale revision reloads and says so; Git scans then takes with
+ * a scope; Copy from profile and Add plugin send their sources;
+ * "⋯ → Export" downloads the zip; the library's "+ New → Import
+ * profile from file" uploads the file and opens the new profile.
  */
 
 import assert from "node:assert/strict";

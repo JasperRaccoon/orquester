@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/workflows.ts
 //!
-//! Catalog family module `workflows` (Workflows) (unified MCP design 2026-10-15 §4 rows 26–37, §4.1
-//! "Workflows", §7, D-22, D-25). Automated workflows through the MCP
-//! (docs/superpowers/specs/2026-09-28-automated-workflows-design.md §8.3).
+//! Catalog family module `workflows`
+//! (Workflows). Automated workflows through
+//! the MCP.
 //!
 //! Every tool is an in-process client of the daemon's workflow routes (`workflow_routes`), through DaemonApi only. The waits ride
 //! the bus (`workflowRun.*` on the "workflows" channel) with a periodic re-read as the safety net, never a sleep. Every result is
@@ -11,9 +11,9 @@
 //! For chat callers (the executor's gate, `../gate/policy.rs`): reads (`list_workflows`, `get_workflow`, `get_workflow_runs`, …)
 //! claim the workflow's HOME project; every change — create, update (enable/disable included), delete, run, a secret — is Admin and
 //! claims the workflow's whole project UNION (`./workflow_preview.rs`), so any member other than the caller's own project makes the
-//! card ungrantable. The card's preview is complete (§7.1) and pins the workflow revision and the shown prompt bodies (§7.2): `run`
+//! card ungrantable. The card's preview is complete and pins the workflow revision and the shown prompt bodies: `run`
 //! re-verifies them (`PREVIEW_STALE`). `set_workflow_secret` takes no value from a chat caller: the user types it into the card.
-//! External callers are full trust (no card); their behaviour is the pre-catalog tools' except where §4/§11 changed it.
+//! External callers are full trust (no card); their behaviour is the pre-catalog tools' except where changed it.
 use super::workflows_guide::WORKFLOW_AUTHORING_GUIDE;
 use super::{caution, fields, object, object_of, row, set, spread, titled_text, tool_error, with_body, with_query};
 use futures::future::select;
@@ -64,22 +64,22 @@ const MIN_FIELD_CHARS: i64 = 200;
 const RUN_REREAD_MS: i64 = 10_000;
 /// A block output or log window read with get_workflow_runs {runId, nodeId}.
 const OUTPUT_WINDOW_BYTES: i64 = 48_000;
-/// The longest wait a call may ask for (spec §5.6).
+/// The longest wait a call may ask for.
 const MAX_WAIT_SECONDS: i64 = 600;
 
-/// Every Admin tool's chat note (spec §7.2). Short: the chat's instruction block already says to batch related changes and not to retry
+/// Every Admin tool's chat note. Short: the chat's instruction block already says to batch related changes and not to retry
 /// a denial.
 const ADMIN_NOTE: &str = "Needs the user's approval.";
 /// create/update: a dry run is a read (no card).
 const ADMIN_DRY_RUN_NOTE: &str = "Needs the user's approval, except with dryRun.";
 
 const TRUNCATION_NOTE: &str = "Texts listed in truncatedFields were cut to fit the result (they end in \"… [truncated]\"). get_workflow {workflowId, node} shows one block with more room. Never send a cut text back: update_node's set.config replaces only the top-level config keys you send.";
-/// Earlier passes kept on a run (spec 2026-11-10 §7.2), newest last; their outputs are not repeated.
+/// Earlier passes kept on a run, newest last; their outputs are not repeated.
 const MAX_PASSES_SHOWN: usize = 10;
 const OUTPUT_NOTE: &str = "Outputs marked outputTruncated are cut (outputText is the head of their JSON): read one whole with get_workflow_runs {runId, nodeId}.";
 const INPUTS_NOTE: &str = "run_workflow's input must be an object of these inputs: required ones present, the rest optional (a default fills an absent one), no other keys.";
 const PREVIEW_TRUNCATION_NOTE: &str = "Results listed in truncatedFields were cut to fit (they end in \"… [truncated]\"); preview fewer templates, or a narrower path, to see more.";
-/// The card's masked field: the one place a chat caller's secret value comes from (D-11).
+/// The card's masked field: the one place a chat caller's secret value comes from.
 const SECRET_FIELD: &str = "value";
 
 fn invalid(message: impl Into<String>) -> rt::Error {
@@ -158,7 +158,7 @@ fn query_of(query: Map<String, Value>) -> DaemonRequestOptions {
 
 // Scope helpers
 
-/// A read of `metadata` (§5.2: workflow definitions and runs) in the workflow's home.
+/// A read of `metadata` (workflow definitions and runs) in the workflow's home.
 async fn home_read(ctx: &ScopeContext, project: Option<&WorkflowProject>) -> ScopeClaim {
     ScopeClaim { reads: ScopeReads::Metadata, ..home_scope(&*ctx.api, project).await }
 }
@@ -219,7 +219,7 @@ fn workflow_summary_view(workflow: &Value, workspaces_dir: &str) -> Map<String, 
         clip_text(&format!("{}{error}", text(trigger, "text")), 300)
     };
     set(&mut view, "triggers", triggers.iter().map(line).collect::<Vec<_>>());
-    // What run_workflow's input must hold (the manual trigger's declared inputs, §4).
+    // What run_workflow's input must hold (the manual trigger's declared inputs).
     let typed = triggers.iter().find(|trigger| text(trigger, "type") == WorkflowNodeType::TriggerManual.as_str() && !list(trigger, "inputs").is_empty());
     if let Some(typed) = typed {
         let inputs: Vec<WorkflowInputDecl> = list(typed, "inputs").iter().filter_map(|input| json::from_ref(input).ok()).collect();
@@ -504,7 +504,7 @@ fn block_view(block: &Value) -> Map<String, Value> {
         copy(&mut shown, selection, &["earliestResetAt?"]);
         set(&mut view, "selection", shown);
     }
-    // An agent block with outcomes/outputs (spec 2026-11-10 §5): its latest valid report. Its outputs are not repeated here: they are
+    // An agent block with outcomes/outputs: its latest valid report. Its outputs are not repeated here: they are
     // the block output's `outputs`, which the result budget fits.
     if let Some(report) = truthy(block, "report") {
         let mut shown = pick(report, &["outcome"]);
@@ -608,7 +608,7 @@ fn decide_call(gate: &Value, rest: &str) -> String {
     format!(r#"decide_workflow_gate {{"runId": {}, "gateId": {}, {rest}}}"#, json::quote(text(gate, "runId")), json::quote(text(gate, "gateId")))
 }
 
-/// A gate, compact (spec 2026-11-10 §8): what it asks, who decides, and how it ended.
+/// A gate, compact: what it asks, who decides, and how it ended.
 fn gate_view(gate: &Value, now: Option<i64>) -> Map<String, Value> {
     let mut view = pick(gate, &["gateId", "runId", "rootRunId?"]);
     if let Some(name) = truthy(gate, "workflowName") {
@@ -686,7 +686,7 @@ fn run_view(run: &Value, include_outputs: bool, extra: Map<String, Value>) -> Ma
     let mut result = extra;
     set(&mut result, "run", summary);
     set(&mut result, "blocks", blocks.iter().map(|block| block_view(block)).collect::<Vec<_>>());
-    // Gates (spec 2026-11-10 §8): waiting ones and the decisions, opened order.
+    // Gates: waiting ones and the decisions, opened order.
     let mut gates: Vec<&Value> = values(run, "gates").collect();
     if !gates.is_empty() {
         by_opening(&mut gates);
@@ -776,7 +776,7 @@ fn output_window(json: &str, offset: i64, max_bytes: i64) -> OutputWindow {
 #[derive(Default)]
 struct RunEnds {
     ended: RefCell<IndexSet<String>>,
-    /// Gates (spec 2026-11-10 §6.3) heard opening for a launcher, by their top-level run.
+    /// Gates heard opening for a launcher, by their top-level run.
     launcher_gates: RefCell<HashMap<String, Vec<Value>>>,
     wake: RefCell<Option<Deferred<()>>>,
 }
@@ -912,7 +912,7 @@ async fn wait_for_run_end(
     let started = monotonic_ms();
     let mut next_reread_at = started + RUN_REREAD_MS as f64;
     let mut last: Option<Value> = None;
-    // A gate waiting for the caller (the run's launcher): the wait returns at once (spec 2026-11-10 §6.3).
+    // A gate waiting for the caller (the run's launcher): the wait returns at once.
     let launcher_gate = || launcher.and_then(|launcher| tap.launcher_gate(run_id, launcher));
     // A heard end is acted on once: when the read still says active (it raced the write), the schedule decides.
     let mut heard_handled = false;
@@ -1025,7 +1025,7 @@ fn settings_schema() -> Schema {
     .strict()
 }
 
-/// A loop edge's settings (spec 2026-11-10 §7.1).
+/// A loop edge's settings.
 fn loop_arg() -> Schema {
     z::object([
         ("maxLoops", z::number().int().min(WORKFLOW_LIMITS.loops.min).max(WORKFLOW_LIMITS.loops.max)),
@@ -1654,7 +1654,7 @@ async fn run_create(args: CreateArgs, ctx: CallContext) -> Result<Map<String, Va
         let union = workflow_union(api, [&draft]).await?;
         return Ok(dry_run_result(&validate_definition(api, &draft).await?, &union, Map::new()));
     }
-    // What the user approved is what is saved: the prompts the card showed are unchanged (§7.2).
+    // What the user approved is what is saved: the prompts the card showed are unchanged.
     if let Some(approval) = &ctx.approval {
         let options = VerifyPinsOptions { creating: true, via: Some(approval.outcome), ..Default::default() };
         verify_pins(api, approval.pins.as_ref(), options).await?;
@@ -1783,7 +1783,7 @@ async fn update_card(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPrev
         workflow_id: Some(current.id),
         ..Default::default()
     };
-    // A grant covers the edit only if it covers every sub-workflow it wires in (§7.6), and every workflow that runs this one.
+    // A grant covers the edit only if it covers every sub-workflow it wires in, and every workflow that runs this one.
     union_grant_fields(&union).apply_to(&mut preview);
     callers.grant.apply_to(&mut preview);
     if secret_use {
@@ -1824,7 +1824,7 @@ async fn run_update(args: UpdateArgs, ctx: CallContext) -> Result<Map<String, Va
     let res = api.request(DaemonMethod::Post, &workflow_routes::patch(&args.workflow_id), with_body(body)).await?;
     if res.status >= 400 {
         let error = workflow_error(&res);
-        // Edited between the card and this write: the user approved another revision (§7.2).
+        // Edited between the card and this write: the user approved another revision.
         if via.is_some() && error.code == "REVISION_CONFLICT" {
             return Err(stale_preview(&format!("The workflow changed {}; nothing was saved.", passed_phrase(via))));
         }
@@ -2285,7 +2285,7 @@ async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     full.extend(union_sections(api, &union, &ctx.caller, UnionSectionsOptions { children_join_grant }).await);
     full.extend(definition_sections(&workflow, &prompts, &dir, None));
     full.extend(problem_parts.clone());
-    // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls (§7.6).
+    // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls.
     if fits(&full) {
         preview.sections = full;
         union_grant_fields(&union).apply_to(&mut preview);
@@ -2631,7 +2631,7 @@ fn get_workflow_runs() -> AnyOrquesterTool {
     define_tool(OrquesterTool::new(spec, runs_scope, run_get_runs))
 }
 
-// Gates (spec 2026-11-10 §6.3, §8)
+// Gates
 
 /// The route's refusal for a gate the calling chat is not assigned to, word for word.
 fn not_this_chats_gate() -> rt::Error {
@@ -2750,7 +2750,7 @@ fn decide_gate() -> AnyOrquesterTool {
         // Act, and the claim names no project: the assigned decider is the daemon's record of the gate's own run (the reviewer's chat, or
         // `startedBy`), never an argument, so the gate opens no Admin or boundary card for it, a workflow-owned reviewer and a launcher in
         // another project included; every other chat is refused by the route (403 GATE_NOT_DECIDER), without a card. `writes` keeps the
-        // existing refusal while the caller plans (spec 2026-11-10 §6.3).
+        // existing refusal while the caller plans.
         tier: Tier::Act.into(),
         annotations: MUTATING_IDEMPOTENT,
         result_kind: ToolResultKind::Json,
@@ -3013,7 +3013,7 @@ async fn run_set_secret(args: SetSecretArgs, ctx: CallContext) -> Result<Map<Str
         expect_workflow_ok::<Value>(api.request(DaemonMethod::Delete, &path, scoped).await?)?;
         return Ok(answer("deleted"));
     }
-    // A chat caller's value comes only from the card (D-11); an external caller's from its arguments.
+    // A chat caller's value comes only from the card; an external caller's from its arguments.
     let external = ctx.caller.is_external();
     let typed = ctx.approval.as_ref().and_then(|approval| approval.secrets.as_ref()?.get(SECRET_FIELD));
     let Some(value) = (if external { args.value.as_ref() } else { typed }).filter(|value| !value.is_empty()) else {
@@ -3086,7 +3086,7 @@ thread_local! {
     ]);
 }
 
-/// This family in the catalog (`catalog/mod.rs`), in spec §4 order: every call returns the same tools.
+/// This family in the catalog (`catalog/mod.rs`), in catalog order: every call returns the same tools.
 pub fn workflows_family() -> Rc<[AnyOrquesterTool]> {
     FAMILY.with(Rc::clone)
 }

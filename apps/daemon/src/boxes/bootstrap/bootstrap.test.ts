@@ -542,7 +542,7 @@ test("the Windows pairing script is one ASCII PowerShell statement whose only se
 });
 
 // ---------------------------------------------------------------------------
-// Pairing over SSH: probes, fixes and OOM protection (tailnet machines spec §4.2.5, §4.9)
+// Pairing over SSH: probes, fixes and OOM protection
 // ---------------------------------------------------------------------------
 
 /**

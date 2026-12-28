@@ -65,8 +65,8 @@ impl ClaudeSession {
         }
     }
 
-    /// Plan mode is **per turn** (§4.4): `set_permission_mode(Plan)` before the turn, and back to the session's base mode otherwise. A RuntimeMode
-    /// change restarts the session instead (§3.4): it is never applied here.
+    /// Plan mode is **per turn**: `set_permission_mode(Plan)` before the turn, and back to the session's base mode otherwise. A RuntimeMode
+    /// change restarts the session instead: it is never applied here.
     pub(super) async fn apply_interaction_mode(&self, mode: InteractionMode) {
         let query = self.query.borrow().clone();
         let Some(query) = query else { return };
@@ -97,22 +97,22 @@ impl ClaudeSession {
         skills.into_iter().filter(|skill| skill.scope != Some(SkillScope::User) && listed(skill)).collect()
     }
 
-    /// Content-block order is load-bearing (§4.5): optional leading text (skill dispatch) → base64 image blocks → the final text block **last**.
+    /// Content-block order is load-bearing: optional leading text (skill dispatch) → base64 image blocks → the final text block **last**.
     /// The CLI only reads a streamed user message as a slash-command invocation when the last block is text, so leading with the text drops a
     /// hand-typed `/command` back to plain prose on every image-carrying turn. A non-image attachment is a path line in the text, never a content
-    /// block (§4.1, §4.5).
+    /// block.
     pub(super) async fn build_user_message(&self, text: &str, attachments: &[AttachmentRef], skills: &[Skill]) -> Result<SDKUserMessage> {
         let text_block = |text: &str| json!({ "type": "text", "text": text });
         let dispatch = plan_claude_skill_dispatch(text, &dispatchable_skill_names(skills));
 
         // Claude ingests images natively. Everything else reaches the agent as a path line it can `Read` without an approval (the thread's
-        // attachments dir is an `additionalDirectories` entry, `launch.rs`), appended by `append_attachment_path_lines` (§4.1, §4.5), which skips a
-        // path the text already names because the composer inserts it at upload time (§7.4).
+        // attachments dir is an `additionalDirectories` entry, `launch.rs`), appended by `append_attachment_path_lines`, which skips a
+        // path the text already names because the composer inserts it at upload time.
         let mut image_blocks: Vec<Value> = Vec::new();
         let mut path_lines: Vec<AttachmentPathLine> = Vec::new();
         // Bound the in-memory base64 payload too. 20 MiB of raw images expands to about 27 MiB.
         for PlannedAttachment { attachment, native, path_label } in plan_attachments(attachments, claude_ingests_attachment, Some(20 * 1024 * 1024)) {
-            // Resolved for every ref, native or not: one that no longer resolves fails the turn instead of vanishing from it (§4.1).
+            // Resolved for every ref, native or not: one that no longer resolves fails the turn instead of vanishing from it.
             let path = self.options.context.resolve_attachment_path(&self.thread_id, attachment.id()).await?;
             if !native {
                 path_lines.push(AttachmentPathLine { name: path_label, path });
@@ -127,7 +127,7 @@ impl ClaudeSession {
 
         let mut content: Vec<Value> = Vec::new();
         if let Some(dispatch) = dispatch {
-            // The command block must stay LAST and untouched (§4.5), so the path lines ride the leading text block, created when the prose was
+            // The command block must stay LAST and untouched, so the path lines ride the leading text block, created when the prose was
             // empty, while "already named" reads the whole prompt: a path typed after the `$skill` mention lives in the command block.
             let leading = append_attachment_path_lines(dispatch.leading_text.as_deref().unwrap_or(""), &path_lines, Some(text));
             if !leading.is_empty() {
@@ -148,7 +148,7 @@ impl ClaudeSession {
     }
 }
 
-/// §4.1: Claude ingests an attachment natively, as an inline base64 image block, only for a supported MIME type within the encoded size limit.
+/// Claude ingests an attachment natively, as an inline base64 image block, only for a supported MIME type within the encoded size limit.
 /// Everything else (a PDF, a CSV, a pasted-text file, an image of any other mime) reaches the agent as a line of the `Attached files:` block
 /// `append_attachment_path_lines` writes, which the attachments-dir grant (`launch.rs`) lets it `Read` without an approval prompt. Judged on the
 /// ref alone.

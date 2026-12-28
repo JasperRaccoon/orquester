@@ -1,5 +1,5 @@
 /**
- * The machines routes (`machineRoutes`, tailnet machines spec §4.1, §4.2, §4.8), on both transports
+ * The machines routes (`machineRoutes`), on both transports
  * (the bearer hook gates remote HTTP like every other route).
  *
  * Who asks is the request's server-stamped principal: `user` is the owner and sees every machine;
@@ -279,7 +279,7 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
       if (byoKindOfMachineOs(machine.os) === null) throw new MachineRouteError(409, "MACHINE_UNSUPPORTED", `${machine.name} runs an OS Orquester can't pair (Linux, macOS and Windows can be).`);
       if (machine.boxId !== null && machine.state !== "pairing") throw new MachineRouteError(409, "MACHINE_ALREADY_PAIRED", `${machine.name} is paired already.`);
       const pairRequest = parsePairRequest(request.body);
-      // The overrides given replace the saved ones (spec §4.2.1), whatever the outcome: a field left
+      // The overrides given replace the saved ones, whatever the outcome: a field left
       // blank means this server's SSH setup, so a value saved by an earlier attempt is cleared.
       const overrides = { user: null, port: null, identityFile: null, alias: null, ...parseSshOverrides(request.body ?? {}, false) };
       await registry.updatePolicy(machine.id, { ssh: overrides });

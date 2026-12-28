@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/regex-worker.ts
 //!
-//! The IF / Switch `matches` operator, run OFF the event loop (spec §4).
+//! The IF / Switch `matches` operator, run OFF the event loop.
 //!
 //! The pattern guard in `@orquester/api` (`unsafe_regex_reason`) refuses the classic catastrophic shapes, but no heuristic catches
 //! every slow pattern: `.*foo.*bar` over 100 KB took seconds, `a*a*a*b` never finished. A regular expression cannot be interrupted in

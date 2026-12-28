@@ -181,7 +181,7 @@ async fn stop_through_http(rig: &Rig, marked_thread_ids: &[&str]) {
 }
 
 /// The daemon's half a provider session needs at its start: the session-tool manifest route (`daemon_routes_for_host::SESSION_TOOLS_MANIFEST`), answering
-/// every thread with no tools and no MCP denials. Without a daemon the host knows no denials and refuses to start a session (§12.1).
+/// every thread with no tools and no MCP denials. Without a daemon the host knows no denials and refuses to start a session.
 async fn serve_daemon_manifests(socket_path: &str) -> Server {
     let manifest = json::stringify(&SessionToolsManifest::default());
     let server = create_server(move |request, response| {
@@ -362,7 +362,7 @@ mod teardown {
     }
 }
 
-// §3.3's intentional-stop handover, through two real hosts on one appdir
+// the intentional-stop handover, through two real hosts on one appdir
 
 /// Resolves with the thread's log once `holds` is true of it: read off disk, once the subscription is armed and again after every event the host appends.
 fn until_log(host: &AgentHost, appdir: &str, thread_id: &str, holds: impl Fn(&[Value]) -> bool + 'static) -> Promise<Vec<Value>> {
@@ -397,7 +397,7 @@ fn running_turn(log: &[Value]) -> Option<String> {
     last["activeTurnId"].as_str().filter(|_| last["status"] == "running").map(str::to_owned)
 }
 
-/// A deploy's handover: `/stop` marks the running turn (§3.3), the host's teardown writes what it did to it (the turn interrupted, the session stopped),
+/// A deploy's handover: `/stop` marks the running turn, the host's teardown writes what it did to it (the turn interrupted, the session stopped),
 /// and the next host on the same appdir continues it, for every adapter, now that every adapter's teardown rows reach the log. Answers the first host's
 /// turn, the log and the next host.
 async fn handover(rig: &Rig, ref_id: &str, model: &str, launch_env: &[(&str, &str)], before_next_host: impl FnOnce()) -> (String, Vec<Value>, Rc<AgentHost>) {

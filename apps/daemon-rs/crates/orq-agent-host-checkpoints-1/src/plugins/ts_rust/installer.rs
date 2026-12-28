@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/plugins/ts-rust/installer.ts
 //!
-//! Verified install of one release of a TypeScript 7 engine, tsc-rs (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs), from the npm registry
-//! (spec §4.1–4.2): every network access goes through injected deps so the tests install local fixture tarballs. A [`TsCheckerEngineSpec`]
+//! Verified install of one release of a TypeScript 7 engine, tsc-rs (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs), from the npm registry:
+//! every network access goes through injected deps so the tests install local fixture tarballs. A [`TsCheckerEngineSpec`]
 //! names what differs.
 //!
 //! Layout under an engine's dir (`<appdir>/daemon/plugins/ts-rust/` for tsc-rs, its `tsrs/` subdir for tsrs):

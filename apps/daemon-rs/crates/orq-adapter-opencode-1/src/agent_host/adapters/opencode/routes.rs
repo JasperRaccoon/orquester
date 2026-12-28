@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/routes.ts
 //!
-//! Agent host: the exact OpenCode routes this adapter uses, in one place (spec §4.5 OpenCode), plus the request/response views they
+//! Agent host: the exact OpenCode routes this adapter uses, in one place, plus the request/response views they
 //! exchange.
 //!
 //! 1.18.5 ships **three** spellings of "reply to a permission" (fixtures README observation 3):
 //!
 //! ```text
 //! POST /permission/{requestID}/reply                             ← the one that works
-//! POST /session/{sessionID}/permissions/{permissionID}           ← the SDK trap §4.5 names
+//! POST /session/{sessionID}/permissions/{permissionID}           ← the SDK trap
 //! POST /api/session/{sessionID}/permission/{requestID}/reply     ← new in 1.18.5
 //! ```
 //!
@@ -83,7 +83,7 @@ pub mod open_code_routes {
     pub fn question_reply(request_id: &str) -> String {
         format!("/question/{request_id}/reply")
     }
-    /// The route T3 never calls; §6.2's `/dismiss` uses it.
+    /// The route T3 never calls; the `/dismiss` uses it.
     pub fn question_reject(request_id: &str) -> String {
         format!("/question/{request_id}/reject")
     }
@@ -320,7 +320,7 @@ pub struct OpenCodeModelRow {
     /// An **object**, not an array, and its values name the reasoning effort. A value of another shape is `None`: its key still counts.
     #[serde(default, deserialize_with = "lenient_map", skip_serializing_if = "Option::is_none")]
     pub variants: Option<IndexMap<String, Option<OpenCodeModelVariant>>>,
-    /// `context` is the model's window: §7.6's denominator. Present on every row in 1.18.5, optional here because a provider the
+    /// `context` is the model's window: the denominator. Present on every row in 1.18.5, optional here because a provider the
     /// catalogue only partly describes must degrade the meter, not break the snapshot.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub limit: Option<OpenCodeModelLimit>,

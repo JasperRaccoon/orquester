@@ -1,8 +1,8 @@
 /**
  * Knowledge Graph plugin — the graph routes (paths from `knowledgeRoutes`, `@orquester/api`
- * `knowledge.ts`; spec docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md,
- * "Routes and events"). Both transports, behind the same bearer hook as every `/api` route. Every
- * refusal is `{ code, message }` with a `KnowledgeErrorCode`; every route refuses with 409
+ * `knowledge.ts`). Both transports, behind the same bearer hook
+ * as every `/api` route. Every refusal is `{ code, message }`
+ * with a `KnowledgeErrorCode`; every route refuses with 409
  * `KNOWLEDGE_DISABLED` while the plugin is off.
  *
  * - `GET graphs` — `KnowledgeGraphsResponse`: every graph for the user; for a chat (an in-chat
@@ -11,16 +11,16 @@
  *   `DELETE graphs/:id` — the USER's only: an in-chat agent is refused (agents do not create,
  *   rename or delete graphs; the user does that in the Knowledge tab).
  * - `GET graphs/:id/export` — the graph as one graph file (`application/zip`, an attachment), and
- *   `POST graphs/import` — a NEW graph from one, 201 `ImportKnowledgeGraphResponse` (spec
- *   docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md). The USER's only. The
- *   upload is the raw `application/octet-stream` body (never base64 in JSON), streamed to a scratch
- *   file capped at `MAX_UPLOAD_BYTES` and removed before the answer; a refusal that leaves the body
- *   unread closes the connection.
- * - Updating a copy (spec docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md):
- *   `POST graphs/import?offerUpdate=1` answers 200 `KnowledgeGraphUpdateOffer` when the file's graph
- *   is a copy here (without the flag: today's 409 `KNOWLEDGE_GRAPH_EXISTS`); `POST graphs/:id/update`
- *   `ApplyKnowledgeGraphUpdateRequest` applies the preview, 200 `ApplyKnowledgeGraphUpdateResponse`;
- *   `DELETE graphs/:id/update/:previewId` drops it, 204 (also for one already gone). The USER's only.
+ *   `POST graphs/import` — a NEW graph from one, 201 `ImportKnowledgeGraphResponse`.
+ *   The USER's only. The upload is the raw `application/octet-stream`
+ *   body (never base64 in JSON), streamed to a scratch file capped at
+ *   `MAX_UPLOAD_BYTES` and removed before the answer; a refusal that
+ *   leaves the body unread closes the connection.
+ * - Updating a copy: `POST graphs/import?offerUpdate=1` answers 200 `KnowledgeGraphUpdateOffer` when the
+ *   file's graph is a copy here (without the flag: today's 409 `KNOWLEDGE_GRAPH_EXISTS`);
+ *   `POST graphs/:id/update` `ApplyKnowledgeGraphUpdateRequest` applies the preview, 200
+ *   `ApplyKnowledgeGraphUpdateResponse`; `DELETE graphs/:id/update/:previewId` drops it, 204 (also for
+ *   one already gone). The USER's only.
  */
 
 import { open, type FileHandle } from "node:fs/promises";

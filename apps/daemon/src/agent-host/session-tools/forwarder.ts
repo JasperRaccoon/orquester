@@ -1,7 +1,7 @@
 /**
  * Agent host — the forwarder: one session-tool call, sent to the daemon's
  * socket-only route (`daemonRoutesForHost.sessionToolCall`) and answered with
- * the `CallToolResult` the daemon's handler built (design §1.1).
+ * the `CallToolResult` the daemon's handler built.
  *
  * It never throws and never hangs on a dead daemon: a socket that refuses or
  * vanishes (a deploy restarting the daemon) is the agent-facing error result
@@ -137,7 +137,7 @@ export function createDaemonForwarder(options: DaemonForwarderOptions): ForwardS
 }
 
 // ---------------------------------------------------------------------------
-// The manifest (unified MCP design 2026-10-15 §9.4)
+// The manifest
 // ---------------------------------------------------------------------------
 
 /** What the daemon said about a thread's manifest. */

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/session-profiles/contributions/grok.ts
 //!
-//! Agent Profiles, Grok's launch contribution (spec §6.3): what a Grok profile chat adds to its account's launch environment.
+//! Agent Profiles, Grok's launch contribution: what a Grok profile chat adds to its account's launch environment.
 //!
-//! - `GROK_HOME` = the prepared (version) directory, and so the thread's `homePath`, the resume identity's home (spec §7; `sessions/` in it
+//! - `GROK_HOME` = the prepared (version) directory, and so the thread's `homePath`, the resume identity's home (`sessions/` in it
 //!   is shared with Global, so a resume works anywhere).
 //! - `GROK_AUTH_PATH` = the ACCOUNT's `auth.json` (the System identity: the Global home's). Grok reads only that file and refreshes it in
 //!   place under `<dir>/auth.json.lock`, exactly as a Global chat on the account does; the profile home holds no credential.

@@ -1,8 +1,8 @@
 /**
- * The entry panel in a DOM (retrieval spec, "Entry panel and citations"): the
- * body as safe Markdown or plain text, the similar entries with their reasons
- * and "More like this", the fallback to related entries from an older daemon,
- * and the possible-duplicates banner (Open, Keep both, Merge).
+ * The entry panel in a DOM: the body as safe Markdown or plain text, the
+ * similar entries with their reasons and "More like this", the fallback to
+ * related entries from an older daemon, and the possible-duplicates banner
+ * (Open, Keep both, Merge).
  */
 
 import assert from "node:assert/strict";

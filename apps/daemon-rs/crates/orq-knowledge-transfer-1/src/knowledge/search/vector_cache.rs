@@ -60,7 +60,7 @@ pub struct VectorCacheOptions {
     pub logger: Option<Rc<dyn KnowledgeLogger>>,
 }
 
-/// Chunk vectors per cache key (a sha256 hex: `vector_cache_key` in `vector_index.rs`) under `knowledge_index_dir` (spec: "a disposable
+/// Chunk vectors per cache key (a sha256 hex: `vector_cache_key` in `vector_index.rs`) under `knowledge_index_dir` ("a disposable
 /// cache"): one append-only `vectors-<generation>.bin` of little-endian float32 rows and a `vectors.json` manifest written atomically after
 /// appends. Anything unexpected (an unreadable manifest, another model, dimensions, chunker or embedding input version, a row past the end
 /// of the file) discards the cache, which is then rebuilt from the entries. Compaction writes a new generation and drops the old file.

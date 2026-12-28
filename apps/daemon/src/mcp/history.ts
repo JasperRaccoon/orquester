@@ -273,7 +273,7 @@ function turnOfRow(row: ThreadActivityItem, ordered: readonly StartedTurn[]): nu
 /**
  * The first turn a page holds whole, read off the cursor of the page below it — which ends where this one begins: at
  * the start of the turn `k` the cursor names, so `k` is whole; or, with `beforeSeq`, inside it, so `k + 1` is. The walk
- * stops once that reaches turn `start`, which is the design's rule: `k <= start` without `beforeSeq`, `k < start` with
+ * stops once that reaches turn `start`, which is the rule: `k <= start` without `beforeSeq`, `k < start` with
  * it. Null for a cursor that names no started turn of this thread: nothing below it can be placed.
  */
 function wholeFromCursor(cursor: string, sessionId: string, ordered: readonly StartedTurn[]): number | null {

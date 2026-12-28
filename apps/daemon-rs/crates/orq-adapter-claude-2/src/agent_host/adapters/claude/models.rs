@@ -14,10 +14,10 @@ use rt::{num, str16};
 use std::cmp::Ordering;
 use std::sync::LazyLock;
 
-/// The CLI version this adapter was validated against, and the floor it refuses below (§3.2, §10 "version gates refuse rather than
-/// degrade").
+/// The CLI version this adapter was validated against, and
+/// the floor it refuses below.
 ///
-/// 2.1.121 is the release in which `AskUserQuestion` answers are looked up by **question text** (§4.5). Below it the reply shape this
+/// 2.1.121 is the release in which `AskUserQuestion` answers are looked up by **question text**. Below it the reply shape this
 /// adapter sends is silently ignored, which is the difference between a question the user can answer and a turn that hangs, so it is
 /// refused with the required version rather than started.
 pub const MINIMUM_CLAUDE_CLI_VERSION: &str = "2.1.121";
@@ -28,7 +28,7 @@ pub fn parse_claude_version(output: &str) -> Option<String> {
 }
 
 /// Compare two dotted versions numerically. Unparsable segments count as 0, which is deliberate: a version that cannot be read must fail a
-/// minimum rather than pass it (§10).
+/// minimum rather than pass it.
 fn compare_versions(left: &str, right: &str) -> Ordering {
     let segments = |version: &str| -> Vec<f64> {
         let value = |segment: &str| Some(num::parse_int(segment, 10)).filter(|n| n.is_finite()).unwrap_or(0.0);

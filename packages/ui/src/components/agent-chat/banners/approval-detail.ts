@@ -1,5 +1,5 @@
 /**
- * What a file-change approval card actually shows (E2E E7, spec §4.3/§7.5).
+ * What a file-change approval card actually shows.
  *
  * **Approving a write you cannot see is the failure this exists to prevent.**
  * The command card renders the full command; the file-change card used to
@@ -8,14 +8,14 @@
  *
  * Two sources, in order:
  *
- *  1. `approval.detail` — what the adapter put on `request.opened` (W7 is
- *     filling this with the path list and the diff). Always preferred: the
+ *  1. `approval.detail` — what the adapter put on `request.opened` (Codex
+ *     fills this with the path list and the diff). Always preferred: the
  *     adapter knows what it is about to write.
  *  2. The **joined `item.started` activity**, matched by `toolUseId`. An
  *     approval and the tool call it gates share that id by construction
- *     (§5.1: "stable across the in-progress and completed updates of ONE
+ *     ("stable across the in-progress and completed updates of ONE
  *     call"), and `toolUseId`, `changedFiles`, `command` and `detail` all
- *     survive §5.6's slimming, so the join works on the wire payload.
+ *     survive the slimming, so the join works on the wire payload.
  *
  * When neither yields anything the card says so in words, rather than echoing
  * its own title — "no detail" is information; a repeated label is not.
@@ -23,7 +23,7 @@
 
 import type { PendingApproval, ThreadItem } from "@orquester/api/agent-chat";
 
-/** The allow-listed payload fields this module reads (§5.6). */
+/** The allow-listed payload fields this module reads. */
 interface JoinablePayload {
   itemType?: unknown;
   toolUseId?: unknown;

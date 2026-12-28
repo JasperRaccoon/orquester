@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/secret-requests.test.ts
 //!
-//! The daemon's `request_secret` cards (design 2026-10-14 §5 "Secrets"): the wait and its endings, and the answer routes: the value
+//! The daemon's `request_secret` cards: the wait and its endings, and the answer routes: the value
 //! goes to the waiting call and to no response, bus event or log line.
 use super::*;
 use fastify::{FastifyOptions, Inject, LogStream, LoggerOptions};

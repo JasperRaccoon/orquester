@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/engine.outcomes.test.ts
 //!
-//! Typed outcomes in the engine (spec 2026-11-10 §5, §7.5): `report_step_result` finds the reporting pass from the calling chat and the pass's
+//! Typed outcomes in the engine: `report_step_result` finds the reporting pass from the calling chat and the pass's
 //! recorded sessions (never the session's owner), validates, persists before answering and lets a later call replace an earlier one; the outcome
 //! handle routes the walk and the other outcomes' edges die; a disabled agent with outcomes passes through on its first outcome; a pin picks its
 //! handle with `outcome`.
@@ -71,7 +71,7 @@ async fn refused(h: &Harness, session_id: &str, args: Value) -> (String, String)
     (error.code.as_str().to_owned(), error.message.clone())
 }
 
-// engine: report_step_result (spec 2026-11-10 §5.2)
+// engine: report_step_result
 
 /// records on the running pass, refuses others, validates precisely, replaces until settle; the outcome routes the walk
 #[rt::test]
@@ -222,7 +222,7 @@ async fn a_new_attempt_reports_afresh() {
     assert_eq!(run["blocks"]["Review"].get("report"), None);
 }
 
-// engine: disabled and pinned agent blocks with outcomes (spec 2026-11-10 §7.5)
+// engine: disabled and pinned agent blocks with outcomes
 
 /// a disabled agent with outcomes passes its input through on its first outcome
 #[rt::test]

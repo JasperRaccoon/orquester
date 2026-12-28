@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/usage.ts
 //!
-//! Claude adapter: token usage and subscription windows (spec §4.1, §4.2, §4.5 "Token usage").
+//! Claude adapter: token usage and subscription windows.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts` (the usage normalisers) and
 //! `apps/server/src/provider/Layers/claudeUsageLimits.ts`.
@@ -66,7 +66,7 @@ fn total_processed_tokens_of(usage: &Map<String, Value>) -> Option<i64> {
 }
 
 /// The context-meter snapshot, plus `last_used_tokens`: the before-value a compaction boundary reports. `ThreadTokenUsage` on the wire
-/// has no such field (§4.2 puts it on `thread.state.changed {beforeTokens}` instead), so it stays internal to this module and its
+/// has no such field (it is on `thread.state.changed {beforeTokens}` instead), so it stays internal to this module and its
 /// caller. TS `extends ThreadTokenUsage`: the wire fields are reached by deref.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClaudeTokenUsageSnapshot {
@@ -147,7 +147,7 @@ pub fn to_thread_token_usage(snapshot: &ClaudeTokenUsageSnapshot) -> ThreadToken
     snapshot.base.clone()
 }
 
-/// `result.modelUsage` → §7.6's "total processed across the thread".
+/// `result.modelUsage` → the "total processed across the thread".
 ///
 /// `result.usage` cannot answer this: the SDK documents it as *"MAIN AGENT LOOP ONLY — excludes Task subagent, sidechain, and auxiliary
 /// model calls, and is per-turn in streaming-input sessions"*. `modelUsage` is the opposite: every model call through the query
@@ -235,7 +235,7 @@ pub struct NormalizeTurnTokenUsageInput<'a> {
     pub terminal_status: RuntimeTurnState,
 }
 
-/// `result.usage` → the turn rollup of §4.2. `complete` only when the turn really ended successfully AND both totals are present;
+/// `result.usage` → the turn rollup. `complete` only when the turn really ended successfully AND both totals are present;
 /// `partial` when every included count is valid but the turn total is not known; `unavailable` when the turn produced none.
 pub fn normalize_turn_token_usage(input: NormalizeTurnTokenUsageInput<'_>) -> TurnTokenUsage {
     let NormalizeTurnTokenUsageInput { usage, result_subtype, has_subagents, terminal_status } = input;
@@ -426,8 +426,8 @@ fn window_from_limits_row(row: &Value) -> Option<ProviderUsageWindow> {
     match kind {
         "session" => Some(session_window(used_percent, resets_at)),
         "weekly_all" => Some(weekly_window(used_percent, resets_at)),
-        // Two scoped rows would collapse onto one id without a discriminator, so an unnamed scope is skipped rather than merged
-        // (§4.1 "stable id").
+        // Two scoped rows would collapse onto one id without a
+        // discriminator, so an unnamed scope is skipped rather than merged.
         "weekly_scoped" => {
             let display_name = scope_display_name(row).filter(|name| !name.is_empty())?;
             Some(scoped_window(display_name, used_percent, resets_at))
@@ -436,7 +436,7 @@ fn window_from_limits_row(row: &Value) -> Option<ProviderUsageWindow> {
     }
 }
 
-/// The `usage_EXPERIMENTAL…` response → §4.1's `usageLimits`. The modern `rate_limits.limits[]` array is preferred; the legacy
+/// The `usage_EXPERIMENTAL…` response → the `usageLimits`. The modern `rate_limits.limits[]` array is preferred; the legacy
 /// `five_hour`/`seven_day`/`model_scoped` map is the fallback for a CLI that does not ship it. The dozen `null` codename windows beside
 /// them are skipped rather than rendered. `Err`: a `null` in `limits[]`, on which TS throws.
 pub fn usage_response_to_limits(input: UsageResponseToLimitsInput<'_>) -> Result<ClaudeUsageLimits> {
@@ -576,7 +576,7 @@ pub struct DescribeUsageLimitInput<'a> {
 }
 
 /// A rejected window parks the turn inside the SDK: no further messages arrive and no result lands, so without this row the thread just
-/// spins (§4.5 "Traps"). The wait is stated as a duration rather than a wall-clock time because this renders on the host and is read on
+/// spins. The wait is stated as a duration rather than a wall-clock time because this renders on the host and is read on
 /// clients in other timezones.
 pub fn describe_usage_limit(input: DescribeUsageLimitInput<'_>) -> String {
     let record = json::record(input.info);
@@ -606,7 +606,7 @@ fn format_usage_limit_wait(wait_ms: f64) -> String {
 }
 
 /// The ISO time a `rate_limit_info` window resets (`resetsAt` is epoch SECONDS on the wire), for the structured `resetsAt` a
-/// usage-limit warning or error carries (workflows §5.4). `None` when the frame names none.
+/// usage-limit warning or error carries. `None` when the frame names none.
 pub fn rate_limit_resets_at_iso(info: Option<&Value>) -> Option<String> {
     iso_from_epoch_seconds(json::record(info)?.get("resetsAt"))
 }

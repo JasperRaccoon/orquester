@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/executor.test.ts
 //!
-//! THE executor (unified MCP design 2026-10-15 §3.3, §14.2.2–3): strict parse per audience and its stripped keys, TOOL_NOT_FOUND (no
+//! THE executor: strict parse per audience and its stripped keys, TOOL_NOT_FOUND (no
 //! per-chat tool switch), deny / card / allow through the ApprovalPort double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the
 //! re-run gate after a card, the turn policy and the exchange, the principal on every daemon request.
 use crate::assert_matches_re;
@@ -39,7 +39,7 @@ struct Run {
     ctx: CallContext,
 }
 
-/// Real directories: the gate canonicalises projects and refuses one that no longer exists (§13).
+/// Real directories: the gate canonicalises projects and refuses one that no longer exists.
 struct Rig {
     root: Root,
     runs: Rc<RefCell<Vec<Run>>>,

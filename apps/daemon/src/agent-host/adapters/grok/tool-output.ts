@@ -1,6 +1,6 @@
 /**
  * Grok adapter — tool-call bounding, coalescing and kind normalisation
- * (spec §4.5 Grok "Tool output must be bounded and coalesced or it floods the
+ * (Grok "Tool output must be bounded and coalesced or it floods the
  * bus").
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/acp/AcpRuntimeModel.ts`
@@ -11,8 +11,8 @@
  * for a one-line `echo hi`:
  *
  * ```
- * in_progress  content=[{"text":""}]      rawOutput.output_for_prompt=""            total_bytes=0
- * in_progress  content=[{"text":"hi\n"}]  rawOutput.output_for_prompt="hi\n"        total_bytes=3
+ * in_progress content=[{"text":""}]      rawOutput.output_for_prompt=""            total_bytes=0
+ * in_progress content=[{"text":"hi\n"}]  rawOutput.output_for_prompt="hi\n"        total_bytes=3
  * completed    content=[{"text":"hi\n"}]  rawOutput.output_for_prompt="exit: 0\nhi\n"
  * ```
  *
@@ -174,7 +174,7 @@ export function toolContentText(content: unknown): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Coalescing (§4.5: "always on completed/failed or a title/status change,
+// Coalescing ("always on completed/failed or a title/status change,
 // otherwise only when progress grew ≥ 256 chars or 10 updates were skipped")
 // ---------------------------------------------------------------------------
 
@@ -269,7 +269,7 @@ export function decideToolEmission(input: {
 }
 
 // ---------------------------------------------------------------------------
-// Kind normalisation (§4.5). TWO maps, differing on `read` and on
+// Kind normalisation. TWO maps, differing on `read` and on
 // `search`/`fetch`. They are not interchangeable.
 // ---------------------------------------------------------------------------
 
@@ -292,7 +292,7 @@ export function itemTypeFromToolKind(kind: string | undefined): ToolLifecycleIte
   }
 }
 
-/** ACP `ToolKind` → the canonical request type of an approval (§4.3). */
+/** ACP `ToolKind` → the canonical request type of an approval. */
 export function requestTypeFromToolKind(kind: string | undefined): CanonicalRequestType {
   switch (kind) {
     case "execute":

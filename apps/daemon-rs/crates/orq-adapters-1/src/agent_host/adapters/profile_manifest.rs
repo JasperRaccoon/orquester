@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-host/adapters/profile-manifest.ts
 //!
-//! Agent host: what an adapter calls to launch a profile thread (spec 2026-10-18 §6, §6.5).
+//! Agent host: what an adapter calls to launch a profile thread.
 //!
 //! `StartSessionInput::profile` / `ForkConversationInput::profile` name the prepared directory the daemon resolved for the thread's profile,
 //! agent and account. The adapter reads its own section of `<prepared_dir>/manifest.json` through [`load_profile_manifest`] and launches from it.
 //!
 //! A manifest that is missing, does not read, or names another profile, revision or agent FAILS the session start with a message the thread
-//! shows, never a quiet Global launch (spec §2 anti-goals). A thread with no profile is Global: the answer is `None`.
+//! shows, never a quiet Global launch. A thread with no profile is Global: the answer is `None`.
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_session_profiles_3::session_profiles::manifest::claude::ClaudePreparedSection;

@@ -1,5 +1,5 @@
 /**
- * Host updates (spec 2026-11-01 P2.4 R24): which agent host serves a thread.
+ * Host updates: which agent host serves a thread.
  *
  * During an update the daemon talks to more than one host: the **primary** (current code; every
  * new thread and every non-thread route) and up to `MAX_RETIRING_HOSTS` **retiring** hosts, each
@@ -23,11 +23,11 @@ export interface HostEndpoint {
 export interface HostDirectory {
   /** The primary, or null while none is ready (a restart or a switch in progress: answer 503). */
   primary(): HostEndpoint | null;
-  /** Every live host, the primary first. The summary poll merges over these (P2.4 R25). */
+  /** Every live host, the primary first. The summary poll merges over these. */
   hosts(): readonly HostEndpoint[];
   /**
    * The host a request about `threadId` must go to: the retiring host that owns it, else the
-   * primary. Resolves only once no adoption of the thread is in flight (I2: release → adopt →
+   * primary. Resolves only once no adoption of the thread is in flight (release → adopt →
    * the primary accepts commands), so a caller never reaches a host that does not own it yet.
    * Null when no host can serve it now (no primary).
    */

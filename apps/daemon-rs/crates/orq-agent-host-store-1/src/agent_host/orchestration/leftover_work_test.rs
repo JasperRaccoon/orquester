@@ -108,12 +108,12 @@ fn applied_rows<'a>(state: &ThreadFoldState, activities: impl IntoIterator<Item 
 fn applied(state: &ThreadFoldState, closings: &[LeftoverClosing]) -> ThreadFoldState {
     applied_rows(state, closings.iter().map(|closing| &closing.activity))
 }
-/// A `tool.updated` row as ingestion stores one: already slimmed (§5.6).
+/// A `tool.updated` row as ingestion stores one: already slimmed.
 fn stored_update(id: &str, payload: Value) -> DomainEvent {
     let payload = slim_activity_payload(&payload).into_owned();
     row_with(id, "tool.updated", payload, json!({ "turnId": "turn-1", "status": "inProgress" }))
 }
-/// `state` rewound to its first `turn_count` started turns (§5.5).
+/// `state` rewound to its first `turn_count` started turns.
 fn rewound(state: &ThreadFoldState, turn_count: i64) -> ThreadFoldState {
     let mut reverted = event("thread.reverted", json!({ "turnCount": turn_count }));
     reverted.seq = state.seq + 1;

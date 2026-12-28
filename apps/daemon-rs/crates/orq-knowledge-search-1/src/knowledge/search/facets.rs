@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/facets.ts
 //!
-//! Facet counts (retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md, "Facets (R4)"): kinds, authors,
-//! collections and years over a set of entries the caller can see. Shared by `POST /api/knowledge/facets` and search's `facets: true`.
+//! Facet counts: kinds, authors, collections and years over a set of entries the
+//! caller can see. Shared by `POST /api/knowledge/facets` and search's `facets: true`.
 use super::filters::{entry_year, normalize_author};
 use super::visibility::{KnowledgeScope, UNFILED, visible_collections};
 use indexmap::{IndexMap, IndexSet};

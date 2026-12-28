@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/storage/guard.ts
 //!
-//! The storage action guard (design §4): which scanned paths the Storage view may delete, rename or download. Separate from the /api/fs
+//! The storage action guard: which scanned paths the Storage view may delete, rename or download. Separate from the /api/fs
 //! `fsRoot` sandbox (storage actions reach the whole host), so it refuses, with a reason the UI shows:
 //!
 //! - every action: the kernel pseudo-filesystems (/proc, /sys, /dev, /run) and everything in them: not stored data, and

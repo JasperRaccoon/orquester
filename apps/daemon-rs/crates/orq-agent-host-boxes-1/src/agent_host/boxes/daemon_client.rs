@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/daemon-client.ts
 //!
-//! Agent host: the daemon calls a box launch makes (spec 2026-10-19 §7, §8.3, §8.5), over the daemon's unix socket with the host's own
+//! Agent host: the daemon calls a box launch makes, over the daemon's unix socket with the host's own
 //! bearer:
 //!
 //! - `daemon_routes_for_host::BOX_TOKEN`: the token broker's short-lived access token for one agent account (never a refresh token);
@@ -68,7 +68,7 @@ impl ErrorClass for BoxDaemonCallError {
 
 /// A token is asked for at a spawn: the broker may refresh on demand first.
 pub const BOX_TOKEN_TIMEOUT_MS: i64 = 60_000;
-/// A full hash comparison may run before a CLI starts (spec §8.3).
+/// A full hash comparison may run before a CLI starts.
 pub const BOX_SYNC_TIMEOUT_MS: i64 = 10 * 60_000;
 /// A turn's transcript mirror and its config-change set.
 pub const BOX_TURN_SYNC_TIMEOUT_MS: i64 = 2 * 60_000;

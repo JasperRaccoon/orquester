@@ -1,7 +1,7 @@
 /**
- * Telling a Tailscale (tailnet) address from any other (spec
- * docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.7.5). Everywhere
- * Orquester labels an address as tailnet uses these helpers.
+ * Telling a Tailscale (tailnet) address from any other.
+ * Everywhere Orquester labels an address as
+ * tailnet uses these helpers.
  *
  * An address is tailnet when:
  * - it is in Tailscale's IPv6 range `fd7a:115c:a1e0::/48` (only Tailscale hands those out), or

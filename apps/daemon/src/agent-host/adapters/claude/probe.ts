@@ -1,7 +1,7 @@
 /**
- * Claude adapter — the capability probe and the provider snapshot
- * (spec §4.1, §4.5 "Probe", §4.6.2, §3.2 "snapshots refresh on a slow
- * interval").
+ * Claude adapter — the
+ * capability probe and the
+ * provider snapshot.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeProvider.ts:172-401`
@@ -43,13 +43,13 @@ import { usageResponseToLimits, type ClaudeScopedLimitNames } from "./usage.ts";
 const CLAUDE_PROBE_TIMEOUT_MS = 25_000;
 /** The usage call took 8.9 s in the capture, even with the behaviour scan on. */
 const CLAUDE_USAGE_PROBE_TIMEOUT_MS = 20_000;
-/** `binaryPath\0configDir\0cwd` for this long (§4.5). */
+/** `binaryPath\0configDir\0cwd` for this long. */
 export const CLAUDE_PROBE_CACHE_MS = 5 * 60_000;
 
-/** The registry ids this one adapter serves (§4.1 `refIds`). */
+/** The registry ids this one adapter serves (`refIds`). */
 export const CLAUDE_REF_IDS = ["claude"] as const;
 
-/** §4.1. Claude switches model in session and compacts with a slash command. */
+/** Claude switches model in session and compacts with a slash command. */
 export const CLAUDE_CAPABILITIES: AdapterCapabilities = {
   sessionModelSwitch: "in-session",
   supportsConversationRollback: true,
@@ -71,7 +71,7 @@ export const CLAUDE_CAPABILITIES: AdapterCapabilities = {
   // The CLI parses `/goal` itself, so it is forwarded verbatim. Its goal is a
   // Stop hook that re-runs only at a turn end: "continue" nudges an idle goal
   // on, and "clear" is `/goal clear`. There is no pause, and the CLI never
-  // starts a turn on its own (goals §4.5, §6.1.7).
+  // starts a turn on its own.
   goals: { command: "provider", actions: ["continue", "clear"], continuesAcrossTurns: false }
 };
 
@@ -145,7 +145,7 @@ export function parseInitializationCommands(commands: unknown): SlashCommand[] {
 }
 
 /**
- * §4.6.3: `/compact` is a host route with no CLI equivalent on this surface,
+ * `/compact` is a host route with no CLI equivalent on this surface,
  * so it is synthesised for every provider that can serve it. It is prepended
  * and deduped, so a CLI that ever advertises its own `/compact` wins.
  */
@@ -297,12 +297,12 @@ interface BuildSnapshotInput {
   probe: ClaudeProbeResult | undefined;
   cwd?: string;
   configDir?: string;
-  /** Workspace overlays already collected for other cwds (§4.6.4). */
+  /** Workspace overlays already collected for other cwds. */
   workspaceSnapshots?: WorkspaceSnapshot[];
 }
 
 /**
- * §7.7: **`unknown` is not `unauthenticated`.**
+ * **`unknown` is not `unauthenticated`.**
  *
  * T3's Claude driver emits `auth: {status:"unknown"}` on *every* failure and
  * ambiguity path — disabled, version probe failed, timed out, capabilities
@@ -343,7 +343,7 @@ function buildClaudeAuth(probe: ClaudeProbeResult | undefined): ProviderAuth {
   };
 }
 
-/** Assemble the §4.1 snapshot from one probe. */
+/** Assemble the snapshot from one probe. */
 export function buildClaudeSnapshot(input: BuildSnapshotInput): {
   snapshot: ProviderSnapshot;
   scopedLimitNames: ClaudeScopedLimitNames;
@@ -403,7 +403,7 @@ export function buildClaudeSnapshot(input: BuildSnapshotInput): {
 }
 
 /**
- * The §3.2 PENDING snapshot: what `GET /providers` answers for Claude before
+ * The PENDING snapshot: what `GET /providers` answers for Claude before
  * any probe has run in this host process. Synchronous, no I/O.
  *
  * *T3: `apps/server/src/provider/Layers/ClaudeProvider.ts:595-640`
@@ -429,7 +429,7 @@ export function pendingClaudeSnapshot(checkedAt: string): ProviderSnapshot {
     // The bundled catalog, exactly as T3 seeds `BUNDLED_CLAUDE_MODEL_CATALOG`:
     // a pending snapshot with no model is still unlaunchable.
     models: [...FALLBACK_CLAUDE_MODELS],
-    // `/compact` is a host route with no CLI equivalent (§4.6.3), so it exists
+    // `/compact` is a host route with no CLI equivalent, so it exists
     // whether or not the CLI has been asked anything.
     slashCommands: withSynthesisedCommands([]),
     skills: [],
@@ -438,7 +438,7 @@ export function pendingClaudeSnapshot(checkedAt: string): ProviderSnapshot {
 }
 
 /**
- * The per-cwd overlay of §4.6.4. Only **skills** are re-scoped for Claude: its
+ * The per-cwd overlay. Only **skills** are re-scoped for Claude: its
  * command list is machine-level, already merged by the CLI.
  *
  * The machine list is nevertheless **copied into the overlay**, exactly as
@@ -471,7 +471,7 @@ export async function buildClaudeWorkspaceSnapshot(input: {
   };
 }
 
-/** At most 16 cwds are retained per provider, oldest evicted (§4.6.4). */
+/** At most 16 cwds are retained per provider, oldest evicted. */
 export const MAX_WORKSPACE_SNAPSHOTS = 16;
 
 function keepNonEmpty<T>(next: readonly T[], previous: readonly T[]): T[] {

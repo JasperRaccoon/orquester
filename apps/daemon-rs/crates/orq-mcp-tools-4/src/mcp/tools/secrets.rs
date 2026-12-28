@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/secrets.ts
 //!
-//! Catalog family `secrets` (unified MCP design 2026-10-15 §4 row 44, §12.5): `request_secret`, chat-only, in the `core` group.
-//! Ported from the session toolkit `session-tools/secrets/` (design 2026-10-14 §5 "Secrets"; adapted from T3 Code, MIT) with
-//! behaviour unchanged and the description trimmed to the §9.5 target.
+//! Catalog family `secrets`: `request_secret`, chat-only, in the `core` group.
+//! Ported from the session toolkit `session-tools/secrets/` (adapted from T3 Code, MIT) with
+//! behaviour unchanged and the description trimmed to the target.
 //!
 //! Where the value goes:
 //! - the daemon keeps the typed value in memory only, in the waiting call (`agent_chat/secret_requests.rs`, reached through
@@ -95,7 +95,7 @@ fn request_secret() -> AnyOrquesterTool {
     let scope = async |_args: SecretArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::None, false));
     define_tool(
         OrquesterTool::new(spec, scope, run_request)
-            // Asking for a credential is part of planning work that needs one (§4 row 44).
+            // Asking for a credential is part of planning work that needs one.
             .with_plan_safe()
             .with_secret_result_keys(&[SECRET_REQUEST_VALUE_KEY]),
     )

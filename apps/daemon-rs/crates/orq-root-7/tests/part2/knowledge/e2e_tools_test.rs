@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/e2e-tools.test.ts
 //!
-//! The knowledge tools end to end (Knowledge Graph plugin spec, "Agent tools", goal 2): the real `KnowledgeService` behind the daemon's own app
+//! The knowledge tools end to end: the real `KnowledgeService` behind the daemon's own app
 //! (`create_server`, unix transport), driven through the catalog executor and the in-process client with each chat's principal, as an in-chat
 //! call runs. Real store, search (a fake embedder), Agent Profiles and visibility; the chats' tab records are a map. Covers: collections, saving
 //! from a Global and a profile chat, visibility in search and get, a relabel leaving the myKG mirror alone, deletes, the manifest read and the

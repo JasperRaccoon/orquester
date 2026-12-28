@@ -1,6 +1,6 @@
 /**
- * The open workspace's projects grouped by the repo they are clones of
- * (spec 2026-10-18 §1): one group per `ProjectSummary.repoKey`, then every
+ * The open workspace's projects grouped by the repo they are clones of:
+ * one group per `ProjectSummary.repoKey`, then every
  * project without one under "OTHER PROJECTS". Pure — the sidebar feeds it the
  * store's projects, the repo identities and the collapsed set.
  */

@@ -1,10 +1,9 @@
 # Devices — module map
 
 iOS simulators and Android emulators beside agent chats: the "Device simulators" built-in plugin
-(`devices`). Specs: `docs/superpowers/specs/2026-10-27-devices-phase-1-core.md` (this module),
-`…-phase-2-fleet.md` (pools), `…-phase-3-byo-research.md` (BYO hosts, vphone),
-`2026-11-22-tailnet-machines-and-agent-ssh-design.md` §4.4, §4.6 (devices on the owner's machines:
-GPU host mode, capacity from the probe, hosts for agents, visibility, Metro and port forwards).
+(`devices`), its device-host pools, bring-your-own hosts (vphone) and devices on the owner's
+machines (GPU host mode, capacity from the probe, hosts for agents, visibility, Metro and port
+forwards).
 
 Contracts live outside this directory:
 
@@ -24,7 +23,7 @@ Contracts live outside this directory:
 
 ## Files
 
-Foundation (shared seams; change them only with the other work packages in mind):
+Foundation (shared by every module below):
 
 | File | What it is |
 |---|---|
@@ -63,17 +62,16 @@ Foundation (shared seams; change them only with the other work packages in mind)
 | `hosts/box/remote.ts`, `simctl.ts`, `rental.ts`, `agent-device-config.ts` | Box layout and the commands run there (the probe also reads `xcode-select -p`, `DevToolsSecurity`, CPUs, `vm_stat` free memory and free disk); `simctl` parsing, profile → device type, simulator names (`orq-<leaseId>`, `orq-pool-*`, `orq-poolprep-*`), the boot-frame heuristic; rental spec and approval; the agent-device config file. `testing.ts`: `FakeMacBox` (simslim emulated with `{ simslim: true }`). |
 | `hosts/box/simslim.ts`, `simslim-capacity.ts`, `sim-pool.ts` | simslim (pin and install script in `boxes/github/device-cache.ts`): the Orquester slim profile, command builders, `--json` parsers (fixtures: `fixtures/simslim/`), the iOS 18.5 gate, the device-set decision (default set, `orq-*` names: serve-sim reads only the default set); capacity math; the pre-slimmed pool (N per profile, one refill at a time in the boot slot, preempted by lease boots). `simslim.it.ts` generates the Mac integration run's script. |
 
-Seams owned by the parallel work packages (each file states its contract; replace the stand-in
-inside it, keep the exported signature `wiring.ts` calls):
+Seams (each file states its contract; keep the exported signature `wiring.ts` calls):
 
-| File | Owner | Stand-in today |
+| File | What it is | State |
 |---|---|---|
 | `toolchain/` (`index.ts`, `../tool-versions.json`) | toolchain: pinned npm tools, Android SDK, AVDs | implemented (below) |
 | `hosts/local-android.ts` | local Android host: emulators, supervised hub, capacity, readiness with fix actions | implemented (below) |
 | `hosts/box-host.ts` | Mac device hosts (box purpose `device-host`, setup step `devices`), `provision`, `provisionQuote`, `destroy` | implemented (above) |
 | `service.ts`, `leases.ts`, `http-routes.ts`, `ws-routes.ts`, `wiring.ts` | shared: extend, don't fork | complete for phase 1 |
 
-## Direct stream routes (`direct/`, tailnet machines spec §4.5)
+## Direct stream routes (`direct/`)
 
 The owner's viewer streams an own machine's devices straight from it when it can reach it; agents
 keep going through the daemon. `POST deviceRoutes.streamTicket(hostId)` (`service.streamTicket`,
@@ -94,7 +92,7 @@ probe, the roaming state machine) and `useStreamRoute.ts`.
 
 ## Local Android (toolchain, `android/`, `hosts/local-android.ts`)
 
-Facts and flags come from the spike (`docs/superpowers/research/2026-10-27-devices-spikes.md` §2).
+Facts and flags come from the spike.
 
 | File | What it is |
 |---|---|

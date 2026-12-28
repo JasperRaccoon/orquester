@@ -1,5 +1,5 @@
 /**
- * Agent Profiles on the host side (spec 2026-10-18 §5.3, §5.6, §7): the profile a thread was
+ * Agent Profiles on the host side: the profile a thread was
  * created with is recorded in the log, persisted in `launch.json`, handed to EVERY session start,
  * and switched mid-chat through the identity request — a profile-only switch keeping the
  * conversation and never reading as an account switch.
@@ -230,7 +230,7 @@ describe("every session start carries the profile", () => {
   });
 });
 
-describe("switching the profile mid-chat (spec §5.3)", () => {
+describe("switching the profile mid-chat", () => {
   it("profile-only: rewrites launch.json, records it, restarts with reason profile and KEEPS the cursor", async () => {
     const { host, threadId } = await idleProfileThread();
     const cursor = host.store.bindings.get(threadId)?.resumeCursor;

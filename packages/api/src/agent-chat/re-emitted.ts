@@ -1,5 +1,5 @@
 /**
- * Re-emitted assistant copies in an old Claude log (spec §7.3) — one rule for
+ * Re-emitted assistant copies in an old Claude log — one rule for
  * every reader that shows a thread's messages.
  *
  * Hosts before the pre-turn-stream fix wrote a CLI-started Claude turn's
@@ -52,7 +52,7 @@ export function repairsReEmittedAssistantCopies(adapter: AgentAdapterId | string
  * purpose: a message a dead host left flagged `streaming` reads as settled to
  * every other reader, but here it only makes the repair skip it — the rule
  * can then fail to drop a copy, never drop a message that might still be
- * live (merge ruling, 2026-09-27).
+ * live.
  */
 export function reEmittedAssistantCopies(items: readonly ThreadItem[], ownerAgentId?: string): Set<string> {
   const firstFinished = new Map<string, ThreadMessageItem>();

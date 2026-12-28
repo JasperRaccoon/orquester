@@ -51,7 +51,7 @@ pub struct KnowledgeDataRoutesDeps {
 pub enum KnowledgeDataGraphs {
     /// One knowledge base (TS: no `resolve`).
     One(KnowledgeDataGraph),
-    /// Which graph a request is for, and what its caller sees of it (multiple graphs spec, "Routes and events"): the service resolves `?graph=`, the graph that
+    /// Which graph a request is for, and what its caller sees of it: the service resolves `?graph=`, the graph that
     /// holds the entry a path names, or the caller's default graph, and answers that graph's modules. Awaited after the plugin gate; an error is the refusal
     /// answered (no such graph, the caller must name one).
     Resolve(Rc<dyn Fn(KnowledgeGraphRequest) -> LocalBoxFuture<'static, Result<KnowledgeRequestContext>>>),
@@ -485,8 +485,8 @@ fn register_data_routes(app: &Fastify, routes: &Routes) {
             let counts = ctx.entry_counts();
             let metas = ctx.store.list_meta();
             let unfiled = metas.iter().filter(|meta| !meta.collections.iter().any(|id| scope.known.contains(id))).count();
-            // Every collection, whoever asks: a profile chat chooses where to save from this list and may save into collections it cannot see (spec goal 3, "Agent
-            // tools"). Names and counts are not the entries; the totals below are the caller's.
+            // Every collection, whoever asks: a profile chat chooses where to save from this list and may save into collections it cannot see.
+            // Names and counts are not the entries; the totals below are the caller's.
             Ok(Payload::json(&KnowledgeCollectionsResponse {
                 collections: ctx.store.list_collections().into_iter().map(|collection| collection_view(collection, &counts, &by_collection)).collect(),
                 unfiled_count: if ctx.visibility == KnowledgeVisibility::All { unfiled as i64 } else { 0 },
@@ -753,7 +753,7 @@ fn register_data_routes(app: &Fastify, routes: &Routes) {
         }),
     );
 
-    // Concept merges (phase 2 spec, "Concept merges")
+    // Concept merges
 
     app.get(
         knowledge_routes::CONCEPT_MERGES,
@@ -784,7 +784,7 @@ fn register_data_routes(app: &Fastify, routes: &Routes) {
         }),
     );
 
-    // Insights (phase 2 spec, "Insights"): scoped exactly like the similarity graph, the caller's visibility narrowed by `collections`.
+    // Insights: scoped exactly like the similarity graph, the caller's visibility narrowed by `collections`.
 
     app.get(
         knowledge_routes::INSIGHTS,

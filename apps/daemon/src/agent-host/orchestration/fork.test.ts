@@ -1,5 +1,5 @@
 /**
- * Thread lineage — the host's fork (spec 2026-10-14 §6): the cut a message
+ * Thread lineage — the host's fork: the cut a message
  * names, the native path (a create-time resume of the provider's fork), the
  * transcript handoff (Grok, and any native refusal), and that the parent is
  * never touched.
@@ -362,7 +362,7 @@ function activitiesOf(host: TestHost, threadId: string): ThreadActivityItem[] {
     .map((event) => event.payload.activity);
 }
 
-/** A history replay of one turn, as `projectHistory` produces (§4.1). */
+/** A history replay of one turn, as `projectHistory` produces. */
 function replayOf(threadId: string): RuntimeEvent[] {
   const raw = { source: HISTORICAL_RAW_SOURCE, payload: null };
   const base = { threadId, createdAt: "1970-01-01T00:00:00.000Z", turnId: "turn-1", raw };
@@ -1211,7 +1211,7 @@ describe("forkThread: continue in another agent", () => {
 });
 
 // ---------------------------------------------------------------------------
-// A fork's child and the parent's published pages (spec 2026-10-14 §2.2, §3, §6)
+// A fork's child and the parent's published pages
 // ---------------------------------------------------------------------------
 
 /** An `html_render` row as each native-forking provider records it, marked as ingestion marks it. */

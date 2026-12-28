@@ -1,15 +1,15 @@
-// Automated workflows — the on-disk schemas (docs/superpowers/specs/2026-09-28-automated-workflows-design.md).
+// Automated workflows — the on-disk schemas.
 //
-//   <appdir>/daemon/workflows.json          definitions (entry-wise tolerant, §3.1)
+//   <appdir>/daemon/workflows.json          definitions (entry-wise tolerant)
 //   <appdir>/daemon/workflow-state.json     runtime state: schedule cursors, git cursors, cooldowns
 //   <appdir>/daemon/workflow-secrets.json   0600 secret values (names only ever leave the daemon)
-//   <appdir>/daemon/workflow-runs/<runId>/  run.json, events.ndjson, nodes/<nodeId>/<attempt>/…
+//   <appdir>/daemon/workflow-runs/<runId>/ run.json, events.ndjson, nodes/<nodeId>/<attempt>/…
 //
 // This module imports only zod: the path helpers live in index.ts, which re-exports this file.
 //
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`** — the
 // saved-prompts rule: an older build passes a new field through, but would serve and rewrite a
-// changed one wrongly. Configs check SHAPE; editor limits (§5.9) are enforced on write by
+// changed one wrongly. Configs check SHAPE; editor limits are enforced on write by
 // `validateWorkflow` (@orquester/api), never on read.
 
 import { z } from "zod";
@@ -63,7 +63,7 @@ export const WORKFLOW_NODE_TYPES = [
 export type WorkflowNodeType = (typeof WORKFLOW_NODE_TYPES)[number];
 
 // ---------------------------------------------------------------------------
-// Trigger configs (§4, §6)
+// Trigger configs
 // ---------------------------------------------------------------------------
 
 export const schedulePresetSchema = z.discriminatedUnion("kind", [
@@ -86,7 +86,7 @@ export const schedulePresetSchema = z.discriminatedUnion("kind", [
 export type SchedulePreset = z.infer<typeof schedulePresetSchema>;
 
 // ---------------------------------------------------------------------------
-// Typed values: manual-trigger inputs (spec 2026-11-10 §4.1), agent outputs (§5.1)
+// Typed values: manual-trigger inputs, agent outputs
 // ---------------------------------------------------------------------------
 
 /**
@@ -109,7 +109,7 @@ export const WORKFLOW_INPUT_TYPES = ["string", "number", "boolean", "enum"] as c
 export type WorkflowInputType = (typeof WORKFLOW_INPUT_TYPES)[number];
 
 /**
- * One declared input of a manual trigger (§4.1). Shape only: uniqueness, counts (≤ 30 inputs, 1–50
+ * One declared input of a manual trigger. Shape only: uniqueness, counts (≤ 30 inputs, 1–50
  * enum values), lengths and "the default fits the type" are `validateWorkflow`'s.
  */
 export const workflowInputDeclSchema = looseObject({
@@ -130,7 +130,7 @@ export type WorkflowInputDecl = z.infer<typeof workflowInputDeclSchema>;
 export const triggerManualConfigSchema = looseObject({
   /** A JSON example shown in "Run now" (free text; not validated as JSON on read). Used only when `inputs` is absent. */
   inputExample: z.string().optional(),
-  /** Typed inputs, in form order (§4.1). Absent = any JSON input, as before. */
+  /** Typed inputs, in form order. Absent = any JSON input, as before. */
   inputs: z.array(workflowInputDeclSchema).optional()
 });
 
@@ -168,7 +168,7 @@ export type GitTriggerEvent = z.infer<typeof gitTriggerEventSchema>;
 export const triggerGitConfigSchema = looseObject({ repo: gitRepoRefSchema, event: gitTriggerEventSchema });
 
 // ---------------------------------------------------------------------------
-// Agent block (§5.1, §5.2)
+// Agent block
 // ---------------------------------------------------------------------------
 
 export const agentModelOptionSchema = looseObject({
@@ -257,7 +257,7 @@ export const agentSessionModeSchema = z.discriminatedUnion("kind", [
   looseObject({ kind: z.literal("continue"), fromNode: z.string().min(1) })
 ]);
 
-/** One named outcome of an agent block (§5.1): its handle is `outcome:<id>`. */
+/** One named outcome of an agent block: its handle is `outcome:<id>`. */
 export const workflowOutcomeDeclSchema = looseObject({
   id: outcomeIdSchema,
   label: z.string().optional(),
@@ -268,7 +268,7 @@ export type WorkflowOutcomeDecl = z.infer<typeof workflowOutcomeDeclSchema>;
 export const WORKFLOW_OUTPUT_TYPES = ["string", "number", "boolean", "enum", "json"] as const;
 export type WorkflowOutputType = (typeof WORKFLOW_OUTPUT_TYPES)[number];
 
-/** One typed output an agent block reports (§5.1). Counts and uniqueness are `validateWorkflow`'s. */
+/** One typed output an agent block reports. Counts and uniqueness are `validateWorkflow`'s. */
 export const workflowOutputDeclSchema = looseObject({
   name: valueNameSchema,
   type: z.enum(WORKFLOW_OUTPUT_TYPES),
@@ -284,7 +284,7 @@ export const agentConfigSchema = looseObject({
   prompt: agentPromptSchema,
   session: agentSessionModeSchema.default({ kind: "new" }),
   /**
-   * The Agent Profile (spec 2026-10-18 §5.5) a NEW chat of this block launches with, by id;
+   * The Agent Profile a NEW chat of this block launches with, by id;
    * absent = Global. A run is unattended: a missing, deleted or failed profile fails the block,
    * never Global. Ignored by `session.kind: "continue"` (that chat keeps its own).
    */
@@ -300,17 +300,17 @@ export const agentConfigSchema = looseObject({
     .default({ kind: "fail" }),
   maxMinutes: z.number().int().positive().default(240),
   /**
-   * Named outcomes (§5.1, 2–12): when declared the block's handles are `outcome:<id>` (declared
+   * Named outcomes (2–12): when declared the block's handles are `outcome:<id>` (declared
    * order) plus `error` — no `success` — and the agent must report one with `report_step_result`.
    */
   outcomes: z.array(workflowOutcomeDeclSchema).optional(),
-  /** Typed outputs the agent reports (§5.1, ≤ 20); declared alone, a report is required with no outcome. */
+  /** Typed outputs the agent reports (≤ 20); declared alone, a report is required with no outcome. */
   outputs: z.array(workflowOutputDeclSchema).optional()
 });
 export type AgentBlockConfig = z.infer<typeof agentConfigSchema>;
 
 // ---------------------------------------------------------------------------
-// Code / shell / http (§4, §5.6)
+// Code / shell / http
 // ---------------------------------------------------------------------------
 
 export const codeConfigSchema = looseObject({
@@ -351,7 +351,7 @@ export const httpConfigSchema = looseObject({
 export type HttpBlockConfig = z.infer<typeof httpConfigSchema>;
 
 // ---------------------------------------------------------------------------
-// Flow (§4)
+// Flow
 // ---------------------------------------------------------------------------
 
 export const RULE_OPERATORS = [
@@ -416,7 +416,7 @@ export const waitConfigSchema = z.discriminatedUnion("kind", [
 ]);
 
 // ---------------------------------------------------------------------------
-// Gate (spec 2026-11-10 §6.1)
+// Gate
 // ---------------------------------------------------------------------------
 
 export const WORKFLOW_GATE_CHOICE_COLORS = ["default", "primary", "success", "warning", "danger"] as const;
@@ -485,7 +485,7 @@ export const NOTE_COLORS = ["yellow", "blue", "green", "pink", "purple", "neutra
 export const noteConfigSchema = looseObject({ text: z.string().default(""), color: z.enum(NOTE_COLORS).default("yellow") });
 
 // ---------------------------------------------------------------------------
-// Nodes, edges, workflow (§3.1)
+// Nodes, edges, workflow
 // ---------------------------------------------------------------------------
 
 const nodeBase = {
@@ -536,7 +536,7 @@ export type WorkflowLoopSessionMode = (typeof WORKFLOW_LOOP_SESSION_MODES)[numbe
 export const WORKFLOW_MAX_LOOPS = 20;
 
 /**
- * A loop edge's settings (§7.1): the edge points back to an ancestor and is followed at most
+ * A loop edge's settings: the edge points back to an ancestor and is followed at most
  * `maxLoops` times per run; `session` applies to every agent block the loop runs again.
  */
 export const workflowEdgeLoopSchema = looseObject({
@@ -551,7 +551,7 @@ export const workflowEdgeSchema = z
     source: graphIdSchema,
     sourceHandle: z.string().regex(WORKFLOW_HANDLE_PATTERN),
     target: graphIdSchema,
-    /** Present = a loop edge (§7.1); absent = an ordinary forward edge. */
+    /** Present = a loop edge; absent = an ordinary forward edge. */
     loop: workflowEdgeLoopSchema.optional()
   })
   .passthrough();
@@ -731,7 +731,7 @@ export function parseWorkflowStateFile(raw: unknown): WorkflowStateFile {
 }
 
 // ---------------------------------------------------------------------------
-// workflow-secrets.json — 0600, values never leave the daemon (§5.7)
+// workflow-secrets.json — 0600, values never leave the daemon
 // ---------------------------------------------------------------------------
 
 export const WORKFLOW_SECRET_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;

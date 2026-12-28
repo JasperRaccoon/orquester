@@ -1,5 +1,5 @@
 /**
- * Inline chat images' shared module (spec 2026-11-10 §9): the reference
+ * Inline chat images' shared module: the reference
  * reader on a tool row (slimmed or not), Codex's `image_generation` item, and
  * the image sources an agent names.
  */

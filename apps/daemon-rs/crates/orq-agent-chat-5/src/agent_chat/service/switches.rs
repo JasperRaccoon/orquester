@@ -84,7 +84,7 @@ impl AgentChatService {
         if adapter == AgentAdapterId::Antigravity {
             return Err(invalid_command("Antigravity uses the CLI login on this host."));
         }
-        // OpenCode runs ONE server per project under the daemon's own identity and refuses a non-system home (§3.2); there is no per-thread account to
+        // OpenCode runs ONE server per project under the daemon's own identity and refuses a non-system home; there is no per-thread account to
         // move.
         if adapter == AgentAdapterId::Opencode {
             return Err(invalid_command("OpenCode threads always run under the server's own identity."));
@@ -162,7 +162,7 @@ impl AgentChatService {
         };
         let value = response.value.unwrap_or_default();
         if response.status == 404 && json::get(&value, &["error", "code"]).is_none() {
-            // A host that survived a deploy is still running the code it started from (§8) and has no identity route. It is replaced on the next
+            // A host that survived a deploy is still running the code it started from and has no identity route. It is replaced on the next
             // drain-restart, so this is a retry, not a refusal.
             return Err(ChatSessionError::with_code("The agent host is still updating. Try again in a moment.", "HOST_UNAVAILABLE").into());
         }
@@ -191,7 +191,7 @@ impl AgentChatService {
         let Some(profile_id) = requested_profile_id(input.profile_id.as_ref(), true)? else {
             return Err(invalid_command("profileId is required (null for Global)."));
         };
-        // Spec 2026-11-14 §3: a busy account switch in flight owns the chat's launch until it ends.
+        // A busy account switch in flight owns the chat's launch until it ends.
         if self.chat.account_switch_of(id).is_some() {
             let message = "This chat is moving to another account. Switch the profile once the switch is done.";
             return Err(ChatSessionError::with_code(message, "COMMAND_REJECTED").into());

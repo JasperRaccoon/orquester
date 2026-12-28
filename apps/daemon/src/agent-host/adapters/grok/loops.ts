@@ -3,7 +3,7 @@
  * reported as `_x.ai/scheduled_task_*`), each a roster row typed `scheduled`
  * and never live work — each fire is a subagent the CLI spawns itself
  * (fixture 29, observation 52). The session's goal is no roster row: it is
- * the thread's goal (`goal.ts`, goals §6.3; fixture 30, observations 53 and
+ * the thread's goal (`goal.ts`; fixture 30, observations 53 and
  * 57). Functions over the normaliser's state (`normalizer-state.ts`);
  * `normalize.ts` routes the reports here.
  */

@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/knowledge/search/concept-merges.ts
 //!
-//! Automatic concept merges (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "C — Concept merges"): myKG often
-//! extracts one thing under several names. Concepts of the same type whose vectors ([`ConceptVectors`]) are close AND whose names pass the guards below are
-//! merged into one; the merges live in `concept-merges.json`, an overlay the graph re-applies at every load (`KnowledgeGraph::set_concept_merges`), since
-//! myKG rewrites its output on every run.
+//! Automatic concept merges: myKG often extracts one thing under several names. Concepts of the
+//! same type whose vectors ([`ConceptVectors`]) are close AND whose names pass the guards below are
+//! merged into one; the merges live in `concept-merges.json`, an overlay the graph re-applies at
+//! every load (`KnowledgeGraph::set_concept_merges`), since myKG rewrites its output on every run.
 //!
 //! - the rule: [`concept_merge_refusal`] (type, similarity, lexical guard, numbers, negation, lists, Person) and [`plan_concept_merges`] (transitive per
 //!   type, the kept concept), plus the deterministic Person rule ([`person_rule_groups`]: the same handle, or a handle written out as another Person's name;
@@ -80,7 +80,7 @@ pub fn concept_thresholds_for(model_id: &str) -> Option<ConceptMergeThresholds> 
 const STOPWORDS: &[&str] = &["the", "a", "an", "of", "for", "to", "and", "or", "with", "by", "at", "from", "as", "is", "your", "you", "its", "it"];
 /// Words that turn a name around ("Do not offer a free trial"): both names need the same ones.
 const NEGATIONS: &[&str] = &["not", "no", "never", "avoid", "without", "dont", "don", "cannot", "cant", "stop", "against", "non", "nor"];
-/// Lexical guard bars (stricter than the spec's "one contains the other, or Jaccard ≥ 0.5", which passes "Vercel citations on Gemini" ~ "Replit citations
+/// Lexical guard bars (stricter than "one contains the other, or Jaccard ≥ 0.5", which passes "Vercel citations on Gemini" ~ "Replit citations
 /// on Gemini" 0.967, "App Store" ~ "Mac App Store" 0.927, "TikTok" ~ "TikTok slideshows" 0.969): when one name's tokens contain the other's the overlap
 /// must still be ≥ 0.75; otherwise ≥ 0.7, and never when each name has just one word the other lacks (a swap: "Utah age assurance law" ~ "Louisiana age
 /// assurance law").
@@ -174,7 +174,7 @@ impl<'a> From<&'a GraphConcept> for ConceptLabel<'a> {
     }
 }
 
-/// Why two concepts must not be merged automatically, or `None` when they may (phase 2 spec, "Auto-merge rule"): same type; cosine ≥ `merge`; the lexical
+/// Why two concepts must not be merged automatically, or `None` when they may: same type; cosine ≥ `merge`; the lexical
 /// guard; the same numbers; the same negations; both or neither a list; never two Persons unless their names are equal after normalization.
 pub fn concept_merge_refusal<'a, 'b>(
     a: impl Into<ConceptLabel<'a>>,

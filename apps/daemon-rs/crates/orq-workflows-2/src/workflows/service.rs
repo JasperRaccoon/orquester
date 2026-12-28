@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/service.ts
 //!
-//! The definitions store, `<appdir>/daemon/workflows.json` (spec §3.1, §8.1). Durability is the saved-prompts model, record for record:
+//! The definitions store, `<appdir>/daemon/workflows.json`. Durability is the saved-prompts model, record for record:
 //!
 //! - the parse is entry-wise tolerant (`parse_workflows_file`): a record this build cannot read (a newer shape, a repeated id) and every
 //!   unknown top-level key are written back VERBATIM on every save: never listed, never counted, never touched;

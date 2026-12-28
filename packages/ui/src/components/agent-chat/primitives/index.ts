@@ -7,8 +7,8 @@
  * status dot or a second disclosure, extend the one here instead.
  *
  * The motion they depend on lives in `packages/ui/src/styles/agent-chat.css`
- * (the `ac-*` utilities); the design reference that explains every value is
- * `docs/superpowers/research/2026-09-20-agent-gui/t3-6-design-language.md`.
+ * (the `ac-*`
+ * utilities).
  */
 
 export { ShimmerText, type ShimmerTextProps } from "./ShimmerText";

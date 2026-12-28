@@ -15,10 +15,10 @@ import type {
 
 /**
  * The CLI version this adapter was validated against, and the floor it
- * refuses below (§3.2, §10 "version gates refuse rather than degrade").
+ * refuses below.
  *
  * 2.1.121 is the release in which `AskUserQuestion` answers are looked up by
- * **question text** (§4.5). Below it the reply shape this adapter sends is
+ * **question text**. Below it the reply shape this adapter sends is
  * silently ignored, which is the difference between a question the user can
  * answer and a turn that hangs — so it is refused with the required version
  * rather than started.
@@ -34,7 +34,7 @@ export function parseClaudeVersion(output: string): string | null {
 /**
  * Compare two dotted versions numerically. Returns <0, 0 or >0. Unparsable
  * segments count as 0, which is deliberate: a version that cannot be read must
- * fail a minimum rather than pass it (§10).
+ * fail a minimum rather than pass it.
  */
 function compareVersions(left: string, right: string): number {
   const a = left.split(/[.+-]/);

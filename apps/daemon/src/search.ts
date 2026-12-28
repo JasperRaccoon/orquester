@@ -58,7 +58,7 @@ export class FsSearchError extends Error {
 }
 
 // boxes: the seams below let `boxes/remote/fs/search.ts` run the same listers, ripgrep
-// argument building, output parsing and node engine against a box project (spec §8.7).
+// argument building, output parsing and node engine against a box project.
 // Every one is optional and defaults to this host's own spawn and node:fs, unchanged.
 
 /** The parts of a spawned rg/git process the listers and the rg engine use (a ChildProcess fits). */

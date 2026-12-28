@@ -27,7 +27,7 @@ function failureText(error: unknown): string {
 /**
  * Settings → Host status: the agent host, and the restart a deploy left pending. A pending
  * restart waits until no chat has a turn running or background work live, for at most the update
- * grace on a host that resumes the chats it interrupts (spec 2026-11-01 P1.4 R12–R14), and
+ * grace on a host that resumes the chats it interrupts, and
  * without limit on one that cannot. This says what it waits on, per chat, with a Stop for each
  * task, when it goes ahead anyway, and restarts at once on request.
  */

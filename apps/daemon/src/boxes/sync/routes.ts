@@ -1,5 +1,5 @@
 /**
- * Box → host config changes over HTTP (spec §8.3; paths from `boxRoutes`), on both transports:
+ * Box → host config changes over HTTP (paths from `boxRoutes`), on both transports:
  *
  * - `GET boxRoutes.configChanges` → `BoxConfigChangesResponse` (pending first).
  * - `POST boxRoutes.configChange(id)` `DecideBoxConfigChangeRequest` → `{ change }`. Only a person

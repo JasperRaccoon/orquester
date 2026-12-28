@@ -1,8 +1,8 @@
 /**
- * Grok adapter — token usage and cost (spec §4.2 `TurnTokenUsage`,
+ * Grok adapter — token usage and cost (`TurnTokenUsage`,
  * `thread.token-usage.updated`).
  *
- * **This module exists because the spec is wrong.** §4.5 states:
+ * **This module exists because the first reading was wrong.** It said:
  *
  * > *"**Grok emits no token usage at all** — no `thread.token-usage.updated`,
  * > no `turn.completed.tokenUsage`. The context meter and per-turn cost are
@@ -79,7 +79,7 @@ export function parseXaiUsage(value: unknown): XaiUsage | undefined {
 }
 
 /**
- * `usage` → the §4.2 `TurnTokenUsage`.
+ * `usage` → the  `TurnTokenUsage`.
  *
  * `usageStatus` follows the contract exactly: `complete` only when the
  * provider supplied BOTH totals, `partial` when some counts are valid but the

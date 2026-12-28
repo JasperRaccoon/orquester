@@ -211,7 +211,7 @@ export class SessionProfileService {
     return { profileId, revision, agents: this.prepareStatusSource({ profileId, revision, updatedAt: manifest.updatedAt }) };
   }
 
-  // --- Filling a profile (spec §4.5; `imports.ts`) -----------------------------------------------
+  // --- Filling a profile (`imports.ts`) -----------------------------------------------
 
   async globalSource(profileId: string, agent: SessionProfileAgentId): Promise<SessionProfileGlobalSourceResponse> {
     const imports = this.requireImports();

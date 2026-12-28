@@ -88,8 +88,8 @@ fn alike_names(x: &IndexSet<String>, y: &IndexSet<String>) -> bool {
     shared >= CONCEPT_CHECK_ALIKE_WORDS && shared as f64 / (x.len() + y.len() - shared) as f64 >= ALIKE_MIN_JACCARD
 }
 
-/// multilingual-e5-small, calibrated on the live graph of 2026-10-27 (4,161 concepts, 126 entries). e5 packs concept texts of one type together, so a bar like the
-/// spec's 0.93 is far too low: 10,789 same-type pairs at ≥ 0.93 are refused by a name guard, mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965). Duplicates
+/// multilingual-e5-small, calibrated on the live graph of 2026-10-27 (4,161 concepts, 126 entries). e5 packs concept texts of one type together, so a bar of 0.93
+/// is far too low: 10,789 same-type pairs at ≥ 0.93 are refused by a name guard, mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965). Duplicates
 /// almost always share an entry (myKG extracts one thing twice, under two wordings, from one document): "48-hour account warm-up" ~ "Warm up the account for 48
 /// hours before posting" 0.985. With the filters of the module header, ≥ 0.96 sharing an entry or ≥ 0.975 alone leaves ~430 pairs (418 sharing an entry): about
 /// eleven rounds once, then only what new entries bring.

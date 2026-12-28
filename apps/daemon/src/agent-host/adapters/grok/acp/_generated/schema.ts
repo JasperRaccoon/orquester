@@ -6,8 +6,7 @@
 
 /* eslint-disable */
 
-// 171 type definitions, alphabetical. `Error` is emitted as `AcpError` so it
-// cannot shadow the global `Error` type.
+// 88 of the 171 type definitions: the roots in ./trim.mjs and what they need, alphabetical.
 
 /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
 export type AgentAuthCapabilities = {
@@ -36,26 +35,6 @@ export type AgentCapabilities = {
   readonly sessionCapabilities?: SessionCapabilities;
 };
 
-export type AgentNotification = {
-  readonly method: string;
-  readonly params?: SessionNotification | ElicitationCompleteNotification | ExtNotification | null;
-};
-
-export type AgentRequest = {
-  readonly id: RequestId;
-  readonly method: string;
-  readonly params?: WriteTextFileRequest | ReadTextFileRequest | RequestPermissionRequest | CreateTerminalRequest | TerminalOutputRequest | ReleaseTerminalRequest | WaitForTerminalExitRequest | KillTerminalRequest | ElicitationRequest | ExtRequest | null;
-};
-
-export type AgentResponse = {
-  readonly id: RequestId;
-  /** All possible responses that an agent can send to a client. */
-  readonly result: InitializeResponse | AuthenticateResponse | LogoutResponse | NewSessionResponse | LoadSessionResponse | ListSessionsResponse | ForkSessionResponse | ResumeSessionResponse | CloseSessionResponse | SetSessionModeResponse | SetSessionConfigOptionResponse | PromptResponse | SetSessionModelResponse | ExtResponse;
-} | {
-  readonly error: AcpError;
-  readonly id: RequestId;
-};
-
 /** Optional annotations for the client. */
 export type Annotations = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
@@ -76,34 +55,6 @@ export type AudioContent = {
   readonly annotations?: Annotations | null;
   readonly data: string;
   readonly mimeType: string;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type AuthCapabilities = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Whether the client supports `terminal` authentication methods. */
-  readonly terminal?: boolean;
-};
-
-/** Request parameters for the authenticate method. */
-export type AuthenticateRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The ID of the authentication method to use. */
-  readonly methodId: string;
-};
-
-/** Response to the `authenticate` method. */
-export type AuthenticateResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
 };
 
 /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
@@ -219,90 +170,6 @@ export type BlobResourceContents = {
   readonly uri: string;
 };
 
-/** Schema for boolean properties in an elicitation form. */
-export type BooleanPropertySchema = {
-  /** Default value. */
-  readonly default?: boolean | null;
-  /** Human-readable description. */
-  readonly description?: string | null;
-  /** Optional title for the property. */
-  readonly title?: string | null;
-};
-
-/** Notification to cancel ongoing operations for a session. */
-export type CancelNotification = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The ID of the session to cancel operations for. */
-  readonly sessionId: SessionId;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type CancelRequestNotification = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The ID of the request to cancel. */
-  readonly requestId: RequestId;
-};
-
-/** Capabilities supported by the client. */
-export type ClientCapabilities = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-  readonly auth?: AuthCapabilities;
-  /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-  readonly elicitation?: ElicitationCapabilities | null;
-  /** File system capabilities supported by the client. */
-  readonly fs?: FileSystemCapabilities;
-  /** Whether the Client support all `terminal/*` methods. */
-  readonly terminal?: boolean;
-};
-
-export type ClientNotification = {
-  readonly method: string;
-  readonly params?: CancelNotification | ExtNotification | null;
-};
-
-export type ClientRequest = {
-  readonly id: RequestId;
-  readonly method: string;
-  readonly params?: InitializeRequest | AuthenticateRequest | LogoutRequest | NewSessionRequest | LoadSessionRequest | ListSessionsRequest | ForkSessionRequest | ResumeSessionRequest | CloseSessionRequest | SetSessionModeRequest | SetSessionConfigOptionRequest | PromptRequest | SetSessionModelRequest | ExtRequest | null;
-};
-
-export type ClientResponse = {
-  readonly id: RequestId;
-  /** All possible responses that a client can send to an agent. */
-  readonly result: WriteTextFileResponse | ReadTextFileResponse | RequestPermissionResponse | CreateTerminalResponse | TerminalOutputResponse | ReleaseTerminalResponse | WaitForTerminalExitResponse | KillTerminalResponse | ElicitationResponse | ExtResponse;
-} | {
-  readonly error: AcpError;
-  readonly id: RequestId;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type CloseSessionRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The ID of the session to close. */
-  readonly sessionId: SessionId;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type CloseSessionResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
 /** Session configuration options have been updated. */
 export type ConfigOptionUpdate = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
@@ -356,36 +223,6 @@ export type Cost = {
   readonly currency: string;
 };
 
-/** Request to create a new terminal and execute a command. */
-export type CreateTerminalRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Array of command arguments. */
-  readonly args?: ReadonlyArray<string>;
-  /** The command to execute. */
-  readonly command: string;
-  /** Working directory for the command (absolute path). */
-  readonly cwd?: string | null;
-  /** Environment variables for the command. */
-  readonly env?: ReadonlyArray<EnvVariable>;
-  /** Maximum number of output bytes to retain. */
-  readonly outputByteLimit?: number | null;
-  /** The session ID for this request. */
-  readonly sessionId: SessionId;
-};
-
-/** Response containing the ID of the created terminal. */
-export type CreateTerminalResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The unique identifier for the created terminal. */
-  readonly terminalId: string;
-};
-
 /** The current mode of the session has changed See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes) */
 export type CurrentModeUpdate = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
@@ -410,132 +247,6 @@ export type Diff = {
   readonly path: string;
 };
 
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationAcceptAction = {
-  /** The user-provided content, if any, as an object matching the requested schema. */
-  readonly content?: {
-    readonly [key: string]: ElicitationContentValue;
-  } | null;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationAction = (ElicitationAcceptAction & {
-  readonly action: "accept";
-}) | {
-  readonly action: "decline";
-} | {
-  readonly action: "cancel";
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationCapabilities = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Whether the client supports form-based elicitation. */
-  readonly form?: ElicitationFormCapabilities | null;
-  /** Whether the client supports URL-based elicitation. */
-  readonly url?: ElicitationUrlCapabilities | null;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationCompleteNotification = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The ID of the elicitation that completed. */
-  readonly elicitationId: ElicitationId;
-};
-
-export type ElicitationContentValue = string | number | boolean | ReadonlyArray<string>;
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationFormCapabilities = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationFormMode = {
-  /** A JSON Schema describing the form fields to present to the user. */
-  readonly requestedSchema: ElicitationSchema;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationId = string;
-
-/** Property schema for elicitation form fields. */
-export type ElicitationPropertySchema = (StringPropertySchema & {
-  readonly type: "string";
-}) | (NumberPropertySchema & {
-  readonly type: "number";
-}) | (IntegerPropertySchema & {
-  readonly type: "integer";
-}) | (BooleanPropertySchema & {
-  readonly type: "boolean";
-}) | (MultiSelectPropertySchema & {
-  readonly type: "array";
-});
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationRequest = (ElicitationFormMode & {
-  readonly mode: "form";
-}) | (ElicitationUrlMode & {
-  readonly mode: "url";
-});
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The user's action in response to the elicitation. */
-  readonly action: ElicitationAction;
-};
-
-/** Type-safe elicitation schema for requesting structured user input. */
-export type ElicitationSchema = {
-  /** Optional description of what this schema represents. */
-  readonly description?: string | null;
-  /** Property definitions (must be primitive types). */
-  readonly properties?: {
-    readonly [key: string]: ElicitationPropertySchema;
-  };
-  /** List of required property names. */
-  readonly required?: ReadonlyArray<string> | null;
-  /** Optional title for the schema. */
-  readonly title?: string | null;
-  /** Type discriminator. */
-  readonly type?: ElicitationSchemaType;
-};
-
-/** Type discriminator for elicitation schemas. */
-export type ElicitationSchemaType = "object";
-
-/** Items definition for untitled multi-select enum properties. */
-export type ElicitationStringType = "string";
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationUrlCapabilities = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ElicitationUrlMode = {
-  /** The unique identifier for this elicitation. */
-  readonly elicitationId: ElicitationId;
-  /** The URL to direct the user to. */
-  readonly url: string;
-};
-
 /** The contents of a resource, embedded into a prompt or tool call result. */
 export type EmbeddedResource = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
@@ -549,14 +260,6 @@ export type EmbeddedResource = {
 /** Resource content that can be embedded in a message. */
 export type EmbeddedResourceResource = TextResourceContents | BlobResourceContents;
 
-/** A titled enum option with a const value and human-readable title. */
-export type EnumOption = {
-  /** The constant value for this option. */
-  readonly const: string;
-  /** Human-readable title for this option. */
-  readonly title: string;
-};
-
 /** An environment variable to set when launching an MCP server. */
 export type EnvVariable = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
@@ -567,70 +270,6 @@ export type EnvVariable = {
   readonly name: string;
   /** The value to set for the environment variable. */
   readonly value: string;
-};
-
-/** JSON-RPC error object. */
-export type AcpError = {
-  /** A number indicating the error type that occurred. */
-  readonly code: ErrorCode;
-  /** Optional primitive or structured value that contains additional information about the error. */
-  readonly data?: unknown;
-  /** A string providing a short description of the error. */
-  readonly message: string;
-};
-
-/** Predefined error codes for common JSON-RPC and ACP-specific errors. */
-export type ErrorCode = -32700 | -32600 | -32601 | -32602 | -32603 | -32800 | -32000 | -32002 | -32042 | number;
-
-/** Allows the Agent to send an arbitrary notification that is not part of the ACP spec. */
-export type ExtNotification = unknown;
-
-/** Allows for sending an arbitrary request that is not part of the ACP spec. */
-export type ExtRequest = unknown;
-
-/** Allows for sending an arbitrary response to an [`ExtRequest`] that is not part of the ACP spec. */
-export type ExtResponse = unknown;
-
-/** File system capabilities that a client may support. */
-export type FileSystemCapabilities = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Whether the Client supports `fs/read_text_file` requests. */
-  readonly readTextFile?: boolean;
-  /** Whether the Client supports `fs/write_text_file` requests. */
-  readonly writeTextFile?: boolean;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ForkSessionRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The working directory for this session. */
-  readonly cwd: string;
-  /** List of MCP servers to connect to for this session. */
-  readonly mcpServers?: ReadonlyArray<McpServer>;
-  /** The ID of the session to fork. */
-  readonly sessionId: SessionId;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ForkSessionResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Initial session configuration options if supported by the Agent. */
-  readonly configOptions?: ReadonlyArray<SessionConfigOption> | null;
-  /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-  readonly models?: SessionModelState | null;
-  /** Initial mode state if supported by the Agent See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes) */
-  readonly modes?: SessionModeState | null;
-  /** Unique identifier for the newly created forked session. */
-  readonly sessionId: SessionId;
 };
 
 /** An HTTP header to set when making requests to the MCP server. */
@@ -671,20 +310,6 @@ export type Implementation = {
   readonly version: string;
 };
 
-/** Request parameters for the initialize method. */
-export type InitializeRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Capabilities supported by the client. */
-  readonly clientCapabilities?: ClientCapabilities;
-  /** Information about the Client name and version sent to the Agent. */
-  readonly clientInfo?: Implementation | null;
-  /** The latest protocol version supported by the client. */
-  readonly protocolVersion: ProtocolVersion;
-};
-
 /** Response to the `initialize` method. */
 export type InitializeResponse = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
@@ -699,78 +324,6 @@ export type InitializeResponse = {
   readonly authMethods?: ReadonlyArray<AuthMethod>;
   /** The protocol version the client specified if supported by the agent, or the latest protocol version supported by the agent. */
   readonly protocolVersion: ProtocolVersion;
-};
-
-/** Schema for integer properties in an elicitation form. */
-export type IntegerPropertySchema = {
-  /** Default value. */
-  readonly default?: number | null;
-  /** Human-readable description. */
-  readonly description?: string | null;
-  /** Maximum value (inclusive). */
-  readonly maximum?: number | null;
-  /** Minimum value (inclusive). */
-  readonly minimum?: number | null;
-  /** Optional title for the property. */
-  readonly title?: string | null;
-};
-
-/** Request to kill a terminal without releasing it. */
-export type KillTerminalRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The session ID for this request. */
-  readonly sessionId: SessionId;
-  /** The ID of the terminal to kill. */
-  readonly terminalId: string;
-};
-
-/** Response to `terminal/kill` method */
-export type KillTerminalResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
-/** Request parameters for listing existing sessions. */
-export type ListSessionsRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Opaque cursor token from a previous response's nextCursor field for cursor-based pagination */
-  readonly cursor?: string | null;
-  /** Filter sessions by working directory. */
-  readonly cwd?: string | null;
-};
-
-/** Response from listing sessions. */
-export type ListSessionsResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Opaque cursor token. */
-  readonly nextCursor?: string | null;
-  /** Array of session information objects */
-  readonly sessions: ReadonlyArray<SessionInfo>;
-};
-
-/** Request parameters for loading an existing session. */
-export type LoadSessionRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The working directory for this session. */
-  readonly cwd: string;
-  /** List of MCP servers to connect to for this session. */
-  readonly mcpServers: ReadonlyArray<McpServer>;
-  /** The ID of the session to load. */
-  readonly sessionId: SessionId;
 };
 
 /** Response from loading an existing session. */
@@ -789,22 +342,6 @@ export type LoadSessionResponse = {
 
 /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
 export type LogoutCapabilities = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type LogoutRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type LogoutResponse = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
   readonly _meta?: {
     readonly [key: string]: unknown;
@@ -891,37 +428,6 @@ export type ModelInfo = {
   readonly name: string;
 };
 
-/** Items for a multi-select (array) property schema. */
-export type MultiSelectItems = UntitledMultiSelectItems | TitledMultiSelectItems;
-
-/** Schema for multi-select (array) properties in an elicitation form. */
-export type MultiSelectPropertySchema = {
-  /** Default selected values. */
-  readonly default?: ReadonlyArray<string> | null;
-  /** Human-readable description. */
-  readonly description?: string | null;
-  /** The items definition describing allowed values. */
-  readonly items: MultiSelectItems;
-  /** Maximum number of items to select. */
-  readonly maxItems?: number | null;
-  /** Minimum number of items to select. */
-  readonly minItems?: number | null;
-  /** Optional title for the property. */
-  readonly title?: string | null;
-};
-
-/** Request parameters for creating a new session. */
-export type NewSessionRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The working directory for this session. */
-  readonly cwd: string;
-  /** List of MCP (Model Context Protocol) servers the agent should connect to. */
-  readonly mcpServers: ReadonlyArray<McpServer>;
-};
-
 /** Response from creating a new session. */
 export type NewSessionResponse = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
@@ -936,20 +442,6 @@ export type NewSessionResponse = {
   readonly modes?: SessionModeState | null;
   /** Unique identifier for the created session. */
   readonly sessionId: SessionId;
-};
-
-/** Schema for number (floating-point) properties in an elicitation form. */
-export type NumberPropertySchema = {
-  /** Default value. */
-  readonly default?: number | null;
-  /** Human-readable description. */
-  readonly description?: string | null;
-  /** Maximum value (inclusive). */
-  readonly maximum?: number | null;
-  /** Minimum value (inclusive). */
-  readonly minimum?: number | null;
-  /** Optional title for the property. */
-  readonly title?: string | null;
 };
 
 /** An option presented to the user when requesting permission. */
@@ -1016,20 +508,6 @@ export type PromptCapabilities = {
   readonly image?: boolean;
 };
 
-/** Request parameters for sending a user prompt to the agent. */
-export type PromptRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-  readonly messageId?: string | null;
-  /** The blocks of content that compose the user's message. */
-  readonly prompt: ReadonlyArray<ContentBlock>;
-  /** The ID of the session to send this user message to */
-  readonly sessionId: SessionId;
-};
-
 /** Response from processing a user prompt. */
 export type PromptResponse = {
   /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
@@ -1046,54 +524,6 @@ export type PromptResponse = {
 
 /** Protocol version identifier. */
 export type ProtocolVersion = number;
-
-/** Request to read content from a text file. */
-export type ReadTextFileRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Maximum number of lines to read. */
-  readonly limit?: number | null;
-  /** Line number to start reading from (1-based). */
-  readonly line?: number | null;
-  /** Absolute path to the file to read. */
-  readonly path: string;
-  /** The session ID for this request. */
-  readonly sessionId: SessionId;
-};
-
-/** Response containing the contents of a text file. */
-export type ReadTextFileResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  readonly content: string;
-};
-
-/** Request to release a terminal and free its resources. */
-export type ReleaseTerminalRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The session ID for this request. */
-  readonly sessionId: SessionId;
-  /** The ID of the terminal to release. */
-  readonly terminalId: string;
-};
-
-/** Response to terminal/release method */
-export type ReleaseTerminalResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
-/** JSON RPC Request Id An identifier established by the Client that MUST contain a String, Number, or NULL value if included. */
-export type RequestId = null | number | string;
 
 /** The outcome of a permission request. */
 export type RequestPermissionOutcome = {
@@ -1139,34 +569,6 @@ export type ResourceLink = {
   readonly size?: number | null;
   readonly title?: string | null;
   readonly uri: string;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ResumeSessionRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The working directory for this session. */
-  readonly cwd: string;
-  /** List of MCP servers to connect to for this session. */
-  readonly mcpServers?: ReadonlyArray<McpServer>;
-  /** The ID of the session to resume. */
-  readonly sessionId: SessionId;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type ResumeSessionResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Initial session configuration options if supported by the Agent. */
-  readonly configOptions?: ReadonlyArray<SessionConfigOption> | null;
-  /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-  readonly models?: SessionModelState | null;
-  /** Initial mode state if supported by the Agent See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/session-modes) */
-  readonly modes?: SessionModeState | null;
 };
 
 /** The sender or recipient of messages and data in a conversation. */
@@ -1215,18 +617,12 @@ export type SessionConfigBoolean = {
 /** Unique identifier for a session configuration option value group. */
 export type SessionConfigGroupId = string;
 
-/** Unique identifier for a session configuration option. */
-export type SessionConfigId = string;
-
 /** A session configuration option selector and its current state. */
 export type SessionConfigOption = (SessionConfigSelect & {
   readonly type: "select";
 }) | (SessionConfigBoolean & {
   readonly type: "boolean";
 });
-
-/** Semantic category for a session configuration option. */
-export type SessionConfigOptionCategory = "mode" | "model" | "thought_level" | string;
 
 /** A single-value selector (dropdown) session configuration option payload. */
 export type SessionConfigSelect = {
@@ -1280,22 +676,6 @@ export type SessionForkCapabilities = {
 
 /** A unique identifier for a conversation session between a client and agent. */
 export type SessionId = string;
-
-/** Information about a session returned by session/list */
-export type SessionInfo = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The working directory for this session. */
-  readonly cwd: string;
-  /** Unique identifier for the session */
-  readonly sessionId: SessionId;
-  /** Human-readable title for the session */
-  readonly title?: string | null;
-  /** ISO 8601 timestamp of last activity */
-  readonly updatedAt?: string | null;
-};
 
 /** Update to session metadata. */
 export type SessionInfoUpdate = {
@@ -1400,93 +780,8 @@ export type SessionUpdate = (ContentChunk & {
   readonly sessionUpdate: "usage_update";
 });
 
-/** Request parameters for setting a session configuration option. */
-export type SetSessionConfigOptionRequest = {
-  readonly type: "boolean";
-  /** The boolean value. */
-  readonly value: boolean;
-} | {
-  /** The value ID. */
-  readonly value: SessionConfigValueId;
-};
-
-/** Response to `session/set_config_option` method. */
-export type SetSessionConfigOptionResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The full set of configuration options and their current values. */
-  readonly configOptions: ReadonlyArray<SessionConfigOption>;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type SetSessionModelRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The ID of the model to set. */
-  readonly modelId: ModelId;
-  /** The ID of the session to set the model for. */
-  readonly sessionId: SessionId;
-};
-
-/** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
-export type SetSessionModelResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
-/** Request parameters for setting a session mode. */
-export type SetSessionModeRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The ID of the mode to set. */
-  readonly modeId: SessionModeId;
-  /** The ID of the session to set the mode for. */
-  readonly sessionId: SessionId;
-};
-
-/** Response to `session/set_mode` method. */
-export type SetSessionModeResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-};
-
 /** Reasons why an agent stops processing a prompt turn. */
 export type StopReason = "end_turn" | "max_tokens" | "max_turn_requests" | "refusal" | "cancelled";
-
-/** String format types for string properties in elicitation schemas. */
-export type StringFormat = "email" | "uri" | "date" | "date-time";
-
-/** Schema for string properties in an elicitation form. */
-export type StringPropertySchema = {
-  /** Default value. */
-  readonly default?: string | null;
-  /** Human-readable description. */
-  readonly description?: string | null;
-  /** Enum values for untitled single-select enums. */
-  readonly enum?: ReadonlyArray<string> | null;
-  /** String format. */
-  readonly format?: StringFormat | null;
-  /** Maximum string length. */
-  readonly maxLength?: number | null;
-  /** Minimum string length. */
-  readonly minLength?: number | null;
-  /** Titled enum options for titled single-select enums. */
-  readonly oneOf?: ReadonlyArray<EnumOption> | null;
-  /** Pattern the string must match. */
-  readonly pattern?: string | null;
-  /** Optional title for the property. */
-  readonly title?: string | null;
-};
 
 /** Embed a terminal created with `terminal/create` by its id. */
 export type Terminal = {
@@ -1495,44 +790,6 @@ export type Terminal = {
     readonly [key: string]: unknown;
   } | null;
   readonly terminalId: string;
-};
-
-/** Exit status of a terminal command. */
-export type TerminalExitStatus = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The process exit code (may be null if terminated by signal). */
-  readonly exitCode?: number | null;
-  /** The signal that terminated the process (may be null if exited normally). */
-  readonly signal?: string | null;
-};
-
-/** Request to get the current output and status of a terminal. */
-export type TerminalOutputRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The session ID for this request. */
-  readonly sessionId: SessionId;
-  /** The ID of the terminal to get output from. */
-  readonly terminalId: string;
-};
-
-/** Response containing the terminal output and exit status. */
-export type TerminalOutputResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** Exit status if the command has completed. */
-  readonly exitStatus?: TerminalExitStatus | null;
-  /** The terminal output captured so far. */
-  readonly output: string;
-  /** Whether the output was truncated due to byte limits. */
-  readonly truncated: boolean;
 };
 
 /** Text provided to or from an LLM. */
@@ -1554,12 +811,6 @@ export type TextResourceContents = {
   readonly mimeType?: string | null;
   readonly text: string;
   readonly uri: string;
-};
-
-/** Items definition for titled multi-select enum properties. */
-export type TitledMultiSelectItems = {
-  /** Titled enum options. */
-  readonly anyOf: ReadonlyArray<EnumOption>;
 };
 
 /** Represents a tool call that the language model has requested. */
@@ -1650,14 +901,6 @@ export type UnstructuredCommandInput = {
   readonly hint: string;
 };
 
-/** Items definition for untitled multi-select enum properties. */
-export type UntitledMultiSelectItems = {
-  /** Allowed enum values. */
-  readonly enum: ReadonlyArray<string>;
-  /** Item type discriminator. */
-  readonly type: ElicitationStringType;
-};
-
 /** **UNSTABLE** This capability is not part of the spec yet, and may be removed or changed at any point. */
 export type Usage = {
   /** Total cache read tokens. */
@@ -1686,50 +929,4 @@ export type UsageUpdate = {
   readonly size: number;
   /** Tokens currently in context. */
   readonly used: number;
-};
-
-/** Request to wait for a terminal command to exit. */
-export type WaitForTerminalExitRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The session ID for this request. */
-  readonly sessionId: SessionId;
-  /** The ID of the terminal to wait for. */
-  readonly terminalId: string;
-};
-
-/** Response containing the exit status of a terminal command. */
-export type WaitForTerminalExitResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The process exit code (may be null if terminated by signal). */
-  readonly exitCode?: number | null;
-  /** The signal that terminated the process (may be null if exited normally). */
-  readonly signal?: string | null;
-};
-
-/** Request to write content to a text file. */
-export type WriteTextFileRequest = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
-  /** The text content to write to the file. */
-  readonly content: string;
-  /** Absolute path to the file to write. */
-  readonly path: string;
-  /** The session ID for this request. */
-  readonly sessionId: SessionId;
-};
-
-/** Response to `fs/write_text_file` */
-export type WriteTextFileResponse = {
-  /** The _meta property is reserved by ACP to allow clients and agents to attach additional metadata to their interactions. */
-  readonly _meta?: {
-    readonly [key: string]: unknown;
-  } | null;
 };

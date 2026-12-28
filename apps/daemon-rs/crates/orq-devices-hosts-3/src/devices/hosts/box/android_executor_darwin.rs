@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/devices/hosts/box/android-executor-darwin.ts: the [`DeviceExecutor`] of an Apple Silicon Mac running Android
-//! emulators (tailnet machines spec §4.4 item 2). The Linux box executor (`android_executor.rs`) for programs, files and signals, with
+//! emulators. The Linux box executor (`android_executor.rs`) for programs, files and signals, with
 //! what macOS lacks replaced: there is no `/proc`, no `setsid` and no `sha256sum` before macOS 26.
 //!
 //! - `spawn_detached` starts the program through Node (`detached: true` makes it lead its own session, as `setsid` does), output

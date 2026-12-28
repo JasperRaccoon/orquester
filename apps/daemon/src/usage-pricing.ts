@@ -1,6 +1,6 @@
 // API-equivalent prices for usage estimates: the built-in table plus the user's overrides and
 // "map to" aliases (`daemon/usage-pricing.json`). Subscription users don't pay per token, so every
-// figure priced here is labelled an estimate. Spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §4.1.
+// figure priced here is labelled an estimate.
 //
 // Prices apply at aggregation time, never at scan time: a changed price reprices all history
 // without rereading a transcript. `usagePricingRevision()` tells the scanners when to.

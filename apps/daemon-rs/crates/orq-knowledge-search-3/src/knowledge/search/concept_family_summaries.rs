@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/concept-family-summaries.ts
 //!
-//! Family names and summaries (quality round 5, `KnowledgeConceptDetail::family`): a concept family (`concept_families.rs`) is asked about once per
+//! Family names and summaries (`KnowledgeConceptDetail::family`): a concept family (`concept_families.rs`) is asked about once per
 //! member set — the question its concepts answer ("Warm-up length before the first post", 3–8 words), one or two neutral sentences, and each entry's
 //! own answer across ALL its members' entries, in the shape of a concept summary ([`KnowledgeConceptSummary`]). A [`KnowledgeRoundTaskSource`], step
 //! [`FAMILY_SUMMARY_STEP`], at most [`FAMILY_SUMMARY_MAX_PER_ROUND`] a round in linking's idle rounds (rounds give up on an item after a few

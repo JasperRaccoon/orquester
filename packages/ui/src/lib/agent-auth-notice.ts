@@ -1,5 +1,5 @@
 /**
- * Which provider auth-error toasts the user has already closed (spec §7.7).
+ * Which provider auth-error toasts the user has already closed.
  *
  * The publisher re-fires `onAuthError` on **every** successful provider load,
  * and a coarse `agent.providers.changed` forces a load — so while a provider
@@ -20,7 +20,7 @@ export interface AgentAuthNotice {
   message: string;
   /**
    * `"sign-in"` earns the alarming "needs signing in again" title; `"status"`
-   * is the neutral copy for a snapshot that merely failed (§7.7).
+   * is the neutral copy for a snapshot that merely failed.
    */
   tone?: "sign-in" | "status";
   /**

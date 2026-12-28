@@ -1,6 +1,6 @@
 /**
- * Codex adapter — the two tables, every row of the Codex column (spec §4.3,
- * §4.4, plus §4.1's capability row and §4.5's question filter).
+ * Codex adapter — the two tables, every row of the Codex column (plus the
+ * capability row and the question filter).
  */
 
 import assert from "node:assert/strict";
@@ -24,7 +24,7 @@ import {
 } from "./modes.ts";
 import { MINIMUM_CODEX_VERSION, codexVersionFromUserAgent, meetsMinimumVersion } from "./probe.ts";
 
-describe("§4.3 decision mapping — the Codex column", () => {
+describe("decision mapping — the Codex column", () => {
   it("maps every decision on a command approval", () => {
     assert.equal(toCommandDecision("accept"), "accept");
     assert.equal(toCommandDecision("acceptForSession"), "acceptForSession");
@@ -74,7 +74,7 @@ describe("§4.3 decision mapping — the Codex column", () => {
 
 });
 
-describe("§4.3 options — availableDecisions is a hint, not a whitelist", () => {
+describe("options — availableDecisions is a hint, not a whitelist", () => {
   it("maps the network-policy amendment arm with its own caution", () => {
     const options = approvalOptionsFromAvailableDecisions([
       { applyNetworkPolicyAmendment: { network_policy_amendment: { host: "a", action: "allow" } } }
@@ -101,7 +101,7 @@ describe("§4.3 options — availableDecisions is a hint, not a whitelist", () =
   });
 });
 
-describe("§4.4 permission modes — the Codex column", () => {
+describe("permission modes — the Codex column", () => {
   const expected: Record<
     RuntimeMode,
     { approvalPolicy: string; sandbox: string; approvalsReviewer: string; turnSandbox: string }
@@ -157,7 +157,7 @@ describe("§4.4 permission modes — the Codex column", () => {
   });
 });
 
-describe("§4.4 plan mode is sticky thread state", () => {
+describe("plan mode is sticky thread state", () => {
   it("sends developer_instructions: null so the server owns the prompt", () => {
     const mode = interactionModeToCollaborationMode("plan", {
       model: "gpt-5.5",
@@ -177,7 +177,7 @@ describe("§4.4 plan mode is sticky thread state", () => {
   });
 });
 
-describe("§3.2 / §10 the minimum-version gate", () => {
+describe("the minimum-version gate", () => {
   it("reads the version out of initialize's userAgent, the only source", () => {
     assert.equal(
       codexVersionFromUserAgent(

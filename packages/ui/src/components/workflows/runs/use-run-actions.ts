@@ -1,5 +1,5 @@
 /**
- * What a run header's buttons do (spec §7.3): Cancel run, Retry run, Retry
+ * What a run header's buttons do: Cancel run, Retry run, Retry
  * from failed block, Delete temp project now — each with its busy state and a
  * failure message the header shows. Retries go through the store's Run now,
  * so an overlap skip becomes the rail's "Run anyway" notice as for any run.

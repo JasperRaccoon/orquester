@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/executor.ts
 //!
-//! THE executor (unified MCP design 2026-10-15 §3.3): the only caller of a catalog tool's `run`, for both transports: the external
+//! THE executor: the only caller of a catalog tool's `run`, for both transports: the external
 //! `/mcp` server (`server.rs`) and the in-chat session-tool route (`session_tools/route.rs`).
 //!
 //! ```text
@@ -92,7 +92,7 @@ pub struct ExecutorDeps {
     pub lookup: Option<ToolLookup>,
     /// `None` (TS `undefined`): [`executor_ports`]'s at call time. `Some(None)` (TS `null`): no port, every card is refused.
     pub approvals: Option<Option<Rc<dyn ApprovalPort>>>,
-    /// The caller as it is NOW (mode, planning): the gate re-runs on it after a card (§13).
+    /// The caller as it is NOW (mode, planning): the gate re-runs on it after a card.
     pub refresh_caller: Option<RefreshCaller>,
     pub secret_requests: Option<Rc<dyn SessionSecretRequests>>,
     /// Default: `rt::time::now_ms`.
@@ -286,13 +286,13 @@ fn boundary_preview(tool: &AnyOrquesterTool, caller: &ThreadCaller, args: &ToolA
 
 // The executor
 
-/// What one call learned about its Orquester card or grant: the tool row's `toolApproval` reference (§7.3).
+/// What one call learned about its Orquester card or grant: the tool row's `toolApproval` reference.
 #[derive(Default)]
 struct CallRecord {
     reference: Option<ToolApprovalReference>,
 }
 
-/// The result with the call's `toolApproval` reference (§7.1 "After", §7.3): in `structuredContent` (Codex keeps it) and as one more JSON
+/// The result with the call's `toolApproval` reference: in `structuredContent` (Codex keeps it) and as one more JSON
 /// text block (Claude, Grok and OpenCode keep only the text), where the host's slimming finds it (`session_tool_references`). No
 /// arguments, no secrets: ids, kind, family, the card's title, the outcome and the user's deny reason.
 pub fn with_approval_reference(mut result: CallToolResult, reference: &ToolApprovalReference) -> CallToolResult {
@@ -418,7 +418,7 @@ async fn execute(deps: &ExecutorDeps, call: ToolCall, env: CallEnv, record: &mut
                 let mut granted = passed.approval.clone();
                 let shown = PassedCard { preview: passed.preview.clone(), family: passed.family };
                 args = passed.frozen_args.clone();
-                // §13: the caller may have changed while the card waited (now planning, a narrower mode): the gate re-runs on it, and the
+                // The caller may have changed while the card waited (now planning, a narrower mode): the gate re-runs on it, and the
                 // call proceeds as the caller is now. A card it would raise again is the one the user just answered. A grant the user
                 // chose is recorded only AFTER this passes: a call refused here leaves no grant (and no sub-workflows joined to one) behind.
                 let current = match &deps.refresh_caller {
@@ -429,7 +429,7 @@ async fn execute(deps: &ExecutorDeps, call: ToolCall, env: CallEnv, record: &mut
                     record.reference = Some(without_chosen_grant(&passed));
                     return Err(ToolError::new(code.as_str(), message).into());
                 }
-                // A grant is honoured only while the caller is full-access and not workflow-owned (§7.6): re-checked on the caller as it is
+                // A grant is honoured only while the caller is full-access and not workflow-owned: re-checked on the caller as it is
                 // now, closing the race with a mode change.
                 if granted.outcome == CallApprovalOutcome::Granted && (current.runtime_mode != RuntimeMode::FullAccess || current.workflow_owned) {
                     return Err(permission_denied(format!(
@@ -492,7 +492,7 @@ struct Passed {
     family: ApprovalFamily,
     frozen_args: ToolArgs,
     reference: ToolApprovalReference,
-    /// The user chose a grant on this card (T10: sub-workflows join that grant).
+    /// The user chose a grant on this card (sub-workflows join that grant).
     grant_chosen: bool,
     /// Records the chosen grant (the real port defers it until the post-card gate re-run passed).
     commit_grant: Option<CommitGrant>,
@@ -517,7 +517,7 @@ async fn pass_card(
     own_project: Option<&CanonicalProject>,
 ) -> Result<CardOutcome> {
     let port = deps.port();
-    // What runs is what was shown: a deep copy nothing can change, hashed (§7.2).
+    // What runs is what was shown: a deep copy nothing can change, hashed.
     let frozen_args = args.clone();
     let hash = arguments_hash(&Value::Object(frozen_args.clone()));
     let away = facts.targets.iter().find(|target| target.class != TargetClass::Own);
@@ -553,7 +553,7 @@ async fn pass_card(
     let target_project_path = json::non_empty(decision.target_project_path.as_deref()).map(str::to_owned);
     let pins = preview.as_ref().and_then(|preview| preview.pins.clone());
 
-    // A grant covers the call without a card (full-access, non workflow-owned callers only; §7.6). Grants are recorded for the caller's
+    // A grant covers the call without a card (full-access, non workflow-owned callers only). Grants are recorded for the caller's
     // canonical project: without one, none can match (skip the read).
     if let (Some(port), Some(own_project), false, false) = (&port, own_project, ungrantable, spend) {
         let query = GrantQuery {
@@ -562,7 +562,7 @@ async fn pass_card(
             workflow_owned: caller.workflow_owned,
             thread_id: caller.thread_id.clone(),
             project_path: own_project.canonical.clone(),
-            // Canonical, as the caller's own `project_path` is (§7.6: Admin only inside the caller's project). An unclassifiable target is
+            // Canonical, as the caller's own `project_path` is (Admin only inside the caller's project). An unclassifiable target is
             // never the caller's project: no Admin grant covers it.
             projects: if admin {
                 facts.targets.iter().map(|target| &target.project).chain(&facts.unknown_targets).cloned().collect()
@@ -631,7 +631,7 @@ async fn pass_card(
             projects.push(ToolApprovalScopeProject { path: path.to_owned(), workspace: workspace.to_owned(), git_account_label });
         }
     };
-    // A boundary card names the caller's own project and identity beside the targets (§5.2: a cross-workspace action runs with the other
+    // A boundary card names the caller's own project and identity beside the targets (a cross-workspace action runs with the other
     // workspace's identity, which the user compares).
     if let Some(own_project) = own_project.filter(|_| boundary) {
         named(&own_project.canonical, &own_project.workspace);
@@ -796,7 +796,7 @@ fn stricter_family(computed: ApprovalFamily, asked: Option<AdminFamily>) -> Appr
 
 /// After an APPROVED Admin call of the `workflows` family that created a workflow (no `preview.workflow_id`; the result names `workflowId`)
 /// whose outcome named a grant (`grant_id`: the one the user chose on the card, or the one the card said the create joins): add the new id to
-/// that grant (§7.6), so its later updates, runs and deletes are covered. Without the outcome's `grant_id` nothing joins (ruling: approving
+/// that grant, so its later updates, runs and deletes are covered. Without the outcome's `grant_id` nothing joins (approving
 /// once never widens a standing grant).
 async fn after_approved_run(deps: &ExecutorDeps, caller: &ThreadCaller, card: &PassedCard, approval: &CallApproval, result: &ToolRunResult) {
     let named = json::non_empty(card.preview.as_ref().and_then(|preview| preview.workflow_id.as_deref())).is_some();
@@ -817,7 +817,7 @@ async fn after_approved_run(deps: &ExecutorDeps, caller: &ThreadCaller, card: &P
 
 /// A `workflows` card the user approved WITH an explicit grant choice (`grant_chosen`; never approve-once, never a create joining the chat's
 /// grant), for a workflow that runs sub-workflows (`preview.child_workflow_ids`, each named on the card): the grant the user made covers those
-/// children too, so it can ever take effect (§7.6: the grant rule above needs them all).
+/// children too, so it can ever take effect (the grant rule above needs them all).
 async fn record_children_in_grant(deps: &ExecutorDeps, caller: &ThreadCaller, card: &PassedCard, approval: &CallApproval) {
     if card.family != ApprovalFamily::Workflows || approval.outcome != CallApprovalOutcome::Approved {
         return;
@@ -844,7 +844,7 @@ async fn record_in_grant(port: &dyn ApprovalPort, caller: &ThreadCaller, workflo
     }
 }
 
-// Turn policy and the exchange (§5.3, §8.4)
+// Turn policy and the exchange
 
 async fn turn_for(deps: &ExecutorDeps, tool: &AnyOrquesterTool, caller: &ToolCaller, scope: &ScopeClaim, api: &dyn DaemonApi) -> Result<CallTurn> {
     // External turns carry no `caused_by` (a fresh exchange) and no provenance header.

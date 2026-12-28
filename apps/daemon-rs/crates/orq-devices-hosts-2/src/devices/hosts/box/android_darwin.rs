@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/hosts/box/android-darwin.ts: Android emulators on an owner's Apple Silicon Mac (tailnet machines
-//! spec §4.4 item 2), the macOS side of `android_host.rs` (constants and pure functions; the Linux side is `android_remote.rs`). The
+//! Port of apps/daemon/src/devices/hosts/box/android-darwin.ts: Android emulators on an owner's Apple Silicon Mac,
+//! the macOS side of `android_host.rs` (constants and pure functions; the Linux side is `android_remote.rs`). The
 //! Mac runs arm64-v8a system images under Hypervisor.framework (`hvf`), beside its iOS simulators (`host.rs`):
 //!
 //! - its own device root `~/.orquester/devices/android` (the iOS host keeps `~/.orquester/devices`: separate tools, hub and

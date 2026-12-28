@@ -1,4 +1,4 @@
-// Automated workflows — account cooldowns (spec §5.4 step 1).
+// Automated workflows — account cooldowns.
 //
 // An account that hit a usage limit (or failed to sign in) is cooled down in
 // `workflow-state.json`, keyed `<family>:<accountId>` (`cooldownKey`), and every workflow's

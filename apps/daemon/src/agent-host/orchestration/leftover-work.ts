@@ -1,6 +1,6 @@
 /**
- * Agent host — what a dead process left running, and the rows that close it
- * (spec §3.1 "a running state never outlives its process", §3.3).
+ * Agent host — what a dead process left
+ * running, and the rows that close it.
  *
  * An adapter settles its own work when its session ends cleanly: it fails
  * every parked request first (Claude's `cancelPendingRequests`, Codex's
@@ -46,7 +46,7 @@
  *   a call's final state: the snapshot read drops every `tool.updated` a later
  *   completion supersedes (`dropSupersededToolUpdatedActivities`), so a closer
  *   without it would take a call's input off every cold load. Ingestion
- *   stores a `tool.updated` already slimmed (§5.6, `truncated`), and the data
+ *   stores a `tool.updated` already slimmed (`truncated`), and the data
  *   counts as cut only when it holds a cut OUTPUT ({@link closerData}): an
  *   identity-only cut (Claude's `{command, toolName}`) rides unmarked — marked,
  *   it offered "Load full output" and an MCP `outputItemId` that read the same
@@ -340,7 +340,7 @@ function hasData(payload: Record<string, unknown>): boolean {
 /**
  * The data a call's closer carries, and whether it is marked cut: the latest
  * lifecycle row's, else the opening row's — ingestion stores a `tool.updated`
- * already slimmed (§5.6, `truncated`), and what that cut means depends on
+ * already slimmed (`truncated`), and what that cut means depends on
  * what the data holds. An identity only (Claude's `{command, toolName}`, its
  * input projected to the command) holds nothing more anywhere: it rides
  * unmarked, the command kept, and no "Load full output" or `outputItemId`

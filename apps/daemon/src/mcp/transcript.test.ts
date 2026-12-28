@@ -349,7 +349,7 @@ test("the spared row is the latest turn's reply, not a newer row after it: a bud
   assert.deepEqual(r.entries.map((e) => [e.kind, e.text]), [["assistant", "Tidied thirty files."]], "the reply, not the newer checkpoint");
 });
 
-// ---- Older history (design item 3): beforeTurn, olderTurns, the turnless rows' range, merged pages, unavailable turns. ----
+// ---- Older history: beforeTurn, olderTurns, the turnless rows' range, merged pages, unavailable turns. ----
 
 /** `n` started turns, each an opening message and a reply, built in order: the fixture's stamps rise with the log. */
 function turnsOf(n: number): { turns: Turn[]; items: ThreadItem[] } {
@@ -448,9 +448,9 @@ test("unavailable turns reserve room for their hint at the whole-result byte bou
   assert.equal(plain.truncated, false, "without unavailable turns the same budget holds the result whole");
 });
 
-// ---- Transcript details (design item 4): command output, failed hooks, commentary, the compaction rule. ----
+// ---- Transcript details: command output, failed hooks, commentary, the compaction rule. ----
 
-/** A call's rows as every read serves them (§5.6 slimming, `truncated` stamped where it cut), folded into its one entry. */
+/** A call's rows as every read serves them (slimming, `truncated` stamped where it cut), folded into its one entry. */
 const toolEntry = (items: ThreadItem[]): TranscriptEntry => {
   const read = items.map((item) => (item.kind === "activity" ? { ...item, payload: slimActivityPayload(item.payload) } : item));
   return transcriptEntries(snapshot({ items: read }), { turns: 5, include: ALL, maxChars: 100_000 }).entries.find((e) => e.kind === "tool")!;
@@ -496,7 +496,7 @@ test("without streamed output, outputItemId is never an update: ingestion stores
     itemType: "command_execution", toolUseId: "call-1", title: "pnpm test", status, ...(data === undefined ? {} : { data })
   }, { turnId: "t1", tone: "tool" });
   const output = `${Array.from({ length: 50 }, (_, i) => `test ${i} passed`).join("\n")}\n`;
-  // A running call's update, as ingestion persists it (§5.6: a `tool.updated` row is written already slimmed): what
+  // A running call's update, as ingestion persists it (a `tool.updated` row is written already slimmed): what
   // `GET …/items/:itemId` would serve for it is the preview again, `truncated` and all.
   const live = row("tool.updated", "inProgress", { item: { command: "pnpm test", aggregatedOutput: output } });
   const stored = { ...live, payload: slimActivityPayload(live.payload) };
@@ -845,7 +845,7 @@ test("a goal that can't be met and a failed /goal command are error rows with th
   assert.deepEqual(lean.entries.map((e) => e.kind), ["user"], "error-toned goal rows are activity rows too");
 });
 
-// ---- An old Claude log's re-emitted opening paragraph (spec §7.3): no row of the parent view, as the GUI leaves it out. ----
+// ---- An old Claude log's re-emitted opening paragraph: no row of the parent view, as the GUI leaves it out. ----
 
 const OPENING = "The subagent finished; merging its findings.";
 const ANSWER = "Merged: the parser now skips empty lines.";

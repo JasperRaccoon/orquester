@@ -1,6 +1,6 @@
 import { isolatedPage } from "../../../lib/agent-chat/testing/isolated-page";
 /**
- * What a tab has on its way out survives a reload of that tab (§7.4): every
+ * What a tab has on its way out survives a reload of that tab: every
  * composer send still in flight and every queued message not yet delivered,
  * each with its `commandId`, kept in `sessionStorage` until it settles. The
  * page that wrote an entry owns it; what a previous page of the tab left is

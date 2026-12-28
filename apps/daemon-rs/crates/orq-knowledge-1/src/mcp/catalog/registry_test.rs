@@ -172,11 +172,11 @@ async fn the_catalog_preserves_names_annotations_and_byte_budgets() {
     let groups: HashMap<&str, ToolsetId> = catalog.iter().map(|tool| (tool.name.as_str(), tool.toolset)).collect();
     let group = |toolset| chat.iter().filter(|tool| groups[name_of(tool)] == toolset).collect::<Vec<_>>();
     let worker_rows: Vec<&Value> = group(ToolsetId::Knowledge).into_iter().filter(|tool| name_of(tool).starts_with("knowledge_worker_")).collect();
-    // report_step_result (workflow outcomes, spec 2026-11-10 §5.2): every chat gets it, on its own allowance.
+    // report_step_result (workflow outcomes): every chat gets it, on its own allowance.
     let is_report = |tool: &Value| name_of(tool) == "report_step_result";
     let report_rows: Vec<&Value> = chat.iter().filter(|tool| is_report(tool)).collect();
-    // Advertised only while their plugin or feature is there (GPT Image can make images, a machine is visible to agents, Tailscale can serve HTTPS (tailnet machines
-    // spec 2026-11-22 §4.1, §4.7.4), Secrets management is on), so outside the base budget, each on its own allowance.
+    // Advertised only while their plugin or feature is there (GPT Image can make images, a machine is visible to agents, Tailscale can serve HTTPS,
+    // Secrets management is on), so outside the base budget, each on its own allowance.
     let own_allowance = [
         ToolsetId::Boxes,
         ToolsetId::Knowledge,
@@ -187,7 +187,7 @@ async fn the_catalog_preserves_names_annotations_and_byte_budgets() {
         ToolsetId::Secrets,
     ];
     let base_rows: Vec<&Value> = chat.iter().filter(|tool| !own_allowance.contains(&groups[name_of(tool)]) && !is_report(tool)).collect();
-    // 56 KiB, plus 4 KiB for the workflow gate and step-report tools (spec 2026-11-10 §8) and 3 KiB for desktop_action (desktop agents spec 2026-11-10 §2.5),
+    // 56 KiB, plus 4 KiB for the workflow gate and step-report tools and 3 KiB for desktop_action,
     // which every chat sees.
     assert!(total(&base_rows) <= 64_512, "chat tools/list: {} bytes", total(&base_rows));
     assert!(total(&worker_rows) <= 1_280, "worker tools/list: {} bytes", total(&worker_rows));

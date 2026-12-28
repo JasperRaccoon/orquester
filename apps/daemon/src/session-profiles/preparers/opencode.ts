@@ -1,11 +1,11 @@
 /**
- * Agent Profiles — OpenCode's preparer and launch contribution (spec §6.0, §6.4). OpenCode has no
+ * Agent Profiles — OpenCode's preparer and launch contribution. OpenCode has no
  * managed accounts and `opencode serve` reads its config once, at start, so a profile chat runs on
  * its own keyed server of the project (`agent-host/adapters/opencode/server.ts`) whose env points
  * at this prepared (version) directory:
  *
  *   opencode/                 OPENCODE_CONFIG_DIR (`../manifest/opencode.ts` has the section)
- *     opencode.json           §6.0: the Global `config.json` + `opencode.json` + `opencode.jsonc`
+ *     opencode.json: the Global `config.json` + `opencode.json` + `opencode.jsonc`
  *                             merged as OpenCode merges them, minus the item keys
  *                             (`opencodeRuntimeConfig`), plus the profile's `mcp`, `skills.paths`
  *                             = the REPO's `.claude/skills` and `.agents/skills` (the two disable

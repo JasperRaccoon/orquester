@@ -1,6 +1,6 @@
-// Catalog family module `search` (Search: search_sessions) — owned by plan Task 7 (unified MCP, Wave 3; design
-// 2026-10-15 §4 row 9, §5.1, §13 b): a content read. A chat caller searches its own project by default; a named other
-// project follows the §5.2 matrix (a card where required); `project: "all"` is never carded — below Full access it is
+// Catalog family module `search` (Search: search_sessions) (unified MCP):
+// a content read. A chat caller searches its own project by default; a named other
+// project follows the matrix (a card where required); `project: "all"` is never carded — below Full access it is
 // narrowed to the projects the caller may read without one (`auto`: its workspace; below: its own project).
 import { z } from "zod";
 import type { SessionSummary } from "@orquester/api";
@@ -97,7 +97,7 @@ interface ChatSearchScope {
 }
 
 /**
- * A chat caller's search scope (§5.1, §13 b): a named project (the gate judged it), its own project by default, or
+ * A chat caller's search scope: a named project (the gate judged it), its own project by default, or
  * "all" — every project under Full access, else narrowed to its workspace (`auto`) or its own project (below), with the
  * other projects of open chats counted.
  */
@@ -114,7 +114,7 @@ async function chatSearchScope(api: DaemonApi, caller: ThreadCaller, project: st
   const ownPath = sessions.find((s) => s.id === caller.threadId)?.projectPath || caller.projectPath;
   if (project === undefined) return { searched: "own-project", projectPath: ownPath, allows: own };
   if (caller.runtimeMode === "full-access") return { searched: "all", allows: () => true };
-  // Below Full access: another project of the workspace is readable without a card from `auto` (§5.2).
+  // Below Full access: another project of the workspace is readable without a card from `auto`.
   const workspace = caller.projectPath !== "" && caller.workspace !== "" && caller.runtimeMode === "auto";
   const allows = workspace ? (s: SessionSummary) => own(s) || (caller.projectPath !== "" && projectOf(s)?.workspace === caller.workspace) : own;
   // Counted: the projects with chat tabs left out (search reads chats only).
@@ -140,7 +140,7 @@ const searchSessions = defineTool({
   async scope(args, ctx) {
     const claim: ScopeClaim = { projects: [], sessions: [], reads: "content", writes: false, causesTurnIn: [] };
     const { caller } = ctx;
-    // "all" is narrowed in run, never carded (§13 b).
+    // "all" is narrowed in run, never carded.
     if (caller.kind !== "thread" || args.project === "all") return claim;
     if (args.project === undefined) {
       if (!caller.projectPath) throw new ToolError("INVALID_ARGUMENT", "This chat belongs to no project: pass project, or \"all\".");

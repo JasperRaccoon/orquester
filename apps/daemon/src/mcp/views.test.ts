@@ -143,7 +143,7 @@ test("a turn with no answer at all ends on its last commentary, as the GUI's tim
   assert.equal(sessionDetail(chatSummary(), snapshot({ items: [message("assistant", "Fixed.", { turnId: "t1" }), message("assistant", "Checking once more.", { turnId: "t1", messageKind: "commentary" })] }), ctx).lastReply?.text, "Fixed.");
 });
 
-// ---- Final fix wave F2 (M3): one rule decides whether a plan is actionable, judged on the snapshot. ----
+// ---- One rule decides whether a plan is actionable, judged on the snapshot. ----
 
 test("plan.actionable is judged on the snapshot with the host's own rule, never on the summary flag one poll behind", () => {
   const plan = (id: string) => activity("turn.proposed.completed", { planId: id, planMarkdown: `# ${id}` });
@@ -155,7 +155,7 @@ test("plan.actionable is judged on the snapshot with the host's own rule, never 
   assert.equal(sessionDetail(chatSummary({ hasActionableProposedPlan: false }), snapshot({ items: [plan("p1")] }), ctx).plan?.actionable, true);
 });
 
-// ---- Final fix wave F2 (A): a session detail keeps within the result cap. ----
+// ---- Late fixes (A): a session detail keeps within the result cap. ----
 
 /** A roster row as the host folds it; `text` supplies its title, progress and error. */
 function rosterRow(i: number, status: string, text: (label: string) => string): never {
@@ -214,7 +214,7 @@ test("a session detail keeps within the result cap: 100 long subagents beside a 
   assert.deepEqual(keptLive, ids.slice(ids.length - keptLive.length), "the newest live rows");
 });
 
-// ---- Final fix wave F2, round 2: a plan and a reply too wide for one result are cut by bytes. ----
+// ---- A plan and a reply too wide for one result are cut by bytes. ----
 
 /** Whether `cut` is a head of `whole` ending on a code-point boundary: no lone high surrogate at its end. */
 const headOf = (cut: string, whole: string) => whole.startsWith(cut) && !/[\uD800-\uDBFF]$/.test(cut);
@@ -261,7 +261,7 @@ test("a plan and a reply of 16 384 wide characters pass the cap on their own: th
   assert.deepEqual([small.plan, small.lastReply?.text, small.lastReply?.truncated], [{ planId: "p1", markdown: "# Plan", truncated: false, actionable: true }, "Done.", false]);
 });
 
-// ---- Goals: the provider's goal on a session view and a session detail (goals §4.7). ----
+// ---- Goals: the provider's goal on a session view and a session detail. ----
 
 test("chat.goal is the summary's unfinished goal, its objective cut to 200 code points ending in \"…\"; a session without one reads null", () => {
   const long = "é".repeat(150) + "🙂".repeat(100); // 250 code points
@@ -303,7 +303,7 @@ test("goal-continuing: between two turns of a goal the provider continues by its
 test("the detail's goal is the fold's, a finished one too while the provider's last update carries it, with every fact the provider reported and nothing else; list_sessions shows only an unfinished one", () => {
   // Codex and Grok report a met goal as `complete` and keep it.
   const done = { objective: "Make the suite green", status: "complete", goalId: "g-7", rounds: 3, lastCheck: "All 412 tests pass.", tokensUsed: 120_000, tokenBudget: 500_000, elapsedMs: 754_000, setAt: stamp(0), updatedAt: stamp(9) } as const;
-  // The host drops a finished goal from the summary (goals §4.7), so nothing says it continues.
+  // The host drops a finished goal from the summary, so nothing says it continues.
   const d = sessionDetail(chatSummary({ goal: null }), snapshot({ goal: done }), ctx);
   assert.deepEqual(d.chat.goal, { objective: "Make the suite green", status: "complete", continuing: false, rounds: 3, lastCheck: "All 412 tests pass.", tokensUsed: 120_000, tokenBudget: 500_000, elapsedMs: 754_000, setAt: stamp(0), updatedAt: stamp(9) }, "the provider's own goal id is left out");
   assert.equal(d.reason, "completed");
@@ -333,7 +333,7 @@ test("a stale summary's continuing never outlives the snapshot's goal: only an a
   assert.equal(detailWith("active").chat.goal?.continuing, true);
 });
 
-test("goals §5.7: a goal an Orquester update holds reads paused, continuing and heldForUpdate — in a list and in a detail, the GUI's \"paused for update\"", () => {
+test("goals: a goal an Orquester update holds reads paused, continuing and heldForUpdate — in a list and in a detail, the GUI's \"paused for update\"", () => {
   // The host's own reading of a hold: `paused`, and continuing — its predicate needs an `active` goal otherwise.
   const held = chatSummary({ refId: "codex", goal: { objective: "Migrate the parser", status: "paused", continuing: true } });
   // The daemon wire activity when a provider continues a goal between turns.

@@ -7,7 +7,7 @@
  *
  * The envelope is shared; `agentSection` is per agent (`manifest/<agent>.ts`, each owned by that
  * agent's preparer). A launch whose manifest is missing, does not read, or names another profile,
- * revision or agent FAILS with the reason — it never falls back to Global (spec §2 anti-goals).
+ * revision or agent FAILS with the reason — it never falls back to Global.
  *
  * Statically importable from the agent host (AGENTS.md: no dynamic `import()` there): this module
  * and `manifest/*.ts` import only zod and node built-ins.

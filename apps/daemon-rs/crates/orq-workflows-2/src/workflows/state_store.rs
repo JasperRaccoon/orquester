@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/workflows/state-store.ts
 //!
 //! `<appdir>/daemon/workflow-state.json`: the runtime state that changes without an edit (schedule cursors, git trigger cursors, account
-//! cooldowns, REST ETags). Spec §3, §5.4, §6.
+//! cooldowns, REST ETags).
 //!
 //! The state is a CACHE of progress, never an authority: a bad entry is dropped by the tolerant parse, and a file that cannot be read or
 //! parsed starts the daemon with an empty state (logged, never a failure at boot). A corrupt file is moved aside first (best effort).

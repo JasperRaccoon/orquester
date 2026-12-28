@@ -1,5 +1,5 @@
 /**
- * The daemon's side of an owner's machine's stream gate (tailnet machines spec §4.5; the gate
+ * The daemon's side of an owner's machine's stream gate (the gate
  * itself is `gate.mjs`). One per own-machine device host (`hosts/box-host.ts` makes it; the iOS and
  * Android box hosts call it after their hub is up). Over the machine's box link it:
  *

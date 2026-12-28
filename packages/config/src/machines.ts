@@ -1,6 +1,6 @@
 /**
- * Machines — the owner's policy for every tailnet machine and paired bring-your-own machine
- * (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.1, §4.2, §4.8).
+ * Machines — the owner's policy for every tailnet
+ * machine and paired bring-your-own machine.
  *
  * - `machines.json` ({@link parseMachinesFile}, path helper `machinesStorePath` in `index.ts`):
  *   one record per machine id (`ts:<StableID>` or `box:<boxId>`, see `@orquester/api` `machines.ts`)
@@ -22,7 +22,7 @@ export const MACHINES_STORE_VERSION = 1;
 // ---------------------------------------------------------------------------
 
 /**
- * Who may use a machine (spec §4.1.3): `hidden` — only the owner sees it, in Settings, and
+ * Who may use a machine: `hidden` — only the owner sees it, in Settings, and
  * Orquester never connects to it; `ask` — visible to agents, every use goes through an approval
  * card; `free` — visible to agents and used without a card.
  */
@@ -34,7 +34,7 @@ export function isMachineVisibility(value: unknown): value is MachineVisibility 
 }
 
 /**
- * What a visible machine may be used for (spec §4.1.4); a capability that is off behaves like
+ * What a visible machine may be used for; a capability that is off behaves like
  * `hidden` for that purpose. `devices`: device simulators; `commands`: commands and SSH (`ssh
  * orq-<name>`, box exec); `chats`: agent chats and projects placed on it.
  */
@@ -53,15 +53,15 @@ export interface MachinePolicy {
   capabilities: MachineCapabilities;
 }
 
-/** Every newly discovered tailnet peer: hidden, with every capability off (spec §4.1.3). */
+/** Every newly discovered tailnet peer: hidden, with every capability off. */
 export const NEW_TAILNET_PEER_POLICY: Readonly<MachinePolicy> = Object.freeze({
   visibility: "hidden",
   capabilities: Object.freeze({ devices: false, commands: false, chats: false })
 });
 
 /**
- * The migration rule for a bring-your-own machine paired before machine policies existed (spec
- * §4.1.5): `ask`, with `devices` carried over from its box record's `deviceHost` flag and commands
+ * The migration rule for a bring-your-own machine paired before machine policies existed:
+ * `ask`, with `devices` carried over from its box record's `deviceHost` flag and commands
  * and chats on — so nothing changes until the owner chooses.
  */
 export function migratedByoMachinePolicy(box: { deviceHost?: boolean }): MachinePolicy {
@@ -96,7 +96,7 @@ export function resolveMachinePolicy(stored: StoredMachine | undefined, byo?: { 
 // ---------------------------------------------------------------------------
 
 /**
- * Per-machine SSH overrides for "Pair over SSH" (spec §4.2.1). Absent fields use the host's SSH
+ * Per-machine SSH overrides for "Pair over SSH". Absent fields use the host's SSH
  * setup (`~/.ssh/config`, default key `~/.ssh/id_ed25519`). `alias` names an existing
  * `~/.ssh/config` host to connect through instead of the machine's tailnet name.
  */
@@ -111,7 +111,7 @@ export const storedMachineSshSchema = z
   .passthrough();
 export type StoredMachineSsh = z.infer<typeof storedMachineSshSchema>;
 
-/** One wired NIC as `orq-agent` last reported it (box protocol `BoxNic`), for Wake-on-LAN (spec §4.8). */
+/** One wired NIC as `orq-agent` last reported it (box protocol `BoxNic`), for Wake-on-LAN. */
 export const storedWolNicSchema = z
   .object({
     /** Interface name on the machine (`enp5s0`, `Ethernet`). */

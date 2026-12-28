@@ -87,8 +87,8 @@ function atIndex(index: number, error: ToolError): ToolError {
 }
 
 /**
- * Validate every attachment, then upload them in order; nothing is uploaded unless all validate (spec §8). A path
- * attachment is opened while validating and streamed from that handle when sent (§8.3); every handle is closed on
+ * Validate every attachment, then upload them in order; nothing is uploaded unless all validate. A path
+ * attachment is opened while validating and streamed from that handle when sent; every handle is closed on
  * the way out, whether the call succeeds, fails validation or is refused by the host. Every refusal starts with
  * `attachments[<i>]` — a send-phase one too — so a caller batching several lists (answer_question) can point back.
  */

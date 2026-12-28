@@ -1,11 +1,11 @@
 /**
- * Opening a workflow run from outside the app (workflows spec §5.11): a push
+ * Opening a workflow run from outside the app: a push
  * notification's click. The service worker either messages an open window
  * (`{type: "orquester:open-workflow-run", workflowId, runId, gateId?}`) or opens
  * `/?workflow=<id>&run=<runId>[&gate=<gateId>]`; the web host hands either to
  * `requestWorkflowDeepLink`, and the mounted `WorkflowsHost` opens the tab once
- * it can — connected, and the workflow known. A gate's notification (spec
- * 2026-11-10 §6.4) names the gate too: the run opens with that gate's block
+ * it can — connected, and the workflow known. A gate's notification
+ * names the gate too: the run opens with that gate's block
  * selected.
  *
  * Everything off the wire (a URL, a message) is parsed here, strictly.

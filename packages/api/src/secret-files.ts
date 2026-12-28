@@ -1,6 +1,6 @@
 /**
- * Secret files — the built-in "Secret files" plugin (spec
- * docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md).
+ * Secret files — the built-in
+ * "Secret files" plugin.
  *
  * One **vault** per repo per workspace, identified by `(workspace, repoKey)`,
  * holds the source-of-truth copy of the repo's secret files (gitignored `.env`
@@ -34,7 +34,7 @@ export const SECRET_FILE_TEMPLATE_SUFFIXES = [".example", ".sample", ".template"
 // ---------------------------------------------------------------------------
 
 /**
- * One managed file in one clone (spec §4):
+ * One managed file in one clone:
  * - `synced` — the clone's copy is the vault's current version.
  * - `missing` — the clone never had it; the daemon copies it in (when its parent dir exists).
  * - `missing-dir` — missing, and its parent directory doesn't exist in this clone; flagged, nothing created.

@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/goal.test.ts
 //!
-//! The Claude `/goal` mirror's pure half (goals §3.1, §6.1): every text the CLI prints for `/goal`, the Stop-hook feedback and check-in
+//! The Claude `/goal` mirror's pure half: every text the CLI prints for `/goal`, the Stop-hook feedback and check-in
 //! frames, `active_goal`, the transcript's `goal_status` rows with the CLI's own restore rule, and the tracker that decides what is worth an
-//! update (§6).
+//! update.
 //!
-//! The texts are the CLI's own (Claude Code 2.1.280, read out of the installed binary for the goals spec); the conditions are invented.
+//! The texts are the CLI's own (Claude Code 2.1.280, read out of the installed binary); the conditions are invented.
 use super::*;
 use serde_json::json;
 
@@ -38,7 +38,7 @@ fn goal_status_row(attachment: Value) -> Value {
     })
 }
 
-// --- claude goal: the /goal command's own output (goals §6.1.2) ---
+// --- claude goal: the /goal command's own output ---
 
 fn read(text: &str) -> ClaudeGoalCommandOutput {
     parse_goal_command_output(text, None)
@@ -122,7 +122,7 @@ fn takes_the_text_from_the_content_or_the_tagged_source() {
     assert_eq!(text(Some(json!("not blocks")), Some(json!(42))), None);
 }
 
-// --- claude goal: Stop-hook feedback and the check-in (goals §6.1.3) ---
+// --- claude goal: Stop-hook feedback and the check-in ---
 
 fn reason(text: &str) -> Option<GoalStopHookFeedback> {
     Some(GoalStopHookFeedback { reason: text.into() })
@@ -215,7 +215,7 @@ fn reads_the_re_prompt_as_not_waiting() {
     );
 }
 
-// --- claude goal: active_goal (goals §6.1.6) ---
+// --- claude goal: active_goal ---
 
 fn ship_it(iterations: f64) -> ClaudeActiveGoal {
     ClaudeActiveGoal { condition: "ship it".into(), iterations, set_at: None, last_reason: None }
@@ -265,7 +265,7 @@ fn reads_null_as_no_goal_and_a_malformed_value_as_nothing() {
     }
 }
 
-// --- claude goal: goal_status rows and the restore rule (goals §3.1, §6.1.4-5) ---
+// --- claude goal: goal_status rows and the restore rule ---
 
 fn row(attachment: Value) -> Option<ClaudeGoalStatusRow> {
     parse_goal_status_row(&goal_status_row(attachment))
@@ -345,7 +345,7 @@ fn the_last_row_decides() {
     assert_eq!(restored(json!({ "met": false, "condition": "" })), ClaudeTranscriptGoal::None);
 }
 
-// --- claude goal: the tracker (goals §6 preamble) ---
+// --- claude goal: the tracker (preamble) ---
 
 fn active() -> AgentGoal {
     AgentGoal { rounds: Some(0.0), ..AgentGoal::new("ship it", AgentGoalStatus::Active) }

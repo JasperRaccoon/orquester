@@ -1,5 +1,5 @@
 /**
- * An owner's Windows machine running Android emulators (tailnet machines spec §4.4 item 3): a
+ * An owner's Windows machine running Android emulators: a
  * paired `windows` machine (its orq-agent reports `win32`) with Device simulators on. The shared
  * Android modules (`../../android/*`, `createAvd`) run there through the Windows executor
  * (`win32-executor.ts`); what is Windows-specific is in `win32-remote.ts`.

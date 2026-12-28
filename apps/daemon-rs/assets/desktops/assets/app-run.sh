@@ -1,5 +1,5 @@
 #!/bin/sh
-# Orquester desktop app runner (desktop spec §5.2). Runs as an `app-<appId>`
+# Orquester desktop app runner. Runs as an `app-<appId>`
 # window of the desktop's tmux service session:
 #
 #   app-run.sh <dir> <appId>

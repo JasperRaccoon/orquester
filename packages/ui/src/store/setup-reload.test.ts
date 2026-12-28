@@ -3,7 +3,7 @@
  * listed while its folder is still empty, so a typed `git clone` has no repo
  * yet. A typed clone (`followClone`) follows its git status until it shows its
  * repo, and when its setup terminal ends the workspace's project list is
- * reloaded once — the clone then lands in its repo group (spec 2026-10-18 §4).
+ * reloaded once — the clone then lands in its repo group.
  * Other setups (templates) are not followed.
  */
 

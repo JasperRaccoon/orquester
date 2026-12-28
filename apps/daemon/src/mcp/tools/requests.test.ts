@@ -43,7 +43,7 @@ const respond = requestsFamily.find((t) => t.name === "respond_to_request")!;
 /** An external caller's context (full trust), as the executor builds it for `/mcp`. */
 const external = (ctx: ToolContext): CallContext => ({ api: ctx.api, signal: ctx.signal, now: ctx.now, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
 /**
- * Spec §11: answer_question / dismiss_question / resolve_approval are respond_to_request {answers} / {dismiss: true} /
+ * answer_question / dismiss_question / resolve_approval are respond_to_request {answers} / {dismiss: true} /
  * {decision} — the ported tests call the old names through that mapping, so every one of them is a parity test.
  */
 const tool = (name: "answer_question" | "dismiss_question" | "resolve_approval" | string) => ({

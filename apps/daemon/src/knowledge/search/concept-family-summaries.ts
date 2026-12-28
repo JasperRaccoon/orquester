@@ -1,5 +1,5 @@
 /**
- * Family names and summaries (quality round 5, `KnowledgeConceptDetail.family`): a concept family
+ * Family names and summaries (`KnowledgeConceptDetail.family`): a concept family
  * (`concept-families.ts`) is asked about once per member set — the question its concepts answer
  * ("Warm-up length before the first post", 3–8 words), one or two neutral sentences, and each
  * entry's own answer across ALL its members' entries, in the shape of a concept summary

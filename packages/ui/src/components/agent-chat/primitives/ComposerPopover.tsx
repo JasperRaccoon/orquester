@@ -11,7 +11,7 @@ import { usePortalContainer } from "../../../lib/portal-container";
  * so it lives with the chat's primitives rather than in `composer/`.
  *
  * It exists rather than reusing `components/ui/Dropdown` for one structural
- * reason: §7.4's `data-composer-shortcut` convention needs the attribute on
+ * reason: the `data-composer-shortcut` convention needs the attribute on
  * the real `<button>`, and `Dropdown` renders its trigger button itself with
  * no way to pass props through. Here the caller renders the button, so a chip
  * that moves into an overflow menu keeps its token — and a menu absorbing two
@@ -240,7 +240,7 @@ export function ComposerPopover({
         return;
       }
       /*
-       * V1 §7: tab-gated like every other keyboard listener in agent-chat.
+       * tab-gated like every other keyboard listener in agent-chat.
        * A hidden tab keeps its subtree mounted, so an open popover there would
        * swallow Escape (`stopPropagation` + `preventDefault` below) and the
        * VISIBLE tab's turn would never be interrupted. The trigger lives in

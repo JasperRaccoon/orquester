@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/transfer/text-diff.ts
 //!
-//! Knowledge Graph plugin: a document body's diff for an update preview (update-from-file spec, "The comparison"): paragraphs removed and
+//! Knowledge Graph plugin: a document body's diff for an update preview: paragraphs removed and
 //! added between the copy's text and the file's, the unchanged ones collapsed to a count. Paragraphs are separated by blank lines; within a
 //! changed stretch, runs of removed and added text are kept in order. Cut at `max_chars` of removed and added text (`truncated`).
 //!

@@ -425,7 +425,7 @@ async fn an_agent_this_host_does_not_offer_is_passed_over() {
     assert!(skipped.iter().any(|s| s.agent == "claudex" && s.why == AccountSkipReason::Catalog));
 }
 
-/// Agent Profiles §5.5: a block's profileId rides the create as an unattended launch
+/// a block's profileId rides the create as an unattended launch
 #[rt::test]
 async fn a_profile_rides_the_create() {
     let sc = quiet_scenario();
@@ -440,7 +440,7 @@ fn refuse_profiles(sc: &Scenario, code: &'static str, message: &'static str) {
     *sc.host.profile_refusal.borrow_mut() = Some(Rc::new(move |_, _| Some(DaemonRefusal::new(code, message))));
 }
 
-/// Agent Profiles §5.5: a missing profile fails the run at once with a clear error (no other account or agent is tried, never Global)
+/// a missing profile fails the run at once with a clear error (no other account or agent is tried, never Global)
 #[rt::test]
 async fn a_missing_profile_fails_the_run() {
     let sc = quiet_scenario();
@@ -454,7 +454,7 @@ async fn a_missing_profile_fails_the_run() {
     assert_eq!(sc.host.sessions.borrow().len(), 0);
 }
 
-/// Agent Profiles §5.5: a profile that failed to prepare fails the run with the preparation's reason
+/// a profile that failed to prepare fails the run with the preparation's reason
 #[rt::test]
 async fn a_profile_that_failed_to_prepare_fails_the_run() {
     let sc = quiet_scenario();

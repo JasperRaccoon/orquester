@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/opencode/index.ts
 //!
-//! OpenCode 1.18's global profile (spec §3, §4.6): everything under `~/.config/opencode` plus the skills it inherits from `~/.claude/skills` and
+//! OpenCode 1.18's global profile: everything under `~/.config/opencode` plus the skills it inherits from `~/.claude/skills` and
 //! `~/.agents/skills`.
 //!
 //! | Kind | Where | Off |
@@ -13,7 +13,7 @@
 //!
 //! Config edits go through `jsonc.rs` into the file OpenCode itself writes (`config.rs`), comments kept. `plugin/orquester-status.js` is
 //! Orquester's own and locked. `opencode serve` caches its config for good, so every mutation notes that servers restart when idle (the service
-//! asks the agent host to recycle them, spec §4.8).
+//! asks the agent host to recycle them).
 pub mod config;
 pub mod jsonc;
 pub mod mcp;

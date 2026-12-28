@@ -1,11 +1,11 @@
 /**
  * The send and read paths of the conversation family's tools, ported from the pre-catalog
- * definitions' tests (spec §11: `send_message {wait, timeoutMs}` is `{reply, timeoutSeconds}`,
+ * definitions' tests (`send_message {wait, timeoutMs}` is `{reply, timeoutSeconds}`,
  * `implement_plan` is `send_message {implementPlan: true}`; `read_transcript` is the sessions
  * family's):
  * - `wait: false` is the external `reply: "none"` — unchanged: a working session is steered;
  * - `wait: true` on a turn the message steers or starts, waited on itself, is the old semantics an
- *   OLD agent host's `thread_send {wait}` keeps (spec §14.1, `legacyAlias`): the tests drive it as
+ *   OLD agent host's `thread_send {wait}` keeps (`legacyAlias`): the tests drive it as
  *   that alias's call (a chat caller whose provenance passes the text through, so the posted input
  *   is the message itself); an external `reply: "wait"` queues instead (`conversation.chat.test.ts`);
  * - a `/goal` the host runs (Codex) is the external `reply: "wait"` / `"none"` (`goalTool`).
@@ -67,7 +67,7 @@ type ToolContext = Pick<CallContext, "api" | "signal" | "now">;
 const turnOf = { interactionMode: "default" as const, provenance: (_origin: unknown, text: string) => text };
 /** An external caller (full trust), as the executor builds it for `/mcp`. */
 const external = (ctx: ToolContext): CallContext => ({ ...ctx, caller: { kind: "external" }, turn: turnOf });
-/** An old host's `thread_send {wait: true}` (spec §14.1): a chat caller in Full access, the alias's old semantics. */
+/** An old host's `thread_send {wait: true}`: a chat caller in Full access, the alias's old semantics. */
 const legacyWait = (ctx: ToolContext): CallContext => ({
   ...ctx,
   caller: { kind: "thread", threadId: "me", title: "Old host chat", projectPath: "", workspace: "", cwd: "/tmp", agentId: "claude", callId: "call-1", runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null },
@@ -161,7 +161,7 @@ test("implement_plan sends the prefixed plan in default mode; refuses without an
   await assert.rejects(tool("implement_plan").run({ sessionId: "c1", wait: false, timeoutMs: 1000 }, none.ctx), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
 });
 
-// ---- Beyond the brief: the Task 9 rulings, and the spec points (§7.4, §7.6) its code left out. ----
+// ---- The less common cases. ----
 
 test("implement_plan sends the FULL plan: a plan slimmed on the wire is read back unslimmed, never sent cut", async (t) => {
   const full = `# Plan\n${Array(700).fill("1. a step long enough to matter").join("\n")}`; // ~22 KB: over the 16 KiB wire cap
@@ -266,7 +266,7 @@ test("read_transcript accepts maxChars through 55000 with a 40000-byte default",
   assert.equal(schema.safeParse({ sessionId: "c1", maxChars: 55_001 }).success, false);
 });
 
-// ---- Fix round 1: the baseline is read right before the POST; a reply is this message's only if its turn was not over then. ----
+// ---- the baseline is read right before the POST; a reply is this message's only if its turn was not over then. ----
 
 test("send_message: the baseline is read right before the POST, so a turn that ended during the upload is not this message's", async (t) => {
   const running = chatSummary({ chatSessionStatus: "running", latestTurn: { turnId: "t2", state: "running", startedAt: stamp(2), completedAt: null } });
@@ -328,7 +328,7 @@ test("send_message refusals upload nothing; plan mode needs a known capability",
   }
 });
 
-// ---- Final wave C1: the timed stale re-check, the summary half of "over", a stamped running turn, a lagging list. ----
+// ---- the timed stale re-check, the summary half of "over", a stamped running turn, a lagging list. ----
 
 test("send_message: with no bus event at all, a stale needs-input is rechecked and the completed reply returned", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -472,7 +472,7 @@ test("send_message planMode on a degraded 200 providers body: the capability cou
   }
 });
 
-// ---- Final fix wave F2 ----
+// ---- Late fixes ----
 
 /** The thread route answering `before` until the turn is posted (answered `seq`), then `after` — with the harness's project path. */
 function threadAfterPost(h: Awaited<ReturnType<typeof harness>>, before: ThreadSnapshotPayload, after: ThreadSnapshotPayload, seq: number): void {
@@ -559,7 +559,7 @@ test("send_message: a reply too wide for one result beside a wide plan is cut by
   assert.equal(alias.session, undefined, "the alias answers the reply, not the session detail");
 });
 
-// ---- Older history (design item 3): read_transcript pages the host's thread index. ----
+// ---- Older history: read_transcript pages the host's thread index. ----
 
 /**
  * A thread of `n` started turns — each an opening message written with the idle session's null turnId and linked back
@@ -641,7 +641,7 @@ test("read_transcript: a workflow member's id, \":wf:\" and all, drills into its
 });
 
 // ---------------------------------------------------------------------------
-// Goals §5.1: a `/goal` the host runs itself (Codex) starts no turn and answers in a row
+// Goals: a `/goal` the host runs itself (Codex) starts no turn and answers in a row
 // ---------------------------------------------------------------------------
 
 const codexRegistry = { ...registry, agents: [...registry.agents, { id: "codex", kind: "agent", name: "Codex", bin: ["codex"], enabled: true, installState: "idle", chat: { adapter: "codex" } }] };
@@ -661,7 +661,7 @@ async function goalHarness(before: ThreadSnapshotPayload, after: (input: string)
   return { ...h, bodies };
 }
 
-test("goals §5.1: a Codex /goal status runs on the host — no turn wait, and the status row is the answer", async (t) => {
+test("goals: a Codex /goal status runs on the host — no turn wait, and the status row is the answer", async (t) => {
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), goalStatusRow()] })); t.after(h.close);
   const r = await goalTool.run({ sessionId: "c1", text: "  /goal status ", planMode: false, wait: true, timeoutMs: 120_000 }, h.ctx);
   assert.deepEqual(h.bodies.map(({ input, interactionMode }) => ({ input, interactionMode })), [{ input: "/goal status", interactionMode: "default" }]);
@@ -672,7 +672,7 @@ test("goals §5.1: a Codex /goal status runs on the host — no turn wait, and t
   assert.equal(r.seq, 30);
 });
 
-test("goals §5.1: a goal update answers /goal <objective>, with the rest of the same command", async (t) => {
+test("goals: a goal update answers /goal <objective>, with the rest of the same command", async (t) => {
   const cleared = activity("goal.updated", { goal: null, change: "cleared", previous: { objective: "Old goal", status: "active" } }, { summary: "Goal cleared: Old goal" });
   const set = activity("goal.updated", { goal: { objective: "Ship it", status: "active" }, change: "set" }, { summary: "Goal set: Ship it" });
   let phase = 1;
@@ -691,7 +691,7 @@ test("goals §5.1: a goal update answers /goal <objective>, with the rest of the
   assert.equal(r.answer, "Goal cleared: Old goal\nGoal set: Ship it");
 });
 
-test("goals §5.1: a failed goal command is outcome failed, and the answer says why", async (t) => {
+test("goals: a failed goal command is outcome failed, and the answer says why", async (t) => {
   const failed = activity("goal.command.failed", { detail: "codex: thread/goal/set timed out" }, { summary: "Goal command failed", tone: "error" });
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), failed] })); t.after(h.close);
   const r = await goalTool.run({ sessionId: "c1", text: "/goal pause", planMode: false, wait: true, timeoutMs: 120_000 }, h.ctx);
@@ -699,7 +699,7 @@ test("goals §5.1: a failed goal command is outcome failed, and the answer says 
   assert.equal(r.answer, "Goal command failed: codex: thread/goal/set timed out");
 });
 
-test("goals §5.1: only rows after the command's own message answer it, and a hidden progress tick never does", async (t) => {
+test("goals: only rows after the command's own message answer it, and a hidden progress tick never does", async (t) => {
   // An update that landed between the check and the post answers another command (or none).
   const achieved = activity("goal.updated", { goal: { objective: "Old", status: "complete" }, change: "achieved" }, { summary: "Goal achieved: Old" });
   const progress = activity("goal.updated", { goal: { objective: "Ship it", status: "active" }, change: "progress" }, { id: "goal-progress:c1", summary: "Goal progress" });
@@ -709,7 +709,7 @@ test("goals §5.1: only rows after the command's own message answer it, and a hi
   assert.equal(r.answer, "Goal: Ship the parser (active, 2 rounds)");
 });
 
-test("goals §5.1: a command that writes no row comes back without an answer once the wait runs out", async (t) => {
+test("goals: a command that writes no row comes back without an answer once the wait runs out", async (t) => {
   // Pausing a paused goal changes nothing, so nothing is written: the goal as it stands is in session.chat.
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input)] })); t.after(h.close);
   const r = await goalTool.run({ sessionId: "c1", text: "/goal pause", planMode: false, wait: true, timeoutMs: 120_000 }, { ...h.ctx, now: racing() });
@@ -719,7 +719,7 @@ test("goals §5.1: a command that writes no row comes back without an answer onc
   assert.equal(h.bodies.length, 1);
 });
 
-test("goals §5.1: wait:false posts a host /goal and returns sent, as for any message", async (t) => {
+test("goals: wait:false posts a host /goal and returns sent, as for any message", async (t) => {
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), goalStatusRow()] })); t.after(h.close);
   const r = await goalTool.run({ sessionId: "c1", text: "/goal clear", planMode: false, wait: false, timeoutMs: 1_000 }, h.ctx);
   assert.equal(r.outcome, "sent");
@@ -727,7 +727,7 @@ test("goals §5.1: wait:false posts a host /goal and returns sent, as for any me
   assert.equal(h.bodies.length, 1);
 });
 
-test("goals §5.1: an open request holds back every message but a /goal the host runs", async (t) => {
+test("goals: an open request holds back every message but a /goal the host runs", async (t) => {
   const asked = snapshot({ pending: { approvals: [{ requestId: "r1", requestKind: "command", createdAt: stamp(5) }], userInputs: [] } });
   const h = await goalHarness(asked, (input) => snapshot({ ...asked, items: [message("user", input), activity("goal.updated", { goal: { objective: "Ship it", status: "paused" }, change: "paused" }, { summary: "Goal paused" })] }), { hasPendingApprovals: true, chatSessionStatus: "running" });
   t.after(h.close);
@@ -743,7 +743,7 @@ test("goals §5.1: an open request holds back every message but a /goal the host
   await assert.rejects(goalTool.run({ sessionId: "c1", text: "/goal Ship it", planMode: false, wait: false, timeoutMs: 1_000 }, claude.ctx), (e: { code: string }) => e.code === "PENDING_REQUEST");
 });
 
-test("goals §5.1: a /goal whose route cannot be told — the capabilities unread — is refused, as plan mode is", async (t) => {
+test("goals: a /goal whose route cannot be told — the capabilities unread — is refused, as plan mode is", async (t) => {
   // Sent as a prompt, the host might run it as a command while the call waited on a turn that never starts.
   const blind = await goalHarness(snapshot(), () => snapshot()); t.after(blind.close);
   blind.api.on("GET", "/api/agent/providers", { status: 503, body: { code: "HOST_UNAVAILABLE", message: "down" } });
@@ -755,7 +755,7 @@ test("goals §5.1: a /goal whose route cannot be told — the capabilities unrea
   assert.equal((await goalTool.run({ sessionId: "c1", text: "hi", planMode: false, wait: false, timeoutMs: 1_000 }, blind.ctx)).outcome, "sent");
 });
 
-test("goals §5.1: a host /goal with attachments is refused before anything is uploaded or posted", async (t) => {
+test("goals: a host /goal with attachments is refused before anything is uploaded or posted", async (t) => {
   const h = await goalHarness(snapshot(), () => snapshot()); t.after(h.close);
   await assert.rejects(
     goalTool.run({ sessionId: "c1", text: "/goal Ship it", attachments: [{ name: "a.png", base64: Buffer.from("png").toString("base64") }], planMode: false, wait: false, timeoutMs: 1_000 }, h.ctx),
@@ -765,7 +765,7 @@ test("goals §5.1: a host /goal with attachments is refused before anything is u
   assert.equal(h.bodies.length, 0);
 });
 
-test("goals §5.1: on Claude a /goal is an ordinary prompt, waited on as a turn", async (t) => {
+test("goals: on Claude a /goal is an ordinary prompt, waited on as a turn", async (t) => {
   const h = await harness(); t.after(h.close);
   const after = snapshot({ turns: [turn(), turn({ turnId: "t2", turnCount: 2, requestedAt: stamp(2), startedAt: stamp(2), completedAt: stamp(3) })], items: [message("user", "/goal Ship it", { turnId: "t2" }), message("assistant", "Goal set: Ship it", { turnId: "t2" })] });
   let posted = false;
@@ -781,7 +781,7 @@ test("goals §5.1: on Claude a /goal is an ordinary prompt, waited on as a turn"
   assert.equal(r.answer, undefined);
 });
 
-test("goals §5.1: the answer window runs from when the session is up — a cold session's start never eats it", async (t) => {
+test("goals: the answer window runs from when the session is up — a cold session's start never eats it", async (t) => {
   // After stop_session the host starts the session before it runs the command: 20 s of that are not the answer's wait.
   let phase: "starting" | "answered" = "starting";
   const statusRow = goalStatusRow();
@@ -804,7 +804,7 @@ test("goals §5.1: the answer window runs from when the session is up — a cold
   assert.equal(r.answer, "Goal: Ship the parser (active, 2 rounds)");
 });
 
-test("goals §5.1: a pause of a paused goal, or a resume of an active one, waits a settle's worth, not the whole window", async (t) => {
+test("goals: a pause of a paused goal, or a resume of an active one, waits a settle's worth, not the whole window", async (t) => {
   const run = async (text: string, status: "active" | "paused") => {
     const checked = snapshot({ goal: { objective: "Ship it", status, updatedAt: stamp(3) } });
     const h = await goalHarness(checked, (input) => snapshot({ ...checked, items: [message("user", input)] }));
@@ -832,7 +832,7 @@ test("goals §5.1: a pause of a paused goal, or a resume of an active one, waits
   assert.equal((await live.p).outcome, "goal");
 });
 
-test("goals §5.1: an answer is cut by bytes, and says so, so the result keeps its cap", async (t) => {
+test("goals: an answer is cut by bytes, and says so, so the result keeps its cap", async (t) => {
   // A status quoting a 4 000-character objective in three-byte characters, and a detail beside it.
   const huge = activity("goal.status", {}, { summary: `Goal: ${"語".repeat(20_000)}` });
   const h = await goalHarness(snapshot(), (input) => snapshot({ items: [message("user", input), huge] })); t.after(h.close);
@@ -844,7 +844,7 @@ test("goals §5.1: an answer is cut by bytes, and says so, so the result keeps i
   assert.ok(resultBytes(r) <= 60_000);
 });
 
-test("goals §5.7: a deploy's hold row is no answer: /goal status settles on its own status row", async (t) => {
+test("goals: a deploy's hold row is no answer: /goal status settles on its own status row", async (t) => {
   // The host writes one `goal.status` row when it holds a goal for a deploy; it can land between the command and
   // its answer.
   const held = activity("goal.status", { heldForUpdate: true }, { summary: "Goal paused for an Orquester update. It resumes by itself once the agent host has restarted." });

@@ -10,7 +10,7 @@ export {
 export { connectionRefusal } from "./canvas/connection";
 export type { AddMenuRequest } from "./canvas/canvas-context";
 export { WorkflowRunsMode } from "./RunsMode";
-// The phone layout (workflows spec §7.4)
+// The phone layout
 export { StepsView, type StepsViewProps } from "./steps/StepsView";
 export {
   deriveSteps,

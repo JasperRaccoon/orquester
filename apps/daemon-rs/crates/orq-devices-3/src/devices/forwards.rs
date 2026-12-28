@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/forwards.ts: port forwards from a leased device to its chat's project (tailnet machines spec
-//! 2026-11-22 §4.6): Metro and other dev servers reach simulators on the owner's machines.
+//! Port of apps/daemon/src/devices/forwards.ts: port forwards from a leased device to its chat's project:
+//! Metro and other dev servers reach simulators on the owner's machines.
 //!
 //! - **Where things run.** The device runs on its host's machine (this host, or a box: a rented one or the owner's paired machine);
 //!   the project on the daemon host or in its project box ([`DeviceForwardLink::project_machine`]).

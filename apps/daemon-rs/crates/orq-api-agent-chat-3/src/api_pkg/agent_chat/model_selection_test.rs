@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/model-selection.test.ts
 //!
-//! The picker's model/default contracts (unified MCP design 2026-10-15 §4.1, D-20, D-23).
+//! The picker's model/default contracts.
 use super::*;
 use rt::json::{from_value, to_value};
 use serde_json::json;
@@ -78,7 +78,7 @@ fn the_fixtures_picker_view_exactly() {
     );
 }
 
-/// a legacy model is never the default, but one named explicitly is honoured (D-23)
+/// a legacy model is never the default, but one named explicitly is honoured
 #[test]
 fn a_legacy_model_is_never_the_default_but_one_named_explicitly_is_honoured() {
     let named = ModelSelection { model: "claude-3".into(), ..Default::default() };

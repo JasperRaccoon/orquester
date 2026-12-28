@@ -1,5 +1,5 @@
 // concept-families.json — the names and neutral summaries an LLM wrote of concept families
-// (Knowledge Graph plugin, quality round 5: `apps/daemon/src/knowledge/search/concept-family-summaries.ts`).
+// (Knowledge Graph plugin: `apps/daemon/src/knowledge/search/concept-family-summaries.ts`).
 // One record per family (`familyId`): its member concepts (`concepts`, the graph's ids after the
 // merge overlay), every entry the family's text was written from with its content hash (`members`;
 // `hash` = a hash of the concepts and members, so a family is named again only when it or its

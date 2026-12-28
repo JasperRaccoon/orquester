@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/secret-text.ts
 //!
-//! Keeping secret values out of the agent block's persisted state (spec §5.7, §5.8).
+//! Keeping secret values out of the agent block's persisted state.
 //!
 //! An agent block's prompt may carry `{{ secrets.X }}`, and the block persists what it is about to send (its template, its prompt, the pending
 //! input, the command body) in its `WaitingOn` BEFORE the POST, so a restart re-sends the same text, and `WaitingOn` lands in `run.json`

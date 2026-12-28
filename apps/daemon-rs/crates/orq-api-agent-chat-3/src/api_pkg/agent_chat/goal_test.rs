@@ -215,7 +215,7 @@ fn anything_that_is_not_a_record_is_no_payload() {
     }
 }
 
-// --- goalActivitySummary (§4.3) ---
+// --- goalActivitySummary ---
 
 /// a truncated goal summary never splits a surrogate pair
 #[test]
@@ -307,7 +307,7 @@ fn a_thread_goal_without_a_string_updated_at_or_whose_goal_does_not_parse_is_non
     }
 }
 
-// --- The typed command (§5.1) and the capability block (§4.5) ---
+// --- The typed command and the capability block ---
 
 /// isGoalCommandText is `/goal` then whitespace or nothing, in any case, after trimming
 #[test]

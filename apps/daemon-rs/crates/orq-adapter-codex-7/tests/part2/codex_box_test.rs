@@ -58,7 +58,7 @@ async fn codex_in_a_box() {
     write_login_shell(&home);
     let appdir = temp_dir("codex-box-appdir-");
     // The box's `codex`: a peer answering every request with fixture 01's recorded frames; the login and the refresh request it raises right after are
-    // the frames the spikes doc records (spike 2: `{type: "chatgptAuthTokens"}`, then `{reason: "unauthorized", previousAccountId}`).
+    // as recorded live (`{type: "chatgptAuthTokens"}`, then `{reason: "unauthorized", previousAccountId}`).
     let results = IndexMap::from([
         ("account/login/start".to_owned(), json!({ "type": "chatgptAuthTokens" })),
         ("thread/turns/list".to_owned(), json!({ "data": [], "nextCursor": null })),

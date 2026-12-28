@@ -1,5 +1,5 @@
 /**
- * The Android SDK under `androidSdkDir` (devices spec §5): Google's cmdline-tools archive (pinned
+ * The Android SDK under `androidSdkDir`: Google's cmdline-tools archive (pinned
  * URL and SHA-256), the licences (`sdkmanager --licenses`, answered yes: the owner's Install click
  * is the acceptance), then `platform-tools`, `emulator` and the API 35 system image; and one AVD per
  * profile under `androidAvdDir` (`avdmanager create avd`, then the tuned `config.ini`). Files and
@@ -17,7 +17,7 @@ import { type ExecFn, lastLine } from "../android/exec.ts";
 import { type DeviceExecutor, LOCAL_EXECUTOR } from "../android/executor.ts";
 import type { DownloadFn, PinnedDownload } from "./download.ts";
 
-/** cmdline-tools 15859902 (rev 22.0), the build the spike measured; SHA-256 of Google's archive. */
+/** cmdline-tools 15859902 (rev 22.0), the build that was measured; SHA-256 of Google's archive. */
 export const CMDLINE_TOOLS: PinnedDownload & { revision: string } = {
   url: "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip",
   sha256: "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583",

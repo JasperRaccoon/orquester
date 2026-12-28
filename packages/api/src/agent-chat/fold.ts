@@ -1,7 +1,7 @@
 /**
- * Agent chat — the shared thread fold (spec §5.1).
+ * Agent chat — the shared thread fold.
  *
- * The host projects `meta.json` and the §6.3 snapshot with this, and the
+ * The host projects `meta.json` and the snapshot with this, and the
  * client applies the same reducer to stream frames, so there is exactly one
  * definition of "what the thread looks like after these events".
  *
@@ -9,7 +9,7 @@
  * (the thread arms, `retainThreadActivities`, `retainThreadMessagesAfterRevert`
  * and the `thread.session-set` turn settlement).
  *
- * Rules (§5.1), restated here because both callers depend on them:
+ * Rules, restated here because both callers depend on them:
  * - a `thread.message-sent` with `streaming: true` **appends** its text to the
  *   existing id; with `streaming: false`, empty text keeps the accumulated
  *   body and non-empty text replaces it;
@@ -22,11 +22,11 @@
  *   regardless of age, and the opening row of the most recently active work
  *   still running ({@link OPEN_WORK_RETENTION_LIMIT}) — in BATCHES: a class
  *   grows past its limit by its slack before one pass cuts every class back to
- *   its limit (design `2026-09-23-fold-performance-design.md`, B);
- * - a revert (§5.5) keeps the first `turnCount` STARTED turns, by turn ORDER
+ *   its limit;
+ * - a revert keeps the first `turnCount` STARTED turns, by turn ORDER
  *   (`turns.ts`) — the checkpoint list decides only for a log that recorded no
  *   started turn at all, the legacy fallback;
- * - the thread's goal is the last `goal.updated` row that parses (goals §4.4),
+ * - the thread's goal is the last `goal.updated` row that parses,
  *   and neither retention nor a revert touches it;
  * - a malformed line truncates the fold at that point rather than discarding
  *   the file (the reader's job — this fold only ever sees decoded events).
@@ -36,8 +36,8 @@
  * identity, so every unchanged array, item and sub-model keeps its reference
  * and `applyDomainEvent` returns `state` itself when nothing moved.
  *
- * **What the fold derives to go fast lives beside the state, never on it**
- * (design A1/A2): the id → position index, the retention counters and the
+ * **What the fold derives to go fast lives beside the state, never on it**:
+ * the id → position index, the retention counters and the
  * roster engine are kept per state in a module-level `WeakMap`, built from the
  * arrays the first time a state without them is folded onto (a snapshot, a
  * deserialized file, a hand-built test state), and never mutated once a state
@@ -81,7 +81,7 @@ import { REQUEST_ACTIVITY_KINDS } from "./pending.ts";
 import { applySessionStatusToTurn, isSettledTurnState } from "./turn-state.ts";
 import { startedTurns } from "./turns.ts";
 
-/** §5.1: the fold retains this many activities per thread. */
+/** The fold retains this many activities per thread. */
 export const ACTIVITY_RETENTION_LIMIT = 500;
 /**
  * Rows an agent owns (`agentId` set: a subagent's own tool calls, a shell's
@@ -96,18 +96,18 @@ export const ACTIVITY_RETENTION_LIMIT = 500;
 export const AGENT_ACTIVITY_RETENTION_LIMIT = 200;
 /** Across every agent, so a thousand short-lived shells still bound memory. */
 export const AGENT_ACTIVITY_TOTAL_LIMIT = 2_000;
-/** §5.1 (T3 `projector.ts:59-60`): message and checkpoint retention. */
+/** (T3 `projector.ts:59-60`): message and checkpoint retention. */
 export const MESSAGE_RETENTION_LIMIT = 2_000;
 export const CHECKPOINT_RETENTION_LIMIT = 500;
 
 /**
- * Batch retention (design `2026-09-23-fold-performance-design.md`). A class is
- * trimmed back to its limit only once it holds more than its limit PLUS its
- * slack in rows retention may drop — so the expensive trim runs once per
- * slack's worth of rows instead of on every append, and the window measures
- * between the limit and limit + slack (exempt rows aside) between trims.
- * The limits above are what a trim cuts back to; these are how far past them
- * a class may grow first.
+ * Batch retention. A class is trimmed back to its limit only once
+ * it holds more than its limit PLUS its slack in rows retention
+ * may drop — so the expensive trim runs once per slack's worth of
+ * rows instead of on every append, and the window measures
+ * between the limit and limit + slack (exempt rows aside) between
+ * trims. The limits above are what a trim cuts back to; these are
+ * how far past them a class may grow first.
  */
 export const ACTIVITY_RETENTION_SLACK = 50;
 export const AGENT_ACTIVITY_RETENTION_SLACK = 50;
@@ -176,19 +176,19 @@ export interface ThreadFoldState {
   items: ThreadItem[];
   /**
    * The activity subset of {@link items}, same objects, same order. Kept
-   * beside `items` because both derivations (§5.1 pending, §7.6 roster) and
+   * beside `items` because both derivations (pending, roster) and
    * the retention window are activity-only, and walking a 2 500-row
    * interleaved list per append is the one thing this fold cannot afford.
    */
   activities: ThreadActivityItem[];
   turns: Turn[];
   checkpoints: Checkpoint[];
-  /** Derived from the activity fold, never stored separately (§5.1). */
+  /** Derived from the activity fold, never stored separately. */
   pending: PendingRequests;
   roster: RuntimeSubagent[];
   /**
-   * The provider's goal as the last `goal.updated` row that parsed left it
-   * (goals §4.4), `null` when the thread has none. The provider's state, not
+   * The provider's goal as the last `goal.updated` row that parsed left it,
+   * `null` when the thread has none. The provider's state, not
    * the conversation's: retention and a revert never touch it, and the
    * provider's next update corrects it. Optional so a state built by an older
    * constructor still folds; `undefined` reads as `null`.
@@ -199,8 +199,8 @@ export interface ThreadFoldState {
   /**
    * When each tombstoned request was resolved, so a tombstone can be applied
    * in order: it closes the request that PRECEDES it, while a request stamped
-   * later is a different one and opens fresh (a provider may recycle an id —
-   * E2E R2-1). Optional so a state built by an older constructor still folds;
+   * later is a different one and opens fresh (a provider may recycle an id).
+   * Optional so a state built by an older constructor still folds;
    * without a stamp the tombstone closes unconditionally, as it used to.
    */
   closedRequestAt?: Map<string, string>;
@@ -259,19 +259,19 @@ export function createEmptyThreadState(): ThreadFoldState {
 /**
  * A session is live while a provider process is attached to it. `idle` means
  * "no session yet", so it is NOT live — orphaned background work must not read
- * as working (§7.6). The roster's session-death pass reads it, and so does a
+ * as working. The roster's session-death pass reads it, and so does a
  * message's liveness (`message-liveness.ts`): no process, no stream.
  */
 export function isSessionLive(status: ThreadSessionStatus | undefined): boolean {
   return status === "starting" || status === "ready" || status === "running";
 }
 
-/** The kinds whose arrival can change the pending set (§5.1 tombstones). */
+/** The kinds whose arrival can change the pending set (tombstones). */
 function touchesPending(activityKind: string): boolean {
   return REQUEST_ACTIVITY_KINDS.has(activityKind);
 }
 
-/** The kinds the roster fold reads (§7.6). */
+/** The kinds the roster fold reads. */
 function touchesRoster(activityKind: string): boolean {
   return (
     activityKind === "task.started" ||
@@ -289,18 +289,18 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * The retention window (§5.1): the last {@link ACTIVITY_RETENTION_LIMIT}
+ * The retention window: the last {@link ACTIVITY_RETENTION_LIMIT}
  * activities, plus every unresolved async question regardless of age, so a
  * chatty turn cannot scroll a still-open question out of the pending set.
  *
  * Every rule at its EXACT limit: batch retention changes when this runs (the
- * trigger, {@link retentionTriggered}), never what it drops (design B).
+ * trigger, {@link retentionTriggered}), never what it drops.
  *
  * A compaction marker — {@link isCompactionActivity}, the one rule
  * `compaction.ts` shares with the UI, the MCP and the thread index — is exempt
- * from the parent window (§4.6.5, §7.3). It is structure, not chatter: it is
+ * from the parent window. It is structure, not chatter: it is
  * where the provider's memory of the conversation begins, which "rewind to
- * here" reads to withhold the messages before it (§5.5) and the timeline
+ * here" reads to withhold the messages before it and the timeline
  * reads to draw the divider. There is one per compaction, so keeping them all
  * costs nothing — and a 500-row window on a busy thread evicted the marker
  * within minutes, after which every pre-compaction message was offered for a
@@ -390,7 +390,7 @@ function activitiesToDrop(activities: readonly ThreadActivityItem[]): Set<Thread
       survivingAgentRows.length,
       OPEN_WORK_TOTAL_RETENTION_LIMIT
     );
-    // A plain code-point comparison, not `localeCompare` (design B): ISO-8601
+    // A plain code-point comparison, not `localeCompare`: ISO-8601
     // stamps order lexicographically, ICU collation is the slow way to learn
     // that, and `sort` is stable, so ties keep the order built above.
     survivingAgentRows.sort((left, right) =>
@@ -488,7 +488,7 @@ function ownerOf(activity: ThreadActivityItem): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Batch retention (design `2026-09-23-fold-performance-design.md`, B)
+// Batch retention
 // ---------------------------------------------------------------------------
 
 /**
@@ -554,7 +554,7 @@ const PARENT_CLASS: unique symbol = Symbol("parent");
  * ({@link OPEN_WORK_RETENTION_LIMIT}), for the same reason. Worst case — more
  * than a slack's worth of open questions and kept openings together in the old
  * part of the window (the openings are at most 16) — the trim runs without
- * dropping them: time, never correctness (design B).
+ * dropping them: time, never correctness.
  */
 type RetentionClass = typeof PARENT_CLASS | string | null;
 
@@ -664,7 +664,7 @@ function countsWithout(counts: RetentionCounts, dropped: readonly ThreadItem[]):
 }
 
 /**
- * The trigger (design B), evaluated after every step that changed the window:
+ * The trigger, evaluated after every step that changed the window:
  * more messages than their limit plus slack, or — past today's gate
  * (`activities.length > ACTIVITY_RETENTION_LIMIT`, which is what keeps a
  * history page of ≤ 400 activities lossless) — an activity class holding more
@@ -695,7 +695,7 @@ function retentionTriggered(
 }
 
 // ---------------------------------------------------------------------------
-// Per-state caches (design A1/A2)
+// Per-state caches
 // ---------------------------------------------------------------------------
 
 /**
@@ -768,7 +768,7 @@ interface FoldCaches {
   readonly index: PositionIndex;
   readonly counts: RetentionCounts;
   /**
-   * The incremental roster (design A4), standing for `activities`. `null`
+   * The incremental roster, standing for `activities`. `null`
    * until a step first derives a roster, and again after a change it cannot
    * take incrementally (a trim, a revert, a replacement the engine refuses):
    * the next derive builds it from the list, which is the same roster by the
@@ -847,7 +847,7 @@ function checkpointKey(turnId: string | null, turnCount: number): string {
   return turnId !== null ? `t:${turnId}` : `n:${turnCount}`;
 }
 
-/** A `missing` placeholder never clobbers a captured `ready` checkpoint (§5.4). */
+/** A `missing` placeholder never clobbers a captured `ready` checkpoint. */
 function foldCheckpoint(checkpoints: Checkpoint[], next: Checkpoint): Checkpoint[] {
   const key = checkpointKey(next.turnId, next.checkpointTurnCount);
   const existing = checkpoints.find(
@@ -879,7 +879,7 @@ interface RevertPromptClaims {
 }
 
 /**
- * The §5.5 message passes, by turn ORDER. The first keeps a message whose
+ * The message passes, by turn ORDER. The first keeps a message whose
  * `turnId` is retained, and a turn-less one a retained turn names as its
  * `userMessageId`. The second pass: a revert must never leave the thread
  * showing fewer turns than it reverted to, so up to `turnCount` user messages
@@ -968,7 +968,7 @@ type Mutation = {
   rederivePending?: boolean;
   /** Re-derive `roster` from the (possibly new) activity list. */
   rederiveRoster?: boolean;
-  /** The goal after this event (goals §4.4); `undefined` means unchanged. */
+  /** The goal after this event; `undefined` means unchanged. */
   goal?: ThreadGoal | null;
   /** {@link ThreadFoldState.answeredApprovals} after this event; `undefined` means unchanged. */
   answeredApprovals?: Map<string, string>;
@@ -979,13 +979,13 @@ type Mutation = {
 /**
  * Apply one persisted event. Pure with respect to `event`, and returns `state`
  * unchanged (same reference) when the event changes nothing, so the client's
- * memoised row layers can take their fast path (§7.2).
+ * memoised row layers can take their fast path.
  *
  * Events with `seq <= state.seq` are dropped — that is what makes the
- * overlapping snapshot/replay/live windows of §6.6 safe.
+ * overlapping snapshot/replay/live windows of safe.
  *
  * An event whose `type` this build does not know folds to a no-op and still
- * advances `seq` (§8): the log outlives a rollback, so a newer host's event
+ * advances `seq`: the log outlives a rollback, so a newer host's event
  * type must be inert here, never fatal and never a reason to stop folding.
  */
 export function applyDomainEvent(
@@ -1039,7 +1039,7 @@ function commit(
   // has nothing to do with either, so a drop is its own re-derive trigger —
   // gating only on the INCOMING row's kind left `pending`/`roster` pointing at
   // rows the fold no longer holds until some later event happened to touch
-  // them (R5 #18).
+  // them.
   let retentionDropped = false;
   let dropped: ThreadItem[] = [];
   let evicted = state.evicted;
@@ -1048,7 +1048,7 @@ function commit(
       mutation.change.kind === "rebuilt"
         ? buildCaches(items, activities)
         : cachesAfterChange(cachesOf(state), mutation.change, items);
-    // Batch retention (design B): nothing is trimmed until a class holds more
+    // Batch retention: nothing is trimmed until a class holds more
     // than its limit plus its slack, and then every class is cut back to its
     // limit at once.
     if (retentionTriggered(items, activities, caches.counts, messageRetention)) {
@@ -1078,7 +1078,7 @@ function commit(
 
   // The tombstone set is updated BEFORE pending is derived from it: a
   // `*.resolved` row must close its request in the same step it arrives, and
-  // it must keep closing it after retention drops it (§5.1).
+  // it must keep closing it after retention drops it.
   const closed =
     mutation.rederivePending === true
       ? closedIdsFrom(
@@ -1097,7 +1097,7 @@ function commit(
   // Re-derived exactly when it always was — a task row, a session-liveness
   // change, a dropped activity — and otherwise kept by identity. What changed
   // is the cost: the engine carries each task's fold from step to step, so a
-  // task row no longer refolds the whole list (design A4).
+  // task row no longer refolds the whole list.
   let roster = state.roster;
   if (mutation.rederiveRoster === true || sessionLiveChanged || retentionDropped) {
     const current = caches ?? cachesOf(state);
@@ -1106,7 +1106,7 @@ function commit(
     caches = engine === current.roster ? current : { ...current, roster: engine };
   }
 
-  // Only a `goal.updated` row moves the goal (goals §4.4); every other step —
+  // Only a `goal.updated` row moves the goal; every other step —
   // a trim and a revert included — carries it by identity, and a state built
   // before goals keeps none until a goal row lands.
   const goal = mutation.goal !== undefined ? mutation.goal : state.goal;
@@ -1253,19 +1253,19 @@ const NO_DROPPED: readonly ThreadItem[] = [];
  * returned `state`, in list order — empty when it dropped none, and for any
  * state that was not produced by a trimming step. The client keeps these when
  * it has older history pages loaded, so the rows between the pages and the
- * window never vanish from the screen (design 2026-09-23 fold performance).
+ * window never vanish from the screen.
  */
 export function itemsDroppedByRetention(state: ThreadFoldState): readonly ThreadItem[] {
   return droppedByStep.get(state) ?? NO_DROPPED;
 }
 
 /**
- * The tombstone set (§5.1), with the stamp that makes it order-aware.
+ * The tombstone set, with the stamp that makes it order-aware.
  *
  * Ids accumulate and never shrink, including across a revert, so a request
- * whose closing row has aged out of the retention window stays closed (R5 #4).
+ * whose closing row has aged out of the retention window stays closed.
  * The stamp is what keeps that from swallowing a *newer* request that happens
- * to reuse the id (E2E R2-1): the tombstone closes rows at or before the
+ * to reuse the id: the tombstone closes rows at or before the
  * resolution it records, and a row stamped later opens as its own request.
  */
 function closedIdsFrom(
@@ -1328,7 +1328,7 @@ function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
         createdAt: event.occurredAt,
         updatedAt: event.occurredAt
       };
-      // Lineage (spec 2026-10-14 §6) is additive: one that does not read is
+      // Lineage is additive: one that does not read is
       // no lineage, never an unreadable thread.
       const lineage = parseThreadLineage(payload.lineage);
       if (lineage !== undefined) head.lineage = lineage;
@@ -1355,7 +1355,7 @@ function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
         ...state.head,
         ...(title !== undefined ? { title } : {}),
         ...(modelSelection !== undefined ? { modelSelection } : {}),
-        // §3.4's account switch. Field-wise: a rename must not clear the
+        // The account switch. Field-wise: a rename must not clear the
         // identity, and an identity change must not clear the title.
         ...(accountId !== undefined ? { accountId } : {}),
         ...(home !== undefined ? { home } : {}),
@@ -1397,7 +1397,7 @@ function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
       return { deleted: true };
 
     // Commands that record intent and project nothing of their own: the
-    // provider's answer arrives as an activity (§5.1), and an interrupt
+    // provider's answer arrives as an activity, and an interrupt
     // settles its turn through `thread.session-set`. An approval's answer is
     // remembered until that activity lands (`answeredApprovals`).
     case "thread.approval-response-requested":
@@ -1413,7 +1413,7 @@ function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
     default:
       // Unreachable for the closed union — `event` is `never` here, which is
       // the compiler proving every arm above is handled. It IS reachable at
-      // runtime: §8 puts the thread log outside every rollback, so a log may
+      // runtime: The thread log is outside every rollback, so a log may
       // hold an event type a NEWER host wrote. Such an event folds to a no-op
       // and still advances the sequence, rather than truncating the thread.
       void (event as never);
@@ -1488,8 +1488,8 @@ function reduceMessageSent(
 }
 
 /**
- * The turn's `assistantMessageId` is what "rewind to here" (§5.5) and the
- * §5.4 diff card anchor on. First assistant message of the turn wins; a
+ * The turn's `assistantMessageId` is what "rewind to here" and the
+ * diff card anchor on. First assistant message of the turn wins; a
  * checkpoint may overwrite it with the provider's own answer.
  */
 function stampAssistantMessage(turns: Turn[], message: MessageStamp): Turn[] {
@@ -1518,7 +1518,7 @@ function reduceSessionSet(
   // stop) must not erase what the start recorded. It did: the block was
   // replaced whole, the head lost its cursor, and the next host to start the
   // session — after a deploy's drain-restart — opened a FRESH provider
-  // session with no memory of the conversation (2026-09-22, thread
+  // session with no memory of the conversation (thread
   // c8979f6a). Only an explicit new value replaces the old one.
   const previous = state.head?.session;
   const incoming = event.payload.session;
@@ -1544,7 +1544,7 @@ function sessionSetTurns(
   event: Extract<DomainEvent, { type: "thread.session-set" }>
 ): Turn[] {
   const session = event.payload.session;
-  // The provider's final numbers for the turn this event settles (E10). They
+  // The provider's final numbers for the turn this event settles. They
   // are stamped BEFORE settlement so `applySessionStatusToTurn`'s
   // already-settled short-circuit cannot drop them, and only onto the named
   // turn while it is still unsettled — a replayed terminal event never
@@ -1575,7 +1575,7 @@ function sessionSetTurns(
     return adoptActiveTurn(turns, session.activeTurnId, event.occurredAt);
   }
   // Leaving `running` is the turn-end signal: settle every unsettled turn so
-  // a duration reflects the whole turn (§5.1). Only the trailing run of
+  // a duration reflects the whole turn. Only the trailing run of
   // unsettled turns can exist, but walking them all is what keeps a lost
   // `turn.started` from stranding a pending row forever.
   let changed = false;
@@ -1589,7 +1589,7 @@ function sessionSetTurns(
 
 /**
  * Bind the provider's own turn id to the row the `/turn` command opened. The
- * turn id is the provider's, never host-minted (§5.1), so a pending row adopts
+ * turn id is the provider's, never host-minted, so a pending row adopts
  * the first id the session reports while it is still unsettled.
  */
 function adoptActiveTurn(turns: Turn[], activeTurnId: string, at: string): Turn[] {
@@ -1683,7 +1683,7 @@ function reduceActivityAppended(
 const NO_GOAL_CHANGE: Pick<Mutation, "goal"> = {};
 
 /**
- * Goals §4.4: a `goal.updated` row whose payload parses sets the thread's
+ * A `goal.updated` row whose payload parses sets the thread's
  * goal — `null` included — stamped with the row's own `updatedAt`. Any other
  * row, and one that does not parse, leaves it alone; either way the row itself
  * is appended as usual. The row alone decides: O(1), never a walk of the
@@ -1735,7 +1735,7 @@ function reduceTurnDiffCompleted(
   };
   const checkpoints = foldCheckpoint(state.checkpoints, checkpoint);
   if (checkpoints === state.checkpoints) {
-    // Refused (§5.4): nothing moves, the turns included.
+    // Refused: nothing moves, the turns included.
     return { turnContext: { checkpointRefused: true } };
   }
 
@@ -1749,7 +1749,7 @@ function reduceTurnDiffCompleted(
 
 /**
  * The turn arm of `thread.turn-diff-completed`. The turn keeps its own
- * settlement (session status decides that, §5.1); the checkpoint only stamps
+ * settlement (session status decides that); the checkpoint only stamps
  * the turn count and the anchor message.
  */
 function checkpointTurns(turns: Turn[], payload: ThreadTurnDiffCompletedPayload): Turn[] {
@@ -1775,7 +1775,7 @@ function checkpointTurns(turns: Turn[], payload: ThreadTurnDiffCompletedPayload)
 }
 
 /**
- * §5.5 truncation, by turn ORDER. `turnCount` is the number of STARTED turns
+ * Truncation, by turn ORDER. `turnCount` is the number of STARTED turns
  * kept (`startedTurns`, `turns.ts`): their ids are the retained set, and every
  * message, activity, turn row and checkpoint follows its `turnId` — never a
  * timestamp. A turn-less prompt follows the turn that names it as its
@@ -1854,7 +1854,7 @@ function reduceReverted(
   };
 }
 
-/** What a rewind to `target` started turns keeps (§5.5). */
+/** What a rewind to `target` started turns keeps. */
 interface RevertPlan {
   retainedTurnIds: ReadonlySet<string>;
   checkpoints: Checkpoint[];
@@ -1905,7 +1905,7 @@ function planRevert(
   let keptTurns = turns.filter(
     (turn) => turn.turnId !== null && retainedTurnIds.has(turn.turnId)
   );
-  // `latestTurn` is recomputed from the last surviving checkpoint (§5.5): if
+  // `latestTurn` is recomputed from the last surviving checkpoint: if
   // that checkpoint has no turn row left, synthesise one so every ambient
   // surface still reads a settled turn rather than nothing. Only the legacy
   // fallback gets here — a retained turn always keeps its own row — and a row
@@ -1958,7 +1958,7 @@ interface TurnEventContext {
   readonly message?: MessageStamp;
   /**
    * The checkpoint fold refused the capture (a `missing` placeholder never
-   * clobbers a `ready` one, §5.4), so no turn moves either.
+   * clobbers a `ready` one), so no turn moves either.
    */
   readonly checkpointRefused?: boolean;
   /** The checkpoints before a rewind: the legacy fallback and the latest-turn synthesis read them. */
@@ -2003,7 +2003,7 @@ function turnsAfterEvent(turns: Turn[], event: DomainEvent, context: TurnEventCo
     default:
       // As in `reduce`: `never` for the closed union, so a new event type must
       // decide here whether it moves a turn; inert at runtime for a type a
-      // newer host wrote (§8).
+      // newer host wrote.
       void (event as never);
       return turns;
   }
@@ -2013,7 +2013,7 @@ function turnsAfterEvent(turns: Turn[], event: DomainEvent, context: TurnEventCo
  * The turn arm of `thread.turn-start-requested`: the row the request opens.
  * A turn replayed from the provider's transcript arrives already over, and
  * must never be settled from session status the way a live turn is — that
- * would settle whatever turn is actually running (E6).
+ * would settle whatever turn is actually running.
  */
 function requestedTurn(
   event: Extract<DomainEvent, { type: "thread.turn-start-requested" }>,
@@ -2021,7 +2021,7 @@ function requestedTurn(
 ): Turn {
   const payload = event.payload;
   const settled = payload.settled;
-  // Read like every persisted field: a value that does not parse is no exchange (§8.4).
+  // Read like every persisted field: a value that does not parse is no exchange.
   const causedBy = parseCausedBy(payload.causedBy);
   return {
     turnId: payload.turnId,
@@ -2071,10 +2071,10 @@ export function foldThread(events: Iterable<DomainEvent>): ThreadFoldState {
 /**
  * The turn-only reducer: the change {@link applyDomainEvent} makes to `turns`
  * for `event`, from `turns` and `event` alone — the fold's own turn arms, not
- * a copy of them. The thread index numbers turns with it (design
- * `2026-09-23-thread-index-and-lazy-boot-design.md`): ids, order, state,
- * timestamps and prompts — what the index reads — agree with the fold's on
- * every log but the legacy one below.
+ * a copy of them. The thread index numbers turns with it:
+ * ids, order, state, timestamps and prompts —
+ * what the index reads — agree with the fold's
+ * on every log but the legacy one below.
  *
  * Four arms also read the rest of the fold, which only the fold has. Without
  * it they do this, and this is exactly where the fold's `turns` differ:
@@ -2082,7 +2082,7 @@ export function foldThread(events: Iterable<DomainEvent>): ThreadFoldState {
  * - a message stamps a turn's anchor by the event's own role and owner (the
  *   fold: by those of the row a delta merges onto, set by its first event);
  * - a checkpoint always stamps its turn (the fold moves nothing for a capture
- *   it refuses — a `missing` placeholder over a `ready` one, §5.4);
+ *   it refuses — a `missing` placeholder over a `ready` one);
  * - a rewind on a log with no started turn keeps none (the fold's legacy
  *   fallback reads the checkpoints and synthesises the latest turn).
  *
@@ -2097,13 +2097,13 @@ export function applyTurnEvent(turns: readonly Turn[], event: DomainEvent): Turn
 }
 
 /**
- * Project a fold state onto the §6.3 read shape. `seq` is the floor, not the
- * ceiling (§6.3): every projection here is folded to the same sequence, so it
+ * Project a fold state onto the read shape. `seq` is the floor, not the
+ * ceiling: every projection here is folded to the same sequence, so it
  * is the state's own.
  *
- * Throws for a state with no `thread.created` — the §6.3 read shape requires a
+ * Throws for a state with no `thread.created` — the read shape requires a
  * head, and a headless directory is a thread the host must mark `error`
- * (§5.1) rather than serve.
+ * rather than serve.
  */
 export function toThreadSnapshot(state: ThreadFoldState): ThreadSnapshotPayload {
   if (state.head === null) {

@@ -1,5 +1,5 @@
 /**
- * One block of a run, in detail (spec §7.3 — the inspector in Runs mode, a
+ * One block of a run, in detail (the inspector in Runs mode, a
  * step's sheet on a phone): its state, timing and attempts; why it failed,
  * before anything else; for an agent the
  * account decision (the pick and every skip with its reason), the hops
@@ -10,7 +10,7 @@
  * when the run carries only a preview), the live log for code and shell
  * blocks.
  *
- * A block a loop ran again (spec 2026-11-10 §7.4) shows its passes as chips;
+ * A block a loop ran again shows its passes as chips;
  * everything below them is the picked pass (`BlockPasses`).
  */
 
@@ -284,7 +284,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
         />
       ) : null}
 
-      {/* An agent block's report (outcomes / outputs, spec 2026-11-10 §5). */}
+      {/* An agent block's report (outcomes / outputs). */}
       {type === "agent" ? <ReportPanel node={node} block={block} name={name} variant={variant} /> : null}
 
       {/* Wait. */}
@@ -292,7 +292,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
         <p className="text-ui tabular-nums text-neutral-200">{waitLine(block, now)}</p>
       ) : null}
 
-      {/* A gate's decision (spec 2026-11-10 §6.4) — also a loop-limit gate on any block. */}
+      {/* A gate's decision — also a loop-limit gate on any block. */}
       <GateRunSection runId={runId} nodeId={nodeId} definition={definition} loopLimits={entry.loopLimits} now={now} variant={variant} />
 
       {/* Sub-workflow. */}

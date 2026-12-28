@@ -1,5 +1,5 @@
 /**
- * The chat's Tools chip (unified MCP §7.6): every Orquester tool is available in every chat, so
+ * The chat's Tools chip: every Orquester tool is available in every chat, so
  * the chip shows the grants that apply to this chat — one click away, each revocable — and, for a
  * chat a workflow runs, that it has no Admin tools.
  *

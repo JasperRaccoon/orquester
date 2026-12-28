@@ -24,7 +24,7 @@ fn registry() -> Rc<dyn LivenessRegistry> {
     create_liveness_registry(LivenessRegistryOptions::default())
 }
 
-// background liveness registry (§3.1)
+// background liveness registry
 
 /// "a status-free progress row never resurrects a finished task"
 #[test]

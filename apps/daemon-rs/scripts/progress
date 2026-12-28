@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-# scripts/progress <workflow run dir>: counts of finished stages and the results that were not complete.
-cd "$(dirname "${BASH_SOURCE[0]}")/.."; n(){ ls plan/status/*."$1" 2>/dev/null | wc -l; }
-echo "$(date -u +%H:%M)Z surface $(n surface) body $(n body) review $(n review) of 163; disk $(df -h --output=avail /var | tail -1)"
-node -e 'const fs=require("fs");const L=fs.readFileSync(process.argv[1]+"/journal.jsonl","utf8").trim().split("\n").map(JSON.parse);const c={};for(const l of L)c[l.type]=(c[l.type]||0)+1;console.log(JSON.stringify(c));for(const b of L)if(b.type=="result"&&(!b.result||b.result.complete===false))console.log("- incomplete:",JSON.stringify(b.result).slice(0,700))' "$1"

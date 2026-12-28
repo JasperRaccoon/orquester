@@ -1,7 +1,7 @@
 /**
- * The host's manifest read (unified MCP design 2026-10-15 §9.4, §14.1) over a real unix socket:
- * the daemon's manifest; a daemon without the route (its generic route-miss 404) → the legacy
- * definitions; a thread it has no tab for → none; anything else → unavailable (the fallback list).
+ * The host's manifest read over a real unix socket: the daemon's manifest; a daemon without the
+ * route (its generic route-miss 404) → the legacy definitions; a thread it has no tab for → none;
+ * anything else → unavailable (the fallback list).
  */
 
 import assert from "node:assert/strict";

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/preparers/grok.ts
 //!
-//! Agent Profiles, Grok's preparer (spec §6.3). A Grok profile chat runs with `GROK_HOME` = the prepared (version) directory and
+//! Agent Profiles, Grok's preparer. A Grok profile chat runs with `GROK_HOME` = the prepared (version) directory and
 //! `GROK_AUTH_PATH` = its account's `auth.json` (the launch contribution, `contributions/grok.rs`), so the directory is a complete Grok home
 //! holding only the profile's kit (`manifest/grok.rs` has the section):
 //!
@@ -9,7 +9,7 @@
 //! skills/<name>/                 the profile's skills
 //! commands/<name>.md             the profile's commands (git/pr → commands/git/pr.md)
 //! hooks/orquester.json           Orquester's own status hooks, as AgentHooks installs them in a Global home
-//! profile/config.base.toml       the Global config.toml's runtime settings (grok_runtime_config, §6.0) + the profile's [mcp_servers].
+//! profile/config.base.toml       the Global config.toml's runtime settings (grok_runtime_config) + the profile's [mcp_servers].
 //!                                SECRETS: 0600. The adapter renders config.toml from it at every spawn with the recipe and the per-spawn
 //!                                exclusion lists (agent_host/adapters/grok/profile_launch.rs).
 //! profile/plugins/<itemId>/<name>/   a COPY of each enabled Grok plugin (--plugin-dir)

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/busy-switch.ts
 //!
-//! Switching a chat's account while it is busy (spec
-//! `docs/superpowers/specs/2026-11-14-per-task-stop-and-live-account-switch-design.md` §3–§4, `busy_switch.rs` of the agent-chat API).
+//! Switching a chat's account while it is busy
+//! (`busy_switch.rs` of the agent-chat API).
 //!
 //! The account route with `whileBusy: true` lands here ([`ChatBusySwitch::run`]). For a chat that is busy (a turn, live background work, an
 //! open approval or question, a continuing goal or one held for an Orquester update) the daemon runs one sequence:
@@ -66,7 +66,7 @@ const GOAL_RESUME_OWED_REFUSAL: &str = "The goal is resuming after an Orquester 
 /// The words the `/turn` fence refuses with.
 pub const BUSY_SWITCH_FENCE_MESSAGE: &str = "This chat is moving to another account. Send the message again once the switch is done.";
 
-/// A refusal or a failure the account route maps onto the §6.2 envelope.
+/// A refusal or a failure the account route maps onto the envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BusySwitchError {
     pub message: String,
@@ -277,7 +277,7 @@ fn summary_goal_busy(tab: &SessionSummary) -> bool {
     goal_of(tab).is_some_and(|goal| goal.continuing)
 }
 
-/// The goal the switch handles (§4), decided from the host's live head before anything happens:
+/// The goal the switch handles, decided from the host's live head before anything happens:
 /// - `Held` only when the head carries an update's hold (`goal_held_for_handover`) on a goal that may still go on; a goal the host has just set
 ///   going again reads `paused` and continuing too, but it is going, not held;
 /// - `Continuing` for any goal going on by itself: `active` on an adapter that continues goals across turns (the Stop pauses it, whatever the

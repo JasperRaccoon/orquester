@@ -1,4 +1,4 @@
-// One desktop's audio stream (spec §7.2, §8.2): the socket is open only while the tab is active,
+// One desktop's audio stream: the socket is open only while the tab is active,
 // sound is unlocked and the desktop isn't muted — closing it is how the client pauses. Packets go
 // to the decoder in order; decoded frames go to a per-stream worklet node behind the desktop's
 // GainNode. Browser pieces are injected (`DesktopAudioControllerDeps`) so this module stays free

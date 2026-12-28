@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/knowledge/search/filters.ts
 //!
-//! Metadata filters (retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md, "Search", "Entries list
-//! filters", "Facets"): validated once per request, then evaluated per entry inside the same predicate as visibility, so filtering happens
-//! while ranking, never after it.
+//! Metadata filters: validated once per request, then evaluated
+//! per entry inside the same predicate as visibility, so
+//! filtering happens while ranking, never after it.
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{KNOWLEDGE_FILTER_MAX_VALUES, KnowledgeEntryMeta, KnowledgeErrorCode, KnowledgeSearchFilters};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;

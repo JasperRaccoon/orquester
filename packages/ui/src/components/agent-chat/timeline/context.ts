@@ -8,7 +8,7 @@ import type { FullOutputSource } from "../../../lib/agent-chat/full-output";
 /**
  * Shared row state, carried on a context rather than threaded through props.
  *
- * Rows are `memo`ised on their row object (§7.2: entries → rows → stable rows),
+ * Rows are `memo`ised on their row object (entries → rows → stable rows),
  * so anything passed to them as a prop would defeat that memo the moment its
  * identity changed. A context is read where it is used and does not participate
  * in the memo comparison at all.
@@ -19,9 +19,9 @@ import type { FullOutputSource } from "../../../lib/agent-chat/full-output";
  * *T3: `MessagesTimeline.tsx:267-272`.*
  */
 /**
- * "Fork from here" on a message (thread lineage, spec 2026-10-14 §6): which
- * message, its turn and author — the host cuts at that turn — and its text,
- * which a fork taken before a prompt offers back as the fork's draft.
+ * "Fork from here" on a message: which message, its turn and author — the
+ * host cuts at that turn — and its text, which a fork taken before a prompt
+ * offers back as the fork's draft.
  */
 export interface TimelineForkInput {
   messageId: string;
@@ -33,7 +33,7 @@ export interface TimelineForkInput {
 export interface TimelineRowContextValue {
   /**
    * The chat session (thread) the rows belong to — an agent's published page
-   * mints its frame URL against it (spec 2026-10-14 §2.2). Absent outside a
+   * mints its frame URL against it. Absent outside a
    * timeline, where a page renders no frame.
    */
   sessionId?: string;
@@ -56,7 +56,7 @@ export interface TimelineRowContextValue {
   disclosures: DisclosureState;
   /**
    * The current per-cwd skill names, for re-chipping `$mentions` in a sent
-   * message (§4.6.7). Empty means no chips — a mention only reads as one while
+   * message. Empty means no chips — a mention only reads as one while
    * the skill it names exists.
    */
   skills: readonly string[];
@@ -69,13 +69,13 @@ export interface TimelineRowContextValue {
   setTurnExpanded: (id: string, expanded: boolean) => void;
   isAgentRowExpanded: (id: string) => boolean;
   setAgentRowExpanded: (id: string, expanded: boolean) => void;
-  /** Scroll offset inside one expanded tool output, remembered per row (§7.2). */
+  /** Scroll offset inside one expanded tool output, remembered per row. */
   toolOutputOffset: (id: string) => number;
   setToolOutputOffset: (id: string, offset: number) => void;
 
-  /** A confirmed "Rewind to here" (§5.5). Conversation only; files stay. */
+  /** A confirmed "Rewind to here". Conversation only; files stay. */
   onRevert: (input: { messageId: string; targetTurnCount: number }) => void;
-  /** "Fork from here" (spec 2026-10-14 §6); null where no fork is offered (the drill-in). */
+  /** "Fork from here"; null where no fork is offered (the drill-in). */
   onFork: ((input: TimelineForkInput) => Promise<unknown> | void) | null;
   /** "Continue in another agent…" from a message: opens the picker; null where no fork is offered. */
   onContinueIn: ((input: TimelineForkInput) => void) | null;
@@ -92,8 +92,8 @@ export interface TimelineRowContextValue {
   onLoadFullOutput: ((itemId: string, source?: FullOutputSource) => void) | null;
   /**
    * The whole markdown of a plan proposal — the store's `readFullPlanMarkdown`,
-   * the read Implement makes: as is when intact, read back when the wire cut it
-   * (§5.6). The plan card's Copy and Download go through it
+   * the read Implement makes: as is when intact, read back when the wire cut it.
+   * The plan card's Copy and Download go through it
    * (`wholePlanMarkdown`), so neither hands over the cut text. Rejects rather
    * than ever answer it.
    */
@@ -110,7 +110,7 @@ export interface TimelineRowContextValue {
   /** The user's Ctrl+B on one running tool call. */
   onBackgroundTool: (toolUseId: string) => void;
   /**
-   * This timeline is a background shell's drill-in (§7.6), where the shell's
+   * This timeline is a background shell's drill-in, where the shell's
    * command and its output ARE the view. A tool row's output pane is capped
    * short everywhere else because it is one line of a conversation; here it is
    * the content, so the shell variant gives it room and follows it as it

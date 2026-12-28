@@ -1,4 +1,4 @@
-// End to end: gates over the REAL workflow routes and runtime (spec 2026-11-10 §6.3, §8) — who
+// End to end: gates over the REAL workflow routes and runtime — who
 // started a run comes from the request's principal (an in-chat agent's in-process token), never the
 // body; the gate list and decide routes; `decide_workflow_gate` through THE MCP executor, where only
 // the assigned chat decides (no card, from any project) and every other chat is refused.

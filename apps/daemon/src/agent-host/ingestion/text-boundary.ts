@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts:196-250
 /**
- * Where a buffered stream of markdown may be cut (spec §5.6).
+ * Where a buffered stream of markdown may be cut.
  *
  * A flush "never splits a code block", so the splitter reports both the last
  * safe boundary and whether the tail is sitting inside an open fence. The

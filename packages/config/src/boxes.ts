@@ -1,5 +1,5 @@
 /**
- * Ephemeral AI VMs — persisted stores (spec 2026-10-19-ephemeral-ai-vms-design.md §12).
+ * Ephemeral AI VMs — persisted stores.
  *
  * - `boxes.json` ({@link boxesStoreSchema}): box records and the plugin's
  *   non-secret settings. Tolerant: unknown fields, unknown box states and
@@ -56,7 +56,7 @@ export const storedBoxProjectSchema = z
  * dropped; readers narrow them with the `isBox*` guards from `@orquester/api`.
  */
 /**
- * An account lent to a box (lending spec 2026-11-03): names and times only, never a token. `endedAt`
+ * An account lent to a box: names and times only, never a token. `endedAt`
  * set: ended, and its files on the box are still to be removed once the box is connected.
  */
 export const storedAccountLendSchema = z
@@ -232,7 +232,7 @@ export const boxSecretsSchema = z
   .passthrough();
 
 // ---------------------------------------------------------------------------
-// boxes (sync): box → host config changes waiting for approval (spec §8.3), and the per-box
+// boxes (sync): box → host config changes waiting for approval, and the per-box
 // sync baseline. Path helpers: `boxConfigChangesPath`, `boxSyncBaselinePath`.
 // ---------------------------------------------------------------------------
 

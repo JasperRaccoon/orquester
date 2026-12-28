@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-tools/approval-port.ts
 //!
-//! The [`ApprovalPort`] the catalog executor asks for cards and grants (unified MCP design 2026-10-15 §3.2, §7). It joins the card registry
+//! The [`ApprovalPort`] the catalog executor asks for cards and grants. It joins the card registry
 //! (`agent_chat/tool_approvals.rs`) and the agent-tools store (`service.rs`):
 //!
 //! - `request(card, signal)` opens the card and waits. An approval with a grant choice is accepted only for a caller that is `full-access` and not
@@ -59,7 +59,7 @@ pub struct ApprovalPortDeps {
     pub registry: Rc<ToolApprovalRegistry>,
     pub tools: Rc<AgentToolsService>,
     pub caller_traits: CallerTraitsFn,
-    /// Cheap, synchronous: whether the chat or a lineage ancestor is owned by a workflow (§5.4).
+    /// Cheap, synchronous: whether the chat or a lineage ancestor is owned by a workflow.
     pub workflow_owned: Rc<dyn Fn(&str) -> bool>,
 }
 
@@ -89,7 +89,7 @@ impl AgentToolsApprovalPort {
 impl ApprovalPortDeps {
     fn open(&self, card: ApprovalRequest, signal: AbortSignal, traits: CallerTraits) -> LocalBoxFuture<'static, Result<ApprovalOutcome>> {
         let grant_options = self.allowed_grant_options(&card, &traits);
-        // A create in a chat that holds a `workflows` grant: the new workflow joins it (§7.6, ruling), and the card says so. Re-decided with the
+        // A create in a chat that holds a `workflows` grant: the new workflow joins it, and the card says so. Re-decided with the
         // caller's traits when the answer arrives.
         let joinable = self.joinable_workflow_grant(&card, &grant_options);
         let notice = joinable.then(|| ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Caution, text: WORKFLOW_GRANT_NOTICE.into() });
@@ -201,7 +201,7 @@ impl ApprovalPortDeps {
         }
     }
 
-    /// The card's grant options narrowed to what the caller's current traits allow (§7.6, MUST 8).
+    /// The card's grant options narrowed to what the caller's current traits allow.
     fn allowed_grant_options(&self, card: &ApprovalRequest, traits: &CallerTraits) -> Vec<GrantScope> {
         let Some(caller_runtime_mode) = traits.runtime_mode else { return vec![] };
         // Workspace-level data lies outside the caller's project wherever it is: never a grant, whatever the card offers.
@@ -238,7 +238,7 @@ impl ApprovalPortDeps {
     /// What the answer names, and the grant it chose.
     fn commit(&self, card: &ApprovalRequest, answer: &ToolApprovalAnswer, join_grant_id: Option<String>) -> (ToolApprovalCommit, Option<PlannedGrant>) {
         let Some(scope) = answer.grant else {
-            // Ruling: approving ONCE never widens a standing grant. Only a create the card said would join (decided at answer time) returns the
+            // Approving ONCE never widens a standing grant. Only a create the card said would join (decided at answer time) returns the
             // grant; the executor adds the new id after the create ran (`record_workflow_in_grant`). A plain approval of a run/update/delete joins
             // nothing.
             let grant_scope = join_grant_id.is_some().then_some(GrantScope::Chat);
@@ -274,7 +274,7 @@ impl ApprovalPort for AgentToolsApprovalPort {
             return Err(ToolError::new("THREAD_NOT_FOUND", "This chat is no longer open.").into());
         };
         // boxes: a `spend` card (renting a box) opens for a workflow-owned chat too: its owner gets the card's push and may answer it in the
-        // workflow's chat tab; unanswered, it expires (spec §13.1).
+        // workflow's chat tab; unanswered, it expires.
         if card.kind != ApprovalKind::Spend && (traits.workflow_owned || (self.deps.workflow_owned)(&card.thread_id)) {
             return Err(if card.kind == ApprovalKind::Admin {
                 ToolError::new("ADMIN_NOT_AVAILABLE", "This chat runs inside an automated workflow: changes that need the user's approval are not available.")
@@ -291,7 +291,7 @@ impl ApprovalPort for AgentToolsApprovalPort {
     }
 
     /// Adds the created workflow's id to the chat's `workflows` grant named by `grant_id`: the one the approval created (`grant: "chat"`) or the
-    /// one the card said the create would join. Without `grant_id` nothing joins (ruling: approving once never widens a grant).
+    /// one the card said the create would join. Without `grant_id` nothing joins (approving once never widens a grant).
     async fn record_workflow_in_grant(&self, input: WorkflowInGrant) -> Result<()> {
         if input.grant_id.is_empty() || (self.deps.workflow_owned)(&input.thread_id) {
             return Ok(());
@@ -319,7 +319,7 @@ impl From<&SessionSummary> for TabLike {
     }
 }
 
-/// Whether `thread_id`'s tab, or any ancestor's along its lineage, is owned by a workflow (§5.4). Walks the open tabs; a cycle or a missing
+/// Whether `thread_id`'s tab, or any ancestor's along its lineage, is owned by a workflow. Walks the open tabs; a cycle or a missing
 /// ancestor ends the walk. The executor's gate (`mcp/gate/scope.rs`) is authoritative: this is the port's own second look.
 pub fn workflow_owned_from_tabs(thread_id: &str, tab: impl Fn(&str) -> Option<TabLike>) -> bool {
     let mut seen = HashSet::new();

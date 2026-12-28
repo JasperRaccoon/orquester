@@ -1,5 +1,5 @@
 /**
- * The machines registry (tailnet machines spec §4.1): one list of the daemon host's tailnet peers
+ * The machines registry: one list of the daemon host's tailnet peers
  * and the paired bring-your-own boxes, with the owner's policy for each.
  *
  * - **Sources.** Peers come from the Tailscale LocalAPI ({@link TailnetRead}, polled every

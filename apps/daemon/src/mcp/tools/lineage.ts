@@ -1,11 +1,11 @@
-// Catalog family module `lineage` (fork_session, merge_back_session) — plan Task 8 (unified MCP, Wave 3).
+// Catalog family module `lineage` (fork_session, merge_back_session) (unified MCP).
 //
-// `fork_session` (spec §4 row 15) and `merge_back_session` (row 16: a FORK's result to its parent,
+// `fork_session` and `merge_back_session` (row 16: a FORK's result to its parent,
 // and deliver/discard of a queued delivery by its receiver or sender) for both audiences. A chat's
-// fork is marked `agentCreated` (the fork route honours it only from the forked chat's own agent,
-// §13 c) and inherits workflow ownership through the service (§5.4). Merge-back is for forks only:
-// a delegated or opened chat's final reply goes back by itself (§8.5). `get_session_lineage` and
-// `resolve_merge_back` are folded into `get_session` and `merge_back_session` (§11).
+// fork is marked `agentCreated` (the fork route honours it only from the forked chat's own agent)
+// and inherits workflow ownership through the service. Merge-back is for forks only:
+// a delegated or opened chat's final reply goes back by itself. `get_session_lineage` and
+// `resolve_merge_back` are folded into `get_session` and `merge_back_session`.
 import { z } from "zod";
 import type { ForkSessionRequest, ForkSessionResponse, MergeBackActionResponse, MergeBackResponse, SessionSummary } from "@orquester/api";
 import { agentChatRoutes, SETTLED_TURN_STATES as SETTLED, startedTurns } from "@orquester/api/agent-chat";
@@ -26,7 +26,7 @@ import { profileNames, profileRef, resolveProfileArg } from "../profiles.ts";
 // checks and the host's refusals apply unchanged.
 
 // ---------------------------------------------------------------------------
-// The catalog tools (unified MCP design 2026-10-15 §4 rows 15–16)
+// The catalog tools
 // ---------------------------------------------------------------------------
 
 const catalogSessionId = z.string().min(1);
@@ -55,7 +55,7 @@ async function forkCut(api: Parameters<typeof readThread>[0], sessionId: string,
 }
 
 /**
- * Refuse a fork once the target's project holds as many open chats as a tool may add to (§5.6).
+ * Refuse a fork once the target's project holds as many open chats as a tool may add to.
  * Projects compare canonically (two spellings of one project are one project).
  */
 async function assertRoomInProject(api: Parameters<typeof canonicalProject>[0], sessions: readonly SessionSummary[], projectPath: string): Promise<void> {
@@ -201,7 +201,7 @@ export const forkSessionTool = defineTool({
     const summary = await requireChatSession(api, target);
     const sessions = await listSessions(api);
     await assertRoomInProject(api, sessions, summary.projectPath);
-    // The fork's profile (spec 2026-10-18 §5.5): named (null = Global), else the original's. A tool's fork is unattended.
+    // The fork's profile: named (null = Global), else the original's. A tool's fork is unattended.
     const profile = args.profile === undefined ? undefined : args.profile === null ? null : await resolveProfileArg(api, args.profile);
     const body: ForkSessionRequest = { unattended: true, ...(profile !== undefined ? { profileId: profile?.id ?? null } : {}) };
     if (args.title !== undefined) body.title = args.title;
@@ -220,7 +220,7 @@ export const forkSessionTool = defineTool({
         requireBoxAccountCard(ctx, { projectPath: summary.projectPath }, accountId, "fork_session");
       }
     }
-    // A chat's fork is its own child (§13 c): the route keeps the flag only from the forked chat's own agent.
+    // A chat's fork is its own child: the route keeps the flag only from the forked chat's own agent.
     if (caller !== null) body.agentCreated = true;
     const result = await forkWithProfile(api, target, body, profile === undefined ? (summary.profileId ?? null) : profile);
     // A continuation says where it runs and what its transcript carries.
@@ -252,7 +252,7 @@ export const forkSessionTool = defineTool({
 });
 
 /**
- * Why a session that is no fork cannot merge back (§8.5): a delegate's final reply is its result and
+ * Why a session that is no fork cannot merge back: a delegate's final reply is its result and
  * an opened chat's goes back by itself — `self` words it for the chat itself, else for an outsider.
  */
 function notAFork(lineage: SessionSummary["lineage"], self: boolean): string | null {
@@ -303,8 +303,8 @@ export const mergeBackSessionTool = defineTool({
     const lineage = sessions.find((s) => s.id === caller.threadId)?.lineage;
     const refusal = notAFork(lineage, true);
     if (refusal !== null) throw new ToolError("INVALID_ARGUMENT", refusal);
-    // The parent's turn is caused by this merge: the turn policy and the exchange apply to it (§5.3,
-    // §8.4). A parent that is closed is left to the route, which refuses it.
+    // The parent's turn is caused by this merge: the turn policy and the exchange apply to it.
+    // A parent that is closed is left to the route, which refuses it.
     const parent = sessions.find((s) => s.id === lineage!.parentThreadId);
     if (!parent) return { projects: [], sessions: [caller.threadId], reads: "none", writes: false, causesTurnIn: [] };
     const claim = await sessionClaim(ctx, parent.id, { reads: "none", writes: false, causesTurnIn: [parent.id] });
@@ -331,7 +331,7 @@ export const mergeBackSessionTool = defineTool({
     if (refusal !== null) throw new ToolError("INVALID_ARGUMENT", refusal);
     let interactionMode: "plan" | undefined;
     if (caller !== null && ctx.turn.interactionMode === "plan") {
-      // Plan carries on (§5.3): the parent's turn plans too — refused for an agent with no plan mode.
+      // Plan carries on: the parent's turn plans too — refused for an agent with no plan mode.
       const parent = (await listSessions(api)).find((s) => s.id === summary.lineage!.parentThreadId);
       if (parent && !findAgent(await loadAgents(api), parent.refId).supports.planMode) {
         throw new ToolError("PERMISSION_DENIED", `You are planning and ${clipText(parent.refId, MAX_ECHO_CHARS)} has no plan mode, so your result cannot be merged into it now. Propose it in your plan instead.`);

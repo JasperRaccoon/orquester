@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/install/pins.ts
 //!
-//! What the Knowledge Graph runtime installs, pinned (spec "Install and updates"). Moving a pin means re-checking it here: the uv release's
+//! What the Knowledge Graph runtime installs, pinned. Moving a pin means re-checking it here: the uv release's
 //! published sha256 files, the myKG prompts against `assets/knowledge/mykg-prompts/<line>/`, the lock under
 //! `assets/knowledge/install/locks/`, the tiktoken encodings, and the model files' hashes.
 use crate::knowledge::ports::KnowledgeVectorThresholds;
@@ -121,7 +121,7 @@ pub fn tiktoken_cache_key(url: &str) -> String {
 
 // the embedding model
 
-/// multilingual-e5-small (retrieval spec P0.1): 384-d like the all-MiniLM-L6-v2 it replaces, but multilingual (the knowledge base mixes English
+/// multilingual-e5-small: 384-d like the all-MiniLM-L6-v2 it replaces, but multilingual (the knowledge base mixes English
 /// and Spanish), asymmetric ("query: " / "passage: ") and trained on 512 tokens. Xenova's repo is intfloat/multilingual-e5-small exported to ONNX,
 /// with an XLM-R tokenizer (`<s>`, `</s>`, `<pad>`).
 pub const EMBEDDING_MODEL_ID: &str = "Xenova/multilingual-e5-small";
@@ -157,12 +157,12 @@ pub static EMBEDDING_MODEL_FILES: &[EmbeddingModelFile] = &[
 /// (`calibration_data`, printed by the eval test with ORQUESTER_KG_MODEL_DIR set):
 ///
 /// ```text
-/// query → answer's best chunk      n=24   min 0.789  p10 0.822  p50 0.881  p90 0.913  max 0.916
-/// query → non-answer's best chunk  n=636  min 0.731  p10 0.754  p50 0.785  p90 0.818  max 0.874
-/// query → hardest non-answer       n=22   min 0.808  p10 0.814  p50 0.836  p90 0.848  max 0.874
+/// query → answer's best chunk      n=24   min 0.789 p10 0.822 p50 0.881 p90 0.913 max 0.916
+/// query → non-answer's best chunk n=636 min 0.731 p10 0.754 p50 0.785 p90 0.818 max 0.874
+/// query → hardest non-answer       n=22   min 0.808 p10 0.814 p50 0.836 p90 0.848 max 0.874
 /// entry ↔ entry, near-copies       n=2    min 0.987                                   max 0.993
-/// entry ↔ entry, same topic        n=57   min 0.779  p10 0.789  p50 0.827  p90 0.862  max 0.885
-/// entry ↔ entry, other topics      n=376  min 0.734  p10 0.767  p50 0.799  p90 0.833  max 0.883
+/// entry ↔ entry, same topic        n=57   min 0.779 p10 0.789 p50 0.827 p90 0.862 max 0.885
+/// entry ↔ entry, other topics      n=376 min 0.734 p10 0.767 p50 0.799 p90 0.833 max 0.883
 /// ```
 ///
 /// minimum 0.78: under every answer, over about half the non-answers. good 0.83: about 85% of answers, under 10% of non-answers. strong 0.87:

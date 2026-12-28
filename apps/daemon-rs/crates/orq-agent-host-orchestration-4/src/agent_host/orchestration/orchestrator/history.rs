@@ -1,4 +1,4 @@
-//! History pages (design 2026-09-23, C): turns older than the retained window, planned over the index and folded from exactly the log bytes they span
+//! History pages: turns older than the retained window, planned over the index and folded from exactly the log bytes they span
 //! (orchestrator.ts 6022–6318, 9922–10519).
 use super::reads::{index_unavailable, slim_items_for_read};
 use super::state::*;

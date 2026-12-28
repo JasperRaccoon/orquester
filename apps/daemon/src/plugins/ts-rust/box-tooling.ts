@@ -1,5 +1,5 @@
 /**
- * Better TS Typecheck in boxes (Ephemeral AI VMs spec §10): the plugin's
+ * Better TS Typecheck in boxes: the plugin's
  * `ToolingPlugin` for the box tooling provisioner (`boxes/tooling/`).
  *
  * - **Engine per target.** The engine plugins.json names when it has a build

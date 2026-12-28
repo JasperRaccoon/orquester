@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/secret-masking.test.ts
 //!
-//! A session-tool secret split across streamed chunks (design 2026-10-14 §5 "Secrets"): ingestion joins assistant deltas and tool output into the rows
+//! A session-tool secret split across streamed chunks: ingestion joins assistant deltas and tool output into the rows
 //! it writes, and the redactor masks AFTER that join, holding back a tail that could still begin a value, across the 250 ms flush boundary too. On the
 //! runtime's paused clock; nothing sleeps.
 use orq_agent_host_1::agent_host::services::{Ingestion, IngestionDrainOptions};

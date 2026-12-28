@@ -1,5 +1,5 @@
 /**
- * Deterministic seams for the ingestion tests (§9: wait on events, never on
+ * Deterministic seams for the ingestion tests (wait on events, never on
  * sleeps). Nothing here is used at runtime — it exists so every batching
  * threshold, every coalescing window and every flush point is asserted against
  * controlled timestamps and Node's native timer mocks.

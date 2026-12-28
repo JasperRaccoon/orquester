@@ -1,6 +1,6 @@
 /**
- * The chat transport's daemon half of session-tool manifests (unified MCP design 2026-10-15 §9.4,
- * §12.1):
+ * The chat transport's daemon half of
+ * session-tool manifests:
  *
  * - **The manifest route** (`daemonRoutesForHost.sessionToolsManifest`, socket-only, the agent
  *   host's bearer): `{tools, instructions, deny}` for one provider session of a thread, built from
@@ -196,7 +196,7 @@ export class SessionToolsRefresher {
    * project down to its cwd — reused for {@link DAEMON_POINTING_CACHE_MS}. Concurrent callers share
    * ONE read per scope, which outlives a caller's bound ({@link DAEMON_POINTING_READ_TIMEOUT_MS}):
    * when it lands it is cached, and the chats refused meanwhile get their manifest pushed.
-   * Fails CLOSED (§12.1): every failed read is a warning and answers the last GOOD list (also
+   * Fails CLOSED: every failed read is a warning and answers the last GOOD list (also
    * after an invalidation, which only marks it stale), or `null` when none was ever read — the
    * manifest is then unavailable (503) and the host waits for its denials (bounded), else refuses
    * the launch. Only a route-miss 404 (a daemon without the detection) means "none", and only when
@@ -479,7 +479,7 @@ export function registerSessionToolsManifestRoute(app: FastifyInstance, deps: Se
     }
     const manifest = await deps.refresher.manifest(threadId, body?.purpose === "check" ? "check" : "launch");
     if (!manifest) return reply.code(404).send({ code: "THREAD_NOT_FOUND", message: "No chat thread with that id." });
-    // §12.1 fails closed: no denials can be derived — the host falls back to what it knows for
+    // Fails closed: no denials can be derived — the host falls back to what it knows for
     // this launch, and warns.
     if (manifest === "unavailable") return reply.code(503).send({ code: "UNAVAILABLE", message: "The daemon-pointing MCP servers cannot be read yet." });
     return reply.code(200).send(manifest);

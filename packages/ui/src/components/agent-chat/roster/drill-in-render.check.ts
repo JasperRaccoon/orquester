@@ -154,7 +154,7 @@ function wireActivity(
 }
 
 // ---------------------------------------------------------------------------
-// A background shell: its drill-in is ONE row, the shell's own (§7.6)
+// A background shell: its drill-in is ONE row, the shell's own
 // ---------------------------------------------------------------------------
 
 const SHELL = "task-bg-1";

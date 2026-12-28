@@ -1,4 +1,4 @@
-// Shared props of the Usage view's parts (spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §6).
+// Shared props of the Usage view's parts.
 
 import type { UsageHistoryResponse } from "@orquester/api";
 

@@ -1,6 +1,6 @@
 // Allowlists adapted from T3 Code (MIT, Copyright 2026 T3 Tools Inc.): apps/server/src/device/DeviceHubProxy.ts
 /**
- * The authenticated proxy to a device host's hub (devices spec §8): HTTP under
+ * The authenticated proxy to a device host's hub: HTTP under
  * `/api/devices/hosts/:hostId/hub/*`, WebSockets under `/ws-device/:hostId/*`. The routes
  * (`http-routes.ts`, `ws-routes.ts`) authenticate, find the host, its loopback hub origin and
  * token, and hand the request here with the hub path. This module owns:
@@ -19,10 +19,10 @@
  * - WebSocket relaying with 8 MiB back-pressure each way (as `desktops/ws-routes.ts`);
  * - control: an input frame (serve-sim helper messages, serve-emu gestures; not serve-emu's
  *   `reset-video`) or a fold is the user's input — control switches to the user at once
- *   (`DeviceService.userInput`, spec §7); watching never changes control;
+ *   (`DeviceService.userInput`); watching never changes control;
  * - viewer activity: an open stream restarts the lease's idle clock and the host learns how many
  *   streams of a device are open (it may recycle a capture session nobody watches) — the streams
- *   its stream gate reports open on a direct route (tailnet machines spec §4.5) counted too, and
+ *   its stream gate reports open on a direct route counted too, and
  *   the gate's input reports switch control like proxied input.
  */
 
@@ -67,7 +67,7 @@ export interface HubProxy {
 interface HubProxyDeps {
   /** The live lease on a device (its id or stream `device` parameter) of the host, or null. */
   leaseOnDevice(hostId: string, deviceParam: string): { id: string } | null;
-  /** The panel's input on a device: the user takes control at once (spec §7). */
+  /** The panel's input on a device: the user takes control at once. */
   userInput(hostId: string, deviceParam: string): void;
   /** A stream of the lease's device is being watched: its idle clock restarts. */
   viewerActive(leaseId: string): void;
@@ -285,7 +285,7 @@ export function createHubProxy(deps: HubProxyDeps): HubProxy {
       socket.on("message", (data: RawData, isBinary: boolean) => {
         if (closed) return;
         if (!(route.control === "reset-video" && !isBinary && isResetVideo(data))) {
-          // Input: the panel touched or typed — the user takes control (spec §7).
+          // Input: the panel touched or typed — the user takes control.
           if (!deps.leaseOnDevice(target.hostId, device)) {
             closeBoth(1008, "device not leased");
             return;

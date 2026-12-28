@@ -46,7 +46,7 @@ pub struct ChildSession {
     pub next_segment: Cell<i64>,
 }
 
-/// One roster agent `spawn_subagent` launched, keyed by its task id (§7.6).
+/// One roster agent `spawn_subagent` launched, keyed by its task id.
 #[derive(Clone, Debug)]
 pub struct SubagentTrack {
     pub task_id: String,
@@ -249,7 +249,7 @@ fn launch_of(state: &GrokNormalizerState, tool_call_id: &str) -> Option<Rc<Subag
     state.subagent_launches.borrow().get(tool_call_id).cloned()
 }
 
-/// A `spawn_subagent` call → a roster agent (§7.6).
+/// A `spawn_subagent` call → a roster agent.
 ///
 /// - The call's first frame STARTS the agent: `task.started`, agent-kind (`taskType: "subagent"`), stamped with its own id like every
 ///   Grok task, launched by the call (`toolUseId`), so the GUI hides the launch row behind the agent's.
@@ -300,7 +300,7 @@ fn launch_subagent(
     // `background` is the tool's own argument (its documented parameter; the first frame carries the model's arguments as it wrote them).
     let background = input.and_then(|input| input.get("background")) == Some(&Value::Bool(true));
     // What THIS launch asked the agent to do, verbatim (its `prompt` argument, a resume's own on a resume, fixtures 15, 17), for the top
-    // of the agent's drill-in (§7.6). It rides the start of the run it opens alone; the child's `user_message_chunk` repeats it after the
+    // of the agent's drill-in. It rides the start of the run it opens alone; the child's `user_message_chunk` repeats it after the
     // start. A launch that opens no run (a `resume_from` of an agent still live, which the CLI refuses: "must be completed") carries none:
     // its words would head the running run with a prompt its agent never received.
     let raw_prompt = input.and_then(|input| input.get("prompt")).and_then(Value::as_str);

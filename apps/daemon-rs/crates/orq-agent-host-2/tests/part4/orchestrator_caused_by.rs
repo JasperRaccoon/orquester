@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/orchestrator.caused-by.test.ts
 //!
-//! The host's pass-through of `TurnCommandBody.causedBy` (unified MCP design 2026-10-15 §8.4): a new turn records it on its
+//! The host's pass-through of `TurnCommandBody.causedBy`: a new turn records it on its
 //! `thread.turn-start-requested` (folded onto `Turn.causedBy`); a steer leaves the running turn's own; a user turn has none; a value that does not
 //! parse is dropped.
 use crate::support::*;

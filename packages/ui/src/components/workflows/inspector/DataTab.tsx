@@ -1,8 +1,8 @@
 /**
- * The inspector's Data tab (workflows spec §7.2, §7.6): what the block
- * produced and received in the workflow's latest run, with "Test block"; its
- * pinned output (what a test of a later block gets instead of running this
- * one); and how later blocks read its output.
+ * The inspector's Data tab: what the block produced and
+ * received in the workflow's latest run, with "Test block";
+ * its pinned output (what a test of a later block gets instead
+ * of running this one); and how later blocks read its output.
  */
 
 import React, { useMemo, useState } from "react";
@@ -349,7 +349,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
               )
             ) : (
               <>
-                {/* A test run's gate is answered here and in the run view (spec 2026-11-10 §7.5). */}
+                {/* A test run's gate is answered here and in the run view. */}
                 <GateRunSection
                   runId={latest.id}
                   nodeId={node.id}

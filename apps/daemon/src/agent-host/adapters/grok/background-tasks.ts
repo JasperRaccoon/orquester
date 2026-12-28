@@ -374,7 +374,7 @@ export function orphanAgentTasks(state: GrokNormalizerState, agentTaskId: string
  * `_x.ai/task_completed` — the CLI's own end report, which usually comes
  * first ({@link taskCompleted}) — or in a poll or kill answer
  * ({@link taskAnswers}). A task nobody hears from again is bounded by
- * §3.1's liveness TTL; the adapter's duty is to stop claiming it is live
+ * the liveness TTL; the adapter's duty is to stop claiming it is live
  * once the session ends, which {@link GrokNormalizer.stopBackgroundTasks} does.
  *
  * An entry whose id a `spawn_subagent` launch reported is that subagent: its
@@ -1014,7 +1014,7 @@ export function shellLinkage(
   };
 }
 
-/** `killed`→`cancelled`, `paused`→`idle`, normalised at the adapter (§4.2). */
+/** `killed`→`cancelled`, `paused`→`idle`, normalised at the adapter. */
 function normalizeTaskStatus(status: string | undefined): RuntimeTaskStatus {
   switch (status?.trim().toLowerCase()) {
     case "pending":

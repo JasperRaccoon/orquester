@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/profile-launch-route.ts
 //!
 //! Agent Profiles: the daemon's socket-only route the agent host calls before every provider session start of a profile thread
-//! (`daemon_routes_for_host::THREAD_LAUNCH_PROFILE`, spec 2026-10-18 §5.6, §6.5): the thread's current prepared profile and
+//! (`daemon_routes_for_host::THREAD_LAUNCH_PROFILE`): the thread's current prepared profile and
 //! launch fields, or a refusal the host fails the start with.
 //!
 //! Registered ONLY on the unix-socket app, never on remote HTTP, and it requires the agent host's own bearer besides (it answers

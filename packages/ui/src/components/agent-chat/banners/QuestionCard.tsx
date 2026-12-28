@@ -58,14 +58,14 @@ export interface QuestionCardProps {
     answers: Record<string, string | string[]>;
     attachmentsByQuestionId: Record<string, AttachmentRef[]>;
   }) => void;
-  /** Offered only when the request carries `dismissible` (§4.2, §6.2). */
+  /** Offered only when the request carries `dismissible`. */
   onDismiss: (() => void) | null;
   /**
    * Text an option click displaced, carried back rather than discarded.
    * Absent (a host with no draft to carry it to): the text is dropped.
    */
   onCarryTextToDraft?: (text: string) => void;
-  /** The compact layout used while the mobile composer is collapsed (§7.8). */
+  /** The compact layout used while the mobile composer is collapsed. */
   compact?: boolean;
   /** `false` while this tab is open but not visible — gates the digit keys. */
   active?: boolean;
@@ -129,7 +129,7 @@ function focusSiblingOption(event: React.KeyboardEvent<HTMLElement>): void {
  *    multi-select toggles in place and never advances on its own.
  *  - **A non-empty custom answer beats selected options**, so clicking an
  *    option carries the typed text back into the thread draft instead of
- *    dropping it (§7.5) — except a secret answer, which is never echoed
+ *    dropping it — except a secret answer, which is never echoed
  *    anywhere.
  *  - **The card never steals focus.** No autofocus, no modal, no focus trap:
  *    the user can keep typing in the composer with a question sitting there.
@@ -176,7 +176,7 @@ export function QuestionCard({
     },
     [measureCard]
   );
-  /** Compact layout only: the custom field starts behind a tap (R8-B2). */
+  /** Compact layout only: the custom field starts behind a tap. */
   const [customFieldOpen, setCustomFieldOpen] = React.useState(false);
   const customAnswerRef = React.useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -286,7 +286,7 @@ export function QuestionCard({
   const keyboardLayerOpen = useChatHost().keyboardLayerOpen ?? isAnyLayerOpen;
 
   // Digits 1–9 pick an option. Whether one does is `questionShortcutOption`'s
-  // call, pure and tested: never from a hidden tab (Q2-2 — one `1` answered
+  // call, pure and tested: never from a hidden tab (one `1` answered
   // the question in EVERY open chat tab), under an open layer, while typing or
   // under a modifier — and the listener's first line keeps a digit typed inside
   // a surface, a menu or a listbox for its owner. This gathers the facts. The collapsed opt-out is
@@ -465,7 +465,7 @@ export function QuestionCard({
           )}
         >
           <span className="min-w-0">{activeQuestion.header}</span>
-          {/* R8-m2: without this, nothing signals the header is a toggle. */}
+          {/* Without this, nothing signals the header is a toggle. */}
           <DisclosureChevron open={!isCollapsed} />
         </button>
       }
@@ -476,7 +476,7 @@ export function QuestionCard({
     >
       <DisclosurePanel open={!isCollapsed}>
         {/*
-         * R8-M1: the dock is anchored to the bottom of an `overflow-hidden`
+         * The dock is anchored to the bottom of an `overflow-hidden`
          * overlay, so an uncapped card grows UPWARD past the top of the chat
          * area and clips its own header and first options with no scrollbar.
          * A dozen options is normal for both Claude and Codex.
@@ -579,7 +579,7 @@ export function QuestionCard({
             <div className="mt-2">
               {compact && !customFieldOpen && !secret ? (
                 /*
-                 * R8-B2: this must open the card's OWN field, never the
+                 * This must open the card's OWN field, never the
                  * composer. Our ownership is inverted from T3's — the card
                  * owns Submit and the custom field, and `ChatComposer` has no
                  * answer path at all — so focusing the composer left a

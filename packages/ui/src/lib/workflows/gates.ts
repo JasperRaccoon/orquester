@@ -1,5 +1,5 @@
 /**
- * Automated workflows — gates as the client sees them (spec 2026-11-10 §6.4):
+ * Automated workflows — gates as the client sees them:
  * the wire's `WorkflowGateState` repaired field by field, the rule that a
  * gate's state never goes backwards, and the words the decision card, the
  * attention rows and the run views say about one — where each choice leads,
@@ -189,7 +189,7 @@ export function cancelledWithRun(gate: WorkflowGateState): WorkflowGateState {
 }
 
 // ---------------------------------------------------------------------------
-// Where each choice leads (§6.4: "→ Deploy", "↺ Fix", "→ End")
+// Where each choice leads ("→ Deploy", "↺ Fix", "→ End")
 // ---------------------------------------------------------------------------
 
 export interface ChoiceDestination {
@@ -222,7 +222,7 @@ function handleDestination(definition: DefinitionLike, nodeId: string, handle: s
   return { kind: "next", text: `→ ${list}`, spoken: `goes on to ${list}` };
 }
 
-/** A loop-limit gate's "Stop" choice (§7.2): its id, else its label, says so. */
+/** A loop-limit gate's "Stop" choice: its id, else its label, says so. */
 export function isStopChoice(choice: Pick<WorkflowGateChoiceView, "id" | "label">): boolean {
   return choice.id === "stop" || /^stop\b/i.test(choice.label.trim());
 }
@@ -312,7 +312,7 @@ export function choicePastTense(label: string): string {
 }
 
 /**
- * The record a settled gate leaves (§6.4): "approved by you, 10:42: looks
+ * The record a settled gate leaves: "approved by you, 10:42: looks
  * good", "“Allow one more loop” by Reviewer (claude), 10:42", "Cancelled with
  * the run". `null` while it waits.
  */
@@ -333,7 +333,7 @@ export function gateRecordLine(
   return null;
 }
 
-/** The toast after deciding (§6.4): "Approve: sent", or "Already decided: Reject by Ana". */
+/** The toast after deciding: "Approve: sent", or "Already decided: Reject by Ana". */
 export function decisionToastText(
   answer: Pick<DecideWorkflowGateResponse, "alreadyDecided" | "decision" | "gate">,
   asked: string
@@ -355,7 +355,7 @@ export function commentRule(
 }
 
 // ---------------------------------------------------------------------------
-// Attention (§6.4: a "Needs you" row per gate waiting for the person)
+// Attention (a "Needs you" row per gate waiting for the person)
 // ---------------------------------------------------------------------------
 
 export interface GateAttentionRow {
@@ -387,7 +387,7 @@ export function allGates(gates: GatesByRun): WorkflowGateState[] {
   return out;
 }
 
-/** Whether a gate belongs in the attention rows and badges: waiting for the person, not a test run's (§7.5). */
+/** Whether a gate belongs in the attention rows and badges: waiting for the person, not a test run's. */
 export function gateNeedsPerson(gate: WorkflowGateState): boolean {
   return isGateWaitingForPerson(gate) && gate.test !== true;
 }

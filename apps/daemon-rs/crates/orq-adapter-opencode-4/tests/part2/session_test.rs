@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/session.test.ts
 //!
-//! Lifecycle tests for the OpenCode thread session, against an **injected transport** (spec §9): a fake `fetch` that answers the real routes and an
+//! Lifecycle tests for the OpenCode thread session, against an **injected transport**: a fake `fetch` that answers the real routes and an
 //! SSE stream the test pushes verbatim frames into. The adapter's own code (the three completion machines, the settle-before-interrupt ordering, the
 //! fork-based rollback, the native-command dispatch) is what runs.
 //!
@@ -164,7 +164,7 @@ async fn turn_submits_prompt_async() {
     let system = body["system"].as_str().expect("the per-turn runtime instructions are sent separately from user text");
     assert!(system.contains(", as openrouter/google/gemini-2.5-flash-lite."));
     assert_eq!(body["parts"], json!([{ "type": "text", "text": "hello" }]));
-    // No `reasoningEffort` / `thinking` field is EVER sent (§4.5).
+    // No `reasoningEffort` / `thinking` field is EVER sent.
     assert_eq!((body.get("reasoningEffort"), body.get("thinking")), (None, None));
 
     let started = harness.first("turn.started");
@@ -172,7 +172,7 @@ async fn turn_submits_prompt_async() {
     assert_eq!(started["payload"]["effort"], "high");
 }
 
-/// an xlsx rides as a path line in the text part; a csv is still a native file part (§4.5)
+/// an xlsx rides as a path line in the text part; a csv is still a native file part
 #[rt::test(paused)]
 async fn xlsx_rides_as_a_path_line() {
     let harness = Harness::new();
@@ -199,7 +199,7 @@ async fn attachment_only_turn_sends_the_block() {
     assert_eq!(harness.fake.body_of("POST", "/prompt_async")["parts"], json!([{ "type": "text", "text": text }]));
 }
 
-/// a text file over the native cap rides as a path line, not a file part (§4.5)
+/// a text file over the native cap rides as a path line, not a file part
 #[rt::test(paused)]
 async fn oversized_text_file_rides_as_a_path_line() {
     let harness = Harness::new();
@@ -295,7 +295,7 @@ async fn refused_submit_fails_the_turn() {
     assert!(!harness.of_type("runtime.error").is_empty());
 }
 
-// --- Slash commands (§4.6.5(c)) ---
+// --- Slash commands ---
 
 /// Its command's user message, once the turn that sent it began; the command's body.
 async fn command_receipt(harness: &Harness, session_id: &str) -> Value {
@@ -350,7 +350,7 @@ async fn unlisted_command_is_a_prompt() {
     assert_eq!(parts, &json!([{ "type": "text", "text": "/definitely-not-a-command hi" }]));
 }
 
-/// a native command with a non-native file carries the path block in its arguments (§4.5)
+/// a native command with a non-native file carries the path block in its arguments
 #[rt::test(paused)]
 async fn command_carries_the_path_block() {
     let harness = Harness::new();
@@ -361,7 +361,7 @@ async fn command_carries_the_path_block() {
     let body = command_receipt(&harness, &session.session_id()).await;
     pending.await.unwrap();
     assert_eq!(body["command"], "fixture");
-    // The command match runs on the APPENDED text, so the block rides `$ARGUMENTS`, after the typed arguments, never before them (§4.6.9).
+    // The command match runs on the APPENDED text, so the block rides `$ARGUMENTS`, after the typed arguments, never before them.
     assert_eq!(body["arguments"], "hello there\n\nAttached files:\n- q3.xlsx: /attachments/att-x");
     assert_eq!(body["parts"], json!([]), "a non-native file is never a file part");
 }
@@ -701,10 +701,10 @@ async fn interrupt_closes_subagents() {
     assert!(harness.last_of("task.completed") < harness.last_of("turn.aborted"));
 }
 
-/// §6.2: an interrupt with NO active turn still stops all background work
+/// an interrupt with NO active turn still stops all background work
 #[rt::test(paused)]
 async fn interrupt_without_a_turn_stops_background_work() {
-    // R6 #1: Stop is addressed to the SESSION, not to a turn, and the client omits `turnId` whenever the session is not `running`.
+    // Stop is addressed to the SESSION, not to a turn, and the client omits `turnId` whenever the session is not `running`.
     let harness = Harness::new();
     let session = harness.start().await;
     let session_id = session.session_id();
@@ -729,7 +729,7 @@ async fn interrupt_without_a_turn_stops_background_work() {
     assert!(!sent.is_empty());
 }
 
-/// §6.2: a session-scoped interrupt with nothing live is a clean no-op
+/// a session-scoped interrupt with nothing live is a clean no-op
 #[rt::test(paused)]
 async fn interrupt_with_nothing_live_is_a_no_op() {
     let harness = Harness::new();
@@ -1947,7 +1947,7 @@ async fn failed_stop_ends_with_the_run() {
 /// a steer after a failed Stop takes the turn back: the run's own end completes it, and the background work it started runs on
 #[rt::test(paused)]
 async fn steer_after_a_failed_stop_takes_the_turn_back() {
-    // Probes S and S2 of the final review B's re-review.
+    // Two late completions.
     let harness = Harness::new();
     let session = harness.start().await;
     let session_id = session.session_id();
@@ -2498,9 +2498,9 @@ async fn answers_prefer_ids_then_headers_then_text() {
     stop(&session, "test").await;
 }
 
-// --- Q1 #21: the ancestry probe is capped, and released ---
+// --- the ancestry probe is capped, and released ---
 //
-// The server is per **project** (§3.2), so this thread's `GET /event` also carries every co-tenant thread's frames. T3 could retry an unresolved `*.asked`
+// The server is per **project**, so this thread's `GET /event` also carries every co-tenant thread's frames. T3 could retry an unresolved `*.asked`
 // ancestry walk forever because its server was per *thread* and a foreign frame could not arrive; here it can, and an uncapped chain meant one live poll per
 // foreign ask for the rest of the session's life, with a map key that was never released.
 
@@ -2509,7 +2509,7 @@ async fn all_timers() {
     rt::time::advance(600_000).await;
 }
 
-/// Q1 #21: a co-tenant thread's ask is probed ONCE, not polled forever
+/// a co-tenant thread's ask is probed ONCE, not polled forever
 #[rt::test(paused)]
 async fn co_tenants_ask_is_probed_once() {
     let harness = Harness::new();
@@ -2525,7 +2525,7 @@ async fn co_tenants_ask_is_probed_once() {
     assert_eq!(harness.of_type("request.opened"), NOTHING);
 }
 
-/// Q1 #21: an unreadable session is retried, but the chain is CAPPED
+/// an unreadable session is retried, but the chain is CAPPED
 #[rt::test(paused)]
 async fn unreadable_session_is_retried_up_to_the_cap() {
     let harness = Harness::new();
@@ -2544,7 +2544,7 @@ async fn unreadable_session_is_retried_up_to_the_cap() {
     assert_eq!(probes(), (5, 5), "no later request survives the cap");
 }
 
-/// Q1 #21: closing the thread abandons an in-flight ancestry chain
+/// closing the thread abandons an in-flight ancestry chain
 #[rt::test(paused)]
 async fn closing_abandons_the_ancestry_chain() {
     let harness = Harness::new();
@@ -2558,7 +2558,7 @@ async fn closing_abandons_the_ancestry_chain() {
     assert_eq!(harness.fake.count("GET", "/session/ses_gone"), 1, "a closed session must not keep polling the provider");
 }
 
-// --- A card nobody answered is withdrawn (final fix wave) ---
+// --- A card nobody answered is withdrawn ---
 
 /// Every closing row the adapter wrote for one request.
 fn closings_of(harness: &Harness, request_id: &str) -> Vec<Value> {
@@ -2666,7 +2666,7 @@ async fn own_answers_are_never_withdrawn() {
     assert_eq!(question[0]["payload"], json!({ "answers": {} }));
 }
 
-// --- Session tools (design 2026-10-14 §1) ---
+// --- Session tools ---
 
 /// The thread's launch, and whether it was revoked.
 fn session_tools_launch() -> (OpenCodeSessionToolsLaunch, Rc<Cell<bool>>) {

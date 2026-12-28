@@ -1,5 +1,5 @@
 /**
- * Dev servers in boxes and the Browser tab (spec §8.9).
+ * Dev servers in boxes and the Browser tab.
  *
  * The server-side Chromium stays on the host, so a dev server listening in a
  * box is reached through a HOST loopback forward (`BoxConnection.forwardToHost`).

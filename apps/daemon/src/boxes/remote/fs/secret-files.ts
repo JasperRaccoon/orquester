@@ -1,5 +1,5 @@
 /**
- * The "Secret files" plugin for box projects (spec §8.7): a vault's files are
+ * The "Secret files" plugin for box projects: a vault's files are
  * the clone's runtime config, so for a clone that lives in a box they are read,
  * written and watched IN THE BOX — through `ProjectFs`, git run in the box, and
  * `fs.watch` events — with the same safety rules as on the host (`files.ts`):

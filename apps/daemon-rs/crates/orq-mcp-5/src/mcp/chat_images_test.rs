@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/chat-images.test.ts
 //!
-//! The chat image resolver (design 2026-11-10 §6.1, §9.3): where an image may be read from, what counts as an image, and which image
+//! The chat image resolver: where an image may be read from, what counts as an image, and which image
 //! `recent:N` names. `show_image` itself is tested through the executor in `tools/visuals_test.rs`.
 use super::{ChatImageInput, ResolvedChatImage, resolve_chat_images, sniff_image};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{

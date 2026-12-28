@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/outline.ts
 //!
-//! Automated workflows: the phone's Steps view (spec §7.4), the workflow as a vertical outline.
+//! Automated workflows: the phone's Steps view, the workflow as a vertical outline.
 //!
 //! A depth-first walk from each trigger (in definition order) following its outputs in handle order (success, error; true, false,
 //! error; case:0 …, default, error), ties by the targets' position on the canvas. A straight line stays flat; a block with several
@@ -177,7 +177,7 @@ where
 {
     let nodes: Vec<&G::Node> = workflow.nodes().iter().filter(|node| node.node_type() != WorkflowNodeType::Note).collect();
     let by_id: HashMap<&str, &G::Node> = nodes.iter().map(|&node| (node.id(), node)).collect();
-    // The outline follows forward edges only: a loop edge back to an earlier block (spec 2026-11-10 §7.1) is neither a child nor
+    // The outline follows forward edges only: a loop edge back to an earlier block is neither a child nor
     // a join of its target.
     let edges: Vec<&G::Edge> = workflow
         .edges()

@@ -1,5 +1,5 @@
-// Catalog family module `catalog` (Discovery: list_projects, list_agents, list_conversations) — plan Task 9
-// (unified MCP design 2026-10-15 §4 rows 1–3, §4.1, §5.5).
+// Catalog family module `catalog` (Discovery:
+// list_projects, list_agents, list_conversations).
 import { basename } from "node:path";
 import { z } from "zod";
 import type { AccountSummary, AgentConversationsResponse, ProjectSummary, RecentProjectSummary, RegistryResponse, WorkspaceGitAccount, WorkspaceSummary } from "@orquester/api";
@@ -30,7 +30,7 @@ async function readWorkspace(api: DaemonApi, workspace: string): Promise<{ proje
 }
 
 /**
- * The workspace's git identity as a list may show it (§5.5): label, login, provider — never a key, key path or token.
+ * The workspace's git identity as a list may show it: label, login, provider — never a key, key path or token.
  * The daemon row's own `gitAccount` wins when it carries one; else `gitAccountId` is joined with `/api/accounts`.
  * `null`: no binding, or an account that no longer exists.
  */
@@ -43,7 +43,7 @@ export function workspaceGitAccount(ws: WorkspaceSummary, accounts: readonly Acc
 interface ProjectRow { workspace: string; name: string; path: string; isArchived: boolean; lastInteractedAt?: string; openSessions: number; repoId?: string; current?: true; sameRepo?: true }
 
 /**
- * Which workspaces a caller sees whole (coordinator ruling on §5.2 S13): an external or Full-access caller every one;
+ * Which workspaces a caller sees whole: an external or Full-access caller every one;
  * a chat below Full access only its own workspace — another one only when it names it (`workspace`, carded by its
  * scope) — and the rest as `excludedWorkspaces` counts. A chat with no project has no own workspace.
  */
@@ -67,8 +67,8 @@ const listProjects = defineTool({
   toolset: "core",
   tier: "read",
   /*
-   * A discovery list is global metadata (§5.2), except that a chat below Full access naming ANOTHER workspace reads that
-   * workspace's projects: their paths are the targets, so the gate raises the cross-workspace metadata card (S13).
+   * A discovery list is global metadata, except that a chat below Full access naming ANOTHER workspace reads that
+   * workspace's projects: their paths are the targets, so the gate raises the cross-workspace metadata card.
    */
   async scope(args, { api, caller }) {
     const none = { projects: [], sessions: [], reads: "metadata" as const, writes: false, causesTurnIn: [] };
@@ -208,7 +208,7 @@ const listAgents = defineTool({
 const MAX_LISTED_PROFILES = 50;
 
 /**
- * list_agents' `profiles` (spec 2026-10-18 §5.5): every Agent Profile with each agent's readiness — sized
+ * list_agents' `profiles`: every Agent Profile with each agent's readiness — sized
  * before the agents (the catalogue fits what is left), and narrowed to the one agent `{agent}` asks
  * about (never larger, so the budget holds). Absent when the daemon cannot list them.
  */

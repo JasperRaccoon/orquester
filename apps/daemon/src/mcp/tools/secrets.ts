@@ -1,8 +1,8 @@
 /**
- * Catalog family `secrets` (unified MCP design 2026-10-15 §4 row 44, §12.5): `request_secret`,
- * chat-only, in the `core` group. Ported from the session toolkit `session-tools/secrets/`
- * (design 2026-10-14 §5 "Secrets"; adapted from T3 Code, MIT) with behaviour unchanged and the
- * description trimmed to the §9.5 target.
+ * Catalog family `secrets`: `request_secret`, chat-only, in the
+ * `core` group. Ported from the session toolkit
+ * `session-tools/secrets/` (adapted from T3 Code, MIT) with
+ * behaviour unchanged and the description trimmed to the target.
  *
  * Where the value goes:
  * - the daemon keeps the typed value in memory only, in the waiting call
@@ -74,7 +74,7 @@ export const secretsFamily: readonly AnyOrquesterTool[] = [
     audiences: ["chat"],
     toolset: "core",
     tier: "act",
-    // Asking for a credential is part of planning work that needs one (§4 row 44).
+    // Asking for a credential is part of planning work that needs one.
     planSafe: true,
     // It changes nothing Orquester keeps: the card and the value live only as long as this call.
     scope: async (_args, ctx) => ({

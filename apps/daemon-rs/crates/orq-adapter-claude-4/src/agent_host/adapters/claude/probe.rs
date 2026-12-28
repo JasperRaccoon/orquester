@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/probe.ts
 //!
-//! Claude adapter: the capability probe and the provider snapshot (spec §4.1, §4.5 "Probe", §4.6.2, §3.2 "snapshots refresh on a slow
-//! interval").
+//! Claude adapter: the capability probe and the provider
+//! snapshot.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeProvider.ts:172-401` (the never-yielding prompt generator, the probe
 //! options and the command dedupe).
@@ -38,13 +38,13 @@ use std::rc::Rc;
 const CLAUDE_PROBE_TIMEOUT_MS: i64 = 25_000;
 /// The usage call took 8.9 s in the capture, even with the behaviour scan on.
 const CLAUDE_USAGE_PROBE_TIMEOUT_MS: i64 = 20_000;
-/// `binaryPath\0configDir\0cwd` for this long (§4.5).
+/// `binaryPath\0configDir\0cwd` for this long.
 pub const CLAUDE_PROBE_CACHE_MS: i64 = 5 * 60_000;
 
-/// The registry ids this one adapter serves (§4.1 `refIds`).
+/// The registry ids this one adapter serves (`refIds`).
 pub const CLAUDE_REF_IDS: [&str; 1] = ["claude"];
 
-/// §4.1. Claude switches model in session and compacts with a slash command.
+/// Claude switches model in session and compacts with a slash command.
 ///
 /// - `supports_background_tasks`: `query.background_tasks(tool_use_id?)`, "the control-request equivalent of pressing Ctrl+B in the terminal"
 ///   (SDK 0.3.278 `sdk.d.ts`).
@@ -55,7 +55,7 @@ pub const CLAUDE_REF_IDS: [&str; 1] = ["claude"];
 /// - `wakes_on_background_completion`: a background agent or shell that ends while no turn runs wakes the parent: the CLI streams its reply and
 ///   the adapter opens a synthetic turn for it.
 /// - `goals`: the CLI parses `/goal` itself, so it is forwarded verbatim. Its goal is a Stop hook that re-runs only at a turn end: "continue"
-///   nudges an idle goal on, and "clear" is `/goal clear`. There is no pause, and the CLI never starts a turn on its own (goals §4.5, §6.1.7).
+///   nudges an idle goal on, and "clear" is `/goal clear`. There is no pause, and the CLI never starts a turn on its own.
 pub const CLAUDE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
     session_model_switch: SessionModelSwitch::InSession,
     promptless_turn_continuation: None,
@@ -134,7 +134,7 @@ pub fn parse_initialization_commands(commands: Option<&Value>) -> Vec<SlashComma
     dedupe_slash_commands(&parsed)
 }
 
-/// §4.6.3: `/compact` is a host route with no CLI equivalent on this surface, so it is synthesised for every provider that can serve it. It is
+/// `/compact` is a host route with no CLI equivalent on this surface, so it is synthesised for every provider that can serve it. It is
 /// deduped behind the CLI's own rows, so a CLI that ever advertises its own `/compact` wins.
 pub fn with_synthesised_commands(commands: &[SlashCommand]) -> Vec<SlashCommand> {
     let mut all = commands.to_vec();
@@ -258,7 +258,7 @@ pub struct BuildClaudeSnapshotInput {
     pub probe: Option<ClaudeProbeResult>,
     pub cwd: Option<String>,
     pub config_dir: Option<String>,
-    /// Workspace overlays already collected for other cwds (§4.6.4).
+    /// Workspace overlays already collected for other cwds.
     pub workspace_snapshots: Option<Vec<WorkspaceSnapshot>>,
 }
 
@@ -273,7 +273,7 @@ fn ref_ids() -> Vec<String> {
     CLAUDE_REF_IDS.map(str::to_owned).to_vec()
 }
 
-/// §7.7: **`unknown` is not `unauthenticated`.**
+/// **`unknown` is not `unauthenticated`.**
 ///
 /// T3's Claude driver emits `auth: {status: "unknown"}` on *every* failure and ambiguity path (disabled, version probe failed, timed out,
 /// capabilities missing, no credentials found, still pending) and `"authenticated"` only when the initialization result positively yields
@@ -302,7 +302,7 @@ fn build_claude_auth(probe: Option<&ClaudeProbeResult>) -> ProviderAuth {
     }
 }
 
-/// Assemble the §4.1 snapshot from one probe. `Err`: a usage response on which `usage_response_to_limits` throws.
+/// Assemble the snapshot from one probe. `Err`: a usage response on which `usage_response_to_limits` throws.
 pub fn build_claude_snapshot(input: BuildClaudeSnapshotInput) -> Result<BuiltClaudeSnapshot> {
     let BuildClaudeSnapshotInput { checked_at, binary_path, version, probe, workspace_snapshots, .. } = input;
     let installed = binary_path.is_some();
@@ -368,7 +368,7 @@ pub fn build_claude_snapshot(input: BuildClaudeSnapshotInput) -> Result<BuiltCla
     Ok(BuiltClaudeSnapshot { snapshot, scoped_limit_names })
 }
 
-/// The §3.2 PENDING snapshot: what `GET /providers` answers for Claude before any probe has run in this host process. Synchronous, no I/O.
+/// The PENDING snapshot: what `GET /providers` answers for Claude before any probe has run in this host process. Synchronous, no I/O.
 ///
 /// *T3: `apps/server/src/provider/Layers/ClaudeProvider.ts:595-640` (`makePendingClaudeProvider`): `installed: false`, no version,
 /// `auth: {status: "unknown"}`, the "has not been checked in this session yet" message, and the full bundled model catalog so the provider is
@@ -388,7 +388,7 @@ pub fn pending_claude_snapshot(checked_at: &str) -> ProviderSnapshot {
         checked_at: checked_at.to_owned(),
         // The bundled catalog, exactly as T3 seeds `BUNDLED_CLAUDE_MODEL_CATALOG`: a pending snapshot with no model is still unlaunchable.
         models: FALLBACK_CLAUDE_MODELS.clone(),
-        // `/compact` is a host route with no CLI equivalent (§4.6.3), so it exists whether or not the CLI has been asked anything.
+        // `/compact` is a host route with no CLI equivalent, so it exists whether or not the CLI has been asked anything.
         slash_commands: with_synthesised_commands(&[]),
         command_catalog_note: None,
         skills: vec![],
@@ -412,7 +412,7 @@ pub struct BuildClaudeWorkspaceSnapshotInput {
     pub slash_commands: Option<Vec<SlashCommand>>,
 }
 
-/// The per-cwd overlay of §4.6.4. Only **skills** are re-scoped for Claude: its command list is machine-level, already merged by the CLI.
+/// The per-cwd overlay. Only **skills** are re-scoped for Claude: its command list is machine-level, already merged by the CLI.
 ///
 /// The machine list is nevertheless **copied into the overlay**, exactly as T3's `ClaudeDriver.snapshotForCwd` returns
 /// `{...machineSnapshot, skills}` and as the Codex and Grok adapters do here. The client resolves the catalog as
@@ -429,7 +429,7 @@ pub async fn build_claude_workspace_snapshot(input: BuildClaudeWorkspaceSnapshot
     WorkspaceSnapshot { cwd: input.cwd, checked_at: input.checked_at, slash_commands: input.slash_commands.unwrap_or_default(), skills, origin: rt::Origin::new() }
 }
 
-/// At most 16 cwds are retained per provider, oldest evicted (§4.6.4).
+/// At most 16 cwds are retained per provider, oldest evicted.
 pub const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
 
 fn keep_non_empty<T: Clone>(next: Vec<T>, previous: &[T]) -> Vec<T> {

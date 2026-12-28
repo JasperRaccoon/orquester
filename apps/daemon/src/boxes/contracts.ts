@@ -1,8 +1,8 @@
 /**
- * Ephemeral AI VMs — the daemon-side seams between the box modules (spec
- * docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md). Every module
- * under `boxes/` codes against these interfaces, not against each other's
- * classes, so they can be built and tested independently (fakes in
+ * Ephemeral AI VMs — the daemon-side seams between the box modules.
+ * Every module under `boxes/` codes against these
+ * interfaces, not against each other's classes, so
+ * they can be built and tested independently (fakes in
  * `boxes/testing.ts`). Module map: `boxes/README.md`.
  */
 
@@ -359,7 +359,7 @@ export interface TailscaleKeys {
   removeNode(options: { boxId: string; signal: AbortSignal }): Promise<void>;
 }
 
-/** Claims the daemon checks on a GitHub Actions OIDC token (spec §11.2). */
+/** Claims the daemon checks on a GitHub Actions OIDC token. */
 export interface GithubOidcExpectation {
   /** `owner/name` of the control repo. */
   repository: string;
@@ -408,7 +408,7 @@ export interface AgentTokenGrant {
   extra?: Record<string, string>;
 }
 
-/** Spec §7: hands out access tokens; never a refresh token; never a second refresher. */
+/** Hands out access tokens; never a refresh token; never a second refresher. */
 export interface AgentTokenBroker {
   getToken(
     /** `rejectedAccessToken`: the token the CLI was refused with; renewed (holder rules apply) while it is still current. */
@@ -416,7 +416,7 @@ export interface AgentTokenBroker {
     signal: AbortSignal
   ): Promise<AgentTokenGrant>;
   /**
-   * For the host-side lend keeper only (lending spec §7): never reachable from a box. An account
+   * For the host-side lend keeper only: never reachable from a box. An account
    * lent to this box needs no session in it, and no token can be named as refused, so nothing on
    * the box can force a renewal.
    */
@@ -467,7 +467,7 @@ export interface BoxTranscriptSync {
   pullAfterTurn(boxId: string, request: { agent: BoxAgentId | "opencode"; configRoot: string; cwd: string; sessionRef: string | null }, signal: AbortSignal): Promise<void>;
 }
 
-/** The target a session runs on, for plugins that contribute per-session tooling (spec §10). */
+/** The target a session runs on, for plugins that contribute per-session tooling. */
 export interface ToolTarget {
   os: BoxOs;
   arch: BoxArch;

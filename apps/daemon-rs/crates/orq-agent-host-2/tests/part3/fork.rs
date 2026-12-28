@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/fork.test.ts
 //!
-//! Thread lineage, the host's fork (spec 2026-10-14 §6): the cut a message names, the native path (a create-time resume of the provider's fork), the
+//! Thread lineage, the host's fork: the cut a message names, the native path (a create-time resume of the provider's fork), the
 //! transcript handoff (Grok, and any native refusal), and that the parent is never touched.
 use crate::common::*;
 use indexmap::IndexSet;
@@ -369,7 +369,7 @@ async fn parent<S: ?Sized>(host: &TestHost<S>, ref_id: &str) -> String {
     host.create_thread(named("parent", ref_id)).await.unwrap()
 }
 
-/// A history replay of one turn's items, as `projectHistory` produces (§4.1).
+/// A history replay of one turn's items, as `projectHistory` produces.
 fn replay(items: &[Value]) -> Vec<RuntimeEvent> {
     let base = json!({
         "threadId": "child", "createdAt": "1970-01-01T00:00:00.000Z", "turnId": "turn-1", "raw": { "source": HISTORICAL_RAW_SOURCE, "payload": null },
@@ -1077,7 +1077,7 @@ async fn a_continuation_before_the_first_message_starts_the_other_agent_fresh() 
     host.stop().await.unwrap();
 }
 
-// A fork's child and the parent's published pages (spec 2026-10-14 §2.2, §3, §6)
+// A fork's child and the parent's published pages
 
 fn real_store(root: &TempDir) -> Rc<dyn HostThreadStore> {
     create_thread_store(ThreadStoreOptions { root_dir: root.join("threads"), ..Default::default() })

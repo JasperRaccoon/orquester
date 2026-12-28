@@ -1,5 +1,5 @@
 /**
- * How the canvas frames a workflow (workflows spec §7.5): fitted, but never
+ * How the canvas frames a workflow: fitted, but never
  * so small that its cards cannot be read. A small graph never goes below 0.7;
  * a big one may go further out, never below 0.35. On a phone the canvas starts
  * on the first few blocks (the trigger and what follows) at a readable zoom,

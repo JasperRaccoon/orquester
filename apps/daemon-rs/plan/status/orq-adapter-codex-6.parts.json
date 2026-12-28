@@ -1,1 +1,0 @@
-[{"title":"Codex adapter: sessions, probe and snapshot cache, start and fork (box included), context windows, event queue","modules":["src/agent_host/adapters/codex/mod.rs","src/agent_host/adapters/codex/box_launch.rs","src/agent_host/adapters/codex/context_windows.rs","src/agent_host/adapters/codex/event_queue.rs","src/agent_host/adapters/codex/fork.rs"]}]

@@ -1,4 +1,4 @@
-// The "Better TS Typecheck" preload (spec §3.2): a dependency-free CommonJS file
+// The "Better TS Typecheck" preload: a dependency-free CommonJS file
 // every Orquester session loads into each Node process through
 // `NODE_OPTIONS=--require`. While the plugin is on, in a process running
 // TypeScript's `tsc` inside a workspace, it runs the active engine's installed
@@ -10,8 +10,8 @@
 // redirect, and does no file I/O unless `argv[1]` looks like tsc.
 //
 // Two renderings: the host's (`renderTsRustPreload`), which reads plugins.json
-// and the daemon's own install dirs, and a box's (`renderTsRustBoxPreload`,
-// Ephemeral AI VMs spec §10), which bakes in only box paths — in the box's
+// and the daemon's own install dirs, and a box's (`renderTsRustBoxPreload`),
+// which bakes in only box paths — in the box's
 // path syntax — and reads the small state file the daemon pushes to the box.
 
 import { dirname, join, posix, resolve, win32 } from "node:path";

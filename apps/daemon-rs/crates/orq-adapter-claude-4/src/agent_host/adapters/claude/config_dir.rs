@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/config-dir.ts
 //!
-//! Claude adapter: where a CLI child keeps its config, sessions and transcripts (spec §4.5 Claude).
+//! Claude adapter: where a CLI child keeps its config, sessions and transcripts.
 //!
 //! One answer for every reader: the probe's cache key and the per-cwd skills overlay (`index.rs`), and the goal transcript reader
-//! (`goal_transcript.rs`, goals §6.1.4). Two spellings of it drifted once (one fell back to the env's `HOME`, the other to the host's), and
+//! (`goal_transcript.rs`). Two spellings of it drifted once (one fell back to the env's `HOME`, the other to the host's), and
 //! a reader that disagrees with the CLI about this directory reads nothing at all.
 use rt::{Env, os, path};
 

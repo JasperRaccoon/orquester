@@ -1,4 +1,4 @@
-// Resumability (spec §5.8): a daemon restart at EVERY phase of the agent block — the executor
+// Resumability: a daemon restart at EVERY phase of the agent block — the executor
 // persisted its WaitingOn and died before (or right after) the side effect — resumes correctly with a
 // new executor, and a re-posted command is deduplicated by the host's receipts (same commandId).
 
@@ -145,7 +145,7 @@ test("the deadline is wall-clock: a resumed block does not get its maxMinutes ag
   assert.equal(sc.clock.now().getTime() - start, 30 * 60_000);
 });
 
-// Secrets (§5.7): the state the block persists (WaitingOn → run.json, unredacted) never holds a
+// Secrets: the state the block persists (WaitingOn → run.json, unredacted) never holds a
 // secret's value — only its marker; the POSTed body carries the real value, a resumed send too.
 const SECRET = "tok-9f8e7d6c5b4a";
 const SECRET_WF = () =>

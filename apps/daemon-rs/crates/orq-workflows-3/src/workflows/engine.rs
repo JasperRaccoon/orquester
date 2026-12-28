@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/engine.ts
 //!
-//! The run engine (docs/superpowers/specs/2026-09-28-automated-workflows-design.md §3.4, §5.8–§5.11, §7.6).
+//! The run engine.
 //!
 //! One engine per daemon. It owns the run queue (overlap policy per workflow, a global cap on concurrent runs, FIFO), the graph walk (dead-path
 //! readiness, independent branches concurrently, agent blocks and sandbox processes behind their own global caps), block attempts and retries,
@@ -63,7 +63,7 @@ use orq_workflows_2::workflows::run_context::{
     ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WorkflowEngineError, block_timeout_ms, is_finished_block_status, json_text,
     max_tries_of, output_preview, public_block, public_run, retry_delay_ms, sleep_until, to_run_summary,
 };
-// Gates, parked runs (spec 2026-11-10 §6): their logic lives in gates/*; the hooks here are marked "gates:".
+// Gates, parked runs: their logic lives in gates/*; the hooks here are marked "gates:".
 use orq_workflows_gates_1::workflows::gates::engine_hooks::overlap_skip_detail;
 use orq_workflows_gates_1::workflows::gates::host::{
     GateHost, GateHostDeps, GateRunAccess, OpenPersonGateSpec, PersonGateResult, create_gate_host,
@@ -430,7 +430,7 @@ fn child_run_id_for(parent_run_id: &str, node_id: &str, attempt: i64) -> String 
     format!("{}-{}-{}-{}-{}", part(0, 8), part(8, 12), part(12, 16), part(16, 20), part(20, 32))
 }
 
-/// `report_step_result` from any chat that is not a reporting step's (spec 2026-11-10 §5.2), in the spec's words.
+/// `report_step_result` from any chat that is not a reporting step's.
 const NOT_A_REPORTING_STEP: &str = "This chat is not a workflow step that reports a result.";
 
 /// False for failures a retry cannot fix: every account of the chain is burnt, a hard limit was hit, a loop edge reached its limit (a retry would
@@ -451,7 +451,7 @@ fn is_retryable(error: &WorkflowBlockError) -> bool {
 /// A WaitingOn that means the block is WAITING (not working): a timer (Wait, retry delay), or an agent block waiting for a usage reset
 /// (`phase: "waiting-reset"`, persisted as kind "agent"). A waiting block holds no global slot.
 fn is_wait_state(waiting_on: &WaitingOn) -> bool {
-    // gates: a gate's wait (either phase, its reviewer agent included) holds no slot (spec 2026-11-10 §6.2).
+    // gates: a gate's wait (either phase, its reviewer agent included) holds no slot.
     match waiting_on {
         WaitingOn::Agent(wait) => wait.phase == "waiting-reset",
         waiting_on => matches!(waiting_on.kind(), "timer" | "gate"),
@@ -465,7 +465,7 @@ fn refusal(status_code: i64, code: WorkflowErrorCode, message: impl Into<String>
     WorkflowEngineError::new(status_code, code, message).into()
 }
 
-/// INVALID_INPUT: every problem with a run's input against the declared inputs (spec 2026-11-10 §4.2).
+/// INVALID_INPUT: every problem with a run's input against the declared inputs.
 fn invalid_input(lead: &str, errors: Vec<WorkflowInputError>) -> Error {
     let message = format!("{lead}: {}.", workflow_input_errors_text(&errors, None));
     WorkflowEngineError { input_errors: Some(errors), ..WorkflowEngineError::new(400, WorkflowErrorCode::InvalidInput, message) }.into()
@@ -649,7 +649,7 @@ impl ActiveRun {
         redact_as(&*redactor, error).unwrap_or_else(|_| WorkflowBlockError::new(error.kind.clone(), redactor.text(&error.message)))
     }
 
-    /// A top-level run the global cap counts: started, not finished, not parked (spec 2026-11-10 §6.2).
+    /// A top-level run the global cap counts: started, not finished, not parked.
     fn counts_toward_cap(&self) -> bool {
         let run = self.run.borrow();
         run.depth == 0 && self.phase.get() != RunPhase::Queued && !self.finished.get() && run.parked != Some(true)
@@ -722,7 +722,7 @@ impl ActiveRun {
         })
     }
 
-    // The run context an expression reads (§3.2)
+    // The run context an expression reads
 
     fn live_inputs_of(&self, node_id: &str) -> Vec<LiveInput> {
         let run = self.run.borrow();
@@ -815,12 +815,12 @@ impl ActiveRun {
             project: Some(project_view),
             secrets: IndexMap::new(),
             workflow: Some(json!({ "id": self.def.id, "name": self.def.name })),
-            // Loops: `{{ loop.pass }}` / `{{ loop.feedback }}` of this block (§7.2).
+            // Loops: `{{ loop.pass }}` / `{{ loop.feedback }}` of this block.
             r#loop: Some(loop_namespace(run.blocks.get(node_id).map(|block| &block.block))),
         }
     }
 
-    /// A test run's pinned output for `node`, and the handle it takes (an agent with outcomes: the pin's `outcome`, §7.5).
+    /// A test run's pinned output for `node`, and the handle it takes (an agent with outcomes: the pin's `outcome`).
     fn pin_for(&self, node: &WorkflowNode) -> Option<(Value, String)> {
         let run = self.run.borrow();
         if run.use_pinned != Some(true) || run.from_node_id.as_ref() == Some(&node.id) {
@@ -1232,7 +1232,7 @@ impl WorkflowRuntimeEngine {
         self.active.borrow().keys().cloned().collect()
     }
 
-    /// The engine's gate records (spec 2026-11-10 §6). Engine-internal callers (a loop edge at its limit, §7.2) open a person-decided gate with
+    /// The engine's gate records. Engine-internal callers (a loop edge at its limit) open a person-decided gate with
     /// `gates().open_person_gate(run_id, spec)` and wait for its decision with `gates().await_gate(run_id, gate_id, signal)` (also after a
     /// restart: the deadline is re-armed from the record).
     pub fn gates(&self) -> &Rc<GateHost> {
@@ -1500,7 +1500,7 @@ impl WorkflowRuntimeEngine {
         }
     }
 
-    /// `report_step_result`'s step (spec 2026-11-10 §5.2): the running pass of an agent block that declares outcomes/outputs and whose recorded
+    /// `report_step_result`'s step: the running pass of an agent block that declares outcomes/outputs and whose recorded
     /// sessions (the agent block's persisted `knownSessionIds`, failover sessions included) hold `session_id`. Matched on the run's own
     /// records, never on the session's `owner.node_id` (a `continue` block reuses another block's chat). When several could match, the most
     /// recently started pass owns the report.
@@ -1665,7 +1665,7 @@ impl WorkflowRuntimeEngine {
                 });
             }
             if disabled {
-                // An agent block with outcomes passes through on its first outcome (spec 2026-11-10 §7.5).
+                // An agent block with outcomes passes through on its first outcome.
                 let output = if is_trigger_type(node.node_type()) { a.trigger_value() } else { a.input_of(&node.id) };
                 return Some(NodeResult::Succeeded { output, handle: Some(pass_through_handle(&**node)), warnings: None });
             }
@@ -1735,7 +1735,7 @@ impl WorkflowRuntimeEngine {
                     block.error = None;
                     clear_wait(block);
                     block.handle = None;
-                    // A new attempt reports afresh: an earlier attempt's report never finishes this one (§5.2).
+                    // A new attempt reports afresh: an earlier attempt's report never finishes this one.
                     block.report = None;
                 } else {
                     block.status = if resuming_a_wait { WorkflowBlockStatus::Waiting } else { WorkflowBlockStatus::Running };
@@ -1796,7 +1796,7 @@ impl WorkflowRuntimeEngine {
         self.abort_run(a);
     }
 
-    /// Loops (spec 2026-11-10 §7.2): the loop edge a just-finished block's handle carries. Under its limit: counted, its reset set gets a new
+    /// Loops: the loop edge a just-finished block's handle carries. Under its limit: counted, its reset set gets a new
     /// pass ([`apply_loop_reset`]) and the blocks of the set still running are stopped (after this state is saved: the caller saves
     /// synchronously). At its limit: the block waits on a loop-limit gate (a gate wait with `loop_limit` and a gate id minted now, saved with
     /// this finish; [`wait_at_loop_limit`](Self::wait_at_loop_limit) then opens and awaits it). Returns the run event to record, or `None` when
@@ -2049,7 +2049,7 @@ impl WorkflowRuntimeEngine {
         self.append_event(a, event);
     }
 
-    /// Loops (spec 2026-11-10 §7.2): a block whose loop edge was at its limit waits on a person-decided loop-limit gate
+    /// Loops: a block whose loop edge was at its limit waits on a person-decided loop-limit gate
     /// ([`take_loop_edge`](Self::take_loop_edge) persisted the wait, gate id included, with the block's finish). Opens the gate unless it
     /// exists (a restart in between), awaits it, then: `allow` raises the edge's limit for this run by one and takes the loop; `stop` or expiry
     /// fails the pass with `loop_limit`. False when the engine stopped meanwhile (the wait resumes from run.json after a restart).
@@ -2740,7 +2740,7 @@ impl WorkflowRuntimeEngine {
         };
         a.summary_dirty.set(true);
 
-        // Temporary project: gone on success; kept `keep_failed_temp_days` otherwise (§5.10). A run of a workflow that was deleted keeps
+        // Temporary project: gone on success; kept `keep_failed_temp_days` otherwise. A run of a workflow that was deleted keeps
         // nothing: its run record goes with it, and with the record the only thing that would ever sweep the project.
         if let Some(path) = kept {
             let done = matches!(status, WorkflowRunStatus::Succeeded | WorkflowRunStatus::Stopped);
@@ -2952,11 +2952,11 @@ impl WorkflowRuntimeEngine {
                 if block.status != WorkflowBlockStatus::Succeeded || block.r#type != node.node_type() {
                     continue;
                 }
-                // gates: a retry asks every gate again (its decision is never reused, spec 2026-11-10 §7.5).
+                // gates: a retry asks every gate again (its decision is never reused).
                 if node.node_type() == WorkflowNodeType::Gate {
                     continue;
                 }
-                // Loops (§7.5): seeded from the latest pass, along forward edges only (the loop counters start at 0), and never a block that
+                // Loops: seeded from the latest pass, along forward edges only (the loop counters start at 0), and never a block that
                 // ended on a loop handle: its loop decides again.
                 if loop_edge_taken(workflow, id, block.handle.as_deref()).is_some() {
                     continue;
@@ -3259,7 +3259,7 @@ impl WorkflowRuntimeEngine {
         }
         valid(&workflow, &format!("The sub-workflow \"{}\"", workflow.name))?;
         let test = parent.as_ref().is_some_and(|parent| parent.run.borrow().test);
-        // The child's declared inputs (spec 2026-11-10 §11): the value must fit them, defaults applied. A test run's child, like a test run, does
+        // The child's declared inputs: the value must fit them, defaults applied. A test run's child, like a test run, does
         // not need every required input.
         let mut child_input = input.input.clone();
         if let Some(declared) = workflow_run_inputs(&workflow.nodes, None) {
@@ -3279,7 +3279,7 @@ impl WorkflowRuntimeEngine {
             force: true,
             depth,
             parent_run_id: Some(input.parent_run_id.clone()),
-            // gates: a child asks its top-level run's launcher (spec 2026-11-10 §6.3).
+            // gates: a child asks its top-level run's launcher.
             started_by,
             parent_attempt: input.attempt.filter(|_| bound_id.is_some()),
             run_id: bound_id,
@@ -3582,8 +3582,8 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
             (false, true) => WorkflowTriggerKind::Test,
             (false, false) => WorkflowTriggerKind::Manual,
         };
-        // Typed inputs (spec 2026-11-10 §4.2): the run stores the validated, defaulted input. A retry reuses its source run's payload as it was,
-        // never re-checked against a later inputs change; a test run applies defaults but does not need every required input (§7.5).
+        // Typed inputs: the run stores the validated, defaulted input. A retry reuses its source run's payload as it was,
+        // never re-checked against a later inputs change; a test run applies defaults but does not need every required input.
         if !retry {
             if let Some(declared) = workflow_run_inputs(&workflow.nodes, trigger_node_id.as_deref()) {
                 let options = ValidateWorkflowInputOptions { require_all: Some(!test) };
@@ -3627,7 +3627,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         executable_type(&workflow, node_id)?;
         valid(&workflow, "The workflow")?;
         let manual = manual_trigger_of(&workflow);
-        // No input is given: the declared inputs' defaults, without requiring the rest (§7.5).
+        // No input is given: the declared inputs' defaults, without requiring the rest.
         let declared = workflow_run_inputs(&workflow.nodes, manual.as_deref());
         let defaults = validate_workflow_input(declared, Some(&Value::Null), ValidateWorkflowInputOptions { require_all: Some(false) })?;
         let input = defaults.value.filter(|_| defaults.errors.is_empty()).unwrap_or_default();
@@ -3742,7 +3742,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         }
         event.insert("replaced".into(), json!(replaced));
         self.append_event(&a, Value::Object(event));
-        // Persisted before the tool answers (§5.2): the executor reads it from the run after a restart.
+        // Persisted before the tool answers: the executor reads it from the run after a restart.
         self.save(&a, false).await;
         let run = a.run.borrow();
         Ok(ReportWorkflowStepResponse {

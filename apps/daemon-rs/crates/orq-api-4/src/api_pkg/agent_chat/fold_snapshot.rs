@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/fold-snapshot.ts
 //!
-//! The fold snapshot, `threads/<id>/state.json` (design `docs/superpowers/specs/2026-09-23-thread-index-and-lazy-boot-design.md`, A2).
+//! The fold snapshot, `threads/<id>/state.json`.
 //!
 //! A thread's folded state as of one `seq`, so a cold load folds only the log's tail on top of it instead of the whole
 //! `events.ndjson`. **A cache, never an authority**: the store writes it beside the log and discards it on any doubt
@@ -24,7 +24,7 @@
 //! Values the fold only copies through from an event payload are checked no deeper than the fold reads them (an activity's `payload`,
 //! the session's `resumeCursor`, a turn's `tokenUsage`, a message's attachment and context records, a model selection's options): the
 //! log would reproduce whatever they hold, so a stricter check could only reject a state the log itself folds to. Closed string unions
-//! are checked as strings for the same reason. The goal is the opposite case (goals §4.4): the fold does not copy it but BUILDS it,
+//! are checked as strings for the same reason. The goal is the opposite case: the fold does not copy it but BUILDS it,
 //! with the goal parser, so it is checked against that parser: `null`, or a goal parsing gives back unchanged. Anything else, a missing
 //! key included, rejects the file like any other malformed field.
 
@@ -190,7 +190,7 @@ pub fn restore_fold_state(state: &SerializedFoldState) -> Option<ThreadFoldState
     })
 }
 
-/// The stored goal (goals §4.4): `null`, or exactly a goal the fold could hold. The fold builds its goal with the goal parser
+/// The stored goal: `null`, or exactly a goal the fold could hold. The fold builds its goal with the goal parser
 /// (`goal_after_activity`), so the parser is the check: a stored goal is valid when parsing gives back every field it has and no other,
 /// nothing dropped, nothing added. Anything else is doubt (`None`), and doubt discards the snapshot: the host refolds the log.
 fn stored_goal(value: &Value) -> Option<Option<ThreadGoal>> {
@@ -367,7 +367,7 @@ const CONTINUE_AFTER_RESTART: Check = Shape(&[
     ("prepared", Optional(&Bool)),
     ("markedAt", Optional(&Str)),
     ("crashAttempt", Optional(&Num)),
-    // Host updates (spec 2026-11-01 R2, R5): only the shape is checked.
+    // Host updates: only the shape is checked.
     ("revival", Optional(&True)),
     ("stoppedWork", Optional(&ListOf(&Record))),
     ("moreStoppedWork", Optional(&Num)),
@@ -393,14 +393,14 @@ const THREAD_HEAD: Check = Shape(&[
     ("crashResumedTurn", Optional(&Record)),
     // Head-only too (a pending wake); a fold's own head never holds it.
     ("pendingWake", Optional(&Record)),
-    // Head-only too (host updates R3, R4); a fold's own head never holds either.
+    // Head-only too (host updates); a fold's own head never holds either.
     ("backgroundWorkLive", Optional(&True)),
     ("autoContinues", Optional(&ListOf(&Record))),
-    // Goals §5.5 and §5.7. Head-only state, so a fold's own head never holds
+    // Head-only state, so a fold's own head never holds
     // either; only the shape is checked, as for the other marker.
     ("resumeGoalAfterRestart", Optional(&True)),
     ("goalHeldForHandover", Optional(&True)),
-    // Spec 2026-10-14 §6: the fold writes it only as `parse_thread_lineage` read it.
+    // The fold writes it only as `parse_thread_lineage` read it.
     ("lineage", Optional(&Record)),
     // Head-only too (a fork's strategy): a fold's own head never holds it.
     ("forkStrategy", Optional(&Str)),

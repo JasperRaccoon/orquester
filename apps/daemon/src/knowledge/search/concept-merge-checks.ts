@@ -102,7 +102,7 @@ function alikeNames(x: ReadonlySet<string>, y: ReadonlySet<string>): boolean {
 
 /**
  * multilingual-e5-small, calibrated on the live graph of 2026-10-27 (4,161 concepts, 126 entries;
- * a read-only copy). e5 packs concept texts of one type together, so a bar like the spec's 0.93 is
+ * a read-only copy). e5 packs concept texts of one type together, so a bar of 0.93 is
  * far too low: 10,789 same-type pairs at ≥ 0.93 are refused by a name guard (lexical 6,612, numbers
  * 3,970, negation 186, list 21), mostly siblings ("Copilot" ~ "Stable Diffusion" 0.965, "Reddit
  * cited by ChatGPT" ~ "YouTube cited by ChatGPT" 0.965). Duplicates almost always share an entry

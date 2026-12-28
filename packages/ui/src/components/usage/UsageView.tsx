@@ -1,5 +1,5 @@
 /**
- * The server-level Usage view (spec §6.2–6.5): a toolbar — the tab (Cost · Tokens · Limits), the
+ * The server-level Usage view: a toolbar — the tab (Cost · Tokens · Limits), the
  * range, the agent filter, refresh and a menu with "Model prices…" — over the
  * Cost / Tokens overview or the Limits panel. It owns the history fetch (`useUsageHistory`: the
  * last answer stays while a newer one loads), the per-device prefs, the keyboard shortcuts and

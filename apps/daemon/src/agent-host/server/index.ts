@@ -1,8 +1,8 @@
 /**
- * Agent host — the server package (spec §6).
+ * Agent host — the server package.
  *
  * `http-server.ts` is the unix-socket HTTP API the daemon proxies;
- * `stream.ts` is the §6.3 long-lived NDJSON response; `extra-routes.ts` holds
+ * `stream.ts` is the long-lived NDJSON response; `extra-routes.ts` holds
  * the two host↔daemon internals the shared route table does not carry.
  */
 

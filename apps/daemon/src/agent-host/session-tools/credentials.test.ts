@@ -1,5 +1,5 @@
 /**
- * The thread-scoped session-tool credentials (design 2026-10-14 §1.2):
+ * The thread-scoped session-tool credentials:
  * issue, verify, revoke on end and on relaunch, hash-only storage.
  */
 

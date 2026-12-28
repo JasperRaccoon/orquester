@@ -1,10 +1,10 @@
 /**
  * Agent host — the two host-local routes the shared `agentHostRoutes` table
- * does not carry (spec §5.1 attachments, §6.4 derived summary fields).
+ * does not carry (attachments, derived summary fields).
  *
  * They live here rather than in `host-protocol.ts` because that file is the
  * foundation package's and changes to it are additive-only and shared; these
- * are host↔daemon internals that no client ever sees. **W10**: import the path
+ * are host↔daemon internals that no client ever sees. Import the path
  * builders from here rather than hand-writing the strings.
  */
 
@@ -26,7 +26,7 @@ export const agentHostExtraRoutes = {
    * `POST /api/sessions/:id/upload` already uses (AGENTS.md: uploads are raw
    * binary streams, never base64 JSON). The host claims the file into the
    * thread's attachment namespace and answers the {@link AttachmentRef}
-   * together with its absolute `path` (§7.4).
+   * together with its absolute `path`.
    */
   putAttachment: (threadId: string): string => `${thread(threadId)}/attachments`,
 
@@ -36,14 +36,14 @@ export const agentHostExtraRoutes = {
 
   /**
    * `POST {itemId, …}` — one request of the MCP App a completed tool row
-   * carries (spec 2026-10-14 §3, `McpAppOperation`), run through the thread's
+   * carries (`McpAppOperation`), run through the thread's
    * live provider session. The daemon forwards the client's
    * `agentChatRoutes.mcpApp` here with the row's id in the body.
    */
   mcpApp: (threadId: string, operation: McpAppOperation): string => `${thread(threadId)}/mcp-apps/${operation}`,
 
   /**
-   * The seven derived `SessionSummary` fields of §6.4 (goals §4.7 added
+   * The seven derived `SessionSummary` fields (with
    * `goal`). `backgroundLiveness` is in-memory in the host, so the daemon
    * cannot compute it from the log.
    */
@@ -52,7 +52,7 @@ export const agentHostExtraRoutes = {
 
 /**
  * One open request, as `GET …/summary` reports it. The daemon publishes
- * `agentChat.pending {id, requestId, kind, title, open}` from this (§6.4); the
+ * `agentChat.pending {id, requestId, kind, title, open}` from this; the
  * booleans on {@link AgentChatSessionSummaryFields} say *that* something is
  * pending, not *which*, and a coarse bus event needs the id and a label.
  */
@@ -64,7 +64,7 @@ export interface AgentHostPendingRequest {
 }
 
 /**
- * `GET …/summary`. The seven §6.4 fields the daemon hangs on `SessionSummary`,
+ * `GET …/summary`. The seven fields the daemon hangs on `SessionSummary`,
  * plus the open requests behind two of those booleans.
  */
 export interface AgentHostThreadSummary extends AgentChatSessionSummaryFields {

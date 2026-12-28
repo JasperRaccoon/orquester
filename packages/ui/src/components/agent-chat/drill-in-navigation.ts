@@ -1,5 +1,5 @@
 /**
- * When the chat view leaves a drill-in on its own (§7.6). Two rules, pure so
+ * When the chat view leaves a drill-in on its own. Two rules, pure so
  * they are tested apart from the view that owns the drill-in state.
  *
  * **The auto-return.** An agent that SETTLES while its drill-in is open hands
@@ -11,7 +11,7 @@
  * that agent settling, and the view flashed back to the thread. And it fires
  * only while the reader follows the child's end: a reader who scrolled up is
  * reading, and stays — the header's status chip already says it finished
- * (§7.3: nothing else scrolls a reader away).
+ * (nothing else scrolls a reader away).
  *
  * **A palette search hit.** Only the thread's timeline takes a reveal, and
  * while a child is open it is not mounted: the request waited, and fired

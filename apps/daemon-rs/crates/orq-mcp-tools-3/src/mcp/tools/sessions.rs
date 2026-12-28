@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/mcp/tools/sessions.ts
 //!
 //! Catalog family module `sessions` (Sessions: reads and lifecycle): list_sessions, get_session, read_transcript, get_turn_diff,
-//! update_session, control_session (unified MCP design 2026-10-15 §4 rows 4–6, 8, 11, 12; §4.1; §5; §13 a–c). `create_session` is the
+//! update_session, control_session. `create_session` is the
 //! conversation family's (`messages.rs`).
 //!
-//! The scope claim of a session-addressed call, content rights (§5.2, §13 a), the chat result frame (§4.3) and the boundary cards
-//! (§7.1) are shared with every session-addressed family (`session_access.rs`).
+//! The scope claim of a session-addressed call, content rights, the chat result frame and the boundary cards
+//! are shared with every session-addressed family (`session_access.rs`).
 use super::session_access::{
     SessionCardMore, by_attention, canonical_projects, chat_frame, chat_notice, chat_thread_ref, has_content_rights, project_card, session_among_tabs,
     session_card, session_claim,
@@ -47,7 +47,7 @@ use std::future::Future;
 use std::rc::Rc;
 use zod::{ZodRawShape, z};
 
-/// The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`; spec §5.6).
+/// The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`).
 pub const MAX_RUNNING_SESSIONS_PER_PROJECT: usize = 24;
 
 zod::schema! {
@@ -57,7 +57,7 @@ zod::schema! {
     /// Model options by id, as create_session and update_session take them (also the session tools' thread_create / delegate_task).
     /// Reads as an `IndexMap<String, ProviderOptionSelectionValue>`.
     pub static OPTIONS_SCHEMA = z::record_of(z::union([z::string(), z::boolean()])).describe("By id, e.g. {\"effort\":\"high\"}; `effort` works for every agent.");
-    /// The session a call names (§9.5: shared field texts stay short).
+    /// The session a call names (shared field texts stay short).
     pub static SESSION_ID_FIELD = z::string().min(1).describe("The session id (list_sessions).");
 }
 
@@ -96,7 +96,7 @@ fn is_turn_active<'a>(s: &SessionSummary, snap: impl Into<ThreadState<'a>>) -> b
     matches!(session.status, ThreadSessionStatus::Starting | ThreadSessionStatus::Running) || session.active_turn_id.is_some()
 }
 
-/// The goal continues (goals §4.7): the summary's `continuing` (the host's own predicate, grace included) while the thread just read
+/// The goal continues: the summary's `continuing` (the host's own predicate, grace included) while the thread just read
 /// still holds the goal `active`. The summary trails the host by up to one poll (right after a `/goal pause` it can still say
 /// continuing), and the host reports a goal continuing only while it is active, or while an Orquester update holds it
 /// ([`goal_held_for_update`]).
@@ -105,7 +105,7 @@ fn goal_continuing(s: &SessionSummary, snap: ThreadState<'_>) -> bool {
     (continuing && snap.goal.is_some_and(|goal| goal.status == AgentGoalStatus::Active)) || goal_held_for_update(s, snap)
 }
 
-/// Goals §5.7: an Orquester update holds the goal: paused between two of its turns, and set going again by the agent host itself once
+/// An Orquester update holds the goal: paused between two of its turns, and set going again by the agent host itself once
 /// it has restarted. The host reports it `paused` and continuing, and the thread just read holds it `paused`: the GUI's "paused for
 /// update" (`isGoalHeldForUpdate`).
 fn goal_held_for_update(s: &SessionSummary, snap: ThreadState<'_>) -> bool {
@@ -115,13 +115,13 @@ fn goal_held_for_update(s: &SessionSummary, snap: ThreadState<'_>) -> bool {
 
 /// The GUI's `canSwitchChatAccount` / the host's `identity_switch_refusal`; the host stays authoritative.
 fn switch_refusal(s: &SessionSummary, snap: ThreadState<'_>) -> Option<&'static str> {
-    // Goals §5.7: the host refuses the switch while it holds the goal, which it will set going again by itself, and then it continues,
+    // The host refuses the switch while it holds the goal, which it will set going again by itself, and then it continues,
     // and is refused anyway: waiting never opens the switch. Any `/goal` but `status` takes the goal back from the hold and leaves it
     // paused, and a paused goal may switch (the host's `GOAL_HELD_SWITCH_REFUSAL`).
     if goal_held_for_update(s, snap) {
         return Some("The goal is held for an Orquester update and resumes by itself once the agent host has restarted, when it continues again. Take it back first — send_message \"/goal pause\" keeps it paused — then switch accounts.");
     }
-    // Goals §5.5, ahead of the turn check as on the host: between a continuing goal's turns idle never comes, so "wait for the turn" is
+    // Ahead of the turn check as on the host: between a continuing goal's turns idle never comes, so "wait for the turn" is
     // advice that never comes true, and a switch let through between two of them would be the host's 409 only after the other fields
     // were written. A `/goal pause` only stops the NEXT turn; an interrupt stops both.
     if goal_continuing(s, snap) {
@@ -207,7 +207,7 @@ struct ListArgs {
 
 async fn scope_list_sessions(args: ListArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
     let claim = ScopeClaim { reads: ScopeReads::Metadata, ..Default::default() };
-    // "all" is narrowed in run, never carded (a fan-out over unknown projects cannot be judged on one card, §13 b).
+    // "all" is narrowed in run, never carded (a fan-out over unknown projects cannot be judged on one card).
     let Some(caller) = ctx.caller.thread().filter(|_| args.project.as_deref() != Some("all")) else { return Ok(claim) };
     let projects = match &args.project {
         Some(project) => vec![resolve_project(&*ctx.api, project, Some(caller)).await?.path],
@@ -234,8 +234,8 @@ async fn run_list_sessions(args: ListArgs, ctx: CallContext) -> Result<Map<Strin
     if let Some(caller) = caller {
         let is_self = |s: &SessionSummary| s.id == caller.thread_id;
         if all && caller.runtime_mode != RuntimeMode::FullAccess {
-            // Below Full access another workspace's metadata needs a card (§5.2, ruling S13): "all" is this workspace's, and the chats
-            // this chat created, wherever they are: they are its own work (§13 c).
+            // Below Full access another workspace's metadata needs a card: "all" is this workspace's, and the chats
+            // this chat created, wherever they are: they are its own work.
             let own_child =
                 |s: &SessionSummary| s.lineage.as_ref().is_some_and(|lineage| lineage.parent_thread_id == caller.thread_id && lineage.agent_created);
             let in_workspace = |s: &SessionSummary| {
@@ -283,7 +283,7 @@ async fn run_list_sessions(args: ListArgs, ctx: CallContext) -> Result<Map<Strin
         };
         let is_self = s.id == caller.thread_id;
         if has_content_rights(caller, project_of(s), is_self) {
-            // A goal's objective is another chat's words (§4.3): the list then opens with the notice.
+            // A goal's objective is another chat's words: the list then opens with the notice.
             if !is_self && row.chat.as_ref().is_some_and(|chat| chat.goal.is_some()) {
                 others_words = true;
             }
@@ -403,7 +403,7 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
     }
     // The detail gets what the result leaves beside the lineage (ok()'s cap less a margin for the frame).
     let mut detail = fit_detail(session_detail(summary, &snap, &view), MAX_RESULT_BYTES - 1_000 - result_bytes(&beside));
-    // §8.5: a delegate's final reply IS its task's result, once the turn that produced it settled.
+    // A delegate's final reply IS its task's result, once the turn that produced it settled.
     let delegate = summary.lineage.as_ref().is_some_and(|lineage| lineage.relation == ThreadLineageRelation::Delegate);
     let reply = if delegate && !is_turn_active(summary, &snap) { detail.last_reply.take() } else { None };
     let mut result = if readable { chat_notice(&ctx.caller, &summary.id) } else { Map::new() };
@@ -739,7 +739,7 @@ async fn scope_update_session(args: UpdateArgs, ctx: ScopeContext) -> Result<Sco
             let message = "A chat may change only its own title; ask the user to change its model, options, permission mode or account.";
             return Err(ToolError::new("PERMISSION_DENIED", message).into());
         }
-        // Never broader (§4.1): a chat it created may run in the caller's mode or a narrower one. A caller mode the catalogue does not know
+        // Never broader: a chat it created may run in the caller's mode or a narrower one. A caller mode the catalogue does not know
         // allows none (fail closed: `runtime_modes_up_to` is empty for it).
         let allowed = runtime_modes_up_to(caller.runtime_mode.as_str());
         if let Some(mode) = args.runtime_mode.filter(|mode| !allowed.contains(mode)) {
@@ -863,8 +863,8 @@ async fn run_update_session(args: UpdateArgs, ctx: CallContext) -> Result<Map<St
     // Only a real change restarts the agent, so only a real change is refused mid-turn: a field that already holds its value is skipped
     // below and cuts nothing.
     if !mode_fields.is_empty() && is_turn_active(&summary, state) && !args.force {
-        // Under a continuing goal the next turn starts as this one ends (goals §4.7): waiting never helps, and a `/goal pause` alone lets
-        // this turn run to its end: an interrupt pauses the goal and stops the turn. A goal an Orquester update holds (§5.7) starts no
+        // Under a continuing goal the next turn starts as this one ends: waiting never helps, and a `/goal pause` alone lets
+        // this turn run to its end: an interrupt pauses the goal and stops the turn. A goal an Orquester update holds starts no
         // next turn here: waiting does help.
         let message = if goal_continuing(&summary, state) && !goal_held_for_update(&summary, state) {
             "A goal turn is running, and the goal starts the next one by itself; changing the model or permission mode restarts the agent and would cut it. control_session {action: \"interrupt\"} pauses the goal and stops the turn — or pass force:true."
@@ -898,7 +898,7 @@ async fn run_update_session(args: UpdateArgs, ctx: CallContext) -> Result<Map<St
         return Err(ToolError::with_detail(code, message, landed).into());
     }
     let session = chat_detail(api, &args.session_id).await?;
-    // The detail carries the target's words (its last reply, plan, requests): another chat's are marked as data (§4.3).
+    // The detail carries the target's words (its last reply, plan, requests): another chat's are marked as data.
     let mut result = chat_notice(&ctx.caller, &args.session_id);
     set(&mut result, "applied", applied);
     set(&mut result, "session", &session);
@@ -945,7 +945,7 @@ const REWIND_WAIT_MS: i64 = 10_000;
 /// How long that wait goes without reading the thread again when no bus event about the session wakes it first: a rewind's failure row
 /// moves nothing on the session's summary, so no event may ever announce it.
 const REWIND_RECHECK_MS: i64 = 1_000;
-/// What §5.5 step 6 appends, as an `error` activity, for any rewind that failed (`orchestrator.rs` `revert_effect`).
+/// What a failed rewind appends, as an `error` activity, for any rewind that failed (`orchestrator.rs` `revert_effect`).
 const REVERT_FAILED_ACTIVITY_KIND: &str = "checkpoint.revert.failed";
 
 /// A failed rewind's row.
@@ -1208,7 +1208,7 @@ rt::string_enum! {
 }
 
 impl ControlAction {
-    /// Spec §4.1: acts only on the caller's own children (lineage parent + `agent_created`, §13 c).
+    /// Acts only on the caller's own children (lineage parent + `agent_created`).
     const fn own_child_only(self) -> bool {
         matches!(self, Self::StopProcess | Self::Compact | Self::Rewind | Self::Close)
     }
@@ -1288,7 +1288,7 @@ async fn run_control_session(args: ControlArgs, ctx: CallContext) -> Result<Map<
     let target = if ctx.caller.is_external() { None } else { Some(session_among_tabs(&*ctx.api, &args.session_id).await?) };
     let result = control(&ctx, &args).await?;
     let Some(target) = target else { return Ok(result) };
-    // A detail carries the target's words (its last reply, plan, requests): marked as another chat's data (§4.3).
+    // A detail carries the target's words (its last reply, plan, requests): marked as another chat's data.
     let notice = if result.contains_key("session") { chat_notice(&ctx.caller, &args.session_id) } else { Map::new() };
     Ok(framed(notice, result, chat_thread_ref(&ctx.caller, &target.sessions, &target.summary, None)))
 }

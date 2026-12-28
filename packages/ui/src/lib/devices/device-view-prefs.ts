@@ -1,5 +1,5 @@
 /**
- * Devices — the Device panel's viewing preferences, per browser (spec §10.4): 3D or Flat per
+ * Devices — the Device panel's viewing preferences, per browser: 3D or Flat per
  * device model, and whether the action log drawer is open. Stored in localStorage under
  * `orq.device.view.<platform>:<profile>` and `orq.device.panel`, validated field by field on read
  * like `desktop-prefs.ts`: a blob another bundle wrote keeps its valid fields and every invalid one

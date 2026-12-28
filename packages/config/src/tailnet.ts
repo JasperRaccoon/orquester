@@ -1,7 +1,7 @@
 /**
  * `tailnet.json` (`tailnetStorePath`): what Orquester itself set up with `tailscale serve` on the
- * daemon host (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.7).
- * The daemon removes or repairs only routes recorded here, so this is its proof of ownership.
+ * daemon host. The daemon removes or repairs only routes
+ * recorded here, so this is its proof of ownership.
  *
  * - `https`: the daemon's own HTTPS route — whether the owner wants it, the tailnet port and the
  *   proxy target it was created with (`http://127.0.0.1:<daemon port>`).

@@ -1,5 +1,5 @@
 /**
- * Builds the agent profile's adapters (spec §4.1): one {@link ProfileAdapter}
+ * Builds the agent profile's adapters: one {@link ProfileAdapter}
  * per agent CLI, each constructed with its own {@link ProfileAdapterContext}
  * and the shared backups ring and stash. An agent with no adapter here reads
  * as "not installed" in the service.

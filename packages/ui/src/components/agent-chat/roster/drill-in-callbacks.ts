@@ -1,5 +1,5 @@
 /**
- * The drill-in's timeline callbacks (§7.6).
+ * The drill-in's timeline callbacks.
  *
  * "The child view dispatches no commands": no rewind, no approval, no queue
  * inside a child — each of those callbacks is inert here. Navigation and

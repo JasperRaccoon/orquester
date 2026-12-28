@@ -1,6 +1,6 @@
 /**
- * Agent profile — importing skills and commands from a Git URL or an upload
- * (spec §6). A scan fetches the source into its own directory under
+ * Agent profile — importing skills and commands from a Git URL or an upload.
+ * A scan fetches the source into its own directory under
  * `agentProfileImportsDir(appdir)` (`<dir>/<importId>/`), lists what it found,
  * and keeps the tree until the owner's picks are taken — or until it expires
  * ({@link IMPORT_TTL_MS}, swept lazily on every call).
@@ -108,14 +108,14 @@ interface ProfileImportTake {
  */
 export type ImportTarget = AgentProfileAgentId | "portable";
 
-/** The seam the service calls (spec §6). */
+/** The seam the service calls. */
 export interface ProfileImports {
   scanGit(agent: AgentProfileAgentId, url: string): Promise<ProfileImportScanResponse>;
   /** `filePath` is a temp file the route owns and deletes after this resolves: its content is copied/extracted here. */
   scanUpload(agent: AgentProfileAgentId, name: string, filePath: string): Promise<ProfileImportScanResponse>;
   take(agent: AgentProfileAgentId, importId: string, picks: string[]): Promise<ProfileImportTake>;
   /**
-   * An open (not yet taken) scan in full, for an approval card (unified MCP design §7.1): its
+   * An open (not yet taken) scan in full, for an approval card: its
    * source (a git scan's URL and commit) and every candidate's files with their hashes.
    */
   inspect?(agent: AgentProfileAgentId, importId: string): Promise<ProfileImportDetailResponse>;
@@ -389,7 +389,7 @@ export class ProfileImportStore implements ProfileImports {
         let kind = found.kind;
         let name = found.name;
         if (agent === "portable") {
-          // Kept as found: the profile stores commands as commands (spec §4.1).
+          // Kept as found: the profile stores commands as commands.
         } else if (found.kind === "command" && agent === "codex") {
           kind = "skill";
           name = commandSkillName(found.name);

@@ -1,6 +1,6 @@
 /**
- * Ephemeral AI VMs — what an agent chat shows about boxes (spec 2026-10-19
- * §8.3, §9.3, §13.3), at the top of the chat above the transcript:
+ * Ephemeral AI VMs — what an agent chat shows about boxes,
+ * at the top of the chat above the transcript:
  *
  *  - for a chat of a box project, a chip naming the box, and the state's
  *    banner or notice — destroyed (read-only; the composer is replaced by

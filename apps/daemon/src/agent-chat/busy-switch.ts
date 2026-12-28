@@ -1,7 +1,7 @@
 /**
- * Switching a chat's account while it is busy (spec
- * `docs/superpowers/specs/2026-11-14-per-task-stop-and-live-account-switch-design.md` §3–§4,
- * `@orquester/api` `agent-chat/busy-switch.ts`).
+ * Switching a chat's account while it is busy
+ * (`@orquester/api`
+ * `agent-chat/busy-switch.ts`).
  *
  * The account route with `whileBusy: true` lands here ({@link ChatBusySwitch.run}). For a chat
  * that is busy — a turn, live background work, an open approval or question, a continuing goal or
@@ -83,7 +83,7 @@ export const BUSY_SWITCH_FENCE_MESSAGE = "This chat is moving to another account
  */
 const OWED = Symbol("owed");
 
-/** A refusal or a failure the account route maps onto the §6.2 envelope. */
+/** A refusal or a failure the account route maps onto the envelope. */
 export class BusySwitchError extends Error {
   [OWED]?: true;
   constructor(
@@ -177,7 +177,7 @@ function summaryGoalBusy(tab: SessionSummary): boolean {
 }
 
 /**
- * The goal the switch handles (§4), decided from the host's live head before anything happens:
+ * The goal the switch handles, decided from the host's live head before anything happens:
  * - `held` only when the head carries an update's hold (`goalHeldForHandover`) on a goal that may
  *   still go on — a goal the host has just set going again reads `paused` and continuing too, but
  *   it is going, not held;

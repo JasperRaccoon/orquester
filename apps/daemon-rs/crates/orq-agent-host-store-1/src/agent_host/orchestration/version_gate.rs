@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/version-gate.ts
 //!
-//! Agent host: the minimum-CLI-version gate (spec §3.2).
+//! Agent host: the minimum-CLI-version gate.
 //!
 //! An out-of-range CLI is refused **with the required version in the message** at session start, rather than started and allowed to fail on
 //! the first unrecognised frame. A version the probe could not read is never a refusal: we cannot tell, and refusing on "unknown" would
@@ -9,7 +9,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
 use rt::{num, str16};
 use std::cmp::Ordering;
 
-/// The host-side floor: OpenCode and Antigravity have a pinned one, the other adapters declare their validated range themselves (§10).
+/// The host-side floor: OpenCode and Antigravity have a pinned one, the other adapters declare their validated range themselves.
 const fn minimum_cli_version(adapter: AgentAdapterId) -> Option<&'static str> {
     match adapter {
         AgentAdapterId::Opencode => Some("1.14.19"),

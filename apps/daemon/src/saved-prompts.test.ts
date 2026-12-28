@@ -1030,7 +1030,7 @@ test("upserts and deletions reach the /events bus on the saved-prompts channel",
   );
 });
 
-// --- Who created it (unified MCP design 2026-10-15 D-16) ------------------------
+// --- Who created it ------------------------
 
 const AGENT = { kind: "agent" as const, threadId: "t-1", projectPath: "/w/acme/api", agent: "claude", title: "Fix auth" };
 

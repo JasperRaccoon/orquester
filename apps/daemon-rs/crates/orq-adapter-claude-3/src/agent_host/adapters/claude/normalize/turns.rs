@@ -156,8 +156,8 @@ impl ClaudeNormalizer {
         held.iter().flat_map(|frame| self.handle_stream_event(frame)).collect()
     }
 
-    /// Settle the in-flight turn. Every open tool item and assistant text block is closed first, so a running state never outlives its turn
-    /// (§4.1). `result` is the CLI's `result` message, when one ended it.
+    /// Settle the in-flight turn. Every open tool item and assistant text block is closed first, so a running state never outlives its turn.
+    /// `result` is the CLI's `result` message, when one ended it.
     pub fn complete_turn(&self, status: RuntimeTurnState, error_message: Option<&str>, result: Option<&SDKMessage>) -> Vec<RuntimeEvent> {
         // A turn that ends is the end of the wait: no summary is coming.
         let mut events = self.release_pending_compaction(None);
@@ -170,7 +170,7 @@ impl ClaudeNormalizer {
         if result_context_window.is_some() && !self.context_window_is_authoritative.get() {
             self.last_known_context_window.set(result_context_window);
         }
-        // §7.6's "total processed across the thread": `modelUsage` is cumulative across turns and counts subagents and compaction, while
+        // the "total processed across the thread": `modelUsage` is cumulative across turns and counts subagents and compaction, while
         // `result.usage` is the per-turn main-loop rollup, only the fallback for a result that carries no `modelUsage` at all.
         let accumulated_total =
             total_processed_from_model_usage(read("modelUsage")).or_else(|| claude_total_processed_tokens(read("usage")));
@@ -184,7 +184,7 @@ impl ClaudeNormalizer {
             // A result with no local turn is never a turn this adapter started: what lands here is the resume handshake (`system/init` +
             // `result` with `num_turns: 0`), a late result for a turn already closed locally, or a stream failure with no turn in flight. Keep
             // the usage emission, drop the lifecycle event: an untargeted `turn.completed` carries no turnId and the projection would flip a
-            // turn that never existed (§4.5). A message still held for a turn that never opened ends with it.
+            // turn that never existed. A message still held for a turn that never opened ends with it.
             *self.pre_turn_stream.borrow_mut() = None;
             events.extend(self.wake_dropped());
             events.extend(self.emit_thread_token_usage(usage_snapshot, "claude/result", &payload, self.active_turn_id()));
@@ -244,7 +244,7 @@ impl ClaudeNormalizer {
         self.in_flight_tools.borrow().iter().map(|(index, tool)| (*index, tool.clone())).collect()
     }
 
-    /// Every live task closed `stopped`, for a session that is going away (§3.1).
+    /// Every live task closed `stopped`, for a session that is going away.
     pub fn close_live_tasks(&self) -> Vec<RuntimeEvent> {
         // Frames of a subagent that was never named have nowhere to go once the turn is over; they must not outlive it. Nor may a parent
         // message still waiting for its turn, or the join of a stream that is going away.
@@ -262,7 +262,7 @@ impl ClaudeNormalizer {
         let raw = sdk_raw("claude/session/closed", json!({ "reason": "session closed" }));
         // Every call a subagent still has open dies with the session, ahead of its task's row. A background agent's calls outlive the parent's
         // turn, and teardown runs this BEFORE `complete_turn` (with no turn to complete at all between parent turns), so this is the one place
-        // sure to settle them (§3.1). The parent's own calls stay `complete_turn`'s.
+        // sure to settle them. The parent's own calls stay `complete_turn`'s.
         for (index, tool) in self.open_tools() {
             if tool.agent_id.is_none() {
                 continue;
@@ -278,7 +278,7 @@ impl ClaudeNormalizer {
         for task_id in self.live_tasks() {
             self.live_task_ids.borrow_mut().shift_remove(&task_id);
             if self.task_agents.borrow().contains_key(&task_id) {
-                // A running state never outlives its process (§3.1): the shell's own item is closed first, exactly as on a real notification.
+                // A running state never outlives its process: the shell's own item is closed first, exactly as on a real notification.
                 events.extend(self.close_stopped_shell(&task_id, &raw));
             }
             let linkage = self.task_linkage_for(&task_id);
@@ -332,7 +332,7 @@ impl ClaudeNormalizer {
         self.task_agents.borrow().contains_key(task_id).then_some(false)
     }
 
-    /// Whether a user's stop of this task can leave the CLI's `stoppedByUser` mark on a subagent (spec 2026-11-14 §2): a subagent
+    /// Whether a user's stop of this task can leave the CLI's `stoppedByUser` mark on a subagent: a subagent
     /// (`local_agent`), or a task this process never typed. A shell's or monitor's mark means nothing, and a workflow's agents are not
     /// resumed one by one.
     pub fn stop_may_mark_subagent(&self, task_id: &str) -> bool {

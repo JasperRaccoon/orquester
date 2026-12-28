@@ -1,6 +1,6 @@
 /**
  * Ephemeral AI VMs — a project row's line for its box's pending config changes
- * that no chat turn made (spec 2026-10-19 §8.3): "2 config changes need
+ * that no chat turn made: "2 config changes need
  * approval", opening the same cards a chat shows in a dialog.
  */
 

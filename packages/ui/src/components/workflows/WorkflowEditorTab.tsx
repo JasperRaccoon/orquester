@@ -1,5 +1,5 @@
 /**
- * The automated-workflow editor tab (workflows spec §7.2): toolbar, block
+ * The automated-workflow editor tab: toolbar, block
  * palette, canvas and inspector over one workflow's draft — autosaved,
  * undoable, validated live — and an Editor | Runs toggle.
  *
@@ -231,7 +231,7 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
   const secrets = useWorkflowSecrets(workflowId);
   const secretNames = useMemo(() => [...new Set(secrets.secrets.map((secret) => secret.name))].sort(), [secrets.secrets]);
   const savedPrompts = useSavedPrompts(workflowProject);
-  // Agent Profiles (spec 2026-10-18 §5.5): a block naming one that is gone is flagged, as the daemon flags it.
+  // Agent Profiles: a block naming one that is gone is flagged, as the daemon flags it.
   const sessionProfiles = useSessionProfileList();
   const sessionProfileIds = useMemo(
     () => (sessionProfiles.status === "ready" && sessionProfiles.profiles !== null ? [...sessionProfiles.profiles.map((profile) => profile.id), ...sessionProfiles.errors.map((error) => error.profileId)] : null),
@@ -430,7 +430,7 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
   const tidy = useCallback(() => {
     if (!editor.state.draft) return;
     const selected = editor.state.selection.nodeIds;
-    // Loop edges point back; they never rank a block (spec 2026-11-10 §7.4).
+    // Loop edges point back; they never rank a block.
     const positions = autoLayout(withoutLoopEdges(editor.state.draft), selected.length > 1 ? { onlyNodeIds: selected } : {});
     if (canvasRef.current) {
       canvasRef.current.animateTo(positions);

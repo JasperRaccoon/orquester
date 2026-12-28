@@ -1,4 +1,4 @@
-// Automated workflows — the definitions store, `<appdir>/daemon/workflows.json` (spec §3.1, §8.1).
+// Automated workflows — the definitions store, `<appdir>/daemon/workflows.json`.
 //
 // Durability is the saved-prompts model, record for record (`apps/daemon/src/saved-prompts.ts`):
 //

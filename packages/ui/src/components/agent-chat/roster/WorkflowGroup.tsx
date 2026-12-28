@@ -1,8 +1,8 @@
 // Ported from T3 Code (MIT): apps/web/src/components/AgentsPanel.tsx:194-520
 
 /**
- * Workflow groups and their phases (§7.6, "workflow groups with phases as T3
- * renders them").
+ * Workflow groups and their
+ * phases.
  *
  * The rule that shapes all of it: **a run keeps its shape as it settles.** A
  * phase opens when it becomes active and stays open afterwards, and a live

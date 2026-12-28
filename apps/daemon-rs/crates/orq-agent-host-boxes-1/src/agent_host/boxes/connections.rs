@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/boxes/connections.ts
 //!
 //! Agent host: one `BoxConnection` per box, over the box's local relay socket (`connect_box_relay(socket_path, { box_id })`,
-//! `boxes/client/`; spec 2026-10-19 §8.5). A connection object stays valid across reconnects (the relay reconnects itself after a daemon
+//! `boxes/client/`). A connection object stays valid across reconnects (the relay reconnects itself after a daemon
 //! restart), so it is opened once per box and shared by every thread, probe and checkpoint that runs there.
 //!
 //! The connector is injected: production passes `connect_box_relay`, tests pass `local_box_connection()`.

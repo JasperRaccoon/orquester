@@ -22,7 +22,7 @@ export interface LayoutPoint {
 }
 
 type LayoutNode = Pick<WorkflowNode, "id" | "type" | "position"> & { config?: unknown };
-/** `loop`: a loop edge (spec 2026-11-10 §7.1), drawn routed back — never part of the ranking. */
+/** `loop`: a loop edge, drawn routed back — never part of the ranking. */
 type LayoutEdge = Pick<WorkflowEdge, "source" | "sourceHandle" | "target"> & { loop?: unknown };
 type LayoutGraph = { nodes: readonly LayoutNode[]; edges: readonly LayoutEdge[] };
 

@@ -1,5 +1,5 @@
 /**
- * Which repo groups of the sidebar are collapsed (spec 2026-10-18 §1): a
+ * Which repo groups of the sidebar are collapsed: a
  * per-device viewing preference, global across workspaces, kept in
  * localStorage under `orquester:collapsed-repo-groups` as a JSON list of repo
  * keys. Validated on load — anything that is not a list of repo keys (a

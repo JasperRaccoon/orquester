@@ -92,7 +92,7 @@ const GOAL_RESUME_COMMAND = "/goal resume";
 /** The longest command id this service mints (the routes refuse past 200). */
 const MAX_COMMAND_ID = 160;
 
-/** A refusal the routes map onto the §6.2 envelope. */
+/** A refusal the routes map onto the envelope. */
 export class UsageLimitError extends Error {
   constructor(
     message: string,
@@ -149,7 +149,7 @@ export function sameLimit(state: Pick<ChatUsageLimitState, "turnId" | "noticeId"
 }
 
 /**
- * A workflow run (workflows §5.4) or the Knowledge Graph indexer drives this chat: its engine owns
+ * A workflow run or the Knowledge Graph indexer drives this chat: its engine owns
  * the failover, so the chat's own automatic resume and account switch stay out of it.
  */
 function engineOwned(tab: SessionSummary): boolean {

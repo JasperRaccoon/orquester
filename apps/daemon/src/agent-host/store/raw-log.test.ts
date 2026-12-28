@@ -1,5 +1,5 @@
 /**
- * `raw.ndjson` (§3.1): the transient-frame drop list, redaction, the record
+ * `raw.ndjson`: the transient-frame drop list, redaction, the record
  * caps, rotation and degrade-to-no-op.
  */
 
@@ -232,7 +232,7 @@ test("the record threshold flushes on its own too", async () => {
   log.close();
 });
 
-// --- the host-wide ceiling (S1 #5) ----------------------------------------
+// --- the host-wide ceiling ----------------------------------------
 
 async function seedThreadLog(
   threadsRoot: string,
@@ -254,7 +254,7 @@ async function seedThreadLog(
 }
 
 test("the ceiling is enforced ACROSS threads, which rotation alone cannot do", async () => {
-  // S1 #5: `pruneSiblings` only ever saw one thread's own directory, where
+  // `pruneSiblings` only ever saw one thread's own directory, where
   // rotation already caps the set at 9 x 10 MiB — so the 512 MiB test was
   // unconditionally true and the prune was unreachable. 100 threads were
   // 10 GiB in the one writable appdir.
@@ -285,7 +285,7 @@ test("a live file whose thread has an open writer is never unlinked", async () =
   assert.equal(fs.existsSync(idle), false, "an idle thread's live file is fair game");
 });
 
-test("another host's thread is never pruned, by age or by the ceiling (host updates P2.3 R16)", async () => {
+test("another host's thread is never pruned, by age or by the ceiling (host updates)", async () => {
   const threadsRoot = await tempRoot("orq-raw-ceiling-");
   const theirsLive = await seedThreadLog(threadsRoot, "theirs", "raw.ndjson", 600 * 1024 * 1024, 600_000);
   const theirsStale = await seedThreadLog(threadsRoot, "theirs", "raw.ndjson.3", 100, 30 * 24 * 60 * 60 * 1000);

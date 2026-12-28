@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/goal.test.ts
 //!
-//! Grok goals (goals §6.3): the private channel's `goal_updated` mirrored as `thread.goal.updated`, replayed goal rows held back, the one
+//! Grok goals: the private channel's `goal_updated` mirrored as `thread.goal.updated`, replayed goal rows held back, the one
 //! comparison after a load, and the mapping of every status and `last_event`.
 //!
 //! Every frame is shaped on the real `goal_updated` rows of a goal session written by `grok 1.0.3` (fixtures README observation 57;
@@ -164,7 +164,7 @@ fn phases(payloads: &[GoalUpdatedPayload]) -> Vec<(&str, &str)> {
     payloads.iter().map(|payload| (payload.change.as_str(), goal(payload).phase.as_deref().unwrap_or(""))).collect()
 }
 
-// --- §6.3 item 1: recognised, never a warning, deduped ---
+// --- recognised, never a warning, deduped ---
 
 /// frames whose counters alone moved emit nothing
 #[test]
@@ -199,7 +199,7 @@ fn a_malformed_goal_updated_emits_no_goal_row_or_warning() {
     }
 }
 
-// --- §6.3 item 2: the mapping ---
+// --- the mapping ---
 
 /// every Grok status maps onto the goal status set
 #[test]
@@ -363,7 +363,7 @@ fn frames_repeating_a_verdict_keep_it_and_the_next_round_replaces_it() {
     }
 }
 
-// --- §6.3 item 3: the change, from `last_event` ---
+// --- the change, from `last_event` ---
 
 /// every last_event maps onto its change
 #[test]
@@ -479,7 +479,7 @@ fn a_goal_cleared_for_a_goal_never_shown_emits_nothing() {
 /// a status change with no new event is named by the status it moved to
 #[test]
 fn a_status_change_with_no_new_event_is_named_by_its_status() {
-    // The spec's event list names no event for `blocked` or `failed`; the status alone is the news, and a status change is never a hidden
+    // The event list names no event for `blocked` or `failed`; the status alone is the news, and a status change is never a hidden
     // `progress` row.
     let r = rig(None);
     let changes = r.run([
@@ -687,7 +687,7 @@ fn a_named_event_carrying_a_new_objective_is_a_replacement() {
 /// the identical-frame drop is observable: a repeat never delivers a throttled update, a moved counter does
 #[test]
 fn an_identical_repeat_never_delivers_a_throttled_update() {
-    // Byte-identical repeats are dropped before they are read (goals §6.3 item 1). The one place that shows: a throttled `progress` is not
+    // Byte-identical repeats are dropped before they are read. The one place that shows: a throttled `progress` is not
     // shown by an identical repeat even once the window has passed, only by a frame that actually differs.
     let r = rig(None);
     let round_two = at(11, json!({ "last_event": "worker_completed", "total_worker_rounds": 2, "last_event_detail": ROUND_TWO }));
@@ -705,7 +705,7 @@ fn an_identical_repeat_never_delivers_a_throttled_update() {
     }
 }
 
-// --- §6.3 item 4: replay, and the one comparison after the load ---
+// --- replay, and the one comparison after the load ---
 
 /// The goal the thread would show after the replayed round-one frame.
 fn round_one_goal(status: AgentGoalStatus) -> AgentGoal {
@@ -792,7 +792,7 @@ fn after_a_load_the_same_goal_in_another_status_is_restored_in_it() {
 /// after a load that replayed NO goal row, the goal the thread shows is left alone — absence is not a clear
 #[test]
 fn after_a_load_that_replayed_no_goal_row_the_goal_is_left_alone() {
-    // Ruling: 1.0.34 persisting `goal_updated` rows is unverified live, so a load with no goal row proves nothing, and a false `cleared`
+    // 1.0.34 persisting `goal_updated` rows is unverified live, so a load with no goal row proves nothing, and a false `cleared`
     // would hide a paused or blocked goal after every restart.
     for status in UNFINISHED {
         let r = rig(Some(round_one_goal(status)));
@@ -955,7 +955,7 @@ fn a_live_frame_during_the_load_leaves_the_comparison_nothing_to_add() {
 /// a FRESH session (session/new) has no goal by definition: an unfinished goal the thread shows is cleared
 #[test]
 fn a_fresh_session_clears_an_unfinished_goal_the_thread_shows() {
-    // Ruling: unlike a load, whose replay may simply not carry goal rows, a brand-new Grok session is known to have no goal, as the Claude
+    // Unlike a load, whose replay may simply not carry goal rows, a brand-new Grok session is known to have no goal, as the Claude
     // adapter treats a cursor-less new session.
     for status in UNFINISHED {
         let known = round_one_goal(status);
@@ -974,7 +974,7 @@ fn a_fresh_session_with_no_unfinished_goal_says_nothing() {
     }
 }
 
-// --- §6.3 item 5: the replayed goal user message ---
+// --- the replayed goal user message ---
 
 const REMINDER_TAIL: &str = "\n\nYou are working directly on this goal across multiple turns. Deliver\nEVERYTHING the user asked for yourself — no follow-up questions, no manual\nsteps left for the user.\n\nA structured plan for this goal is on disk — the source of truth for \"done\".\nRead it first and keep it open.\n\nPlan: /home/sessions/goal/plan.md\n\nStart now.\n</system-reminder>\n\n";
 

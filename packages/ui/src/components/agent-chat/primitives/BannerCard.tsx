@@ -68,7 +68,7 @@ export interface BannerCardProps {
  *    drawer. The variant colours the icon alone, so the words and the one
  *    accent button are what the eye lands on.
  *  - **It never steals focus.** The user can keep typing with an approval
- *    sitting there (spec §7.5). No autofocus, no modal, no focus trap.
+ *    sitting there. No autofocus, no modal, no focus trap.
  *  - **Its title and its decision stay in view.** The dock is as tall as the
  *    room above the composer allows (a phone with its keyboard open leaves
  *    little), and the card's body is what shrinks and scrolls.

@@ -74,7 +74,7 @@ interface DaemonResponse {
   body: string;
 }
 
-// --- Agent visuals: the page scheme (spec 2026-10-14 §2.2) ---
+// --- Agent visuals: the page scheme ---
 //
 // An agent-published page renders in a sandboxed iframe from a short-lived
 // signed URL. The renderer is a file:// document talking to the daemon over
@@ -1018,7 +1018,7 @@ function createWindow(replacing?: BrowserWindow): void {
   // system browser, as on the web it goes to a new tab. A remote's file
   // download is downloaded here, and a URL carrying the connection's
   // password never reaches the system browser. Anything else is refused
-  // (spec 2026-10-14 §2.2; the decisions are `navigation.ts`'s).
+  // (the decisions are `navigation.ts`'s).
   const contents = win.webContents;
   const perform = (action: NavigationAction): void => {
     if (action.kind === "download") contents.downloadURL(action.url);

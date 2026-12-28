@@ -35,8 +35,8 @@ test("Codex in a box: app-server spawned there, logged in with chatgptAuthTokens
   const appdir = await mkdtemp(join(tmpdir(), "codex-box-appdir-"));
   t.after(() => rm(appdir, { recursive: true, force: true }));
   // The box's `codex`: a peer answering every request with fixture 01's recorded frames; the
-  // login and the refresh request it raises right after are the frames the spikes doc records
-  // (spike 2: `{type: "chatgptAuthTokens"}`, then `{reason: "unauthorized", previousAccountId}`).
+  // login and the refresh request it raises right after are as recorded live (
+  // `{type: "chatgptAuthTokens"}`, then `{reason: "unauthorized", previousAccountId}`).
   const peer = writeReplayPeer(FIXTURE, {
     version: "codex-cli 0.159.0",
     results: {

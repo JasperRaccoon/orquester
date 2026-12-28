@@ -1,6 +1,6 @@
 /**
  * Replay tests: every committed OpenCode capture, folded through the real
- * normaliser, asserting the emitted `RuntimeEvent` sequence (spec §9).
+ * normaliser, asserting the emitted `RuntimeEvent` sequence.
  *
  * The fixtures in `apps/daemon/test/fixtures/opencode/` are verbatim frames
  * from **opencode 1.18.5**; nothing here is hand-written. The harness below
@@ -8,7 +8,7 @@
  * turn when `prompt_async` is submitted, clear it on the idle signal — so the
  * assertions are about the decode, not about a timer.
  *
- * One assertion is structural rather than about any single frame (§9): **every
+ * One assertion is structural rather than about any single frame: **every
  * event type present in every capture maps to a defined disposition**, and an
  * unrecognised type takes the defined fallback (surface + `runtime.warning`)
  * rather than being swallowed by a catch-all.
@@ -119,7 +119,7 @@ interface Replay {
 
 /**
  * Fold one capture as the parent session `sessionId`. `runtimeMode` picks the
- * §4.3 branch; `autoTurn` models the runtime opening a turn on `prompt_async`
+ * branch; `autoTurn` models the runtime opening a turn on `prompt_async`
  * and settling it on the first idle signal.
  */
 function replay(
@@ -325,7 +325,7 @@ async function throughHost(
 }
 
 // ---------------------------------------------------------------------------
-// Captured frame compatibility (§9)
+// Captured frame compatibility
 // ---------------------------------------------------------------------------
 
 test("no capture produces a runtime.warning for a known-ignored frame", () => {
@@ -768,7 +768,7 @@ test("12: every task row repeats the whole linkage, and never stamps agentKind",
   ];
   assert.ok(rows.length >= 4, `expected a full task lifecycle, saw ${rows.length} rows`);
   for (const row of rows) {
-    // §4.2: linkage on EVERY row, so a fold can rebuild an agent whose start
+    // linkage on EVERY row, so a fold can rebuild an agent whose start
     // row aged out of activity retention.
     assert.equal(row.payload.taskId, CHILD_SESSION_ID, row.type);
     assert.equal(row.payload.agentId, CHILD_SESSION_ID, row.type);
@@ -837,7 +837,7 @@ test("12: a child's items and text are stamped with agentId; the parent's are no
   assert.ok(childItems.length >= 1, "the child's `ls -F` must be attributable");
   assert.ok(parentItems.length >= 1, "the parent's own `task` row stays on the timeline");
   for (const event of childItems) {
-    // Both places: the envelope for §7.2's re-homing, the payload for the fold.
+    // Both places: the envelope for the re-homing, the payload for the fold.
     assert.equal(event.payload.agentId, CHILD_SESSION_ID);
   }
 
@@ -2359,7 +2359,7 @@ test("13: three session.error frames for one bad model collapse to one runtime.e
   }
 });
 
-test("an account failure on session.error carries a structured reason (workflows §5.4)", () => {
+test("an account failure on session.error carries a structured reason", () => {
   // No capture holds a limit or a refused login: the frames follow the
   // recorded session.error envelope of 13, with the SDK's typed errors in it.
   const { state, ctx } = replay("13-error-shapes.ndjson");
@@ -2407,7 +2407,7 @@ test("an account failure on session.error carries a structured reason (workflows
 });
 
 // ---------------------------------------------------------------------------
-// The context meter (§7.6)
+// The context meter
 // ---------------------------------------------------------------------------
 
 test("03: every owned step-finish reports the window it carried", () => {
@@ -2477,7 +2477,7 @@ test("12: a child session's step-finish tokens never reach the parent's meter", 
 });
 
 // ---------------------------------------------------------------------------
-// An agent's start carries the prompt its launching part gave it (§7.6)
+// An agent's start carries the prompt its launching part gave it
 // ---------------------------------------------------------------------------
 
 /** Fixture 12's launching `task` part, as the capture holds it: its `running` frame (line 142). */

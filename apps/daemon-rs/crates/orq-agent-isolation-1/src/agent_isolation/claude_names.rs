@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-isolation/claude-names.ts
 //!
-//! Agent isolation: what Claude Code calls the skills, commands, plugins and project MCP servers it finds on disk (spec §6.1). A
+//! Agent isolation: what Claude Code calls the skills, commands, plugins and project MCP servers it finds on disk. A
 //! profile chat passes the SDK `skills` allow-list, which hides every skill or command NOT on it from the model, so the launcher must
 //! name everything a profile chat is meant to keep: the profile's plugins' entries and the project's own `.claude/` skills and
 //! commands. And it runs with `strictMcpConfig`, which drops the project's `.mcp.json` and every plugin's MCP servers, so those are

@@ -1,5 +1,5 @@
 /**
- * The log viewer's buffer (workflows spec §7.3: "a live log tail, following,
+ * The log viewer's buffer ("a live log tail, following,
  * with download full log"): text chunks from the chunked log route in, a
  * bounded list of display lines out.
  *

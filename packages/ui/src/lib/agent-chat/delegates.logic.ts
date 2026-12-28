@@ -4,7 +4,7 @@
  *
  * A delegated child is a chat tab like any other (`create_session` with `delegate: true`, lineage
  * relation `delegate`), so everything live here is read off the tab list the store already holds
- * and keeps fresh from the `sessions` bus: status from the summary's §6.4 fields, its latest word
+ * and keeps fresh from the `sessions` bus: status from the summary's fields, its latest word
  * and model from `delegateView`. Nothing here polls or asks the daemon. The timeline's own record
  * — the tool call's `threadRef` — names each child, so a child whose tab was closed still has its
  * row (shown closed), and so does every child after a reload.

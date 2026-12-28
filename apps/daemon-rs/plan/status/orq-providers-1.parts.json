@@ -1,1 +1,0 @@
-[{"title":"git-hosting providers: rate gate, TTL cache, types, GitHub, Bitbucket Cloud and Server, with their tests","modules":["src/providers/types.rs","src/providers/ttl_cache.rs","src/providers/rate_gate.rs","src/providers/github.rs","src/providers/bitbucket_cloud.rs","src/providers/bitbucket_server.rs","src/providers/mod.rs"]}]

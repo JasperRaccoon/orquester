@@ -3,7 +3,7 @@ import { isIPv4, isIPv6, type LookupFunction } from "node:net";
 import { Agent, buildConnector, request } from "undici";
 
 /**
- * An SSRF guard for fetching from user-named websites (spec 2026-10-18 §3b).
+ * An SSRF guard for fetching from user-named websites.
  *
  * Every request hop resolves its host once, refuses it when ANY answer is a
  * non-public address, and pins the TCP connection to the vetted answers (an

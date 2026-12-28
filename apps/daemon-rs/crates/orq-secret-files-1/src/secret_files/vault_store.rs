@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/secret-files/vault-store.ts
 //!
-//! The secret-files vault store (spec §3): `<appdir>/daemon/secret-files/` (dir 0700) holding `vaults.json` (0600, a tolerant
+//! The secret-files vault store: `<appdir>/daemon/secret-files/` (dir 0700) holding `vaults.json` (0600, a tolerant
 //! schema in `orq-config-1`) and content blobs (0600) keyed by content sha256.
 //!
 //! Host-only. Nothing here is ever sent to a client as-is: the service maps records to the wire types of `@orquester/api`, which

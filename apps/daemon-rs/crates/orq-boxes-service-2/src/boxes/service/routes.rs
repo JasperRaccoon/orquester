@@ -67,7 +67,7 @@ fn box_summary(service: &BoxService, id: &str) -> Result<BoxSummary> {
     service.registry.summary(id).ok_or_else(|| BoxError::new(404, BoxErrorCode::BoxNotFound, "No such box.").into())
 }
 
-/// Machines (tailnet machines spec §4.1): an agent's request (any principal but the owner's) is offered only the owner's machines it may run commands on; a
+/// Machines: an agent's request (any principal but the owner's) is offered only the owner's machines it may run commands on; a
 /// Hidden one is as unknown as a machine never paired. `None`: the owner, who sees every machine.
 fn machine_filter(service: &Rc<BoxService>, request: &Request) -> Option<MachineAllowed> {
     if matches!(request.get::<CallerPrincipal>("principal"), None | Some(CallerPrincipal::User)) {

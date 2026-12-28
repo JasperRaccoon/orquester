@@ -317,7 +317,7 @@ fn a_live_file_whose_thread_has_an_open_writer_is_never_unlinked() {
     assert!(!fs::exists(&idle), "an idle thread's live file is fair game");
 }
 
-/// "another host's thread is never pruned, by age or by the ceiling (host updates P2.3 R16)"
+/// "another host's thread is never pruned, by age or by the ceiling (host updates)"
 #[test]
 fn another_hosts_thread_is_never_pruned() {
     let root = temp_dir("orq-raw-ceiling-");

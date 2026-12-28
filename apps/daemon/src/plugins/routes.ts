@@ -18,7 +18,7 @@ export type PluginRoutesService = Pick<
 >;
 
 /**
- * Settings → Plugins (spec §5.3), on both transports: the bearer hook gates the
+ * Settings → Plugins, on both transports: the bearer hook gates the
  * remote one, and nothing here returns a secret. `:id` must be a built-in
  * plugin (404). Every plugin is switched for the whole server by `PUT /:id`,
  * which also chooses ts-rust's engine (`{ enabled?, engine? }`, at least one);

@@ -7,7 +7,7 @@ export interface SelfUpdateRoutesDeps {
 }
 
 /**
- * `/api/self-update` (spec 2026-11-13). Both transports, behind the same bearer hook as every
+ * `/api/self-update`. Both transports, behind the same bearer hook as every
  * `/api` route. GET reports the update check and the host updater's last run; POST `check` runs the
  * check now and answers the status after it; POST asks the host
  * updater to run — 202 `{ started, requestedAt }`, or 409 {@link SelfUpdateRefusal} when a run is going

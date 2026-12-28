@@ -1,7 +1,7 @@
 /**
  * Ephemeral AI VMs — what the sidebar, the "Opened agents" cards, the "+" menu
- * and the agent chat say about a box (spec 2026-10-19 §8.8, §8.10, §8.11, §9.3,
- * §13.3). Pure: the components render these answers, the tests pin them.
+ * and the agent chat say about a box. Pure: the components render these
+ * answers, the tests pin them.
  */
 
 import {
@@ -174,7 +174,7 @@ function withReason(lines: (string | null | undefined)[]): string {
 }
 
 /**
- * A project row's badge (§8.10): provider and $/h while it runs, the countdown
+ * A project row's badge: provider and $/h while it runs, the countdown
  * for a box with a deadline (macOS), and the states that need saying.
  * `setupStep` is the label of the step setup is on, when known.
  */
@@ -275,7 +275,7 @@ export function agentCardBoxBadge(info: ProjectBoxInfo, now: number): BoxBadgeMo
   }
 }
 
-/** An archived box project keeps its box running (§8.11): its row says so. Null when nothing bills. */
+/** An archived box project keeps its box running: its row says so. Null when nothing bills. */
 export function archivedBoxNote(info: ProjectBoxInfo | null | undefined): string | null {
   // The owner's own machine bills nothing.
   if (!info || info.state === "destroyed" || info.provider === "byo") return null;
@@ -308,7 +308,7 @@ export function boxProjectMenu(info: ProjectBoxInfo | null | undefined): BoxProj
 }
 
 // ---------------------------------------------------------------------------
-// The agent chat (§9.3)
+// The agent chat
 // ---------------------------------------------------------------------------
 
 export interface BoxChatNotice {
@@ -397,7 +397,7 @@ export function boxChatChip(info: ProjectBoxInfo, now: number): { text: string; 
 }
 
 // ---------------------------------------------------------------------------
-// The "+" menu and the account pickers (§8.8, §17.16)
+// The "+" menu and the account pickers
 // ---------------------------------------------------------------------------
 
 export const BOX_MANAGED_ACCOUNTS_NOTE = "Box chats use managed accounts only";
@@ -464,7 +464,7 @@ export function boxShellRefId(box: Pick<BoxSummary, "kind" | "os">): string {
   return box.os === "win32" || box.kind === "windows" || box.kind === "windows-gpu" ? "pwsh" : "bash";
 }
 
-/** Account choices for a chat in a box: the System account is not one (spec §17.16). */
+/** Account choices for a chat in a box: the System account is not one. */
 export function boxAccountOptions<T extends { id: string }>(options: readonly T[], inBox: boolean): T[] {
   return inBox ? options.filter((option) => option.id !== SYSTEM_ACCOUNT_ID) : [...options];
 }
@@ -481,7 +481,7 @@ export function launchAccountFor(options: readonly { id: string }[], wanted: str
 }
 
 // ---------------------------------------------------------------------------
-// Temporary boxes (§13.3)
+// Temporary boxes
 // ---------------------------------------------------------------------------
 
 /**
@@ -609,7 +609,7 @@ export function parseBoxPanelHeight(raw: string | null): number | null {
 }
 
 // ---------------------------------------------------------------------------
-// Box → host config changes (§8.3)
+// Box → host config changes
 // ---------------------------------------------------------------------------
 
 /** The pending change sets of a project's box that no chat turn made (shown on the project row). */

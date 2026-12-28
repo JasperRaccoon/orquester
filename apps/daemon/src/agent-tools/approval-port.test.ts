@@ -261,7 +261,7 @@ test("an older build's toolset card is never opened: every tool is on already", 
   assert.equal(h.events.length, 0, "no card was shown");
 });
 
-test("workflows grants (ruling): a create joins the chat's grant and the card says so; approving a run once never widens it", async (t) => {
+test("workflows grants: a create joins the chat's grant and the card says so; approving a run once never widens it", async (t) => {
   const h = await harness(t);
   const query = { family: "workflows", callerRuntimeMode: "full-access", workflowOwned: false, threadId: "t1", projectPath: PROJECT, projects: [PROJECT] };
   const wfCard = (workflowId?: string) =>

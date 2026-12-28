@@ -273,7 +273,7 @@ impl<T: Clone + 'static> Watch<T> {
     }
 }
 
-/// Watch the daemon bus for the selected sessions and resolve the first hit of `evaluate` (spec §4.3, §9). Subscribes BEFORE the
+/// Watch the daemon bus for the selected sessions and resolve the first hit of `evaluate`. Subscribes BEFORE the
 /// initial read, so an event published during it is still evaluated, and evaluates after EVERY event about a watched session, latching
 /// the first hit (or failure): a burst of events would otherwise be judged only by its last state, and a turn that settles and is at
 /// once followed by the next would never be seen settled. Events about other sessions are ignored. Re-reads the list every
@@ -393,7 +393,7 @@ fn turn_outcome(s: &SessionSummary, baseline: &TurnBaseline) -> Option<TurnOutco
         return Some(TurnOutcome::NeedsInput);
     }
     let rung = resolve_chat_activity(s).rung;
-    // Goals §4.7: a goal the provider continues by itself (Codex) starts its next turn within milliseconds of the last one settling, and
+    // A goal the provider continues by itself (Codex) starts its next turn within milliseconds of the last one settling, and
     // the host reports it continuing through the 60 s grace after that, and through a restart's owed resume, where the session may read
     // `error`. A host poll in that gap shows a new settled turn, or an error, while the work goes on: the ladder says working and holds
     // its error rung back, so the wait goes on as well, until the goal stops (paused, blocked, achieved…) or the timeout.
@@ -445,7 +445,7 @@ pub struct TurnWaitResult {
     pub summary: Option<SessionSummary>,
 }
 
-/// §9.1's wait on one session's turn. Fails with SESSION_NOT_FOUND when the session closes, or is gone by the first read. An abort
+/// The wait on one session's turn. Fails with SESSION_NOT_FOUND when the session closes, or is gone by the first read. An abort
 /// ends it as `Timeout`.
 pub async fn wait_for_turn(api: &dyn DaemonApi, session_id: &str, baseline: &TurnBaseline, opts: WaitForTurnOptions) -> Result<TurnWaitResult> {
     let last: Rc<RefCell<Option<SessionSummary>>> = Rc::default();
@@ -496,7 +496,7 @@ pub struct AttentionWaitResult {
     pub timed_out: bool,
 }
 
-/// §9.2's wait. Scoped to one session, the session closing, or being gone by the first read, fails with SESSION_NOT_FOUND; a
+/// The wait. Scoped to one session, the session closing, or being gone by the first read, fails with SESSION_NOT_FOUND; a
 /// `Select` scope (a project, or every session) just stops watching a closed session.
 pub async fn wait_for_attention(api: &dyn DaemonApi, opts: WaitForAttentionOptions) -> Result<AttentionWaitResult> {
     let after = opts.after.clone();
@@ -527,7 +527,7 @@ pub async fn wait_for_attention(api: &dyn DaemonApi, opts: WaitForAttentionOptio
     Ok(AttentionWaitResult { sessions, cursor, timed_out: false })
 }
 
-// Conversation waits (unified MCP design 2026-10-15 §8): a chat's work state and final reply, waiting while chats work, and the
+// Conversation waits: a chat's work state and final reply, waiting while chats work, and the
 // reply-subscription wait with its release on cancel.
 
 rt::string_enum! {
@@ -561,11 +561,11 @@ pub struct WorkReport {
     /// Turns started so far (read_transcript's numbers).
     pub turn_count: i64,
     pub last_turn: Option<WorkReportTurn>,
-    /// That turn's final reply (another chat's words: content, §5.2).
+    /// That turn's final reply (another chat's words: content).
     pub reply: Option<String>,
     /// `true` or absent.
     pub reply_truncated: bool,
-    /// §13 d: the turn completed without a written reply; `hint` points at read_transcript. `true` or absent.
+    /// The turn completed without a written reply; `hint` points at read_transcript. `true` or absent.
     pub empty_reply: bool,
     pub hint: Option<String>,
     /// Why the session or its latest turn failed.
@@ -822,7 +822,7 @@ pub async fn wait_while_working(api: &dyn DaemonApi, ids: &[String], opts: WaitW
 }
 
 /// Attach the caller's waiter to one reply subscription (socket-only route) until the bound turn's reply, `timeout_seconds`, or
-/// that turn asking its user something (§8.1, §8.3). `DaemonApi::request` cannot abort its in-process inject, so when `signal`
+/// that turn asking its user something. `DaemonApi::request` cannot abort its in-process inject, so when `signal`
 /// aborts (the provider cancelled the call, the turn was stopped) the waiter is RELEASED through its own route. The router keeps a
 /// release tombstone: a release that lands before the waiter attached still turns the subscription into `notify` (the late wait
 /// answers at once), and a reply a waiter already took is re-delivered as a message, as is one whose tool result never reached the

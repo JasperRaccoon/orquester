@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/shell.ts
 //!
-//! The Shell block (spec §4, §5.6). The script is NEVER rendered: values reach it only through `env`, whose values are templates
+//! The Shell block. The script is NEVER rendered: values reach it only through `env`, whose values are templates
 //! (secrets allowed). Exit 0 = success. The output is `{stdout, stderr, exitCode}`: each stream's tail within half the output cap,
 //! redacted.
 use async_trait::async_trait;
@@ -18,7 +18,7 @@ use serde_json::json;
 use std::rc::Rc;
 
 const MAX_OUTPUT_BYTES: usize = WORKFLOW_LIMITS.max_output_bytes;
-/// Half the cap per stream, less room for the JSON around them (spec §3.2).
+/// Half the cap per stream, less room for the JSON around them.
 const TAIL_BYTES: usize = {
     let half = (MAX_OUTPUT_BYTES / 2).saturating_sub(4096);
     if half > 1024 { half } else { 1024 }

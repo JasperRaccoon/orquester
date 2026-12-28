@@ -311,7 +311,7 @@ async fn an_empty_filter_is_refused() {
     }
 }
 
-// Final fix wave F2: list_agents and list_conversations bound themselves under ok()'s 60 000-byte cap.
+// Late fixes: list_agents and list_conversations bound themselves under ok()'s 60 000-byte cap.
 
 /// A select option; the second value is its default.
 fn select(id: &str, label: &str, values: &[&str], description: Option<&str>) -> Value {
@@ -545,7 +545,7 @@ async fn list_conversations_a_disabled_agent_cannot_resume() {
     assert_eq!(codex["conversations"], json!([row]));
 }
 
-// Unified MCP Task 9: repoId, git accounts, chat current/sameRepo; the picker view; chat views
+// Unified MCP: repoId, git accounts, chat current/sameRepo; the picker view; chat views
 
 /// list_projects: repoId per project, each workspace's git account joined from /api/accounts (label, login, provider only), query filter
 #[rt::test]
@@ -601,7 +601,7 @@ async fn list_projects_marks_a_chats_project_and_its_clones() {
     serve_projects(&api, "solo", json!([of("solo", "fork", "r1")]));
     let full = |path: &str, workspace: &str| thread_at(path, workspace, RuntimeMode::FullAccess);
     // The caller's canonical path may be spelt differently from the listing's: matched by workspace/name.
-    // Full access: every workspace is listed (below it, other workspaces are only counted — the S13 ruling test below).
+    // Full access: every workspace is listed (below it, other workspaces are only counted — the test below).
     let rows = run(&api, full("/real/w/acme/orquester", "acme"), "list_projects", json!({ "includeArchived": true })).await.unwrap();
     let marks: Vec<Value> =
         list(&rows["projects"]).iter().map(|project| json!([project["name"], project["current"] == true, project["sameRepo"] == true])).collect();
@@ -737,7 +737,7 @@ async fn list_conversations_defaults_to_the_chats_project() {
     rejects(run(&api, thread_at("", "", RuntimeMode::Auto), "list_conversations", args()).await, "PROJECT_NOT_FOUND");
 }
 
-/// list_projects below Full access (ruling S13): its own workspace whole, the others only counted; naming another workspace raises the
+/// list_projects below Full access: its own workspace whole, the others only counted; naming another workspace raises the
 /// cross-workspace metadata card
 #[rt::test]
 async fn list_projects_below_full_access() {

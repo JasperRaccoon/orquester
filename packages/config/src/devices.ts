@@ -1,6 +1,6 @@
 /**
- * Devices ("Device simulators" plugin) — persisted stores
- * (docs/superpowers/specs/2026-10-27-devices-phase-1-core.md §11, phase 2 §4).
+ * Devices ("Device simulators"
+ * plugin) — persisted stores.
  *
  * - `devices.json` ({@link parseDevicesSettingsFile}): the owner's Settings → Devices choices.
  *   Tolerant: a field this build cannot read falls back to its default on its own, and every key
@@ -27,14 +27,14 @@ export const DEFAULT_ANDROID_DEVICE_PROFILE_IDS: readonly string[] = ["pixel-9",
 /** iOS profiles a fresh install offers. */
 export const DEFAULT_IOS_DEVICE_PROFILE_IDS: readonly string[] = ["iphone-17-pro", "iphone-17-pro-max", "ipad-pro-13", "iphone-duo"];
 
-/** Where new leases go (phase 2 §2.4): the host first, the pool only, or the host only. */
+/** Where new leases go: the host first, the pool only, or the host only. */
 export type DevicePlacementMode = "local-only" | "prefer-local" | "pool-only";
 export const DEVICE_PLACEMENT_MODES: readonly DevicePlacementMode[] = ["local-only", "prefer-local", "pool-only"];
 
 export interface DevicesAndroidSettings {
   /** Android emulators on this host (Settings → Devices). */
   enabled: boolean;
-  /** The cap the host's own capacity formula is clamped to (spec §6.2). */
+  /** The cap the host's own capacity formula is clamped to. */
   maxLocalDevices: number;
   /** The profiles AVDs are prepared for, in display order. */
   profiles: string[];
@@ -71,11 +71,11 @@ export interface DevicesIosSettings {
 export interface DevicesAgentSettings {
   /** "Let agents use devices": the `devices` toolset is advertised. */
   enabled: boolean;
-  /** "Show the device when an agent opens one" (spec §10.2). */
+  /** "Show the device when an agent opens one". */
   followAgentDevices: boolean;
 }
 
-/** Device pools on rented boxes (phase 2 §2.3–2.5). */
+/** Device pools on rented boxes. */
 export interface DevicePoolSettings {
   placement: DevicePlacementMode;
   /** The box provider pool hosts are rented from; null: none chosen. */
@@ -115,7 +115,7 @@ export interface DevicePoolSettings {
 }
 
 /**
- * One bring-your-own Mac's "Virtual iPhones (research)" switch (phase 3 §2.3): vphone-cli research
+ * One bring-your-own Mac's "Virtual iPhones (research)" switch: vphone-cli research
  * VMs on that machine. Keyed by box id in {@link DevicesResearchSettings.vphoneHosts}.
  */
 export interface DevicesVphoneHostSettings {
@@ -160,9 +160,9 @@ export interface DevicesSettings {
   android: DevicesAndroidSettings;
   ios: DevicesIosSettings;
   agents: DevicesAgentSettings;
-  /** A lease with no agent or viewer activity for this long is released (spec §7). */
+  /** A lease with no agent or viewer activity for this long is released. */
   leaseIdleMinutes: number;
-  /** Leases one chat may hold at once (spec §2 goal 6). */
+  /** Leases one chat may hold at once. */
   maxLeasesPerChat: number;
   pool: DevicePoolSettings;
   /** Phase 3 research hosts (vphone-cli). */
@@ -489,7 +489,7 @@ function mergeObject(target: Record<string, unknown>, patch: Record<string, unkn
 export const DEVICE_LEASES_VERSION = 1;
 
 /**
- * One live lease (spec §7). `platform`, `state`, `controller` and `openedBy` stay plain strings so
+ * One live lease. `platform`, `state`, `controller` and `openedBy` stay plain strings so
  * a newer build's values survive; `deviceId` is null while the host has not assigned one yet
  * (an iOS simulator being created, an emulator still being placed).
  */
@@ -577,7 +577,7 @@ export function serializeDeviceLeasesFile(file: DeviceLeasesFile): Record<string
 }
 
 // ---------------------------------------------------------------------------
-// The device pool's own record (`device-pool.json`, phase 2 §4)
+// The device pool's own record (`device-pool.json`)
 // ---------------------------------------------------------------------------
 
 export const DEVICE_POOL_STATE_VERSION = 1;

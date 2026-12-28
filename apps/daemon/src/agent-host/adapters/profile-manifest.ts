@@ -1,13 +1,13 @@
 /**
- * Agent host — what an adapter calls to launch a profile thread (spec 2026-10-18 §6, §6.5).
+ * Agent host — what an adapter calls to launch a profile thread.
  *
  * `StartSessionInput.profile` / `ForkConversationInput.profile` name the prepared directory the
  * daemon resolved for the thread's profile, agent and account. The adapter reads its own section
  * of `<preparedDir>/manifest.json` through {@link loadProfileManifest} and launches from it.
  *
  * A manifest that is missing, does not read, or names another profile, revision or agent FAILS
- * the session start with a message the thread shows — never a quiet Global launch (spec §2
- * anti-goals). A thread with no profile is Global: the helper answers `null`.
+ * the session start with a message the thread shows — never a quiet Global launch.
+ * A thread with no profile is Global: the helper answers `null`.
  *
  * Static imports only (AGENTS.md: no dynamic `import()` under `agent-host`); `manifest.ts`
  * imports zod and node built-ins alone.

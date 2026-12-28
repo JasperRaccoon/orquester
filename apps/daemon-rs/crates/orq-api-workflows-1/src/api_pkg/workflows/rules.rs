@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/rules.ts
 //!
-//! Automated workflows: IF / Switch rule evaluation (spec §4). A rule's `left` is a template rendered to its raw VALUE; its
+//! Automated workflows: IF / Switch rule evaluation. A rule's `left` is a template rendered to its raw VALUE; its
 //! `right` is a template rendered to text. Comparisons are deliberately forgiving about representation (`1` equals "1.0",
 //! `true` equals "true") and never fail: one that cannot be made is `false` plus a warning on the block.
 //!

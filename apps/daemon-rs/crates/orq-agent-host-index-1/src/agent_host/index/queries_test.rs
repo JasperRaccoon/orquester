@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/index/queries.test.ts
 //!
-//! The index's reads (design 2026-09-23 §C "History page", "Search"): paging by cursor and by turn, the rewind gate, search that can never
+//! The index's reads: paging by cursor and by turn, the rewind gate, search that can never
 //! be a query syntax error, and the thread's own prompts (the right rail's History).
 use super::super::testing::{
     ActivityInput, CompactionOwnerOn, Draft, LiveTurnInput, TestLog, checkpoint, compaction, created, created_in, delta, done, legacy_compaction,

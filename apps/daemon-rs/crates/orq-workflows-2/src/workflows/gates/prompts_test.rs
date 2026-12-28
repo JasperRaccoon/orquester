@@ -1,4 +1,4 @@
-//! What a gate tells its agent deciders (spec 2026-11-10 §6.3): literal text survives both agent prompt passes unchanged, the question
+//! What a gate tells its agent deciders: literal text survives both agent prompt passes unchanged, the question
 //! stays a template, and the exact call is named.
 use super::*;
 use orq_api_5::api_pkg::{ExpressionContext, PromptVariableName, RenderOptions, render_prompt_template, render_template};

@@ -22,7 +22,7 @@ export interface DesktopStoreOptions {
 }
 
 /**
- * The tolerant `desktops.json` (desktop spec §9), on the saved-prompts model:
+ * The tolerant `desktops.json`, on the saved-prompts model:
  *
  * - a missing file is an empty index that loaded cleanly;
  * - a file whose OUTER shape does not parse is moved aside to

@@ -4,7 +4,7 @@ import type { KnowledgeEntryMeta, KnowledgeVisibility } from "@orquester/api";
 export const UNFILED = "unfiled";
 
 /**
- * What one request may see, resolved once per request (spec goal 2, "Querying"):
+ * What one request may see, resolved once per request:
  *
  * - `canSee` — collections the caller can see (`null`: every collection — visibility `all`).
  * - `filter` — the request's own narrowing (`null`: none). Always intersected with `canSee`.

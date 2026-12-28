@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/temporary/tools.ts
 //!
-//! Temporary boxes for agent chats (Ephemeral AI VMs spec §13), the daemon side of the box MCP tools: the ownership rule, and
+//! Temporary boxes for agent chats, the daemon side of the box MCP tools: the ownership rule, and
 //! every operation the tools reach through `DaemonApi` and the temporary-box routes (`routes.rs`).
 //!
 //! - **Ownership, enforced here.** A request carrying an agent principal reaches only the boxes its chat created
@@ -805,7 +805,7 @@ impl TemporaryBoxTools {
         self.clone().close_everything().await;
     }
 
-    /// A chat closed (spec §13.3): destroy every temporary box it created and has not destroyed yet, with reason `chat-closed`.
+    /// A chat closed: destroy every temporary box it created and has not destroyed yet, with reason `chat-closed`.
     /// Never fails; failures are logged (the box shows `destroy-failed`).
     pub fn chat_closed(self: &Rc<Self>, thread_id: &str) {
         // Not only while connected: with the plugin off the boxes keep billing, so a closed chat's still go.
@@ -1048,7 +1048,7 @@ impl TemporaryBoxTools {
         unhandled(self.download_step(box_id, &request, options).await)
     }
 
-    /// `show_image` in a box chat (design 2026-11-10 §9.3): one regular file of the calling chat's OWN project box (never a
+    /// `show_image` in a box chat: one regular file of the calling chat's OWN project box (never a
     /// temporary box or another project's) as the agent there names it (absolute, or from the box user's home), symlinks followed
     /// inside the box, read whole up to `max_bytes`. Nothing is written anywhere; what the bytes are is the caller's to check.
     pub async fn read_chat_file(&self, remote_path: &str, max_bytes: i64, options: BoxCallOptions) -> Result<BoxOutcome<BoxChatFile>> {

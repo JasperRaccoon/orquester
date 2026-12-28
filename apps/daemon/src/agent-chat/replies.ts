@@ -1,6 +1,6 @@
 /**
- * Reply subscriptions — the agent conversation protocol's reply half (unified MCP design
- * 2026-10-15 §8.3, §8.4, §13 d–e).
+ * Reply subscriptions — the agent
+ * conversation protocol's reply half.
  *
  * `send_message` / `create_session` with `reply: "wait" | "notify"` reach {@link ReplyRouter.subscribe}
  * through the socket-only route `agentChatRoutes.replySubscriptions(target)`. The subscription is
@@ -19,7 +19,7 @@
  *   the router won, the waiter returns what it is handed.
  * A wait that returns on needs-input leaves the subscription `notify`: the reply still comes.
  *
- * Restart (§13 e): `waiting` (no waiter survives) and `claimed-by-waiter` (its answer died with the
+ * Restart: `waiting` (no waiter survives) and `claimed-by-waiter` (its answer died with the
  * process) load as `notify`; once the daemon's API is bound and BEFORE a new subscription is
  * accepted, every open subscription is re-read: a bound turn that settled while the daemon was down
  * is claimed and delivered once; a `claimed-by-router` one is not claimed again — its persisted
@@ -29,11 +29,11 @@
  * Closures: a target closed before replying delivers "closed before replying"; one closed after a
  * waiter took its reply still has that reply re-delivered (kept in memory when it was handed out)
  * should the call go away; a requester closed first drops its subscriptions and pending
- * deliveries (logged). Notices: an empty final reply
- * (§13 d), a failed or interrupted bound turn, a message discarded from the target's queue. A
- * delivery past {@link MAX_EXCHANGE_HOPS} (`hop + 1` of the replying turn) is delivered with the
- * exchange-limit notice and outcome `exchange-limit`; its turn's hop is past the cap, so no tool
- * call from it can cause another turn.
+ * deliveries (logged). Notices: an empty final reply, a failed or interrupted
+ * bound turn, a message discarded from the target's queue. A delivery past
+ * {@link MAX_EXCHANGE_HOPS} (`hop + 1` of the replying turn) is delivered
+ * with the exchange-limit notice and outcome `exchange-limit`; its turn's hop
+ * is past the cap, so no tool call from it can cause another turn.
  *
  * A Stop sticks ({@link ReplyRouter.delegatesStopped}): when a chat is stopped (interrupted, its
  * agent stopped, or its tab closed), the delegate stop cascade tells the router BEFORE it interrupts
@@ -333,7 +333,7 @@ export class ReplyRouter implements DeliveryListener {
   private unsubscribe: (() => void) | null = null;
   private recheck: ReturnType<typeof setInterval> | null = null;
   private stopped = false;
-  /** Resolved once the boot reconciliation ran; new subscriptions wait for it (§13 e). */
+  /** Resolved once the boot reconciliation ran; new subscriptions wait for it. */
   private ready: Promise<void> | null = null;
   private readonly waiters = new Map<string, Waiter>();
   /** Per target: the evaluation chain, and whether one more pass is already queued on it. */
@@ -369,7 +369,7 @@ export class ReplyRouter implements DeliveryListener {
   /**
    * Read the outbox (missing → empty; unreadable → empty and read-only for this run; not a
    * version-1 outbox → moved aside, empty), then turn every `waiting` and `claimed-by-waiter`
-   * subscription into `notify`: no waiter survives a restart (§8.3).
+   * subscription into `notify`: no waiter survives a restart.
    */
   async load(): Promise<void> {
     this.outbox = createDefaultReplyOutbox();
@@ -416,7 +416,7 @@ export class ReplyRouter implements DeliveryListener {
     if (changed) await this.persist();
   }
 
-  /** Bound by the delivery queue's own `attachApi`: listen on the bus, then reconcile (§13 e). */
+  /** Bound by the delivery queue's own `attachApi`: listen on the bus, then reconcile. */
   attachApi(api: DaemonApi): void {
     this.api = api;
     this.unsubscribe?.();
@@ -538,7 +538,7 @@ export class ReplyRouter implements DeliveryListener {
     if (body.context !== undefined && body.context !== null && !Array.isArray(body.context)) {
       throw new ReplyError("context must be a list.", "INVALID_COMMAND");
     }
-    // A wait that would close a cycle is refused before anything is saved or queued (§8.6).
+    // A wait that would close a cycle is refused before anything is saved or queued.
     if (body.reply === "wait" && waitsOn(targetId, fromThreadId)) {
       throw new ReplyError(waitCycleError(targetId).message, WAIT_CYCLE);
     }
@@ -570,7 +570,7 @@ export class ReplyRouter implements DeliveryListener {
       toTitle: target.title
     };
     this.outbox.subscriptions.push(sub);
-    // Persisted BEFORE the message goes anywhere (§8.3).
+    // Persisted BEFORE the message goes anywhere.
     if (!(await this.persist())) {
       this.outbox.subscriptions = this.outbox.subscriptions.filter((other) => other !== sub);
       throw new ReplyError("Orquester could not save the reply subscription; try again in a moment.", "HOST_UNAVAILABLE");
@@ -825,7 +825,7 @@ export class ReplyRouter implements DeliveryListener {
     }
     const existing = this.outbox.deliveries.find((d) => d.subscriptionId === sub.id);
     if (existing) {
-      // Taken back from the queue for a waiter (D-4): put back, with the tombstone, in one write.
+      // Taken back from the queue for a waiter: put back, with the tombstone, in one write.
       sub.released = true;
       if (existing.state === "dropped") existing.state = "pending";
       await this.persist();
@@ -894,7 +894,7 @@ export class ReplyRouter implements DeliveryListener {
   }
 
   /**
-   * D-4: a reply the router queued for a requester whose waiter attached only afterwards. Taken
+   * A reply the router queued for a requester whose waiter attached only afterwards. Taken
    * back (CAS on the delivery: a `pending` one is marked `dropped` before it is handed; a `queued`
    * one is retracted from the queue in the requester's lane) and returned to the waiter — or null
    * once a post of it may have started, or for a notice.
@@ -1118,7 +1118,7 @@ export class ReplyRouter implements DeliveryListener {
     return { requests, head };
   }
 
-  /** One notice: the hop after the child's running turn (§8.4), past the cap marked as such. */
+  /** One notice: the hop after the child's running turn, past the cap marked as such. */
   private makeNotice(
     sub: Sub,
     child: SessionSummary,
@@ -1265,7 +1265,7 @@ export class ReplyRouter implements DeliveryListener {
 
   // --- reconciliation and evaluation ------------------------------------------------
 
-  /** §13 e, once the API is bound: every open subscription and every pending delivery, re-read. */
+  /** Once the API is bound: every open subscription and every pending delivery, re-read. */
   private async reconcile(): Promise<void> {
     for (const sub of this.openSubs()) {
       if (sub.state === "claimed-by-router") {
@@ -1530,7 +1530,7 @@ export class ReplyRouter implements DeliveryListener {
     const api = this.api;
     if (!api || this.stopped) return;
     const open = (sub: Sub): boolean => sub.toThreadId === targetId && (sub.state === "waiting" || sub.state === "notify");
-    // Past the maximum age (§12.7): no reply came; the requester hears so and its slot is freed.
+    // Past the maximum age: no reply came; the requester hears so and its slot is freed.
     for (const sub of this.openSubs().filter(open)) {
       if (this.ageMs(sub.createdAt) > MAX_SUBSCRIPTION_AGE_MS) {
         // Its message, if still queued, never runs: the requester is told no reply will come.
@@ -1578,7 +1578,7 @@ export class ReplyRouter implements DeliveryListener {
           sub.turnId = turn.turnId;
           moved = true;
         }
-        // The turn this message caused asks the target's user something (§8.1).
+        // The turn this message caused asks the target's user something.
         if (ahead.asking) this.waiters.get(sub.id)?.needsInput();
       }
       if (moved) await this.persist();
@@ -1630,7 +1630,7 @@ export class ReplyRouter implements DeliveryListener {
         await deliver();
       } else if (asking) {
         // The turn this message caused asks the target's user something: the waiter returns,
-        // the subscription stays `notify` (§8.1).
+        // the subscription stays `notify`.
         this.waiters.get(sub.id)?.needsInput();
       }
     }
@@ -1893,7 +1893,7 @@ export class ReplyRouter implements DeliveryListener {
       causedBy,
       state: "pending",
       createdAt: this.stamp(),
-      // A notice is never taken back by a late waiter (D-4): it carries no reply.
+      // A notice is never taken back by a late waiter: it carries no reply.
       ...(result.kind === "notice" || result.kind === "closed" ? { notice: true as const } : {})
     };
   }
@@ -2270,7 +2270,7 @@ export function resultOf(snap: ThreadSnapshotPayload, turn: Turn, steerMessageId
   };
 }
 
-/** What a waiter answers for a result (§13 d: an empty reply is `emptyReply`, no `reply`). */
+/** What a waiter answers for a result (an empty reply is `emptyReply`, no `reply`). */
 function waitResponseOf(result: ReplyResult): ReplyWaitResponse {
   // It replied, then closed: never `closed` (read as "closed before replying"); a failed answer
   // with the reason, which every reader of this response already shows.

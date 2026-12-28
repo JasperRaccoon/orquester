@@ -1,4 +1,4 @@
-/** Fold durable events without starving the host health probe (design invariant 7). */
+/** Fold durable events without starving the host health probe. */
 import {
   applyDomainEvent,
   type DomainEvent,

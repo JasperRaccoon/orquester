@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/prompt.ts
 //!
-//! The texts an agent block sends (spec §5.1, §5.3, §5.4, §5.5).
+//! The texts an agent block sends.
 //!
 //! Rendering is two passes, in this order and never the other: `{{…}}` expressions against the run context first, with every inserted
 //! value escaped for the saved-prompt `{variables}` pass (`escape_prompt_variables`) so text a trigger delivered can never inject a
@@ -18,7 +18,7 @@ use orq_workflows_2::workflows::run_context::{tail_utf8, truncate_utf8};
 use rt::{Result, crypto, json, str16};
 use serde_json::Value;
 
-/// §5.1 step 3: appended to every prompt this block sends while `autonomyNote` is on.
+/// Appended to every prompt this block sends while `autonomyNote` is on.
 const AUTONOMY_NOTE: &str = "You are running unattended inside an automated workflow. No human will answer. Never ask questions or wait for confirmation; make reasonable decisions and complete the task fully.";
 
 /// What every continue after a stop adds: the stop took the agent's subagents and background commands with it (the wording of
@@ -29,28 +29,28 @@ macro_rules! revive_stopped_work {
     };
 }
 
-/// §5.4 step 3: the first message after an in-session account switch.
+/// The first message after an in-session account switch.
 const CONTINUE_AFTER_SWITCH: &str = concat!(
     "You were interrupted by a usage limit and have been moved to another account. Continue the task from exactly where you stopped. ",
     revive_stopped_work!()
 );
 
-/// §5.4 step 3 for an account whose login was refused (the account moved for a sign-in failure).
+/// For an account whose login was refused (the account moved for a sign-in failure).
 const CONTINUE_AFTER_AUTH_SWITCH: &str = concat!(
     "Your previous account's login failed and you have been moved to another account. Continue the task from exactly where you stopped. ",
     revive_stopped_work!()
 );
 
-/// §5.4: the same session resumed on the same account once its usage limit reset: nothing moved.
+/// The same session resumed on the same account once its usage limit reset: nothing moved.
 const CONTINUE_AFTER_RESET: &str = concat!(
     "You were interrupted by a usage limit, which has now reset. Continue the task from exactly where you stopped. ",
     revive_stopped_work!()
 );
 
-/// §5.5: the custom answer to a question that allows one.
+/// The custom answer to a question that allows one.
 pub const AUTONOMOUS_ANSWER: &str = "No user is available. Choose the most reasonable option yourself and proceed autonomously.";
 
-/// §5.4 step 4: the handoff paragraph (the agent is named), saying why the previous agent stopped: a usage limit, a refused login, or
+/// The handoff paragraph (the agent is named), saying why the previous agent stopped: a usage limit, a refused login, or
 /// (with no known reason) neither.
 fn handoff_notice(agent: &str, reason: Option<AgentFailureReason>) -> String {
     let why = match reason {
@@ -106,7 +106,7 @@ pub struct HandoffPromptInput<'a> {
     pub messages_budget_bytes: Option<i64>,
 }
 
-/// §5.4 step 4: the original rendered prompt, the handoff notice, the previous agent's last assistant messages (≤ 32 KiB, newest kept;
+/// The original rendered prompt, the handoff notice, the previous agent's last assistant messages (≤ 32 KiB, newest kept;
 /// less when the next model's window leaves less, [`handoff_messages_budget`]) and `git status --short` (≤ 8 KiB).
 pub fn build_handoff_prompt(input: HandoffPromptInput<'_>) -> String {
     let mut parts = vec![input.original_prompt.to_owned(), handoff_notice(input.previous_agent, input.previous_reason)];

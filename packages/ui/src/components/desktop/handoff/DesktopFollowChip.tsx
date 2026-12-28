@@ -1,5 +1,5 @@
 /**
- * "<label> is using <desktop> · Show" near a chat's composer (spec 2026-11-10 R2.5): this chat's
+ * "<label> is using <desktop> · Show" near a chat's composer: this chat's
  * agent works on a desktop whose tab is not on screen. **Show** opens that tab; it never switches
  * by itself. Dismissing it, or opening the tab any other way, hides it for that agent stint; it
  * goes when control lapses. The rules are `lib/desktops/follow-chip.logic.ts`.

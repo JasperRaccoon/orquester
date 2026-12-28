@@ -1,5 +1,5 @@
 /**
- * Pinned npm tools under `devicesToolsDir` (devices spec §5): `<root>/<name>@<version>` is an npm
+ * Pinned npm tools under `devicesToolsDir`: `<root>/<name>@<version>` is an npm
  * prefix holding exactly that version. An install goes to a staging dir with the daemon's own
  * Node and npm: the tool's shipped lockfile (`locks/<name>/`, every transitive dependency pinned
  * with its integrity hash) is installed with `npm ci --ignore-scripts` (no package lifecycle

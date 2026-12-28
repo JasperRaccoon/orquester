@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/child-routing.ts
 //!
-//! Codex adapter: routing notifications that belong to a COLLAB CHILD thread (spec §4.5 Codex "Trap"; R3 finding 2).
+//! Codex adapter: routing notifications that belong to a COLLAB CHILD thread (Codex "Trap").
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/CodexSessionRuntime.ts:1080-1131` (`routeCodexChildNotification`).
 //!
@@ -52,7 +52,7 @@ const CHILD_AGENT_EVENT_METHODS: &[&str] = &[
 ///
 /// *T3: `CodexSessionRuntime.ts:1097-1119`*, less the call notifications above that T3 drops, plus the two goal notifications, which T3
 /// does not map: a collab child has the goal tools too, a goal it sets is announced on its own thread id, and the parent maps every goal
-/// notification onto the thread's one goal (goals §6.2).
+/// notification onto the thread's one goal.
 const CHILD_CHATTER_METHODS: &[&str] = &[
     "item/agentMessage/delta",
     "item/reasoning/textDelta",

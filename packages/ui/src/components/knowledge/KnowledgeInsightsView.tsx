@@ -1,4 +1,4 @@
-// The Knowledge view's Insights view (phase 2 spec, "Insights"): what crossing the concept graph
+// The Knowledge view's Insights view: what crossing the concept graph
 // with the similarity graph shows — entries that disagree, entries that bridge clusters, claims one
 // entry alone backs, and entries close in meaning that share no concept. Each finding is said first
 // and its evidence (the entries and concepts behind it, each opening in the side panel) follows; the

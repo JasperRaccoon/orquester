@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/ndjson-forward.ts
 //!
-//! The daemon's leg of a chat stream (§6.3): the host's NDJSON, forwarded to a client that may sit behind a slow, lossy mobile link.
+//! The daemon's leg of a chat stream: the host's NDJSON, forwarded to a client that may sit behind a slow, lossy mobile link.
 //!
 //! Two things happen here that the host cannot do for every client:
 //! - **compression**: a cold open's `snapshot` line is the whole retained window, megabytes of JSON on a long thread, and no proxy in front

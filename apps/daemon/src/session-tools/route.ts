@@ -1,10 +1,10 @@
 /**
- * Session tools — the daemon's socket-only route (design §1.1):
- * `POST /api/agent-host/session-tools/call` — the in-chat transport of the unified catalog
- * (design 2026-10-15 §3.3): every call runs through THE executor (`../mcp/executor.ts`) over
- * `catalogFor("chat")`, as a `thread` caller built here from the thread's own tab and snapshot:
- * its title, permission mode, whether its running turn plans, the workflow-owned trait (owner +
- * lineage walk) and the exchange (`causedBy` of its running turn). Never from the arguments.
+ * Session tools — the daemon's socket-only route: `POST /api/agent-host/session-tools/call` —
+ * the in-chat transport of the unified catalog: every call runs through THE executor
+ * (`../mcp/executor.ts`) over `catalogFor("chat")`, as a `thread` caller built here from the
+ * thread's own tab and snapshot: its title, permission mode, whether its running turn plans,
+ * the workflow-owned trait (owner + lineage walk) and the exchange (`causedBy` of its running
+ * turn). Never from the arguments.
  *
  * Registered ONLY on the unix-socket app (`createServer` with `mode:
  * "local"`), never on remote HTTP. The socket is trusted local control, yet a
@@ -60,7 +60,7 @@ export interface SessionToolRouteDeps {
   resolveThread(threadId: string): SessionToolThread | null;
   /** The daemon's in-process API for handlers; null while it does not exist yet. */
   api(): DaemonApi | null;
-  /** The chat tools by name (default: the catalog's `chat` audience, then the legacy aliases, spec §14.1). */
+  /** The chat tools by name (default: the catalog's `chat` audience, then the legacy aliases). */
   lookup?: (name: string) => AnyOrquesterTool | undefined;
   /** Cards and grants (default: the daemon's wiring, `executorPorts`). */
   approvals?: ApprovalPort | null;
@@ -70,8 +70,8 @@ export interface SessionToolRouteDeps {
 }
 
 /**
- * The calling chat as the gate judges it, read NOW from its tab and its head (§3.2
- * `ToolCaller`): the project canonical when it is one, else "" (no own project — every target is
+ * The calling chat as the gate judges it, read NOW from its tab and its head (`ToolCaller`):
+ * the project canonical when it is one, else "" (no own project — every target is
  * "other"; the contract's `projectPath`).
  */
 export async function buildThreadCaller(

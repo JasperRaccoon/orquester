@@ -1,5 +1,5 @@
 /**
- * Agent host — command rejections (spec §6.2 "Failures").
+ * Agent host — command rejections.
  *
  * Ported from T3 Code (MIT): `apps/server/src/orchestration/Errors.ts`
  * (`OrchestrationCommandInvariantError`, `…CommandIdConflictError`,
@@ -8,7 +8,7 @@
  *
  * A *provider-side* failure is never one of these: `/turn` answers as soon as
  * the command is recorded, and a provider that then refuses appends an
- * activity with tone `error` (§6.2).
+ * activity with tone `error`.
  */
 
 import type { AgentChatErrorCode, AgentChatErrorEnvelope } from "@orquester/api/agent-chat";
@@ -31,7 +31,7 @@ const STATUS_BY_CODE: Readonly<Record<AgentChatErrorCode, number>> = {
   ITEM_NOT_FOUND: 404,
   // `GET …/prompts/:messageId` alone, for the same reason. A read, never recorded.
   PROMPT_NOT_FOUND: 404,
-  // `turn` with `ifIdle: true` while a turn is active (unified MCP §8.3): a refusal of the moment,
+  // `turn` with `ifIdle: true` while a turn is active: a refusal of the moment,
   // never recorded — the same command id may land at the next idle point.
   TURN_NOT_IDLE: 409,
   // `POST …/agent-rows` alone: no open stream with that id on the thread; the client asks again on
@@ -44,11 +44,11 @@ const STATUS_BY_CODE: Readonly<Record<AgentChatErrorCode, number>> = {
 /**
  * Codes whose rejection is **recorded as a receipt**, so retrying the same
  * `commandId` replays the rejection instead of turning a validation failure
- * into a second attempt (§5.1 "Receipts").
+ * into a second attempt.
  *
  * `COMMAND_ID_CONFLICT` is excluded because the conflicting receipt already
  * exists and belongs to another thread; `HOST_UNAVAILABLE` is excluded because
- * §6.2 tells the client to retry the same `commandId` once the host is back.
+ * tells the client to retry the same `commandId` once the host is back.
  */
 const RECORDED_REJECTION_CODES: ReadonlySet<AgentChatErrorCode> = new Set<AgentChatErrorCode>([
   "INVALID_COMMAND",
@@ -106,7 +106,7 @@ export const commandRejected = (message: string, detail?: unknown): AgentChatCom
 export const compactionUnavailable = (message: string): AgentChatCommandError =>
   new AgentChatCommandError("COMPACTION_UNAVAILABLE", message);
 
-/** Rebuild the recorded rejection of a previously-rejected `commandId` (§6.2). */
+/** Rebuild the recorded rejection of a previously-rejected `commandId`. */
 export function replayRecordedRejection(error: {
   code: string;
   message: string;

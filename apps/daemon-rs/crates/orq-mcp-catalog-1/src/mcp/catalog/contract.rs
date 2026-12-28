@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/catalog/contract.ts
 //!
-//! The Orquester tool contract (unified MCP design 2026-10-15 §3.2): every tool is defined once, declares its audiences, chat
+//! The Orquester tool contract: every tool is defined once, declares its audiences, chat
 //! tier, toolset (a grouping tag) and scope claim, and is run only by the executor (`mcp/executor.rs`), for the external `/mcp`
 //! server and the in-chat `orquester` server alike.
 //!
@@ -38,7 +38,7 @@ rt::string_enum! {
     pub enum Audience { External = "external", Chat = "chat" }
 }
 
-/// A tool's chat tier (§6). External callers are full trust.
+/// A tool's chat tier. External callers are full trust.
 pub type Tier = ToolTier;
 
 // --- The caller ---
@@ -103,15 +103,15 @@ pub struct ThreadCaller {
     pub runtime_mode: RuntimeMode,
     /// Its running turn is in plan mode.
     pub planning: bool,
-    /// Its session record, or any lineage ancestor's, is owned by a workflow (§5.4).
+    /// Its session record, or any lineage ancestor's, is owned by a workflow.
     pub workflow_owned: bool,
-    /// The running turn's `caused_by` (§8.4), or `None` for a user-authored turn.
+    /// The running turn's `caused_by`, or `None` for a user-authored turn.
     pub exchange: Option<CallerExchange>,
     /// Resolves true once the call's result reached the host; false when dropped.
     pub delivered: Option<Promise<bool>>,
 }
 
-// --- Scope (§5) ---
+// --- Scope ---
 
 /// A workflow temp project not created yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,7 +126,7 @@ pub struct WorkspaceTarget {
 }
 
 rt::string_enum! {
-    /// The read class (§5.2).
+    /// The read class.
     #[derive(Default)]
     pub enum ScopeReads {
         #[default]
@@ -166,7 +166,7 @@ impl From<Tier> for ScopeResolution {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopeClaim {
-    /// Canonical project paths read or changed (workflows: the whole union, §4.1).
+    /// Canonical project paths read or changed (workflows: the whole union).
     pub projects: Vec<String>,
     /// Workflow temp projects not created yet, by workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,7 +177,7 @@ pub struct ScopeClaim {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown_projects: Option<Vec<String>>,
     /// Workspace-level targets: data a workspace owns outside any of its projects (its own todo lists), by workspace name. The
-    /// gate classifies each against the caller's workspace: its own, or another (S13: below Full access a card, never a refusal;
+    /// gate classifies each against the caller's workspace: its own, or another (below Full access a card, never a refusal;
     /// an Act in another workspace is always a card). Such a target is outside the caller's project, so an Admin call reaching one
     /// is never granted.
     ///
@@ -199,7 +199,7 @@ pub struct ScopeClaim {
     /// TS's `self`: what the call does when it targets the caller itself.
     #[serde(default, rename = "self", skip_serializing_if = "Option::is_none")]
     pub self_: Option<ScopeSelf>,
-    /// Filesystem paths the call reads or uses as cwd: each must lie inside a project (§5.1).
+    /// Filesystem paths the call reads or uses as cwd: each must lie inside a project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paths: Option<Vec<String>>,
     /// What only `scope`'s own lookup can tell about THIS call (a stored record's state, e.g. whether a saved prompt is agent-made
@@ -229,7 +229,7 @@ impl ScopeContext {
     }
 }
 
-// --- Approvals (§7): the port is implemented in `agent_tools/approval_port.rs` ---
+// --- Approvals: the port is implemented in `agent_tools/approval_port.rs` ---
 
 pub type GrantQuery = AgentToolGrantQuery;
 pub type Grant = AgentToolGrantRecord;
@@ -246,12 +246,12 @@ pub struct ApprovalPreview {
     pub family: Option<AdminFamily>,
     /// The scope badge text ("Global — every Claude Code chat").
     pub scope_label: String,
-    /// The WHOLE preview (§7.1, MUST 5). Over `TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES` → `PREVIEW_TOO_LARGE`.
+    /// The WHOLE preview. Over `TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES` → `PREVIEW_TOO_LARGE`.
     pub sections: Vec<ApprovalPreviewSection>,
     /// Masked inputs the card asks for (`{ask: true}` values, workflow secrets).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secret_fields: Option<Vec<ToolApprovalSecretField>>,
-    /// Everything the preview read, frozen: `name -> revision | sha256 | commit` (§7.2). `run` re-verifies each immediately before
+    /// Everything the preview read, frozen: `name -> revision | sha256 | commit`. `run` re-verifies each immediately before
     /// writing and refuses `PREVIEW_STALE` on any mismatch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pins: Option<IndexMap<String, String>>,
@@ -262,7 +262,7 @@ pub struct ApprovalPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_referenced_prompt: Option<bool>,
     /// `workflows` family: the OTHER workflows the call runs or wires in (sub-workflows, recursively). A grant covers the call only
-    /// when the same grant also covers each of them (§7.6: a grant covers only workflows created or approved in that chat). A grant
+    /// when the same grant also covers each of them (a grant covers only workflows created or approved in that chat). A grant
     /// the user CHOOSES on such a card (`grant_chosen`) is made for the workflow AND these, so the card must name each of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub child_workflow_ids: Option<Vec<String>>,
@@ -385,7 +385,7 @@ pub struct ApprovedOutcome {
     /// The grant scope the user CHOSE on this card; absent for approve-once (a create joining the chat's grant included).
     pub grant_chosen: Option<ToolApprovalGrantScope>,
     /// With `grant_chosen`, from the real port: the grant is NOT recorded yet. The executor calls this once the post-card gate
-    /// re-run passed (§13), so a call refused there leaves no grant behind. Resolves the recorded grant (its id may differ from
+    /// re-run passed, so a call refused there leaves no grant behind. Resolves the recorded grant (its id may differ from
     /// `grant_id` when an equal grant appeared meanwhile), or `None` when none could be (the caller left Full access, the store is
     /// read-only): the call then proceeds as approved once. Absent: the grant (if any) is already recorded.
     pub commit_grant: Option<CommitGrant>,
@@ -467,7 +467,7 @@ pub trait ApprovalPort {
     /// After an approved `create_workflow` ran, or, for the sub-workflows a card named, once the grant the user chose on it was
     /// recorded (after the post-card re-gate): add the workflow's id to the chat's `workflows` grant named by `grant_id`, the
     /// approved outcome's (the grant the approval created with `grant: "chat"`, or the one the card said the create would join).
-    /// Called ONLY with that id: approving once never widens a standing grant (ruling). A no-op when `grant_id` is not that chat's
+    /// Called ONLY with that id: approving once never widens a standing grant. A no-op when `grant_id` is not that chat's
     /// `workflows` chat grant in `caller_project_path`, or when the caller is no longer `full-access`.
     async fn record_workflow_in_grant(&self, input: WorkflowInGrant) -> Result<()>;
 }
@@ -487,10 +487,10 @@ pub type ProvenanceFn = Rc<dyn Fn(ThreadMessageOrigin, &str, ThreadReplyMode, Pr
 /// What a turn this call causes is started with.
 #[derive(Clone)]
 pub struct CallTurn {
-    /// The interaction mode of a turn this call causes (plan carries on, §5.3).
+    /// The interaction mode of a turn this call causes (plan carries on).
     pub interaction_mode: InteractionMode,
     pub provenance: ProvenanceFn,
-    /// The `caused_by` of a turn this call causes (§8.4); absent for external callers' turns.
+    /// The `caused_by` of a turn this call causes; absent for external callers' turns.
     pub caused_by: Option<CausedBy>,
 }
 
@@ -500,7 +500,7 @@ impl CallTurn {
         Self { interaction_mode: InteractionMode::Default, provenance: Rc::new(|_origin, text, _reply_mode, _opts| text.to_owned()), caused_by: None }
     }
 
-    /// The text with its provenance header (v2, §8.2) for a turn this call causes.
+    /// The text with its provenance header (v2) for a turn this call causes.
     pub fn provenance(&self, origin: ThreadMessageOrigin, text: &str, reply_mode: ThreadReplyMode, opts: ProvenanceOptions) -> String {
         (self.provenance)(origin, text, reply_mode, opts)
     }
@@ -543,7 +543,7 @@ pub struct CallContext {
     /// `request_secret`'s port; absent where none is wired (tests).
     pub secret_requests: Option<Rc<dyn SessionSecretRequests>>,
     /// Set when an OLD agent host called a legacy chat name that the daemon aliases onto this tool
-    /// (`session_tools/legacy_aliases.rs`, spec §14.1) and the alias keeps the old semantics a mapped argument cannot say:
+    /// (`session_tools/legacy_aliases.rs`) and the alias keeps the old semantics a mapped argument cannot say:
     /// `thread_send` with `wait` is `send_message` `reply: "wait"` WITHOUT the queue rule's notify conversion (a timeout returns,
     /// nothing is delivered later). The tool's own name is unchanged; only the semantics the legacy caller was promised differ.
     pub legacy_alias: Option<String>,
@@ -717,7 +717,7 @@ pub struct ToolSpec<A = ToolArgs> {
 
 /// A tool whose functions take the arguments as `A`.
 pub struct OrquesterTool<A = ToolArgs> {
-    /// `^[a-z][a-z0-9_]{0,47}$`; external names win (D-8).
+    /// `^[a-z][a-z0-9_]{0,47}$`; external names win.
     pub name: String,
     pub title: String,
     /// ≤ 1 000 bytes (`html_render` / `html_preview` ≤ 2 000).
@@ -743,7 +743,7 @@ pub struct OrquesterTool<A = ToolArgs> {
     pub admin_family: Option<PerCall<A, AdminFamily>>,
     /// Allowed while the caller plans even though it changes something (`html_render`, `request_secret`, …).
     pub plan_safe: bool,
-    /// Every call spends the owner's money (`create_box`, Ephemeral AI VMs spec §13.2): a `spend` card of this family in EVERY
+    /// Every call spends the owner's money (`create_box`): a `spend` card of this family in EVERY
     /// permission mode, workflow-owned and agent-to-agent chats included (nobody may be watching: the card waits, a push goes out,
     /// and it expires as `APPROVAL_TIMEOUT`), never covered or offered a grant, refused while planning. Requires `approval`. Per
     /// call (`open_device` spends only when it must rent a host the owner did not pre-approve, which its `scope` looks up into

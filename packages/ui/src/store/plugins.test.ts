@@ -1,5 +1,5 @@
 /**
- * Built-in plugins in the app store (spec §5.3, §6): the `plugins` channel's
+ * Built-in plugins in the app store: the `plugins` channel's
  * broadcast and the section's load, run on the actual store with a stub API
  * client.
  */

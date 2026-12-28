@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/visibility.ts
 //!
-//! Knowledge Graph plugin: what a calling chat can see (specs docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md, goal 2 and "Collections and
-//! profiles", and docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Who sees what").
+//! Knowledge Graph plugin: what a calling chat can
+//! see.
 //!
 //! Who the caller is ([`KnowledgeChatAccess`]):
 //! - no session (the user in the Knowledge tab) → `User`: every graph, all of it;
@@ -25,7 +25,7 @@
 //! | worker                         | nothing                            | nothing         |
 //!
 //! A chat **knows** a graph it has anything of (searching it, or only saving into it); a graph it does not know is never named to it. Fresh on every call: a
-//! profile edit or a graph's switch takes effect on the chat's next tool call, and nothing is cached in the chat (spec).
+//! profile edit or a graph's switch takes effect on the chat's next tool call, and nothing is cached in the chat.
 use async_trait::async_trait;
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::KnowledgeVisibility;

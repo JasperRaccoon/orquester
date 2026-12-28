@@ -1,7 +1,7 @@
 /**
  * Agent host — one `BoxConnection` per box, over the box's local relay socket
- * (`connectBoxRelay(socketPath, { boxId })`, `boxes/client/`; spec 2026-10-19
- * §8.5). A connection object stays valid across reconnects (the relay
+ * (`connectBoxRelay(socketPath, { boxId })`, `boxes/client/`).
+ * A connection object stays valid across reconnects (the relay
  * reconnects itself after a daemon restart), so it is opened once per box and
  * shared by every thread, probe and checkpoint that runs there.
  *

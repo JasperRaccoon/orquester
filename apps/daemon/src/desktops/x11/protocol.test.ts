@@ -365,7 +365,7 @@ describe("X-Resource replies", () => {
   });
 });
 
-describe("automation request encoding (spec 2026-11-10 §2.2)", () => {
+describe("automation request encoding", () => {
   test("CreateWindow: an InputOnly helper with an event mask, and attributes in mask-bit order", () => {
     assert.deepEqual(
       encodeCreateWindow(0x400001, 0x1e5, { x: -1, y: -1, width: 1, height: 1 }, WindowClass.InputOnly, { eventMask: EventMask.PropertyChange }),

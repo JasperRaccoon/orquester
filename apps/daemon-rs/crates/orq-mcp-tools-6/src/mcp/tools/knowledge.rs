@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/mcp/tools/knowledge.ts
 //!
-//! Catalog family `knowledge` (specs 2026-10-23-knowledge-graph-plugin-design, 2026-10-27-knowledge-retrieval-phase0-1-design,
-//! 2026-10-27-knowledge-phase2-cross-graph-design, 2026-12-03-knowledge-multiple-graphs-design): the shared knowledge base for in-chat
-//! agents (`knowledge_search`, `_get`, `_save`, `_update`, `_delete`, `_merge`, `_collections`, `_insights`) and the two tools of the
-//! plugin's own indexing sessions, `knowledge_worker_next_task` and `knowledge_worker_submit`. Chat-only.
+//! Catalog family `knowledge`: the shared knowledge base for in-chat agents
+//! (`knowledge_search`, `_get`, `_save`, `_update`, `_delete`, `_merge`,
+//! `_collections`, `_insights`) and the two tools of the plugin's own indexing
+//! sessions, `knowledge_worker_next_task` and `knowledge_worker_submit`. Chat-only.
 //!
 //! - **Gating** is the manifest's (`session_tools/manifest.rs`): the family only while the plugin is on; search, get, insights, update,
 //!   delete and merge only to a chat that sees a collection; the worker tools only, and alone, to a worker session. The routes enforce
@@ -23,7 +23,7 @@
 //!   Code moves a larger one out of the model's sight) is shown in parts; `knowledge_worker_next_task` with `taskId` and `part` reads a
 //!   part of the task the chat holds, which the daemon answers without waiting, leasing or counting anything.
 //!
-//! Everything goes through `DaemonApi` (D-1): this module uses types and pure contracts only.
+//! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
 use indexmap::{IndexMap, IndexSet};
 use mcp_sdk::types::CallToolResult;
 use orq_api_5::api_pkg::{
@@ -182,7 +182,7 @@ async fn listed(api: &dyn DaemonApi, path: &str, opts: DaemonRequestOptions, key
     }
 }
 
-/// The graphs the calling chat knows (multiple graphs spec, "Who sees what"); none on a failed read.
+/// The graphs the calling chat knows; none on a failed read.
 async fn known_graphs(api: &dyn DaemonApi) -> Vec<KnownGraph> {
     let graphs = listed(api, knowledge_routes::GRAPHS, DaemonRequestOptions::default(), "graphs").await;
     let known = |graph: &Value| {

@@ -307,7 +307,7 @@ fn malformed_rows_are_skipped_individually() {
     assert_eq!(ids(&agents), ["t1"]);
 }
 
-// --- differs from T3: background rows are listed, not dropped (§7.6) ---
+// --- differs from T3: background rows are listed, not dropped ---
 
 /// background rows join the roster, stamped agentKind background
 #[test]

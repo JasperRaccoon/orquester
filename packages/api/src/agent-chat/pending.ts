@@ -1,6 +1,6 @@
 /**
- * Agent chat — pending approvals and questions, derived from the activity fold
- * (spec §5.1, §6.2).
+ * Agent chat — pending approvals and
+ * questions, derived from the activity fold.
  *
  * Ported from T3 Code (MIT): `packages/client-runtime/src/pendingRequests.ts`.
  *
@@ -37,7 +37,7 @@ export const REQUEST_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Rewrite a native request type to the canonical approval kind (§5.1). Both
+ * Rewrite a native request type to the canonical approval kind. Both
  * the canonical kind and the raw `requestType` are persisted, so a row written
  * by an older adapter is still classifiable.
  *
@@ -136,7 +136,7 @@ function isApprovalOption(value: unknown): value is ApprovalOption {
  * showing an unanswerable card.
  *
  * Native question ids and option labels can be answer keys — they are NOT
- * trimmed or normalised anywhere (§4.5: Claude looks answers up by text).
+ * trimmed or normalised anywhere (Claude looks answers up by text).
  *
  * *T3: `pendingRequests.ts:67-87` (`parseQuestions`).*
  */
@@ -205,14 +205,14 @@ function parseQuestions(value: unknown): UserInputQuestion[] {
  * opens fresh. Both halves are load-bearing and each one is a shipped bug:
  * - without the closing half, a `*.resolved` row that aged out of the 500-row
  *   retention window stopped closing its request, so a replayed `*.requested`
- *   reopened a dead card and the provider rejected the answer (R5 #4);
+ *   reopened a dead card and the provider rejected the answer;
  * - without the opening half, a provider that RECYCLES a request id had its
  *   new request swallowed by the old tombstone. Codex mints
  *   `codex-<threadId>-<n>` from a per-provider-session counter, but a thread
  *   outlives its provider sessions: after a restart and a `thread/resume` the
  *   counter restarted at 1 and a real file-change approval was deleted by a
  *   resolution from minutes earlier — no card, no attention flag, composer
- *   unblocked, and the provider blocked forever (E2E R2-1).
+ *   unblocked, and the provider blocked forever.
  *
  * Inside `activities` the list order decides, so a resolution simply removes
  * whatever is open and a later row re-opens. `closed` covers the ids whose
@@ -278,7 +278,7 @@ export function derivePendingRequests(
     if (activity.activityKind === "approval.requested") {
       if (
         isClosed(requestId, activity.createdAt) ||
-        // A question, not an approval (§5.1), and a token refresh is not a
+        // A question, not an approval, and a token refresh is not a
         // user-facing decision at all.
         payload.requestType === "tool_user_input" ||
         payload.requestType === "auth_tokens_refresh"
@@ -309,7 +309,7 @@ export function derivePendingRequests(
         ...(typeof payload.appName === "string" && payload.appName
           ? { appName: payload.appName }
           : {}),
-        // Carries the join key to the card (E2E E7); absent on adapters that
+        // Carries the join key to the card; absent on adapters that
         // do not know which call they are gating, which the card handles.
         ...(typeof payload.toolUseId === "string" && payload.toolUseId
           ? { toolUseId: payload.toolUseId }
@@ -324,7 +324,7 @@ export function derivePendingRequests(
       if (questions.length === 0) {
         continue;
       }
-      // `responseMode` is promoted onto the entry (§6.2): the four behaviours
+      // `responseMode` is promoted onto the entry: the four behaviours
       // that branch on it — dismiss legality, the terminal-turn cleanup,
       // settle eligibility and the turn-pause gate — read one field rather
       // than each re-deriving it from the raw payload.

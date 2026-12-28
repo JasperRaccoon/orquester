@@ -1,12 +1,12 @@
 /**
- * Agent host — in-memory fakes of the `services.ts` seams (spec §9).
+ * Agent host — in-memory fakes of the `services.ts` seams.
  *
  * Every package under the host codes against `ThreadStore`, `Ingestion` and
  * `CheckpointService`; these are the doubles that let one be built and tested
  * before its neighbour exists. They implement the interfaces honestly — the
  * store assigns a per-thread monotonic `seq` and writes the receipt in the same
  * step that appends the events, so a receipt never exists for events that did
- * not land (§5.1) — and they never sleep.
+ * not land — and they never sleep.
  */
 
 import type {
@@ -55,15 +55,15 @@ export interface FakeThreadStore extends ThreadStore {
   /** Every event ever appended, per thread. */
   readonly logs: Map<string, DomainEvent[]>;
   readonly heads: Map<string, ThreadHead>;
-  /** `binding.json`, per thread (§3.3). Survives a `createTestHost` restart. */
+  /** `binding.json`, per thread. Survives a `createTestHost` restart. */
   readonly bindings: Map<string, ProviderSessionBinding>;
   readonly receipts: Map<string, CommandReceipt>;
-  /** Cut the log at `index`, as a malformed line would (§5.1). */
+  /** Cut the log at `index`, as a malformed line would. */
   truncateAt(threadId: string, index: number): void;
-  /** Host updates (P2.3 R16): another host's thread, read with no write. */
+  /** Host updates: another host's thread, read with no write. */
   readThreadReadOnly(threadId: string): Promise<ForeignThreadRead | null>;
   /**
-   * `state.json` per thread, as `saveFoldSnapshot` wrote it (A2). Plant a
+   * `state.json` per thread, as `saveFoldSnapshot` wrote it. Plant a
    * stale or broken snapshot here to drive the fallback: `loadFoldSnapshot`
    * validates it exactly as the real store validates the file.
    */
@@ -328,7 +328,7 @@ export function createFakeThreadStore(): FakeThreadStore {
       return [...new Set([...logs.keys(), ...heads.keys()])];
     },
 
-    /** Host updates (P2.3 R16): another host's thread, read with no write. */
+    /** Host updates: another host's thread, read with no write. */
     async readThreadReadOnly(threadId: string) {
       const head = heads.get(threadId);
       if (head === undefined && !logs.has(threadId)) return null;
@@ -369,7 +369,7 @@ export function createFakeThreadStore(): FakeThreadStore {
         name: input.name,
         ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
         sizeBytes: 0,
-        // Mirrors the real store: the upload reply names the absolute path (§7.4).
+        // Mirrors the real store: the upload reply names the absolute path.
         path: input.sourcePath
       };
     },

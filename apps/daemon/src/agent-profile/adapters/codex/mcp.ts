@@ -1,5 +1,5 @@
 /**
- * Codex MCP servers: `[mcp_servers.<name>]` in `config.toml` (spec §3, §4.6).
+ * Codex MCP servers: `[mcp_servers.<name>]` in `config.toml`.
  *
  * - stdio: `command`, `args`, `env` (a table — secret values), `env_vars`
  *   (names forwarded from the parent env), `cwd`;

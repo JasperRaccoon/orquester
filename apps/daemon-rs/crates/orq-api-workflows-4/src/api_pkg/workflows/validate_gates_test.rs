@@ -1,4 +1,4 @@
-//! `validate_workflow`'s gate rules (spec 2026-11-10 §6.1, §7.5).
+//! `validate_workflow`'s gate rules.
 use serde_json::json;
 
 use super::super::test_support::{edge, edge_from, named, node, spread, workflow, workflow_with};

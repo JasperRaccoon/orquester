@@ -330,7 +330,7 @@ async fn collections_list_create_rename_delete() {
     assert_eq!((list.unfiled_count, list.total_entries), (0, 3));
 
     h.state.sees_only("seo-chat", &seo);
-    // A profile chat still lists EVERY collection (spec "Agent tools": knowledge_collections is for choosing where to save, and goal 3: it may save into collections it
+    // A profile chat still lists EVERY collection (knowledge_collections is for choosing where to save, and it may save into collections it
     // cannot see); only the entries it can see are counted as its total.
     let by_session = Inject::get(format!("{}?sessionId=seo-chat", knowledge_routes::COLLECTIONS));
     for asks in [by_session, as_agent(Inject::get(knowledge_routes::COLLECTIONS), "seo-chat")] {

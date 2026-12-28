@@ -224,7 +224,7 @@ struct LinkingPorts {
     unsubscribe: RefCell<Option<Subscription>>,
 }
 
-/// Hybrid search and the read views over the knowledge base (spec "Querying", retrieval spec "Search"):
+/// Hybrid search and the read views over the knowledge base:
 ///
 /// 1. embedding similarity over entry chunks (when the runtime is installed), through the [`KnowledgeVectorIndex`];
 /// 2. BM25 over entries (title, body, author, handle) and concepts (name, aliases, attributes);
@@ -251,7 +251,7 @@ pub struct KnowledgeSearch {
     indexing: RefCell<HashMap<String, Promise<Result<()>>>>,
     /// Similar entries, possible duplicates, near-duplicates on save and the similarity graph.
     pub similarity: Rc<KnowledgeSimilarity>,
-    /// Contradictions, bridges, single-source concepts and link gaps (phase 2 spec, "Insights").
+    /// Contradictions, bridges, single-source concepts and link gaps.
     pub insights: Rc<KnowledgeInsights>,
     linking: RefCell<Rc<LinkingPorts>>,
     /// Neutral concept summaries (`concept_summaries.rs`).
@@ -343,7 +343,7 @@ impl KnowledgeSearch {
         })
     }
 
-    /// Connects linking's side of the phase 2 cross-graph views (spec "Shared seams"): its LLM pair checks (contradictions in similar entries, the
+    /// Connects linking's side of the phase 2 cross-graph views: its LLM pair checks (contradictions in similar entries, the
     /// similarity graph and insights) and whether the re-linker has queued both entries of a link gap (insights' `queued`). Until called, there are no
     /// pair checks and no gap is queued. Calling again replaces both; [`Self::stop`] disconnects.
     pub fn connect_linking(&self, ports: KnowledgeLinkingConnection) {
@@ -454,7 +454,7 @@ impl KnowledgeSearch {
         let Ok(pattern) = FigurePattern::new(figure) else { return Vec::new() };
         self.entries_whose_text(ids, |text| pattern.is_in(text))
     }
-    /// The vector index search, similarity and facets share (retrieval spec, "The vector index port").
+    /// The vector index search, similarity and facets share.
     pub fn vector_index(&self) -> Rc<dyn KnowledgeVectorIndex> {
         self.vectors.clone()
     }
@@ -1325,7 +1325,7 @@ fn mmr(ranked: Vec<Ranked>, vector_of: impl Fn(&str) -> Option<Rc<[f32]>>) -> Ve
     out
 }
 
-/// The spec's match bands. s = best-chunk cosine (meaning) or cosine to the example target (similar), `None` without embeddings; c = share of the query's
+/// The match bands. s = best-chunk cosine (meaning) or cosine to the example target (similar), `None` without embeddings; c = share of the query's
 /// distinct tokens in the entry.
 fn match_band(s: Option<f64>, c: f64, via: &[KnowledgeMatchSignal], thresholds: Option<KnowledgeVectorThresholds>) -> KnowledgeMatchBand {
     let close = |bar: fn(&KnowledgeVectorThresholds) -> f64| s.zip(thresholds).is_some_and(|(s, thresholds)| s >= bar(&thresholds));

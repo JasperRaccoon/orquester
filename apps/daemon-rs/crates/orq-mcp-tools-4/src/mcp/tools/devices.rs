@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/devices.ts
 //!
-//! Catalog family `devices` (devices spec §9): iOS simulators and Android emulators an agent chat leases and drives —
+//! Catalog family `devices`: iOS simulators and Android emulators an agent chat leases and drives —
 //! `list_devices`, `open_device`, `device_action`, `device_install`, `device_forward_port`, `close_device`. Chat-only (like the box
 //! tools); the daemon advertises them only while the "Device simulators" plugin is on, agents may use devices and a platform is
 //! enabled.
@@ -21,7 +21,7 @@
 //!   chat row shows the device, its words ("Tapped “Search”") and a screenshot thumbnail after a reload, without the image in the
 //!   transcript.
 //!
-//! Everything goes through `DaemonApi` (D-1): this module uses types and pure contracts only.
+//! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
 use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, spread, tool_error, unwrap};
 use orq_api_5::api_pkg::{
     DEVICE_ACTION_KINDS, DEVICE_DIRECTIONS, DEVICE_LOGS_MAX_SECONDS, DEVICE_METRO_PORT, DEVICE_PRESS_KEYS, DEVICE_PROFILES, DEVICE_TEXT_MAX_CHARS,
@@ -112,8 +112,8 @@ fn device_ref(lease: &DeviceLeaseSummary, screenshot_id: Option<&str>, action: O
     }
 }
 
-/// Sent back with every opened device (≤ 6 lines): the rest of the guidance the instruction line leaves out, per platform (devices
-/// spikes: iOS needs an app session before a snapshot, and its first call warms agent-device's runner; `open` re-issues refs).
+/// Sent back with every opened device (≤ 6 lines): the rest of the guidance the instruction line leaves out, per platform (iOS
+/// needs an app session before a snapshot, and its first call warms agent-device's runner; `open` re-issues refs).
 fn device_quick_start(platform: DevicePlatform, research: bool) -> String {
     let ios = platform == DevicePlatform::Ios;
     [

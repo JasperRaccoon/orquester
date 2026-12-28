@@ -1,5 +1,5 @@
 /**
- * The agent ↔ user handoff in a desktop tab (spec 2026-11-10 §3, R2.2–R2.4):
+ * The agent ↔ user handoff in a desktop tab:
  *
  * - {@link useDesktopHandoff}: the desktop's control state and recent actions, the handoff calls,
  *   and the **implicit takeover** — the user's first pointer or key input in the view while an

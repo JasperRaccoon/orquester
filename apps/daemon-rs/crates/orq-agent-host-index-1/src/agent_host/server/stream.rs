@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/server/stream.ts
 //!
-//! Agent host: the §6.3 thread event stream.
+//! Agent host: the thread event stream.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/ws.ts:2150-2300` (`subscribeThread`: attach the live tail **before** reading,
 //! snapshot-or-replay decided server-side, the `synchronized` marker offered into the same buffer),
@@ -27,7 +27,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// The budget overflow of §6.3, written immediately before the close. Not an [`AgentChatStreamFrame`]: a client that does not know this
+/// The budget overflow, written immediately before the close. Not an [`AgentChatStreamFrame`]: a client that does not know this
 /// shape must skip it rather than fail to decode. It is the last line before the close, and the close itself is the signal.
 const STREAM_OVERFLOW_MESSAGE: &str = "The live event buffer is full. Resume from the last received sequence.";
 
@@ -193,7 +193,7 @@ pub struct ThreadStreamOptions {
     pub response: Rc<dyn ThreadStreamResponse>,
     pub host_instance_id: String,
     pub subscribe: ThreadStreamSubscribe,
-    /// Runs **after** the live tail is attached: attaching afterwards loses every event published while the read is in flight (§6.3).
+    /// Runs **after** the live tail is attached: attaching afterwards loses every event published while the read is in flight.
     pub read: ThreadStreamRead,
     pub on_close: Option<Rc<dyn Fn(ThreadStreamCloseReason)>>,
     /// `None`: the stream announces no id and takes no request.
@@ -222,7 +222,7 @@ pub struct ThreadStream {
     pending_updates: RefCell<Vec<Rc<DomainEvent>>>,
     window: RefCell<Option<Timer>>,
     heartbeat: RefCell<Option<Timer>>,
-    /// Bytes handed to the socket that have not drained yet (§6.3).
+    /// Bytes handed to the socket that have not drained yet.
     charged_bytes: Cell<i64>,
     /// Bytes written since the last `drain`. One listener is armed for the whole backlog rather than one per write: a slow client would
     /// otherwise collect a listener per un-flushed frame.
@@ -287,7 +287,7 @@ impl ThreadStream {
         let frames = match (self.options.read)().await {
             Ok(frames) => frames,
             Err(error) => {
-                // The failure's §6.2 code rides along: THREAD_NOT_FOUND tells a client to stop reconnecting to a thread this host does not
+                // The failure's code rides along: THREAD_NOT_FOUND tells a client to stop reconnecting to a thread this host does not
                 // hold.
                 let line = AgentChatStreamErrorLine {
                     code: error.code().and_then(AgentChatErrorCode::from_name),
@@ -317,8 +317,8 @@ impl ThreadStream {
             AgentChatStreamFrame::Snapshot { thread } => max.max(thread.seq),
             _ => max,
         });
-        // Events at or below what the read already carried are dropped here as well as on the client, so the overlapping windows of §6.6
-        // are safe.
+        // Events at or below what the read already carried are dropped here as well as on the client, so the overlapping windows are
+        // safe.
         buffered.retain(|event| event.seq > highest);
         self.emit_events(coalesce_tool_updates(buffered));
         self.write_frame(
@@ -433,10 +433,10 @@ impl ThreadStream {
 
     fn emit_events(self: &Rc<Self>, events: Vec<Rc<DomainEvent>>) {
         for event in events {
-            // §5.6: the full payload is persisted, and slimming runs before anything goes on the wire. It happens HERE, before the line is
+            // The full payload is persisted, and slimming runs before anything goes on the wire. It happens HERE, before the line is
             // measured, so the per-stream byte budget is charged the wire size rather than the multi-MB persisted one; otherwise ordinary
             // tool output cuts a client on a slow link with "the live event buffer is full", and `payload.truncated` never reaches the UI,
-            // so "load full output" can never appear (R5 #1). `read_item` stays unslimmed: it IS that fetch.
+            // so "load full output" can never appear. `read_item` stays unslimmed: it IS that fetch.
             let slimmed = match slim_activity_event(&event) {
                 Cow::Borrowed(_) => None,
                 Cow::Owned(slimmed) => Some(Rc::new(slimmed)),

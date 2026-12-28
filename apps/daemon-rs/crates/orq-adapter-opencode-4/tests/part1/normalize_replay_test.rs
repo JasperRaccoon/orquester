@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/normalize.replay.test.ts
 //!
-//! Replay tests: every committed OpenCode capture, folded through the real normaliser, asserting the emitted `RuntimeEvent` sequence (spec §9).
+//! Replay tests: every committed OpenCode capture, folded through the real normaliser, asserting the emitted `RuntimeEvent` sequence.
 //!
 //! The fixtures in `apps/daemon/test/fixtures/opencode/` are verbatim frames from **opencode 1.18.5**; nothing here is hand-written. The harness
 //! below models only what the runtime would do around the normaliser (set an active turn when `prompt_async` is submitted, clear it on the idle
 //! signal), so the assertions are about the decode, not about a timer.
 //!
-//! One assertion is structural rather than about any single frame (§9): **every event type present in every capture maps to a defined
+//! One assertion is structural rather than about any single frame: **every event type present in every capture maps to a defined
 //! disposition**, and an unrecognised type takes the defined fallback (surface + `runtime.warning`) rather than being swallowed by a catch-all.
 use crate::{FixtureRecord, column, of_type, read, read_fixture, rows, types};
 use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::{OpenCodeRawEvent, as_raw_event};
@@ -295,7 +295,7 @@ fn session_ready() -> RuntimeEvent {
     .unwrap()
 }
 
-// --- Captured frame compatibility (§9) ---
+// --- Captured frame compatibility ---
 
 /// no capture produces a runtime.warning for a known-ignored frame
 #[test]
@@ -659,7 +659,7 @@ fn f12_every_task_row_repeats_the_whole_linkage() {
     rows.retain(|row| kinds.iter().any(|kind| row["type"] == *kind));
     assert!(rows.len() >= 4, "expected a full task lifecycle, saw {} rows", rows.len());
     for row in &rows {
-        // §4.2: linkage on EVERY row, so a fold can rebuild an agent whose start row aged out of activity retention.
+        // linkage on EVERY row, so a fold can rebuild an agent whose start row aged out of activity retention.
         let (kind, payload) = (&row["type"], &row["payload"]);
         assert_eq!(payload["taskId"], CHILD_SESSION_ID, "{kind}");
         assert_eq!(payload["agentId"], CHILD_SESSION_ID, "{kind}");
@@ -726,7 +726,7 @@ fn f12_child_items_and_text_are_stamped() {
     assert!(!child_items.is_empty(), "the child's `ls -F` must be attributable");
     assert!(items.iter().any(|event| event.get("agentId").is_none()), "the parent's own `task` row stays on the timeline");
     for event in child_items {
-        // Both places: the envelope for §7.2's re-homing, the payload for the fold.
+        // Both places: the envelope for the re-homing, the payload for the fold.
         assert_eq!(event["payload"]["agentId"], CHILD_SESSION_ID);
     }
 
@@ -1904,7 +1904,7 @@ fn f13_session_errors_collapse_to_one() {
     }
 }
 
-/// an account failure on session.error carries a structured reason (workflows §5.4)
+/// an account failure on session.error carries a structured reason
 #[test]
 fn account_failure_carries_a_structured_reason() {
     // No capture holds a limit or a refused login: the frames follow the recorded session.error envelope of 13, with the SDK's typed errors in it.
@@ -1938,7 +1938,7 @@ fn account_failure_carries_a_structured_reason() {
     }
 }
 
-// --- The context meter (§7.6) ---
+// --- The context meter ---
 
 /// 03: every owned step-finish reports the window it carried
 #[test]
@@ -1991,7 +1991,7 @@ fn f12_child_tokens_never_reach_the_parents_meter() {
     assert_eq!(column(&meter, "payload.usage.usedTokens"), json!([43_803, 43_950]));
 }
 
-// --- An agent's start carries the prompt its launching part gave it (§7.6) ---
+// --- An agent's start carries the prompt its launching part gave it ---
 
 /// Fixture 12's launching `task` part, as the capture holds it: its `running` frame (line 142).
 fn launch_prompt_of_fixture_12() -> String {

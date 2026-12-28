@@ -1,5 +1,5 @@
 /**
- * `generate_image` (GPT Image design 2026-11-10 §6) through the catalog executor and the real chat-images
+ * `generate_image` through the catalog executor and the real chat-images
  * module: references resolved in the calling chat and sent as bytes, the made image stored in that chat and
  * answered as the image itself plus its image row's reference; a refused reference sends nothing upstream.
  */

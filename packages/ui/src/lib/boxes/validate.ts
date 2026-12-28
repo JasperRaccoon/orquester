@@ -490,7 +490,7 @@ export function sanitizeBlacksmithSetup(value: unknown): BlacksmithSetupResponse
 }
 
 // ---------------------------------------------------------------------------
-// Config changes (box → host, spec §8.3)
+// Config changes (box → host)
 // ---------------------------------------------------------------------------
 
 const CHANGE_STATES: readonly BoxConfigChangeState[] = ["pending", "approved", "denied", "stale"];

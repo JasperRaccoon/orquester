@@ -1,6 +1,6 @@
 /**
  * Agent host — the small deterministic seams the orchestration is built on
- * (spec §9: "Anything that reads a clock or a git repository is pinned").
+ * ("Anything that reads a clock or a git repository is pinned").
  *
  * `Clock` and `IdGen` are declared by `adapter.ts`; this module carries the
  * production implementations plus the two tiny primitives every serial path
@@ -49,7 +49,7 @@ export function createDeferred<T = void>(): Deferred<T> {
 }
 
 /**
- * One task at a time, in arrival order. This is the §3.1 per-thread lock: a
+ * One task at a time, in arrival order. This is the per-thread lock: a
  * `/turn` that arrives during a restart or an interrupt **waits** rather than
  * racing, and it is never rejected for it.
  *
@@ -59,7 +59,7 @@ export function createDeferred<T = void>(): Deferred<T> {
  */
 export interface SerialQueue {
   run<T>(task: () => Promise<T>): Promise<T>;
-  /** Resolves when the queue is empty and the running task has finished (§9). */
+  /** Resolves when the queue is empty and the running task has finished. */
   drain(): Promise<void>;
 }
 

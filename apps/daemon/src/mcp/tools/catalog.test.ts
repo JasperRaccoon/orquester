@@ -205,7 +205,7 @@ test("an empty filter is refused like any unknown one, never read as \"no filter
   }
 });
 
-// ---- Final fix wave F2: list_agents and list_conversations bound themselves under ok()'s 60 000-byte cap. ----
+// ---- Late fixes: list_agents and list_conversations bound themselves under ok()'s 60 000-byte cap. ----
 
 type ListedModel = { slug: string; isDefault: boolean; isLegacy?: boolean; options?: unknown[]; optionsOmitted?: true };
 type ListedAgent = { id: string; models: ListedModel[]; modelsTruncated?: true; modelCount?: number; [key: string]: unknown };
@@ -340,7 +340,7 @@ test("list_conversations: a row is resumable only through an ENABLED chat agent,
   assert.deepEqual((await tool("list_conversations").run({ project: "acme/api", agent: "codex", limit: 20 }, ctx(api))).conversations, [{ id: "s1", agent: "codex", title: "Codex chat", updatedAt: stamp(3), home: "system", resumable: false }]);
 });
 
-// ---- Unified MCP Task 9: repoId, git accounts, chat current/sameRepo; the picker view; chat views ----
+// ---- Unified MCP: repoId, git accounts, chat current/sameRepo; the picker view; chat views ----
 
 test("list_projects: repoId per project, each workspace's git account joined from /api/accounts (label, login, provider only), query filter", async () => {
   const account = { id: "acct-1", label: "Work GitHub", provider: "github", login: "jasper", githubLogin: "jasper", host: "github.com", gitName: "J", gitEmail: "j@x.io", publicKey: "ssh-ed25519 AAAA", repoAccess: true, createdAt: stamp(0) };
@@ -383,7 +383,7 @@ test("list_projects for a chat: `current` marks its project and `sameRepo` every
     .on("GET", "/api/projects/recent", { status: 200, body: [] })
     .on("GET", "/api/sessions", { status: 200, body: [] });
   // The caller's canonical path may be spelt differently from the listing's: matched by workspace/name.
-  // Full access: every workspace is listed (below it, other workspaces are only counted — the S13 ruling test below).
+  // Full access: every workspace is listed (below it, other workspaces are only counted — the test below).
   const caller = thread({ projectPath: "/real/w/acme/orquester", workspace: "acme", runtimeMode: "full-access" });
   const rows = (await tool("list_projects").run({ includeArchived: true }, ctx(api, caller))).projects as { name: string; current?: true; sameRepo?: true }[];
   assert.deepEqual(rows.map((p) => [p.name, p.current === true, p.sameRepo === true]), [["orquester", true, false], ["orquester-3", false, true], ["site", false, false], ["fork", false, true]]);
@@ -469,7 +469,7 @@ test("list_conversations: a chat's project defaults to its own; an external call
   await assert.rejects(tool("list_conversations").run({ limit: 20 }, ctx(api, thread({ projectPath: "", workspace: "" }))), (e: { code: string }) => e.code === "PROJECT_NOT_FOUND");
 });
 
-test("list_projects below Full access (ruling S13): its own workspace whole, the others only counted; naming another workspace raises the cross-workspace metadata card", async (t) => {
+test("list_projects below Full access: its own workspace whole, the others only counted; naming another workspace raises the cross-workspace metadata card", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "mcp-cat-s13-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const dir of ["acme/api", "acme/web", "beta/app", "beta/old", "gamma/x"]) await mkdir(join(root, dir), { recursive: true });

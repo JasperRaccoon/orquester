@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/service.ts: the device service (devices spec §6–§9): one per daemon while the "Device simulators"
+//! Port of apps/daemon/src/devices/service.ts: the device service: one per daemon while the "Device simulators"
 //! plugin is on (`wiring.rs` builds and disposes it). It owns
 //!
 //! - the hosts, through the factories `wiring.rs` hands it ([`DeviceHostRegistry`]);
@@ -8,9 +8,9 @@
 //! - the live-device reconcile: each host's `list_devices` on its changes and every [`DEVICE_SWEEP_MS`]; a ready lease whose device
 //!   vanished is lost;
 //! - the agent tools' operations ([`DeviceToolsPort`], reached through `DaemonApi`);
-//! - port forwards from leased devices to their chat's project, Metro automatically (`forwards.rs`, tailnet machines spec §4.6),
+//! - port forwards from leased devices to their chat's project, Metro automatically (`forwards.rs`),
 //!   closed with the lease;
-//! - visibility (tailnet machines spec §4.4.5): with the machines registry's port, a host on a Hidden machine or one with "Device
+//! - visibility: with the machines registry's port, a host on a Hidden machine or one with "Device
 //!   simulators" off is in no summary, no placement and no tool answer, and naming it reads like an unknown host (its factory drops it
 //!   too: `hosts/box_host.rs`).
 //!
@@ -78,7 +78,7 @@ use std::task::Poll;
 
 pub use orq_devices_2::devices::screenshot_image::DEVICE_SCREENSHOT_MAX_BASE64_CHARS;
 
-/// How long `open_device` waits for a device before answering `starting` (spec §9: 9 min).
+/// How long `open_device` waits for a device before answering `starting` (9 min).
 const OPEN_DEVICE_WAIT_MS: i64 = 9 * 60_000;
 /// The idle sweep's period.
 const IDLE_SWEEP_MS: i64 = 60_000;
@@ -1100,7 +1100,7 @@ impl DeviceService {
         self.summary(&self.live_lease_showing(host_id, device_param)?)
     }
 
-    /// Whether a host has a live lease (viewing its hub needs one, spec §8).
+    /// Whether a host has a live lease (viewing its hub needs one).
     pub fn host_has_lease(&self, host_id: &str) -> bool {
         live_leases_on(&self.leases.borrow(), host_id) > 0
     }
@@ -1115,7 +1115,7 @@ impl DeviceService {
         self.hosts.get(host_id)?.hub_token()
     }
 
-    /// The owner's viewer asks how to stream a leased device (tailnet machines spec §4.5): the routes best first and, when the host's
+    /// The owner's viewer asks how to stream a leased device: the routes best first and, when the host's
     /// machine offers direct ones, a ticket for that device only (`DEVICE_STREAM_TICKET_TTL_MS`), bound to the asking page's `origin`.
     /// The hub token stays here.
     pub fn stream_ticket(&self, host_id: &str, request: &DeviceStreamTicketRequest, context: StreamTicketContext) -> rt::Result<DeviceStreamTicketResponse> {
@@ -1143,7 +1143,7 @@ impl DeviceService {
         }
     }
 
-    /// Release every idle lease (spec §7: `leaseIdleMinutes` with no agent or viewer activity).
+    /// Release every idle lease (`leaseIdleMinutes` with no agent or viewer activity).
     pub async fn sweep_idle(&self) {
         let minutes = self.settings().lease_idle_minutes;
         let idle: Vec<String> = idle_leases(&self.leases.borrow(), (self.now)(), minutes).into_iter().map(|lease| lease.id.clone()).collect();

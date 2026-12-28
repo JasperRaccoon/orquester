@@ -1,9 +1,9 @@
-// Catalog family module `sessions` (Sessions: reads and lifecycle) — owned by plan Task 7 (unified MCP, Wave 3):
-// list_sessions, get_session, read_transcript, get_turn_diff, update_session, control_session (unified MCP design
-// 2026-10-15 §4 rows 4–6, 8, 11, 12; §4.1; §5; §13 a–c). `create_session` is the conversation family's (`messages.ts`).
+// Catalog family module `sessions` (Sessions: reads and lifecycle) (unified MCP):
+// list_sessions, get_session, read_transcript, get_turn_diff, update_session, control_session.
+// `create_session` is the conversation family's (`messages.ts`).
 //
-// The scope claim of a session-addressed call, content rights (§5.2, §13 a), the chat result frame (§4.3) and the
-// boundary cards (§7.1) are shared with every session-addressed family (`./session-access.ts`).
+// The scope claim of a session-addressed call, content rights, the chat result frame and the
+// boundary cards are shared with every session-addressed family (`./session-access.ts`).
 import { z } from "zod";
 import { SYSTEM_ACCOUNT_ID, type SessionLineageResponse, type SessionSummary } from "@orquester/api";
 import {
@@ -44,13 +44,13 @@ import { transcriptEntries, transcriptRange, type TranscriptResult } from "../tr
 import { buildViewContext, chatDetail, CONTENT_OMITTED_HINT, detailWithoutContent, fitDetail, rowWithoutContent, sessionDetail, sessionView, type SessionDetail } from "../views.ts";
 import { byAttention, canonicalProjects, chatFrame, chatNotice, chatThreadRef, hasContentRights, projectCard, sessionAmongTabs, sessionCard, sessionClaim } from "./session-access.ts";
 
-/** The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`; spec §5.6). */
+/** The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`). */
 export const MAX_RUNNING_SESSIONS_PER_PROJECT = 24;
 /** A permission mode, as create_session and update_session take it (also the session tools' thread_create / delegate_task). */
 export const runtimeModeSchema = z.enum(RUNTIME_MODES as unknown as [RuntimeMode, ...RuntimeMode[]]);
 /** Model options by id, as create_session and update_session take them (also the session tools' thread_create / delegate_task). */
 export const optionsSchema = z.record(z.union([z.string(), z.boolean()])).describe("By id, e.g. {\"effort\":\"high\"}; `effort` works for every agent.");
-/** The session a call names (§9.5: shared field texts stay short). */
+/** The session a call names (shared field texts stay short). */
 export const sessionIdField = z.string().min(1).describe("The session id (list_sessions).");
 
 // ---------------------------------------------------------------------------
@@ -71,7 +71,7 @@ function isTurnActive(s: SessionSummary, snap: ThreadState): boolean {
 }
 
 /**
- * The goal continues (goals §4.7): the summary's `continuing` — the host's own predicate, grace included — while the
+ * The goal continues: the summary's `continuing` — the host's own predicate, grace included — while the
  * thread just read still holds the goal `active`. The summary trails the host by up to one poll (right after a
  * `/goal pause` it can still say continuing), and the host reports a goal continuing only while it is active — or while
  * an Orquester update holds it ({@link goalHeldForUpdate}).
@@ -81,7 +81,7 @@ function goalContinuing(s: SessionSummary, snap: ThreadState): boolean {
 }
 
 /**
- * Goals §5.7: an Orquester update holds the goal — paused between two of its turns, and set going again by the agent
+ * An Orquester update holds the goal — paused between two of its turns, and set going again by the agent
  * host itself once it has restarted. The host reports it `paused` and continuing, and the thread just read holds it
  * `paused`: the GUI's "paused for update" (`isGoalHeldForUpdate`).
  */
@@ -91,11 +91,11 @@ function goalHeldForUpdate(s: SessionSummary, snap: ThreadState): boolean {
 
 /** The GUI's `canSwitchChatAccount` / the host's `identitySwitchRefusal`; the host stays authoritative. */
 function switchRefusal(s: SessionSummary, snap: ThreadState): string | null {
-  // Goals §5.7: the host refuses the switch while it holds the goal, which it will set going again by itself — and
+  // The host refuses the switch while it holds the goal, which it will set going again by itself — and
   // then it continues, and is refused anyway: waiting never opens the switch. Any `/goal` but `status` takes the goal
   // back from the hold and leaves it paused, and a paused goal may switch (the host's `GOAL_HELD_SWITCH_REFUSAL`).
   if (goalHeldForUpdate(s, snap)) return "The goal is held for an Orquester update and resumes by itself once the agent host has restarted, when it continues again. Take it back first — send_message \"/goal pause\" keeps it paused — then switch accounts.";
-  // Goals §5.5, ahead of the turn check as on the host: between a continuing goal's turns idle never comes, so "wait for
+  // Ahead of the turn check as on the host: between a continuing goal's turns idle never comes, so "wait for
   // the turn" is advice that never comes true — and a switch let through between two of them would be the host's 409
   // only after the other fields were written. A `/goal pause` only stops the NEXT turn; an interrupt stops both.
   if (goalContinuing(s, snap)) return "Pause the goal before switching accounts: control_session {action: \"interrupt\"} pauses it and stops the running turn (or send_message \"/goal pause\", then let the turn finish).";
@@ -137,7 +137,7 @@ const listSessionsTool = defineTool({
   async scope(args, ctx) {
     const claim: ScopeClaim = { projects: [], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] };
     const { caller } = ctx;
-    // "all" is narrowed in run, never carded (a fan-out over unknown projects cannot be judged on one card, §13 b).
+    // "all" is narrowed in run, never carded (a fan-out over unknown projects cannot be judged on one card).
     if (caller.kind !== "thread" || args.project === "all") return claim;
     if (args.project === undefined) return { ...claim, projects: caller.projectPath ? [caller.projectPath] : [] };
     return { ...claim, projects: [(await resolveProject(ctx.api, args.project, ctx.caller)).path] };
@@ -158,8 +158,8 @@ const listSessionsTool = defineTool({
       const projectOf = (s: SessionSummary) => projects.get(s.projectPath) ?? null;
       const self = (s: SessionSummary) => s.id === caller.threadId;
       if (all && caller.runtimeMode !== "full-access") {
-        // Below Full access another workspace's metadata needs a card (§5.2, ruling S13): "all" is this workspace's —
-        // and the chats this chat created, wherever they are: they are its own work (§13 c).
+        // Below Full access another workspace's metadata needs a card: "all" is this workspace's —
+        // and the chats this chat created, wherever they are: they are its own work.
         const ownChild = (s: SessionSummary) => s.lineage?.parentThreadId === caller.threadId && s.lineage.agentCreated === true;
         const inWorkspace = (s: SessionSummary) => self(s) || ownChild(s) || (caller.projectPath !== "" && caller.workspace !== "" && projectOf(s)?.workspace === caller.workspace);
         // Counted: the projects with chat tabs left out (a project with only terminals is no chat the caller misses).
@@ -190,7 +190,7 @@ const listSessionsTool = defineTool({
       if (caller.kind !== "thread") return row;
       const own = s.id === caller.threadId ? { ...row, self: true } : row;
       if (readable(s)) {
-        // A goal's objective is another chat's words (§4.3): the list then opens with the notice.
+        // A goal's objective is another chat's words: the list then opens with the notice.
         if (s.id !== caller.threadId && row.chat?.goal) othersWords = true;
         return own;
       }
@@ -250,7 +250,7 @@ const getSession = defineTool({
     const pendingDeliveries = readable ? lineage.pendingMerges : lineage.pendingMerges.map(({ preview: _preview, error: _error, ...rest }) => rest);
     // The detail gets what the result leaves beside the lineage (ok()'s cap less a margin for the frame).
     let detail: SessionDetail = fitDetail(sessionDetail(summary, snap, view), MAX_RESULT_BYTES - 1_000 - resultBytes({ lineageView, pendingDeliveries }));
-    // §8.5: a delegate's final reply IS its task's result, once the turn that produced it settled.
+    // A delegate's final reply IS its task's result, once the turn that produced it settled.
     let result: Record<string, unknown> | undefined;
     if (summary.lineage?.relation === "delegate" && detail.lastReply && !isTurnActive(summary, snap)) {
       const { lastReply, ...rest } = detail;
@@ -478,7 +478,7 @@ const updateSession = defineTool({
       if (args.sessionId === caller.threadId && settings) {
         throw new ToolError("PERMISSION_DENIED", "A chat may change only its own title; ask the user to change its model, options, permission mode or account.");
       }
-      // Never broader (§4.1): a chat it created may run in the caller's mode or a narrower one. A caller
+      // Never broader: a chat it created may run in the caller's mode or a narrower one. A caller
       // mode the catalogue does not know allows none (fail closed: `runtimeModesUpTo` is empty for it).
       const allowed = runtimeModesUpTo(caller.runtimeMode);
       if (args.runtimeMode !== undefined && !allowed.includes(args.runtimeMode)) {
@@ -532,9 +532,9 @@ const updateSession = defineTool({
     // Only a real change restarts the agent, so only a real change is refused mid-turn: a field that already holds its
     // value is skipped below and cuts nothing.
     if (modeFields.length && isTurnActive(summary, snap) && !args.force) {
-      // Under a continuing goal the next turn starts as this one ends (goals §4.7): waiting never helps, and a
+      // Under a continuing goal the next turn starts as this one ends: waiting never helps, and a
       // `/goal pause` alone lets this turn run to its end — an interrupt pauses the goal and stops the turn. A goal
-      // an Orquester update holds (§5.7) starts no next turn here: waiting does help.
+      // an Orquester update holds starts no next turn here: waiting does help.
       throw new ToolError("SESSION_BUSY", goalContinuing(summary, snap) && !goalHeldForUpdate(summary, snap)
         ? "A goal turn is running, and the goal starts the next one by itself; changing the model or permission mode restarts the agent and would cut it. control_session {action: \"interrupt\"} pauses the goal and stops the turn — or pass force:true."
         : "A turn is running; changing the model or permission mode restarts the agent and would cut it. Wait, control_session {action: \"interrupt\"}, or pass force:true.");
@@ -566,7 +566,7 @@ const updateSession = defineTool({
       throw error;
     }
     const session = await chatDetail(api, args.sessionId);
-    // The detail carries the target's words (its last reply, plan, requests): another chat's are marked as data (§4.3).
+    // The detail carries the target's words (its last reply, plan, requests): another chat's are marked as data.
     return { ...chatNotice(caller, args.sessionId), applied, session, ...(caller.kind === "thread" ? chatThreadRef(caller, await listSessions(api), { ...summary, title: session.title }) : {}) };
   }
 });
@@ -582,7 +582,7 @@ const REWIND_WAIT_MS = 10_000;
  * rewind's failure row moves nothing on the session's summary, so no event may ever announce it.
  */
 const REWIND_RECHECK_MS = 1_000;
-/** What §5.5 step 6 appends, as an `error` activity, for any rewind that failed (orchestrator.ts `revertEffect`). */
+/** What a failed rewind appends, as an `error` activity, for any rewind that failed (orchestrator.ts `revertEffect`). */
 const REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -735,7 +735,7 @@ async function rewind(ctx: CallContext, sessionId: string, keepTurns: number): P
 
 const CONTROL_ACTIONS = ["interrupt", "stop_task", "stop_process", "compact", "rewind", "close"] as const;
 type ControlAction = (typeof CONTROL_ACTIONS)[number];
-/** Spec §4.1: these act only on the caller's own children (lineage parent + `agentCreated`, §13 c). */
+/** These act only on the caller's own children (lineage parent + `agentCreated`). */
 const OWN_CHILD_ACTIONS: ReadonlySet<ControlAction> = new Set(["stop_process", "compact", "rewind", "close"]);
 /** These change the conversation or the tab (refused while planning); interrupt and stops only stop work. */
 const DATA_ACTIONS: ReadonlySet<ControlAction> = new Set(["compact", "rewind", "close"]);
@@ -799,7 +799,7 @@ const controlSession = defineTool({
     const target = caller.kind === "thread" ? await sessionAmongTabs(api, args.sessionId) : null;
     const result = await control(ctx, args);
     if (!target) return result;
-    // A detail carries the target's words (its last reply, plan, requests): marked as another chat's data (§4.3).
+    // A detail carries the target's words (its last reply, plan, requests): marked as another chat's data.
     return { ...("session" in result ? chatNotice(caller, args.sessionId) : {}), ...result, ...chatThreadRef(caller, target.sessions, target.summary) };
   }
 });

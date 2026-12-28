@@ -1,8 +1,8 @@
 /**
- * Legacy chat-tool aliases (unified MCP design 2026-10-15 §14.1, spec §14.2.5): an old agent host's
- * names reach the catalog tools that replaced them WITH THE OLD SEMANTICS, through the one executor
- * (gate and turn policy as the target's), and only once the catalog no longer serves
- * the old name itself.
+ * Legacy chat-tool aliases: an old agent host's names reach the
+ * catalog tools that replaced them WITH THE OLD SEMANTICS, through
+ * the one executor (gate and turn policy as the target's), and
+ * only once the catalog no longer serves the old name itself.
  */
 
 import assert from "node:assert/strict";
@@ -21,7 +21,7 @@ const caller: ThreadCaller = {
   runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
 };
 
-/** Stand-ins for the replacing catalog tools (their spec §4 input sketches); each records its call. */
+/** Stand-ins for the replacing catalog tools (input sketches); each records its call. */
 function targets() {
   const runs: { tool: string; args: Record<string, unknown>; legacyAlias: string | undefined }[] = [];
   const target = (name: string, input: z.ZodRawShape, tier: "read" | "act" = "act", toolset: "core" | "chat-extras" = "core"): AnyOrquesterTool =>

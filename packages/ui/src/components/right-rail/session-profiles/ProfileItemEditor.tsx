@@ -1,5 +1,5 @@
 /**
- * The Agent Profile item editors (spec §5.2): MCP servers, skills, commands
+ * The Agent Profile item editors: MCP servers, skills, commands
  * and hooks written by hand, a plugin's details, and the profile's
  * instructions. They reuse the Agent config editors' frame, shell and form
  * views (`agent-profile/editor/*`: the same fields, the same secret masking

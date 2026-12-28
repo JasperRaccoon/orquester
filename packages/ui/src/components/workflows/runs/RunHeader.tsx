@@ -1,5 +1,5 @@
 /**
- * The head of a run's view (spec §7.3): how it stands in one line — "Failed at
+ * The head of a run's view: how it stands in one line — "Failed at
  * Audit", "Running Backfill", "Needs your decision" — the cause under it
  * when it failed, what started it, when and for how long (live while it runs),
  * the project it ran in — a temporary one's fate, with "Delete temp project

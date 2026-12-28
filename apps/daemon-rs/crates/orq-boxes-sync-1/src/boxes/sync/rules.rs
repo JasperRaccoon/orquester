@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/rules.ts
 //!
-//! Config sync: what syncs, per agent CLI and per kind of root (spec §8.3).
+//! Config sync: what syncs, per agent CLI and per kind of root.
 //!
 //! A `BoxSyncScope` names config roots: an agent's account home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, OpenCode's
 //! `~/.config/opencode`) and/or an Agent Profile prepared version dir. Each root gets a [`SyncRule`]: the top-level entries that sync (an

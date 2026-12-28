@@ -1,5 +1,5 @@
 /**
- * The subagent roster fold (§7.6). Parity cases ported from T3 Code (MIT):
+ * The subagent roster fold. Parity cases ported from T3 Code (MIT):
  * `packages/client-runtime/src/state/subagentRuntime.test.ts`, adjusted for
  * the one deliberate difference — this design LISTS background rows instead of
  * dropping them.
@@ -251,7 +251,7 @@ test("malformed rows are skipped individually without failing the fold", () => {
   assert.deepEqual(agents.map((agent) => agent.id), ["t1"]);
 });
 
-// --- differs from T3: background rows are listed, not dropped (§7.6) --------
+// --- differs from T3: background rows are listed, not dropped --------
 
 test("background rows join the roster, stamped agentKind background", () => {
   resetActivityIds();
@@ -508,9 +508,9 @@ test("counts split waiting and idle out of running and settled", () => {
 });
 
 test("the cap evicts by rank but returns survivors in first-seen order", () => {
-  // R8 m8: the ranked array was returned as the roster, so crossing 100 rows
+  // the ranked array was returned as the roster, so crossing 100 rows
   // reordered every surviving row (settled ones came back newest-first) —
-  // against §7.6's "without reshuffling rows that stay visible".
+  // against "without reshuffling rows that stay visible".
   resetActivityIds();
   const rows = [];
   for (let i = 0; i < 120; i += 1) {

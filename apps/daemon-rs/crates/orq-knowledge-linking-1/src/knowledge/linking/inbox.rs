@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/inbox.ts
 //!
-//! Knowledge Graph linking: the inbox broker between myKG's agent provider and the worker chats (spec "Indexing on the subscription"; myKG 0.4.10
+//! Knowledge Graph linking: the inbox broker between myKG's agent provider and the worker chats (myKG 0.4.10
 //! `llm/agent_adapter.py`, `docs/agent-mode.md`).
 //!
 //! myKG writes every LLM call as `intermediate/agent_inbox/<task_id>.task.json` (temp + rename) and polls `intermediate/agent_outbox/<task_id>.done`;
@@ -36,7 +36,7 @@
 //! `next` long-polls: with no task waiting it holds the call until one appears, the run ends, or `next_wait_ms` passes (then the chat is retired; the
 //! pool restarts one when work appears). Every wait is an event or the injected clock: no sleeps.
 //!
-//! What a worker sees of a task may say more than myKG's prompt: `context_for` adds a block after it (phase 2 spec, "Neighbour context": the concepts of
+//! What a worker sees of a task may say more than myKG's prompt: `context_for` adds a block after it (the concepts of
 //! similar entries for a Pass 2 task). The block only gets the room the task leaves in one worker tool result ([`context_room`]): it is shortened to
 //! fit; a task already too large for one result gets it in at most one more part (the worker tool shows such a task in parts; `held` reads the held task
 //! again for them, with no side effect on leases or budgets). The task file, its id and so myKG's cache key stay as myKG wrote them. A step can have a
@@ -71,7 +71,7 @@ pub struct SessionBudget {
     pub tasks: i64,
     pub tokens: i64,
 }
-/// Defaults for one worker chat's life (spec: "Each session is retired before its context grows large"). Every tool round trip re-reads the whole
+/// Defaults for one worker chat's life ("Each session is retired before its context grows large"). Every tool round trip re-reads the whole
 /// conversation (prompt-cached), so a task's cost grows with the tasks before it, while a fresh chat pays its fixed prompt (Claude Code's system
 /// prompt, the tool list, the step instructions) once. With a ~10–20k token fixed part and ~4k tokens per task (input + answer), the per-task cost under
 /// caching is lowest around 8–12 tasks; 12 tasks or ~60k tokens of task text, whichever comes first, keeps it flat and far from the window.
@@ -179,7 +179,7 @@ pub struct InboxBrokerOptions {
     /// file, its id, or myKG's cache. `room`: the most the block may take (`knowledge_worker_text_size`, see [`context_room`]): a larger one would put
     /// the task in parts; it is not asked at all when the task leaves no room. The block it answers is the one shown.
     pub context_for: Option<InboxContextFor>,
-    /// The system prompt worker chats are shown for a task, given the one myKG wrote (multiple graphs spec, "Indexing prompts": a graph other than the
+    /// The system prompt worker chats are shown for a task, given the one myKG wrote (a graph other than the
     /// root graph is indexed with subject-neutral prompts and its own subject). Applied as a task is read, so the instructions sent, their sizes and the
     /// answers reused within the run are all of the prompt shown. The task file, its id and myKG's answer cache are untouched. `None`: myKG's own prompt.
     pub system_prompt_for: Option<InboxSystemPromptFor>,
@@ -1125,7 +1125,7 @@ pub async fn clear_unanswered_tasks(intermediate_dir: &str) -> Result<Vec<String
 }
 
 /// Removes the answered tasks whose envelope `matches` (their `.done`, answer and task file), so myKG asks again instead of reusing the cached answer
-/// (phase 2 spec, "Automatic re-linking": an unchanged entry re-linked with neighbour context). Only while no myKG process runs on the session: the
+/// (an unchanged entry re-linked with neighbour context). Only while no myKG process runs on the session: the
 /// caller runs it before spawning one. Answers the ids removed.
 pub async fn clear_answered_tasks(intermediate_dir: &str, matches: &dyn Fn(&InboxTaskEnvelope) -> bool) -> Result<Vec<String>> {
     let inbox = path::join(&[intermediate_dir, INBOX_DIR]);

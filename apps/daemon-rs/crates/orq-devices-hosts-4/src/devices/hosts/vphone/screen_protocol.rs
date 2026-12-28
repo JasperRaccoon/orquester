@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/hosts/vphone/screen-protocol.ts: the two wire formats the vphone bridge translates between (phase 3
-//! §2.3):
+//! Port of apps/daemon/src/devices/hosts/vphone/screen-protocol.ts:
+//! the two wire formats the vphone bridge translates between:
 //!
 //! - vphone `GET /v1/host/screen` (a WebSocket `vphone-vm` serves on the `--api-listen` proxy): the client pulls one frame per text request
 //!   `{"id","codec","box":[w,h],"fps","bitrate","key"}`; each answer is one binary message, a 4-byte LITTLE-endian header length, the JSON

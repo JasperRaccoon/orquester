@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/leases.ts: lease and controller rules (devices spec §7), pure: every function takes records
+//! Port of apps/daemon/src/devices/leases.ts: lease and controller rules, pure: every function takes records
 //! and a clock and returns new records or a refusal, so the service's state changes are testable on their own.
 //!
 //! - One device ↔ at most one active lease; a chat holds at most `maxLeasesPerChat`.
@@ -199,7 +199,7 @@ pub fn with_controller(lease: &StoredDeviceLease, controller: DeviceController, 
     StoredDeviceLease { controller: controller.as_str().to_owned(), last_used_at: now.to_owned(), ..lease.clone() }
 }
 
-/// The user touched or typed on the device: they take control at once (spec §7).
+/// The user touched or typed on the device: they take control at once.
 pub fn user_input(lease: &StoredDeviceLease, now: &str) -> StoredDeviceLease {
     with_controller(lease, DeviceController::User, now)
 }

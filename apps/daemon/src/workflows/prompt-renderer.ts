@@ -1,4 +1,4 @@
-// Automated workflows — saved-prompt `{variables}` rendered daemon-side for agent blocks (spec §5.3):
+// Automated workflows — saved-prompt `{variables}` rendered daemon-side for agent blocks:
 // the shared resolver (`resolvePromptVariables`, @orquester/api) over a GitService-backed source,
 // `{date}`/`{time}` in the WORKFLOW's time zone (the daemon's own zone is not the user's). A failed
 // git read renders nothing: the block fails naming the variables, never a prompt missing them.

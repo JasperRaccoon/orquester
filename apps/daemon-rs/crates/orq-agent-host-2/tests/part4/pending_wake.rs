@@ -6,7 +6,7 @@
 //! wake at 09:20:11.005 (session running, no turn yet), and a deploy's pending drain-restart stopped the host at 09:20:12.409: the result was never
 //! handed to the agent, and the chat sat waiting until the user typed "continue". These tests replay that timeline on the host: the end is held as a
 //! pending wake (reported on `/health`, on `meta.json`) until a turn starts; a host that stops anyway leaves it, and the next host hands the agent the
-//! result once, under the §3.3 continuation rules.
+//! result once, under the continuation rules.
 use crate::support::*;
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::AppendableDomainEvent;

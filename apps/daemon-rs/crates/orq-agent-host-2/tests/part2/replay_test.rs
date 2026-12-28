@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/replay.test.ts
 //!
-//! Replay tests: recorded scenarios folded through the normaliser, with the emitted `RuntimeEvent` sequence asserted (spec §9).
+//! Replay tests: recorded scenarios folded through the normaliser, with the emitted `RuntimeEvent` sequence asserted.
 use crate::assert_matches_re;
 use crate::support::{absent, index_of, is, of, text};
 use orq_adapter_grok_1::agent_host::adapters::grok::plan::PlanPathHost;

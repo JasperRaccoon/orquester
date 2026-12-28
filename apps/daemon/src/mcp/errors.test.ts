@@ -15,7 +15,7 @@ test("daemonError reads the chat envelope, the flat shape and a bare string", ()
   assert.equal(e.code, "HOST_UNAVAILABLE");
 });
 
-test("a 5xx without a deliberate code never echoes the body (spec §4.5)", () => {
+test("a 5xx without a deliberate code never echoes the body", () => {
   const crash = daemonError({ status: 500, body: { statusCode: 500, error: "Internal Server Error", message: "ENOENT: /home/x/secret" } });
   assert.equal(crash.code, "INTERNAL"); assert.ok(!crash.message.includes("/home"));
   // Fastify also serialises an errno's own `code` — that is not a daemon code.

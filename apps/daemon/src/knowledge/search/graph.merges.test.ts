@@ -4,7 +4,7 @@ import { type ConceptMergeOverlay, KnowledgeGraph, isMachineSlug } from "./graph
 import { FakeStore, edge, loadGraph, node, silentLogger } from "./test-fakes.ts";
 import { knowledgeScope } from "./visibility.ts";
 
-// The concept-merge overlay (phase 2 spec, "Concept merges"): applied at every load and re-applied
+// The concept-merge overlay: applied at every load and re-applied
 // by `setConceptMerges`. Entries: eA in A (visible to the profile), eB in B (hidden from it), eC in A.
 const eA = "ke_aaaaaaaaaaaa";
 const eB = "ke_bbbbbbbbbbbb";

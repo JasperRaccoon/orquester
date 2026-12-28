@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/completion-output.test.ts
 //!
-//! A command's completion keeps its whole output, bounded (plan `2026-09-24-follow-ups-adapters-output-composer-history`, Task 3).
+//! A command's completion keeps its whole output, bounded.
 //!
 //! Codex delivers a command's output whole in `item/completed.aggregatedOutput`. `data.item.aggregatedOutput` keeps it, where every reader of a
 //! command's output already looks, up to 64 KiB of UTF-8. Past that the stored text is its head, cut on a character boundary, and the row

@@ -1,6 +1,6 @@
 /**
  * Agent Profiles — this client's copy of the connected daemon's profiles
- * (`sessionProfileRoutes`, agent profiles spec §5). One module-level store,
+ * (`sessionProfileRoutes`). One module-level store,
  * like the agent-config and saved-prompt ones: the rail's library and editor
  * (docked or a phone's section), the item editors and every composer's
  * profile chip read the same copy. It converges three ways:
@@ -522,7 +522,7 @@ export function updateSessionProfile(
 }
 
 /**
- * Delete a profile. `expectWorkflowUses` (the delete guard, spec 2026-10-18 §5.5): the ids of the
+ * Delete a profile. `expectWorkflowUses` (the delete guard): the ids of the
  * workflows the confirmation showed as using it — the daemon refuses (409 `WORKFLOW_USES_CHANGED`,
  * the notice says which use it now) when they are no longer exactly those. Absent: unchecked.
  */

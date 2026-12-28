@@ -1,5 +1,5 @@
 /**
- * Whether the workflow UI is laid out for a phone (workflows spec §7.4): a
+ * Whether the workflow UI is laid out for a phone: a
  * narrow viewport, or a touch screen that is not much wider (a small tablet in
  * portrait). The editor tab decides once and provides it, so a form deep in the
  * inspector — which renders inside a portaled sheet — can ask

@@ -1,5 +1,5 @@
 /**
- * The agent block's Outcomes and Outputs editors (spec 2026-11-10 §5.1) as
+ * The agent block's Outcomes and Outputs editors as
  * pure edits over a definition: an outcome's id is part of its handle
  * (`outcome:<id>`), so renaming one carries its connections along, removing
  * one drops them, and turning outcomes on or off moves the block's `success`

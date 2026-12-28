@@ -6,12 +6,12 @@
  * not the plugin is on so they can be set before turning it on.
  *
  * Activity reads the knowledge store's status, which `knowledge.status` events
- * keep live. With several graphs (multiple graphs spec, "Settings → Plugins")
- * it lists each graph with what it holds and its linking state, and its details
- * (linking, the last run, errors, workers, "Rebuild") are those of the graph
- * picked there — the one the Knowledge tab shows; the tokens are every graph's; the settings are read here and saved with the settings PUT, whose
- * `{ code, message }` refusals are shown under the form. A server that predates
- * account policies (its settings carry none) gets its one-account picker
+ * keep live. With several graphs it lists each graph with what it holds and its
+ * linking state, and its details (linking, the last run, errors, workers, "Rebuild")
+ * are those of the graph picked there — the one the Knowledge tab shows; the tokens
+ * are every graph's; the settings are read here and saved with the settings PUT,
+ * whose `{ code, message }` refusals are shown under the form. A server that
+ * predates account policies (its settings carry none) gets its one-account picker
  * instead of the policy editor, so nothing is shown that it would not keep.
  */
 

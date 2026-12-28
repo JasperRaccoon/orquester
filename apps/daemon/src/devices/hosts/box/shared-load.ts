@@ -1,5 +1,5 @@
 /**
- * One machine, two device hosts (tailnet machines spec §4.4 item 2): an Apple Silicon Mac runs iOS
+ * One machine, two device hosts: an Apple Silicon Mac runs iOS
  * simulators (`host.ts`, `box:<boxId>`) and Android emulators (`android-host.ts`,
  * `box:<boxId>:android`) out of the same RAM and cores. Each host's capacity counts what the other
  * holds now ({@link MachineDeviceLoad}, read synchronously from the other host through the

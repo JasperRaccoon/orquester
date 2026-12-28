@@ -1,5 +1,5 @@
 /**
- * How the editor draws the block catalogue (workflows spec §7.2): each type's
+ * How the editor draws the block catalogue: each type's
  * icon, accent and palette group, the rule operators in words, and the one-line
  * summary a block card shows under its name ("Claude Opus · High → Codex
  * fallback", "Every 15 min", "POST api.atlassian.com/…", "2 rules · all").
@@ -346,7 +346,7 @@ export function gateDeciderText(node: Extract<WorkflowNode, { type: "gate" }>, c
 }
 
 /**
- * A gate's line (spec 2026-11-10 §6.1): its question when it has one, else its
+ * A gate's line: its question when it has one, else its
  * choices ("Approve / Reject"), after who decides when that is not the user.
  */
 function gateSummary(node: Extract<WorkflowNode, { type: "gate" }>, ctx: NodeSummaryContext): string {

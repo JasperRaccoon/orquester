@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/runtime-seams.ts
 //!
-//! Agent host: the small deterministic seams the orchestration is built on (spec §9: "Anything that reads a clock or a git repository is
+//! Agent host: the small deterministic seams the orchestration is built on ("Anything that reads a clock or a git repository is
 //! pinned").
 //!
 //! [`Clock`] and [`IdGen`] are declared by `adapter`; this module carries the production implementations plus the two tiny primitives every
@@ -63,7 +63,7 @@ pub fn create_deferred<T: Clone>() -> Deferred<T> {
     Deferred::new()
 }
 
-/// One task at a time, in arrival order. This is the §3.1 per-thread lock: a `/turn` that arrives during a restart or an interrupt
+/// One task at a time, in arrival order. This is the per-thread lock: a `/turn` that arrives during a restart or an interrupt
 /// **waits** rather than racing, and it is never rejected for it.
 ///
 /// Deliberately per thread rather than global (differs from T3's single `OrchestrationEngine` worker fiber): one slow provider must not
@@ -104,7 +104,7 @@ impl SerialQueue {
         result
     }
 
-    /// Resolves when the queue is empty and the running task has finished (§9), tasks queued by tasks included.
+    /// Resolves when the queue is empty and the running task has finished, tasks queued by tasks included.
     pub fn drain(&self) -> Promise<()> {
         let queue = self.clone();
         rt::spawn(async move {

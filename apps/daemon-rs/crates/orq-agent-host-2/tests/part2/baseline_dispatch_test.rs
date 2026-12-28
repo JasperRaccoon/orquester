@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/checkpoints/baseline-dispatch.test.ts
 //!
-//! §5.4 "On `turn.started`: capture the baseline …": WHEN that happens. The baseline must be the tree as it was BEFORE the turn. Capturing it only from
+//! WHEN that happens. The baseline must be the tree as it was BEFORE the turn. Capturing it only from
 //! the runtime `turn.started`, on a queue, leaves an unbounded window in which anything the agent (or the provider's own session start) writes folds
 //! into the baseline, and the turn's numstat then silently under-reports those files. T3 captures from the domain turn-start for exactly this reason
 //! (`CheckpointReactor.ensurePreTurnBaselineFromDomainTurnStart`).
@@ -16,7 +16,7 @@ use rt::{Error, Promise, json};
 use serde_json::json;
 use std::rc::Rc;
 
-/// R5 #6: the pre-turn baseline is captured before the provider is asked
+/// the pre-turn baseline is captured before the provider is asked
 #[rt::test]
 async fn the_pre_turn_baseline_is_captured_before_the_provider_is_asked() {
     let repo = Rc::new(create_temp_repo().await.unwrap());
@@ -72,7 +72,7 @@ async fn the_pre_turn_baseline_is_captured_before_the_provider_is_asked() {
     repo.cleanup().await.unwrap();
 }
 
-/// R5 #6: a baseline failure never blocks the turn
+/// a baseline failure never blocks the turn
 #[rt::test]
 async fn a_baseline_failure_never_blocks_the_turn() {
     let host = create_test_host(TestHostOptions::default());

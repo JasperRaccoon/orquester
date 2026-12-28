@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/index/schema.ts
 //!
-//! Agent host, the thread index's schema (design 2026-09-23 "thread index and lazy boot", §C).
+//! Agent host, the thread index's schema.
 //!
-//! Every row here is DERIVED from the per-thread `events.ndjson` logs, which stay the only authority (invariant 1). So there is no
+//! Every row here is DERIVED from the per-thread `events.ndjson` logs, which stay the only authority. So there is no
 //! migration path at all: a file whose `meta.schema_version` is not `INDEX_SCHEMA_VERSION`, or that fails `PRAGMA quick_check`, is deleted
 //! and rebuilt from the logs (`sqlite.rs`). Bump the version for ANY change to the statements below, and for any change to which rows
 //! `indexer.rs` derives into them: a file written by the old rule fits every statement, so only the version keeps its rows from being
 //! trusted.
 //!
-//! Beyond the design's table list, four things are deliberate:
+//! Four things are deliberate:
 //! - `threads.open_turn_id` names the started turn whose byte range still grows with every event, and `threads.revert_seq` the latest
 //!   `thread.reverted`: a range that began before it is sealed, because a revert must never be folded into a surviving turn's range
 //!   (`indexer.rs`). Nor may a removed turn's lines: the revert clips every surviving range at its cut (`clip_at_cut`), which is stored in

@@ -1,5 +1,5 @@
 /**
- * The GitHub side of the Blacksmith macOS setup (spec §11.2): the {@link BlacksmithSetupDriver}
+ * The GitHub side of the Blacksmith macOS setup: the {@link BlacksmithSetupDriver}
  * the box settings run step by step, over the control repo client. The token is the Git hosting
  * account's and is only ever sent to the GitHub API.
  *

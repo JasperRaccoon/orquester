@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/supervisor.generations.test.ts
 //!
-//! Host updates (spec 2026-11-01 P2.4, P2.7 daemon tests): the multi-generation supervisor against fake hosts, one per generation, each in
+//! Host updates, the daemon side: the multi-generation supervisor against fake hosts, one per generation, each in
 //! its own fake tmux session, with the paused clock driving every timer. No process is ever spawned.
 use super::*;
 use crate::agent_chat::host_directory::{HostDirectory, HostRole};
@@ -591,7 +591,7 @@ async fn a_409_thread_not_owned_from_the_retiring_host_adopts_the_thread_before_
     let h = make_harness(false);
     h.stale_busy_primary(&["t-busy"]);
     h.init().await;
-    // A 409 alone moves nothing while the retiring host still lists the thread as its own (I1).
+    // A 409 alone moves nothing while the retiring host still lists the thread as its own.
     h.sup().ownership_stale("t-busy", 0).await.unwrap();
     assert!(h.adopted().is_empty());
     assert_eq!(h.routed("t-busy").await, Some(0));

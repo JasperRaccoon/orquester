@@ -116,7 +116,7 @@ pub struct DesktopManagerOptions {
     pub logger: Option<Rc<dyn Logger>>,
     /// Default: the current time.
     pub now: Option<Rc<dyn Fn() -> Date>>,
-    // Automation (spec 2026-11-10 §2–§3; automation_service.rs). The daemon passes the engine (`automation/engine.rs`) and the image workers'
+    // Automation (automation_service.rs). The daemon passes the engine (`automation/engine.rs`) and the image workers'
     // encoder; without them every action is refused (503 DESKTOP_AUTOMATION_UNAVAILABLE).
     /// Opens a desktop's automation engine (tests: a fake).
     pub open_automation: Option<OpenDesktopAutomation>,
@@ -124,7 +124,7 @@ pub struct DesktopManagerOptions {
     pub encode_screenshot: Option<DesktopScreenshotEncoder>,
     /// How long an unused automation stays open (default 5 min).
     pub automation_idle_ms: Option<i64>,
-    // voxl (spec 2026-11-10 §5; voxl_streams.rs)
+    // voxl (voxl_streams.rs)
     /// This host's voxl (absent: none). A VM desktop gets this binary copied into its VM.
     pub voxl_status: Option<ReadVoxlStatus>,
     /// How long voxl keeps running after its last viewer left (default 30 s).
@@ -262,7 +262,7 @@ const PROGRESS_EMIT_MS: i64 = 250;
 const MAX_STATUS_DETAIL: i64 = 300;
 const BOX_UNREACHABLE: &str = "The VM is not connected right now; try again once it is back.";
 
-/// The daemon's desktops (desktop spec §5): one tmux service session per desktop (`orqsvc-desktop-<id>`) whose `host` window runs
+/// The daemon's desktops: one tmux service session per desktop (`orqsvc-desktop-<id>`) whose `host` window runs
 /// desktop-host.sh and whose `app-<appId>` windows run app-run.sh. Everything the scripts report arrives through files in the desktop dir
 /// (`ready`, `host.exit`, `apps/<appId>.{pgid,exit}`), watched and never polled. Desktops outlive the daemon; [`Self::reattach`] rebuilds
 /// their state from tmux and those files on boot.
@@ -633,7 +633,7 @@ impl DesktopManager {
 
     // Lifecycle
 
-    /// Create a desktop and start its host (§5.4); resolves once it is running or has failed (status `error`, with the tail of host.log).
+    /// Create a desktop and start its host; resolves once it is running or has failed (status `error`, with the tail of host.log).
     /// `created` goes out first, while it is still `starting`, so every client opens the tab at once.
     ///
     /// boxes: in a VM whose desktop stack is incomplete, the missing packages are installed first while the tab shows `starting` with the
@@ -1007,7 +1007,7 @@ impl DesktopManager {
         })
     }
 
-    // Automation, control and the action log (spec 2026-11-10 §2–§3; automation_service.rs)
+    // Automation, control and the action log (automation_service.rs)
 
     /// Run one automation action (`request`: a `DesktopActionRequest`, validated here) on a running desktop. 409 DESKTOP_CONTROLLED_BY_USER
     /// for input while the user controls it, DESKTOP_RESIZED, DESKTOP_NOT_RUNNING; 400 INVALID_ARGUMENT; 404 for an unknown desktop or
@@ -1072,7 +1072,7 @@ impl DesktopManager {
 
     // Boot and shutdown
 
-    /// Boot reconciliation (§5.6): a desktop whose session is live with `ready` and without `host.exit` is running again (watchers and window
+    /// Boot reconciliation: a desktop whose session is live with `ready` and without `host.exit` is running again (watchers and window
     /// tracker reconnected); every other one is stopped. A live `orqsvc-desktop-*` session no record claims is killed, but only when the index
     /// loaded cleanly, never on an unreadable one.
     ///
@@ -1091,7 +1091,7 @@ impl DesktopManager {
         .await
     }
 
-    /// Reconcile `runtimes` against their machine's tmux and files (§5.6), and reap that machine's unclaimed desktop sessions. On this machine
+    /// Reconcile `runtimes` against their machine's tmux and files, and reap that machine's unclaimed desktop sessions. On this machine
     /// (boot) the outcome is applied at once. In a box (when it connects) a read that fails (the link dropped again) changes nothing (the next
     /// connect retries), and each desktop's outcome is applied in its queue unless an operation ran on it meanwhile.
     async fn reconcile_on(self: &Rc<Self>, machine: Rc<dyn DesktopHost>, runtimes: Vec<Rc<Runtime>>) -> Result<()> {
@@ -1379,7 +1379,7 @@ impl DesktopManager {
 
     // Host
 
-    /// Prepare the dir, open the service session, wait for `ready` (§5.4 steps 3–6). A host that does not start is no error here: the desktop
+    /// Prepare the dir, open the service session, wait for `ready`. A host that does not start is no error here: the desktop
     /// is then `error`.
     async fn start_host(self: &Rc<Self>, desk: &Rc<Runtime>) -> Result<()> {
         desk.bump_generation();
@@ -1519,7 +1519,7 @@ impl DesktopManager {
         Ok(())
     }
 
-    /// Take a desktop down (§5.4 "Stop desktop"): watchers and tracker off, every live app's group SIGKILLed and its exit awaited (app-run.sh
+    /// Take a desktop down: watchers and tracker off, every live app's group SIGKILLed and its exit awaited (app-run.sh
     /// records it once it has reaped the app), then the host, the audio encoder and the directory. Apps end `exited`. A VM desktop whose VM
     /// cannot be reached (or is gone) only has its state taken down here; the next connect reaps what is left.
     async fn teardown(&self, desk: &Rc<Runtime>) -> Result<()> {
@@ -1599,7 +1599,7 @@ impl DesktopManager {
         Ok(())
     }
 
-    /// The host exited on its own (Xvnc crash, host killed): §5.4 "Host exit". boxes: not while the VM's reconnect reconcile is due: a box watch
+    /// The host exited on its own (Xvnc crash, host killed): "Host exit". boxes: not while the VM's reconnect reconcile is due: a box watch
     /// checks again as soon as the link is back, and a `host.exit` its trap wrote while the VM shut down is that reconcile's to report (the VM
     /// restarted).
     async fn on_host_exit(self: Rc<Self>, desk: Rc<Runtime>, generation: i64) {

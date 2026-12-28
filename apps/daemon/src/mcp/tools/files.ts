@@ -1,5 +1,5 @@
-// Catalog family module `files` (read_file) — plan Task 9 (unified MCP design 2026-10-15 §4 row 20, §5.1 ruling S6,
-// D-19): a file (paged) or a directory listing, through `DaemonApi.readFileRange` / `listDirectory`.
+// Catalog family module `files` (read_file): a file (paged) or a directory listing, through
+// `DaemonApi.readFileRange` / `listDirectory`.
 import { z } from "zod";
 import { callerHostPath } from "../addressing.ts";
 import { defineTool, READ_ONLY, type AnyOrquesterTool, type ToolCaller } from "../catalog/contract.ts";
@@ -27,7 +27,7 @@ function fitListing(listing: ListFilesResult): ListFilesResult {
 
 /**
  * The path a call reads: a chat caller's relative path is taken from its working directory (the one the gate
- * classified, §5.1), an external caller's from the sandbox root (as `read_file` always took it).
+ * classified), an external caller's from the sandbox root (as `read_file` always took it).
  */
 function targetPath(path: string, caller: ToolCaller): string {
   return caller.kind === "thread" ? callerHostPath(caller, path, caller.cwd || "/") : path;

@@ -1,6 +1,6 @@
 /**
  * The daemon's socket-only session-tool route, driven by the agent host's own
- * forwarder over a real unix socket (design 2026-10-14 §1.1): the context is
+ * forwarder over a real unix socket: the context is
  * derived server-side, the host's bearer is required, a cancelled call aborts
  * its handler, and a daemon that is gone is an error result — never a throw
  * or a hang.

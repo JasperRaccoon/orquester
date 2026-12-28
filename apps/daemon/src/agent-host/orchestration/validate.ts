@@ -1,7 +1,7 @@
 /**
- * Agent host — command-body validation (spec §4.1 "Input bounds", §6.2).
+ * Agent host — command-body validation.
  *
- * The §4.1 rules are enforced **here**, in orchestration, so no adapter can
+ * The rules are enforced **here**, in orchestration, so no adapter can
  * forget them: the bounds are stated once in `@orquester/api/agent-chat` and
  * checked once on the way in. Everything in this module is pure.
  */
@@ -46,7 +46,7 @@ export function requireBody(value: unknown): Record<string, unknown> {
   return value;
 }
 
-/** Every §6.2 command carries the client-minted idempotency key. */
+/** Every command carries the client-minted idempotency key. */
 export function requireCommandId(body: Record<string, unknown>): string {
   const commandId = body.commandId;
   if (typeof commandId !== "string" || commandId.trim().length === 0) {
@@ -115,9 +115,9 @@ export function parseModelSelection(value: unknown, field = "modelSelection"): M
 }
 
 /**
- * One flat string, trimmed, ≤ {@link MAX_TURN_INPUT_CHARS} (§4.1).
+ * One flat string, trimmed, ≤ {@link MAX_TURN_INPUT_CHARS}.
  *
- * The text is **never rewritten** beyond trimming: §4.6.9 — Claude's only
+ * The text is **never rewritten** beyond trimming — Claude's only
  * user-side command invocation is a text block whose first character is `/`,
  * so no prefix, indent or wrapper may ever be added to a turn.
  */
@@ -147,7 +147,7 @@ function parseAttachment(value: unknown, field: string): AttachmentRef {
     throw invalidCommand(`${field}.name is required.`);
   }
   // The mime is lowercased before it is judged, and the whole set is refused if
-  // any member fails (§6.3).
+  // any member fails.
   const mimeType = typeof value.mimeType === "string" ? value.mimeType.toLowerCase() : undefined;
   const sizeBytes = typeof value.sizeBytes === "number" ? value.sizeBytes : undefined;
   if (sizeBytes !== undefined && (!Number.isFinite(sizeBytes) || sizeBytes < 0)) {
@@ -190,7 +190,7 @@ function parseAttachment(value: unknown, field: string): AttachmentRef {
   }
 
   // The third arm is a deliberate forward-compat catch-all so a newer producer
-  // cannot break an older decoder (§4.1). It is still bounded by the file cap.
+  // cannot break an older decoder. It is still bounded by the file cap.
   if (sizeBytes !== undefined && sizeBytes > MAX_TURN_FILE_BYTES) {
     throw invalidCommand(`${field} exceeds the ${MAX_TURN_FILE_BYTES}-byte file limit.`);
   }
@@ -269,7 +269,7 @@ export function parseAttachmentsByQuestionId(
   return parsed;
 }
 
-/** `targetTurnCount` is a non-negative integer; anything else is 400 (§6.2). */
+/** `targetTurnCount` is a non-negative integer; anything else is 400. */
 export function parseTargetTurnCount(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
     throw invalidCommand("targetTurnCount must be a non-negative integer.");

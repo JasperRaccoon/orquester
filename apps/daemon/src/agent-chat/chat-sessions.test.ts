@@ -7,7 +7,7 @@ import { ChatAwareSessionManager, type ChatSessionLifecycle } from "./session-ro
 import { EventEmitter } from "node:events";
 import type { ISessionManager } from "../sessions.ts";
 
-// §5.2 tab records: the tolerant parse, the legacy `agent` migration, and the
+// tab records: the tolerant parse, the legacy `agent` migration, and the
 // one per-project order that spans both kinds.
 
 function chatManager(onPersist: () => void = () => undefined): ChatSessionManager {
@@ -122,7 +122,7 @@ test("a chat record without a chat block is skipped, not resurrected as a half-t
 
 test("closing a tab queues a DURABLE host-side delete", () => {
   // Regression: the cascade was fire-and-forget over the host socket. With the
-  // host down at close time no `thread.deleted` is ever written, and §3.3's
+  // host down at close time no `thread.deleted` is ever written, and the
   // reconcile then finds an orphan with a cursor and a continuation marker and
   // RESUMES it — a provider child and tokens spent for a tab nobody has.
   let persists = 0;
@@ -165,7 +165,7 @@ test("lastSeq is monotonic — a stale frame cannot rewind a tab's cursor", () =
   assert.equal(persists, base + 1, "only the advancing write persists");
 });
 
-test("the derived §6.4 fields publish only when one actually moved", () => {
+test("the derived fields publish only when one actually moved", () => {
   const chat = chatManager();
   seed(chat, "t1", 0);
   const updates: SessionSummary[] = [];
@@ -199,7 +199,7 @@ test("a delegated child's view rides the tab: republished when its model or prev
   assert.equal(updates.length, 4);
 });
 
-test("the goal rides the tab and republishes only when it moves (goals §4.7)", () => {
+test("the goal rides the tab and republishes only when it moves", () => {
   const chat = chatManager();
   seed(chat, "t1", 0);
   const updates: SessionSummary[] = [];
@@ -383,7 +383,7 @@ test("the PTY-only surface is inert for a chat tab", async () => {
   assert.equal(router.buffer("bash-1"), "pty");
 });
 
-// --- §3.4 account switch ---------------------------------------------------
+// --- account switch ---------------------------------------------------
 
 test("setAccount moves the summary AND the persisted chat block together", () => {
   let persists = 0;

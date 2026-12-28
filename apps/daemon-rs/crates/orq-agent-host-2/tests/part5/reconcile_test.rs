@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/reconcile.test.ts
 //!
-//! §3.3 reconcile, asserted headlessly (spec §9: "tested headlessly, not only by restarting a real daemon"). Every restart flavour is driven through a
+//! reconcile, asserted headlessly ("tested headlessly, not only by restarting a real daemon"). Every restart flavour is driven through a
 //! scripted adapter and a temporary in-memory store; the assertions are on the resulting head and on which continuation call the adapter received, and on
 //! what a thread's first load closes of the work a dead process left open (one of those on the real store, for what reaches the disk), when a turn that
 //! process was running ends (its last write, never the restart), and the launch ids a first load gives the agents an older host launched with none. The late
@@ -104,7 +104,7 @@ fn length_of(store: &FakeThreadStore, thread_id: &str) -> usize {
     log_of(store, thread_id).len()
 }
 
-/// Count every read of a thread's LOG the store serves, per thread: the cost the lazy boot (design 2026-09-23, A1) exists to avoid. Installed on the store
+/// Count every read of a thread's LOG the store serves, per thread: the cost the lazy boot exists to avoid. Installed on the store
 /// the next host is built on, before it is built.
 fn count_log_reads(store: &FakeThreadStore) -> Rc<RefCell<IndexMap<String, i64>>> {
     let reads: Rc<RefCell<IndexMap<String, i64>>> = Rc::default();
@@ -370,7 +370,7 @@ fn kind_of(event: &DomainEvent) -> String {
     activity_of(event).map_or_else(|| event.type_name().to_owned(), |activity| activity.activity_kind.clone())
 }
 
-// reconcile: the lazy boot (design 2026-09-23, A1)
+// reconcile: the lazy boot
 
 /// "folds an orphaned thread at boot and never reads an idle one"
 #[rt::test]
@@ -410,7 +410,7 @@ async fn settles_a_stale_pending_turn_on_the_first_load() {
     let log_length = length_of(&first.store, &thread_id);
 
     let next = host_on(&first.store, None);
-    // Well past §3.4's grace window: this send is never going to happen.
+    // Well past the grace window: this send is never going to happen.
     next.clock.advance(10 * MINUTE);
     boot(&next).await;
     assert_eq!(length_of(&first.store, &thread_id), log_length, "boot appends nothing to a thread it did not fold");
@@ -507,7 +507,7 @@ async fn a_thread_without_a_readable_head_is_folded_at_boot() {
     next.stop().await.unwrap();
 }
 
-// reconcile (§3.3)
+// reconcile
 
 /// A Codex stand-in that continues a turn without a prompt.
 fn promptless_codex() -> Rc<ScriptedAdapter> {
@@ -642,7 +642,7 @@ async fn an_intentional_stop_marks_a_project_that_opted_in() {
 
 /// "an intentional stop does NOT mark a project that opted out"
 ///
-/// §3.3: continuation is opt-in per project over a host-wide default that is off. The reconcile trusts a marker on its own, so writing one for an opted-out
+/// continuation is opt-in per project over a host-wide default that is off. The reconcile trusts a marker on its own, so writing one for an opted-out
 /// thread is what would resume it, and spend tokens on a turn that may have been halfway through something destructive.
 #[rt::test]
 async fn an_intentional_stop_does_not_mark_a_project_that_opted_out() {
@@ -673,7 +673,7 @@ async fn writes_the_marker_and_the_binding_before_the_continuation() {
     first.stop().await.unwrap();
 
     let next = host_on(&store, Some(true));
-    // §3.3: "the second write is what makes recovery survive a host that dies BETWEEN resuming and sending".
+    // "the second write is what makes recovery survive a host that dies BETWEEN resuming and sending".
     let observed: Rc<RefCell<Vec<Observed>>> = Rc::default();
     let observe = {
         let (store, observed, thread_id) = (store.clone(), observed.clone(), thread_id.clone());
@@ -770,7 +770,7 @@ async fn a_marker_from_an_older_turn_is_ignored() {
     next.stop().await.unwrap();
 }
 
-// reconcile: an intentional stop's marked turn the host's own teardown settled (§3.3)
+// reconcile: an intentional stop's marked turn the host's own teardown settled
 
 /// The session-set ingestion writes when a turn ends: `stopped` settles it `interrupted` (a teardown's, a Stop's), `ready` `completed`.
 async fn turn_ended(host: &TestHost, thread_id: &str, turn_id: &str, status: &str) {

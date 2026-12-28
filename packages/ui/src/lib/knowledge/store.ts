@@ -24,14 +24,14 @@
  * plugin turns off (the app store), and a call through a client of another
  * connection resets first.
  *
- * **Graphs** (multiple graphs spec, "Knowledge tab"): the daemon keeps several
- * independent knowledge bases. `graphs` is their list and `graphId` the one the
- * Knowledge tab shows; the status, the collections and the revision counters
- * above are that graph's alone. Reads and edits go through that graph's facade
- * (`graph-api.ts`: `?graph=` on every call), and events of another graph only
- * refresh its line in the list. The graph shown is remembered per connection.
- * A daemon that predates graphs has no list: `graphs` stays null, `graphId`
- * null, and everything reads as the one knowledge base it has.
+ * **Graphs**: the daemon keeps several independent knowledge bases.
+ * `graphs` is their list and `graphId` the one the Knowledge tab shows; the
+ * status, the collections and the revision counters above are that graph's
+ * alone. Reads and edits go through that graph's facade (`graph-api.ts`:
+ * `?graph=` on every call), and events of another graph only refresh its
+ * line in the list. The graph shown is remembered per connection. A daemon
+ * that predates graphs has no list: `graphs` stays null, `graphId` null,
+ * and everything reads as the one knowledge base it has.
  */
 
 import { useSyncExternalStore } from "react";

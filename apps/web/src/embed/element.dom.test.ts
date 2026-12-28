@@ -1,7 +1,7 @@
 /**
  * `<orquester-agent-chat>`, mounted in jsdom the way a host page uses it:
- * frames pushed in, events listened for, loaders set (design
- * `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md` §5.10).
+ * frames pushed in, events listened
+ * for, loaders set.
  */
 
 import assert from "node:assert/strict";

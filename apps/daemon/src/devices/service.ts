@@ -1,5 +1,5 @@
 /**
- * The device service (devices spec §6–§9): one per daemon while the "Device simulators" plugin is
+ * The device service: one per daemon while the "Device simulators" plugin is
  * on (`wiring.ts` builds and disposes it). It owns
  *
  * - the hosts, through the factories `wiring.ts` hands it ({@link DeviceHostRegistry});
@@ -10,9 +10,9 @@
  * - the live-device reconcile: each host's `listDevices` on its changes and every
  *   {@link DEVICE_SWEEP_MS}; a ready lease whose device vanished is lost;
  * - the agent tools' operations ({@link DeviceToolsPort}, reached through `DaemonApi`);
- * - port forwards from leased devices to their chat's project, Metro automatically (`forwards.ts`,
- *   tailnet machines spec §4.6), closed with the lease;
- * - visibility (tailnet machines spec §4.4.5): with the machines registry's port, a host on a Hidden
+ * - port forwards from leased devices to their chat's project, Metro automatically (`forwards.ts`),
+ * closed with the lease;
+ * - visibility: with the machines registry's port, a host on a Hidden
  *   machine or one with "Device simulators" off is in no summary, no placement and no tool answer,
  *   and naming it reads like an unknown host (its factory drops it too: `hosts/box-host.ts`).
  *
@@ -123,7 +123,7 @@ import type {
 } from "./tools-port.ts";
 import { runUserAction } from "./user-actions.ts";
 
-/** How long `open_device` waits for a device before answering `starting` (spec §9: 9 min). */
+/** How long `open_device` waits for a device before answering `starting` (9 min). */
 const OPEN_DEVICE_WAIT_MS = 9 * 60_000;
 /** The idle sweep's period. */
 const IDLE_SWEEP_MS = 60_000;
@@ -1214,7 +1214,7 @@ export class DeviceService implements DeviceToolsPort {
     return lease ? this.summary(lease) : null;
   }
 
-  /** Whether a host has a live lease (viewing its hub needs one, spec §8). */
+  /** Whether a host has a live lease (viewing its hub needs one). */
   hostHasLease(hostId: string): boolean {
     return this.leases.some((lease) => lease.hostId === hostId && isLiveLease(lease));
   }
@@ -1230,7 +1230,7 @@ export class DeviceService implements DeviceToolsPort {
   }
 
   /**
-   * The owner's viewer asks how to stream a leased device (tailnet machines spec §4.5): the routes
+   * The owner's viewer asks how to stream a leased device: the routes
    * best first and, when the host's machine offers direct ones, a ticket for that device only
    * (`DEVICE_STREAM_TICKET_TTL_MS`), bound to the asking page's `origin`. The hub token stays here.
    */
@@ -1265,7 +1265,7 @@ export class DeviceService implements DeviceToolsPort {
     }
   }
 
-  /** Release every idle lease (spec §7: `leaseIdleMinutes` with no agent or viewer activity). */
+  /** Release every idle lease (`leaseIdleMinutes` with no agent or viewer activity). */
   async sweepIdle(): Promise<void> {
     for (const lease of idleLeases(this.leases, this.nowMs(), this.settings().leaseIdleMinutes)) {
       await this.releaseLease(lease.id, "idle", { shutdown: true });

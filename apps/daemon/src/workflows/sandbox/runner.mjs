@@ -1,4 +1,4 @@
-// Automated workflows — the sandbox SUPERVISOR (spec §5.6). Plain ESM JavaScript, run by `node`
+// Automated workflows — the sandbox SUPERVISOR. Plain ESM JavaScript, run by `node`
 // directly (never tsx): `node runner.mjs <attemptDir>`.
 //
 // The daemon spawns this detached (`setsid`: a session and process group of its own) with its stdio

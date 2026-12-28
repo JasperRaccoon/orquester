@@ -1,10 +1,10 @@
 /**
- * The box surfaces in a DOM (Ephemeral AI VMs spec §8.3, §8.10, §9.3, §13.3):
- * a destroyed box project's row strikes its name and says Destroyed; a chat of
- * it shows the destroyed banner and a composer lock instead of the composer;
- * a temporary box's card offers Watch and Destroy; a config change card
- * expands a diff, flags executables, posts Approve and then shows its outcome
- * until dismissed.
+ * The box surfaces in a DOM: a destroyed box project's row
+ * strikes its name and says Destroyed; a chat of it shows
+ * the destroyed banner and a composer lock instead of the
+ * composer; a temporary box's card offers Watch and Destroy;
+ * a config change card expands a diff, flags executables,
+ * posts Approve and then shows its outcome until dismissed.
  */
 
 import assert from "node:assert/strict";

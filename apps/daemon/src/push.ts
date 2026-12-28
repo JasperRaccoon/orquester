@@ -36,7 +36,7 @@ const STRUCTURAL_PUSH_VERB = {
 } as const;
 
 /**
- * `notify_user` rate limits (unified MCP design 2026-10-15 §4.1, §5.6): one push per agent chat per 5 minutes, one per
+ * `notify_user` rate limits: one push per agent chat per 5 minutes, one per
  * external credential per minute. A person's own request (the GUI, a local client) is not limited.
  */
 export const AGENT_PUSH_THREAD_INTERVAL_MS = 5 * 60_000;
@@ -255,7 +255,7 @@ export class PushService {
   }
 
   /**
-   * An Orquester approval card opened (unified MCP design 2026-10-15 §7.5; `agent-chat/summary.ts` calls it once per
+   * An Orquester approval card opened (`agent-chat/summary.ts` calls it once per
    * card): "Approval needed: <card title>", the chat and its project as the body, deep-linked to the session. NO action
    * button — approval happens only on the card — and nothing but the card's own (already sanitised) title. Debounced
    * per session like every attention push. Never throws.
@@ -358,7 +358,7 @@ export class PushService {
   }
 
   /**
-   * A finished workflow run's push (workflows spec §5.11). The caller debounces per workflow; this
+   * A finished workflow run's push. The caller debounces per workflow; this
    * only delivers. `workflowId`/`runId` ride the payload for the deep link. Never throws.
    */
   async notifyWorkflowRun(payload: { title: string; body: string; tag: string; workflowId: string; runId: string }): Promise<void> {
@@ -370,7 +370,7 @@ export class PushService {
   }
 
   /**
-   * A workflow gate waiting for the person (spec 2026-11-10 §6.4). The engine sends it once per
+   * A workflow gate waiting for the person. The engine sends it once per
    * person phase; this only delivers. `workflowId`/`runId`/`gateId` ride the payload for the deep
    * link (the run, with the gate selected). Never throws.
    */

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Orquester desktop voxl runner (spec 2026-11-10 §5, R4.9). Runs as the `voxl`
+# Orquester desktop voxl runner. Runs as the `voxl`
 # window of the desktop's tmux service session, which the daemon opens when the
 # first voxl viewer connects (and closes a while after the last one left):
 #

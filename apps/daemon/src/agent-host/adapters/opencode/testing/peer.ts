@@ -1,5 +1,5 @@
 /**
- * The scripted OpenCode mock peer (spec §9), shared by the server-pool tests,
+ * The scripted OpenCode mock peer, shared by the server-pool tests,
  * the snapshot-budget tests and the server-recycle tests.
  *
  * A tiny Node script written into a temp dir and launched through the *same*
@@ -25,7 +25,7 @@ import { MINIMUM_OPENCODE_VERSION } from "../semver.ts";
 /**
  * `MOCK_MODE` selects the behaviour:
  *   `ok`          — ready line, then a healthy server on the requested port
- *   `old`         — healthy, but a version below the §4.1 minimum
+ *   `old`         — healthy, but a version below the minimum
  *   `unhealthy`   — `{healthy:false}`
  *   `silent`      — binds nothing and never prints the readiness line
  *                   (handshake deadline); it says it is up on stderr, so a
@@ -214,7 +214,7 @@ const CLI_SKILLS_OUTPUT = `[
 
 export interface Peer {
   dir: string;
-  /** A shell shim named `opencode`, exactly as §9 describes the mock peer. */
+  /** A shell shim named `opencode`, as every mock peer does. */
   bin: string;
   cleanup: () => void;
 }
@@ -236,7 +236,7 @@ export function makePeer(): Peer {
       `  echo "\${MOCK_VERSION:-${MINIMUM_OPENCODE_VERSION}}"`,
       "  exit 0",
       "fi",
-      // The catalogue fallbacks (§4.5): the cwd-less snapshot reads these three
+      // The catalogue fallbacks: the cwd-less snapshot reads these three
       // subcommands instead of starting a server, so the peer answers them in
       // the real shapes the parsers were written against.
       'if [ "$1" = "models" ]; then',

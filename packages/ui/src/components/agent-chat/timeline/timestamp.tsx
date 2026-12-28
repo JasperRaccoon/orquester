@@ -3,7 +3,7 @@ import React from "react";
 import { cn } from "../../../lib/cn";
 import { formatRowTimestamp, formatRowTimestampTooltip } from "./timestamp-format";
 
-// The formatters live in a pure module (fix round 1): logic that needs them —
+// The formatters live in a pure module: logic that needs them —
 // the goal chip's popover — must not import a component to get them. They are
 // re-exported for this module's existing importers; there is one definition.
 export { formatRowTimestamp, formatRowTimestampTooltip };

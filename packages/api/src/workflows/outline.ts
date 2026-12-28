@@ -1,4 +1,4 @@
-// Automated workflows — the phone's Steps view (spec §7.4): the workflow as a vertical outline.
+// Automated workflows — the phone's Steps view: the workflow as a vertical outline.
 //
 // A depth-first walk from each trigger (in definition order) following its outputs in handle order
 // (success, error; true, false, error; case:0 …, default, error), ties by the targets' position on
@@ -37,8 +37,8 @@ export interface OutlineItem {
 export function buildStepOutline(workflow: { nodes: readonly OutlineNode[]; edges: readonly OutlineEdge[] }): OutlineItem[] {
   const nodes = workflow.nodes.filter((node) => node.type !== "note");
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  // The outline follows forward edges only: a loop edge back to an earlier block (spec 2026-11-10
-  // §7.1) is neither a child nor a join of its target.
+  // The outline follows forward edges only: a loop edge back to an earlier block
+  // is neither a child nor a join of its target.
   const edges = workflow.edges.filter((edge) => !isLoopEdge(edge) && byId.has(edge.source) && byId.has(edge.target) && edge.source !== edge.target);
   const graph = { nodes, edges };
   const reachable = reachableFromTriggers(graph);

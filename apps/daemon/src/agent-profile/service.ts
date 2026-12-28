@@ -1,5 +1,5 @@
 /**
- * The agent profile service (spec §4): the one door every route goes through
+ * The agent profile service: the one door every route goes through
  * to each agent's {@link ProfileAdapter}. Adapters own the formats; this owns
  * everything around them.
  *
@@ -25,7 +25,7 @@
  *   revision differs from the last one noted, whether a mutation, a read or
  *   the file watcher computed it. Revisions computed out of order (a slow read
  *   that started before a faster, later one) are dropped, never noted.
- * - **Change detection is best-effort** (spec §4.7): `fs.watch` on the
+ * - **Change detection is best-effort**: `fs.watch` on the
  *   realpath of every `watchPaths()` entry (a missing path: its nearest
  *   existing ancestor), debounced per agent; every debounced check re-arms the
  *   watchers first (an atomic replace leaves a file watch on a dead inode, a
@@ -126,7 +126,7 @@ export interface AgentProfileServiceOptions {
   /**
    * Called after every successful write to `agent`, fire-and-forget: its
    * errors (thrown or rejected) are logged and swallowed. The OpenCode server
-   * recycling hook (spec §4.8).
+   * recycling hook.
    */
   afterWrite?: (agent: AgentProfileAgentId) => void | Promise<void>;
   logger?: ProfileServiceLogger;
@@ -135,7 +135,7 @@ export interface AgentProfileServiceOptions {
   watch?: ProfileWatchFn;
   /** Injected by tests; defaults to `fs.promises.realpath`. */
   realpath?: (path: string) => Promise<string>;
-  /** The change-detection debounce per agent (spec §4.7: 500 ms). */
+  /** The change-detection debounce per agent (500 ms). */
   debounceMs?: number;
 }
 
@@ -165,7 +165,7 @@ export class AgentProfileService {
   /**
    * Emits `"changed"` with an {@link AgentProfileChangedPayload}, and `"filesChanged"` with
    * `{agent}` after every debounced watcher check, whether or not the snapshot moved (a runtime
-   * setting such as the model is not in the snapshot; Agent Profiles re-prepare on it, spec §6.0).
+   * setting such as the model is not in the snapshot; Agent Profiles re-prepare on it).
    */
   readonly lifecycle = new EventEmitter();
 
@@ -295,7 +295,7 @@ export class AgentProfileService {
   }
 
   // -------------------------------------------------------------------------
-  // Approval-card reads (unified MCP design 2026-10-15 §7.1, §7.2; `@orquester/api` agent-profile.ts)
+  // Approval-card reads (`@orquester/api` agent-profile.ts)
   // -------------------------------------------------------------------------
 
   /** A skill's, command's or installed plugin's files in full, with hashes, and the item's revision now; a plugin's `provides` too. */
@@ -508,7 +508,7 @@ export class AgentProfileService {
   }
 
   /**
-   * Imports the picked candidates of a scan (spec §6). The import seam already
+   * Imports the picked candidates of a scan. The import seam already
    * produced items for this agent, so no conversion runs; `release()` is called
    * whatever happens.
    */
@@ -579,7 +579,7 @@ export class AgentProfileService {
     return this.mutate(agent, (adapter) => adapter.remove(id, revision));
   }
 
-  /** Codex hooks only (spec §4.6). */
+  /** Codex hooks only. */
   async trust(agent: AgentProfileAgentId, id: string, revision: string): Promise<ProfileMutationResponse> {
     const adapter = this.installedAdapter(agent);
     if (!adapter.trust) {
@@ -608,7 +608,7 @@ export class AgentProfileService {
   }
 
   /**
-   * Copies a copyable item from one agent to another (spec §6). The export
+   * Copies a copyable item from one agent to another. The export
    * runs in the SOURCE's queue and the import in the TARGET's, one after the
    * other — never nested, so two opposite copies cannot deadlock. The response
    * is the target's; converter notes come first. Any skill directory the
@@ -964,7 +964,7 @@ export function publishAgentProfileEvents(
   );
 }
 
-/** The global instruction file each agent loads (spec §3). */
+/** The global instruction file each agent loads. */
 function instructionsPathFor(agent: AgentProfileAgentId, homes: AgentHomes): string {
   switch (agent) {
     case "claude":
@@ -1026,7 +1026,7 @@ function notCopyable(kind: ProfileItemKind): AgentProfileError {
   );
 }
 
-/** The shared per-kind name rules and the agent's MCP transports (spec §4.5). */
+/** The shared per-kind name rules and the agent's MCP transports. */
 function assertDraftValid(agent: AgentProfileAgentId, draft: ProfileItemDraft): void {
   switch (draft.kind) {
     case "mcp":

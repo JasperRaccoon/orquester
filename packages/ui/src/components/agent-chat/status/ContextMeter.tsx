@@ -1,17 +1,17 @@
 // Ported from T3 Code (MIT): apps/web/src/components/chat/ContextWindowMeter.tsx
 
 /**
- * The context-window meter and its popover (§7.6).
+ * The context-window meter and its popover.
  *
  * A ring, because it lives inline in a dense control row where a bar would
  * either be too short to read or steal the width the controls need. Over 90 %
  * it turns destructive — the one place in the chat UI where a colour change is
  * a *threshold* rather than a state, so it is abrupt by design.
  *
- * The popover carries the four things the spec names: used/total, the total
+ * The popover carries four things: used/total, the total
  * processed across the thread, the auto-compaction sentence, and a **Compact**
- * button — always present, because §4.6.3 synthesises `/compact` on all four
- * adapters.
+ * button — always present, because the adapters
+ * synthesise `/compact` on all four adapters.
  *
  * The trigger is the percentage and the ring; the token counts are one glance
  * away, in the popover.

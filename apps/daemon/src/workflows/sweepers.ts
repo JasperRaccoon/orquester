@@ -1,4 +1,4 @@
-// Automated workflows — the hourly sweepers (spec §5.8, §5.10):
+// Automated workflows — the hourly sweepers:
 //
 //   - run retention (`RunStore.sweep`: the newest 100 runs per workflow, nothing past 30 days, never
 //     an active run);

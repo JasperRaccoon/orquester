@@ -34,7 +34,7 @@ fn turn_id(turn: &Value) -> Option<&str> {
 }
 
 impl CodexSession {
-    /// Native compaction (§4.1 `compaction: {type:"native"}`).
+    /// Native compaction (`compaction: {type:"native"}`).
     ///
     /// The request returns `{}` immediately; completion is observed through the turn lifecycle, because compaction runs as a **whole extra turn**
     /// and `thread/compacted` never fires (fixtures README observation 8).
@@ -48,7 +48,7 @@ impl CodexSession {
         })
     }
 
-    /// Read the thread out of band (§4.1 `ThreadSnapshot`), oldest turn first.
+    /// Read the thread out of band (`ThreadSnapshot`), oldest turn first.
     ///
     /// `thread/resume` hands back `turns: []` with `excludeTurns: true`, so history is hydrated through `thread/turns/list` (fixtures README obs.
     /// 17).
@@ -65,7 +65,7 @@ impl CodexSession {
         })
     }
 
-    /// Roll the conversation back (§5.5). `Some` when the rewind moved the session onto another provider thread (a legacy rollout's fork).
+    /// Roll the conversation back. `Some` when the rewind moved the session onto another provider thread (a legacy rollout's fork).
     ///
     /// Paginated threads use `thread/turns/list` → `thread/revert {beforeTurnId}` (fixtures README observation 7). Legacy rollouts refuse that
     /// endpoint and newer CLIs have removed `thread/rollback`, so fork them at the same id. `beforeTurnId` is the first turn that goes: "excluded
@@ -77,7 +77,7 @@ impl CodexSession {
     /// wrong place without refusing. The list is paged newest-first only as far back as that turn, and an id it does not hold is a refusal, never a
     /// guess. Without `target` (a caller that predates it) the cut is the `num_turns`-th newest.
     ///
-    /// Neither endpoint touches the working tree ("This only changes persisted conversation history"), so §5.5's checkpoint restore stays
+    /// Neither endpoint touches the working tree ("This only changes persisted conversation history"), so the checkpoint restore stays
     /// Orquester's job.
     pub fn rollback_thread(self: &Rc<Self>, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
         let session = self.clone();

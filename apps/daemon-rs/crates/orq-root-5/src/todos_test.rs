@@ -1,5 +1,5 @@
 //! TodoListManager persistence: overlapping changes are written one after another through the one tmp file, so none fails and the file on
-//! disk ends with every change (final review: the shared `<index_path>.tmp` race).
+//! disk ends with every change (the shared `<index_path>.tmp` race).
 use super::*;
 use futures::future::try_join_all;
 use rt::re;

@@ -1,5 +1,5 @@
 /**
- * Tap-to-connect (workflows spec §7.4): on a touch screen, dragging from a
+ * Tap-to-connect: on a touch screen, dragging from a
  * 28 px handle to another card is fiddly, so an output can be connected in
  * two taps — its chip ("+ Connect", or an output picked from a block's menu),
  * then the block it should feed. A pure reducer: the canvas feeds it taps and

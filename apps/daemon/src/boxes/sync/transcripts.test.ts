@@ -405,7 +405,7 @@ function hostileBox(box: MappedBoxConnection, inject: (boxDir: string) => BoxFsD
 const evil = (name: string, kind: BoxFsDirEntry["kind"] = "file"): BoxFsDirEntry => ({ name, kind, size: 6, mtimeMs: 1 });
 
 for (const sessionRef of ["s1", null]) {
-  test(`S1: a box listing with traversal names never writes outside the session dir (sessionRef ${sessionRef})`, async (t) => {
+  test(`a box listing with traversal names never writes outside the session dir (sessionRef${sessionRef})`, async (t) => {
     const f = await fixture(t);
     const hostDir = join(f.shared, claudeProjectDirName(f.cwd));
     const boxDir = join(f.home, "projects", claudeProjectDirName(f.cwd));
@@ -443,7 +443,7 @@ for (const sessionRef of ["s1", null]) {
   });
 }
 
-test("S1: host symlinks below the session dir are never followed (dirs, and appends to a linked file)", async (t) => {
+test("host symlinks below the session dir are never followed (dirs, and appends to a linked file)", async (t) => {
   const f = await fixture(t);
   const hostDir = join(f.shared, claudeProjectDirName(f.cwd));
   const boxDir = join(f.home, "projects", claudeProjectDirName(f.cwd));
@@ -460,7 +460,7 @@ test("S1: host symlinks below the session dir are never followed (dirs, and appe
   assert.ok(f.warnings.length > 0, "the refusals are logged");
 });
 
-test("S1: a session id that is not a plain name is refused", async (t) => {
+test("a session id that is not a plain name is refused", async (t) => {
   const f = await fixture(t);
   for (const sessionRef of ["..", "../x", "a/b", "", "a\\b", "."]) {
     const request = { configRoot: f.home, cwd: f.cwd, sessionRef };
@@ -469,7 +469,7 @@ test("S1: a session id that is not a plain name is refused", async (t) => {
   }
 });
 
-test("S1: transcripts never land inside the daemon's deny roots", async (t) => {
+test("transcripts never land inside the daemon's deny roots", async (t) => {
   const f = await fixture(t);
   const sync = new BoxTranscriptSyncService({ appdir: join(f.base, "app"), denyRoots: [f.shared], hub: fakeBoxHub({ b1: f.box }) });
   const boxDir = join(f.home, "projects", claudeProjectDirName(f.cwd));
@@ -487,7 +487,7 @@ test("box agent temp files (.orq-tmp) never mirror", async (t) => {
   assert.deepEqual(await readdir(join(f.shared, claudeProjectDirName(f.cwd), "s1", "tool-results")), ["r1.txt"]);
 });
 
-test("C9: a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead", async (t) => {
+test("a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead", async (t) => {
   const f = await fixture(t);
   const hostFile = join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl");
   const boxFile = f.box.local(join(f.home, "projects", claudeProjectDirName(f.cwd), "s1.jsonl"));
@@ -520,7 +520,7 @@ test("C9: a resume never overwrites a box transcript that is ahead of the host; 
   );
 });
 
-test("C9: a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced", async (t) => {
+test("a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced", async (t) => {
   const f = await fixture(t);
   const grokHome = join(f.base, "app", "agent-accounts", "grok", "g1", "home");
   const dir = join(grokHome, "sessions", encodeURIComponent(f.cwd), "g-1");

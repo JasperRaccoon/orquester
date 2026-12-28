@@ -145,7 +145,7 @@ function applied(state: ThreadFoldState, closings: readonly LeftoverClosing[]): 
   return events.reduce(applyDomainEvent, state);
 }
 
-/** A `tool.updated` row as ingestion stores one: already slimmed (§5.6, `maybeSlim`). */
+/** A `tool.updated` row as ingestion stores one: already slimmed (`maybeSlim`). */
 function asStored(id: string, activityKind: string, payload: Record<string, unknown>): Unsequenced {
   return row(id, activityKind, slimActivityPayload(payload) as Record<string, unknown>, {
     turnId: "turn-1",
@@ -153,7 +153,7 @@ function asStored(id: string, activityKind: string, payload: Record<string, unkn
   });
 }
 
-/** `state` rewound to its first `turnCount` started turns (§5.5). */
+/** `state` rewound to its first `turnCount` started turns. */
 const rewound = (state: ThreadFoldState, turnCount: number): ThreadFoldState =>
   applyDomainEvent(state, sequenced([event("thread.reverted", { turnCount })], state.seq)[0]!);
 

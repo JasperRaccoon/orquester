@@ -501,7 +501,7 @@ impl AgentAccountsService {
                 self.ensure_symlink(&shared("skills"), &mine("skills")).await;
                 // Conversation history: every account sees the same resume list.
                 self.ensure_shared_dir_symlink(&shared("sessions"), &mine("sessions")).await;
-                // Agent profile §5: the global instruction file, slash commands and rules are the owner's and account-agnostic: one
+                // The global instruction file, slash commands and rules are the owner's and account-agnostic: one
                 // copy, edited once, loaded by every account. (`agents/` is deliberately not shared: out of scope.)
                 self.ensure_shared_user_file_symlink(&shared("AGENTS.md"), &mine("AGENTS.md"), account_id).await;
                 self.ensure_shared_config_dir_symlink(&shared("commands"), &mine("commands"), account_id, None).await;
@@ -520,7 +520,7 @@ impl AgentAccountsService {
                 // Conversation history lives in projects/: share it so every account sees (and appends to) the same "resume session"
                 // list.
                 self.ensure_shared_dir_symlink(&shared("projects"), &mine("projects")).await;
-                // Agent profile §5: the global instructions and slash commands.
+                // The global instructions and slash commands.
                 self.ensure_shared_user_file_symlink(&shared("CLAUDE.md"), &mine("CLAUDE.md"), account_id).await;
                 self.ensure_shared_config_dir_symlink(&shared("commands"), &mine("commands"), account_id, None).await;
             }
@@ -535,7 +535,7 @@ impl AgentAccountsService {
                 for marker in [".personality_migration", ".sandbox_migration"] {
                     copy_if_missing(&shared(marker), &mine(marker)).await;
                 }
-                // Agent profile §5: user skills. Codex writes its bundled skills into `<CODEX_HOME>/skills/.system` at every start,
+                // User skills. Codex writes its bundled skills into `<CODEX_HOME>/skills/.system` at every start,
                 // so an account that has run holds a real `skills/` with at least that in it; the merge drops the account's `.system`
                 // when the shared dir has one (Codex re-creates it, through the link, on the next start) and never loses a user skill.
                 self.ensure_shared_config_dir_symlink(&shared("skills"), &mine("skills"), account_id, Some(".system")).await;
@@ -546,7 +546,7 @@ impl AgentAccountsService {
         Ok(())
     }
 
-    /// Share a user-authored config DIR (Claude/Grok `commands/`, Grok `rules/`, Codex `skills/`): agent profile §5.
+    /// Share a user-authored config DIR (Claude/Grok `commands/`, Grok `rules/`, Codex `skills/`).
     ///
     /// - The shared dir is created (0700) when absent, so the link never dangles and an item the owner adds later is seen by every
     ///   account at once. It is only created inside an agent home that exists.
@@ -649,7 +649,7 @@ impl AgentAccountsService {
         }
     }
 
-    /// Share a user-authored config FILE (Claude `CLAUDE.md`, Grok `AGENTS.md`): agent profile §5. Unlike `ensure_shared_file_symlink`
+    /// Share a user-authored config FILE (Claude `CLAUDE.md`, Grok `AGENTS.md`). Unlike `ensure_shared_file_symlink`
     /// (daemon-written files, where a stale home copy is simply replaced) this file is the owner's text, so an account's own copy is
     /// never deleted unread:
     ///
@@ -832,10 +832,10 @@ impl AgentAccountsService {
         }
     }
 
-    /// Refresh one managed account now, for the box token broker (spec 2026-10-19 boxes §7), through the same single refresher,
+    /// Refresh one managed account now, for the box token broker, through the same single refresher,
     /// dedupe and `invalid_grant` → `needsReauth` handling as the hourly loop. `allow_held` lets the refresh go ahead while a
     /// host-local session holds the account; the broker passes it only for a CLI shown to adopt a daemon-refreshed credential file
-    /// before it spends its own copy of the refresh token (docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md). Starts
+    /// before it spends its own copy of the refresh token. Starts
     /// now, and finishes whether or not the promise is awaited.
     pub fn refresh_now(&self, agent: ManagedAgent, id: &str, options: RefreshNowOptions) -> Promise<Result<AccountRefreshOutcome>> {
         self.refresh_account(agent, id, options)
@@ -855,8 +855,8 @@ impl AgentAccountsService {
         }
     }
 
-    /// A managed Codex account's current login, read-only, for a daemon-side call to the ChatGPT backend (GPT Image, design
-    /// 2026-11-10 §5): the access token, the ChatGPT account id, the token's expiry and the plan its claims name. `None` when the
+    /// A managed Codex account's current login, read-only, for a daemon-side call to the ChatGPT backend:
+    /// the access token, the ChatGPT account id, the token's expiry and the plan its claims name. `None` when the
     /// account is not a Codex one, its home is not its own, or its `auth.json` has no usable access token. Renewing it is
     /// [`AgentAccountsService::refresh_now`]'s alone; the caller never writes the file.
     pub async fn codex_login(&self, id: &str) -> Option<CodexLogin> {

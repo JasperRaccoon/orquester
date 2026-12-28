@@ -60,7 +60,7 @@ const CompactionRow: React.FC<{
 };
 
 /**
- * Agent-chat behaviour (agent chat spec §7.4, §4.6.7, §3.3).
+ * Agent-chat behaviour.
  *
  * Settings with two different homes, which each section says beside its title:
  * the composer habits are per-device and live in localStorage; continuing after

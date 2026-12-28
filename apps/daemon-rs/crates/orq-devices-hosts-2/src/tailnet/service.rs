@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/tailnet/service.ts: Tailscale on the daemon host, daemon-level (spec 2026-11-22 §4.7). Independent of the
+//! Port of apps/daemon/src/tailnet/service.ts: Tailscale on the daemon host, daemon-level. Independent of the
 //! boxes plugin, it owns
 //!
 //! - the daemon's tailnet HTTPS address (`https://<host>.ts.net:<port>`, Settings → Server): set up through the same `LocalTailscale`
@@ -38,7 +38,7 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::{Rc, Weak};
 
-/// How often the serve route and the previews are checked (spec §4.7.3).
+/// How often the serve route and the previews are checked.
 pub const TAILNET_CHECK_INTERVAL_MS: i64 = 30_000;
 const PROBE_TIMEOUT_MS: i64 = 1_000;
 /// Dev-server ports a preview may share (below are system services; the tailnet port is the same number).

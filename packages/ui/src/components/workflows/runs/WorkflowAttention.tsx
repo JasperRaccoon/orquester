@@ -1,5 +1,5 @@
 /**
- * The Attention Center's "Workflow failed" source (spec §5.11): the failed
+ * The Attention Center's "Workflow failed" source: the failed
  * runs of any workflow that nobody has looked at yet, newest first. The
  * sidebar, the home screen and the navigation's dots each draw them; opening
  * a run anywhere, or dismissing it, takes it off the list.

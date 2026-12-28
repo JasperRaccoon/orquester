@@ -1,4 +1,4 @@
-// Automated workflows — gates (spec 2026-11-10 §6): the engine's gate records. One host per engine;
+// Automated workflows — gates: the engine's gate records. One host per engine;
 // the engine hands it a narrow view of each active run (`GateRunAccess`). Every change to a gate goes
 // through here: it is made on the run's record, PERSISTED (the run's save), published, and only then
 // are the waiters (the gate executor, a loop-limit wait) woken and the person pushed — so a decision is
@@ -70,7 +70,7 @@ export interface GateHostDeps {
   stopped(): boolean;
 }
 
-/** A person-only gate opened by the engine itself (a loop edge at its limit, §7.2). */
+/** A person-only gate opened by the engine itself (a loop edge at its limit). */
 export interface OpenPersonGateSpec {
   /**
    * The gate's id, when the caller minted and persisted it first (a loop-limit wait records it on
@@ -106,7 +106,7 @@ export interface GateHost extends GateServices {
   /** The first waiting gate of a run or its children (the overlap skip's reason). */
   waitingGateOf(runId: string): WorkflowGateState | undefined;
   /**
-   * Engine-internal (loop limits, §7.2): open a person-decided gate on a block — persisted, then the
+   * Engine-internal (loop limits): open a person-decided gate on a block — persisted, then the
    * person is pushed. Its deadline is the 7-day maximum (then it expires).
    */
   openPersonGate(runId: string, spec: OpenPersonGateSpec): Promise<WorkflowGateState>;

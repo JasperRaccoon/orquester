@@ -1,5 +1,5 @@
 /**
- * The block inspector (workflows spec §7.2): the selected block's name (a
+ * The block inspector: the selected block's name (a
  * rename rewrites every `{{nodes.Old…}}` reference) and what it is — its
  * type, a one-line summary of its settings, and (behind the (i)) the full
  * description, its output and how to reference it —, its problems in a

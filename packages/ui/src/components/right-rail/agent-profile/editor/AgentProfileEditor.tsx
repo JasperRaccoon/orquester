@@ -1,10 +1,10 @@
 /**
- * One opened agent-profile editor (agent profile spec §7.4, §7.5): decides
- * phone or desktop, provides the editor env, guards unsaved changes on
- * Cancel / Escape / the backdrop / Back, and picks the editor the request
- * names — a create by kind, an edit by the loaded item's kind, or the
- * instruction file. A save that lands puts the fresh snapshot in the store,
- * tells the panel (`publishSaved`) and closes.
+ * One opened agent-profile editor: decides phone or desktop,
+ * provides the editor env, guards unsaved changes on Cancel /
+ * Escape / the backdrop / Back, and picks the editor the request
+ * names — a create by kind, an edit by the loaded item's kind, or
+ * the instruction file. A save that lands puts the fresh snapshot
+ * in the store, tells the panel (`publishSaved`) and closes.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";

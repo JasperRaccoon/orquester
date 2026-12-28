@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/schedule.ts
 //!
-//! Automated workflows: schedules (spec §4, §6.1).
+//! Automated workflows: schedules.
 //!
 //! The cron is the authority; the preset only lets the editor reopen as the user built it. `croner` computes fire times in an
 //! IANA time zone; nothing here arms a timer: a `Cron` without a callback schedules nothing.

@@ -1,7 +1,7 @@
-// Catalog family module `agent-profile` (Agent profiles) — plan Task 11 (unified MCP design
-// 2026-10-15 §4 rows 38–39, §4.1, §7, §12.1): each agent CLI's own global configuration — MCP
-// servers, skills, plugins, plugin marketplaces, hooks, slash commands and the global instruction
-// file (docs/superpowers/specs/2026-09-28-agent-profile-design.md).
+// Catalog family module `agent-profile` (Agent profiles):
+// each agent CLI's own global configuration — MCP
+// servers, skills, plugins, plugin marketplaces, hooks,
+// slash commands and the global instruction file.
 //
 // - `get_agent_profile` (Read, `reads`): every CLI's summary; one CLI's items; one item; the
 //   instruction file (paged); a marketplace's plugins. Replaces `list_agent_profiles`,
@@ -80,7 +80,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Agent profiles are global: no project, no session (§5.2 "Global" row). */
+/** Agent profiles are global: no project, no session. */
 const GLOBAL_SCOPE = (writes: boolean): ScopeClaim => ({ projects: [], sessions: [], reads: writes ? "none" : "metadata", writes, causesTurnIn: [] });
 
 // ---------------------------------------------------------------------------

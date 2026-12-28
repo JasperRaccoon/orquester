@@ -179,7 +179,7 @@ test("attachment drafts are namespaced per (requestId, questionId)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The 1–9 shortcut (§7.5)
+// The 1–9 shortcut
 // ---------------------------------------------------------------------------
 
 /** A `2` pressed on the visible tab, focus on no field, a three-option question. */
@@ -210,7 +210,7 @@ test("an open layer keeps the digit: it never answers the question behind a moda
 });
 
 test("a digit never answers from a hidden tab, while typing, or under a modifier", () => {
-  // Every open chat tab keeps its card mounted (Q2-2); a digit typed into a
+  // Every open chat tab keeps its card mounted; a digit typed into a
   // field is text; Ctrl/Cmd/Alt+digit is somebody else's chord.
   assert.equal(questionShortcutOption({ ...digitPress, tabActive: false }), null);
   assert.equal(questionShortcutOption({ ...digitPress, typing: true }), null);

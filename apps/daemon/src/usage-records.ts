@@ -1,6 +1,6 @@
 // The unit the usage ledger (`usage-history.ts`) folds in: one hour of one session's use of one
 // model, from a transcript scanner (`usage-tokens.ts`) or Orquester's chat logs
-// (`usage-chat-threads.ts`). Spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §4.2.
+// (`usage-chat-threads.ts`).
 
 import type { UsageSpeed } from "@orquester/api";
 

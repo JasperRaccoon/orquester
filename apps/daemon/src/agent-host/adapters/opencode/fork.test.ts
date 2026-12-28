@@ -1,5 +1,5 @@
 /**
- * Thread lineage — OpenCode's native fork (spec 2026-10-14 §6): where the cut
+ * Thread lineage — OpenCode's native fork: where the cut
  * lands in the message list, and the fork call against a fake client.
  */
 

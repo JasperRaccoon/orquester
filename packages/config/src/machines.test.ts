@@ -11,7 +11,7 @@ import {
 } from "./index.ts";
 import { parseMachinesFile, resolveMachinePolicy, serializeMachinesFile } from "./machines.ts";
 
-test("machine and agent SSH paths sit where the spec puts them", () => {
+test("machine and agent SSH paths are fixed", () => {
   assert.equal(machinesStorePath("/a"), "/a/daemon/machines.json");
   assert.equal(sshProxySocketPath("/a"), "/a/daemon/ssh-proxy.sock");
   assert.equal(agentChatThreadSshDir("/a", "t1"), "/a/daemon/agent/threads/t1/ssh");

@@ -1,5 +1,5 @@
 /**
- * Settings → Agent config in a DOM (agent profiles spec §5.4): the per-agent
+ * Settings → Agent config in a DOM: the per-agent
  * global config editor, moved out of the rail, renders as a Settings page —
  * reached by its own id and by the old panel's ids — and its editor opens over
  * Settings, where Escape closes the editor and leaves Settings open.

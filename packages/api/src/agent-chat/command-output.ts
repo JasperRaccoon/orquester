@@ -1,5 +1,5 @@
 /**
- * What a command row shows under its label (spec §7.2) — one rule for the
+ * What a command row shows under its label — one rule for the
  * GUI's timeline and the MCP's `read_transcript`.
  *
  * A `command_execution` row's `detail` is the line its provider chose, and
@@ -15,7 +15,7 @@
  * output).
  *
  * The output read here is the one the wire carries: on every read path
- * `slimActivityPayload` (§5.6) has cut it to a one-line preview, and
+ * `slimActivityPayload` has cut it to a one-line preview, and
  * `GET …/items/:itemId` holds the whole of it.
  *
  * Both readers call {@link commandDisplayDetail} — the timeline's work-log
@@ -26,8 +26,8 @@
  * output.ts`), from the one list of places the preview reads, in its order.
  *
  * *T3: `packages/client-runtime/src/work-log/presentation.ts` reads the same
- * output locations (audit:
- * `docs/superpowers/research/2026-09-23-agent-timeline-rendering-audit.md`).*
+ * output
+ * locations. *
  */
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -112,7 +112,7 @@ function commandOutputPreview(data: Record<string, unknown> | null): string | un
  * line of its own: a newline goes between two pieces only where the first does
  * not already end with one. `undefined` when the data carries no output.
  *
- * Read it from the UNSLIMMED item (`GET …/items/:itemId`, §5.6): on the wire
+ * Read it from the UNSLIMMED item (`GET …/items/:itemId`): on the wire
  * the output is already cut to its preview. Output the provider only streamed
  * is in no item's data at all (a Claude background shell's; a running
  * command's so far): `GET …/items/:itemId/output` joins its chunks instead.
@@ -145,7 +145,7 @@ export function commandOutputText(data: unknown): string | undefined {
  *   completion that may carry an update's cut copy, marked the same way: its
  *   preview reads the same way, a part of the output.)
  * - An UPDATE stored cut holds no part of it: ingestion persists every
- *   `tool.updated` already slimmed (§5.6), its data a one-line preview that is
+ *   `tool.updated` already slimmed, its data a one-line preview that is
  *   never labelled as the output — `undefined`, as for an item that is no
  *   command's, or whose data carries no output.
  */

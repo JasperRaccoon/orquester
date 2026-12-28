@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/providers/vm-providers.ts
 //!
-//! The VM providers of spec §11.1 (Linux, Linux + GPU and Windows VMs). One adapter per file; `providers/mod.rs` assembles these with
+//! The VM providers (Linux, Linux + GPU and Windows VMs). One adapter per file; `providers/mod.rs` assembles these with
 //! the GPU marketplaces and Blacksmith into the registry.
 use super::exoscale::exoscale_adapter;
 use super::fly::fly_adapter;

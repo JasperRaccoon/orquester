@@ -1,4 +1,4 @@
-// WASM Opus decoder worker: the fallback for browsers without WebCodecs Opus (spec §8.3). Loaded
+// WASM Opus decoder worker: the fallback for browsers without WebCodecs Opus. Loaded
 // only when `decoder.ts` needs it; Vite bundles it (with opus-decoder's inlined WASM) as its own
 // same-origin file. Compiling the WASM needs `'wasm-unsafe-eval'` in the CSP.
 import "./opus-worker-shim.ts";

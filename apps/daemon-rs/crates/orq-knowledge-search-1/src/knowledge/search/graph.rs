@@ -33,7 +33,7 @@ pub struct GraphConcept {
     pub concept: KnowledgeConcept,
     /// Entry ids from the node's `source_files` (only files named `<entryId>.md`).
     pub entry_ids: Vec<String>,
-    /// Set on a concept other concepts were merged into (phase 2 spec, "Concept merges"). A scoped caller is shown only what the sources a visible
+    /// Set on a concept other concepts were merged into. A scoped caller is shown only what the sources a visible
     /// entry backs say (their names, descriptions, attributes, aliases, confidence): the fields above are the unions, read by unscoped callers
     /// only.
     pub merge: Option<GraphConceptMerge>,
@@ -114,7 +114,7 @@ impl Deref for GraphEdge {
     }
 }
 
-/// A merge the overlay applies (`concept-merges.json`, phase 2 spec "Concept merges"): `merged` concepts of `type` folded into `into`.
+/// A merge the overlay applies (`concept-merges.json`): `merged` concepts of `type` folded into `into`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConceptMergeOverlay {
     pub id: String,
@@ -472,7 +472,7 @@ struct MergedGraph {
     effective: Vec<EffectiveConceptMerge>,
 }
 
-/// The merge overlay over myKG's graph (phase 2 spec, "Concept merges"): each merge whose kept concept exists folds in its other concepts that exist
+/// The merge overlay over myKG's graph: each merge whose kept concept exists folds in its other concepts that exist
 /// (same type, not claimed by an earlier merge). The kept concept gets the union of their entries, their names and aliases as aliases, and its edges;
 /// edges are re-pointed, and self-loops and repeated (type, from, to) edges dropped.
 fn apply_concept_merges(base: &BaseGraph, merges: &[ConceptMergeOverlay]) -> MergedGraph {
@@ -910,10 +910,10 @@ pub struct ConceptSearchHit {
     pub named: f64,
 }
 
-/// myKG's graph in memory (spec "Querying"), with every query scoped while it walks: hidden entries never make a concept, an edge or a path
+/// myKG's graph in memory, with every query scoped while it walks: hidden entries never make a concept, an edge or a path
 /// visible. `load` swaps in a new snapshot atomically; a query holds the snapshot it started with.
 ///
-/// The concept-merge overlay (phase 2 spec, "Concept merges") is applied to every load, and [`Self::set_concept_merges`] re-applies a changed one
+/// The concept-merge overlay is applied to every load, and [`Self::set_concept_merges`] re-applies a changed one
 /// over the graph last loaded.
 ///
 /// Snapshots are immutable and shared (`Rc`): every list answered as an `Rc` is the snapshot's own.
@@ -1446,7 +1446,7 @@ impl KnowledgeGraph {
         let view = self.view(scope);
         view.entries_of(view.snapshot.canonical(concept_id)).to_vec()
     }
-    /// Visible edges of one relation type, compared without case (`contradicts` for the phase 2 spec's "Contradictions"), with whatever attributes
+    /// Visible edges of one relation type, compared without case (`contradicts` for "Contradictions"), with whatever attributes
     /// the snapshot keeps; `around`: only those touching one of these concepts. Each as the scope sees it (a folded edge's id, confidence and
     /// context are its visible sources'), with the graph's own ids as `from`/`to`.
     pub fn visible_edges_of_type(&self, r#type: &str, scope: &KnowledgeScope, around: Option<&IndexSet<String>>) -> Vec<GraphEdge> {

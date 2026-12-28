@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/normalize.test.ts, the describes on the turn, the stream, the demux, compaction, the
 //! context meter and failures; the ones on tasks, shells and subagents are in `normalize_tasks_test.rs`.
 //!
-//! Captured Claude protocol behavior and normalization regressions (§9). Assertions protect the content, identity and terminal state
+//! Captured Claude protocol behavior and normalization regressions. Assertions protect the content, identity and terminal state
 //! delivered to callers; fixture provenance is recorded in test/fixtures/claude/README.md.
 use super::super::fixtures::{FixtureLine, counting_ids, event_types, fixed_clock, read_claude_fixture, replay_claude_fixture};
 use super::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
@@ -832,7 +832,7 @@ mod a_turn_the_cli_starts_itself {
     /// a woken message says the session is working at its message_start, before its turn exists
     #[test]
     fn a_woken_message_says_the_session_is_working_at_its_message_start() {
-        // Workflows §5.5: the first block of a woken reply can stream for many seconds (a long thinking block) before the frame that opens its
+        // Workflows: the first block of a woken reply can stream for many seconds (a long thinking block) before the frame that opens its
         // turn; the thread must not read idle then.
         let normalizer = new_normalizer();
         normalizer.session_state_changed(RuntimeSessionState::Ready, Some("session:started"), None);

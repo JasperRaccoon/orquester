@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-chat/lineage.ts
 //!
-//! Thread lineage, the daemon side (spec 2026-10-14 §6): a thread's parent and children as the tab records name them, and the merge
+//! Thread lineage, the daemon side: a thread's parent and children as the tab records name them, and the merge
 //! back: a child's result sent to its parent as an ordinary `/turn`, queued while the parent is busy.
 //!
-//! The same queue is the DELIVERY QUEUE of the agent conversation protocol (unified MCP design 2026-10-15 §8.3): an entry is a
+//! The same queue is the DELIVERY QUEUE of the agent conversation protocol: an entry is a
 //! fork's `merge` (no `kind`, as every entry before the field), a `reply` the reply router (`replies.rs`) delivers to the chat that
 //! asked for it, or a `message` sent with `reply: "wait" | "notify"`. Direct messages and their notifications may steer a running
 //! turn. In every case `parent_session_id` receives the turn and `child_session_id` is the other chat; either may Deliver now or
-//! Discard it. Each entry's turn carries its exchange (`caused_by`, §8.4). The router hears every post and discard of its entries
+//! Discard it. Each entry's turn carries its exchange (`caused_by`). The router hears every post and discard of its entries
 //! BEFORE the entry leaves the queue ([`DeliveryListener`]), so a crash in between never loses which turn a message became.
 //!
 //! Every send goes through `DaemonApi`, so the parent's turn is gated, receipted and broadcast exactly as the GUI's own. A queued
@@ -60,7 +60,7 @@ rt::string_enum! {
     }
 }
 
-/// A refusal the route maps onto the §6.2 envelope.
+/// A refusal the route maps onto the envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineageError {
     pub message: String,
@@ -416,7 +416,7 @@ impl LineageService {
     }
 
     /// Merges whose parent AND fork tabs are both closed: nobody can deliver or discard them any more, so they leave the outbox
-    /// instead of staying in it forever (D-T2). Only once the tab records are known to have loaded. Runs from now, awaited or not.
+    /// instead of staying in it forever. Only once the tab records are known to have loaded. Runs from now, awaited or not.
     pub fn prune_orphans(self: &Rc<Self>) -> Promise<()> {
         if self.stopped.get() || !self.opts.sessions_loaded.as_ref().is_none_or(|loaded| loaded()) {
             return Promise::resolved(());
@@ -562,7 +562,7 @@ impl LineageService {
             Some(_) => return Err(invalid("interactionMode must be \"default\" or \"plan\".".into()).into()),
         };
         // SOCKET-TRUSTED (`MergeBackRequest::caused_by`; the remote transport strips it): the merge's turn is agent-caused, one hop on
-        // in the fork's exchange (§8.4). Past the cap, refused.
+        // in the fork's exchange. Past the cap, refused.
         let caused_by = match field("causedBy") {
             None => None,
             Some(value) => {
@@ -739,7 +739,7 @@ impl LineageService {
         !self.lanes.borrow().is_empty() || self.pending_writes.get() > 0
     }
 
-    /// The reply router's way in (§8.3): queue `entry` (a `message` for a target or a `reply` for a requester), persisted before
+    /// The reply router's way in: queue `entry` (a `message` for a target or a `reply` for a requester), persisted before
     /// posting. Send the oldest eligible entry now and keep the rest queued until the receiver can take them. A first refusal of a
     /// `message` that waiting will not cure takes it back out and fails with a [`LineageError`] (the sender hears it now, nothing
     /// was queued); one of a `reply` leaves it `failed` for the user. A repeat of a queued entry's id answers `Queued`.
@@ -817,8 +817,8 @@ impl LineageService {
         self.entries.borrow().iter().any(|entry| entry.borrow().merge_id == merge_id)
     }
 
-    /// Take a queued entry back if no post of it has started (the router hands a waiter a reply it had queued for the requester,
-    /// §8.3): true when it was still queued and is now gone. Runs in the receiver's lane, so it never races a drain posting it.
+    /// Take a queued entry back if no post of it has started (the router hands a waiter a reply it had queued for the requester):
+    /// true when it was still queued and is now gone. Runs in the receiver's lane, so it never races a drain posting it.
     pub async fn retract(self: &Rc<Self>, merge_id: &str) -> bool {
         let Some(entry) = self.find(merge_id) else { return false };
         let CopiedIds { parent_id, touched, .. } = CopiedIds::of(&entry);
@@ -1031,7 +1031,7 @@ impl LineageService {
         } else if let Some(mode) = head.get("interactionMode") {
             body.insert("interactionMode".into(), mode.clone());
         }
-        // The marker that Orquester delivered it (T6-M3): a merge's own chip, else the one the entry carries (the thread-message or
+        // The marker that Orquester delivered it: a merge's own chip, else the one the entry carries (the thread-message or
         // reply chip).
         let context = match &entry.context {
             Some(context) => json::to_value(context),
@@ -1041,7 +1041,7 @@ impl LineageService {
         if let Some(attachments) = entry.extra.get("attachments").filter(|list| list.as_array().is_some_and(|list| !list.is_empty())) {
             body.insert("attachments".into(), attachments.clone());
         }
-        // The exchange the turn belongs to (§8.4); socket-trusted, this is the daemon itself.
+        // The exchange the turn belongs to; socket-trusted, this is the daemon itself.
         if let Some(caused_by) = &entry.caused_by {
             body.insert("causedBy".into(), json::to_value(caused_by));
         }

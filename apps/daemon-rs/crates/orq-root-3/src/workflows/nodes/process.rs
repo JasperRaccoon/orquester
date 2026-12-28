@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/workflows/nodes/process.ts
 //!
 //! Automated workflows, running one sandbox attempt for a code or shell block, resumable across a daemon restart through the
-//! `process` WaitingOn (spec §5.6, §5.8).
+//! `process` WaitingOn.
 use indexmap::IndexMap;
 use orq_config_3::config_pkg::ShellKind;
 use orq_api_5::api_pkg::WorkflowBlockLogs;

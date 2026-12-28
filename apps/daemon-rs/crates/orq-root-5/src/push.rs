@@ -47,7 +47,7 @@ impl StructuralPushType {
     }
 }
 
-/// `notify_user` rate limits (unified MCP design 2026-10-15 §4.1, §5.6): one push per agent chat per 5 minutes, one per external credential
+/// `notify_user` rate limits: one push per agent chat per 5 minutes, one per external credential
 /// per minute. A person's own request (the GUI, a local client) is not limited.
 pub const AGENT_PUSH_THREAD_INTERVAL_MS: i64 = 5 * 60_000;
 pub const AGENT_PUSH_CREDENTIAL_INTERVAL_MS: i64 = 60_000;
@@ -263,7 +263,7 @@ impl PushService {
         self.notify(session, r#type.as_str(), kind, r#type.verb()).await;
     }
 
-    /// An Orquester approval card opened (unified MCP design 2026-10-15 §7.5; called once per card): "Approval needed: <card title>", the
+    /// An Orquester approval card opened (called once per card): "Approval needed: <card title>", the
     /// chat and its project as the body, deep-linked to the session. NO action button (approval happens only on the card) and nothing but
     /// the card's own (already sanitised) title. Debounced per session like every attention push. Never fails.
     pub async fn notify_approval_needed(&self, session: &SessionSummary, card_title: &str) {
@@ -335,12 +335,12 @@ impl PushService {
         self.send_or_log(event, "push notify failed").await;
     }
 
-    /// A finished workflow run's push (workflows spec §5.11). The caller debounces per workflow; this only delivers. Never fails.
+    /// A finished workflow run's push. The caller debounces per workflow; this only delivers. Never fails.
     pub async fn notify_workflow_run(&self, payload: WorkflowPushPayload) {
         self.send_or_log(workflow_event(payload, None), "workflow push failed").await;
     }
 
-    /// A workflow gate waiting for the person (spec 2026-11-10 §6.4). The engine sends it once per person phase; this only delivers. Never
+    /// A workflow gate waiting for the person. The engine sends it once per person phase; this only delivers. Never
     /// fails.
     pub async fn notify_workflow_gate(&self, payload: WorkflowGatePushPayload) {
         self.send_or_log(workflow_event(payload.push, Some(payload.gate_id)), "workflow gate push failed").await;

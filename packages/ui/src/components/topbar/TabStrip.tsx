@@ -25,9 +25,9 @@ import { canRenameTab, tabIcon, tabTitle, TabUnreadMark, useTabActions } from ".
 import { useTabMotion } from "./use-tab-motion";
 
 /**
- * A forked or delegated chat's mark (thread lineage, spec 2026-10-14 §6),
- * titled with its parent's current title. Its own component, so only this tab
- * re-renders when a title changes.
+ * A forked or delegated chat's mark, titled with
+ * its parent's current title. Its own component, so
+ * only this tab re-renders when a title changes.
  */
 const TabLineageMark: React.FC<{ session: ReturnType<typeof tabSession> }> = ({ session }) => {
   const lineage = session?.lineage;
@@ -343,7 +343,7 @@ export const TabStrip: React.FC = () => {
               ? shortAccountLabel(agentAccounts?.accounts.find((a) => a.id === accountId)?.label)
               : undefined;
             // A pre-chat agent terminal still reattaches until its tab is closed
-            // (§5.2 migration), so it says so rather than being mistaken for a chat
+            // (migration), so it says so rather than being mistaken for a chat
             // tab that failed to render. Nothing creates one any more.
             const legacy = session !== null && isLegacyAgentTerminal(session);
             const editing = editingId === tab.id;

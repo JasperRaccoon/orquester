@@ -1,5 +1,5 @@
 /**
- * Devices in the running daemon (devices spec §2 goal 1): the device service exists only while
+ * Devices in the running daemon: the device service exists only while
  * the "Device simulators" plugin is on. This module follows the plugin switch — building the
  * service (its stores, the host factories, the action executor) when it turns on, and when it turns
  * off releasing every lease (nothing of the plugin keeps running) and dropping the service — and
@@ -13,8 +13,8 @@
  *    toolset while it is true.
  * 6. `stop()` at shutdown: the service stops (devices keep running; a restart reattaches).
  *
- * The host factories and the action executor are built here from the seams their work packages
- * own (`hosts/`, `toolchain/`, `agent-device.ts`, `actions.ts`, `hub-proxy.ts`).
+ * The host factories and the action executor are built here from the seams of their modules
+ * (`hosts/`, `toolchain/`, `agent-device.ts`, `actions.ts`, `hub-proxy.ts`).
  */
 
 import { mkdir } from "node:fs/promises";

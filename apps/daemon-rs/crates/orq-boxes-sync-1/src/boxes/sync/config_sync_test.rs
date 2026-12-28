@@ -675,7 +675,7 @@ async fn box_credentials_invisible() {
     sync.close().await.unwrap();
 }
 
-/// C15: a host dir or file that cannot be read is never taken for a deletion
+/// a host dir or file that cannot be read is never taken for a deletion
 #[rt::test]
 async fn unreadable_host_is_no_deletion() {
     let f = fixture();
@@ -708,7 +708,7 @@ async fn unreadable_host_is_no_deletion() {
     sync.close().await.unwrap();
 }
 
-/// S5: a large box file is applied only with the exact bytes its card was made of
+/// a large box file is applied only with the exact bytes its card was made of
 #[rt::test]
 async fn large_file_exact_bytes() {
     let f = fixture();
@@ -749,7 +749,7 @@ async fn large_file_exact_bytes() {
     sync.close().await.unwrap();
 }
 
-/// S6: a nested permission or env change in settings.json is executable on the card
+/// a nested permission or env change in settings.json is executable on the card
 #[rt::test]
 async fn permission_change_is_executable() {
     let f = fixture();

@@ -53,8 +53,8 @@ function Snippet({ snippet }: { snippet: string }): React.ReactElement {
 }
 
 /**
- * The palette's "Search conversations" results (design 2026-09-23 §C
- * "Search"): one option per hit — the thread, its project, who said it, the
+ * The palette's "Search conversations" results:
+ * one option per hit — the thread, its project, who said it, the
  * matched words and when — or one line saying why there are none.
  */
 export function ConversationSearchResults({

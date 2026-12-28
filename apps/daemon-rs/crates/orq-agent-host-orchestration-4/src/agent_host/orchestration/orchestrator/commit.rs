@@ -53,7 +53,7 @@ impl Core {
         Some(self.with_head_only_state(runtime, head))
     }
 
-    /// The head-only state, merged onto a projected head (§3.3, goals §5.5, §5.7, a fork's strategy), so every head rewrite, whoever triggers it,
+    /// The head-only state, merged onto a projected head (a fork's strategy), so every head rewrite, whoever triggers it,
     /// carries it. The same `Rc` when there is none.
     pub(crate) fn with_head_only_state(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: Rc<ThreadHead>) -> Rc<ThreadHead> {
         let mut head = head;
@@ -84,7 +84,7 @@ impl Core {
         head
     }
 
-    /// [`Self::head_of`], or `THREAD_NOT_FOUND`; `COMMAND_REJECTED` with the parse message for a thread whose log could not be read (§5.1).
+    /// [`Self::head_of`], or `THREAD_NOT_FOUND`; `COMMAND_REJECTED` with the parse message for a thread whose log could not be read.
     pub(crate) fn require_head(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<Rc<ThreadHead>> {
         if let Some(head) = self.head_of(runtime)
             && !runtime.deleted.get()
@@ -94,7 +94,7 @@ impl Core {
         if let Some(parse_error) = &runtime.parse_error
             && !runtime.deleted.get()
         {
-            // The thread exists but its log could not be read: that thread alone is in error, and the message says why (§5.1).
+            // The thread exists but its log could not be read: that thread alone is in error, and the message says why.
             return Err(command_rejected(format!("This thread could not be read: {parse_error}")).into());
         }
         Err(thread_not_found(&runtime.id).into())
@@ -162,12 +162,12 @@ impl Core {
         runtime.events_since_snapshot.set(runtime.events_since_snapshot.get() + appended);
         self.observe_index(runtime, &result);
         self.publish(runtime, &result.events);
-        // Host updates (P2.3 R19): a write may end a retiring host's last live work on the thread.
+        // Host updates: a write may end a retiring host's last live work on the thread.
         self.retirement.poke(&runtime.id);
-        // Rewritten every 50 events and on every head-shaped change (§5.1). A session transition always writes: the §3.3 reconcile reads
+        // Rewritten every 50 events and on every head-shaped change. A session transition always writes: the reconcile reads
         // `meta.json` alone, so a head that lagged behind the log would make a live turn look settled on the next boot.
         let head_changed = result.events.iter().any(|event| HEAD_WRITING_EVENTS.contains(&event.type_name()));
-        // A2: `state.json` on every session transition (the same head-shaped changes, a turn settling above all), so a restart right after a long
+        // `state.json` on every session transition (the same head-shaped changes, a turn settling above all), so a restart right after a long
         // turn folds almost nothing; inside a long turn only once both 200 events and 30 s have passed. Never awaited: the store writes it on the
         // thread's own queue.
         let snapshot_due = head_changed
@@ -237,7 +237,7 @@ impl Core {
         rt::spawn(async move { appended.await.map(|_| ()) })
     }
 
-    /// §5.1: between a `/turn` command and the provider's first `turn.started` the turn exists as a **pending row**, which is adopted when the id
+    /// Between a `/turn` command and the provider's first `turn.started` the turn exists as a **pending row**, which is adopted when the id
     /// arrives, never settled. A `ready` published in that window would settle it, so every writer's `ready` reads `starting` there.
     pub(crate) fn coerce_session_for_pending_turn(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, session: ThreadSessionState) -> ThreadSessionState {
         if session.status != ThreadSessionStatus::Ready || session.active_turn_id.is_some() {
@@ -287,7 +287,7 @@ impl Core {
             && head.session.status != ThreadSessionStatus::Error
     }
 
-    /// Goals §5.7: the thread's goal is held for a deploy and may go on.
+    /// The thread's goal is held for a deploy and may go on.
     pub(crate) fn goal_held(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, adapter: Option<&Rc<dyn AgentAdapter>>) -> bool {
         // Any other status than the two `held_goal_may_go_on` takes means the goal ended, blocked or hit a limit during its final turn: nothing will
         // set it going again, so it holds nothing up.

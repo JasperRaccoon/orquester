@@ -1,5 +1,5 @@
 // Automated workflows — the block catalogue: titles, descriptions, output shapes, default configs
-// and default names (spec §4). Served to the editor palette and to the MCP's
+// and default names. Served to the editor palette and to the MCP's
 // `list_workflow_block_types`; each type's runtime contract is in guide.ts (`WORKFLOW_BLOCK_GUIDES`).
 
 import { WORKFLOW_CODE_SIGNATURE } from "./guide.ts";

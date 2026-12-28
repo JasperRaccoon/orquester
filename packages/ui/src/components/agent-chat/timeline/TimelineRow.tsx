@@ -62,11 +62,11 @@ function RowBody({ row }: { row: AgentChatTimelineRow }): React.ReactElement | n
     case "mcp-app":
       return <McpAppRow row={row} />;
     case "message": {
-      // An agent's launch prompt at the head of its run (§7.6) — first, so a
+      // An agent's launch prompt at the head of its run — first, so a
       // prompt reads as the prompt whatever it says.
       const prompt = agentPromptOf(row.message);
       if (prompt !== null) return <AgentPromptRow row={row} prompt={prompt} />;
-      // §4.6.5(b): the submission is persisted verbatim as `/compact` and
+      // The submission is persisted verbatim as `/compact` and
       // **re-recognised at render time** so it reads as a compaction marker
       // rather than a literal slash-command bubble.
       if (isCompactCommandMessage(row.message)) return <CompactRequestRow row={row} />;
@@ -96,8 +96,8 @@ function RowBody({ row }: { row: AgentChatTimelineRow }): React.ReactElement | n
 /**
  * One row.
  *
- * `memo`ised on the row object, which is W11's stable row identity (§7.2:
- * entries → rows → stable rows, each with a per-variant `isRowUnchanged`), so
+ * `memo`ised on the row object, which is the client store's stable row identity
+ * (entries → rows → stable rows, each with a per-variant `isRowUnchanged`), so
  * one streamed token re-renders one row. Everything else a row needs travels on
  * the timeline context, never as a prop — a prop would defeat this memo.
  */

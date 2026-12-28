@@ -1,8 +1,8 @@
 /**
- * The production wiring of approvals (unified MCP design 2026-10-15 §3.3, §7, §9.3), end to end:
- * the catalog executor reaches the REAL `AgentToolsApprovalPort` through `connectExecutor` (what `index.ts` calls), the card opens in the real registry, a person answers
- * it there, and the call runs, is refused, or is covered by the grant the answer made. Event-driven
- * (the registry's `opened` publish), no sleeps.
+ * The production wiring of approvals, end to end: the catalog executor reaches the REAL
+ * `AgentToolsApprovalPort` through `connectExecutor` (what `index.ts` calls), the card opens in
+ * the real registry, a person answers it there, and the call runs, is refused, or is covered by
+ * the grant the answer made. Event-driven (the registry's `opened` publish), no sleeps.
  */
 
 import { strict as assert } from "node:assert";
@@ -119,7 +119,7 @@ async function rig(t: TestContext) {
     runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null
   };
   // The deps carry no ports: the executor reads the ones `connectExecutor` set, as in production.
-  // `refresh` stands for the caller as it is after the card (§13's re-gate).
+  // `refresh` stands for the caller as it is after the card (re-gate).
   let refresh: ((who: ThreadCaller) => ThreadCaller) | undefined;
   const call = (name: string, args: unknown = {}) =>
     executeToolCall(
@@ -135,7 +135,7 @@ async function rig(t: TestContext) {
 
 const errorCode = (result: { structuredContent?: unknown }) => (result.structuredContent as { code?: string } | undefined)?.code;
 const errorMessage = (result: { structuredContent?: unknown }) => (result.structuredContent as { message?: string } | undefined)?.message ?? "";
-/** The tool row's `toolApproval` reference the executor attaches (spec §7.3). */
+/** The tool row's `toolApproval` reference the executor attaches. */
 const reference = (result: { structuredContent?: unknown }) => (result.structuredContent as { toolApproval?: Record<string, unknown> } | undefined)?.toolApproval;
 /** The result without its reference. */
 const payload = (result: { structuredContent?: unknown }) => {
@@ -154,7 +154,7 @@ test("an Admin call opens a card through the real port; approved, it runs with t
   const result = await pending;
   assert.equal(result.isError, undefined, errorMessage(result));
   assert.deepEqual(payload(result), { opened: true });
-  // The row's reference: the card, its outcome — no arguments (spec §7.3).
+  // The row's reference: the card, its outcome — no arguments.
   assert.deepEqual(reference(result), { approvalId: id, kind: "admin", family: "desktops", title: card.title, outcome: "approved" });
   assert.match(JSON.stringify(result.content.at(-1)), /toolApproval/, "a text block carries it too (Claude keeps only text)");
   assert.deepEqual(r.runs[0]!.approval, { outcome: "approved", approvalId: id });

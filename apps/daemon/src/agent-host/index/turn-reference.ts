@@ -1,6 +1,6 @@
 /**
- * Agent host — the turn a log line says it belongs to (design 2026-09-23
- * "thread index and lazy boot", §C).
+ * Agent host — the turn a log
+ * line says it belongs to.
  *
  * One rule, read in two places: the indexer grows a turn's byte range over a
  * late line that names it (`extendReferenced` in `indexer.ts`), and history

@@ -22,7 +22,7 @@ import { KnowledgeSearch } from "./search/search.ts";
 import { FakeEmbedderSource, edge, loadGraph, node, silentLogger } from "./search/test-fakes.ts";
 import { KnowledgeStore } from "./store/store.ts";
 
-// The phase 2 W3 routes: GET /insights (scoped like the similarity graph), `novelty` on entry
+// The insight routes: GET /insights (scoped like the similarity graph), `novelty` on entry
 // details and `cluster` on save results, over the real store, index and graph with controlled
 // embeddings (minimum 0.3, good 0.5, strong 0.7, duplicate 0.9).
 

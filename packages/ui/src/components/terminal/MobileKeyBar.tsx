@@ -162,12 +162,12 @@ export const MobileKeyBar: React.FC = () => {
   }, [activeSessionId]);
   // `type === "session"` and nothing else: the bar writes raw control bytes into
   // a PTY, so a chat tab (the sixth `ProjectTab` arm) must never mount it — its
-  // composer supplies its own send/attach/paste affordances (chat spec §7.1).
+  // composer supplies its own send/attach/paste affordances.
   if (!showBar || !active || active.type !== "session") {
     return null;
   }
   const sessionId = active.session.id;
-  // A LEGACY agent terminal (§5.2): the `↵` submit key exists because an agent
+  // A LEGACY agent terminal: the `↵` submit key exists because an agent
   // TUI reads a bare Enter as "newline" on a soft keyboard. Chat tabs never
   // reach here — the guard above already excluded them.
   const isAgent = isLegacyAgentTerminal(active.session);

@@ -1,5 +1,5 @@
 /**
- * Previewing and measuring agent pages (design 2026-10-14 §2.1, §2.2) — what
+ * Previewing and measuring agent pages — what
  * `html_preview` answers and what `html_render` publishes its heights with.
  *
  * Ported from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.ts`

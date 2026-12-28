@@ -1,12 +1,12 @@
 /**
- * Agent chat — the activity presentation resolver (spec §7.2, §7.3).
+ * Agent chat — the activity presentation resolver.
  *
  * Ported from T3 Code (MIT):
  * `packages/client-runtime/src/work-log/presentation.ts` and the label/icon
  * helpers of `apps/web/src/components/chat/MessagesTimeline.logic.ts`.
  *
  * **One normalised record, not a component taxonomy.** Icon, label and status
- * chrome are all functions of the {@link WorkLogEntry} fields §5.6's slimming
+ * chrome are all functions of the {@link WorkLogEntry} fields the slimming
  * allow-list guarantees survive; nothing branches on the provider, and adding
  * a tool never adds a component.
  *
@@ -177,7 +177,7 @@ function workEntryIndicatesToolNeutralStatus(entry: WorkLogEntry): boolean {
 }
 
 /**
- * **Failure styling is reserved for severe failures** (§7.3). A non-zero
+ * **Failure styling is reserved for severe failures**. A non-zero
  * command exit gets a muted failure mark; only a `runtime.error` or a
  * `*.failed` lifecycle event — the turn or a core side effect broke — gets the
  * destructive treatment.
@@ -191,13 +191,13 @@ function workEntrySignalsSevereFailure(entry: WorkLogEntry): boolean {
   );
 }
 
-/** `runtime.warning` gets its own icon and colour, distinct from both (§7.3). */
+/** `runtime.warning` gets its own icon and colour, distinct from both. */
 export function workEntryIsWarning(entry: WorkLogEntry): boolean {
   return entry.sourceActivityKind === "runtime.warning";
 }
 
 // ---------------------------------------------------------------------------
-// Grouping buckets (§7.3 `summarizeToolGroup`)
+// Grouping buckets (`summarizeToolGroup`)
 // ---------------------------------------------------------------------------
 
 function isLocalCodeSearch(entry: WorkLogEntry): boolean {
@@ -210,7 +210,7 @@ function isLocalCodeSearch(entry: WorkLogEntry): boolean {
 /**
  * Approvals are **not** hoisted out of a group: an approval request and its
  * resolution are ordinary informational activities that fold into the
- * `"update"` summary bucket (§7.3).
+ * `"update"` summary bucket.
  *
  * *T3: `presentation.ts:464-498`.*
  */
@@ -219,8 +219,8 @@ export function toolGroupAction(entry: WorkLogEntry): ToolGroupAction {
     entry.sourceActivityKind === "approval.requested" ||
     entry.sourceActivityKind === "approval.resolved" ||
     entry.sourceActivityKind === "provider.approval.respond.failed" ||
-    // An answered question is not a tool call either. Absorbed from W12's
-    // copy during the fix wave — the union of the two arms is what T3 has.
+    // An answered question is not a tool call either. The union
+    // of the two arms is what T3 has.
     entry.sourceActivityKind === "user-input.requested" ||
     entry.sourceActivityKind === "user-input.resolved"
   ) {
@@ -292,7 +292,7 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number): string {
 }
 
 /**
- * **Drops superseded lifecycle markers before counting** (§7.3): an
+ * **Drops superseded lifecycle markers before counting**: an
  * `item.started` row with no `toolUseId` and no status, whose
  * `{turnId, itemType, normalised label}` identity already has a later terminal
  * row, is not a second tool call. Skipping this step double-counts every tool
@@ -392,7 +392,7 @@ export function withoutJoinedOutput<T>(
 
 /**
  * `"Read 3 files, ran 2 commands"` — the settled label of a collapsed activity
- * group (§7.3). Buckets by {@link toolGroupAction} and joins with an Oxford
+ * group. Buckets by {@link toolGroupAction} and joins with an Oxford
  * comma, after dropping superseded markers.
  *
  * *T3: `presentation.ts:598-635`.*
@@ -493,8 +493,8 @@ export function shortenPath(path: string, workspaceRoot?: string): string {
 }
 
 /**
- * Readable labels for the Orquester session tools (design 2026-10-14 §1.5;
- * unified MCP 2026-10-15 §4), by bare name — the in-chat `orquester` server's
+ * Readable labels for the Orquester session tools,
+ * by bare name — the in-chat `orquester` server's
  * tools, whatever the harness calls them. Every chat tool of the unified
  * catalogue (`TOOLSETS`) has a line, and
  * so does every legacy name an older transcript or an older agent host may
@@ -504,7 +504,7 @@ export function shortenPath(path: string, workspaceRoot?: string): string {
  * arguments.
  */
 const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
-  // --- The unified catalogue (§4, §9.1), by toolset -------------------------
+  // --- The unified catalogue, by toolset -------------------------
   // core
   list_projects: "Listed projects",
   list_agents: "Listed agents and models",
@@ -519,13 +519,13 @@ const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
   fork_session: "Forked a chat",
   merge_back_session: "Merged back to the parent chat",
   get_usage: "Checked usage",
-  // Visual replies (§2.1). A published page shows as its `visual` row; this
+  // Visual replies. A published page shows as its `visual` row; this
   // label is the row while it runs or when it failed.
   html_preview: "Previewed HTML",
   html_render: "Rendered HTML",
-  // Secrets (design 2026-10-14 §5).
+  // Secrets.
   request_secret: "Requested a secret",
-  // Images (design 2026-11-10 §9). A completed call shows as its `image`
+  // Images. A completed call shows as its `image`
   // row; these label the row when it failed (`imageRowLabel` for the rest).
   show_image: "Showed images",
   generate_image: "Generated image",
@@ -569,7 +569,7 @@ const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
   // secret-files
   secret_files_status: "Checked secret files",
   push_secret_files: "Pushed secret files",
-  // boxes (temporary boxes, Ephemeral AI VMs §13)
+  // boxes (temporary boxes)
   create_box: "Rented a box",
   list_boxes: "Listed boxes",
   box_exec: "Ran a command in a box",
@@ -599,11 +599,11 @@ const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
   device_install: "Installed a build on a device",
   device_forward_port: "Forwarded a port to a device",
   close_device: "Closed a device",
-  // machines (tailnet machines spec 2026-11-22 §4.1.8)
+  // machines
   list_machines: "Listed the owner's machines",
   wake_machine: "Woke one of the owner's machines",
 
-  // --- Legacy in-chat names (design 2026-10-14 §5, §6) ----------------------
+  // --- Legacy in-chat names ----------------------
   // Older builds' toolset request (every chat tool is on now).
   request_toolset: "Asked for more tools",
   thread_list: "Listed this project's chats",
@@ -620,7 +620,7 @@ const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
   task_wait: "Waited for a task",
   task_cancel: "Cancelled a task",
 
-  // --- Legacy external names the unified tools replaced (§4 "Replaces") -----
+  // --- Legacy external names the unified tools replaced -----
   get_session_lineage: "Checked a chat's lineage",
   interrupt_session: "Interrupted a chat",
   stop_task: "Stopped a task",
@@ -667,8 +667,8 @@ const SESSION_TOOL_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * How an approval-gated call ended, as its row says it (unified MCP §7.1
- * "After"): "Denied: <reason>" when the reference carries the user's words
+ * How an approval-gated call ended, as its row says it:
+ * "Denied: <reason>" when the reference carries the user's words
  * (one line), else "Denied by you"; a grant names its reach when known.
  */
 function toolApprovalOutcomeText(reference: Pick<ToolApprovalReference, "kind" | "outcome" | "reason" | "grantScope">): string {
@@ -709,11 +709,11 @@ function humanizeToolName(name: string): string {
 
 /**
  * An image call's label where its status or its images say more than the
- * tool's name (design 2026-11-10 §9): "Generating image…" while a
- * `generate_image` call or a Codex `image_generation` item runs, "Generated
- * image" once it has (or that it failed), and "Showed 3 images" for a
- * `show_image` call that did.
- * Null for any other row.
+ * tool's name: "Generating image…" while a
+ * `generate_image` call or a Codex `image_generation`
+ * item runs, "Generated image" once it has (or that
+ * it failed), and "Showed 3 images" for a
+ * `show_image` call that did. Null for any other row.
  */
 function imageRowLabel(entry: WorkLogEntry): string | null {
   const generating = entry.sessionTool === GENERATE_IMAGE_TOOL_NAME || entry.itemType === IMAGE_GENERATION_ITEM_TYPE;
@@ -731,7 +731,7 @@ function imageRowLabel(entry: WorkLogEntry): string | null {
 
 /**
  * The label of a `generate_image` call or Codex `image_generation` item that
- * a turn left running and is over (design 2026-11-10 §9.1): no image is
+ * a turn left running and is over: no image is
  * coming, so it must not read as one being made.
  */
 export const IMAGE_GENERATION_STOPPED_LABEL = "Image generation stopped";
@@ -755,16 +755,16 @@ export function sessionToolEntryLabel(
   if (secret !== undefined) {
     return `Requested a secret: ${secret.name} · ${SECRET_OUTCOME_WORDS[secret.outcome]}`;
   }
-  // A device tool's row reads as what it did to which device (devices spec
-  // §10.3: "Opened Pixel 9", "Tapped “Search”"), from its `deviceRef`.
+  // A device tool's row reads as what it did to which device ("Opened
+  // Pixel 9", "Tapped “Search”"), from its `deviceRef`.
   const base =
     deviceToolRowLabel(entry.sessionTool, entry.deviceLink, resolveDeviceName) ??
-    // A desktop action reads as what it did on which desktop (spec 2026-11-10
-    // R2.6: "Used Firefox · Clicked at 412, 300"), from its `desktopRef`.
+    // A desktop action reads as what it did on which desktop ("Used Firefox ·
+    // Clicked at 412, 300"), from its `desktopRef`.
     desktopToolRowLabel(entry.sessionTool, entry.desktopLink, resolveDesktopTitle) ??
     imageRowLabel(entry) ??
     sessionToolLabel(entry.sessionTool);
-  // A call that went through an Orquester card or a grant (unified MCP §7.1):
+  // A call that went through an Orquester card or a grant:
   // its tool's label, then how the card ended.
   const approval = entry.toolApproval;
   if (approval !== undefined) {
@@ -802,7 +802,7 @@ export function workEntryDisplayLabel(
   resolveDesktopTitle?: DesktopTitleResolver
 ): string {
   // A session tool's detail is its raw arguments (Claude's `tool: {…}`): its
-  // own label reads better (design 2026-10-14 §1.5).
+  // own label reads better.
   if (entry.sessionTool !== undefined) {
     return sessionToolEntryLabel({ ...entry, sessionTool: entry.sessionTool }, resolveDeviceName, resolveDesktopTitle);
   }
@@ -938,7 +938,7 @@ export function workEntryIconName(entry: WorkLogEntry): WorkEntryIconName {
  *
  * *T3: `MessagesTimeline.logic.ts:614-621`. It lives here rather than in
  * `rows.logic.ts` so the timeline components import it from the one
- * presentation resolver (fix-wave R7-6).*
+ * presentation resolver.*
  */
 export function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {
   return (
@@ -951,10 +951,10 @@ export function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {
 /**
  * The destructive (red) row treatment, as distinct from the muted failure
  * mark: a failure that is either **severe** or not tool-like at all. A
- * non-zero command exit is a failure but never destructive (§7.3).
+ * non-zero command exit is a failure but never destructive.
  *
- * *T3: `MessagesTimeline.tsx:4837-4847`. Absorbed from W12's copy during the
- * fix wave so there is one definition (R7-6).*
+ * *T3: `MessagesTimeline.tsx:4837-4847`. One definition.
+ * *
  */
 export function showDestructiveRowStyle(entry: WorkLogEntry): boolean {
   if (!workEntryIndicatesToolFailure(entry)) {

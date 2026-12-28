@@ -1,5 +1,5 @@
 /**
- * Goals §5.7 — a deploy holds a continuing goal between its turns.
+ * a deploy holds a continuing goal between its turns.
  *
  * While the daemon waits on a code-only deploy's drain it renews a lease
  * (`POST /goals/hold` → `holdContinuingGoals`). Under it the host pauses every
@@ -44,7 +44,7 @@ afterEach(() => mock.timers.reset());
 let commandSeq = 0;
 const cmd = (): string => `hold-cmd-${(commandSeq += 1)}`;
 
-/** Codex's capability (goals §4.5). */
+/** Codex's capability. */
 const HOST_GOALS: AdapterGoalSupport = {
   command: "host",
   actions: ["pause", "resume", "clear"],
@@ -168,7 +168,7 @@ async function followWithUpdate(
 
 let eventSeq = 0;
 
-/** An adapter's `thread.goal.updated`, through the real ingestion mapping (goals §4.3). */
+/** An adapter's `thread.goal.updated`, through the real ingestion mapping. */
 async function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = "thread-1"): Promise<void> {
   standIns.get(host)?.provider.delete(threadId);
   eventSeq += 1;
@@ -265,7 +265,7 @@ const resumeFailedRows = (host: TestHost, threadId = "thread-1"): ThreadActivity
     (row) => row.activityKind === "goal.status" && flagged(row) && row.summary.includes("/goal resume")
   );
 
-/** Whether a row carries the hold's payload flag (goals §5.7). */
+/** Whether a row carries the hold's payload flag. */
 const flagged = (row: ThreadActivityItem | undefined): boolean =>
   (row?.payload as Record<string, unknown> | undefined)?.heldForUpdate === true;
 
@@ -297,7 +297,7 @@ function clockFrom(host: TestHost): (ms: number) => Promise<void> {
   };
 }
 
-/** Yield until `done()` holds — never a timed sleep (§9). */
+/** Yield until `done()` holds — never a timed sleep. */
 async function until(done: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -311,7 +311,7 @@ const toAcc2 = { accountId: "acc2", home: "account" as const, homePath: "/homes/
 // Holding
 // ---------------------------------------------------------------------------
 
-describe("goals §5.7 — holding a continuing goal for a deploy", () => {
+describe("holding a continuing goal for a deploy", () => {
   it("pauses a goal whose turn is running, marks it at once, says why in one row, and answers its id", async () => {
     const { host } = codexHost();
     const threadId = await continuingGoal(host);
@@ -529,7 +529,7 @@ describe("goals §5.7 — holding a continuing goal for a deploy", () => {
 // The lease
 // ---------------------------------------------------------------------------
 
-describe("goals §5.7 — the lease runs out with the host still up", () => {
+describe("the lease runs out with the host still up", () => {
   it("resumes a held goal that still reads paused, and clears both marks", async () => {
     const { host } = codexHost();
     const threadId = await continuingGoal(host, { running: false });
@@ -834,7 +834,7 @@ describe("goals §5.7 — the lease runs out with the host still up", () => {
 // The user wins
 // ---------------------------------------------------------------------------
 
-describe("goals §5.7 — the user's own action takes a hold back", () => {
+describe("the user's own action takes a hold back", () => {
   async function held(options: { running?: boolean } = {}): Promise<{
     host: TestHost;
     codex: FakeCodexGoals;
@@ -931,7 +931,7 @@ describe("goals §5.7 — the user's own action takes a hold back", () => {
 // What a held goal's refusals advise
 // ---------------------------------------------------------------------------
 
-describe("goals §5.7 — a held goal's refusals never ask for the pause it has had", () => {
+describe("a held goal's refusals never ask for the pause it has had", () => {
   const refusedAsHeld = (error: unknown): boolean =>
     isAgentChatCommandError(error) &&
     error.code === "COMMAND_REJECTED";
@@ -1012,7 +1012,7 @@ describe("goals §5.7 — a held goal's refusals never ask for the pause it has 
   });
 });
 
-describe("spec 2026-11-14 §4 — a busy account switch of a held goal", () => {
+describe("a busy account switch of a held goal", () => {
   it("switches at once, keeps the hold for the next host, and still refuses what the stop cannot clear", async () => {
     const { host } = codexHost();
     const threadId = await continuingGoal(host);
@@ -1097,7 +1097,7 @@ describe("spec 2026-11-14 §4 — a busy account switch of a held goal", () => {
 // The handover and the next host
 // ---------------------------------------------------------------------------
 
-describe("goals §5.7 — the handover, and the next host", () => {
+describe("the handover, and the next host", () => {
   /**
    * The old host holds the goal while its turn runs, the turn settles, the
    * drain goes ahead and the handover stops the host. `finalTurn` is what the
@@ -1333,7 +1333,7 @@ describe("goals §5.7 — the handover, and the next host", () => {
     await next.stop();
   });
 
-  it("a §5.5 resume that fails writes no such row: only a held goal was promised one", async () => {
+  it("a resume that fails writes no such row: only a held goal was promised one", async () => {
     // A continuing goal handed over WITHOUT a hold (a manual stop): its mark is
     // `resumeGoalAfterRestart`, and no row ever promised it anything.
     const { host: first } = codexHost();
@@ -1351,7 +1351,7 @@ describe("goals §5.7 — the handover, and the next host", () => {
 
   it("a pause whose update never reached the old host: the next host asks Codex, which holds the goal paused", async () => {
     // The old host stopped between the pause's reply and its update, so its
-    // log still says `active` (the handover marks the goal for §5.5 too).
+    // log still says `active` (the handover marks the goal for too).
     const { host: first, codex } = codexHost();
     const threadId = await continuingGoal(first, { running: false });
     codex.trailing.add("pause");
@@ -1431,7 +1431,7 @@ describe("goals §5.7 — the handover, and the next host", () => {
 // Review round — the bounds and races of a hold
 // ---------------------------------------------------------------------------
 
-describe("goals §5.7 — a held goal idle behind other work is let go of", () => {
+describe("a held goal idle behind other work is let go of", () => {
   /**
    * A goal held between its turns while goals were the last thing in the
    * way — then another thread's own turn starts, and the daemon keeps
@@ -1560,7 +1560,7 @@ describe("goals §5.7 — a held goal idle behind other work is let go of", () =
   });
 });
 
-describe("goals §5.7 — races between the user and a hold", () => {
+describe("races between the user and a hold", () => {
   it("a user pause racing a hold queued behind it wins: the hold does nothing", async () => {
     const { host, codex } = codexHost();
     const threadId = await continuingGoal(host, { threadId: "thread-goal", running: false });
@@ -1643,7 +1643,7 @@ describe("goals §5.7 — races between the user and a hold", () => {
   });
 });
 
-describe("goals §5.7 — no finished window after the host resumes a held goal", () => {
+describe("no finished window after the host resumes a held goal", () => {
   /** A held goal the lease's end resumes, Codex's own `active` update still on its way. */
   async function resumedWithUpdateTrailing(): Promise<{ host: TestHost; threadId: string }> {
     const { host, codex } = codexHost();

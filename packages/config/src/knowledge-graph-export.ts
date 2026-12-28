@@ -1,6 +1,6 @@
-// The Knowledge Graph plugin's graph file (spec
-// docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md, "The graph file"): one
-// graph, complete, as a `.zip` another Orquester imports as a new graph. This is its marker,
+// The Knowledge Graph plugin's graph file: one
+// graph, complete, as a `.zip` another Orquester
+// imports as a new graph. This is its marker,
 // `orquester-export.json`, which an import requires.
 //
 // This module imports only zod (`@orquester/config` does not depend on `@orquester/api`).
@@ -30,7 +30,7 @@ export const knowledgeGraphExportMarkerSchema = z
         /** A graph record's `prompts`, as the graph was linked where it came from. */
         prompts: z.string().catch(""),
         /**
-         * The exporting graph's lineage id (update-from-file spec): a copy of it is updated by its
+         * The exporting graph's lineage id: a copy of it is updated by its
          * files. Absent from files exported before updates (and read as absent when malformed).
          */
         lineageId: z.string().regex(/^kl_[a-z0-9]{16}$/).optional().catch(undefined),

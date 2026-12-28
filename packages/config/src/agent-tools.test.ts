@@ -1,7 +1,7 @@
 /**
- * `agent-tools.json` (unified MCP design 2026-10-15 §9.6): tolerant read and rewrite — older
- * builds' toolset switches kept verbatim but never read — version refusal and `findGrant`'s rules
- * (§7.6, MUST 8).
+ * `agent-tools.json`: tolerant read and rewrite — older
+ * builds' toolset switches kept verbatim but never
+ * read — version refusal and `findGrant`'s rules.
  */
 
 import { test } from "node:test";

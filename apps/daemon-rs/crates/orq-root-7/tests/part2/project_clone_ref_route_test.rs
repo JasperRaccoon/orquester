@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/project-clone-ref-route.test.ts
 //!
-//! `POST /api/workspaces/:ws/projects {source:"clone", ref}`: the optional clone ref (spec §5.10) is validated at the route (400
+//! `POST /api/workspaces/:ws/projects {source:"clone", ref}`: the optional clone ref is validated at the route (400
 //! INVALID_REF) and handed to the accounts' `clone_from_input`. Inject only: nothing listens, nothing clones.
 use crate::support::{LOCAL, body, config, resolved_split, send, server_with};
 use async_trait::async_trait;

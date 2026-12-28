@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/direct/routes.ts: the routes a stream ticket offers, best first (tailnet machines spec §4.5 item
-//! 1): the machine's own HTTPS name while its `tailscale serve` is up; its LAN addresses only for the desktop app (an HTTPS page
+//! Port of apps/daemon/src/devices/direct/routes.ts: the routes a stream ticket offers, best first:
+//! the machine's own HTTPS name while its `tailscale serve` is up; its LAN addresses only for the desktop app (an HTTPS page
 //! blocks plain `http`/`ws` as mixed content); the daemon's hub proxy always, last.
 use orq_api_5::api_pkg::{DeviceStreamClient, DeviceStreamRoute, DeviceStreamRouteKind};
 use orq_devices_1::devices::host::DeviceDirectStream;

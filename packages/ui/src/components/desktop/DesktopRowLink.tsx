@@ -1,5 +1,5 @@
 /**
- * A desktop tool's chat row extras (spec 2026-11-10 R2.6): **Show desktop**, which opens the
+ * A desktop tool's chat row extras: **Show desktop**, which opens the
  * desktop's tab, and the thumbnail of a screenshot the daemon kept (from the authenticated
  * screenshot route with a query token, as a device screenshot's). Mirrors `DeviceRowLink.tsx`.
  * The app's chat host hands them to the timeline's tool rows (`ChatHost.desktopRows`).

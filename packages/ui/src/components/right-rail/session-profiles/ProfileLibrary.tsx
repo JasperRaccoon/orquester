@@ -1,5 +1,5 @@
 /**
- * The Agent Profiles library (agent profiles spec §5.1): the search and
+ * The Agent Profiles library: the search and
  * "New", Global first (not editable here — it is each agent's own setup,
  * managed in Settings → Agent config), then one row per profile: its icon,
  * name, description, what is in it, and while it is being prepared, or when

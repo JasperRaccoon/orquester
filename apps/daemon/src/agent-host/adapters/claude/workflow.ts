@@ -1,6 +1,6 @@
 /**
- * Claude adapter — the `Workflow` tool's run, read off the wire (spec §4.2
- * task linkage, §7.6 roster).
+ * Claude adapter — the `Workflow` tool's run, read off the wire
+ * (task linkage, roster).
  *
  * A workflow is ONE background task on the SDK channel (`task_type:
  * "local_workflow"`): the CLI runs the script's agents itself and never

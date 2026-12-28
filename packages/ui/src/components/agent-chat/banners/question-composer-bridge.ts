@@ -1,5 +1,5 @@
 /**
- * The composer's way to the open question card (§7.5): a message sent while a
+ * The composer's way to the open question card: a message sent while a
  * provider question is docked is that question's typed answer
  * (`composer-pending-send.ts`), and the card — which holds the question's
  * progress and drafts — takes it (`applyComposerAnswer`).

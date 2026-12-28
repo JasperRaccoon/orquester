@@ -4,7 +4,7 @@
 import DOMPurify from "dompurify";
 
 /**
- * What happens to a diagram's SVG between pele and the page (spec §4).
+ * What happens to a diagram's SVG between pele and the page.
  *
  * Diagram source is untrusted model output. Pele escapes label text, and the
  * chat mounts it with links and images off; this is the second line: strip

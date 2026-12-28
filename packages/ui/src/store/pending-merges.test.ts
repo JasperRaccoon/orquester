@@ -1,5 +1,5 @@
 /**
- * Thread lineage (spec 2026-10-14 §6): a tab's pending merges reach the store
+ * Thread lineage: a tab's pending merges reach the store
  * through the ordinary `session.updated` path, and the daemon's clearing
  * update — `pendingMerges: []` — clears them there too (the store merges a
  * summary into the one it holds field by field, so a dropped key would leave

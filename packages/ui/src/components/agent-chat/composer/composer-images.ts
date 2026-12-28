@@ -1,5 +1,5 @@
 /**
- * `[Image #N]` placeholders (spec §7.4 addendum, owner request 2026-09-22).
+ * `[Image #N]` placeholders (addendum, owner request 2026-09-22).
  *
  * The Claude Code CLI writes `[Image #N]` into the prompt where an image was
  * pasted, so the user can say "this one is x: [Image #1], this one is y:
@@ -44,7 +44,7 @@ export function removeImagePlaceholder(text: string, n: number): string {
 }
 
 /**
- * Release the object URLs behind image chips (§7.4 thumbnail + hover preview).
+ * Release the object URLs behind image chips (thumbnail + hover preview).
  * Called when a chip is removed, when the draft is sent, on a thread swap and
  * on unmount — a URL that outlives its chip pins the whole file in memory.
  */

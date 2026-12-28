@@ -1,5 +1,5 @@
 /**
- * The Devices fleet view (devices phase 2 §2.9): a server-level view, beside Knowledge, of every
+ * The Devices fleet view: a server-level view, beside Knowledge, of every
  * leased device — grouped under its host's row, each with a ~1 fps thumbnail polled only while
  * on screen — and the pool's header. It reads the devices store (hosts, leases, the pool summary
  * from `devices.pool`, settings, action logs) and loads it once more when it opens before the

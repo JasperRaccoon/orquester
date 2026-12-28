@@ -1,14 +1,14 @@
-/** Agent chat draft persistence and field-wise attachment/context validation (§7.4). */
+/** Agent chat draft persistence and field-wise attachment/context validation. */
 
 import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
 
-// Drafts (§7.4)
+// Drafts
 // ---------------------------------------------------------------------------
 
 /**
  * A composer draft: what the user has typed, attached and not sent.
  *
- * Unlike a queued message — a live intent held in memory (§7.4) — this is
+ * Unlike a queued message — a live intent held in memory — this is
  * persisted per thread, and the mounted composer writes it on every change
  * (debounced) so it genuinely survives what the component does not: a tab
  * switch, a switch to a project whose tabs unmount it, and a reload.
@@ -67,7 +67,7 @@ function draftIsEmpty(draft: ComposerDraft): boolean {
 }
 
 /**
- * The absolute host path an upload answered for a ref (§7.4), or undefined —
+ * The absolute host path an upload answered for a ref, or undefined —
  * the `unknown` arm never has one, an older bundle never wrote one.
  */
 export function attachmentPathOf(ref: AttachmentRef | undefined): string | undefined {

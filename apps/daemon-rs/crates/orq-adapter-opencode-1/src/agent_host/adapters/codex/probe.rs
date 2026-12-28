@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/probe.ts
 //!
-//! Codex adapter: the provider snapshot probe (spec §4.1, §4.5 Codex "Probe", §4.6.2, §4.6.3).
+//! Codex adapter: the provider snapshot probe (Codex "Probe").
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/CodexProvider.ts:325-487, 674-687`.
 //!
 //! One short-lived `codex app-server` serves models, auth, skills and usage. **Probes never authenticate and never open a real
-//! session** (§4.1): the whole sequence is `initialize` and read-only reads; `10-…` in the fixtures proves it costs no tokens and
+//! session**: the whole sequence is `initialize` and read-only reads; `10-…` in the fixtures proves it costs no tokens and
 //! starts no turn.
 //!
 //! `account/rateLimits/read` is an *enrichment*: a timeout or a failure degrades to "no usage this probe" rather than costing the
@@ -28,9 +28,9 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Codex advertises exactly **two** slash commands and has no custom-prompt catalogue: `~/.codex/prompts/*.md` is never enumerated by
-/// any RPC, and `command.list` has no Codex equivalent (§4.6.2).
+/// any RPC, and `command.list` has no Codex equivalent.
 ///
-/// `/compact` is the host-synthesised entry of §4.6.3 (compaction is a host route), `/feedback` is Codex's own. `/effort` is NOT here:
+/// `/compact` is the host-synthesised entry (compaction is a host route), `/feedback` is Codex's own. `/effort` is NOT here:
 /// it is client-only.
 ///
 /// *T3: `apps/server/src/provider/Layers/CodexProvider.ts:680-687`: the whole Codex command catalog is these two hard-coded rows.*
@@ -41,11 +41,11 @@ pub static CODEX_SLASH_COMMANDS: LazyLock<Vec<SlashCommand>> = LazyLock::new(|| 
 });
 
 /// The menu's empty state: Orquester treats Codex's missing command catalog as a **known gap** and says so, rather than letting an
-/// empty list read as a failed probe (§4.6.2 "differs"). Carried on the snapshot as `command_catalog_note`, which the composer renders.
+/// empty list read as a failed probe. Carried on the snapshot as `command_catalog_note`, which the composer renders.
 const CODEX_COMMAND_CATALOG_NOTE: &str = "Codex reports no commands";
 
 /// The oldest `codex` this adapter speaks to. Below it the session is refused with the required version in the message rather than
-/// started and allowed to fail on the first unrecognised frame (§3.2, §10).
+/// started and allowed to fail on the first unrecognised frame.
 ///
 /// The bindings are generated from 0.154.0, and `thread/turns/list` / `thread/revert` (the only rollback path that works on a paginated
 /// thread) were added after T3's pin, so anything that predates them cannot roll back.
@@ -57,7 +57,7 @@ pub struct CodexProbeInput {
     pub peer: Rc<CodexPeer>,
     /// The `initialize` response, already obtained by the handshake.
     pub initialize: CodexProtocol::InitializeResponse,
-    /// Scopes the per-cwd skills overlay (§4.6.4).
+    /// Scopes the per-cwd skills overlay.
     pub cwd: Option<String>,
     pub now_iso: String,
     /// `(message, detail)`; the detail is the failed read's error message.
@@ -66,13 +66,13 @@ pub struct CodexProbeInput {
 
 type OnWarning = Option<Rc<dyn Fn(&str, Option<&Value>)>>;
 
-/// Parse the version out of `initialize`'s `userAgent`, the ONLY source (§4.5).
+/// Parse the version out of `initialize`'s `userAgent`, the ONLY source.
 pub fn codex_version_from_user_agent(user_agent: &str) -> Option<String> {
     re!(r"\/([^\s]+)").exec(user_agent)?.get(1).map(str::to_owned)
 }
 
 /// Compare two dotted versions: whether `version` is at least `minimum`. An unreadable version is **unsupported** wherever a window
-/// exists (§10 "a CLI whose version cannot be read is treated as unsupported").
+/// exists.
 pub fn meets_minimum_version(version: Option<&str>, minimum: &str) -> bool {
     let Some(version) = version else { return false };
     let parse = |value: &str| -> Vec<f64> {
@@ -92,8 +92,8 @@ pub fn meets_minimum_version(version: Option<&str>, minimum: &str) -> bool {
 
 /// Run the whole probe against an already-handshaken peer.
 ///
-/// Every read is individually bounded and individually recoverable: a failed one shrinks the snapshot, it never fails it (§3.1
-/// "Provider snapshots refresh on a slow interval"). It fails only on rate limits it cannot turn into windows.
+/// Every read is individually bounded and individually recoverable: a failed one shrinks the snapshot, it never fails it.
+/// It fails only on rate limits it cannot turn into windows.
 pub async fn probe_codex(input: CodexProbeInput) -> Result<ProviderSnapshot> {
     let CodexProbeInput { peer, initialize, cwd, now_iso, on_warning } = input;
     let version = codex_version_from_user_agent(&initialize.user_agent);
@@ -117,7 +117,7 @@ pub async fn probe_codex(input: CodexProbeInput) -> Result<ProviderSnapshot> {
         ..uninstalled_codex_snapshot(&now_iso, None)
     };
 
-    // A logged-out CLI has no models, no skills and no usage to report, and asking for them wastes a round trip (§4.5). Login is never
+    // A logged-out CLI has no models, no skills and no usage to report, and asking for them wastes a round trip. Login is never
     // performed from the GUI: the flow is `CODEX_HOME=… codex login` on the host.
     if auth.status == ProviderAuthStatus::Unauthenticated {
         return Ok(ProviderSnapshot {
@@ -148,7 +148,7 @@ pub async fn probe_codex(input: CodexProbeInput) -> Result<ProviderSnapshot> {
         message,
         auth,
         models,
-        // Only SKILLS are re-scoped per cwd for Codex; the command list is machine-level (§4.6.4).
+        // Only SKILLS are re-scoped per cwd for Codex; the command list is machine-level.
         workspace_snapshots: cwd.map(|cwd| {
             vec![WorkspaceSnapshot { cwd, checked_at: now_iso, slash_commands: CODEX_SLASH_COMMANDS.clone(), skills: skills.clone(), origin: rt::Origin::new() }]
         }),
@@ -158,7 +158,7 @@ pub async fn probe_codex(input: CodexProbeInput) -> Result<ProviderSnapshot> {
     })
 }
 
-/// The §3.2 PENDING snapshot: what `GET /providers` answers for Codex before any probe has run in this host process. No I/O.
+/// The PENDING snapshot: what `GET /providers` answers for Codex before any probe has run in this host process. No I/O.
 ///
 /// *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73`: `initialSnapshot(settings)`, seeded at construction before any
 /// probe.*
@@ -202,7 +202,7 @@ pub fn uninstalled_codex_snapshot(now_iso: &str, message: Option<&str>) -> Provi
 
 // --- Pieces ---
 
-/// §7.7: `Unauthenticated` only on PROOF: here, `account/read` answering with no account AND `requiresOpenaiAuth`. An unreadable answer,
+/// `Unauthenticated` only on PROOF: here, `account/read` answering with no account AND `requiresOpenaiAuth`. An unreadable answer,
 /// or one that simply has no account while the CLI does not require an OpenAI login, is `Unknown`. *T3: `CodexProvider.ts:540-558`.*
 fn to_provider_auth(account: Option<&CodexProtocol::v2::GetAccountResponse>) -> ProviderAuth {
     use CodexProtocol::v2::Account;
@@ -222,7 +222,7 @@ fn to_provider_auth(account: Option<&CodexProtocol::v2::GetAccountResponse>) -> 
     }
 }
 
-/// `model/list` is **paginated by `cursor`** (§4.5); follow it to the end.
+/// `model/list` is **paginated by `cursor`**; follow it to the end.
 async fn read_models(peer: Rc<CodexPeer>, on_warning: OnWarning) -> Vec<ProviderModel> {
     let mut models = vec![];
     let mut cursor: Option<String> = None;
@@ -245,7 +245,7 @@ fn to_provider_model(model: CodexProtocol::v2::Model) -> ProviderModel {
     let is_default = |is: bool| is.then_some(true);
 
     if !model.supported_reasoning_efforts.is_empty() {
-        // Codex `effort` is a plain non-empty STRING on the wire, not an enum (§4.1): the option ids are whatever the server reports,
+        // Codex `effort` is a plain non-empty STRING on the wire, not an enum: the option ids are whatever the server reports,
         // including `xhigh`, `max` and `ultra`.
         let options = model.supported_reasoning_efforts.into_iter().map(|option| ProviderOptionChoice {
             label: title_case(&option.reasoning_effort),
@@ -292,7 +292,7 @@ fn to_provider_model(model: CodexProtocol::v2::Model) -> ProviderModel {
     }
 }
 
-/// Skills come from `skills/list {cwds:[cwd]}` (§4.6.2).
+/// Skills come from `skills/list {cwds:[cwd]}`.
 async fn read_skills(peer: Rc<CodexPeer>, cwd: Option<String>, on_warning: OnWarning) -> Vec<Skill> {
     let params = CodexProtocol::v2::SkillsListParams { cwds: cwd.clone().map(|cwd| vec![cwd]), ..Default::default() };
     let response = read_optional::<client_request::SkillsList>(&peer, params, AGENT_HOST_DEADLINES.probe_ms, "skills/list", &on_warning).await;
@@ -331,7 +331,7 @@ pub fn skills_from_list(response: &CodexProtocol::v2::SkillsListResponse, cwd: O
         .collect()
 }
 
-/// Codex's scopes are `user|repo|system|admin`; §4.6.1's are `user|project|plugin|bundled`.
+/// Codex's scopes are `user|repo|system|admin`; ours are `user|project|plugin|bundled`.
 fn map_skill_scope(scope: &CodexProtocol::v2::SkillScope) -> SkillScope {
     use CodexProtocol::v2::SkillScope as Codex;
     match scope {
@@ -342,7 +342,7 @@ fn map_skill_scope(scope: &CodexProtocol::v2::SkillScope) -> SkillScope {
     }
 }
 
-/// Usage is an **enrichment** (§4.5): a failure here degrades to "no usage this probe" (`ProbeFailed` keeps the last good bars) rather
+/// Usage is an **enrichment**: a failure here degrades to "no usage this probe" (`ProbeFailed` keeps the last good bars) rather
 /// than costing the account and model list.
 async fn read_usage(peer: Rc<CodexPeer>, now_iso: String, on_warning: OnWarning) -> Result<ProviderUsageLimits> {
     let params = CodexProtocol::v2::GetAccountRateLimitsParams { exclude_reset_credit_details: Some(true), ..Default::default() };
@@ -354,7 +354,7 @@ async fn read_usage(peer: Rc<CodexPeer>, now_iso: String, on_warning: OnWarning)
         return Ok(ProviderUsageLimits { checked_at: now_iso, windows: vec![], unavailable, origin: rt::Origin::new() });
     };
     let windows = usage_windows_from_rate_limits(&response.rate_limits)?;
-    // An API-key account has no subscription window: `Unsupported` CLEARS the bars rather than keeping stale ones (§4.1).
+    // An API-key account has no subscription window: `Unsupported` CLEARS the bars rather than keeping stale ones.
     let unavailable = if windows.is_empty() { without(ProviderUsageUnavailableReason::Unsupported) } else { None };
     Ok(ProviderUsageLimits { checked_at: now_iso, windows, unavailable, origin: rt::Origin::new() })
 }

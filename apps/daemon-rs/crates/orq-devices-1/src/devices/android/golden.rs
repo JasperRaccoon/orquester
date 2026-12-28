@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/android/golden.ts: a profile's golden snapshot (spikes §2). One writable cold boot of its AVD,
+//! Port of apps/daemon/src/devices/android/golden.ts: a profile's golden snapshot. One writable cold boot of its AVD,
 //! wait for `sys.boot_completed`, wait for the first-boot work to settle (a fresh AVD burns 200–400 % CPU for ~3.5 min), apply the
 //! guest settings every lease wants (animations off, screen never off, error dialogs hidden), pre-install agent-device's helper
 //! APKs, then `adb emu kill`, which saves `default_boot`. Leases then boot read-only from it in seconds. Made lazily, the first

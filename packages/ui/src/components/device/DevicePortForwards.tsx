@@ -1,5 +1,5 @@
 /**
- * The Device panel's port forwards (tailnet machines spec §4.6): which of the chat's project ports
+ * The Device panel's port forwards: which of the chat's project ports
  * the device reaches on its own `localhost` (Metro is added by the daemon when the device runs on
  * another machine), with Remove and an Add form. Read when the device is ready and after each change;
  * the daemon checks every port.

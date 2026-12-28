@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT): apps/server/src/orchestration/ThreadLiveEventCoalescer.ts:18-94
 // and apps/server/src/orchestration/ActivityPayloadProjection.ts:505-643
 /**
- * `tool.updated` coalescing and the two snapshot-time drops (spec §5.6).
+ * `tool.updated` coalescing and the two snapshot-time drops.
  *
  * Coalescing: `item.updated` coalesces to the latest per stable tool-call id
  * **within the same turn** inside a 50 ms window, capped at 512 pending rows;
@@ -19,9 +19,9 @@
 
 import { slimActivityPayload, type ThreadActivityItem } from "@orquester/api/agent-chat";
 
-/** §5.6: the coalescing window. */
+/** The coalescing window. */
 export const COALESCE_WINDOW_MS = 50;
-/** §5.6: past this many pending rows the window is closed early. */
+/** Past this many pending rows the window is closed early. */
 export const MAX_PENDING_UPDATES = 512;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -84,7 +84,7 @@ export function coalesceToolUpdates(
 }
 
 // ---------------------------------------------------------------------------
-// Snapshot-time drops (§5.6)
+// Snapshot-time drops
 // ---------------------------------------------------------------------------
 
 /**
@@ -193,18 +193,18 @@ function dropSupersededToolUpdatedActivities(
 }
 
 /**
- * §5.6 slimming for one activity row, on the way OUT. The full payload stays
+ * Slimming for one activity row, on the way OUT. The full payload stays
  * on disk; `GET …/items/:itemId` is the one read that serves it unslimmed, and
  * is what the UI's "load full output" affordance fetches.
  *
- * A `tool.updated` row was already slimmed at write time (§5.6's one
+ * A `tool.updated` row was already slimmed at write time (one
  * exception), and `slimActivityPayload` returns its argument by reference when
  * nothing needed slimming — so a row that is already small costs no
  * allocation and keeps its identity, which the client's row memoisation
  * depends on.
  *
- * Never throws: W2 owns the slimmer, and a failure there must cost the row its
- * size, not its existence.
+ * Never throws: the store owns the slimmer, and a failure there must cost the
+ * row its size, not its existence.
  */
 function slimActivity(activity: ThreadActivityItem): ThreadActivityItem {
   try {
@@ -216,14 +216,14 @@ function slimActivity(activity: ThreadActivityItem): ThreadActivityItem {
 }
 
 /**
- * §5.6 slimming for a whole domain event, on the way out. Anything that is not
+ * Slimming for a whole domain event, on the way out. Anything that is not
  * an activity row passes through by reference.
  *
  * This is the hook the LIVE stream needs (`server/stream.ts`): without it the
  * per-stream byte budget is charged the full persisted payload, so a client on
  * a slow link is cut with "the live event buffer is full" on ordinary tool
  * output, and `payload.truncated` never reaches the UI so "load full output"
- * can never appear (R5 #1).
+ * can never appear.
  */
 export function slimActivityEvent<TEvent extends { type: string; payload: unknown }>(
   event: TEvent
@@ -243,7 +243,7 @@ export function slimActivityEvent<TEvent extends { type: string; payload: unknow
 }
 
 /**
- * The §5.6 read projection: the two snapshot-time drops, then slimming.
+ * The read projection: the two snapshot-time drops, then slimming.
  *
  * This is T3's "single choke point every read passes through"
  * (`ActivityPayloadProjection.ts:645-689`, `projectThreadDetailSnapshot`),

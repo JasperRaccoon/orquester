@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/classify.ts
 //!
-//! Claude adapter: tool classification and one-line summaries (spec §4.2, §4.3).
+//! Claude adapter: tool classification and one-line summaries.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts` (`classifyToolItemType`, `isReadOnlyToolName`,
 //! `classifyRequestType`, `summarizeToolRequest`, `titleForTool`), corrected against the real CLI (see the notes below).
@@ -45,7 +45,7 @@ fn read_tool_image_path<'v>(tool_name: &str, input: &'v Map<String, Value>) -> O
     IMAGE_PREVIEW_EXTENSIONS.contains(&value[dot..].to_lowercase().as_str()).then_some(value)
 }
 
-/// Tool name (plus its input, where the input decides; `None` is `{}`) → the closed `CanonicalItemType` of §4.2.
+/// Tool name (plus its input, where the input decides; `None` is `{}`) → the closed `CanonicalItemType`.
 ///
 /// *differs from T3:* the step-list tools, `ToolSearch` and an MCP tool's `mcp__` prefix get explicit arms ahead of the substring
 /// ladder. T3's ladder classifies `TaskCreate` as `file_change` (it contains "create") and `ToolSearch` as a plain dynamic call by
@@ -93,7 +93,7 @@ fn is_read_only_tool_name(tool_name: &str) -> bool {
     normalized == "read" || ["read file", "view", "grep", "glob", "search"].iter().any(|word| normalized.contains(word))
 }
 
-/// The canonical request type an approval card is filed under (§4.3). There is no plan-exit kind: `ExitPlanMode` never reaches here
+/// The canonical request type an approval card is filed under. There is no plan-exit kind: `ExitPlanMode` never reaches here
 /// because it is answered before any approval logic, and an MCP tool lands on `permission_approval`.
 pub fn classify_request_type(tool_name: &str) -> CanonicalRequestType {
     if is_read_only_tool_name(tool_name) {

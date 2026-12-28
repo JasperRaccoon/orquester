@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph linking — the `mykg_config.yaml` the daemon writes for the myKG child (spec
- * "Linking runs"). myKG has no built-in defaults: `mykg.config` reads every constant from the
+ * Knowledge Graph linking — the `mykg_config.yaml` the daemon writes for the myKG child.
+ * myKG has no built-in defaults: `mykg.config` reads every constant from the
  * YAML found upward from its cwd and raises on a missing key, so the file is one COMPLETE,
  * self-contained profile. It is the pinned version's shipped `agent-claude-code` profile
  * (myKG 0.4.10 `mykg_config.yaml`, verified key by key against `src/mykg/config.py`,

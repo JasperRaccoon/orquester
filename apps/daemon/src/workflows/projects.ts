@@ -1,4 +1,4 @@
-// Automated workflows — the projects a run works in (spec §5.10). Existing projects resolve by the
+// Automated workflows — the projects a run works in. Existing projects resolve by the
 // MCP's rule (`resolveProject`: `<workspacesDir>/<ws>/<project>`, realpath inside fsRoot, an existing
 // directory). Temporary projects are made and removed through the daemon's OWN routes
 // (`POST/DELETE /api/workspaces/:ws/projects…`, in-process over `DaemonApi`), so every gate a user

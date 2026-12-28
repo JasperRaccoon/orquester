@@ -1,5 +1,5 @@
-//! `fork_session` and `merge_back_session` for an external caller (full trust), ported from the pre-catalog definitions' tests (spec
-//! §11): the fork cut by transcript turn number, the host's refusal passed through, one fork per call however often the host restarts
+//! `fork_session` and `merge_back_session` for an external caller (full trust), ported from the pre-catalog definitions' tests:
+//! the fork cut by transcript turn number, the host's refusal passed through, one fork per call however often the host restarts
 //! (the same commandId), a fork's merge back, and `resolve_merge_back` as `merge_back_session {mergeId, action}`. `get_session_lineage`
 //! is `get_session`'s `lineage` (the sessions tests).
 
@@ -100,7 +100,7 @@ async fn forks_through_a_transcript_turn_number() {
     let result = fork(json!({ "sessionId": "c1", "throughTurn": 1, "title": "B" }), &api).await;
     assert_eq!(result["strategy"], "native");
     assert_eq!(result["session"]["id"], "f1");
-    // A tool's fork is unattended (Agent Profiles §5.5); no profileId: the original's.
+    // A tool's fork is unattended; no profileId: the original's.
     assert_eq!(last_body(&api), json!({ "unattended": true, "title": "B", "turnId": "t1", "role": "assistant" }));
 
     fork(json!({ "sessionId": "c1", "throughTurn": 0 }), &api).await;
@@ -128,7 +128,7 @@ fn profiles() -> DaemonResponse {
     ], "errors": [] }))
 }
 
-/// fork_session profile (Agent Profiles §5.5): by name or id, null or "global" for Global, omitted inherits; the result reports it
+/// fork_session profile: by name or id, null or "global" for Global, omitted inherits; the result reports it
 #[rt::test]
 async fn profile_by_name_id_null_or_inherited() {
     let api = harness();

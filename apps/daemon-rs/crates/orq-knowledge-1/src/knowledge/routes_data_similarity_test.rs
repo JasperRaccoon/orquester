@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/routes-data.similarity.test.ts
 //!
-//! The retrieval routes of the D2 stream: POST /facets, GET /similarity-graph, `similar` and `possibleDuplicates` on entry details, and `similar` on save results.
+//! The retrieval routes: POST /facets, GET /similarity-graph, `similar` and `possibleDuplicates` on entry details, and `similar` on save results.
 //! Controlled embeddings exercise the real index and the routes' save/index synchronization.
 use super::routes_data_test::{Harness, as_agent, ok, refused, sorted};
 use super::*;

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/codex/codex-config-client.ts
 //!
-//! Agent profile: a short-lived `codex app-server` for Codex's own config API (spec §4.1, §4.6 Codex).
+//! Agent profile: a short-lived `codex app-server` for Codex's own config API.
 //!
 //! The chat adapter's transport is reused as it is: `spawn_provider_child` (own process group, SIGTERM then SIGKILL), `CodexPeer`
 //! and `with_deadline`, with the same `initialize` / `initialized` handshake. What is different here is the lifecycle:

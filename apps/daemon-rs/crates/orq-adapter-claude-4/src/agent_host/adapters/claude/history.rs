@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/history.ts
 //!
-//! Claude adapter: reading and forking native history (spec §4.5).
+//! Claude adapter: reading and forking native history.
 //!
 //! `get_session_messages` / `fork_session` read the process env for `CLAUDE_CONFIG_DIR`, so they are run **in a child process**
 //! (`history_worker.rs`) whenever the thread's account home differs from the host's own; otherwise one thread's rollback would read another
 //! account's transcripts. Forks always run in the worker: the SDK parses and rewrites even very large transcripts.
 //!
-//! Every wait on that child has a deadline (§3.1); an expired one kills it.
+//! Every wait on that child has a deadline; an expired one kills it.
 use super::config_dir::claude_config_dir;
 use super::deps::ClaudeSpawnFn;
 use super::fork::{ClaudeForkRequest, ClaudeForkResult};

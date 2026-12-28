@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/toolchain/index.ts: the device toolchain on this host (devices spec §5). The pinned npm tools
+//! Port of apps/daemon/src/devices/toolchain/index.ts: the device toolchain on this host. The pinned npm tools
 //! (`expo-device-hub`, `agent-device`, `tool-versions.json`) under `devicesToolsDir`, and the Android SDK, system image and AVDs
 //! under `androidSdkDir` / `androidAvdDir`, all run with the appdir's private environment (`android/env.rs`).
 //!

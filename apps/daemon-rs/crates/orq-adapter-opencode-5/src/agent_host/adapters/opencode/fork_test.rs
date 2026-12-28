@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/fork.test.ts
 //!
-//! Thread lineage, OpenCode's native fork (spec 2026-10-14 §6): where the cut lands in the message list, and the fork call against a fake client.
+//! Thread lineage, OpenCode's native fork: where the cut lands in the message list, and the fork call against a fake client.
 use super::*;
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeClientOptions;
 use rt::fetch::{Response, ResponseInit, fetch_fn};

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/codex/mcp.ts
 //!
-//! Codex MCP servers: `[mcp_servers.<name>]` in `config.toml` (spec §3, §4.6).
+//! Codex MCP servers: `[mcp_servers.<name>]` in `config.toml`.
 //!
 //! - stdio: `command`, `args`, `env` (a table: secret values), `env_vars` (names forwarded from the parent env), `cwd`;
 //! - streamable HTTP: `url`, `bearer_token_env_var`, `http_headers` (a table: secret values), `env_http_headers` (header → env var

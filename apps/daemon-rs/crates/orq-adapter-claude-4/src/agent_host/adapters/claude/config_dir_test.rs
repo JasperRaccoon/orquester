@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/config-dir.test.ts
 //!
 //! The one answer to "where does this Claude CLI child keep its config and transcripts": the probe's cache key, the per-cwd skills overlay and
-//! the goal transcript reader all ask it (goals §6.1.4).
+//! the goal transcript reader all ask it.
 use super::claude_config_dir;
 use rt::{Env, os, path};
 

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/testing/harness.ts
 //!
-//! Agent host: the orchestration test harness (spec §9).
+//! Agent host: the orchestration test harness.
 //!
 //! Ported in spirit from T3 Code (MIT): `apps/server/integration/OrchestrationEngineHarness.integration.ts` (`waitForReceipt` /
 //! `drainProviderRuntime`: the handles a test waits on instead of sleeping).
@@ -39,7 +39,7 @@ use std::rc::{Rc, Weak};
 pub struct TestHostOptions {
     /// Empty: one scripted `claude`. The first is [`TestHost::adapter`].
     pub adapters: IndexMap<AgentAdapterId, Rc<ScriptedAdapter>>,
-    /// Reuse a fake store from an earlier host, to assert a restart (§3.3). [`create_test_host_on`] runs on another store and ignores this.
+    /// Reuse a fake store from an earlier host, to assert a restart. [`create_test_host_on`] runs on another store and ignores this.
     pub store: Option<Rc<FakeThreadStore>>,
     pub continuation_enabled: Option<Rc<dyn Fn(&str) -> bool>>,
     pub is_thread_closed: Option<Rc<dyn Fn(&str) -> bool>>,
@@ -47,11 +47,11 @@ pub struct TestHostOptions {
     pub open_gate: Option<bool>,
     /// Reuse a launch-config store, to assert what survives a host restart.
     pub launch_configs: Option<Rc<MemoryLaunchConfigStore>>,
-    /// The production thread-index interface (design 2026-09-23, C).
+    /// The production thread-index interface.
     pub index: Option<Rc<dyn ThreadIndex>>,
-    /// Told on every host-initiated interrupt (session tools, design 2026-10-14 §1.1).
+    /// Told on every host-initiated interrupt.
     pub on_turn_interrupt: Option<Rc<dyn Fn(&str)>>,
-    /// Unified MCP §9.3: the session-tool list moved and needs a restart at the next idle point.
+    /// The session-tool list moved and needs a restart at the next idle point.
     pub session_tools_stale: Option<Rc<dyn Fn(&str) -> bool>>,
     /// The user's autocompact limits, read at every ensure.
     pub auto_compact_limits: Option<Rc<dyn Fn(AgentAdapterId) -> LocalBoxFuture<'static, Result<IndexMap<String, i64>>>>>,
@@ -64,11 +64,11 @@ pub struct TestHostOptions {
     /// Agent Profiles: the daemon's refresh before a profile thread's session start. Default: a daemon that answers the thread's launch config as it
     /// stands (the same version, nothing moved).
     pub launch_profile: Option<FetchLaunchProfile>,
-    /// Host updates (spec 2026-11-01 P2.3): the threads this host owns, and whether it retires.
+    /// Host updates: the threads this host owns, and whether it retires.
     pub ownership: Option<Rc<ThreadOwnership>>,
-    /// Host updates (P2.3 R19): told of every release.
+    /// Host updates: told of every release.
     pub on_thread_released: Option<Rc<dyn Fn(&str) -> Result<()>>>,
-    /// Host updates (P2.3 R17): what an adoption stops of the previous owner's processes.
+    /// Host updates: what an adoption stops of the previous owner's processes.
     pub stop_foreign_provider_processes: Option<Rc<dyn Fn(&str) -> LocalBoxFuture<'static, Result<()>>>>,
 }
 
@@ -85,7 +85,7 @@ pub struct TestThreadInput {
     pub account_id: Option<String>,
     /// `None`: `account`.
     pub home: Option<AccountHomeKind>,
-    /// §6.1 create-time resume, for the E5/E6 paths.
+    /// create-time resume, for both resume paths.
     pub resume: Option<HostThreadResume>,
     pub launch_env: Option<IndexMap<String, String>>,
     pub unset_env: Option<Vec<String>>,

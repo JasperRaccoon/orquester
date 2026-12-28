@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/preparer.ts
 //!
-//! Agent Profiles, the per-agent preparer contract (spec §6, §6.5). A preparer turns one [`ResolvedAgentProfile`] into the agent-native files
+//! Agent Profiles, the per-agent preparer contract. A preparer turns one [`ResolvedAgentProfile`] into the agent-native files
 //! a profile chat launches from, inside a staging directory, and answers its `agentSection` for `manifest.json` (`manifest.rs`).
 //!
 //! The flow (run by `lifecycle.rs`; see its header for triggers, staleness and status):
@@ -19,17 +19,17 @@
 //! A published version is immutable: nothing (preparer or lifecycle) writes into it again; only the CLI running in it does.
 //! `ctx.previous_prepared_dir` is the key's current version while `prepare` runs: a running chat may be using it, so read from it if useful
 //! but never modify it. A step that only works AT the final path cannot run in `prepare`; run it in staging only when the result is
-//! location-independent, else at launch. When a launch finds the dir unusable (Codex: its state DB is missing, spec §6.2),
+//! location-independent, else at launch. When a launch finds the dir unusable (Codex: its state DB is missing),
 //! `unusable_reason` says so and the lifecycle prepares a new version.
 //!
 //! STALENESS. A prepared dir is current while its fingerprint matches: profile revision + [`SessionProfilePreparer::version`] + the agent CLI's
-//! version + the content of every file [`SessionProfilePreparer::inputs`] names (the Global runtime config it carries over, §6.0).
+//! version + the content of every file [`SessionProfilePreparer::inputs`] names (the Global runtime config it carries over).
 //!
-//! `account_key`: `session_profile_account_key(account_id)` when `per_account` (Codex: one `CODEX_HOME` per account, spec §6.2), else
+//! `account_key`: `session_profile_account_key(account_id)` when `per_account` (Codex: one `CODEX_HOME` per account), else
 //! `SESSION_PROFILE_SHARED_ACCOUNT_KEY`.
 //!
 //! Rules for every preparer: never write into the global agent homes or an account's credential files (it may LINK to an account's login file
-//! and the shared history folder, spec §2); never copy credentials; files holding MCP secrets are 0600 in 0700 dirs; never log `resolved` (it
+//! and the shared history folder); never copy credentials; files holding MCP secrets are 0600 in 0700 dirs; never log `resolved` (it
 //! carries secret values) and never put a secret in argv.
 use super::manifest::PreparedSections;
 use super::preparers::claude::ClaudePreparer;
@@ -57,7 +57,7 @@ pub struct SessionProfilePrepareContext {
     /// The home of the account the dir is for: a managed account's home, or the agent's system home for the System account. `None` for a
     /// preparer that is not `per_account`.
     pub account_home: Option<String>,
-    /// The daemon user's own agent homes: read-only inputs (runtime settings, §6.0).
+    /// The daemon user's own agent homes: read-only inputs (runtime settings).
     pub system_homes: AgentHomes,
     /// An empty 0700 directory to build in; it is renamed to `prepared_dir` after validation.
     pub staging_dir: String,
@@ -106,7 +106,7 @@ pub trait SessionProfilePreparer {
         Ok(())
     }
     /// Whether a published version whose fingerprint is current can still be launched from: `None` when it can, else why not; the lifecycle
-    /// then prepares a new version instead of answering it (Codex: its seeded state DB is missing, spec §6.2). Asked by every job that would
+    /// then prepares a new version instead of answering it (Codex: its seeded state DB is missing). Asked by every job that would
     /// answer the current version, so before every launch. Read-only and cheap; an error counts as unusable.
     async fn unusable_reason(&self, prepared_dir: &str) -> rt::Result<Option<String>> {
         Ok(None)

@@ -1,5 +1,5 @@
 /**
- * Agent profile — name and path guards (spec §4.5). Every name that becomes a
+ * Agent profile — name and path guards. Every name that becomes a
  * file or directory name passes one of these before anything is written; a
  * refusal is a 400 the panel shows as it is.
  */

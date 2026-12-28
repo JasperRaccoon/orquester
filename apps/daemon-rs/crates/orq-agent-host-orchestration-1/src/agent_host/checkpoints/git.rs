@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/agent-host/checkpoints/git.ts
 //!
-//! Checkpoints: the bounded `git` process runner (spec §5.4).
+//! Checkpoints: the bounded `git` process runner.
 //!
 //! Every git process runs under a shared permit pool (8 by default) with a 30 s timeout and a 1 MB default output cap; capture commands
 //! additionally retry twice, 75 ms apart, on a transient `.lock`/`ENOENT` exit, because a concurrent user-run git command holds the
 //! same locks.
 //!
-//! The env is **explicit**, never a copy of the process's own (§3.1): the host hands one `git_env` to the factory and every child sees
+//! The env is **explicit**, never a copy of the process's own: the host hands one `git_env` to the factory and every child sees
 //! exactly that, plus the per-call overrides (`GIT_INDEX_FILE` and the fixed identity) a capture needs.
 //!
 //! Ported from T3 Code (MIT): apps/server/src/vcs/VcsProcess.ts
@@ -56,7 +56,7 @@ pub struct GitRunInput {
     /// Called with every stdout chunk **before** the output cap is applied, so a caller can scan an arbitrarily long stream while
     /// retaining almost none of it (the `ls-files -v` flag scan does exactly that).
     pub on_stdout_chunk: Option<Rc<dyn Fn(&[u8])>>,
-    /// Capture-only: retry a transient lock/ENOENT failure (§5.4). Ignored with `on_stdout_chunk`: a retry replays the command from the
+    /// Capture-only: retry a transient lock/ENOENT failure. Ignored with `on_stdout_chunk`: a retry replays the command from the
     /// start, and would feed a stateful scanner twice.
     pub retry_transient: bool,
     /// Aborts the wait early: the recovery budget's outer deadline.
@@ -307,7 +307,7 @@ pub trait GitRunnerFiles {
 /// What [`create_git_runner`] is built with.
 #[derive(Clone, Default)]
 pub struct GitRunnerOptions {
-    /// The complete environment for every git child (§3.1).
+    /// The complete environment for every git child.
     pub git_env: Env,
     /// boxes: start each git child elsewhere (see [`GitSpawn`]).
     pub spawn: Option<GitSpawn>,

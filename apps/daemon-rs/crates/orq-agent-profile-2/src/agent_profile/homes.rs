@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-profile/homes.ts
 //!
-//! The daemon user's own agent homes (agent profile spec §3: global only), resolved exactly as each CLI resolves them when the daemon user
+//! The daemon user's own agent homes (global only), resolved exactly as each CLI resolves them when the daemon user
 //! runs it without a managed account: the same rules `AgentHooks::config_target` and `AgentAccountsService::system_claude_dir` & co. apply.
 //! An empty variable counts as unset, as it does there (`env.X || default`).
 //!
-//! Paths are returned as resolved, not realpath'd: adapters resolve the realpath of the file they are about to write, at write time (§4.5).
+//! Paths are returned as resolved, not realpath'd: adapters resolve the realpath of the file they are about to write, at write time.
 use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
 use rt::{Env, os, path};
 

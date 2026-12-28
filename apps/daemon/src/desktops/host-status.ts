@@ -5,7 +5,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 import type { DesktopHostStatus, DesktopHostTool, DesktopVoxlStatus } from "@orquester/api";
 import { sessionPath, tmuxAvailable, tmuxVersionOk } from "../tmux.ts";
 
-// Host prerequisites for desktops (desktop spec §4): which tools resolve,
+// Host prerequisites for desktops: which tools resolve,
 // whether ffmpeg can capture PulseAudio and encode Opus, GL and system checks,
 // and one apt install hint for whatever is missing.
 
@@ -31,7 +31,7 @@ export const DESKTOP_TOOLS: readonly DesktopToolSpec[] = [
 /** Ubuntu package of Mesa's software OpenGL driver (recommended, not required). */
 const MESA_DRI_PACKAGE = "libgl1-mesa-dri";
 
-/** Package order in the hint (the spec's list). */
+/** Package order in the hint. */
 const PACKAGE_ORDER = [
   "tigervnc-standalone-server",
   "openbox",
@@ -88,7 +88,7 @@ function orderPackages(missingPackages: Iterable<string>): string[] {
   return [...PACKAGE_ORDER.filter((pkg) => missing.has(pkg)), ...[...missing].filter((pkg) => !PACKAGE_ORDER.includes(pkg))];
 }
 
-/** The apt command for the missing packages in the spec's order, or null when nothing is missing. */
+/** The apt command for the missing packages in list order, or null when nothing is missing. */
 export function buildInstallHint(missingPackages: Iterable<string>): string | null {
   const ordered = orderPackages(missingPackages);
   return ordered.length === 0 ? null : `sudo apt-get install -y ${ordered.join(" ")}`;
@@ -315,7 +315,7 @@ export class DesktopHostProbe {
     const { status, missingPackages } = await this.probe();
     const installHint = buildInstallHint(missingPackages);
     const canInstall = installHint !== null && (await this.apt.available());
-    // voxl is optional (spec 2026-11-10 R4.7): it never makes desktops unavailable.
+    // voxl is optional: it never makes desktops unavailable.
     const voxl = this.options.voxl ? await this.options.voxl().catch(voxlProbeFailed) : undefined;
     return { ...status, installHint, ...(canInstall ? { canInstall: true } : {}), ...(voxl ? { voxl } : {}) };
   }

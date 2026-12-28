@@ -1,4 +1,4 @@
-// The desktop automation engine's interface (spec 2026-11-10 §2.3): one per running desktop, its own
+// The desktop automation engine's interface: one per running desktop, its own
 // X11 connection, capture + XTEST input + DAMAGE-driven waits + the CLIPBOARD selection. The engine
 // (`./engine.ts`) implements it; the manager owns one per desktop and the routes call it.
 

@@ -1,6 +1,6 @@
 /**
- * A code, shell or prompt editor full screen on a phone (workflows spec
- * §7.4): the editor fills the visible screen — laid out in the visual
+ * A code, shell or prompt editor full screen on a phone:
+ * the editor fills the visible screen — laid out in the visual
  * viewport, so the soft keyboard never covers the line being typed — with the
  * key bar over the keyboard. A fixed overlay: it pads its own safe-area
  * insets. Escape, Back and Done close it (the edit is already saved: every

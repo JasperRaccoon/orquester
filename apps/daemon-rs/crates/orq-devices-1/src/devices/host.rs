@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/host.ts: the device-host seam (devices spec §6.1), what the device service needs from a
+//! Port of apps/daemon/src/devices/host.ts: the device-host seam, what the device service needs from a
 //! machine that runs devices, and how host implementations plug in without editing the service.
 //!
 //! - [`DeviceHost`]: one machine, `local` (this host, Android emulators) or `box:<boxId>` (a rented Mac running iOS simulators,
@@ -168,7 +168,7 @@ pub struct DeviceTicketInput {
     pub origin: Option<String>,
 }
 
-/// The direct routes of an owner's machine (tailnet machines spec §4.5): its stream gate in front of the hub, and how to sign
+/// The direct routes of an owner's machine: its stream gate in front of the hub, and how to sign
 /// tickets for it. The secret stays inside; only tickets leave.
 #[derive(Clone)]
 pub struct DeviceDirectStream {

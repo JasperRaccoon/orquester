@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/secret-files/files.ts
 //!
-//! Secret files on disk and their contents (spec §2, §3): path safety inside a clone, the gitignored-candidate scan,
+//! Secret files on disk and their contents: path safety inside a clone, the gitignored-candidate scan,
 //! reading/writing clone files, and the names-only compare / merge of KEY=VALUE files.
 //!
 //! Nothing here logs or returns secret values except [`read_clone_file`] (the content itself, host-only) and [`parse_env`]

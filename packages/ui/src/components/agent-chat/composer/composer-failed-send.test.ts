@@ -1,6 +1,6 @@
 /**
  * A send that did not go out comes back to the thread it was sent FROM
- * (§7.4) — whichever thread, if any, the composer that sent it shows by the
+ * — whichever thread, if any, the composer that sent it shows by the
  * time it settles.
  *
  * The component is untestable here (no DOM), so the two things it contributes

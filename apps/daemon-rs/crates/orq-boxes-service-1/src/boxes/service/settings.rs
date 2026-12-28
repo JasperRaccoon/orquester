@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/settings.ts
 //!
-//! The plugin's settings (spec §6, §11.2, §11.3): provider credentials and their offers, the "Runs on" kinds, the connection route boxes
+//! The plugin's settings: provider credentials and their offers, the "Runs on" kinds, the connection route boxes
 //! dial, and the Blacksmith macOS setup. Secret values go into box-secrets.json and never come back out: responses carry a `key_hint`
 //! (last four characters) at most.
 //!
@@ -156,7 +156,7 @@ fn is_workload_value(value: &str) -> bool {
     re!(r"^[A-Za-z0-9._:/-]{1,200}$").test(value)
 }
 
-/// `(box id)`: whether an agent's request may use that machine of the owner's (tailnet machines spec §4.1: a Hidden machine, or one with
+/// `(box id)`: whether an agent's request may use that machine of the owner's (a Hidden machine, or one with
 /// Commands and SSH off, is unknown to it).
 pub type MachineAllowed = Rc<dyn Fn(&str) -> bool>;
 
@@ -1037,7 +1037,7 @@ impl BoxSettings {
 
     // Blacksmith
 
-    /// Start the Blacksmith device-cache workflow (Devices phase 2 §2 goal 6): builds and saves the device caches of `request.os` that are
+    /// Start the Blacksmith device-cache workflow: builds and saves the device caches of `request.os` that are
     /// missing. Resolves the run id for [`Self::device_cache_warm_status`].
     pub async fn dispatch_device_cache_warm(&self, request: &DeviceCacheWarmRequest) -> Result<DeviceCacheWarmRun> {
         let (driver, credentials) = self.blacksmith_calls().await?;

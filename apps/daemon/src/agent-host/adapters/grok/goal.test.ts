@@ -1,5 +1,5 @@
 /**
- * Grok goals (goals §6.3): the private channel's `goal_updated` mirrored as
+ * Grok goals: the private channel's `goal_updated` mirrored as
  * `thread.goal.updated`, replayed goal rows held back, the one comparison after
  * a load, and the mapping of every status and `last_event`.
  *
@@ -143,7 +143,7 @@ function runLive(r: Rig, steps: ReadonlyArray<[advanceMs: number, update: Record
 const MINUTE = 60_000;
 
 // ---------------------------------------------------------------------------
-// §6.3 item 1 — recognised, never a warning, deduped
+// recognised, never a warning, deduped
 // ---------------------------------------------------------------------------
 
 test("frames whose counters alone moved emit nothing", () => {
@@ -181,7 +181,7 @@ test("a malformed goal_updated emits no goal row or warning", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §6.3 item 2 — the mapping
+// the mapping
 // ---------------------------------------------------------------------------
 
 test("every Grok status maps onto the goal status set", () => {
@@ -334,7 +334,7 @@ test("the frames that repeat a check's verdict keep it; the next round's summary
 });
 
 // ---------------------------------------------------------------------------
-// §6.3 item 3 — the change, from `last_event`
+// the change, from `last_event`
 // ---------------------------------------------------------------------------
 
 test("every last_event maps onto its change", () => {
@@ -463,7 +463,7 @@ test("a goal_cleared for a goal the thread never showed emits nothing", () => {
 });
 
 test("a status change with no new event is named by the status it moved to", () => {
-  // The spec's event list names no event for `blocked` or `failed`; the status
+  // The event list names no event for `blocked` or `failed`; the status
   // alone is the news, and a status change is never a hidden `progress` row.
   const r = rig();
   const changes = runLive(r, [
@@ -700,8 +700,8 @@ test("a named event carrying a new objective under the same goal_id is a replace
 });
 
 test("the identical-frame drop is observable: a repeat never delivers a throttled update, a moved counter does", () => {
-  // Byte-identical repeats are dropped before they are read (goals §6.3 item
-  // 1). The one place that shows: a throttled `progress` is not shown by an
+  // Byte-identical repeats are dropped before they are read.
+  // The one place that shows: a throttled `progress` is not shown by an
   // identical repeat even once the window has passed — only by a frame that
   // actually differs.
   const r = rig();
@@ -720,7 +720,7 @@ test("the identical-frame drop is observable: a repeat never delivers a throttle
 });
 
 // ---------------------------------------------------------------------------
-// §6.3 item 4 — replay, and the one comparison after the load
+// replay, and the one comparison after the load
 // ---------------------------------------------------------------------------
 
 /** The goal the thread would show after the replayed round-one frame. */
@@ -791,7 +791,7 @@ test("after a load, the same goal in another status is restored in that status",
 });
 
 test("after a load that replayed NO goal row, the goal the thread shows is left alone — absence is not a clear", () => {
-  // Ruling: 1.0.34 persisting `goal_updated` rows is unverified live, so a
+  // 1.0.34 persisting `goal_updated` rows is unverified live, so a
   // load with no goal row proves nothing — and a false `cleared` would hide a
   // paused or blocked goal after every restart.
   for (const status of ["active", "paused", "blocked", "budget-limited"] as const) {
@@ -940,7 +940,7 @@ test("a live frame during the load leaves the comparison nothing to add", () => 
 });
 
 test("a FRESH session (session/new) has no goal by definition: an unfinished goal the thread shows is cleared", () => {
-  // Ruling: unlike a load — whose replay may simply not carry goal rows — a
+  // Unlike a load — whose replay may simply not carry goal rows — a
   // brand-new Grok session is known to have no goal, as the Claude adapter
   // treats a cursor-less new session.
   for (const status of ["active", "paused", "blocked", "budget-limited"] as const) {
@@ -963,7 +963,7 @@ test("a fresh session with no goal, or a finished one, to show says nothing", ()
 });
 
 // ---------------------------------------------------------------------------
-// §6.3 item 5 — the replayed goal user message
+// the replayed goal user message
 // ---------------------------------------------------------------------------
 
 const REMINDER_TAIL =

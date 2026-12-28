@@ -1,6 +1,6 @@
 /**
- * The right rail's Agent Profiles panel in a DOM (agent profiles spec §5.1,
- * §5.2): the library with Global first, drilling into a profile, the kind
+ * The right rail's Agent Profiles panel in a DOM:
+ * the library with Global first, drilling into a profile, the kind
  * bar, a toggle carrying the revision, a stale revision reloading with a
  * notice, the readiness line following `/events`, and the MCP editor keeping
  * secret values masked (set / keep).
@@ -514,7 +514,7 @@ describe("Agent Profiles panel", () => {
     await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === "Delete…"));
   };
 
-  it("delete guard (§5.5): the confirmation lists the workflows using the profile, and their ids ride the delete", async () => {
+  it("delete guard: the confirmation lists the workflows using the profile, and their ids ride the delete", async () => {
     server.uses = [[{ workflowId: "wf_1", name: "Nightly", workspace: "acme" }]];
     await openDeleteDialog();
     const line = document.querySelector("[data-profile-delete-workflows]");

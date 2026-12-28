@@ -1,5 +1,5 @@
 /**
- * One Linux box device host running Android emulators (devices phase 2 §2.1): a rented Blacksmith
+ * One Linux box device host running Android emulators: a rented Blacksmith
  * x64 Linux runner (`kind: "box"`, box purpose `device-host`, its `devices` setup step) or an
  * owner's own Linux machine with KVM marked for devices (`kind: "byo"`). The same Android modules
  * as the local host (`../../android/*`, `../../toolchain/android-sdk.ts`) run in the box through its
@@ -178,7 +178,7 @@ export interface BoxAndroidHostDeps {
   hostId?: string;
   /** What the machine's other device host holds now (a Mac's iOS simulators); absent: nothing else runs there. */
   siblingLoad?(): MachineDeviceLoad;
-  /** An own machine: the stream gate for the viewer's direct routes (tailnet machines spec §4.5). */
+  /** An own machine: the stream gate for the viewer's direct routes. */
   directGate?: DirectStreamGate;
 }
 

@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/goal.ts
 //!
-//! Provider-native goals (goals spec §4.1, §4.3). A goal is the PROVIDER's: Claude's `/goal` Stop hook, Codex's thread
+//! Provider-native goals. A goal is the PROVIDER's: Claude's `/goal` Stop hook, Codex's thread
 //! goal, Grok's goal workflow. Orquester only mirrors it: an adapter normalises what its provider says into
 //! [`AgentGoal`] and emits `thread.goal.updated`, ingestion writes one `goal.updated` activity per update, and the fold
 //! keeps the last one as the thread's [`ThreadGoal`].
@@ -26,7 +26,7 @@ pub enum AgentGoalStatus {
     Failed,
 }
 
-/// Every [`AgentGoalStatus`], in the spec's order: what the parsers accept.
+/// Every [`AgentGoalStatus`]: what the parsers accept.
 pub const AGENT_GOAL_STATUSES: [AgentGoalStatus; 7] = [
     AgentGoalStatus::Active,
     AgentGoalStatus::Paused,
@@ -135,7 +135,7 @@ pub enum AgentGoalChange {
     Cleared,
 }
 
-/// Every [`AgentGoalChange`], in the spec's order: what the parsers accept.
+/// Every [`AgentGoalChange`]: what the parsers accept.
 pub const AGENT_GOAL_CHANGES: [AgentGoalChange; 12] = [
     AgentGoalChange::Set,
     AgentGoalChange::Replaced,
@@ -289,7 +289,7 @@ deserialize_by_parser! {
 }
 
 /// Free text a goal row's summary quotes (the objective, the last check) is cut to this many UTF-16 units, the last one
-/// an ellipsis (§4.3). The payload keeps the whole text; the summary is a row label and must stay one.
+/// an ellipsis. The payload keeps the whole text; the summary is a row label and must stay one.
 pub const GOAL_SUMMARY_TEXT_CHARS: usize = 200;
 
 /// Cut to [`GOAL_SUMMARY_TEXT_CHARS`], never splitting a surrogate pair.
@@ -304,7 +304,7 @@ fn clip(text: &str) -> String {
     format!("{}…", str16::trim_end(&str16::slice(text, 0, end as i64)))
 }
 
-/// The summary of a `goal.updated` row (§4.3). It reads the current goal, or, on the achieved/failed/cleared rows whose
+/// The summary of a `goal.updated` row. It reads the current goal, or, on the achieved/failed/cleared rows whose
 /// goal is null, the one that ended; a row naming neither still gets its bare label. The text it quotes is cut to
 /// [`GOAL_SUMMARY_TEXT_CHARS`].
 pub fn goal_activity_summary(payload: &GoalUpdatedPayload) -> String {
@@ -374,7 +374,7 @@ pub fn same_goal_state(a: Option<&AgentGoal>, b: Option<&AgentGoal>) -> bool {
         && a.last_check == b.last_check
 }
 
-/// Whether typed text is a `/goal …` command (goals §5.1): the trimmed text is `/goal` followed by whitespace or
+/// Whether typed text is a `/goal …` command: the trimmed text is `/goal` followed by whitespace or
 /// nothing, in any case; `/goals` is not one. Where goals are the host's to parse (`capabilities.goals.command ===
 /// "host"`, Codex) such a text is a goal command and never a prompt; where the provider parses it (Claude, Grok) it is
 /// an ordinary one. The ONE recognition rule: the host's parser, the composer's send path and the MCP's `send_message`

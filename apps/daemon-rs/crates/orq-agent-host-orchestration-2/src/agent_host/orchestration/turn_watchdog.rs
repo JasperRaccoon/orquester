@@ -1,18 +1,18 @@
 //! Port of apps/daemon/src/agent-host/orchestration/turn-watchdog.ts
 //!
-//! Agent host: the turn liveness watchdog (spec §3.1 "Turn liveness watchdogs pause on the user").
+//! Agent host: the turn liveness watchdog.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts` `:94-101` (the two windows and why), `:507-510`
 //! (`hasLivenessPause`), `:729-777` (`settleStalledTurn` re-checks the pause immediately before cancelling) and `:778-812` (the watchdog
 //! sleeps on the remaining window and wakes on activity).
 //!
 //! Differs from T3 in one way that matters: T3 runs it inside the Grok adapter, so only Grok gets it. Here it is host-side, fed from the same
-//! runtime event stream ingestion reads, so every adapter is covered and no adapter can forget it (§4.1 "enforced by the orchestration
-//! layer").
+//! runtime event stream ingestion reads, so every adapter is
+//! covered and no adapter can forget it.
 //!
 //! Three rules, all load-bearing:
-//! - **10 minutes** with no activity, **30 minutes** while a tool call is open, and **an hour** while the thread's goal is active (goals
-//!   §5.2), the longer window always winning;
+//! - **10 minutes** with no activity, **30 minutes** while a tool call is open, and **an hour** while the thread's goal is active,
+//!   the longer window always winning;
 //! - the deadline does not start until the protocol has produced observable progress;
 //! - it is **paused entirely** while an approval or user-input request is pending: a turn waiting on a human is not a stalled turn, and a
 //!   watchdog that ignored that would cancel every request the user left open over lunch. Its own pause knows only this turn's cards; a card
@@ -43,7 +43,7 @@ pub struct StalledTurn {
 pub struct TurnWatchdogOptions {
     pub thread_id: String,
     pub clock: Rc<dyn Clock>,
-    /// Whether the thread's goal is active right now (goals §5.2). While it is, the window is `max(goal_ms, the normal window)`: a goal run's
+    /// Whether the thread's goal is active right now. While it is, the window is `max(goal_ms, the normal window)`: a goal run's
     /// verifier rounds can go quiet for longer than a turn's idle window, and cancelling one would end the goal the user left running. No
     /// single timer sleeps past the normal window, and each wake re-reads this, so the answer is honoured in both directions: a goal that
     /// became active after the timer was armed keeps the turn alive, and one that ended is not granted the hour.
@@ -180,7 +180,7 @@ impl TurnWatchdog {
             return;
         }
         let elapsed = self.now() - self.state.borrow().last_activity_at;
-        // Never sleep past the NORMAL window on the goal's word (goals §5.2): the goal row lands after the event that armed this timer (the
+        // Never sleep past the NORMAL window on the goal's word: the goal row lands after the event that armed this timer (the
         // watchdog observes an event before ingestion folds it), so a goal that just ended still reads active here. Every wake re-reads the
         // window; a goal that is still active simply re-arms.
         self.wake_after((self.window_ms() - elapsed).max(0).min(self.normal_window_ms()));
@@ -238,7 +238,7 @@ impl TurnWatchdog {
     }
 }
 
-/// The message a stalled turn is settled with (§3.1).
+/// The message a stalled turn is settled with.
 pub fn stalled_turn_message(elapsed_ms: i64, window_ms: i64) -> String {
     let minutes = round_i64(window_ms as f64 / 60_000.0).max(1);
     let elapsed_minutes = round_i64(elapsed_ms as f64 / 60_000.0).max(1);

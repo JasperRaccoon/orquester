@@ -1,5 +1,5 @@
 /**
- * The flow blocks' forms (workflows spec §4): If and Switch as a no-code rule
+ * The flow blocks' forms: If and Switch as a no-code rule
  * builder, and the small forms of Merge, Stop, Wait, Run workflow and the
  * sticky note. Each says in words what the block does with its choices, and
  * every field validation can point at is anchored, so picking a problem opens

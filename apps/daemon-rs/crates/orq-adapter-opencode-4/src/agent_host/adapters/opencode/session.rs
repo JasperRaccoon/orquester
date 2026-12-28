@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/session.ts
 //!
-//! Agent host: one OpenCode thread session (spec §4.1, §4.5 OpenCode).
+//! Agent host: one OpenCode thread session.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/OpenCodeAdapter.ts`: session create/resume/fork, `promptAsync`, the three
 //! completion machines, the permission/question round-trips, interrupt with descendant abort, native compaction and the fork-based rollback.
@@ -66,7 +66,7 @@ use std::task::Poll;
 
 use super::sse::read_sse_frames;
 
-// --- Constants §4.5 pins ---
+// --- Constants ---
 
 /// The cursor shape; a wrong version or empty id means "no resume", never an error.
 const OPENCODE_RESUME_VERSION: i64 = 1;
@@ -79,7 +79,7 @@ const ADMISSION_MAX_ATTEMPTS: i64 = 5;
 /// Ancestry retries for a terminal request frame.
 const ANCESTRY_TERMINAL_MAX_ATTEMPTS: i64 = 5;
 /// Ancestry retries for an `*.asked` frame. T3 retries these forever, which is safe only with a per-thread server; ours is per project, so a
-/// co-tenant thread's ask would otherwise poll for the session's whole life (§3.2).
+/// co-tenant thread's ask would otherwise poll for the session's whole life.
 const ANCESTRY_ASKED_MAX_ATTEMPTS: i64 = 12;
 /// OpenCode ingests the four image mimes, `text/*` and PDF natively (under the cap below, judged on the size the host STAT'd and stamped on the
 /// ref); anything else rides as a path line in the text (`attachment_lines.rs`).
@@ -154,7 +154,7 @@ fn selected_option(selection: &ModelSelection, id: &str) -> Option<String> {
     option.value.as_str().map(str16::trim).filter(|value| !value.is_empty()).map(str::to_owned)
 }
 
-/// The per-turn `system` addendum. `session.command` accepts none, so a native slash command runs without it (§4.6.5): a documented gap, not a
+/// The per-turn `system` addendum. `session.command` accepts none, so a native slash command runs without it: a documented gap, not a
 /// bug.
 fn build_runtime_instructions(model: &str) -> String {
     let single = re!(r"\s+", "g").replace(model, " ");
@@ -189,18 +189,18 @@ pub struct StartOpenCodeSessionInput {
     pub resume_cursor: Option<Value>,
     /// Fail rather than fall back to a fresh or a forked session.
     pub require_resume: bool,
-    /// `provider/model` → `limit.context` off the server's catalogue (§7.6). Passed whole rather than as the one resolved number so an in-session
+    /// `provider/model` → `limit.context` off the server's catalogue. Passed whole rather than as the one resolved number so an in-session
     /// model switch re-points the meter's denominator without another HTTP read.
     pub context_limits: Option<Rc<IndexMap<String, i64>>>,
     /// Released by the session when it stops. A failed [`OpenCodeThreadSession::start`] leaves it to the caller unless the session had already
     /// been made; a second release does nothing.
     pub server: Rc<OpenCodeServerHandle>,
-    /// The thread's own session-tool server (design 2026-10-14 §1.2), present only when a toolkit is registered and its credential was issued
+    /// The thread's own session-tool server, present only when a toolkit is registered and its credential was issued
     /// (`session_tools.rs`).
     pub session_tools: Option<OpenCodeSessionToolsLaunch>,
     /// The host has session tools at all: the ruleset hides every thread's session-tool servers even when this thread got none of its own.
     pub isolate_session_tools: bool,
-    /// MCP servers this thread's session denies (§12.1), with or without its own grant. `None`: `session_tools`' own list.
+    /// MCP servers this thread's session denies, with or without its own grant. `None`: `session_tools`' own list.
     pub denied_mcp_servers: Option<Vec<String>>,
 }
 impl StartOpenCodeSessionInput {
@@ -311,7 +311,7 @@ pub struct OpenCodeThreadSession {
     isolate_session_tools: bool,
     /// The denied servers whose `<name>_*` rule every ruleset carries (`resolve_open_code_denials`).
     denied_rules: RefCell<Vec<String>>,
-    /// Every MCP server this thread denies (§12.1): disconnected again at every turn start.
+    /// Every MCP server this thread denies: disconnected again at every turn start.
     denied_servers: Vec<String>,
 }
 
@@ -322,7 +322,7 @@ impl OpenCodeThreadSession {
     ///
     /// Resume re-adopts the upstream session id. Same directory: reuse in place **and re-assert the ruleset** (a runtime-mode change would
     /// otherwise leave the session on its original permissions); different directory: fork into the requested one, which preserves history. Only a
-    /// **structurally confirmed 404** falls through to a fresh session (§4.5), and with `require_resume` nothing does.
+    /// **structurally confirmed 404** falls through to a fresh session, and with `require_resume` nothing does.
     pub fn start(deps: OpenCodeThreadSessionDeps, input: StartOpenCodeSessionInput) -> Promise<Result<Rc<Self>>> {
         rt::spawn(Self::open(deps, input))
     }
@@ -345,7 +345,7 @@ impl OpenCodeThreadSession {
         let client = server.client(&cwd, None);
         // The session-tool isolation rules ride every ruleset this session sends (`session_tools.rs`); none without session tools.
         let isolate_session_tools = isolate_session_tools || session_tools.is_some();
-        // §12.1: the thread's denied MCP servers, disconnected on this instance and ruled out.
+        // The thread's denied MCP servers, disconnected on this instance and ruled out.
         let denied_servers = denied_mcp_servers.or_else(|| session_tools.as_ref()?.deny.clone()).unwrap_or_default();
         let denied_rules = resolve_denials(&client, &denied_servers, &deps.ctx).await;
         let ruleset = permission_ruleset(runtime_mode, isolate_session_tools, session_tools.as_ref(), &denied_rules);
@@ -483,7 +483,7 @@ impl OpenCodeThreadSession {
             return Err(error);
         }
 
-        // The server dying is what settles every thread it carried: a running state never outlives its process (§3.1/§4.1).
+        // The server dying is what settles every thread it carried: a running state never outlives its process.
         //
         // `server.exited` is the SAME promise for every handle of a project's server: racing it against the session's own closed signal lets
         // this session be collected as soon as it stops, rather than for as long as the project keeps any thread open.
@@ -533,7 +533,7 @@ impl OpenCodeThreadSession {
 
     // --- event plumbing ---
 
-    /// An event's envelope. `raw`: the frame that triggered it, kept for §4.2 correlation.
+    /// An event's envelope. `raw`: the frame that triggered it, kept for correlation.
     fn base(&self, turn_id: Option<&str>, raw: Option<&Value>) -> RuntimeEventBase {
         let (event_id, created_at) = (self.deps.ctx.ids.event_id(), self.deps.ctx.clock.now_iso());
         let state = self.state.borrow();
@@ -632,19 +632,19 @@ impl OpenCodeThreadSession {
         }
     }
 
-    /// §3.1: every live task is closed with `task.completed {status:"stopped"}`, which the roster folds to `interrupted` (§7.6), before the turn or
+    /// Every live task is closed with `task.completed {status:"stopped"}`, which the roster folds to `interrupted`, before the turn or
     /// the session settles. A subagent row must never outlive the process that ran it.
     fn close_child_agents(&self, reason: &str, scope: CloseChildAgentsScope) {
         let events = close_live_child_agents(&mut self.state.borrow_mut(), &self.normalize_context(), Some(reason), scope);
         self.emit_all(events);
     }
 
-    /// Whether any subagent is still live: §6.4's `background_liveness` input.
+    /// Whether any subagent is still live: the `background_liveness` input.
     pub fn has_live_subagents(&self) -> bool {
         has_live_child_agents(&self.state.borrow())
     }
 
-    /// Agent profile §4.8: nothing runs on this thread: no turn, no prompt or compaction or rollback in progress, no run the server says is busy, no
+    /// Nothing runs on this thread: no turn, no prompt or compaction or rollback in progress, no run the server says is busy, no
     /// interrupt ending, no request waiting on the user, no live subagent (a background `task` can wake the parent later, which needs the
     /// stream). Only such a session may be let go of by a server recycle.
     pub fn is_idle_for_recycle(&self) -> bool {
@@ -668,7 +668,7 @@ impl OpenCodeThreadSession {
             && !has_live_child_agents(&state)
     }
 
-    /// Agent profile §4.8: let go of an IDLE session so its project's server can be recycled (the event stream closed, the server reference
+    /// Let go of an IDLE session so its project's server can be recycled (the event stream closed, the server reference
     /// dropped, the adapter told through `on_closed`) WITHOUT `session.exited`.
     ///
     /// Deliberately silent: an exit would be ingested as `thread.session-set {status: "stopped"}` on every idle thread of the project, a change the
@@ -717,7 +717,7 @@ impl OpenCodeThreadSession {
     }
 
     /// The SSE pump. It reconnects on its own: a dropped stream is a warning, not a dead session, but a **reconnect** marks usage incomplete and
-    /// re-arms both completion machines, because frames were missed (§4.5).
+    /// re-arms both completion machines, because frames were missed.
     async fn pump(self: Rc<Self>) {
         let mut attempt = 0;
         let mut warned = false;
@@ -854,7 +854,7 @@ impl OpenCodeThreadSession {
         }
     }
 
-    // --- completion machines (§4.5) ---
+    // --- completion machines ---
 
     /// An accepted prompt whose user message was seen: machine (3) is over, and an idle it held back goes to machine (2).
     fn settle_admission(self: &Rc<Self>, admission: &Rc<RefCell<OpenCodePromptAdmission>>) {
@@ -1302,7 +1302,7 @@ impl OpenCodeThreadSession {
         self.emit_all(events);
     }
 
-    /// Full access answers every ask **`once`**, never `always` (§4.3): an `always` is stored per directory and fixture 04 shows it silencing the ask
+    /// Full access answers every ask **`once`**, never `always`: an `always` is stored per directory and fixture 04 shows it silencing the ask
     /// in a brand-new session on the same server, which would widen a supervised thread sharing this project's server.
     async fn auto_reply_once(self: Rc<Self>, request: OpenCodePermissionRequest, raw: Value) {
         let options = OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.submit_ms).body(&json!({ "reply": "once" }));
@@ -1480,7 +1480,7 @@ impl OpenCodeThreadSession {
     /// A request event from a session we have not yet linked to this thread. Walk `parentID` up to 32 steps.
     ///
     /// **Every** retry chain is capped, asked-events included. T3 could retry an ask forever because its server was per *thread*, so a foreign
-    /// session's frame could not appear; Orquester's server is per **project** (§3.2), so every thread's `GET /event` sees every co-tenant thread's
+    /// session's frame could not appear; Orquester's server is per **project**, so every thread's `GET /event` sees every co-tenant thread's
     /// frames. An uncapped chain therefore meant: thread B opens an approval card, thread A polls `GET /session/{B}` every 5 s **for the rest of its
     /// life**, one live chain per foreign ask, with a map key that is never released.
     ///
@@ -1568,7 +1568,7 @@ impl OpenCodeThreadSession {
         })
     }
 
-    /// §4.1 "settle before interrupt". Every pending approval and user-input request is resolved with `cancel` and emitted **before** the interrupt
+    /// "settle before interrupt". Every pending approval and user-input request is resolved with `cancel` and emitted **before** the interrupt
     /// reaches the provider. Two reasons, both load-bearing: a transport that answers server requests inline is blocked by an open prompt, and
     /// (proven by fixture 06) an aborted turn leaves its request **open forever** in `GET /permission`, so without this the next recovery sweep
     /// re-opens a card for a turn that no longer exists.
@@ -1609,7 +1609,7 @@ impl OpenCodeThreadSession {
         permission_ruleset(runtime_mode, self.isolate_session_tools, self.session_tools.as_ref(), denied)
     }
 
-    /// §12.1, again at every turn start (a reused session's too): a denied server whose name another server's extends is denied by its DISCONNECT
+    /// Again at every turn start (a reused session's too): a denied server whose name another server's extends is denied by its DISCONNECT
     /// alone (no `<name>_*` rule), and anything that reconnects it on the shared instance (a reload, another registration) would undeny it, so the
     /// disconnect is re-asserted (idempotent). One that cannot be disconnected now takes its rule after all (fail closed), sent with the session's
     /// ruleset; a failure to send it fails the turn.
@@ -1634,8 +1634,8 @@ impl OpenCodeThreadSession {
 
     // --- turns ---
 
-    /// Send a prompt, or dispatch the native command it names (§4.6.5(c)). While a turn is active this is a STEER: the prompt joins the running turn
-    /// and its id is the answer's (§4.1). A new turn is named by the client-minted OpenCode id of the prompt that opens it. The answer's
+    /// Send a prompt, or dispatch the native command it names. While a turn is active this is a STEER: the prompt joins the running turn
+    /// and its id is the answer's. A new turn is named by the client-minted OpenCode id of the prompt that opens it. The answer's
     /// `resume_cursor` is always there.
     pub fn send_turn(self: &Rc<Self>, input: SendTurnInput) -> Promise<Result<SendTurnResult>> {
         rt::spawn(self.clone().run_turn(input))
@@ -1659,7 +1659,7 @@ impl OpenCodeThreadSession {
         }
         self.reassert_denials().await?;
 
-        // §4.6.5(c): a prompt matching `^/name( args)?$` whose name is in a FRESHLY fetched `command.list` is dispatched natively; a name that is not
+        // A prompt matching `^/name( args)?$` whose name is in a FRESHLY fetched `command.list` is dispatched natively; a name that is not
         // in the list falls through to an ordinary prompt.
         let command = re!(r"^\/([^\s/]+)(?:\s+([\s\S]*))?$").exec(&text);
         let command = command.map(|found| (found.get(1).unwrap_or_default().to_owned(), found.get(2).unwrap_or_default().to_owned()));
@@ -1689,10 +1689,10 @@ impl OpenCodeThreadSession {
             return Err(Error::new("OpenCode session is closed."));
         }
 
-        // A sendTurn while a turn is active is a STEER: OpenCode queues the prompt into the running session, so the active turn id is reused (§4.1
-        // "Steering"), a turn a background answer woke included, whose run the prompt joins as it would any. A new turn is NAMED by the OpenCode id of
+        // A sendTurn while a turn is active is a STEER: OpenCode queues the prompt into the running session, so the active turn id is reused,
+        // a turn a background answer woke included, whose run the prompt joins as it would any. A new turn is NAMED by the OpenCode id of
         // the prompt that opens it (OpenCode keeps a client-minted `messageID` verbatim: fixtures README observations 8 and 15), so the id the fold
-        // keeps is the provider's own and a rewind finds the turn again in `GET /session/:id/message`, across a host restart too (§5.5).
+        // keeps is the provider's own and a rewind finds the turn again in `GET /session/:id/message`, across a host restart too.
         let message_id = mint_open_code_message_id(rt::time::now_ms());
         let steering_turn_id = {
             let mut state = self.state.borrow_mut();
@@ -1789,7 +1789,7 @@ impl OpenCodeThreadSession {
         text: String,
         parts: Vec<OpenCodePartInput>,
     ) -> Result<()> {
-        // OpenCode appends this after its own agent/provider prompts. The "Orquester" block (design 2026-10-14 §1.4) rides the same field: OpenCode
+        // OpenCode appends this after its own agent/provider prompts. The "Orquester" block rides the same field: OpenCode
         // keeps it on the message's `system`, never in its parts.
         let instructions = build_runtime_instructions(&format!("{}/{}", model.provider_id, model.model_id));
         let system = with_session_tool_instructions(&instructions, self.session_tools.as_ref(), &text);
@@ -1873,7 +1873,7 @@ impl OpenCodeThreadSession {
     }
 
     /// Whether the server has a command of this name. A failed catalogue lookup falls through to an ordinary prompt: the CLI decides what a slash
-    /// command means (§4.6.5(c)).
+    /// command means.
     async fn lookup_command(&self, name: &str) -> bool {
         if name.is_empty() {
             return false;
@@ -1885,7 +1885,7 @@ impl OpenCodeThreadSession {
     }
 
     /// Split the refs into what OpenCode ingests natively (the four image mimes, `text/*` and `application/pdf` under the cap, as `file` parts the
-    /// server reads off this host's disk) and what rides as a path line in the text (§4.1, §4.5). A ref whose path cannot be resolved fails the turn,
+    /// server reads off this host's disk) and what rides as a path line in the text. A ref whose path cannot be resolved fails the turn,
     /// as it does for Claude, Codex and Grok: a silently vanished file is the bug this removes.
     async fn split_attachments(&self, attachments: &[AttachmentRef]) -> Result<(Vec<OpenCodePartInput>, Vec<AttachmentPathLine>)> {
         let mime_of = |attachment: &AttachmentRef| attachment.mime_type().map(|mime| str16::trim(mime).to_lowercase()).unwrap_or_default();
@@ -1913,11 +1913,11 @@ impl OpenCodeThreadSession {
 
     // --- interrupt and stop ---
 
-    /// §4.5 Interrupt. `POST /session/{id}/abort` (10 s), **then** walk `GET /session/{id}/children` and abort every descendant, concurrency 8,
+    /// Interrupt. `POST /session/{id}/abort` (10 s), **then** walk `GET /session/{id}/children` and abort every descendant, concurrency 8,
     /// cycle-guarded, 404s ignored. The acknowledgement arrives either as the HTTP reply *or* as a `session.error` carrying `MessageAbortedError`;
     /// fixture 06 shows the stream winning the race. Success emits **`turn.aborted`**, not `turn.completed`.
     ///
-    /// Interrupt is **turn-scoped**: a Stop aimed at a turn that is no longer the active one is a no-op, so it cannot kill the next turn (§4.1). So is
+    /// Interrupt is **turn-scoped**: a Stop aimed at a turn that is no longer the active one is a no-op, so it cannot kill the next turn. So is
     /// a second Stop of a turn already interrupted, unless the first one's abort failed before the stream said the run was over
     /// (`failed_stop_turn_id`): the turn is still running on our books, and a retry is how the user stops it. An abort whose request fails AFTER the
     /// stream said so (the run's idle came while it was pending, `deferred_idle`) ends the turn as any Stop does, and so does the run's end when it
@@ -2021,7 +2021,7 @@ impl OpenCodeThreadSession {
 
     /// What a Stop does once its abort took: every child closed and the turn `turn.aborted`, the session back to `ready`.
     ///
-    /// §6.2: "`/interrupt` is also the only way to stop background work, and it stops all of it. It is addressed to the SESSION, not to a turn, so it
+    /// "`/interrupt` is also the only way to stop background work, and it stops all of it. It is addressed to the SESSION, not to a turn, so it
     /// is valid with no turn running." The descendant abort before this already killed the children provider-side; closing their roster rows is what
     /// lets `background_liveness` drop to null: without it the client's Stop button stays on "Stopping…" forever. Runs on EVERY interrupt, with or
     /// without an active turn, and is idempotent.
@@ -2058,7 +2058,7 @@ impl OpenCodeThreadSession {
         let root_id = root_id.map_or_else(|| self.session_id(), str::to_owned);
         let visited = Rc::new(RefCell::new(HashSet::from([root_id.clone()])));
         let visit = abort_children(self.client.clone(), visited, root_id, false);
-        // The whole fleet interrupt is bounded, however many children there are: the runaway-fleet case is precisely when Stop has to work (§3.1).
+        // The whole fleet interrupt is bounded, however many children there are: the runaway-fleet case is precisely when Stop has to work.
         let _ = with_deadline(
             async move {
                 visit.await;
@@ -2069,7 +2069,7 @@ impl OpenCodeThreadSession {
         .await;
     }
 
-    /// §3.1: before `session.exited` the adapter settles the in-flight turn, closes every request parked on this transport, and only then reports the
+    /// Before `session.exited` the adapter settles the in-flight turn, closes every request parked on this transport, and only then reports the
     /// exit. A running state never outlives its process. Idempotent: every call shares the first's promise, and its reason. Never fails.
     pub fn stop(self: &Rc<Self>, input: OpenCodeStopInput) -> Promise<()> {
         let closing = self.closing.borrow().clone();
@@ -2114,7 +2114,7 @@ impl OpenCodeThreadSession {
         }
 
         if input.host_initiated && !self.server.has_exited() {
-            // Abort the parent FIRST so it cannot spawn a new child while the adapter reads the tree (§4.5 teardown ordering).
+            // Abort the parent FIRST so it cannot spawn a new child while the adapter reads the tree (teardown ordering).
             let _ = self.abort_session(1_000, None).await;
             self.abort_descendants(None).await;
         }
@@ -2189,8 +2189,8 @@ impl OpenCodeThreadSession {
         Ok(to_thread_snapshot(thread_id, &self.list_messages(&session_id).await?))
     }
 
-    /// §4.5 "Rollback forks, deliberately not `session.revert`": native revert also rewrites workspace files, and this design keeps file restore out
-    /// of a revert (§5.5). The fork is verified to have kept exactly the expected message count and errors otherwise, then the ruleset is re-applied
+    /// Native revert also rewrites workspace files, and this design keeps file restore out
+    /// of a revert. The fork is verified to have kept exactly the expected message count and errors otherwise, then the ruleset is re-applied
     /// and a new cursor minted.
     ///
     /// With `target` the cut starts at the turn the host NAMED and `num_turns` is not consulted. Every turn id the fold holds for this adapter is an
@@ -2335,7 +2335,7 @@ impl OpenCodeThreadSession {
         self.forked_message_ids.replace(carried);
     }
 
-    /// Thread lineage (spec 2026-10-14 §6): what another thread's fork of this one needs: the upstream session the thread points at now, and a fold
+    /// Thread lineage: what another thread's fork of this one needs: the upstream session the thread points at now, and a fold
     /// turn id as this session's own rewinds re-minted it (`forked_message_ids`).
     pub fn fork_source(&self, turn_id: Option<&str>) -> OpenCodeForkSource {
         let forked = self.forked_message_ids.borrow();
@@ -2445,7 +2445,7 @@ fn push_message(items: &mut Vec<Value>, entry: &OpenCodeMessageWithParts) {
     items.extend(entry.parts.iter().cloned());
 }
 
-/// `GET /session/:id/message` → the §4.1 snapshot.
+/// `GET /session/:id/message` → the snapshot.
 ///
 /// A **turn is keyed on the assistant message**, because that is the unit `rollback_thread`'s count path counts: `num_turns` means exchanges, and
 /// keying on every message would make `rollback(2)` remove one exchange instead of two. (An exchange that ran tools still spans several assistant

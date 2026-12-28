@@ -1,5 +1,5 @@
 /**
- * Knowledge Graph — the graphs on disk (multiple graphs spec, "Storage"): the knowledge base from
+ * Knowledge Graph — the graphs on disk: the knowledge base from
  * before graphs becomes the root graph where it is, every graph directory describes itself, a lost
  * record never hides a graph nor opens a private one, and deleting a graph removes that graph only.
  */
@@ -239,7 +239,7 @@ test("an import is refused at the most graphs the plugin keeps, and what an impo
 });
 
 // ---------------------------------------------------------------------------
-// Lineage and updates of a copy (update-from-file spec)
+// Lineage and updates of a copy
 // ---------------------------------------------------------------------------
 
 const LINEAGE = /^kl_[a-z2-7]{16}$/;

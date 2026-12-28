@@ -1,4 +1,4 @@
-// Automated workflows — the one error type every workflow route answers with (spec §8.1).
+// Automated workflows — the one error type every workflow route answers with.
 //
 // A `WorkflowError` carries its HTTP status, a stable machine code (`WorkflowErrorCode`) and a
 // message for people; `INVALID_WORKFLOW` also carries the validation problems. The routes turn it

@@ -8,7 +8,7 @@
 //! deploy's drain-restart that landed there killed the CLI before it woke: the result was never delivered and the chat sat waiting until
 //! the user typed "continue". So the host holds such an end as a pending wake (`ThreadHead::pending_wake`, on `meta.json`): the drain
 //! waits on it, bounded (`/health` `pendingWakes`), and a host that stops anyway (the bound reached, a crash, a reboot) leaves it for the
-//! next host, which hands the agent the results itself under the §3.3 continuation rules.
+//! next host, which hands the agent the results itself under the continuation rules.
 //!
 //! Pure functions only; the orchestrator owns the state and its writes.
 use super::continuation_prompt::{
@@ -197,7 +197,7 @@ pub fn wake_prompt(wake: &PendingWake, stopped: &[Rc<RuntimeSubagent>]) -> Strin
     if more > 0 {
         lines.extend([String::new(), format!("{more} more background task(s) finished as well; check their output.")]);
     }
-    // What the restart stopped, and what to do about it, in the words of every other continue prompt (spec 2026-11-01 R8).
+    // What the restart stopped, and what to do about it, in the words of every other continue prompt.
     let work: Vec<ContinuationStoppedWork> = stopped
         .iter()
         .map(|row| ContinuationStoppedWork {
@@ -219,10 +219,10 @@ const WAKE_PROMPT_OPENINGS: [&str; 2] = [
     "While the agent host restarted, background tasks you started finished, and their completion notifications may not have reached you. Their results:",
 ];
 
-/// Whether a prompt is one Orquester sent on its own (the continuation after a restart, §3.3; a [`wake_prompt`]; or the daemon's
+/// Whether a prompt is one Orquester sent on its own (the continuation after a restart; a [`wake_prompt`]; or the daemon's
 /// usage-limit continue), never one the user wrote. Live, the host's are no message row; a history projection that finds one in the
 /// provider's transcript must not replay it as the user's. This build's texts and the ones older builds sent (all three once ended in, or
-/// were, the bare `CONTINUATION_PROMPT`), which old transcripts hold (spec 2026-11-01 R10).
+/// were, the bare `CONTINUATION_PROMPT`), which old transcripts hold.
 pub fn is_host_restart_prompt(text: &str) -> bool {
     let trimmed = str16::trim(text);
     is_continuation_prompt(trimmed)

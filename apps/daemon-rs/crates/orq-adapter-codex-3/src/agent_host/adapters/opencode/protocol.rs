@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/protocol.ts
 //!
-//! Agent host: OpenCode wire shapes (spec §4.5 OpenCode).
+//! Agent host: OpenCode wire shapes.
 //!
-//! Hand-written from the server's own `GET /doc` (`apps/daemon/test/fixtures/opencode/openapi.json`) and from the real frames in
+//! Hand-written from the server's own OpenAPI document (`GET /doc`) and from the real frames in
 //! `apps/daemon/test/fixtures/opencode/*.ndjson`, captured from **opencode 1.18.5**.
 //!
 //! These are decode-tolerant *views*, not a generated mirror: a field the adapter does not read is left off (or kept in `extra`
 //! where a caller looks further), and a field of the wrong shape reads as absent, so reading one never fails on it. The guards
-//! ([`as_raw_event`], [`as_handled_event`]) are what let an unknown frame reach the §10 fallback (surface + `runtime.warning`). A
+//! ([`as_raw_event`], [`as_handled_event`]) are what let an unknown frame reach the fallback (surface + `runtime.warning`). A
 //! row that carries a frame, or a part, carries the raw `Value` it came as.
 use rt::serde_ext::{lenient, lenient_vec};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-/// The frames the adapter genuinely maps (§4.2/§10): the members of [`OpenCodeHandledEvent`].
+/// The frames the adapter genuinely maps: the members of [`OpenCodeHandledEvent`].
 const HANDLED_EVENT_TYPES: [&str; 19] = [
     "session.created",
     "session.updated",
@@ -619,7 +619,7 @@ pub fn is_handled_event_type(r#type: &str) -> bool {
 }
 
 /// Structural narrowing for the frames the demux maps. Deliberately shallow: this proves the fields the demux needs exist, nothing
-/// more. A frame whose type is handled but whose shape is wrong is `None`, and falls through to the §10 warning.
+/// more. A frame whose type is handled but whose shape is wrong is `None`, and falls through to the warning.
 pub fn as_handled_event(raw: &OpenCodeRawEvent) -> Option<OpenCodeHandledEvent> {
     let p = raw.properties.as_ref()?.as_object()?;
     let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -740,7 +740,7 @@ pub fn event_session_id(raw: &OpenCodeRawEvent) -> Option<&str> {
     text(properties.get("sessionID")).or_else(|| text(properties.get("info")?.get("id")))
 }
 
-/// Request events are the only child-session frames T3 lets through (§4.5).
+/// Request events are the only child-session frames T3 lets through.
 pub fn is_request_event_type(r#type: &str) -> bool {
     matches!(r#type, "permission.asked" | "permission.replied" | "question.asked" | "question.replied" | "question.rejected")
 }

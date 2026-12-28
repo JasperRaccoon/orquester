@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/plan.ts
 //!
-//! Grok adapter: plan mode and proposed plans (spec §4.5 Grok, §7.3's plan row). Ported from T3 Code (MIT):
+//! Grok adapter: plan mode and proposed plans. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/acp/XAiAcpExtension.ts:269-408` and `apps/server/src/provider/Layers/GrokAdapter.ts:233-272`.
 //!
 //! CLI 1.0.34 **declares** plan mode on every tool call (`"_meta":{"x.ai/tool":{"name":"enter_plan_mode","kind":"enter_plan",…}}`,
@@ -56,8 +56,8 @@ fn plan_session_prefixes(host: &PlanPathHost) -> IndexSet<String> {
         prefixes.insert(if nested { format!("{normalized}/.grok/sessions/") } else { format!("{normalized}/sessions/") });
     };
     let env = |name: &str| host.env.get(name).map(String::as_str);
-    // The managed account home, which is what §3.1 binds. Both layouts are accepted because `GROK_HOME` may point at either a
-    // `.grok` dir or its parent depending on how the account was created.
+    // The managed account home, which is what the process binds. Both layouts are accepted because `GROK_HOME` may point at
+    // either a `.grok` dir or its parent depending on how the account was created.
     add(env("GROK_HOME"), false);
     add(env("GROK_HOME"), true);
     add(env("HOME"), true);

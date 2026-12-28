@@ -274,9 +274,9 @@ pub static WORKFLOW_FAILURE_GUIDE: LazyLock<Vec<WorkflowGuideItem>> = LazyLock::
     ]
 });
 
-// Loop edges (spec 2026-11-10 §7)
+// Loop edges
 
-/// What happens when a loop edge is taken at its limit, in words (the loop-limit gate, §7.2).
+/// What happens when a loop edge is taken at its limit, in words (the loop-limit gate).
 pub const WORKFLOW_LOOP_LIMIT_TEXT: &str = "A loop edge taken after `maxLoops` loops opens a loop-limit gate on its source for the person (a gate like any other, source `loop_limit`): `allow` raises that edge's limit by one for this run and loops; `stop`, or no decision in 7 days, fails the source with `loop_limit`, so its `error` connection runs, else the run fails.";
 
 /// How loop edges behave: the facts the MCP's authoring guide and the editor's help share.

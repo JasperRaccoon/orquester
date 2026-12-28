@@ -1,8 +1,8 @@
 /**
- * Filling an Agent Profile (agent profiles spec §4.5, §5.1, §5.2): the
- * dialogs behind the editor's quick actions — Import from Global, Git, .zip /
- * .md, Copy from profile — the Plugins tab's "Add plugin", and the library's
- * "Import profile from file".
+ * Filling an Agent Profile: the dialogs behind the
+ * editor's quick actions — Import from Global, Git, .zip
+ * / .md, Copy from profile — the Plugins tab's "Add
+ * plugin", and the library's "Import profile from file".
  *
  * They reuse the Agent config editor's frame, shell, fields, scan checklist
  * and progress (`agent-profile/editor/*`). Every import carries the profile's

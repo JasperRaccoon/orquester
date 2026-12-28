@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/host-env.ts
 //!
-//! Pure builders for a desktop's on-disk layout, its host script arguments and its apps' environment (desktop spec §5.3, §5.5). No I/O here.
+//! Pure builders for a desktop's on-disk layout, its host script arguments and its apps' environment. No I/O here.
 use orq_api_5::api_pkg::DESKTOP_ENV_KEY_PATTERN;
 use orq_config_3::config_pkg::DesktopSize;
 use rt::env::Env;
@@ -45,7 +45,7 @@ pub fn fallback_socket_dir(dir: &str, desktop_id: &str, host: &FallbackSocketHos
     Some(path::join(&[&host.tmp_dir, &format!("orqd-{}-{desktop_id}", host.uid)]))
 }
 
-/// Every path of one desktop (§5.3). Sockets live in `socket_dir` when the fallback is used.
+/// Every path of one desktop. Sockets live in `socket_dir` when the fallback is used.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DesktopLayout {
     pub dir: String,
@@ -147,7 +147,7 @@ pub struct AppEnvOptions {
     pub user: Env,
 }
 
-/// An app's full environment (§5.5): the scrubbed session base, the desktop's display/audio/bus wiring, the GL rules, then the user's
+/// An app's full environment: the scrubbed session base, the desktop's display/audio/bus wiring, the GL rules, then the user's
 /// variables last so an app can override anything (`LP_NUM_THREADS` included). `WAYLAND_DISPLAY` is dropped so toolkits pick X11.
 pub fn build_app_env(options: &AppEnvOptions) -> Env {
     let mut env: Env = options.base.iter().filter(|(key, _)| !scrubbed(key)).map(|(key, value)| (key.clone(), value.clone())).collect();

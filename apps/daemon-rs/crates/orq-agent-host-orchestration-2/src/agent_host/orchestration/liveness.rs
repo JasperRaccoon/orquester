@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/liveness.ts
 //!
-//! Agent host: the background-liveness registry (spec §3.1, §6.4).
+//! Agent host: the background-liveness registry.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/orchestration/ThreadBackgroundLiveness.ts`.
 //!

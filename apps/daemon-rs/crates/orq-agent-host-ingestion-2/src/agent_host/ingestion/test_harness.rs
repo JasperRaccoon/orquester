@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/test-harness.ts
 //!
-//! Deterministic seams for the ingestion tests (§9: wait on events, never on sleeps). Nothing here is used at runtime: it exists so every
+//! Deterministic seams for the ingestion tests (wait on events, never on sleeps). Nothing here is used at runtime: it exists so every
 //! batching threshold, every coalescing window and every flush point is asserted against controlled timestamps and a paused clock.
 use super::IngestionSink;
 use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, LiveBackgroundTask, LivenessRegistry, TaskLivenessProbe};

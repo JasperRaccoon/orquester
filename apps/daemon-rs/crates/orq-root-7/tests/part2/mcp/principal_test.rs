@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/principal.test.ts
 //!
-//! The principal plumbing (unified MCP design 2026-10-15; `principal.rs` of the API crate): the token rules (at least 128 bits, single use, 30
+//! The principal plumbing (`principal.rs` of the API crate): the token rules (at least 128 bits, single use, 30
 //! s, released by the minter), the hook on BOTH apps (no header = user; a bad token = 401, never user; the header never reaches a route), the
 //! in-process client minting per request, the external `/mcp` transport's `external {credentialId}`, and the remote stripping of socket-trusted
 //! fields.

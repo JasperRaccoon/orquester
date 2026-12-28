@@ -1,6 +1,6 @@
 /**
  * Codex adapter — a collab child's own calls are its rows: items, output and
- * all (plan `2026-09-24-follow-ups-adapters-output-composer-history`, Task 3).
+ * all.
  *
  * A child's `item/*` used to become only the roster's `task.progress` tick and
  * its `outputDelta`s were dropped as chatter, so a Codex drill-in showed
@@ -170,7 +170,7 @@ function payloadOf(draft: RuntimeEventDraft | undefined): Record<string, unknown
   return draft.payload as unknown as Record<string, unknown>;
 }
 
-describe("a collab child's calls are its own rows (Task 3)", () => {
+describe("a collab child's calls are its own rows", () => {
   it("a child's command is item.started, its output chunks and item.completed — owned by the child, under a namespaced id", () => {
     const n = make();
     turnStarted(n, PARENT, PARENT_TURN);
@@ -243,7 +243,7 @@ describe("a collab child's calls are its own rows (Task 3)", () => {
     const firstId = first.find((draft) => draft.type === "item.started")!.itemId;
     assert.equal(typeof firstId, "string");
 
-    // The parent's turn settles while the child works on (§3.1: background
+    // The parent's turn settles while the child works on (background
     // work outlives the turn): it closes the parent's calls, not the child's.
     const settled = turnCompleted(n, PARENT, PARENT_TURN);
     assert.equal(
@@ -410,7 +410,7 @@ describe("a collab child's calls are its own rows (Task 3)", () => {
   });
 });
 
-describe("a child's call through ingestion and the fold (Task 3)", () => {
+describe("a child's call through ingestion and the fold", () => {
   it("a child's roster row keeps its launch's name through every tick, and carries its own usage", async () => {
     // Every tick used to put what the child was doing in `description`, which
     // ingestion makes the row's title: the roster read "agent <thread id>",

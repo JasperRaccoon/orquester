@@ -1,6 +1,6 @@
 /**
- * Claude adapter — tool classification and one-line summaries (spec §4.2,
- * §4.3).
+ * Claude adapter — tool classification
+ * and one-line summaries.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts`
@@ -71,7 +71,7 @@ function readToolImagePath(
 
 /**
  * Tool name (plus its input, where the input decides) → the closed
- * `CanonicalItemType` of §4.2.
+ * `CanonicalItemType`.
  *
  * *differs from T3:* the step-list tools, `ToolSearch` and an MCP tool's
  * `mcp__` prefix get explicit arms ahead of the substring ladder. T3's ladder
@@ -152,7 +152,7 @@ function isReadOnlyToolName(toolName: string): boolean {
 }
 
 /**
- * The canonical request type an approval card is filed under (§4.3). There is
+ * The canonical request type an approval card is filed under. There is
  * no plan-exit kind: `ExitPlanMode` never reaches here because it is answered
  * before any approval logic, and an MCP tool lands on `permission_approval`.
  */

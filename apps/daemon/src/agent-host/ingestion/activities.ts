@@ -1,11 +1,11 @@
 // Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts:400-1012
 /**
  * The pure half of ingestion: one {@link RuntimeEvent} in, zero or more
- * {@link ThreadActivityItem} rows out (spec §5.1 "Ingestion rules").
+ * {@link ThreadActivityItem} rows out.
  *
- * Nothing here touches state, time or the sink, so every rule in §5.1 is one
- * table-driven test case. The stateful half — message buffering, segmenting,
- * session status, coalescing — lives in `index.ts`.
+ * Nothing here touches state, time or the sink, so every ingestion rule is
+ * one table-driven test case. The stateful half — message buffering,
+ * segmenting, session status, coalescing — lives in `index.ts`.
  *
  * The rules enforced here, once, so no adapter decides them:
  * - `request.opened` / `request.resolved` become `approval.requested` /
@@ -27,13 +27,13 @@
  * - an agent's launch prompt rides its `task.started` row verbatim, bounded
  *   at rest by `TASK_PROMPT_MAX_CHARS` alone — never by the 180-character
  *   detail cap, which makes a preview, where the drill-in shows the prompt
- *   itself (§7.6);
+ *   itself;
  * - `thread.goal.updated` becomes one `goal.updated` row carrying its payload
  *   verbatim — a hidden `progress` tick under one stable id per thread,
- *   replaced in place — and a goal event replayed from history becomes none
- *   (goals §4.3);
+ *   replaced in place — and a goal event
+ *   replayed from history becomes none;
  * - `auth.status` and `account.rate-limits.updated` are not thread facts and
- *   produce nothing (§6.3 updates the provider snapshot instead).
+ *   produce nothing (updates the provider snapshot instead).
  */
 
 import {
@@ -63,12 +63,12 @@ import {
 import { truncateDetail } from "./text-boundary.ts";
 
 /**
- * Rewrite a provider's native request type to the canonical approval kind
- * (§5.1). Deliberately NOT `requestKindFromRequestType` from
+ * Rewrite a provider's native request type to the canonical approval kind.
+ * Deliberately NOT `requestKindFromRequestType` from
  * `@orquester/api/agent-chat`: that one is the *client-side* reader, which
  * additionally folds `dynamic_tool_call` into `command` so older rows
- * classify. At ingestion T3 keeps `dynamic_tool_call` unmapped, and the spec's
- * rewrite list does too.
+ * classify. At ingestion T3 keeps `dynamic_tool_call` unmapped, and
+ * so does this table.
  *
  * *T3: `ProviderRuntimeIngestion.ts:400-419` vs
  * `packages/client-runtime/src/pendingRequests.ts:48-65`.*
@@ -114,7 +114,7 @@ function approvalSummary(requestKind: ProviderRequestKind | undefined): string {
 /**
  * The optional `TaskAgentLinkage` bundle, copied onto every task row so a
  * client fold can rebuild an agent whose `task.started` row aged out of
- * activity retention (§4.2). `agentKind` is stamped here and ONLY here:
+ * activity retention. `agentKind` is stamped here and ONLY here:
  * persisted rows are self-describing and clients trust the stamp instead of
  * re-deriving agent-vs-background from task-type denylists.
  */
@@ -159,7 +159,7 @@ export function taskLinkageActivityFields(
 }
 
 /**
- * An agent's launch prompt as its `task.started` row keeps it (§7.6): the
+ * An agent's launch prompt as its `task.started` row keeps it: the
  * provider's text as it came, whole up to {@link TASK_PROMPT_MAX_CHARS}, and
  * past it the head — one unit shorter when the cut would keep the high half of
  * a surrogate pair, which is no character — marked `promptTruncated`. A blank
@@ -192,7 +192,7 @@ interface ActivityInit {
 }
 
 /**
- * The structured account failure a warning or error names (workflows §5.4),
+ * The structured account failure a warning or error names,
  * carried onto the activity verbatim so the workflow engine reads it off the
  * thread instead of matching message text. Optional and additive: a payload
  * without them is exactly the row it always was, and the fold copies an
@@ -247,8 +247,8 @@ function withdrawnRequestActivity(
 
 /**
  * Item-lifecycle rows share one payload shape. `toolUseId` is the runtime item
- * id and is **stable across a call's whole lifecycle** — it is what the §7.3
- * resolver groups on and what the §5.6 coalescer keys on.
+ * id and is **stable across a call's whole lifecycle** — it is what the
+ * resolver groups on and what the coalescer keys on.
  */
 function toolLifecyclePayload(
   event: Extract<RuntimeEvent, { type: "item.started" | "item.updated" | "item.completed" }>,
@@ -256,7 +256,7 @@ function toolLifecyclePayload(
 ): Record<string, unknown> {
   const p = event.payload;
   // A call to one of the host's own session tools carries the provenance
-  // marker `data.sessionTool` (design 2026-10-14 §1.5) — persisted, and the
+  // marker `data.sessionTool` — persisted, and the
   // only thing slimming and the UI trust. Its result is persisted without
   // image bytes or other blobs (an `html_preview` screenshot would otherwise
   // land whole in `events.ndjson`, as every provider records the result).
@@ -292,7 +292,7 @@ export function runtimeEventToActivities(
   event: RuntimeEvent,
   options: {
     readonly taskTitle?: string;
-    /** The host's registered session-tool names (design 2026-10-14 §1.5); absent = none. */
+    /** The host's registered session-tool names; absent = none. */
     readonly sessionToolNames?: ReadonlySet<string>;
   } = {}
 ): ThreadActivityItem[] {
@@ -619,7 +619,7 @@ export function runtimeEventToActivities(
       const title =
         description.trim().length > 0 ? { title: truncateDetail(description, 120) } : {};
       // T3 gates this on `typedUsage`, a field it carries beside `usage`; our
-      // §4.2 payload has one `usage`, so the same intent reads: always a
+      // payload has one `usage`, so the same intent reads: always a
       // progress row when there is no usage at all, and a progress row beside
       // the usage row whenever the tick also carries real progress content. A
       // usage-only tick produces the usage row alone, which is what stops it
@@ -793,7 +793,7 @@ export function runtimeEventToActivities(
               tone: "info",
               activityKind: "context-compaction",
               // differs from T3, which bakes the token counts into the label
-              // server-side: §7.3 formats them client-side from these fields.
+              // server-side: here they are formatted client-side from these fields.
               summary: "Context compacted",
               payload: {
                 state: event.payload.state,
@@ -801,7 +801,7 @@ export function runtimeEventToActivities(
                 ...(afterTokens !== undefined ? { afterTokens } : {}),
                 // NOT truncated here, unlike a task's summary: this is the
                 // agent's whole memory of everything the compaction dropped,
-                // and the only copy of it. §5.6's wire cap still applies on
+                // and the only copy of it. The wire cap still applies on
                 // the way out, and `GET …/items/:itemId` serves the rest.
                 ...(summary !== undefined ? { summary } : {}),
                 ...requestId
@@ -830,9 +830,9 @@ export function runtimeEventToActivities(
     }
 
     case "thread.goal.updated": {
-      // Never projected from history (goals §4.3): a replayed goal is the
+      // Never projected from history: a replayed goal is the
       // past, and the fold would take it for the provider's current state.
-      // The adapters already hold replayed goals back (goals §6); this is the
+      // The adapters already hold replayed goals back; this is the
       // second guard.
       if (isHistoricalRuntimeEvent(event)) {
         return [];
@@ -883,7 +883,7 @@ export function runtimeEventToActivities(
       if (!isToolLifecycleItemType(event.payload.itemType)) {
         return [];
       }
-      // The caller slims this row BEFORE persisting it (§5.6): a streaming
+      // The caller slims this row BEFORE persisting it: a streaming
       // update's `data` carries the whole tool output accumulated so far and a
       // new row is written per chunk, so persisting it verbatim writes O(N²)
       // bytes for one tool call. `item.completed` still persists in full.
@@ -934,7 +934,7 @@ export function runtimeEventToActivities(
     // Messages, session/turn lifecycle, buffered streams and the two account
     // events produce no activity row of their own. They are handled by the
     // stateful half (`index.ts`) or, for `auth.status` /
-    // `account.rate-limits.updated`, by the provider snapshot (§6.3) — they
+    // `account.rate-limits.updated`, by the provider snapshot — they
     // are not thread facts.
     case "session.started":
     case "session.state.changed":
@@ -953,7 +953,7 @@ export function runtimeEventToActivities(
       return [];
 
     default: {
-      // §10: an unknown frame is surfaced, never dropped by a catch-all.
+      // An unknown frame is surfaced, never dropped by a catch-all.
       const exhaustive: never = event;
       void exhaustive;
       return [];

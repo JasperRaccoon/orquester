@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/web/src/pendingUserInput.ts
 /**
- * The question card's answer model (spec §7.5).
+ * The question card's answer model.
  *
  * One draft per question, resolved into the `answers` map `/answer` takes. The
  * rules that are not obvious:
@@ -319,7 +319,7 @@ export interface QuestionShortcutInput {
  * The 1–9 shortcut: which option (0-based) a keydown picks, or `null`.
  *
  * An answer cannot be taken back, so every doubt is a `null`. A hidden tab's
- * card stays mounted (Q2-2), a digit typed into a field is text, and a chord
+ * card stays mounted, a digit typed into a field is text, and a chord
  * with a modifier is somebody else's. **An open layer keeps the key** — the
  * one rule the chat's Escape follows too: while a modal, a sheet, a menu or a
  * popover is up, keys that would act on the chat behind it stand down. Focus

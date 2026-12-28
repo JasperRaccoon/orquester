@@ -1,5 +1,5 @@
 /**
- * The provider registry: every `BoxProviderAdapter` by id (spec §11). The adapters live in
+ * The provider registry: every `BoxProviderAdapter` by id. The adapters live in
  * `vm-providers.ts` (`VM_PROVIDER_ADAPTERS`), `gpu-providers.ts` (`GPU_PROVIDER_ADAPTERS`),
  * `blacksmith.ts` (`BLACKSMITH_ADAPTER`) and `byo.ts` (the owner's own machines); {@link BOX_PROVIDERS}
  * is the daemon's registry of all of them.

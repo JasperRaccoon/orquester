@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/watches.ts
 //!
-//! The standing config watches of project boxes (spec §8.3): a box's agent config stays equal to the host's for as long as the box lives,
+//! The standing config watches of project boxes: a box's agent config stays equal to the host's for as long as the box lives,
 //! not only at a CLI launch or a turn end. Every scope a box was synced with (each managed account home at setup, each chat's account home
 //! plus its Agent Profile's prepared dir at launch) is kept under `BoxConfigSync::watch`: host edits reach the box within the sync's
 //! debounce, box edits become change sets, and every reconnect runs a full pass, until the box is destroyed or the plugin is turned off.

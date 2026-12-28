@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/tooling/install.ts
 //!
-//! Installing one verified tooling archive inside a box, over its `BoxConnection` only (spec §10): the same stage → verify → extract →
+//! Installing one verified tooling archive inside a box, over its `BoxConnection` only: the same stage → verify → extract →
 //! smoke-test → rename steps as the host installer (`plugins/ts_rust/installer.rs`).
 //!
 //! ```text

@@ -1,6 +1,6 @@
 //! Port of packages/api/src/knowledge.ts
 //!
-//! Knowledge Graph: the built-in "Knowledge Graph" plugin (spec docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md).
+//! Knowledge Graph: the built-in "Knowledge Graph" plugin.
 //!
 //! One server-wide knowledge base of **entries** (saved posts, threads, articles, notes), labelled with **collections**. myKG extracts
 //! **concepts** and the edges between them from the entries; the daemon serves search and traversal itself, scoped to the collections
@@ -101,7 +101,7 @@ rt::string_enum! {
 pub const KNOWLEDGE_COLORS: &[KnowledgeColor] = KnowledgeColor::ALL;
 default_is!(KnowledgeColor::Chart1);
 
-// Graphs (docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md)
+// Graphs
 
 pub const KNOWLEDGE_GRAPHS_MAX: usize = 20;
 pub const KNOWLEDGE_GRAPH_NAME_MAX: usize = 60;
@@ -233,7 +233,7 @@ pub struct UpdateKnowledgeGraphRequest {
     pub global_chats: Option<bool>,
 }
 
-/// A graph file's name ends with this (docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md).
+/// A graph file's name ends with this.
 pub const KNOWLEDGE_GRAPH_FILE_SUFFIX: &str = ".orquester-graph.zip";
 
 /// The file name a graph is exported under: its name without the characters a file system refuses, then the suffix.
@@ -264,7 +264,7 @@ pub struct ImportKnowledgeGraphResponse {
     pub imported: KnowledgeGraphImported,
 }
 
-// Updating a copy from a newer graph file (docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md)
+// Updating a copy from a newer graph file
 
 /// The query flag a client sends on `knowledge_routes::GRAPH_IMPORT` when it can show an update: a file whose graph is a copy here then
 /// answers 200 [`KnowledgeGraphUpdateOffer`] instead of the 409 `KNOWLEDGE_GRAPH_EXISTS` an older client gets.
@@ -942,7 +942,7 @@ pub struct KnowledgeSaveResult {
     /// wait. Absent from an older daemon.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub similar: Option<Vec<KnowledgeSaveSimilar>>,
-    /// The similarity cluster a `saved` entry joins, by its nearest embedded neighbours (phase 2 spec, "Novelty"); null when none or not
+    /// The similarity cluster a `saved` entry joins, by its nearest embedded neighbours; null when none or not
     /// embedded within the save's wait. Absent from an older daemon.
     #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub cluster: Option<Option<KnowledgeClusterRef>>,
@@ -1099,7 +1099,7 @@ pub struct KnowledgeConceptDetail {
     pub entries: Vec<KnowledgeEntrySummary>,
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub neighbors: Vec<KnowledgeConceptNeighbor>,
-    /// Concepts merged into this one as duplicates (phase 2 spec, "Concept merges"). Absent from an older daemon.
+    /// Concepts merged into this one as duplicates. Absent from an older daemon.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub merged_from: Option<Vec<KnowledgeConceptRef>>,
     /// Other concepts of the same type close in meaning but below the merge bar, closest first, up to 5. Absent from an older daemon.
@@ -1109,11 +1109,11 @@ pub struct KnowledgeConceptDetail {
     /// its entries" marks these. Absent from an older daemon.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub entry_ids: Option<Vec<String>>,
-    /// A neutral summary written from every visible entry behind the concept (quality round 4): what the concept is, and each entry's own
+    /// A neutral summary written from every visible entry behind the concept: what the concept is, and each entry's own
     /// position on it, attributed. Absent from an older daemon, for a concept with one entry, or before it is written.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub summary: Option<KnowledgeConceptSummary>,
-    /// The concept family this concept belongs to (quality round 5): concepts of one type that answer the same question in different ways
+    /// The concept family this concept belongs to: concepts of one type that answer the same question in different ways
     /// ("Warm up for 48 hours", "… 5-7 days"), with one neutral summary of every member's positions. Absent from an older daemon or for a
     /// concept with no family.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
@@ -1166,7 +1166,7 @@ rt::string_enum! {
     pub enum KnowledgeConceptMergeSource { Checked = "checked" }
 }
 
-/// One automatic concept merge (phase 2 spec, "Concept merges").
+/// One automatic concept merge.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptMerge {
@@ -1197,7 +1197,7 @@ pub struct KnowledgeConceptMergesResponse {
 }
 
 rt::string_enum! {
-    /// Who found that two entries disagree (phase 2 spec, "Contradictions").
+    /// Who found that two entries disagree.
     pub enum KnowledgeContradictionSource {
         /// A concept of one contradicts a concept of the other in the concept graph.
         Graph = "graph",
@@ -1217,7 +1217,7 @@ pub struct KnowledgeConceptPair {
     pub to: KnowledgeConceptRef,
 }
 
-/// Why another entry is shown next to this one (labelled in the UI, spec "Similar entries").
+/// Why another entry is shown next to this one (labelled in the UI).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum KnowledgeRelatedReason {
@@ -1232,7 +1232,7 @@ pub enum KnowledgeRelatedReason {
         concepts: Vec<KnowledgeConceptRef>,
         #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
         shared: i64,
-        /// Those of them that few entries have (phase 2 spec, "Hybrid similarity"); absent from an older daemon.
+        /// Those of them that few entries have; absent from an older daemon.
         #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
         distinctive: Option<Vec<KnowledgeConceptRef>>,
     },
@@ -1276,14 +1276,14 @@ pub struct KnowledgeEntryDetail {
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub related: Vec<KnowledgeEntrySummary>,
     /// Visible entries related by meaning, shared concepts or author, best first, each with its reasons (up to 8). Absent from a daemon that
-    /// predates the retrieval spec.
+    /// predates hybrid retrieval.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub similar: Option<Vec<KnowledgeSimilarEntry>>,
     /// Visible entries so close in meaning they may be the same content (similarity ≥ the model's `duplicate` threshold), closest first, up to
     /// 3. Absent from an older daemon.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub possible_duplicates: Option<Vec<KnowledgeSimilarEntry>>,
-    /// What this entry adds (phase 2 spec, "Novelty"): its concepts no other visible entry has, and the similarity cluster it sits in. Absent
+    /// What this entry adds: its concepts no other visible entry has, and the similarity cluster it sits in. Absent
     /// from an older daemon, or before the entry has vectors.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub novelty: Option<KnowledgeNovelty>,
@@ -1298,7 +1298,7 @@ pub struct KnowledgeEntryDetail {
     pub citation: String,
 }
 
-/// One entry an entry disagrees with (phase 2 spec, "Contradictions").
+/// One entry an entry disagrees with.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeDisagreement {
@@ -1424,7 +1424,7 @@ rt::string_enum! {
     pub enum KnowledgeMatchSignal { Keyword = "keyword", Meaning = "meaning", Concept = "concept", Similar = "similar" }
 }
 rt::string_enum! {
-    /// How strong a hit is, from the model's thresholds and keyword coverage (spec "Match bands").
+    /// How strong a hit is, from the model's thresholds and keyword coverage.
     pub enum KnowledgeMatchBand { Strong = "strong", Good = "good", Weak = "weak" }
 }
 default_is!(KnowledgeMatchBand::Weak);
@@ -1470,7 +1470,7 @@ pub struct KnowledgeEntryHit {
     pub score: f64,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry: KnowledgeEntrySummary,
-    /// Absent from a daemon that predates the retrieval spec.
+    /// Absent from a daemon that predates hybrid retrieval.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub r#match: Option<KnowledgeEntryMatch>,
 }
@@ -1588,7 +1588,7 @@ pub struct KnowledgeFacetsResponse {
     pub total: i64,
 }
 
-// Similarity graph (spec "Similarity layer")
+// Similarity graph
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1642,10 +1642,10 @@ pub struct KnowledgeSimilarityEdge {
     /// Part of the maximum spanning forest (keeps every component connected); the rest are k-NN edges.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tree: bool,
-    /// Concepts the two entries share (phase 2 spec, "Hybrid similarity"). Absent from an older daemon.
+    /// Concepts the two entries share. Absent from an older daemon.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub shared_concepts: Option<i64>,
-    /// True when the two entries contradict each other (phase 2 spec, "Contradictions"). Absent from an older daemon.
+    /// True when the two entries contradict each other. Absent from an older daemon.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub contradicts: Option<bool>,
 }
@@ -1661,7 +1661,7 @@ pub struct KnowledgeSimilarityCluster {
     /// Its most distinctive topic concept (never a person or organization), else its most distinctive title words; null for singletons.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub label: Option<String>,
-    /// Its most distinctive concepts, best first, up to 5 (phase 2 spec, "Cross navigation"). Absent from an older daemon.
+    /// Its most distinctive concepts, best first, up to 5. Absent from an older daemon.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub concepts: Option<Vec<KnowledgeConceptRef>>,
 }
@@ -1693,7 +1693,7 @@ pub struct KnowledgeSimilarityGraphResponse {
     pub totals: KnowledgeSimilarityGraphTotals,
 }
 
-// Insights (phase 2 spec, "Insights")
+// Insights
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -2021,10 +2021,10 @@ pub struct KnowledgeStatus {
     /// nothing gets embedded). Absent from a daemon that predates it.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub embedding_model_ready: Option<bool>,
-    /// Automatic concept merges in effect (phase 2 spec). Absent from an older daemon.
+    /// Automatic concept merges in effect. Absent from an older daemon.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub concept_merges: Option<i64>,
-    /// Automatic re-linking (phase 2 spec, "Re-linking"): entries still to re-link with neighbour context or as link gaps; null when nothing is
+    /// Automatic re-linking: entries still to re-link with neighbour context or as link gaps; null when nothing is
     /// left. Absent from an older daemon.
     #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub relink: Option<Option<KnowledgeRelinkProgress>>,

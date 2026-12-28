@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/index.ts
 //!
-//! Agent host: the adapter registry (spec §3.2, §4.1). A static `id → AdapterFactory`, linked in: a surviving host never loads changed code after
-//! a deploy (§8).
+//! Agent host: the adapter registry. A static `id → AdapterFactory`, linked in: a surviving host never loads changed code after
+//! a deploy.
 use orq_adapter_antigravity_1::agent_host::adapters::antigravity::{create_antigravity_adapter, pending_antigravity_snapshot};
 use orq_adapter_claude_6::agent_host::adapters::claude::{create_claude_adapter, pending_claude_snapshot};
 use orq_adapter_codex_6::agent_host::adapters::codex::{create_codex_adapter, pending_codex_snapshot};
@@ -44,7 +44,7 @@ impl<T> std::ops::Index<AgentAdapterId> for AdapterRecord<T> {
 /// `checked_at` → the adapter's pending snapshot.
 pub type PendingSnapshotFn = fn(&str) -> ProviderSnapshot;
 
-/// The §3.2 PENDING snapshot per adapter, as a **module-level function** rather than a method: the snapshot registry seeds itself at construction,
+/// The PENDING snapshot per adapter, as a **module-level function** rather than a method: the snapshot registry seeds itself at construction,
 /// before any adapter has been acquired (adapters are built inside the host's `ready` promise, the registry before it). The adapter's own
 /// `pending_snapshot()` shares the implementation, so the two cannot drift.
 ///
@@ -62,7 +62,7 @@ pub static ADAPTER_PENDING_SNAPSHOTS: AdapterRecord<PendingSnapshotFn> = Adapter
 pub const ADAPTER_IDS: &[AgentAdapterId] =
     &[AgentAdapterId::Claude, AgentAdapterId::Codex, AgentAdapterId::Opencode, AgentAdapterId::Grok, AgentAdapterId::Antigravity];
 
-/// Per-adapter snapshot ceilings, for the probes the default auth window is too short for (E9); `None` takes the default. Data, not a branch at the
+/// Per-adapter snapshot ceilings, for the probes the default auth window is too short for; `None` takes the default. Data, not a branch at the
 /// call site: an adapter that needs a longer leash says so here and the registry reads it.
 ///
 /// OpenCode starts a per-project server. Antigravity's explicit catalog refresh asks the ACP server for each model's thinking levels.

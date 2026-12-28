@@ -1,1 +1,0 @@
-[{"title":"call anchor, open work, thread tools (references, provenance header, notices, exchanges, chips), and the open-work tests","modules":["src/api_pkg/agent_chat/call_anchor.rs","src/api_pkg/agent_chat/open_work.rs","src/api_pkg/agent_chat/thread_tools.rs","src/api_pkg/agent_chat/domain_events.rs"]}]

@@ -1,5 +1,5 @@
 /**
- * The resume cursor is structurally unloseable (spec §3.3, §4.1).
+ * The resume cursor is structurally unloseable.
  *
  * The regression these guard: a `thread.session-set` carrying
  * `{status:"ready", activeTurnId:null}` replaced the head's session block whole
@@ -72,14 +72,14 @@ async function threadWithACursor(
   return { store: first.store, threadId, first };
 }
 
-describe("the provider session binding (§3.3, §4.1)", () => {
+describe("the provider session binding", () => {
   it("a session-set that dropped the cursor still resumes — the binding carries it", async () => {
     const { store, threadId, first } = await threadWithACursor();
     await first.stop();
     stripCursorFromEventSourcedState(store, threadId);
     assert.equal(headOf(store, threadId).session.resumeCursor, undefined);
 
-    // A new host on the same store: lazy recovery (§4.1) starts the session.
+    // A new host on the same store: lazy recovery starts the session.
     const next = createTestHost({ store });
     await next.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "again" });
     await next.settle();
@@ -92,7 +92,7 @@ describe("the provider session binding (§3.3, §4.1)", () => {
     await next.stop();
   });
 
-  it("falls back to the head's cursor for a thread written before bindings existed (§8)", async () => {
+  it("falls back to the head's cursor for a thread written before bindings existed", async () => {
     const { store, threadId, first } = await threadWithACursor();
     await first.stop();
     // The head keeps its cursor; the binding file is what a rollback removes.

@@ -1,5 +1,5 @@
 /**
- * Android emulators on an owner's Apple Silicon Mac (tailnet machines spec §4.4 item 2): the
+ * Android emulators on an owner's Apple Silicon Mac: the
  * macOS side of `android-host.ts` (constants and pure functions; the Linux side is
  * `android-remote.ts`). The Mac runs arm64-v8a system images under Hypervisor.framework (`hvf`),
  * beside its iOS simulators (`host.ts`):

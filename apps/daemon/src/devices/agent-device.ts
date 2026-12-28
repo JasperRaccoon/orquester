@@ -1,5 +1,5 @@
 /**
- * Callstack's `agent-device` CLI, run by the daemon for one leased device (devices spec §4, §9).
+ * Callstack's `agent-device` CLI, run by the daemon for one leased device.
  *
  * Every call is `<command> <args…> --config <host config> --session orq-<hash> --platform …
  * --udid|--serial <device> --json <agent-device command> <its args>`:

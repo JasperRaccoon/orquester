@@ -1,5 +1,5 @@
 /**
- * Per-target plugin tooling (Ephemeral AI VMs spec §10): what a built-in
+ * Per-target plugin tooling: what a built-in
  * plugin that contributes per-session tooling declares for one target, so the
  * box tooling provisioner (`provisioner.ts`) can install it in any box. A
  * plugin implements {@link ToolingPlugin}; Better TS Typecheck's is

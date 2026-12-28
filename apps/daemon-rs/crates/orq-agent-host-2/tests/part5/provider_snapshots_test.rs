@@ -162,9 +162,9 @@ fn rate_limits(used_percent: i64) -> RuntimeEvent {
     }))
 }
 
-// provider snapshot registry (§3.2, §6.3)
+// provider snapshot registry
 
-/// "E9: the registry honours a probe's own ceiling"
+/// "the registry honours a probe's own ceiling"
 #[rt::test(paused)]
 async fn the_registry_honours_a_probes_own_ceiling() {
     let dir = temp_dir("provider-probe-ceiling-");
@@ -406,7 +406,7 @@ async fn ignores_an_unreadable_cache() {
     rig.finish().await;
 }
 
-// R8-M4: an auth.status error is written in the shape the toast reads
+// an auth.status error is written in the shape the toast reads
 
 fn auth_status(event_id: &str, created_at: &str, payload: Value) -> RuntimeEvent {
     runtime(json!({ "eventId": event_id, "threadId": "thread-1", "createdAt": created_at, "type": "auth.status", "payload": payload }))
@@ -445,7 +445,7 @@ async fn clears_back_to_ready_on_a_clean_auth_status() {
     rig.finish().await;
 }
 
-// §3.2: a fresh host never answers `GET /providers` with `[]`
+// a fresh host never answers `GET /providers` with `[]`
 //
 // The three layers, each pinned where it can fail on its own.
 //
@@ -605,7 +605,7 @@ async fn the_first_watchers_priming_is_a_no_op_after_the_boot_probe() {
     rig.finish().await;
 }
 
-// §3.2: a MOVED binary re-probes itself on the next read
+// a MOVED binary re-probes itself on the next read
 //
 // The owner incident: `claude` was updated from Settings → Agents from 2.1.278 to 2.1.280 (which resolves the `opus` alias to a newer model) and a chat opened
 // two hours later still offered the OLD alias, because the host's in-memory snapshot was the one probed under 2.1.278 and nothing ever told it the CLI had
@@ -645,7 +645,7 @@ async fn install_version(dir: &TempDir, bin_path: &str, version: &str) -> String
     target
 }
 
-/// Resolves on the next snapshot change, never on elapsed time (§9).
+/// Resolves on the next snapshot change, never on elapsed time.
 fn next_change(registry: &Rc<ManagedProviderSnapshotRegistry>) -> Promise<()> {
     let changed = Deferred::new();
     let answer = changed.promise();
@@ -753,7 +753,7 @@ async fn the_disk_cache_refuses_a_row_whose_identity_moved() {
     bin.rig.finish().await;
 }
 
-// goals §5.4: every served row carries the adapter's CURRENT capabilities
+// goals: every served row carries the adapter's CURRENT capabilities
 //
 // A cached row is written by whichever host probed it last, so after a deploy that adds a capability (`goals`) the correlated cache, which layer two serves
 // WITHOUT a probe, still describes the old adapter. Capabilities are the adapter's, not the probe's: every row is served with today's.

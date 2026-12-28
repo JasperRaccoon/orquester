@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/pair-checks.ts
 //!
-//! Knowledge Graph linking: pair checks, contradictions an LLM confirms (phase 2 spec, "Pair checks"). Implements `KnowledgePairChecksPort` (read by insights
+//! Knowledge Graph linking: pair checks, contradictions an LLM confirms. Implements `KnowledgePairChecksPort` (read by insights
 //! and similar entries).
 //!
 //! Candidates ([`pair_check_candidates`]), taken tier by tier ([`PAIR_CHECK_REASONS`]); within a tier saved posts by different authors first, one author's own

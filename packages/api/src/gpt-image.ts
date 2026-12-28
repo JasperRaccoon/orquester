@@ -1,15 +1,15 @@
-// "GPT Image" (docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md): agents generate and
-// edit images with GPT Image on a ChatGPT plan behind a connected Codex account. The plugin id is
-// declared here with its contracts, like `devices.ts`.
+// "GPT Image": agents generate and edit images with GPT Image on
+// a ChatGPT plan behind a connected Codex account. The plugin id
+// is declared here with its contracts, like `devices.ts`.
 
 export const GPT_IMAGE_PLUGIN_ID = "gpt-image";
 
-/** Where a generated image goes besides the chat (spec §7.2). */
+/** Where a generated image goes besides the chat. */
 export type GptImageSaveTo = { kind: "chat" } | { kind: "project"; folder: string };
 
-/** The plugin's stored settings (spec §8), kept in its `settings` in plugins.json. */
+/** The plugin's stored settings, kept in its `settings` in plugins.json. */
 export interface GptImageSettings {
-  /** `"auto"`, or one Codex account's id (spec §5). */
+  /** `"auto"`, or one Codex account's id. */
   account: string;
   saveTo: GptImageSaveTo;
 }
@@ -21,7 +21,7 @@ export const GPT_IMAGE_DEFAULT_SETTINGS: GptImageSettings = {
   saveTo: { kind: "chat" }
 };
 
-/** Why a Codex account cannot make images now (spec §5). */
+/** Why a Codex account cannot make images now. */
 export type GptImageAccountBlock = "needs-reauth" | "free-plan";
 
 /** One connected Codex account as the plugin's pane lists it. Never carries a token. */

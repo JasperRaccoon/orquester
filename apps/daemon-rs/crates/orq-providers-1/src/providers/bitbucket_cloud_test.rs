@@ -129,7 +129,7 @@ async fn ssh_key_uploads_tell_errors_apart() {
     }
 }
 
-/// pagination follows a next link only on the API's own origin; credentials never go elsewhere (S-M4)
+/// pagination follows a next link only on the API's own origin; credentials never go elsewhere
 #[rt::test]
 async fn pagination_never_leaves_the_api() {
     let (_guard, seen) = stub(|url| {

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/secret-files/service.ts
 //!
-//! The secret-files sync engine (spec docs/superpowers/specs/2026-10-19-secret-files-plugin-design.md §3–§6): one vault per
-//! (workspace, repoKey), the per-clone file states of §4, the automatic copy / update actions, Push / Reset, the setup scan, the
-//! watchers and the reconcile pass.
+//! The secret-files sync engine: one vault per (workspace, repoKey),
+//! the per-clone file states, the automatic copy / update actions,
+//! Push / Reset, the setup scan, the watchers and the reconcile pass.
 //!
 //! Invariants:
 //!
@@ -246,11 +246,11 @@ pub struct SecretFilesServiceOptions {
     pub realpath: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<String>>>>,
     /// `console` when `None`.
     pub logger: Option<Rc<dyn SecretFilesLogger>>,
-    /// Per-clone watcher debounce (spec §5: 500 ms).
+    /// Per-clone watcher debounce (500 ms).
     pub debounce_ms: Option<i64>,
     /// Debounce of the reconcile a projects listing asks for (default 1000).
     pub list_debounce_ms: Option<i64>,
-    /// The safety-net reconcile interval (spec §5: 5 minutes).
+    /// The safety-net reconcile interval (5 minutes).
     pub interval_ms: Option<i64>,
 }
 impl SecretFilesServiceOptions {
@@ -373,7 +373,7 @@ fn updated_by_of(actor: &SecretFilesActor, project_name: &str) -> SecretFileUpda
     }
 }
 
-// States (spec §4)
+// States
 
 /// One managed file in one clone, as last evaluated. `sha256`/`mode` are host-only.
 #[derive(Clone, Debug)]
@@ -424,7 +424,7 @@ pub struct CloneFileState {
     pub refusal: Option<SecretFileRefusal>,
 }
 
-/// The §4 state of one clone file: `read` is the clone's copy (already known not to be tracked), `baseline_id` the vault version that
+/// The state of one clone file: `read` is the clone's copy (already known not to be tracked), `baseline_id` the vault version that
 /// clone last had, `hash` the copy's sha256 when it is known already. A missing file whose directory is gone is `missing-dir`
 /// whether or not it had a baseline (nothing can be restored there).
 pub fn clone_file_state(file: &VaultFileRecord, read: &CloneFileRead, baseline_id: Option<&str>, hash: Option<&str>) -> CloneFileState {
@@ -665,7 +665,7 @@ struct RefreshOptions {
     scan: bool,
     /// Likewise the tracked check.
     git: bool,
-    /// Apply §4's automatic actions (only while enabled and writable).
+    /// Apply the automatic actions (only while enabled and writable).
     auto: bool,
 }
 
@@ -1854,7 +1854,7 @@ impl SecretFilesService {
         }))
         .await;
 
-        // §4's automatic actions, only while on; re-checked before every write, so turning the plugin off (or stopping) during a
+        // The automatic actions, only while on; re-checked before every write, so turning the plugin off (or stopping) during a
         // pass stops it there.
         let mut changes = Vec::new();
         if options.auto && self.live() && store.writable() {
@@ -2142,7 +2142,7 @@ impl SecretFilesService {
         })
     }
 
-    // -- internals: watchers (spec §5)
+    // -- internals: watchers
 
     /// Bring a vault's watches in line with its clones and files (`only`: that clone's alone). A watch whose directory is gone or was
     /// replaced (deleted and recreated: another inode, which the old watch never sees) is closed and, when the directory exists

@@ -1,5 +1,5 @@
 /**
- * Grok adapter — `_x.ai/ask_user_question` answers (spec §4.5 Grok, §4.3).
+ * Grok adapter — `_x.ai/ask_user_question` answers.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/acp/XAiAcpExtension.ts:119-200`.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Orquester desktop host (desktop spec §5.2). Runs as the `host` window of the
+# Orquester desktop host. Runs as the `host` window of the
 # desktop's tmux service session:
 #
 #   desktop-host.sh <dir> <width> <height> [audio 0|1] [socket-dir]
@@ -10,7 +10,7 @@
 # with the script (a killed tmux session would otherwise orphan pulseaudio and
 # dbus-daemon), wait for the direct children, then record `host.exit` for the
 # daemon's watcher. `<socket-dir>` is where the Unix sockets go (the desktop
-# dir unless its paths are too long for sun_path, §5.3).
+# dir unless its paths are too long for sun_path).
 
 dir=$1
 width=$2

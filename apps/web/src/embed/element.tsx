@@ -1,7 +1,7 @@
 /**
  * `<orquester-agent-chat>`: one agent-chat thread, rendered by Orquester's own
- * chat GUI from the frames a host hands it (design
- * `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md` §5.4).
+ * chat GUI from the frames a host
+ * hands it.
  *
  * The class is built when `define` runs, never at import, so loading the
  * bundle touches no DOM global. Each element owns an open shadow root, its

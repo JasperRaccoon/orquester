@@ -14,7 +14,7 @@ import {
 import type { DesktopInputSink, DesktopPointerButton, DesktopStreamClient } from "./stream/types";
 
 /**
- * The touch input layer of the desktop view (spec 2026-11-10 R3.1–R3.2, R3.6–R3.7).
+ * The touch input layer of the desktop view.
  *
  * Touch pointers on the view are taken in the capture phase and fed to the
  * gesture recogniser; the client's own touch handling is switched off on the
@@ -369,7 +369,7 @@ function sameGeometry(a: DesktopViewportGeometry | null, b: DesktopViewportGeome
 }
 
 /**
- * Trackpad mode's local cursor (R3.2): an arrow over the video at the pointer,
+ * Trackpad mode's local cursor: an arrow over the video at the pointer,
  * its hotspot at the tip, so the finger never hides what it points at.
  */
 export const DesktopTouchCursor: React.FC<{ store: DesktopTouchStore }> = ({ store }) => {

@@ -490,7 +490,7 @@ async fn a_save_returns_within_its_bounded_wait() {
     f.search.stop().await;
 }
 
-// Retrieval spec: docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md
+// Retrieval
 
 /// Id, title, body and vector.
 type Placed = (&'static str, &'static str, &'static str, Vec<f32>);

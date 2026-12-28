@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/box-host.ts: box device hosts (devices spec §6.3), Macs running iOS simulators, reached through
+//! Port of apps/daemon/src/devices/hosts/box-host.ts: box device hosts, Macs running iOS simulators, reached through
 //! the box service (`BoxConnection`; no SSH). Two kinds:
 //!
 //! - **Rented** (`kind: "box"`): a box with purpose `device-host` (`thread_id: None`) the factory rents in `provision` from Settings →
@@ -515,7 +515,7 @@ impl BoxHostFactory {
                 logger,
             }))
         } else {
-            // The owner's machines stream to the owner's viewer directly when it can reach them (tailnet machines spec §4.5).
+            // The owner's machines stream to the owner's viewer directly when it can reach them.
             let direct_gate = own.then(|| self.direct_gate(&box_id, &host_id, role.platform, connection.clone()));
             let destroy_box = (kind == DeviceHostKind::Box).then(|| self.destroy_box_of(&box_id));
             let sibling_load = mac.then(|| self.sibling_load(&box_id, &host_id));

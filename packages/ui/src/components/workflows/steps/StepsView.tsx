@@ -1,5 +1,5 @@
 /**
- * The phone's Steps view (workflows spec §7.4): the workflow as a vertical
+ * The phone's Steps view: the workflow as a vertical
  * outline — the shared `buildStepOutline` — one card per step in the order a
  * run meets them. Branches hang indented under their output's label (on
  * failure, true, false, a case); a block several branches lead to shows once,
@@ -12,7 +12,7 @@
  * long press, opens the step's menu, which also adds what runs on failure. A
  * whole workflow can be built from here alone.
  *
- * A loop edge (spec 2026-11-10 §7.4) is a "↺ back to Fix (max 2, same chat)"
+ * A loop edge is a "↺ back to Fix (max 2, same chat)"
  * row at the foot of its source's card; tapping it opens the loop's settings.
  * Its output offers no "+": an output with a loop leads nowhere else.
  */

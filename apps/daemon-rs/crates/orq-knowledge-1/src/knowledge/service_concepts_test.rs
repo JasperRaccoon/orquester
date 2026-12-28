@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/service.concepts.test.ts
 //!
-//! `KnowledgeService` wiring of concept merges (phase 2 spec, "Concept merges"): the overlay file is applied before linking loads the graph, the status counts the
+//! `KnowledgeService` wiring of concept merges: the overlay file is applied before linking loads the graph, the status counts the
 //! merges in effect, and undoing one through the routes announces the graph change once. Linking gets the LLM quality sources.
 use super::service_test::{Harness, Module, ok};
 use super::*;

@@ -142,7 +142,7 @@ fn not_found(message: impl Into<String>) -> Error {
     KnowledgeError::new(KnowledgeErrorCode::NotFound, message).into()
 }
 
-/// The knowledge base's durable record (spec "Storage"): `entries/<id>.md` (frontmatter + verbatim body), `collections.json`, and the
+/// The knowledge base's durable record: `entries/<id>.md` (frontmatter + verbatim body), `collections.json`, and the
 /// generated myKG input mirror `mykg/input/<id>.md`.
 ///
 /// - Every mutation runs on one serialized chain and validates everything before writing anything. It takes its place in the chain when its
@@ -1066,7 +1066,7 @@ impl KnowledgeStorePort for KnowledgeStore {
     fn link_context(&self, id: &str) -> Option<i64> {
         link_context_of(&self.entries.borrow().get(id)?.extra)
     }
-    /// The frontmatter's `linkContext` (phase 2 spec, "Context version"), kept with the entry's extra keys so every later rewrite carries it.
+    /// The frontmatter's `linkContext`, kept with the entry's extra keys so every later rewrite carries it.
     /// No change event: nothing needs re-linking or re-indexing.
     async fn set_link_context(&self, ids: &[String], version: i64) -> Result<()> {
         let ids: IndexSet<String> = ids.iter().cloned().collect();

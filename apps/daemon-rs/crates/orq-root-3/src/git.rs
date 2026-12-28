@@ -76,7 +76,7 @@ impl ErrorClass for GitError {
     }
 }
 
-// boxes: where a repository's git runs when its project lives in a box (Ephemeral AI VMs spec §8.7). A route runs git with the same
+// boxes: where a repository's git runs when its project lives in a box. A route runs git with the same
 // argv, timeouts, buffer caps and error contract as the host runner. The env it is handed carries only what the service adds, never
 // the host's, and the route supplies the box's own HOME and git auth.
 
@@ -1211,8 +1211,8 @@ async fn untracked_diff(cwd: &str, file: &str, fs: &dyn UntrackedFs) -> GitDiffR
 }
 
 /// True when a diff is git's "binary" placeholder rather than text hunks. Both markers are matched as WHOLE LINES: an unanchored
-/// substring check false-positives whenever the diffed file's own text contains the phrase (e.g. this source file, or the design spec
-/// that documents this very check).
+/// substring check false-positives whenever the diffed file's own text contains the
+/// phrase (e.g. this source file).
 fn is_binary_diff(diff: &str) -> bool {
     rt::re!(r"^Binary files .* differ$", "m").test(diff) || rt::re!(r"^GIT binary patch$", "m").test(diff)
 }

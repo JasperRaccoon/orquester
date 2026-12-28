@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph linking — the worker chats that answer myKG's inbox (spec "Indexing on the
- * subscription").
+ * Knowledge Graph linking — the worker
+ * chats that answer myKG's inbox.
  *
  * Every LLM call myKG needs is answered inside an ordinary Orquester agent chat running the real
  * Claude Code CLI on one of the user's accounts — never a proxy, a gateway or a raw completion.

@@ -1,5 +1,5 @@
 /**
- * `device_action`, `device_install` and `open_device`'s `app` on a leased device (devices spec §9).
+ * `device_action`, `device_install` and `open_device`'s `app` on a leased device.
  *
  * Every action kind maps onto agent-device ({@link planAction}; the table in the README), or onto
  * the host's own `adb` / `simctl` (`DeviceHost.run`) where agent-device lacks it or ends the session

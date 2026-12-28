@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/github/device-cache.ts
 //!
-//! Device-host caches on Blacksmith boxes (Devices phase 2, spec §2 goal 6 and §5): where a device host keeps the Android SDK,
+//! Device-host caches on Blacksmith boxes: where a device host keeps the Android SDK,
 //! AVDs and device tools in the box, the `actions/cache` keys and paths the workflows restore and save them under, and the shell
 //! scripts the cache-warming workflow (`orquester-device-cache.yml`) runs to build them.
 //!

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/config-sync.ts
 //!
-//! `BoxConfigSync` (spec §8.3): keeps every box's copy of the agent config it runs with equal to
+//! `BoxConfigSync`: keeps every box's copy of the agent config it runs with equal to
 //! the host's, and turns changes made inside a box into change sets the owner approves or denies.
 //!
 //! **State per (box, host path).** The baseline (`store.rs`) holds the view hash both sides last

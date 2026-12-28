@@ -297,7 +297,7 @@ impl SessionProfileService {
         Ok(SessionProfilePrepareStatusResponse { profile_id: profile_id.to_owned(), revision, agents })
     }
 
-    // Filling a profile (spec §4.5; `imports.rs`)
+    // Filling a profile (`imports.rs`)
 
     /// See [`SessionProfileImports::global_source`].
     pub async fn global_source(&self, profile_id: &str, agent: SessionProfileAgentId) -> rt::Result<SessionProfileGlobalSourceResponse> {

@@ -1,5 +1,5 @@
 /**
- * The `toolchain` setup step's plan (spec §8.2.6): a devcontainer when the repo has one and Docker
+ * The `toolchain` setup step's plan: a devcontainer when the repo has one and Docker
  * works in the box; otherwise mise for the version files it finds, corepack for `packageManager`,
  * then each lockfile's install command. Pure: the step reads the files and runs the commands.
  * Every command is a POSIX shell script run in the project directory; Windows boxes get no plan.
@@ -228,7 +228,7 @@ export function nodeScript(options: { systemPackages: boolean }): string {
 }
 
 /**
- * Install git and an SSH client (box clones go over SSH, spec §7) where either is missing: as root
+ * Install git and an SSH client (box clones go over SSH) where either is missing: as root
  * or through passwordless sudo, with whichever package manager the box has (minimal images such as
  * Debian 12 ship neither). Exits 0 once both are on PATH, 1 when they are missing and cannot be
  * installed (the message says why).

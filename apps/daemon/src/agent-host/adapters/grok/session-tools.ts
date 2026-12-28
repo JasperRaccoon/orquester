@@ -1,6 +1,6 @@
 /**
- * Grok adapter — the `orquester` session-tool server (design 2026-10-14
- * §1.2–§1.4).
+ * Grok adapter — the `orquester`
+ * session-tool server.
  *
  * - **Transport.** An ACP `McpServer` entry of type `http` on both
  *   `session/new` and `session/load` (`acp/_generated/schema.ts`
@@ -21,11 +21,11 @@
  *   frame carrying it. Also sent on `session/load`, where a CLI that keeps the
  *   session's first system prompt may ignore it; the tool descriptions carry
  *   the full guidance either way.
- * - **The list** is the thread's manifest (unified MCP §9.4), served per request by the endpoint;
- *   Grok 1.0.46 ignores `notifications/tools/list_changed` (Task 6 probe), so a changed list
+ * - **The list** is the thread's manifest, served per request by the endpoint;
+ *   Grok 1.0.46 ignores `notifications/tools/list_changed` (probed), so a changed list
  *   reaches it through a session restart.
- * - **Denials (§12.1).** The `GROK_CONFIG_PATH` overlay cannot carry MCP config (`launch.ts`; the
- *   Task 6 probe confirmed it: neither `disabled_mcp_servers` nor `[mcp_servers.<name>] enabled =
+ * - **Denials.** The `GROK_CONFIG_PATH` overlay cannot carry MCP config (`launch.ts`; a
+ *   probe confirmed it: neither `disabled_mcp_servers` nor `[mcp_servers.<name>] enabled =
  *   false` in the overlay stopped a user server connecting), and an argv `--deny MCPTool(...)` rule
  *   leaves the server connected. What does work (probed on 1.0.46, twice): an ACP `mcpServers` entry
  *   REPLACES the user-config server of the same name — the user's is never contacted. So each
@@ -52,7 +52,7 @@ export interface GrokSessionToolsLaunch {
   instructions: string;
   /** The registered tools' bare names: only these are answered without a card. */
   toolNames: ReadonlySet<string>;
-  /** MCP servers to deny in this session (§12.1), by their config names. */
+  /** MCP servers to deny in this session, by their config names. */
   deny?: readonly string[];
   /** The inert endpoint a denied name is shadowed with (`…/mcp/denied`); else {@link GROK_UNREACHABLE_SHADOW_URL}. */
   deniedUrl?: string;
@@ -65,7 +65,7 @@ export interface GrokSessionToolsLaunch {
 export const GROK_UNREACHABLE_SHADOW_URL = "http://127.0.0.1:9/mcp/denied";
 
 /**
- * boxes (spec 2026-10-19 §8.4): a session whose CLI runs in a box. Ours is a stdio server there
+ * boxes: a session whose CLI runs in a box. Ours is a stdio server there
  * — `orq-agent mcp-bridge <serverId>`, the endpoint and its credential held on the host — and
  * the user's own servers that must run on the host are same-named stdio entries of the bridge
  * (an ACP entry REPLACES the config's server of the same name, probed on 1.0.46 above). A

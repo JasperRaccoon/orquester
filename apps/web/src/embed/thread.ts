@@ -1,7 +1,7 @@
 /**
  * The embed's one thread: the frames it was handed, folded by the app's own
- * reducer, and the rows the app's own projection makes of them (design
- * `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md` §5.4).
+ * reducer, and the rows the app's
+ * own projection makes of them.
  *
  * The app's thread store (`lib/agent-chat/store.ts`) owns a transport, a
  * queue, drafts and a registry; none of that exists here, so this holds only
@@ -191,7 +191,7 @@ function project(reducer: AgentChatReducerState, state: Projection): Projection 
     expandedTurnIds: sets.expandedTurnIds,
     expandedWorkGroupIds: sets.expandedGroupIds,
     turns: slice.turns,
-    // No "rewind to here" in the embed (design §2 non-goals).
+    // No "rewind to here" in the embed (non-goals).
     supportsConversationRollback: false,
     liveCompacted: historyItems.ids.size > 0 && hasSettledCompaction(rowTimeline.workEntries),
     unsettledTurnId: deriveUnsettledTurnId(latestTurnSummary, runningTurnId),

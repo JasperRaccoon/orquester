@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/concept-attribution.ts
 //!
-//! Source-entry attribution (quality round 5): a research note says "Alex recommends Gmail only", so myKG links Person "Alex Nguyen" to "Use Gmail
+//! Source-entry attribution: a research note says "Alex recommends Gmail only", so myKG links Person "Alex Nguyen" to "Use Gmail
 //! only", while Alex's own post sits on other concepts ("Gmail", "Create a new iCloud account with fresh Gmail and Apple ID"). The concept's summary
 //! then never reads Alex's own words. [`concept_attributions`] finds, for each claim concept, the entries of the Persons linked to it that the graph
 //! does not put behind it, so concept and family summaries read them as position sources. The graph itself is not changed.

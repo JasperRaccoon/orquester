@@ -155,7 +155,7 @@ fn token_in(path: &str) -> String {
     read_json(path)["claudeAiOauth"]["accessToken"].as_str().unwrap().to_owned()
 }
 
-/// the System account never launches in a box (spec §7); OpenCode, which has no managed accounts, may
+/// the System account never launches in a box; OpenCode, which has no managed accounts, may
 #[rt::test]
 async fn the_system_account_never_launches_in_a_box() {
     let home = box_home(&["opencode", "claude"]);

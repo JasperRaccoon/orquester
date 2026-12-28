@@ -5,7 +5,7 @@ import { Skeleton } from "../../ui/skeleton";
 import { useChatImageUrl, type ChatImageItem } from "./chat-image";
 import { ChatImageActions } from "./ChatImageActions";
 
-/** The inline image row's height cap (design 2026-11-10 §9.1: "about 512px"). */
+/** The inline image row's height cap ("about 512px"). */
 export const INLINE_IMAGE_MAX_HEIGHT = 512;
 
 /**

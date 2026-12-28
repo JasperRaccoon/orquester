@@ -1,14 +1,14 @@
 /**
- * The host's side of provider-native goals (goals spec §4.7, §5):
+ * The host's side of provider-native goals:
  *
  * - Codex's `/goal …` is parsed by the host and run as a goal command — the
- *   user's message is committed and NO turn is started (§5.1);
+ *   user's message is committed and NO turn is started;
  * - every `startSession` carries the fold's goal, and an account switch carries
- *   the goal itself across homes (§5.3);
+ *   the goal itself across homes;
  * - the host summary names the unfinished goal and whether the provider keeps
- *   starting turns for it (§4.7);
- * - the turn watchdog waits an hour, not ten minutes, while a goal is active
- *   (§5.2).
+ *   starting turns for it;
+ * - the turn watchdog waits an hour, not
+ *   ten minutes, while a goal is active.
  *
  * Fake adapters only: the Codex adapter's own `goalCommand` is exercised
  * against its mock app-server in `adapters/codex/`.
@@ -42,14 +42,14 @@ afterEach(() => mock.timers.reset());
 let commandSeq = 0;
 const cmd = (): string => `goal-cmd-${(commandSeq += 1)}`;
 
-/** Codex's capability (goals §4.5). */
+/** Codex's capability. */
 const HOST_GOALS: AdapterGoalSupport = {
   command: "host",
   actions: ["pause", "resume", "clear"],
   continuesAcrossTurns: true
 };
 
-/** Claude's capability (goals §4.5): `/goal` is the CLI's to parse. */
+/** Claude's capability: `/goal` is the CLI's to parse. */
 const PROVIDER_GOALS: AdapterGoalSupport = {
   command: "provider",
   actions: ["continue", "clear"],
@@ -100,7 +100,7 @@ let goalSeq = 0;
 
 /**
  * An adapter's `thread.goal.updated`, through the real ingestion mapping
- * (goals §4.3) and into the thread the way the sink delivers it — so the
+ * and into the thread the way the sink delivers it — so the
  * fold's `goal` is what a live provider would have produced.
  */
 async function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = "thread-1"): Promise<void> {
@@ -128,7 +128,7 @@ async function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = 
   );
 }
 
-/** The provider finished its turn; the child stays live (§5.1 settle by status). */
+/** The provider finished its turn; the child stays live (settle by status). */
 async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
   await host.orchestrator.ingestionSink(threadId, [
     {
@@ -147,7 +147,7 @@ async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void
 
 /**
  * Yield until `done()` holds: `consume` runs on the adapter's stream, so there
- * is no receipt to wait on. Bounded, and never a timed sleep (§9).
+ * is no receipt to wait on. Bounded, and never a timed sleep.
  */
 async function until(done: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
@@ -159,12 +159,12 @@ async function until(done: () => boolean): Promise<void> {
 const file: AttachmentRef = { type: "file", id: "att-1", name: "notes.txt", sizeBytes: 3 };
 
 // ---------------------------------------------------------------------------
-// §5.1 — Codex's `/goal` is a host command
+// Codex's `/goal` is a host command
 // ---------------------------------------------------------------------------
 
-describe("goals §5.1 — Codex's /goal is a host command", () => {
+describe("Codex's /goal is a host command", () => {
   it("never answers a pending message-mode question: the /goal passes the card, which stays pending", async () => {
-    // Merge ruling (2026-09-27): only text the provider receives can answer an
+    // Only text the provider receives can answer an
     // async question; a host-run `/goal` reaches no provider turn, so the card
     // it was let past stays open for a later message.
     const host = codexHost();
@@ -271,7 +271,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
     );
 
     // The child dies: the next goal command recovers it from the cursor, like
-    // lazy recovery on a turn (§4.1).
+    // lazy recovery on a turn.
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
     await host.adapter.stopSession(threadId);
@@ -375,7 +375,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
     await host.stop();
   });
 
-  it("a malformed goal command is refused BEFORE anything is committed (R2-7)", async () => {
+  it("a malformed goal command is refused BEFORE anything is committed", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ refId: "codex" });
     const before = log(host).length;
@@ -414,7 +414,7 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
 
   it("a provider-command adapter, or one with no goals, gets /goal as an ordinary turn", async () => {
     // Claude and Grok parse `/goal` in their own CLI; OpenCode has no goal
-    // surface at all (goals §2). None of them is the host's to parse — not
+    // surface at all. None of them is the host's to parse — not
     // even text the host parser would refuse.
     const claude = createScriptedAdapter({ id: "claude", capabilities: { goals: PROVIDER_GOALS } });
     const opencode = createScriptedAdapter({ id: "opencode" });
@@ -452,10 +452,10 @@ describe("goals §5.1 — Codex's /goal is a host command", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.3 — session start
+// session start
 // ---------------------------------------------------------------------------
 
-describe("goals §5.3 — every session start carries the fold's goal", () => {
+describe("every session start carries the fold's goal", () => {
   it("knownGoal is the fold's goal without its row stamp, on every start", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -469,7 +469,7 @@ describe("goals §5.3 — every session start carries the fold's goal", () => {
     });
     // A permission-mode change is refused while the turn runs (`restartBlocker`): end it first.
     await completeTurn(host, threadId);
-    // A restart for another reason (§3.4): the goal is known, not carried.
+    // A restart for another reason: the goal is known, not carried.
     await host.orchestrator.command(threadId, "mode", {
       commandId: cmd(),
       runtimeMode: "full-access"
@@ -506,7 +506,7 @@ describe("goals §5.3 — every session start carries the fold's goal", () => {
 
   /**
    * A Codex thread with an unfinished goal and an idle session. Paused: an
-   * ACTIVE goal continues by itself and blocks the switch (§5.5) — a paused,
+   * ACTIVE goal continues by itself and blocks the switch — a paused,
    * blocked or limited one is exactly what a switch carries across.
    */
   async function idleCodexThreadWithAGoal(): Promise<{ host: TestHost; threadId: string }> {
@@ -532,7 +532,7 @@ describe("goals §5.3 — every session start carries the fold's goal", () => {
 
   it("an account-switch restart carries the goal into the new home", async () => {
     // Codex keeps goals in the thread's CODEX_HOME, which a managed account
-    // home does not share: without the carry the goal is lost (goals §3.2).
+    // home does not share: without the carry the goal is lost.
     const { host, threadId } = await idleCodexThreadWithAGoal();
     await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 });
     await host.settle();
@@ -577,10 +577,10 @@ describe("goals §5.3 — every session start carries the fold's goal", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §4.7 — the host summary
+// the host summary
 // ---------------------------------------------------------------------------
 
-describe("goals §4.7 — the summary names the unfinished goal", () => {
+describe("the summary names the unfinished goal", () => {
 
   it("a paused or limited goal is reported but not continuing; a finished one is not reported", async () => {
     const host = codexHost();
@@ -653,7 +653,7 @@ describe("goals §4.7 — the summary names the unfinished goal", () => {
     await host.stop();
   });
 
-  it("a continuing goal is never background work and never an active turn (§4.7)", async () => {
+  it("a continuing goal is never background work and never an active turn", async () => {
     // A Codex goal survives a drain-restart — the resume continues it — so it
     // must not hold a deploy's handover open.
     const host = codexHost();
@@ -672,7 +672,7 @@ describe("goals §4.7 — the summary names the unfinished goal", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1 — review findings on the host paths
+// review findings on the host paths
 // ---------------------------------------------------------------------------
 
 /** An approval card, parked the way ingestion parks one. */
@@ -754,7 +754,7 @@ function clockFrom(host: TestHost): (ms: number) => Promise<void> {
   };
 }
 
-describe("fix round 1 — review findings", () => {
+describe("review findings", () => {
   it("finding 2: a turn Codex starts by itself for a host /goal is watched, and cancelled on silence", async () => {
     // No `/turn` ever ran here, so nothing armed the watchdog explicitly: the
     // provider-initiated turn itself must.
@@ -1025,10 +1025,10 @@ describe("fix round 1 — review findings", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5.5 — a continuing goal survives host restarts and account switches
+// a continuing goal survives host restarts and account switches
 // ---------------------------------------------------------------------------
 
-describe("goals §5.5 — a continuing goal survives restarts and account switches", () => {
+describe("a continuing goal survives restarts and account switches", () => {
   /** A Codex thread between two of its goal turns: live session, cursor, active goal. */
   async function continuingGoalThread(
     hostOptions: Omit<TestHostOptions, "adapters"> = {}
@@ -1250,7 +1250,7 @@ describe("goals §5.5 — a continuing goal survives restarts and account switch
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 2
+// More cases
 // ---------------------------------------------------------------------------
 
 /** A session state the provider reported, through the sink as ingestion delivers it. */
@@ -1287,7 +1287,7 @@ function stopOrder(host: TestHost): string[] {
     );
 }
 
-describe("fix round 2 — a Stop that arrives after its turn ended, on a continuing goal", () => {
+describe("a Stop that arrives after its turn ended, on a continuing goal", () => {
   /**
    * The user's own turn ended, the goal continues: the Stop the client aimed
    * at that turn arrives after it, so the staleness guard used to drop it —
@@ -1371,7 +1371,7 @@ describe("fix round 2 — a Stop that arrives after its turn ended, on a continu
   });
 });
 
-describe("fix round 2 — the boot resume", () => {
+describe("the boot resume", () => {
   /** A Codex thread whose goal was continuing when the previous host handed over. */
   async function markedHandover(options: { midTurn?: boolean } = {}): Promise<{
     first: TestHost;
@@ -1547,10 +1547,10 @@ describe("fix round 2 — the boot resume", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Final fix wave
+// Regressions
 // ---------------------------------------------------------------------------
 
-describe("final fix wave — `continuing`, the switch, Stop at a boundary, the model, /compact", () => {
+describe("`continuing`, the switch, Stop at a boundary, the model, /compact", () => {
   /** A Codex thread between two goal turns: live session, cursor, active goal. */
   async function liveGoal(
     goalCommand?: (threadId: string, command: HostGoalCommand) => Promise<GoalCommandResult>

@@ -1,5 +1,5 @@
 /**
- * MCP Apps' shared module (spec 2026-10-14 §3): CSP building, the snapshot's
+ * MCP Apps' shared module: CSP building, the snapshot's
  * document, the reference, the per-provider tool-row readers and the
  * ownership check. CSP and reference cases derived from T3 Code (MIT):
  * `packages/shared/src/mcpApp.test.ts`.

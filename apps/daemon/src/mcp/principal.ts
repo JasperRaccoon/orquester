@@ -1,5 +1,5 @@
 /**
- * The principal plumbing (unified MCP design 2026-10-15; `@orquester/api` `agent-chat/principal.ts`
+ * The principal plumbing (`@orquester/api` `agent-chat/principal.ts`
  * is the contract): ONE process-wide `nonce → {principal, expiresAt}` registry, the `onRequest` hook
  * both Fastify apps install, the external `/mcp` credential id, and the remote transport's
  * stripping of socket-trusted body fields.
@@ -125,7 +125,7 @@ const isObjectBody = (body: unknown): body is object => body !== null && typeof 
  * turn, merge-back and interrupt bodies before any route sees them (`stripRemoteTurnFields`,
  * `stripRemoteMergeBackFields`, `stripRemoteInterruptFields`).
  * Applies to every request on the remote app — the GUI, a direct REST client, and the external
- * `/mcp`'s own in-process calls (external turns start a fresh exchange, spec §13).
+ * `/mcp`'s own in-process calls (external turns start a fresh exchange).
  */
 export function registerRemoteFieldStripping(app: FastifyInstance): void {
   app.addHook("preValidation", async (request: FastifyRequest) => {

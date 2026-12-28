@@ -1,5 +1,5 @@
 /**
- * The Blacksmith control repo (spec §11.2), over the GitHub REST API with a Git
+ * The Blacksmith control repo, over the GitHub REST API with a Git
  * hosting account's token (a classic PAT with `repo` + `workflow`; the caller
  * reads it from the accounts store — nothing here touches files). The token is
  * sent only to api.github.com and never appears in errors.
@@ -152,7 +152,7 @@ export async function checkGithubToken(options: GithubCallOptions): Promise<Gith
   return { login: user.data.login, scopes, missingScopes, problem };
 }
 
-/** Check the token's scopes and its membership in `org` (spec §11.2 step 1). Throws only on network/server failures. */
+/** Check the token's scopes and its membership in `org`. Throws only on network/server failures. */
 export async function checkGithubAccount(org: string, options: GithubCallOptions): Promise<GithubAccountCheck> {
   const token = await checkGithubToken(options);
   const { login, scopes, missingScopes } = token;
@@ -202,7 +202,7 @@ export interface BlacksmithAppStatus {
   installUrl: string;
 }
 
-/** Whether the Blacksmith GitHub App is installed on the org (spec §11.2 step 3). */
+/** Whether the Blacksmith GitHub App is installed on the org. */
 export async function detectBlacksmithApp(org: string, options: GithubCallOptions): Promise<BlacksmithAppStatus> {
   const unknown: BlacksmithAppStatus = { installed: null, repositorySelection: null, suspended: false, installUrl: BLACKSMITH_APP_INSTALL_URL };
   const found = await findInPages<{ app_slug?: string; repository_selection?: string; suspended_at?: string | null }>(

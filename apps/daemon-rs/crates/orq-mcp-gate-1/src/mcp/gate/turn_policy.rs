@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/gate/turn-policy.ts
 //!
-//! The turn policy (unified MCP design 2026-10-15 §5.3, §8.4): the one rule every catalog tool that causes a turn follows, applied
+//! The turn policy: the one rule every catalog tool that causes a turn follows, applied
 //! generically by the executor (`mcp/executor.rs`) to every session a call names in `ScopeClaim::causes_turn_in`, cross-project
 //! included, checked at call time. Every Orquester tool is pre-approved at the provider, so without it a supervised or planning
 //! agent could get unsupervised or editing work done by asking another chat for it.
@@ -93,7 +93,7 @@ pub fn opened_thread_runtime_mode(caller: &TurnPolicyCaller, requested: Option<R
     Ok(requested)
 }
 
-// --- The exchange (§8.4) ---
+// --- The exchange ---
 
 /// `ScopeClaim::causes_turn_in` entry for a session the call itself creates (`create_session`, `fork_session` with a prompt): the
 /// exchange applies to it, the never-broader check does not: the tool opens it no broader than the caller

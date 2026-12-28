@@ -1,5 +1,5 @@
 /**
- * The decisions of the client-side icon shrink (spec 2026-10-18 §3a), as pure
+ * The decisions of the client-side icon shrink, as pure
  * functions over measured sizes — `shrink.ts` is the thin canvas wrapper that
  * measures and encodes.
  */

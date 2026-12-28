@@ -1,5 +1,5 @@
 // Barrel for the generated `codex app-server` protocol bindings.
-// Everything under ./protocol is verbatim generator output; ./meta.ts is derived from it.
+// ./protocol is the part of the generator output this program uses, verbatim; ./meta.ts is derived from the same output.
 // See ./README.md for the exact regeneration commands.
 //
 // Usage:

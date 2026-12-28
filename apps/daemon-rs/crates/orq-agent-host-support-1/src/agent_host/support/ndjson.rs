@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/support/ndjson.ts
 //!
-//! NDJSON line framing (spec §3.1, §4.5 Codex transport, §9). Both directions live here so a replay test reads exactly what
+//! NDJSON line framing (Codex transport). Both directions live here so a replay test reads exactly what
 //! the transport writes.
 use rt::buffer::TextDecoder;
 use rt::stream::Writable;

@@ -1,4 +1,4 @@
-//! The GPT Image service through its one operation and its settings: account choice, the login path, upstream answers (the spike's redacted fixtures,
+//! The GPT Image service through its one operation and its settings: account choice, the login path, upstream answers (the redacted fixtures,
 //! `gpt-image/fixtures/README.md`), the request it builds, and the settings routes. The network is a fake `fetch`; logins are a fake accounts port.
 use super::super::accounts::CodexLogin;
 use super::super::routes::{GptImageRoutesDeps, register_gpt_image_routes};
@@ -315,7 +315,7 @@ async fn a_token_with_an_absurd_expiry_is_due_for_renewal() {
     assert!(held.requests.borrow().is_empty());
 }
 
-/// a refused token is renewed once; refused again, the account is flagged as needing sign-in (spike 401 fixture)
+/// a refused token is renewed once; refused again, the account is flagged as needing sign-in (401 fixture)
 #[rt::test]
 async fn a_refused_token_is_renewed_once_and_refused_again_the_account_is_flagged() {
     let h = harness([account("a")]).await;

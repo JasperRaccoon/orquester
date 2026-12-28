@@ -10,9 +10,9 @@ async function loadPage(): Promise<void> {
 beforeEach(loadPage);
 afterEach(async () => { await page.dispose(); });
 /**
- * Fix-wave regressions for the per-thread store.
+ * Regressions of the per-thread store.
  *
- * Each block fails without the matching fix; the finding id is in the title.
+ * Each block fails without the matching fix.
  * Kept beside `store.test.ts` rather than inside it so the reviewer's
  * reproduction and the pre-existing coverage stay legible apart.
  */
@@ -57,7 +57,7 @@ function fakeTransport(): {
       posted.push({ name, body: body as unknown as Record<string, unknown> });
       return { seq: posted.length };
     },
-    // §3.4's account switch rides its own daemon-owned route.
+    // the account switch rides its own daemon-owned route.
     async switchAccount() {
       return { seq: 0 };
     },
@@ -140,7 +140,7 @@ beforeEach(() => {
 
 });
 
-describe("R7-1 — the client queue actually flushes", () => {
+describe("the client queue actually flushes", () => {
   it("sends exactly one queued message per tool-call boundary", async () => {
     const { api, fake, state } = await store();
     const first = activity("tool.completed", { itemType: "command_execution", command: "a" });
@@ -174,7 +174,7 @@ describe("R7-1 — the client queue actually flushes", () => {
 
 });
 
-describe("Implement never sends a plan the wire cut (§5.6, §7.3)", () => {
+describe("Implement never sends a plan the wire cut", () => {
   // Every wire string is cut at 16 KiB and the row stamped `truncated`; the
   // whole plan is one `GET …/items/:itemId` away.
   const cutProposal = () =>

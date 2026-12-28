@@ -12,7 +12,7 @@
  * read through {@link ClaudeLocalProcess}. Three things the SDK's own spawn
  * did are kept here:
  * - stderr: the SDK never reads it from a custom spawner, so it is handed to
- *   the session's `stderr` callback (the §3.1 capture);
+ *   the session's `stderr` callback (capture);
  * - `exit` waits for stderr to close, at most {@link EXIT_AFTER_STDERR_MS}
  *   (the SDK's `sdk-exit-after-stderr-drained`), so the CLI's last fatal line
  *   reaches the capture before the session handles the end of its stream;

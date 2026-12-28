@@ -1,5 +1,5 @@
 /**
- * What the agent does, drawn over the device (spec §10.1): a ripple with the target's label where
+ * What the agent does, drawn over the device: a ripple with the target's label where
  * it tapped, the trail of a swipe, a bubble with typed text, a chip for a key. Each mark fades after
  * {@link OVERLAY_MARK_MS}; with `prefers-reduced-motion` it shows still and disappears.
  *

@@ -1,4 +1,4 @@
-// Automated workflows — the usage-limit / auth failover loop's decisions (spec §5.4).
+// Automated workflows — the usage-limit / auth failover loop's decisions.
 //
 // The invariant: **a usage limit or an auth failure never fails an agent block while any eligible
 // candidate remains in its chain.** The loop, per block (the executor drives it, persisting every
@@ -115,7 +115,7 @@ export function isAccountful(candidate: Pick<AgentCandidate, "agent">): boolean 
   return accountFamilyOf(candidate.agent) !== null;
 }
 
-/** §5.4 step 1: cool the account down in the shared store and remember it in the block. */
+/** Cool the account down in the shared store and remember it in the block. */
 export async function coolDown(
   deps: FailoverDeps,
   memory: FailoverMemory,
@@ -167,7 +167,7 @@ type PickResult =
   | { kind: "none"; decision: AccountSelectionDecision };
 
 /**
- * The first eligible candidate from chain entry `from` on (§5.2, entry by entry), each checked by
+ * The first eligible candidate from chain entry `from` on (entry by entry), each checked by
  * `check` (the catalogue and the family re-check). A refused chain entry is passed over for the rest
  * of the block; a refused account is excluded and its entry evaluated again. The decision carries
  * every skip — selection's and the block's own — and, when nothing is eligible, the earliest instant
@@ -237,7 +237,7 @@ export async function pickCandidate(
 }
 
 /**
- * The hop cap (§5.4): a block runs on at most this many hops, the initial one included. A hop that
+ * The hop cap: a block runs on at most this many hops, the initial one included. A hop that
  * RESUMES after a wait for a reset (`via: "resumed"`) is not counted: it is the same work going on
  * once the quota refilled, and `whenAllBurnt: "wait-for-reset"` bounds those by `maxWaitHours`
  * already — counted, a 48 h wait with hourly unknown-reset cooldowns ran out of hops after 12.

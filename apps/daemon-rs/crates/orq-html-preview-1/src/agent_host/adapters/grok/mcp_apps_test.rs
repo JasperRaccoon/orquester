@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/mcp-apps.test.ts
 //!
-//! Grok adapter: MCP Apps (spec 2026-10-14 §3): the readers of what Grok 1.0.46 says about a UI resource (frames from the 2026-10-14 probe, spec
-//! appendix), and the REAL adapter against the scripted mock peer: a completed `use_tool` call's resource captured through
+//! Grok adapter: MCP Apps: the readers of what Grok 1.0.46 says about a UI resource (frames from the 2026-10-14
+//! probe), and the REAL adapter against the scripted mock peer: a completed `use_tool` call's resource captured through
 //! `_x.ai/mcp/read_resource` onto its row ahead of the reply and the turn's end, a stop that lets a hanging capture go, and an app's own requests.
 //!
 //! Nothing sleeps: every wait is on an emitted event or a logged frame.

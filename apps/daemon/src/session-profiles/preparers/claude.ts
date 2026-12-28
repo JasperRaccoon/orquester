@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — Claude's preparer (spec §6.1). Claude keeps the account's `CLAUDE_CONFIG_DIR`;
+ * Agent Profiles — Claude's preparer. Claude keeps the account's `CLAUDE_CONFIG_DIR`;
  * a profile chat differs only in its SDK launch options, so the prepared directory holds just the
  * files those options point at (`../manifest/claude.ts` has the section):
  *
@@ -44,7 +44,7 @@ import type { ResolvedAgentProfile, ResolvedHook, ResolvedMcpServer } from "../r
 /** Bump when the prepared output changes for the same inputs. */
 const CLAUDE_PREPARER_VERSION = "2";
 
-/** The bundled skill the Workflow tool points at; omitting it makes Claude inline the guide (spec §6.1). */
+/** The bundled skill the Workflow tool points at; omitting it makes Claude inline the guide. */
 export const CLAUDE_WORKFLOW_AUTHORING_SKILL = "workflow-authoring";
 
 const LOCAL_PLUGIN_DIR = "plugin";

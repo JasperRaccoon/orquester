@@ -9,7 +9,7 @@ import { clipText, MAX_ECHO_CHARS } from "./result.ts";
 
 export interface ProjectRef { workspace: string | null; name: string | null; path: string }
 
-/** `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls (spec §5). */
+/** `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls. */
 export function projectNamesFor(projectPath: string, workspacesDir: string): ProjectRef {
   const rel = relative(workspacesDir, projectPath);
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) return { workspace: null, name: null, path: projectPath };
@@ -60,7 +60,7 @@ export async function resolveProject(api: { fsRoot: string; workspacesDir: strin
   if (!(await isDirectory(path))) throw new ToolError("PROJECT_NOT_FOUND", `No project directory at "${raw}". Use list_projects.`);
   const names = projectNamesFor(path, api.workspacesDir);
   if (!names.workspace || !names.name) throw new ToolError("PROJECT_NOT_FOUND", `${notAProject(raw, relative(api.workspacesDir, path))} Pass "<workspace>/<project>" (list_projects names them).`);
-  // A project is exactly `<workspacesDir>/<ws>/<name>` (spec §5): a deeper directory would hand the
+  // A project is exactly `<workspacesDir>/<ws>/<name>`: a deeper directory would hand the
   // daemon a projectPath that no session carries.
   if (path !== join(api.workspacesDir, names.workspace, names.name)) {
     throw new ToolError("PROJECT_NOT_FOUND", `"${raw}" is inside project ${names.workspace}/${names.name}; pass the project itself.`);
@@ -69,7 +69,7 @@ export async function resolveProject(api: { fsRoot: string; workspacesDir: strin
 }
 
 // ---------------------------------------------------------------------------
-// Canonical projects, workspaces and path classification (unified MCP design 2026-10-15 §5.1)
+// Canonical projects, workspaces and path classification
 // ---------------------------------------------------------------------------
 
 /** A project as the gate compares it. */
@@ -83,7 +83,7 @@ export interface CanonicalProject {
 
 /**
  * Where `target` lies relative to the caller's own project (null: the caller has none — every
- * target is "other"): the gate's target classes (§5.2). Pure, so catalog tools that must show
+ * target is "other"): the gate's target classes. Pure, so catalog tools that must show
  * data as the gate would classify it use this one rule too.
  */
 export function classifyTarget(own: CanonicalProject | null, target: { canonical: string; workspace: string }): "own" | "same-workspace" | "other-workspace" {
@@ -117,7 +117,7 @@ async function canonicalWorkspacesDir(api: { fsRoot: string; workspacesDir: stri
 /**
  * The project `projectPath` is, canonical, or null when it is not exactly
  * `<workspacesDir>/<ws>/<project>` (the root, a workspace, anything deeper or outside) or no
- * longer exists as a directory (a removed project or workspace is `PROJECT_NOT_FOUND`, §13).
+ * longer exists as a directory (a removed project or workspace is `PROJECT_NOT_FOUND`).
  */
 export async function canonicalProject(api: { fsRoot: string; workspacesDir: string }, projectPath: string): Promise<CanonicalProject | null> {
   if (!projectPath) return null;
@@ -162,7 +162,7 @@ export function callerHostPath(caller: ToolCaller, path: string, base: string): 
 }
 
 /**
- * Where a filesystem path a chat caller passes lies (ruling S6): inside a project directory
+ * Where a filesystem path a chat caller passes lies: inside a project directory
  * (`<workspacesDir>/<ws>/<project>[/…]`, the project directory itself included) → that project;
  * anything else — outside the sandbox, the workspaces root, a workspace directory itself, a file
  * directly in the root or in a workspace (`<ws>/notes.txt` is no project), a project directory that

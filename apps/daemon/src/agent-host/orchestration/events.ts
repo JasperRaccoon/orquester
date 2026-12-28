@@ -1,5 +1,5 @@
 /**
- * Agent host — building the persisted envelope (spec §5.1).
+ * Agent host — building the persisted envelope.
  *
  * `{seq, eventId, threadId, type, payload, occurredAt, commandId |
  * null, causationEventId | null, metadata}`. Only the store may assign `seq`,

@@ -1,5 +1,5 @@
-// Catalog family module `git` (get_git_state) — plan Task 9 (unified MCP design 2026-10-15 §4 row 21, §4.1, D-18):
-// read-only views over the daemon's git routes, capped like get_turn_diff. No git write tools.
+// Catalog family module `git` (get_git_state): read-only views over the daemon's git routes, capped like
+// get_turn_diff. No git write tools.
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { GitBranchesResponse, GitDiffResponse, GitLogEntry, GitStatusResponse, GitWorkingDiffResponse } from "@orquester/api";

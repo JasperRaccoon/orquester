@@ -1,9 +1,9 @@
 /**
- * V1 verification residuals owned by W1, plus E2E round 2's R2-2.
+ * What the first round of fixes left over in the orchestrator.
  *
- * Every case here pins a behaviour the fix wave *claimed* and the verification
- * found missing, so each one must fail against the pre-fix code — not merely
- * exercise the neighbourhood of the fix (FIX-WAVE §2).
+ * Every case here pins a behaviour a first fix *claimed* and did not have,
+ * so each one must fail against the pre-fix code — not merely
+ * exercise the neighbourhood of the fix.
  */
 
 import assert from "node:assert/strict";
@@ -44,10 +44,10 @@ function messages(host: TestHost, threadId: string): Array<{ role: string; text:
 }
 
 // ---------------------------------------------------------------------------
-// R4-6 — the OpenCode pool key
+// the OpenCode pool key
 // ---------------------------------------------------------------------------
 
-describe("R4-6: the production start passes the PROJECT, not just the cwd", () => {
+describe("the production start passes the PROJECT, not just the cwd", () => {
   it("hands the project root to the adapter, so the pool keys on it", async () => {
     const host = createTestHost();
     // A thread opened on a SUBDIRECTORY — the case that spawns a second
@@ -64,7 +64,7 @@ describe("R4-6: the production start passes the PROJECT, not just the cwd", () =
 });
 
 // ---------------------------------------------------------------------------
-// R5-1 — §6.3 replay is a read, so it slims
+// replay is a read, so it slims
 // ---------------------------------------------------------------------------
 
 const HUGE = "x".repeat(32_768);
@@ -97,7 +97,7 @@ function translateBigToolRow(event: RuntimeEvent): AppendableDomainEvent[] {
   ];
 }
 
-describe("R5-1: a reconnect replay is slimmed like every other read", () => {
+describe("a reconnect replay is slimmed like every other read", () => {
   it("does not ship the full persisted tool payload on the replay branch", async () => {
     const host = createTestHost();
     host.ingestion.translate = translateBigToolRow;
@@ -126,7 +126,7 @@ describe("R5-1: a reconnect replay is slimmed like every other read", () => {
     assert.equal(appended.length, 1, "the oversized row is on disk in full");
     assert.ok(JSON.stringify(appended).length > 32_768);
 
-    // The §6.3 replay branch — what a reconnecting stream and `GET …/thread?
+    // The replay branch — what a reconnecting stream and `GET …/thread?
     // after=` both take. It shipped the row verbatim, `truncated` unset, so the
     // client could never offer "load full output" for it.
     const read = await host.orchestrator.readThread(threadId, before);
@@ -147,10 +147,10 @@ describe("R5-1: a reconnect replay is slimmed like every other read", () => {
 });
 
 // ---------------------------------------------------------------------------
-// R2-7 — the refusal must precede the commit
+// the refusal must precede the commit
 // ---------------------------------------------------------------------------
 
-describe("R2-7: a blocked provider command is refused before it is committed", () => {
+describe("a blocked provider command is refused before it is committed", () => {
   it("refuses Grok's /always-approve with 400 and appends nothing", async () => {
     const grok = createScriptedAdapter({ id: "grok" });
     const host = createTestHost({ adapters: { grok } });
@@ -199,7 +199,7 @@ describe("R2-7: a blocked provider command is refused before it is committed", (
 });
 
 // ---------------------------------------------------------------------------
-// E2E round 2, R2-2 — history lands eagerly, and in the right order
+// history lands eagerly, and in the right order
 // ---------------------------------------------------------------------------
 
 const RESUMED: ThreadSnapshot = {
@@ -290,7 +290,7 @@ function translateHistoryMessages(event: RuntimeEvent): AppendableDomainEvent[] 
   ];
 }
 
-describe("E2E R2-2: a resumed tab fills itself, above the new prompt", () => {
+describe("a resumed tab fills itself, above the new prompt", () => {
   it("projects history on CREATE, without waiting for a turn", async () => {
     const claude = createScriptedAdapter({
       id: "claude",

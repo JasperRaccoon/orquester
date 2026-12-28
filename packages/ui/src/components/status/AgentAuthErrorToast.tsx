@@ -13,7 +13,7 @@ function detailOf(notice: AgentAuthNotice): string | null {
 }
 
 /**
- * Toast for a chat provider's `auth.status` reporting an error (spec §7.7).
+ * Toast for a chat provider's `auth.status` reporting an error.
  *
  * Distinct from the plain `NoticeToast` because it carries an action: the fix
  * is always the same place — Settings → Accounts — and a notice that names a
@@ -40,7 +40,7 @@ export const AgentAuthErrorToast: React.FC = () => {
   }
 
   // The alarming title is reserved for a snapshot that can PROVE the credential
-  // is the problem (§7.7; T3 `ProviderStatusBanner.tsx:78-81`). An ambiguous
+  // is the problem (T3 `ProviderStatusBanner.tsx:78-81`). An ambiguous
   // `unknown` gets the neutral one — telling a user to re-authenticate an
   // account that is signed in perfectly well is worse than saying nothing.
   const signIn = shown.tone !== "status";

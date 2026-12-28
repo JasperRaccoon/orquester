@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/run-store.ts
 //!
-//! Runs on disk (spec §5.8):
+//! Runs on disk:
 //!
 //! ```text
 //! <runsDir>/<runId>/run.json                    the whole run (atomic rewrite, serialized per run)

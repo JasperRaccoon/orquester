@@ -1,7 +1,7 @@
 /**
- * Thread lineage (spec 2026-10-14 "agent visuals and session tools" §6): a
- * chat thread forked from another one's message, or delegated by another
- * thread, remembers its parent.
+ * Thread lineage: a chat thread forked
+ * from another one's message, or delegated
+ * by another thread, remembers its parent.
  *
  * One spelling shared by the daemon (the tab record, the routes, the MCP), the
  * host (`thread.created`, the head) and the UI (the chip, the children list,
@@ -17,8 +17,8 @@ import type { CausedBy } from "./thread.ts";
 
 /**
  * How a child thread came to be: forked from the parent, delegated a task by it, or `opened` by it
- * — a chat another chat opened through `create_session` without `delegate` (unified MCP design
- * 2026-10-15 §4.1, D-15). An older build reads `opened` as no lineage (the record survives).
+ * — a chat another chat opened through `create_session` without `delegate`.
+ * An older build reads `opened` as no lineage (the record survives).
  */
 export type ThreadLineageRelation = "fork" | "delegate" | "opened";
 
@@ -40,8 +40,8 @@ export interface ThreadLineage {
   createdAt: string;
   /**
    * How many agent links lie between the top-level thread and this one, this one's own included:
-   * every AGENT-CREATED `delegate` or `opened` link counts (unified MCP design 2026-10-15 §5.6,
-   * §13 c); a fork carries its parent's, and a link the user or an external client made adds
+   * every AGENT-CREATED `delegate` or `opened` link counts;
+   * a fork carries its parent's, and a link the user or an external client made adds
    * nothing. A top-level thread's delegate: 1. Stamped by the daemon at creation, so closing a
    * thread in the middle never resets it — the agent-depth cap (2) reads it. Absent on records
    * written before it (records written before the unified MCP counted delegate links only).
@@ -49,13 +49,13 @@ export interface ThreadLineage {
   delegationDepth?: number;
   /**
    * `true` when a chat tool created this child (`create_session`, `delegate`, `fork_session` from
-   * a chat caller; §13 c): only such children are the parent agent's own — counted by the open
+   * a chat caller): only such children are the parent agent's own — counted by the open
    * children cap, and the only ones it may stop, rewind, compact, close or reconfigure. A fork the
    * user made in the GUI, or a session an external client created, carries none. Additive.
    */
   agentCreated?: true;
   /**
-   * `true` when this thread inherits workflow ownership (unified MCP design 2026-10-15 §5.4): its
+   * `true` when this thread inherits workflow ownership: its
    * creator — the parent of a delegate, an opened chat or an agent-made fork — was owned by a
    * workflow, or itself carried this marker. Stamped by the DAEMON at creation from the creator's
    * tab (never from a request body), so the trait survives the creator's tab closing. The gate's
@@ -164,8 +164,8 @@ export function parseThreadLineage(value: unknown): ThreadLineage | undefined {
 export type ThreadForkStrategy = "native" | "transcript" | "empty" | "unavailable";
 
 /**
- * Which part of the parent a fork keeps, by message (§6 "conversation up to
- * that message"). Providers fork at turn boundaries, so the cut is the
+ * Which part of the parent a fork keeps, by message.
+ * Providers fork at turn boundaries, so the cut is the
  * message's TURN:
  * - an assistant message keeps every turn through its own;
  * - a user message keeps every turn before its own — the fork starts just
@@ -197,14 +197,14 @@ export interface ForkSessionRequest extends ThreadForkTarget {
    */
   commandId?: string;
   /**
-   * Mark the fork agent-created (`ThreadLineage.agentCreated`, unified MCP design 2026-10-15
-   * §13 c). PRINCIPAL-GATED: honoured only when the request's server-stamped principal is an agent
+   * Mark the fork agent-created (`ThreadLineage.agentCreated`).
+   * PRINCIPAL-GATED: honoured only when the request's server-stamped principal is an agent
    * whose `threadId` is the forked chat (`principal.ts`); ignored from any other caller, socket
    * callers included — a fork the user makes in the GUI is never the agent's child.
    */
   agentCreated?: true;
   /**
-   * The fork's Agent Profile (spec 2026-10-18 §5.5). Absent: the parent's. `null`: Global. An id:
+   * The fork's Agent Profile. Absent: the parent's. `null`: Global. An id:
    * that profile, prepared for the parent's agent and account.
    */
   profileId?: string | null;
@@ -280,7 +280,7 @@ export interface MergeBackRequest {
    */
   interactionMode?: "default" | "plan";
   /**
-   * The exchange of the parent turn this merge causes (unified MCP design 2026-10-15 §8.4).
+   * The exchange of the parent turn this merge causes.
    * SOCKET-TRUSTED (`principal.ts`): honoured from any unix-socket / in-process caller (the
    * catalog executor, the delivery queue) and stripped by the remote transport
    * (`stripRemoteMergeBackFields`), like `TurnCommandBody.causedBy`; the GUI's and external
@@ -309,10 +309,10 @@ export interface MergeBackResponse {
  */
 export interface PendingMergeBack {
   /**
-   * What the queued turn is (unified MCP design 2026-10-15 §8.3): a fork's `merge` (absent reads
-   * as `merge`, as from every daemon before the field), a `reply` another chat's turn produced for
-   * this one, or a `message` sent with `reply: "wait" | "notify"` that awaits delivery. For `reply` and `message`, `childSessionId` is the other chat (the one that
-   * replied / sent) and `parentSessionId` the one that receives it.
+   * What the queued turn is: a fork's `merge` (absent reads as `merge`, as from every daemon before
+   * the field), a `reply` another chat's turn produced for this one, or a `message` sent with
+   * `reply: "wait" | "notify"` that awaits delivery. For `reply` and `message`, `childSessionId` is
+   * the other chat (the one that replied / sent) and `parentSessionId` the one that receives it.
    */
   kind?: "merge" | "reply" | "message";
   mergeId: string;

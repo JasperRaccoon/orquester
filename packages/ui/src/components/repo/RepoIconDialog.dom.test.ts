@@ -1,5 +1,5 @@
 /**
- * The repo icon dialog in a DOM (spec 2026-10-18 §3): the emoji field is
+ * The repo icon dialog in a DOM: the emoji field is
  * validated before anything is sent, a website failure shows the daemon's
  * refusal in friendly words, and closing mid-request drops only the dialog's
  * feedback — the store still takes the answer.

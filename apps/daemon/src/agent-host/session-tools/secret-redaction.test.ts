@@ -1,6 +1,6 @@
 /**
- * `request_secret` end to end (design 2026-10-14 §5 "Secrets"): the value
- * reaches the requesting call — and nothing the host persists or serves.
+ * `request_secret` end to end: the value reaches the requesting call —
+ * and nothing the host persists or serves.
  *
  * The daemon's real tool (the catalog's, through the executor) answers a call through the host's real
  * session-tools service; each provider's REAL normaliser then reports that

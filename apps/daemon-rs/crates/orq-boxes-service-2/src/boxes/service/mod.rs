@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/index.ts
 //!
-//! The box service (spec §8, §9, §12, §13): records, registry, lifecycle, reconciler, project integration, settings and routes, behind one
+//! The box service: records, registry, lifecycle, reconciler, project integration, settings and routes, behind one
 //! [`create_box_service`]. The hub, provider adapters, bootstrap, Tailscale, config sync, tooling and the Blacksmith GitHub driver are injected
 //! (`boxes::contracts` and the interfaces below).
 //!
@@ -107,7 +107,7 @@ pub struct CreateTemporaryBoxRequest {
     pub purpose_note: String,
 }
 
-/// A device host the device service rents (devices spec §6.3): purpose `device-host`, no chat.
+/// A device host the device service rents: purpose `device-host`, no chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateDeviceHostBoxRequest {
     pub kind: BoxKind,
@@ -192,7 +192,7 @@ impl BoxService {
     pub fn enabled(&self) -> bool {
         self.enabled.get()
     }
-    /// Machines (tailnet machines spec §4.1.6): the owner's per-machine policy, read by the box routes so an agent is offered only the machines it may run
+    /// Machines: the owner's per-machine policy, read by the box routes so an agent is offered only the machines it may run
     /// commands on (only `allows_box` is used). `None` (the default): every one.
     pub fn set_machine_access(&self, access: Option<Rc<dyn MachineAccessPort>>) {
         self.machine_access.replace(access);

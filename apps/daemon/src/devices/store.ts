@@ -1,5 +1,5 @@
 /**
- * The device service's two tolerant stores (devices spec §11), on the `desktops/store.ts` model:
+ * The device service's two tolerant stores, on the `desktops/store.ts` model:
  *
  * - a missing file is an empty store that loaded cleanly;
  * - a file whose OUTER shape does not parse is moved aside to `<file>.corrupt-<stamp>` and the

@@ -1,9 +1,9 @@
 /**
- * The index as the host drives it (design 2026-09-23 §C "Catch-up",
- * "Unavailable index"): catch-up from nothing, from a cursor and after the log
- * was rewritten; chunking with loop yields; ordering against live observes;
- * deletion; a driver failure that must not poison later writes — nor lose a
- * turn not started yet; the host's stop; and the driver-less mode.
+ * The index as the host drives it: catch-up from nothing, from
+ * a cursor and after the log was rewritten; chunking with loop
+ * yields; ordering against live observes; deletion; a driver
+ * failure that must not poison later writes — nor lose a turn
+ * not started yet; the host's stop; and the driver-less mode.
  */
 
 import assert from "node:assert/strict";

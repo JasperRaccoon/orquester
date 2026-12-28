@@ -1,6 +1,6 @@
 /**
- * Thread lineage's routes (spec 2026-10-14 §6): paths from `agentChatRoutes`,
- * refusals in the §6.2 envelope with their statuses, nothing internal leaked.
+ * Thread lineage's routes: paths from `agentChatRoutes`,
+ * refusals in the envelope with their statuses, nothing internal leaked.
  */
 
 import assert from "node:assert/strict";
@@ -108,9 +108,9 @@ test("a refusal whose code is not on the wire list (SESSION_UNAVAILABLE) answers
   assert.match(res.json().error.message, /no longer available/);
 });
 
-// --- unified MCP design 2026-10-15: principal gates and the socket-only reply routes ---------
+// --- principal gates and the socket-only reply routes ---------
 
-/** A test app whose principal comes from a test header (Task 2's hook stands in). */
+/** A test app whose principal comes from a test header (the hook stands in). */
 function gatedApp(record: { sessionBody?: unknown; forkBody?: unknown; replies?: ReplyRouter | null }) {
   const server = Fastify();
   server.addHook("onRequest", async (request) => {

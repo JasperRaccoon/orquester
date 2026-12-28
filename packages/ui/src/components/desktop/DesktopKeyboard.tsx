@@ -120,7 +120,7 @@ const MODIFIER_LABEL: Record<LatchModifier, string> = { shift: "Shift", ctrl: "C
 const Divider = () => <span aria-hidden className="w-2 shrink-0" />;
 
 /**
- * The desktop's touch key bar (spec 2026-11-10 R3.3): `Esc Tab | Shift Ctrl Alt
+ * The desktop's touch key bar: `Esc Tab | Shift Ctrl Alt
  * Super | ← ↑ ↓ → | Home End PgUp PgDn | Fn ▸ | Alt+Tab Ctrl+Alt+Del | Paste |
  * Hide`, in the terminal key bar's look. Modifiers latch for the next key or
  * click (one tap armed, a quick second tap locked). Keys act on pointerdown

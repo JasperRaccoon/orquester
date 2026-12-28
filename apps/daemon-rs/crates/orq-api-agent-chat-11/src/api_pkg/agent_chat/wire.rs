@@ -1,11 +1,11 @@
 //! Port of packages/api/src/agent-chat/wire.ts
 //!
-//! Agent chat: HTTP routes, command bodies, stream frames and bus events (spec §6).
+//! Agent chat: HTTP routes, command bodies, stream frames and bus events.
 //!
 //! Every chat route lives under `/api/sessions/:id/` and is proxied by the daemon to the agent host. They inherit bearer auth on
 //! HTTP, no auth on the unix socket, the SPA-fallback exclusion and the service-worker bypass, all unchanged. The chat stream
 //! does **not** get the `?token=` carve-out that `/ws` and `/api/fs/download` have: nothing here is fetched by a bare browser
-//! navigation (§6).
+//! navigation.
 //!
 //! In Rust: `agentChatRoutes` is the module [`agent_chat_routes`]; a body's `commandId` is a plain first field of each command
 //! struct; `x?: true` is a `bool` written only when true. These structs are for building bodies and reading answers: a route
@@ -73,9 +73,9 @@ fn unknown_error_code() -> AgentChatErrorCode {
     AgentChatErrorCode::CommandRejected
 }
 
-// --- Route path builders (§6.1–§6.3) ---
+// --- Route path builders ---
 
-/// Where signed agent pages are served (spec 2026-10-14 §2.2).
+/// Where signed agent pages are served.
 pub const AGENT_VISUAL_ROUTE_PREFIX: &str = "/api/agent-visuals";
 
 /// The answer of `POST …/visuals/:attachmentId/url`. `path` is [`agent_chat_routes::visual`] with its `?exp=&sig=` query,
@@ -91,10 +91,10 @@ pub struct AgentVisualUrlResponse {
 }
 
 rt::string_enum! {
-    /// A request an MCP App makes of its host that reaches the daemon (spec 2026-10-14 §3). Each is
+    /// A request an MCP App makes of its host that reaches the daemon. Each is
     /// `POST agent_chat_routes::mcp_app(id, item_id, op)`.
     ///
-    /// Refusals are the §6.2 envelope: 404 `ITEM_NOT_FOUND` (no such row, or not an app), 400 `INVALID_COMMAND` (a malformed
+    /// Refusals are the envelope: 404 `ITEM_NOT_FOUND` (no such row, or not an app), 400 `INVALID_COMMAND` (a malformed
     /// body), 409 `COMMAND_REJECTED` (the session is not running, the provider cannot, the tool is hidden from apps, the request
     /// failed): its message is what the app is told.
     pub enum McpAppOperation {
@@ -176,7 +176,7 @@ pub struct McpAppModelContextRequest {
     pub structured_content: Option<Map<String, Value>>,
 }
 
-/// `agentChatRoutes`: every §6.2 command path and every §6.3 read path, built in one place.
+/// `agentChatRoutes`: every command path and every read path, built in one place.
 ///
 /// Ids are URI-encoded, so a route pattern built from `":id"` must be decoded (`rt::uri::decode_uri_component`).
 pub mod agent_chat_routes {
@@ -197,7 +197,7 @@ pub mod agent_chat_routes {
     }
 
     session_routes! {
-        // §6.2 commands (POST, JSON, all carry `commandId`)
+        // Commands (POST, JSON, all carry `commandId`)
         /// The `turn` command.
         turn = "turn";
         /// The `interrupt` command.
@@ -223,7 +223,7 @@ pub mod agent_chat_routes {
         task_stop = "task/stop";
         /// The `session/stop` command.
         session_stop = "session/stop";
-        /// Switch the managed account an existing thread runs under (§3.4). Deliberately **not** a §6.2 command: every command
+        /// Switch the managed account an existing thread runs under. Deliberately **not** a command: every command
         /// is forwarded to the host verbatim, and only the daemon can recompose the launch environment, resolve the new home
         /// and prepare it, so the daemon owns the route and calls the host itself.
         account = "account";
@@ -243,16 +243,16 @@ pub mod agent_chat_routes {
         agent_tools = "agent-tools";
         /// SOCKET-ONLY (never on the remote transport): `POST` [`super::ReplySubscriptionRequest`] →
         /// [`super::ReplySubscriptionResponse`] on the TARGET chat: persist a reply subscription, then send the message as the
-        /// target's next turn (queued while it works or waits for its user; §8.3).
+        /// target's next turn (queued while it works or waits for its user).
         reply_subscriptions = "reply-subscriptions";
-        // §6.3 reads
+        // reads
         /// The thread's snapshot, or its events after `?after=`.
         thread = "thread";
         /// `GET ?replyChars=` → `ThreadHeadResponse` (`thread_head`): the thread's head without the retained window a whole
         /// snapshot carries. Against a host that predates its own `/head` route the daemon derives the same answer from the
         /// host's snapshot, so every daemon answers it.
         thread_head = "head";
-        /// The §6.3 stream.
+        /// The stream.
         events = "events";
         /// `POST` [`super::AgentRowsRequest`] → [`super::AgentRowsResponse`]: load the rows a `?agentRows=on-demand` snapshot
         /// left out for some agents. The rows never come back on this response: the host writes ONE [`super::AgentRowsFrame`]
@@ -269,7 +269,7 @@ pub mod agent_chat_routes {
         /// `GET` → [`super::ThreadCatalogResponse`]: an Agent Profile chat's own command and skill catalog for the composer. A
         /// Global chat answers `source: "none"`. Daemon-owned (it asks the host and falls back to the profile), both transports.
         catalog = "catalog";
-        // Thread lineage (spec 2026-10-14 §6). Daemon-owned, like `account`: none is a proxied §6.2 command.
+        // Thread lineage. Daemon-owned, like `account`: none is a proxied command.
         /// `POST` `ForkSessionRequest` → `ForkSessionResponse`: a new chat tab in the same project, whose conversation is this
         /// one's up to a message.
         fork = "fork";
@@ -287,7 +287,7 @@ pub mod agent_chat_routes {
     /// - `switch` (`UsageLimitSwitchRequest`): move to another account of the family and continue;
     /// - `dismiss-failover` (no body): clear the "switched account" notice.
     ///
-    /// Each answers `UsageLimitActionResponse`; refusals are the §6.2 envelope (409 `COMMAND_REJECTED` when the chat is not
+    /// Each answers `UsageLimitActionResponse`; refusals are the envelope (409 `COMMAND_REJECTED` when the chat is not
     /// limited or the action cannot apply).
     pub fn usage_limit(session_id: &str, action: UsageLimitAction) -> String {
         format!("{}/usage-limit/{action}", session_base(session_id))
@@ -324,7 +324,7 @@ pub mod agent_chat_routes {
 
     /// SOCKET-ONLY: `POST` (no body) → [`super::ReplySubscriptionReleaseResponse`]: the requester's waiting tool call was
     /// cancelled (an in-process `DaemonApi.request` cannot abort its inject), so the attached waiter is released and the reply
-    /// comes as a message instead (§8.3). With an agent principal, only the requester may release (403 `PERMISSION_DENIED`).
+    /// comes as a message instead. With an agent principal, only the requester may release (403 `PERMISSION_DENIED`).
     pub fn reply_subscription_release(session_id: &str, subscription_id: &str) -> String {
         format!("{}/reply-subscriptions/{}/release", session_base(session_id), enc(subscription_id))
     }
@@ -348,7 +348,7 @@ pub mod agent_chat_routes {
         format!("{}/items/{}/output", session_base(session_id), enc(item_id))
     }
 
-    /// §6.3 attachment read-back. NOT `/api/fs/download`: that route is confined to `fsRoot`, and a thread's attachments live
+    /// Attachment read-back. NOT `/api/fs/download`: that route is confined to `fsRoot`, and a thread's attachments live
     /// under the appdir's `daemon/agent/threads/<id>/attachments`. Carries the same `?token=` carve-out a native `<a download>`
     /// needs.
     pub fn attachment(session_id: &str, attachment_id: &str) -> String {
@@ -376,7 +376,7 @@ pub mod agent_chat_routes {
         format!("{}/mcp-apps/{}/{operation}", session_base(session_id), enc(item_id))
     }
 
-    // §6.3 host-level reads (not per session)
+    // host-level reads (not per session)
 
     /// `GET`: [`super::AgentProvidersResponse`].
     pub const PROVIDERS: &str = "/api/agent/providers";
@@ -408,7 +408,7 @@ pub mod agent_chat_routes {
     }
 }
 
-// --- Indexed history and search (design 2026-09-23 "thread index and lazy boot") ---
+// --- Indexed history and search ---
 
 /// Query string of `GET …/history`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -449,7 +449,7 @@ pub struct ThreadHistoryTurn {
     #[serde(default, deserialize_with = "lenient")]
     pub completed_at: Option<String>,
     /// False when a compaction happened after this turn: rewinding to it would cross the compaction boundary, which the
-    /// provider cannot honour (§5.5). The client withholds "rewind to here" on it, as it does inside the window.
+    /// provider cannot honour. The client withholds "rewind to here" on it, as it does inside the window.
     #[serde(default, deserialize_with = "lenient")]
     pub rewindable: bool,
 }
@@ -471,7 +471,7 @@ pub struct ThreadHistoryPageBounds {
     pub end_item_id: Option<Option<String>>,
 }
 
-/// `GET …/history`. `items`/`checkpoints` are the fold of exactly the events those turns span, slimmed like a snapshot (§5.6). A
+/// `GET …/history`. `items`/`checkpoints` are the fold of exactly the events those turns span, slimmed like a snapshot. A
 /// client merges them ABOVE what it holds and drops any item whose id it already has: the newest page and the retained window
 /// can overlap by a few rows, because retention evicts rows, not turns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -691,7 +691,7 @@ pub struct ThreadPromptTextResponse {
 }
 
 rt::string_enum! {
-    /// A §6.2 command: the `name` accepted by `Transporter.agentChat.command(sessionId, name, body)`.
+    /// A command: the `name` accepted by `Transporter.agentChat.command(sessionId, name, body)`.
     pub enum AgentChatCommandName {
         Turn = "turn",
         Interrupt = "interrupt",
@@ -707,7 +707,7 @@ rt::string_enum! {
     }
 }
 
-/// The eleven §6.2 command names, in table order.
+/// The eleven command names, in table order.
 pub const AGENT_CHAT_COMMAND_NAMES: &[AgentChatCommandName] = AgentChatCommandName::ALL;
 
 /// Resolve a command name to its route.
@@ -727,7 +727,7 @@ pub fn agent_chat_command_path(session_id: &str, name: AgentChatCommandName) -> 
     }
 }
 
-// --- §6.1 lifecycle additions ---
+// --- Lifecycle additions ---
 
 /// [`CreateAgentChatSessionFields::resume`]: a conversation from `GET /api/agents/conversations`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -755,7 +755,7 @@ pub struct CreateAgentChatLineage {
     pub agent_created: bool,
 }
 
-/// Extra fields on `POST /api/sessions` when `kind: "agent-chat"` (§6.1). The daemon validates the account and model exactly as
+/// Extra fields on `POST /api/sessions` when `kind: "agent-chat"`. The daemon validates the account and model exactly as
 /// it does for terminals, writes the tab record, then asks the host to create the thread, in that order, so a failed first turn
 /// leaves an empty thread the user retries into rather than a half-created tab.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -769,7 +769,7 @@ pub struct CreateAgentChatSessionFields {
     pub profile_id: Option<String>,
     /// An unattended launch (an MCP `create_session`, a workflow run): the chat's Agent Profile must apply or the launch FAILS,
     /// at create and at every later agent (re)start. Without it an interactive chat whose profile was deleted falls back to
-    /// Global with a visible notice at its next agent start (spec 2026-10-18 §5.5, §5.6). A create naming a profile that does
+    /// Global with a visible notice at its next agent start. A create naming a profile that does
     /// not exist or is not ready fails either way. Persisted on the tab record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unattended: Option<bool>,
@@ -779,18 +779,18 @@ pub struct CreateAgentChatSessionFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_mode: Option<RuntimeMode>,
     /// A conversation that becomes the thread's initial resume cursor. One the adapter cannot use is refused at creation with
-    /// 400 `RESUME_UNAVAILABLE`, the only route that answers that code; no §6.2 command does.
+    /// 400 `RESUME_UNAVAILABLE`, the only route that answers that code; no command does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<CreateAgentChatResume>,
-    /// Create the thread as a child of another chat tab (spec 2026-10-14 §6; unified MCP design 2026-10-15 §4.1): `Delegate` (a
-    /// task) or `Opened` (a chat another chat opened). The parent may be in ANOTHER project: `create_session` opens chats in any
-    /// project. A fork carries the parent's conversation and is created by `POST …/fork` instead. The daemon checks the parent
-    /// and stamps `createdAt` and `delegationDepth` itself.
+    /// Create the thread as a child of another chat tab: `Delegate` (a task) or `Opened` (a chat
+    /// another chat opened). The parent may be in ANOTHER project: `create_session` opens chats
+    /// in any project. A fork carries the parent's conversation and is created by `POST …/fork`
+    /// instead. The daemon checks the parent and stamps `createdAt` and `delegationDepth` itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lineage: Option<CreateAgentChatLineage>,
 }
 
-/// §6.1's create-time refusal code. Deliberately not in [`AgentChatErrorCode`].
+/// The create-time refusal code. Deliberately not in [`AgentChatErrorCode`].
 pub const RESUME_UNAVAILABLE: &str = "RESUME_UNAVAILABLE";
 
 /// Create-time refusal for a resume whose conversation is already open in another tab. The 400 body carries `ownerSessionId`
@@ -798,17 +798,17 @@ pub const RESUME_UNAVAILABLE: &str = "RESUME_UNAVAILABLE";
 /// [`AgentChatErrorCode`].
 pub const CONVERSATION_ALREADY_OPEN: &str = "CONVERSATION_ALREADY_OPEN";
 
-// --- §6.2 command bodies ---
+// --- Command bodies ---
 
 /// Every command body carries the client-minted idempotency key (each body struct has it as its own first field).
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentChatCommandBase {
-    /// A UUID minted by the client (§6.2).
+    /// A UUID minted by the client.
     pub command_id: String,
 }
 
-/// Start a turn, or steer the active one (§4.1: steering reuses the turn id).
+/// Start a turn, or steer the active one (steering reuses the turn id).
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnCommandBody {
@@ -822,17 +822,17 @@ pub struct TurnCommandBody {
     pub interaction_mode: Option<InteractionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
-    /// Composer chips persisted beside the message for re-render only (§4.1).
+    /// Composer chips persisted beside the message for re-render only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<Vec<ComposerContextRecord>>,
-    /// The agent exchange the turn belongs to, when another chat caused it (unified MCP design 2026-10-15 §8.4). SOCKET-TRUSTED
+    /// The agent exchange the turn belongs to, when another chat caused it. SOCKET-TRUSTED
     /// (`principal.ts`): honoured from any unix-socket / in-process caller (the catalog executor, and the daemon's own workers
     /// that post without a principal) and STRIPPED by the remote transport before the route sees the body
     /// ([`strip_remote_turn_fields`]). The GUI, the external MCP and user-authored turns never carry one. The host persists it
     /// with the turn (`Turn::caused_by`); a steer leaves the running turn's own. Additive: an older host ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caused_by: Option<CausedBy>,
-    /// Precondition (unified MCP design 2026-10-15 §8.3): start a NEW turn only. With a turn active the command is refused 409
+    /// Precondition: start a NEW turn only. With a turn active the command is refused 409
     /// [`TURN_NOT_IDLE`] instead of steering it, and NOT recorded as a receipt, so the same `commandId` may be posted again at
     /// the next idle point. The daemon's delivery queue sets it on deliveries that require a separate turn. Accepted from ANY
     /// caller (remote included, never stripped): it can only make a turn refuse. Additive: an older host ignores it.
@@ -920,7 +920,7 @@ pub fn strip_remote_interrupt_fields(body: Value) -> Value {
 }
 
 /// Settle pending requests, then interrupt. With no running turn it stops the thread's live background work: the client omits
-/// `turnId` whenever the session is not `running` (§6.2, §7.6).
+/// `turnId` whenever the session is not `running`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InterruptCommandBody {
@@ -950,7 +950,7 @@ pub struct ApprovalCommandBody {
     pub decision: ApprovalDecision,
 }
 
-/// Answer a question. Attachments are folded into the answer text by the host (§4.3).
+/// Answer a question. Attachments are folded into the answer text by the host.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnswerCommandBody {
@@ -962,7 +962,7 @@ pub struct AnswerCommandBody {
     pub attachments_by_question_id: Option<IndexMap<String, Vec<AttachmentRef>>>,
 }
 
-/// Close a `dismissible` question without answering it (§6.2).
+/// Close a `dismissible` question without answering it.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DismissCommandBody {
@@ -1029,7 +1029,7 @@ pub const TASK_STOP_REQUESTED_ACTIVITY_KIND: &str = "task-stop.requested";
 /// The activity kind of a stop the provider then failed.
 pub const TASK_STOP_FAILED_ACTIVITY_KIND: &str = "provider.task.stop.failed";
 
-/// Applied per §3.4: the ensure-session step runs on the send path.
+/// Applied: the ensure-session step runs on the send path.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModeCommandBody {
@@ -1040,12 +1040,12 @@ pub struct ModeCommandBody {
     pub model_selection: Option<ModelSelection>,
 }
 
-/// Stop the provider child, keep the thread, its log and its cursor (§6.2).
+/// Stop the provider child, keep the thread, its log and its cursor.
 pub type SessionStopCommandBody = AgentChatCommandBase;
 
 /// `POST /api/sessions/:id/account`: the composer's account chip.
 ///
-/// Applied on the **next message**: the daemon recomposes the launch environment and records the new identity, and §3.4's
+/// Applied on the **next message**: the daemon recomposes the launch environment and records the new identity, and the
 /// ensure-session step restarts the provider child on the send path, carrying the resume cursor. It is not in
 /// [`AgentChatCommandBody`] because it is not a proxied command (see [`agent_chat_routes::account`]), but it answers the same
 /// [`CommandReceiptResponse`] and the same [`AgentChatErrorCode`]s.
@@ -1062,7 +1062,7 @@ pub struct AccountCommandBody {
     pub while_busy: bool,
 }
 
-/// `POST /api/sessions/:id/profile`: the composer's profile chip (agent profiles spec §5.3).
+/// `POST /api/sessions/:id/profile`: the composer's profile chip.
 ///
 /// Shaped and answered like [`AccountCommandBody`]: a client-minted `commandId` makes a retry idempotent, refusals use the same
 /// [`AgentChatErrorCode`]s, and it is offered only while the thread is idle. The daemon records the new profile on the thread
@@ -1081,7 +1081,7 @@ pub struct ProfileCommandBody {
 /// client-side fact the log must not freeze.
 pub const IDENTITY_CHANGED_ACTIVITY_KIND: &str = "session.identity-changed";
 
-/// The activity kind the host appends beside an Agent Profile switch (spec 2026-10-18 §5.3), the profile counterpart of
+/// The activity kind the host appends beside an Agent Profile switch, the profile counterpart of
 /// [`IDENTITY_CHANGED_ACTIVITY_KIND`]: a switch of both writes one of each. `payload` is `{profileId, previousProfileId}`, each a
 /// profile id or `null` for Global; the client resolves the id to the profile's current name at render time.
 pub const PROFILE_CHANGED_ACTIVITY_KIND: &str = "session.profile-changed";
@@ -1126,10 +1126,10 @@ impl AgentChatCommandBody {
 /// Maps each command name to its body type: the variants of [`AgentChatCommandBody`].
 pub type AgentChatCommandBodies = AgentChatCommandBody;
 
-// --- §6.2 responses ---
+// --- Responses ---
 
 /// The receipt response: the sequence the command landed at, or the recorded sequence for a repeated `commandId`, so a retry
-/// after a dropped connection never double-sends a turn (§6.2).
+/// after a dropped connection never double-sends a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandReceiptResponse {
@@ -1138,10 +1138,10 @@ pub struct CommandReceiptResponse {
 }
 
 rt::string_enum! {
-    /// The closed code list of §6.2. A *provider-side* failure is never one of these: `/turn` returns as soon as the command is
+    /// The closed code list. A *provider-side* failure is never one of these: `/turn` returns as soon as the command is
     /// recorded, and a provider that then refuses appends an activity with tone `error` instead.
     pub enum AgentChatErrorCode {
-        /// 400: the body failed validation (§4.1 bounds, unknown decision, bad turn count).
+        /// 400: the body failed validation (bounds, unknown decision, bad turn count).
         InvalidCommand = "INVALID_COMMAND",
         /// 404: no thread, or it was deleted between the client's snapshot and the post.
         ThreadNotFound = "THREAD_NOT_FOUND",
@@ -1149,7 +1149,7 @@ rt::string_enum! {
         CommandIdConflict = "COMMAND_ID_CONFLICT",
         /// 409: an invariant (revert past `turnCount`, revert while a turn is active, …).
         CommandRejected = "COMMAND_REJECTED",
-        /// 409: a turn is running or another compaction is in flight (§3.4).
+        /// 409: a turn is running or another compaction is in flight.
         CompactionUnavailable = "COMPACTION_UNAVAILABLE",
         /// 503: the host is restarting; the client retries the SAME `commandId`.
         HostUnavailable = "HOST_UNAVAILABLE",
@@ -1171,10 +1171,10 @@ rt::string_enum! {
         /// is reconnecting). The client asks again on the stream it opens next. Its own code because a host that predates the
         /// route answers its generic route-miss 404 `THREAD_NOT_FOUND`, and the client must tell "ask again" from "never".
         StreamNotFound = "STREAM_NOT_FOUND",
-        /// 409, host ↔ daemon only (host updates, spec 2026-11-01 P2.3 R16/R19): the thread belongs to another agent host. The
+        /// 409, host ↔ daemon only: the thread belongs to another agent host. The
         /// daemon re-routes and retries; it never reaches a client.
         ThreadNotOwned = "THREAD_NOT_OWNED",
-        /// 409, host ↔ daemon only (P2.3 R18): a retiring host refuses to create a thread. The daemon sends creation to the
+        /// 409, host ↔ daemon only: a retiring host refuses to create a thread. The daemon sends creation to the
         /// primary; it never reaches a client.
         HostRetiring = "HOST_RETIRING",
     }
@@ -1217,7 +1217,7 @@ impl AgentChatErrorEnvelope {
 /// new command.
 pub const DEADLINE_REFUSAL_REASON: &str = "deadline";
 
-/// Whether a §6.2 error (an envelope's `error`, raw; `Value::Null` for none) is the host's post-gate deadline refusal
+/// Whether an error (an envelope's `error`, raw; `Value::Null` for none) is the host's post-gate deadline refusal
 /// ([`DEADLINE_REFUSAL_REASON`]), by its `detail`, or by the host's own wording when it has none.
 pub fn is_deadline_refusal(error: &Value) -> bool {
     if json::get_str(error, &["code"]) != Some("COMMAND_REJECTED") {
@@ -1230,12 +1230,12 @@ pub fn is_deadline_refusal(error: &Value) -> bool {
     json::get_str(error, &["message"]).is_some_and(|message| rt::re!(r"timed out after \d+ms$").test(message))
 }
 
-/// Commands answered with 409 for a thread in `error`, **except** `session/stop` and `revert` (§6.2): without that carve-out a
+/// Commands answered with 409 for a thread in `error`, **except** `session/stop` and `revert`: without that carve-out a
 /// session wedged in `starting` or `error` would be unrecoverable. A `turn` is let through as well while the thread's log is
 /// readable: its send path restarts the errored session from the persisted cursor.
 pub const COMMANDS_ALLOWED_IN_ERROR_STATE: &[AgentChatCommandName] = &[AgentChatCommandName::SessionStop, AgentChatCommandName::Revert];
 
-// --- §6.3 stream frames ---
+// --- Stream frames ---
 
 /// `GET /api/sessions/:id/events?after=<seq>`: long-lived chunked NDJSON.
 ///
@@ -1256,7 +1256,7 @@ pub enum AgentChatStreamFrame {
         event: Rc<DomainEvent>,
     },
     Synchronized {
-        /// Changes on every host start (§8). A client that reconnects to a different instance id re-reads the thread instead of
+        /// Changes on every host start. A client that reconnects to a different instance id re-reads the thread instead of
         /// resuming by sequence.
         host_instance_id: String,
         /// This connection's id, sent only on a stream opened with `?agentRows=on-demand` ([`AGENT_ROWS_QUERY_PARAM`]): what a
@@ -1355,7 +1355,7 @@ impl<'de> Deserialize<'de> for AgentChatStreamFrame {
     }
 }
 
-/// The opt-in of a §6.3 stream and of `GET …/thread`: `?agentRows=on-demand`. A snapshot then leaves out the rows only a SETTLED
+/// The opt-in of a stream and of `GET …/thread`: `?agentRows=on-demand`. A snapshot then leaves out the rows only a SETTLED
 /// agent's own drill-in renders (`agent_rows`: `ThreadSnapshotPayload::omitted_agent_ids` names whose), and the client loads
 /// them per agent through `POST …/agent-rows` ([`agent_chat_routes::agent_rows`]). A host that predates it ignores the parameter
 /// and sends the whole snapshot; a reader that does not send it gets the whole snapshot as before.
@@ -1415,7 +1415,7 @@ pub struct AgentRowsResponse {
 pub struct AgentRowsFrame {
     pub seq: i64,
     pub agent_ids: Vec<String>,
-    /// The snapshot's own projection (slimmed, §5.6), in the fold's order.
+    /// The snapshot's own projection (slimmed), in the fold's order.
     pub items: Vec<ThreadItem>,
     /// `after[i]` places `items[i]`: the id of the nearest row before it in the host's window that every opted-in client holds
     /// (never an on-demand row), or `None` when there is none.
@@ -1460,7 +1460,7 @@ impl From<AgentRowsFrameJson> for AgentRowsFrame {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename = "error", rename_all = "camelCase")]
 pub struct AgentChatStreamErrorLine {
-    /// The failure's §6.2 code (additive: a host from before it sends `message` alone).
+    /// The failure's code (additive: a host from before it sends `message` alone).
     #[serde(default, deserialize_with = "lenient_error_code_opt", skip_serializing_if = "Option::is_none")]
     pub code: Option<AgentChatErrorCode>,
     #[serde(default, deserialize_with = "lenient")]
@@ -1492,7 +1492,7 @@ rt::string_enum! {
     }
 }
 
-/// Where a resumed conversation's history replay stands (E6), so a client can show a loading screen instead of an empty thread.
+/// Where a resumed conversation's history replay stands, so a client can show a loading screen instead of an empty thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryImportProgress {
@@ -1526,17 +1526,17 @@ pub const AGENT_CHAT_HEARTBEAT_MS: i64 = 15_000;
 pub const AGENT_CHAT_DAEMON_HEARTBEAT_MS: i64 = 5_000;
 
 /// Backpressure: if the response's write buffer exceeds this the host closes the stream and the client reconnects with its last
-/// sequence (§6.3).
+/// sequence.
 pub const AGENT_CHAT_STREAM_BUFFER_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 
-/// Snapshot-or-replay is the SERVER's decision (§6.3). The host replays events after `after` only when the range, measured over
+/// Snapshot-or-replay is the SERVER's decision. The host replays events after `after` only when the range, measured over
 /// this thread's rows alone, is within both budgets; past either it sends a snapshot. Row count alone is not a bound: a handful
 /// of events with large tool payloads decode to far more than their number suggests.
 pub const AGENT_CHAT_REPLAY_MAX_EVENTS: i64 = 1_000;
 /// The other budget: the range's payload bytes.
 pub const AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES: i64 = 8 * 1024 * 1024;
 
-/// Query of the §6.3 stream and of `GET …/thread`.
+/// Query of the stream and of `GET …/thread`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentChatEventsQuery {
@@ -1551,7 +1551,7 @@ pub struct AgentChatEventsQuery {
 }
 
 rt::string_enum! {
-    /// Which window a §6.3 snapshot carries: `?window=` on `GET …/events` and `GET …/thread`. `Recent`: the latest turns whole,
+    /// Which window a snapshot carries: `?window=` on `GET …/events` and `GET …/thread`. `Recent`: the latest turns whole,
     /// and of the settled turns before them only the rows live state is read from, the rest a history page away, the snapshot's
     /// `history.beforeCursor` naming the first one (the agent host's `wire-window.ts`). Opt-in on both routes: without it the
     /// host sends the whole retained window, which every older client and the daemon's own readers expect. A host that predates
@@ -1562,7 +1562,7 @@ rt::string_enum! {
 /// The `window` value a client asks a bounded snapshot with.
 pub const THREAD_READ_WINDOW_RECENT: ThreadReadWindow = ThreadReadWindow::Recent;
 
-// --- §6.3 reads ---
+// --- reads ---
 
 /// `GET /api/sessions/:id/thread`. With `?after=<seq>` the host MAY answer with events instead; the response says which it is, so
 /// the client handles either.
@@ -1603,7 +1603,7 @@ pub struct TurnDiffResponse {
     pub diff: String,
 }
 
-/// `GET /api/sessions/:id/items/:itemId`: the full, unslimmed payload (§5.6).
+/// `GET /api/sessions/:id/items/:itemId`: the full, unslimmed payload.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadItemResponse {
@@ -1616,7 +1616,7 @@ pub const THREAD_ITEM_OUTPUT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// `GET /api/sessions/:id/items/:itemId/output`: the streamed output of the tool call the item belongs to.
 ///
-/// Some output exists only as `tool.output` chunks (`payload.delta`, the §5.6 command-output buffer): a Claude background
+/// Some output exists only as `tool.output` chunks (`payload.delta`, command-output buffer): a Claude background
 /// shell's, tailed from the file the CLI writes, and a running command's so far. No single item holds it, and the snapshot cannot
 /// give it back whole (per-agent windows evict chunks, every string is capped on the wire, history pages are slimmed), so the
 /// host joins them from the log.
@@ -1723,18 +1723,18 @@ pub fn is_thread_item_output_window(body: &Value) -> bool {
         && has("truncated", Value::is_boolean)
 }
 
-/// `GET /api/agent/providers` (§6.3).
+/// `GET /api/agent/providers`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProvidersResponse {
     #[serde(default, deserialize_with = "lenient_vec")]
     pub providers: Vec<ProviderSnapshot>,
-    /// §8: changes on every host start.
+    /// Changes on every host start.
     #[serde(default, deserialize_with = "lenient")]
     pub host_instance_id: String,
 }
 
-/// `POST /api/agent/providers/:id/refresh` (§4.6.4).
+/// `POST /api/agent/providers/:id/refresh`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshProviderRequest {
@@ -1752,7 +1752,7 @@ pub struct RefreshProviderResponse {
     pub changed: bool,
 }
 
-/// `POST /api/agent-host/stop` (§6.3, §3.3).
+/// `POST /api/agent-host/stop`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHostStopResponse {
@@ -1841,8 +1841,8 @@ pub struct AgentHostPendingRestart {
     pub deferred_by: Option<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub blockers: Vec<AgentHostRestartBlocker>,
-    /// P1.4 R12: when the host restarts anyway if it has not drained by then (ISO). `Some(None)` before the first deferral, and
-    /// for a host that cannot resume the chats a restart cuts (R13): that one waits for the drain without limit. Absent from an
+    /// When the host restarts anyway if it has not drained by then (ISO). `Some(None)` before the first deferral, and
+    /// for a host that cannot resume the chats a restart cuts: that one waits for the drain without limit. Absent from an
     /// older daemon.
     #[serde(default, deserialize_with = "lenient_nullable", skip_serializing_if = "Option::is_none")]
     pub restarts_at: Option<Option<String>>,
@@ -1868,10 +1868,10 @@ pub struct AgentHostStuckAdoption {
 
 /// `GET /api/agent-host/status`: the agent host as the daemon supervises it, and the drain-restart a deploy left pending: what it
 /// waits on, per thread. A pending restart waits for no turn to run and no background work to be live, for at most the update
-/// grace when the host resumes the chats a restart cuts (`restarts_at`; spec 2026-11-01 P1.4 R12), else without limit (R13).
+/// grace when the host resumes the chats a restart cuts (`restarts_at`), else without limit.
 /// `POST /api/agent-host/stop` restarts at once.
 ///
-/// Host updates Phase 2 (spec 2026-11-01 P2.4 R31): an update usually retires the old host instead. It keeps the chats that were
+/// Host updates Phase 2: an update usually retires the old host instead. It keeps the chats that were
 /// working (`retiring_hosts`) while the current host serves everything else, and `pending_restart` stays null. The fields after
 /// `pending_restart` are additive: a daemon from before them omits them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1893,18 +1893,18 @@ pub struct AgentHostStatusResponse {
     pub checkout_code_stamp: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub pending_restart: Option<AgentHostPendingRestart>,
-    /// The current host's generation (P2.2; 0 = the legacy names). Absent from an older daemon.
+    /// The current host's generation (0 = the legacy names). Absent from an older daemon.
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub generation: Option<i64>,
-    /// P1.4 R13: true when the current host resumes the chats a restart interrupts and revives their subagents (capability
+    /// True when the current host resumes the chats a restart interrupts and revives their subagents (capability
     /// `continuationRevival`): what "Restart agent host now" does to them. False: they stop and are not resumed. Absent from an
     /// older daemon.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub restart_resumes_chats: Option<bool>,
-    /// P2.4 R31: previous-version hosts still finishing the chats that were working at the update.
+    /// previous-version hosts still finishing the chats that were working at the update.
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub retiring_hosts: Option<Vec<AgentHostRetiringStatus>>,
-    /// P2.4 R26: chats whose move to the current host has failed several times. Each is unreachable until it lands, and is still
+    /// Chats whose move to the current host has failed several times. Each is unreachable until it lands, and is still
     /// retried. Absent when there are none, and from an older daemon.
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub stuck_adoptions: Option<Vec<AgentHostStuckAdoption>>,
@@ -1950,7 +1950,7 @@ pub struct AgentHostRetiringStatus {
     pub stop_unconfirmed_since: Option<String>,
 }
 
-// --- §6.4 event bus additions (coarse only) ---
+// --- Event bus additions (coarse only) ---
 
 /// `agentChat.turn`: one per turn transition. Nothing higher-rate rides the bus.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1994,7 +1994,7 @@ pub struct AgentChatPendingEventPayload {
     pub open: bool,
 }
 
-/// `agent.providers.changed`: coarse; the client re-reads §6.3.
+/// `agent.providers.changed`: coarse; the client re-reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProvidersChangedPayload {
@@ -2019,7 +2019,7 @@ rt::string_enum! {
     }
 }
 
-// --- Reply subscriptions (unified MCP design 2026-10-15 §8.3): socket-only ---
+// --- Reply subscriptions: socket-only ---
 
 rt::string_enum! {
     /// [`ReplySubscriptionRequest::reply`].
@@ -2054,13 +2054,13 @@ pub struct ReplySubscriptionRequest {
     pub input: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<AttachmentRef>>,
-    /// The target turn's mode (plan carries on, §5.3).
+    /// The target turn's mode (plan carries on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interaction_mode: Option<InteractionMode>,
     /// Usually the thread-message chip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<Vec<ComposerContextRecord>>,
-    /// The caused turn's exchange (§8.4), computed by the executor.
+    /// The caused turn's exchange, computed by the executor.
     pub caused_by: CausedBy,
     /// How the message came: its header's origin. Default `Sent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2071,7 +2071,7 @@ pub struct ReplySubscriptionRequest {
     pub idempotency_key: Option<String>,
 }
 
-/// Pending (not `done`) reply subscriptions one requester may hold (spec §5.6); the next is refused.
+/// Pending (not `done`) reply subscriptions one requester may hold; the next is refused.
 pub const MAX_PENDING_REPLY_SUBSCRIPTIONS: usize = 20;
 /// 429 code of a subscription over [`MAX_PENDING_REPLY_SUBSCRIPTIONS`].
 pub const REPLY_SUBSCRIPTION_LIMIT: &str = "REPLY_SUBSCRIPTION_LIMIT";
@@ -2079,7 +2079,7 @@ pub const REPLY_SUBSCRIPTION_LIMIT: &str = "REPLY_SUBSCRIPTION_LIMIT";
 /// [`AgentChatErrorCode`] (a daemon route code, not a host command's).
 pub const TARGET_BUSY: &str = "TARGET_BUSY";
 /// 409 code of a blocking wait that would close a cycle: the target is itself waiting, directly or through others, on the caller
-/// (§8.6; project-blind). Chat tools and the reply-subscription waiter answer it at once instead of both sides sitting out their
+/// (project-blind). Chat tools and the reply-subscription waiter answer it at once instead of both sides sitting out their
 /// timeouts. Deliberately not in [`AgentChatErrorCode`].
 pub const WAIT_CYCLE: &str = "WAIT_CYCLE";
 
@@ -2159,12 +2159,12 @@ rt::string_enum! {
     }
 }
 
-/// The waiter's answer (exactly one consumer, CAS §8.3).
+/// The waiter's answer (exactly one consumer, by CAS).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ReplyWaitResponse {
     /// The bound turn settled and this waiter got it: `reply` (the final assistant text; absent with `empty_reply` for a turn with
-    /// no written reply, §13 d), or the turn's `Failed` / `Interrupted` state and `error`.
+    /// no written reply), or the turn's `Failed` / `Interrupted` state and `error`.
     Replied {
         #[serde(default, deserialize_with = "lenient")]
         turn_id: Option<String>,
@@ -2191,10 +2191,10 @@ pub enum ReplyWaitResponse {
     Closed,
 }
 
-// --- §6.4 / §7.1: the seven derived `SessionSummary` fields ---
+// --- The seven derived `SessionSummary` fields ---
 
 rt::string_enum! {
-    /// Native background work alive after the turn settles (§3.1); null when there is none. Deliberately not persisted: after a
+    /// Native background work alive after the turn settles; null when there is none. Deliberately not persisted: after a
     /// host restart the registry is empty, which is correct, because orphaned background work is not live.
     pub enum BackgroundLiveness {
         /// Any agent work is live.
@@ -2204,15 +2204,15 @@ rt::string_enum! {
     }
 }
 
-/// A thread's unfinished goal as every ambient surface reads it (goals §4.7). `continuing` is true while the provider starts turns
+/// A thread's unfinished goal as every ambient surface reads it. `continuing` is true while the provider starts turns
 /// by itself (a Codex goal that is `active`) and one of these holds:
 /// - its session is live AND a turn is running, or the last idle point it continues from (a turn settling, the session
 ///   (re)starting) is within the host's grace (`GOAL_CONTINUATION_GRACE_MS`, 60 s): a continuation that never starts stops reading
 ///   as work, with no event: the host recomputes the field on every read;
-/// - a host restart's resume of it is still owed (goals §5.5, the head's `resumeGoalAfterRestart`), even while the session reads
+/// - a host restart's resume of it is still owed (the head's `resumeGoalAfterRestart`), even while the session reads
 ///   `error`.
 ///
-/// It is also true while the host HOLDS the goal for a deploy (goals §5.7, the head's `goalHeldForHandover`), `status` then
+/// It is also true while the host HOLDS the goal for a deploy (the head's `goalHeldForHandover`), `status` then
 /// reading `paused`: the next host sets it going again by itself; and through the grace after a host sets a held goal going again,
 /// until the provider's own update turns the status `active`. Those are the only cases a paused goal is continuing. A settled
 /// latest turn is then not "finished", and the host's word is final: no surface re-derives it. Without a pending resume the host
@@ -2227,8 +2227,8 @@ pub struct AgentChatGoalSummary {
     pub continuing: bool,
 }
 
-/// The fields `SessionSummary` gains for chat sessions (§6.4, and goals §4.7 for `goal`). **This list is the contract §7.1 and
-/// §7.7 read, and no surface may invent a name for one of them.** The first six names are T3's (`OrchestrationThreadShell`).
+/// The fields `SessionSummary` gains for chat sessions (`goal` included). **This list is the contract
+/// read, and no surface may invent a name for one of them.** The first six names are T3's (`OrchestrationThreadShell`).
 ///
 /// They exist so every surface already reading only `SessionSummary` (tab strip, Attention Center, command palette, push gate)
 /// keeps working without a thread subscription. Approvals and questions are separate booleans on purpose: they need different UI
@@ -2249,10 +2249,10 @@ pub struct AgentChatSessionSummaryFields {
     pub background_liveness: Option<Option<BackgroundLiveness>>,
     #[serde(default, deserialize_with = "lenient_nullable", skip_serializing_if = "Option::is_none")]
     pub latest_turn: Option<Option<LatestTurnSummary>>,
-    /// The session status from §5.1's `ThreadHead`.
+    /// The session status from the `ThreadHead`.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub chat_session_status: Option<ThreadSessionStatus>,
-    /// The thread's unfinished goal, `Some(None)` when it has none (goals §4.7).
+    /// The thread's unfinished goal, `Some(None)` when it has none.
     #[serde(default, deserialize_with = "lenient_nullable", skip_serializing_if = "Option::is_none")]
     pub goal: Option<Option<AgentChatGoalSummary>>,
     /// A delegated child's model and latest word, for its parent's subagent strip and roster (`delegation`). Only on a thread

@@ -233,7 +233,7 @@ fn cycles() {
     assert!(re!(r"^B → A goes back to an earlier block \(.*\): make it a loop edge with a limit").test(message), "{message}");
 }
 
-// Loop edges (spec 2026-11-10 §7.1)
+// Loop edges
 
 fn loop_edge(source: &str, target: &str, handle: &str) -> Value {
     spread(&edge_from(source, target, handle), json!({ "loop": { "maxLoops": 2, "session": "continue" } }))
@@ -883,7 +883,7 @@ fn summary_errors_lists_the_errors_only_and_counts_what_it_leaves_out() {
     assert_eq!(many.errors_omitted, Some(3));
 }
 
-// Agent outcomes and outputs (spec 2026-11-10 §5.1, §7.5)
+// Agent outcomes and outputs
 
 fn outcomes() -> Value {
     json!({ "outcomes": [{ "id": "approved", "label": "Approved" }, { "id": "changes_requested" }] })
@@ -995,7 +995,7 @@ fn a_pin_on_an_agent_with_outcomes_must_name_a_declared_outcome() {
     assert_eq!(at(json!({ "outcome": "approved", "text": "ok" })), []);
 }
 
-// Manual-trigger inputs (spec 2026-11-10 §4)
+// Manual-trigger inputs
 
 fn typed(inputs: Value) -> Value {
     named("t", "trigger.manual", "Manual", json!({ "inputs": inputs }))

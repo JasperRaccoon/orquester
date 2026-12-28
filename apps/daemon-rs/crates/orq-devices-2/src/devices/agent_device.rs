@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/agent-device.ts: Callstack's `agent-device` CLI, run by the daemon for one leased device
-//! (devices spec §4, §9).
+//! Port of apps/daemon/src/devices/agent-device.ts: Callstack's
+//! `agent-device` CLI, run by the daemon for one leased device.
 //!
 //! Every call is `<command> <args…> --config <host config> --session orq-<hash> --platform … --udid|--serial <device> --json
 //! <agent-device command> <its args>`:

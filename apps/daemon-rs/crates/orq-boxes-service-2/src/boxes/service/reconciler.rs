@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/reconciler.ts
 //!
-//! The reconciler (spec §9.2–9.5): compares what each connected provider reports with the box records, at start, every 5 minutes, after a provider error,
+//! The reconciler: compares what each connected provider reports with the box records, at start, every 5 minutes, after a provider error,
 //! whenever a box drops, at the next box deadline or retry, and 60 s after a drop. It runs while the plugin is on, and while it is off as long as any
 //! record is not `destroyed` (deadlines and retries still hold; setup is not resumed).
 //!

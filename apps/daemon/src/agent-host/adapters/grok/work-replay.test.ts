@@ -152,7 +152,7 @@ test("29 a loop never holds a deploy: only its fire's run is live work", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 30 — `/goal`: the thread's goal (goals §6.3), never a roster row
+// 30 — `/goal`: the thread's goal, never a roster row
 // ---------------------------------------------------------------------------
 
 test("30 the goal is the thread's goal: set, stopped by its budget, cleared by /goal clear", () => {

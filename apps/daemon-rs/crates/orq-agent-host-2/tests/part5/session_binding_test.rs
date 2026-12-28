@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/session-binding.test.ts
 //!
-//! The resume cursor is structurally unloseable (spec §3.3, §4.1).
+//! The resume cursor is structurally unloseable.
 //!
 //! The regression these guard: a `thread.session-set` carrying `{status:"ready", activeTurnId:null}` replaced the head's session block whole and took the
 //! cursor with it. After the next drain-restart the orchestrator started a FRESH provider session and the conversation's context was gone. The fold now
@@ -63,7 +63,7 @@ async fn a_session_set_that_dropped_the_cursor_still_resumes() {
     strip_cursor_from_event_sourced_state(&store, &thread_id);
     assert_eq!(head_of(&store, &thread_id).session.resume_cursor, None);
 
-    // A new host on the same store: lazy recovery (§4.1) starts the session.
+    // A new host on the same store: lazy recovery starts the session.
     let next = host_on(&store, None);
     turn(&next, &thread_id, "again").await;
 
@@ -71,7 +71,7 @@ async fn a_session_set_that_dropped_the_cursor_still_resumes() {
     next.stop().await.unwrap();
 }
 
-/// "falls back to the head's cursor for a thread written before bindings existed (§8)"
+/// "falls back to the head's cursor for a thread written before bindings existed "
 #[rt::test]
 async fn falls_back_to_the_heads_cursor() {
     let (store, thread_id, first) = thread_with_a_cursor(None).await;

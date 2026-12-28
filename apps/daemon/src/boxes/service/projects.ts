@@ -1,5 +1,5 @@
 /**
- * Projects that run in a box (spec §8.1, §8.7, §8.11). The project row stays a directory on the
+ * Projects that run in a box. The project row stays a directory on the
  * host — an empty stub — so every path-keyed store keeps its identity; its box record says where
  * it really lives.
  *

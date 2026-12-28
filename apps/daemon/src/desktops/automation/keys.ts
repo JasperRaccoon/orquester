@@ -1,4 +1,4 @@
-// Key names and keysyms for the automation engine's `key` and `type` (spec 2026-11-10 §2.3):
+// Key names and keysyms for the automation engine's `key` and `type`:
 // combo parsing ("ctrl+shift+t"), the named keys, a table of X keysym names, and the Unicode →
 // keysym rule. Keysym values are from X11's keysymdef.h.
 
@@ -39,7 +39,7 @@ const MODIFIER_NAMES: Readonly<Record<string, DesktopModifier>> = {
   win: "super"
 };
 
-/** The spec's friendly names (matched case-insensitively). */
+/** The friendly names (matched case-insensitively). */
 const NAMED_KEYS: Readonly<Record<string, number>> = {
   enter: Keysym.Return,
   return: Keysym.Return,

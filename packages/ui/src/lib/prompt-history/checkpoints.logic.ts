@@ -1,7 +1,7 @@
 /**
  * The right rail's History — checkpoints, as the panel lists them.
  *
- * A checkpoint is the working tree as one turn left it (§5.4): captured per
+ * A checkpoint is the working tree as one turn left it: captured per
  * turn in a git project, never in any other, and numbered by the turn's
  * ORDER. The panel browses them — the files each turn changed, its diff —
  * and offers "Rewind to here" on the prompt that started the turn, which is

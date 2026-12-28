@@ -1,8 +1,8 @@
 /**
- * Replay tests for the E6 history projection: a committed
+ * Replay tests for the history projection: a committed
  * `GET /session/:id/message` body, read through the thread session and
  * `projectOpenCodeHistory`, asserting the `RuntimeEvent` sequence a resumed
- * thread would render (spec §4.1, §9).
+ * thread would render.
  *
  * Fixture 10 is the primary source because it captures the whole shape the
  * projection cares about in one file: a prompt, its answer, a trailing
@@ -273,7 +273,7 @@ test("fixture 3: a completed tool call replays under its lifecycle type with its
   assert.equal(tool.payload.status, "completed");
   assert.equal(tool.payload.title, "echo hi");
   assert.equal(tool.payload.detail, "hi\n");
-  // §5.1: the stable handle across a call's lifecycle.
+  // the stable handle across a call's lifecycle.
   const data = tool.payload.data as Record<string, unknown> | undefined;
   assert.equal(data?.toolUseId, "tool_bash_hUFbWmc0v5dvHJZ6lgfR");
   assert.equal(tool.itemId, "tool_bash_hUFbWmc0v5dvHJZ6lgfR");
@@ -308,7 +308,7 @@ test("fixture 6: reasoning replays as its own item and an aborted tool call is f
 
 test("fixture 10: the per-turn system addendum — session-tool instructions included — never replays", async () => {
   // OpenCode stores a prompt's `system` on its user message info, beside the
-  // parts (design 2026-10-14 §1.4): the "Orquester" block must stay there.
+  // parts: the "Orquester" block must stay there.
   const messages = structuredClone(historyFor(FIXTURE_10, ROOT_SESSION));
   const user = messages.find((message) => message.info.role === "user");
   assert.ok(user !== undefined);

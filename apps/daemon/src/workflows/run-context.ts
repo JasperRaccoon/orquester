@@ -1,6 +1,6 @@
 // Automated workflows — the engine's pure helpers: limits, per-type timeouts, output capping,
-// the run views that cross the wire, the live inputs of a block, and a resumable wall-clock sleep
-// (spec §3.2, §5.8, §5.9).
+// the run views that cross the wire, the live inputs
+// of a block, and a resumable wall-clock sleep.
 
 import {
   WORKFLOW_LIMITS,
@@ -89,7 +89,7 @@ export const DEFAULT_ENGINE_LIMITS: EngineLimits = {
 
 const MINUTE = 60_000;
 
-/** A block's timeout in ms, its type's default and maximum applied (§5.9). */
+/** A block's timeout in ms, its type's default and maximum applied. */
 export function blockTimeoutMs(node: WorkflowNode): number {
   const nodeMinutes = typeof node.timeoutMinutes === "number" && node.timeoutMinutes > 0 ? node.timeoutMinutes : undefined;
   switch (node.type) {
@@ -113,7 +113,7 @@ export function blockTimeoutMs(node: WorkflowNode): number {
     case "workflow":
       return nodeMinutes !== undefined ? nodeMinutes * MINUTE : Number.POSITIVE_INFINITY;
     case "gate":
-      // Exempt from the 5-minute default (spec 2026-11-10 §6.1): its phases carry their own deadlines.
+      // Exempt from the 5-minute default: its phases carry their own deadlines.
       return Number.POSITIVE_INFINITY;
     default:
       return (nodeMinutes ?? 5) * MINUTE;
@@ -243,7 +243,7 @@ export function toRunSummary(run: PersistedRun): WorkflowRunSummary {
   if (run.tempProject !== undefined) summary.tempProject = structuredClone(run.tempProject);
   if (run.parentRunId !== undefined) summary.parentRunId = run.parentRunId;
   if (run.retryOf !== undefined) summary.retryOf = run.retryOf;
-  // gates (spec 2026-11-10 §6.2, §6.4)
+  // gates
   if (typeof run.pendingGates === "number" && run.pendingGates > 0) summary.pendingGates = run.pendingGates;
   if (typeof run.pendingPersonGates === "number" && run.pendingPersonGates > 0) summary.pendingPersonGates = run.pendingPersonGates;
   if (run.parked === true) summary.parked = true;
@@ -273,7 +273,7 @@ export function publicRun(run: PersistedRun): WorkflowRun {
     deadEdges: [...run.deadEdges]
   };
   if (run.finalOutput !== undefined) out.finalOutput = structuredClone(run.finalOutput);
-  // gates (spec 2026-11-10 §6)
+  // gates
   if (run.startedBy !== undefined) out.startedBy = structuredClone(run.startedBy);
   if (run.gates !== undefined) out.gates = structuredClone(run.gates);
   if (run.parkedMs !== undefined) out.parkedMs = run.parkedMs;

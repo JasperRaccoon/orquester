@@ -1,4 +1,4 @@
-// Automated workflows — the whole runtime as `startDaemon` wires it (spec §2 "Wiring in startDaemon").
+// Automated workflows — the whole runtime as `startDaemon` wires it.
 //
 // ONE function builds what the daemon runs: the engine runtime (factory.ts) with the agent executor
 // and the account preview, the schedule trigger and the git poller on top of the engine (a
@@ -9,10 +9,10 @@
 // Order (the invariants the daemon relies on):
 //   1. `createWorkflowDaemon(...)` right after the stores load — nothing runs yet.
 //   2. `start(api)` after `agentChat.init()` and once the unix app exists: the engine gets the
-//      daemon's own client, resumes every unfinished run (§5.8), starts its queue and sweepers, then
-//      the scheduler (boot catch-up, §6.1) and the poller (first polls spread over 10 s, §6.2).
+//      daemon's own client, resumes every unfinished run, starts its queue and sweepers, then
+//      the scheduler (boot catch-up) and the poller (first polls spread over 10 s).
 //   3. `stop()` FIRST on shutdown: triggers, then the engine (which persists and kills nothing — the
-//      sandbox children are detached and survive, §5.8); the stores flush after it.
+//      sandbox children are detached and survive); the stores flush after it.
 //
 // The summary (`summarize`) is built here and never delegates to `engine.summarize` — the routes'
 // `summarizeWorkflow` delegates TO the engine, which calls this builder; a builder that called back
@@ -90,7 +90,7 @@ export interface WorkflowDaemonDeps {
   fsRoot: () => string;
   /** `<appdir>/tmp` — the sandbox attempts' TMPDIR. */
   appdirTmp?: string;
-  // boxes: the box registry/hub for box projects' blocks (Ephemeral AI VMs spec §8.8). Absent = host only.
+  // boxes: the box registry/hub for box projects' blocks. Absent = host only.
   boxSandbox?: WorkflowRuntimeDeps["boxSandbox"];
   push: WorkflowPushSender | null;
   logger: WorkflowLogger;

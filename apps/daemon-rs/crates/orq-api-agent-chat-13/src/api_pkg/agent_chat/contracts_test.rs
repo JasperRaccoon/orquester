@@ -4,7 +4,7 @@
 use super::*;
 use serde_json::{Value, json};
 
-/// route builders produce the §6 paths and encode their segments
+/// route builders produce the paths and encode their segments
 #[test]
 fn route_builders_produce_the_paths_and_encode_their_segments() {
     use agent_chat_routes as routes;

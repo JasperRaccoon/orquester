@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/main.ts
 //!
-//! Agent host: the process entry and composition root (spec §3.1, §3.3, §8).
+//! Agent host: the process entry and composition root.
 //!
 //! A separate long-lived process (the daemon binary's `agent-host` subcommand, `AGENT_HOST_SUBCOMMAND` of the supervisor), in a tmux service session
 //! (`orqsvc-agent-host`) so `KillMode=process` cannot take it down with a deploy. It hosts the adapters, owns every provider child, owns the
 //! per-thread event logs, and serves the unix-socket HTTP API the daemon proxies.
 //!
-//! **Readiness is a gate, not a race** (§3.1, §8). The socket may be bound, but `GET /health` is answered only once the store is open, the adapters
-//! are acquired and the §3.3 reconcile has been scheduled. Every fallible startup step sits before that boundary; a failure fails the gate, and every
+//! **Readiness is a gate, not a race**. The socket may be bound, but `GET /health` is answered only once the store is open, the adapters
+//! are acquired and the reconcile has been scheduled. Every fallible startup step sits before that boundary; a failure fails the gate, and every
 //! queued and subsequent command answers with that error rather than hanging.
 use super::session_tools::secret_redaction::SessionSecretRedactor;
 use indexmap::{IndexMap, IndexSet};
@@ -93,7 +93,7 @@ fn is_executable(path: &str) -> bool {
 }
 
 /// Resolve a registry `bin` to an **absolute** executable against the session PATH. Must be a real executable, not a shim or a bare name: the Claude
-/// SDK spawns the path directly, without a shell and without PATH resolution (§10).
+/// SDK spawns the path directly, without a shell and without PATH resolution.
 fn resolve_bin_on_path(bin: &str, path: &str) -> Option<String> {
     if path::is_absolute(bin) {
         return is_executable(bin).then(|| bin.to_owned());
@@ -110,8 +110,8 @@ fn resolve_first_bin(bins: &[&str], path: &str) -> Option<String> {
     bins.iter().find_map(|bin| resolve_bin_on_path(bin, path))
 }
 
-/// The PATH a provider child runs with: deliberately wider than the daemon's own, which under systemd omits the per-user bin dirs sessions get
-/// (§3.1). Mirrors `session_path()` in `tmux`.
+/// The PATH a provider child runs with: deliberately wider than the daemon's own, which under systemd omits the per-user bin dirs sessions get.
+/// Mirrors `session_path()` in `tmux`.
 pub fn host_session_path(env: &Env) -> String {
     let home = env.get("HOME").cloned().unwrap_or_else(rt::os::homedir);
     let extras =
@@ -172,7 +172,7 @@ struct RefEntry {
     bins: &'static [&'static str],
 }
 
-/// The registry `ref_id → adapter` map, from the catalog's `chat` block (§5.3).
+/// The registry `ref_id → adapter` map, from the catalog's `chat` block.
 ///
 /// Deliberately WITHOUT the row's `args`: those are the terminal launcher's flags (`--dangerously-skip-permissions`, `--effort …`, `--yolo`) and a
 /// chat launch never sees them. Permissions come only from the thread's `runtime_mode`, effort only from its model selection.
@@ -205,7 +205,7 @@ pub struct HostBootInputs {
     pub foreign_thread_ids: Vec<String>,
 }
 
-/// Host updates (spec 2026-11-01 P2.3 R15): what the daemon told this host instance to be: its generation, socket, token file and the threads other
+/// Host updates: what the daemon told this host instance to be: its generation, socket, token file and the threads other
 /// live hosts own. Without the variables it is generation 0 on the legacy names with no foreign threads, as every host before generations. A malformed
 /// generation, or a foreign-threads file that is named but cannot be read or parsed, fails the boot: a host must never guess which threads are
 /// another's.
@@ -276,7 +276,7 @@ pub struct StartAgentHostOptions {
     /// waits for this PROCESS to exit (its tmux service session ends with it) before spawning the replacement, so the process entry exits here rather
     /// than trusting an event loop that may still hold a handle to wind down on its own.
     pub on_stopped: Option<Rc<dyn Fn()>>,
-    /// boxes (spec 2026-10-19 §8.5): opens a box's local relay socket, `connect_box_relay` in production. `None`: a box thread's start fails with a
+    /// boxes: opens a box's local relay socket, `connect_box_relay` in production. `None`: a box thread's start fails with a
     /// message saying this host cannot reach boxes (never runs its CLI here instead).
     pub box_connector: Option<BoxConnector>,
     /// The factory of each adapter id named here instead of the registry's (`adapters`): a stand-in provider for a host booted by a test fixture.
@@ -312,7 +312,7 @@ struct ContextParts {
     ref_ids: Rc<IndexMap<&'static str, RefEntry>>,
 }
 
-/// OpenCode's shared per-project server is built with a synthetic `project:<dir>` session id, because it belongs to no single thread (§3.2). Resolve
+/// OpenCode's shared per-project server is built with a synthetic `project:<dir>` session id, because it belongs to no single thread. Resolve
 /// the project's launcher env for it; anything else, or an unknown project, degrades to no launcher env.
 const PROJECT_PSEUDO_THREAD_PREFIX: &str = "project:";
 
@@ -324,7 +324,7 @@ impl ContextParts {
         }
     }
 
-    /// An adapter's own bytes (an MCP App's snapshot, spec 2026-10-14 §3), claimed exactly as an upload is: staged where the store's `.part` sweep
+    /// An adapter's own bytes (an MCP App's snapshot), claimed exactly as an upload is: staged where the store's `.part` sweep
     /// reaches, copied in by `put_attachment` (which checks the bounds), staged copy removed whatever happens.
     async fn store_attachment(&self, thread_id: String, input: StoreAttachmentInput) -> Result<String> {
         let staging_dir = self.store.pending_attachments_dir().ok_or_else(|| Error::type_error("store.pendingAttachmentsDir is not a function"))?;
@@ -332,7 +332,7 @@ impl ContextParts {
         let staged = path::join(&[&staging_dir, &format!("adapter-{}.part", crypto::random_uuid())]);
         let claimed = async {
             let mode = WriteFileOptions::new().mode(0o600);
-            // An MCP App's snapshot: a remembered secret is masked here too (§5). A generated image's bytes are binary, written as they decode.
+            // An MCP App's snapshot: a remembered secret is masked here too. A generated image's bytes are binary, written as they decode.
             if input.encoding == Some(AttachmentEncoding::Base64) {
                 fs::write_file_with(&staged, base64::decode(&input.bytes), mode).await?;
             } else {
@@ -348,10 +348,10 @@ impl ContextParts {
 
     fn build_env(&self, adapter: AgentAdapterId, input: BuildEnvInput) -> Env {
         let BuildEnvInput { thread_id, home, project_path, extra_env } = input;
-        // The §6.1 launcher env the daemon composed for this thread: the registry entry's own env (which already carries `<appdir>/daemon/env/<id>.env`)
+        // The launcher env the daemon composed for this thread: the registry entry's own env (which already carries `<appdir>/daemon/env/<id>.env`)
         // under every `resolve_extra_env` contributor. It layers OVER the adapter's own extras, exactly as the terminal wrapper's `export` wins over
         // `tmux -e`.
-        // A child shared by a project (OpenCode's server, §3.2) names the project rather than a thread, so it resolves the project's launcher env.
+        // A child shared by a project (OpenCode's server) names the project rather than a thread, so it resolves the project's launcher env.
         let launch = self.orchestrator.get().and_then(|orchestrator| {
             orchestrator
                 .launch_config(&thread_id)
@@ -379,7 +379,7 @@ impl ContextParts {
             // Checked per spawn: the plugin can be turned on while the host runs.
             node_preload_path: provider_node_preload(&self.appdir),
         });
-        // The `unset` half of §3.1: the daemon names the ambient vars this launch must not carry, and they are removed after everything else is
+        // The `unset` half: the daemon names the ambient vars this launch must not carry, and they are removed after everything else is
         // layered.
         for name in launch.iter().filter_map(|launch| launch.unset_env.as_ref()).flatten() {
             env.shift_remove(name);
@@ -434,7 +434,7 @@ impl Running {
         rt::spawn(async move { running.catch_up_thread_index().await }).detach();
     }
 
-    /// Bring the index up to every log on disk, one thread at a time, AFTER the gate and never awaited by it (invariant 2): the index is written
+    /// Bring the index up to every log on disk, one thread at a time, AFTER the gate and never awaited by it: the index is written
     /// strictly after the log, so after a crash or a first boot it is behind, and each thread's catch-up reads only the tail past the index's own
     /// cursor. A thread that fails is logged and skipped: it is caught up by the next boot. A stop waits for at most one step of it:
     /// `ThreadIndex::stop` ends the thread in flight at its next check (after its current read, or at its next chunk boundary), its cursor left
@@ -463,7 +463,7 @@ impl Running {
             if self.stopping.get() {
                 return;
             }
-            // Host updates (P2.3 R16): another host's thread is caught up when it is adopted.
+            // Host updates: another host's thread is caught up when it is adopted.
             if self.ownership.is_foreign(&thread_id) {
                 continue;
             }
@@ -537,8 +537,8 @@ impl Running {
         // The provider cache's last write, queued before `snapshots.stop()`, lands before the stop resolves; the stopped registry queues none after it.
         self.snapshots.flush().await;
         // The consumers are not awaited again: each ended within the bounded read above (every adapter ends its stream after its teardown) or its stream
-        // never ends, and then the orchestrator's stop drops whatever it would still deliver. Waiting on it here held the stop for good (final review A
-        // r1, m3).
+        // never ends, and then the orchestrator's stop drops whatever it
+        // would still deliver. Waiting on it here held the stop for good.
         Ok(())
     }
 }
@@ -564,28 +564,28 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
     fs::mkdir(&state_dir, MkdirOptions::RECURSIVE).await?;
     fs::mkdir(&tmp_dir, MkdirOptions::RECURSIVE).await?;
 
-    // Host updates (P2.3 R15): first, before anything is bound or read: a bad input fails the boot.
+    // Host updates: first, before anything is bound or read: a bad input fails the boot.
     let boot = read_host_boot_inputs(&env, &appdir).await?;
     let token = read_or_create_token(&boot.token_path).await?;
-    // Which threads this host owns (P2.3 R16–R21): every guard below reads it.
+    // Which threads this host owns: every guard below reads it.
     let ownership = create_thread_ownership(ThreadOwnershipInput { foreign_thread_ids: boot.foreign_thread_ids });
 
     let orchestrator_slot = OrchestratorSlot::default();
 
-    // Session tools (design 2026-10-14 §1; unified MCP design 2026-10-15 §9.4)
-    // The static chat catalog, advertised per thread: each provider session's list, instruction block and MCP denials come from the DAEMON's manifest
-    // (the frozen legacy definitions from a daemon that predates it). Calls and manifests go to the daemon's socket (the path the daemon passed,
-    // `ORQUESTER_DAEMON_SOCK`, else the appdir's default) with this host's own token.
+    // Session tools The static chat catalog, advertised per thread: each provider session's list,
+    // instruction block and MCP denials come from the DAEMON's manifest (the frozen legacy definitions
+    // from a daemon that predates it). Calls and manifests go to the daemon's socket (the path the
+    // daemon passed, `ORQUESTER_DAEMON_SOCK`, else the appdir's default) with this host's own token.
     let daemon_socket: Rc<dyn Fn() -> String> = {
         let path = env.get("ORQUESTER_DAEMON_SOCK").cloned().unwrap_or_else(|| default_socket_path(&appdir, platform()));
         Rc::new(move || path.clone())
     };
     let forwarding = DaemonForwarderOptions { socket_path: daemon_socket.clone(), token: token.clone() };
-    // Secrets a session tool hands a thread (`request_secret`) are masked in everything of that thread the host persists (design 2026-10-14 §5).
+    // Secrets a session tool hands a thread (`request_secret`) are masked in everything of that thread the host persists.
     let secret_redactor = Rc::new(SessionSecretRedactor::new());
     let session_tools = create_session_tools_host(CreateSessionToolsHostOptions {
         logger: Some(Rc::new(WarnOnly(logger.clone()))),
-        // A degraded denial (§12.1) is a row on the thread, never silent.
+        // A degraded denial is a row on the thread, never silent.
         on_warning: {
             let orchestrator = orchestrator_slot.clone();
             Some(Rc::new(move |thread_id, message| {
@@ -601,9 +601,9 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         ..CreateSessionToolsHostOptions::new(create_daemon_forwarder(forwarding.clone()), create_daemon_manifest_client(forwarding, None))
     });
 
-    // boxes (spec 2026-10-19 §7, §8.4, §8.5)
-    // Agent CLIs of box projects run in their box: the relay connector, the token broker and the sync seams (both on the daemon's socket, with this
-    // host's bearer).
+    // boxes Agent CLIs of box projects run in their box: the relay
+    // connector, the token broker and the sync seams (both on the
+    // daemon's socket, with this host's bearer).
     let daemon_call = DaemonCallOptions { socket_path: daemon_socket.clone(), token: token.clone() };
     let boxes = create_agent_host_boxes(AgentHostBoxesOptions::new(
         appdir.clone(),
@@ -620,7 +620,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         let appdir = appdir.clone();
         Rc::new(move |thread_id| agent_chat_thread_fork_handoff_path(&appdir, thread_id))
     });
-    // Exactly ONE checkpoint service for the host: its git permit pool is per instance, so a second one would double the concurrency §5.4 bounds.
+    // Exactly ONE checkpoint service for the host: its git permit pool is per instance, so a second one would double the concurrency limit.
     let checkpoints = create_checkpoint_service(CheckpointServiceOptions {
         clock: Some(clock.clone()),
         git_env: Env::from([
@@ -650,10 +650,10 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
     });
 
     // `root_dir` is `<appdir>/daemon/agent`, NOT the appdir. The delete hook runs before the directory is removed and a failure there aborts the delete,
-    // so a thread can never be deleted and leave its checkpoint refs behind (§5.4).
+    // so a thread can never be deleted and leave its checkpoint refs behind.
     //
-    // Host updates (P2.5 I1): wrapped so no write of another host's thread reaches its files, from the orchestrator, a route or an adapter; and its
-    // sweeps never touch such a thread, nor run at all while this host retires (P2.3 R16, R18).
+    // Host updates: wrapped so no write of another host's thread reaches its files, from the orchestrator, a route or an adapter; and its
+    // sweeps never touch such a thread, nor run at all while this host retires.
     let store = guard_thread_writes(
         create_thread_store(ThreadStoreOptions {
             root_dir: state_dir.clone(),
@@ -686,7 +686,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         ownership.clone(),
     );
 
-    // §4.6.4's optional refresh `cwd` becomes a spawn cwd and a `<cwd>/.claude/skills` readdir, so it is confined to the workspaces root the way every
+    // The optional refresh `cwd` becomes a spawn cwd and a `<cwd>/.claude/skills` readdir, so it is confined to the workspaces root the way every
     // other path-taking route on this daemon is.
     let workspaces_root = resolve_workspaces_root(&appdir, &home_dir, &env).await;
     let is_allowed_cwd = move |candidate: &str| {
@@ -698,7 +698,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
 
     let shutdown = AbortController::new();
 
-    // Adapters (acquired BEFORE the gate opens, §3.1)
+    // Adapters (acquired BEFORE the gate opens)
     let adapters: AgentAdapters = Rc::default();
     let auto_compact_limits = auto_compact_limits_reader(&appdir, logger.clone());
     let host_injected_secrets: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -792,10 +792,10 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         clock: Some(clock.clone()),
     });
 
-    // Thread index (design 2026-09-23, C)
-    // A disposable cache of turn boundaries and full text, derived from the logs. The orchestrator is built with a stand-in the real file is plugged into
-    // only AFTER the gate (`Running::open_thread_index`): opening it runs SQLite's `quick_check` over every page, and that cost grows with the history
-    // it indexes: nothing new may block readiness (invariant 2).
+    // Thread index A disposable cache of turn boundaries and full text, derived from the logs.
+    // The orchestrator is built with a stand-in the real file is plugged into only AFTER the gate
+    // (`Running::open_thread_index`): opening it runs SQLite's `quick_check` over every page, and
+    // that cost grows with the history it indexes: nothing new may block readiness.
     let thread_index = Rc::new(DeferredThreadIndex::new());
 
     // Orchestration
@@ -805,7 +805,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         clock: Some(clock.clone()),
         id_gen: Some(ids.clone()),
         // Without these three the behaviour is silently off: no seeded session state after a restart, a provider retitle overwriting a manual rename, no
-        // §5.4 placeholder, and nothing routing `account.rate-limits.updated` onto the provider snapshot.
+        // placeholder, and nothing routing `account.rate-limits.updated` onto the provider snapshot.
         thread_context: {
             let orchestrator = orchestrator_slot.clone();
             Some(Rc::new(move |thread_id| Ok(orchestrator.get().and_then(|orchestrator| orchestrator.thread_context(thread_id)))))
@@ -826,7 +826,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
             }))
         },
         logger: Some(Rc::new(WarnOnly(logger.clone()))),
-        // The provenance of a session-tool row (design 2026-10-14 §1.5).
+        // The provenance of a session-tool row.
         session_tool_names: Some(session_tools.known_names()),
         secrets: Some(secret_redactor.clone()),
         ..IngestionOptions::new(
@@ -925,7 +925,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
             let session_tools = session_tools.clone();
             Some(Rc::new(move |thread_id| session_tools.abort_thread_calls(thread_id)))
         },
-        // A pushed manifest the live session could not take in-session (unified MCP §9.3): restart it with resume at its next idle point.
+        // A pushed manifest the live session could not take in-session: restart it with resume at its next idle point.
         session_tools_stale: {
             let session_tools = session_tools.clone();
             Some(Rc::new(move |thread_id| session_tools.needs_restart(thread_id)))
@@ -972,7 +972,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
             token: token.clone(),
             timeout_ms: None,
         })),
-        // A fork's child masked with its parent's secrets; an MCP App's answers masked (§5).
+        // A fork's child masked with its parent's secrets; an MCP App's answers masked.
         secrets: Some(secret_redactor),
     });
     let _ = orchestrator_slot.0.set(Rc::downgrade(&orchestrator));
@@ -998,7 +998,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
     let server = create_agent_host_server(AgentHostServerOptions {
         orchestrator: orchestrator.clone(),
         store: store.clone(),
-        // Unified MCP §9.3: the daemon's new manifest for a thread.
+        // The daemon's new manifest for a thread.
         session_tools_refresh: Some(Rc::new(move |thread_id, body| {
             let applied = session_tools.apply_manifest(thread_id, body.manifest);
             Box::pin(async move { Ok(SessionToolsRefreshResponse { applied: applied.await }) })
@@ -1011,7 +1011,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         started_at,
         pid: None,
         generation: Some(boot.generation),
-        // Host updates (P2.3 R18): the owned set kept and the rest released first (their last rows still reach the index), then the shared caches this
+        // Host updates: the owned set kept and the rest released first (their last rows still reach the index), then the shared caches this
         // host stops writing: the thread index (flushed and closed) and the provider-snapshot file. Store sweeps stop by themselves (`sweep_scope`).
         // Repeatable.
         on_retire: {
@@ -1027,7 +1027,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
                 })
             }))
         },
-        // P2.3 R21: the caches back: the index reopened and caught up over every thread this host owns (it wrote them while the file was closed), the
+        // The caches back: the index reopened and caught up over every thread this host owns (it wrote them while the file was closed), the
         // snapshot file written again.
         on_unretire: {
             let running = running.clone();
@@ -1043,7 +1043,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         },
         // Read ONCE at boot: this is the code this process is running, which is the whole point: after a deploy the checkout moves and this does not.
         code_stamp: read_code_stamp(),
-        // Everything that leaves the host as a message goes through the same redaction the stderr path uses (§3.1).
+        // Everything that leaves the host as a message goes through the same redaction the stderr path uses.
         home_dirs: vec![home_dir],
         secret_literals: host_injected_secrets,
         is_allowed_cwd: Some(Rc::new(is_allowed_cwd)),
@@ -1052,8 +1052,8 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
             Rc::new(move || {
                 let running = running.clone();
                 Box::pin(async move {
-                    // The intentional stop of §3.3: write every continuation marker for a running thread with a usable cursor (where its project opted
-                    // in) and, goals §5.5, the goal resume mark (`resume_goal_after_restart`) for every thread whose goal is continuing on a live
+                    // The intentional stop: write every continuation marker for a running thread with a usable cursor (where its project opted
+                    // in) and, the goal resume mark (`resume_goal_after_restart`) for every thread whose goal is continuing on a live
                     // session with a usable cursor, no opt-in needed, so the next host resumes its session after the gate; all before acknowledging the
                     // request. Marking also tells the host it is going away: a goal resume still owed from the previous boot keeps its mark rather than
                     // start a provider child now.
@@ -1091,7 +1091,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
     });
     let _ = server_slot.set(server.clone());
 
-    // The socket is bound first so the daemon's connect succeeds; the health request itself waits on the gate (§8: a bound socket is not readiness).
+    // The socket is bound first so the daemon's connect succeeds; the health request itself waits on the gate (a bound socket is not readiness).
     server.listen().await?;
 
     let ready: Promise<Result<()>> = {
@@ -1103,7 +1103,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
                 match factory(adapter_context(*id)).await {
                     Ok(adapter) => {
                         running.adapters.borrow_mut().insert(*id, adapter.clone());
-                        // One consumer per adapter: the host's ingestion is the only reader of an adapter's canonical event stream (§4.1).
+                        // One consumer per adapter: the host's ingestion is the only reader of an adapter's canonical event stream.
                         let consumer = running.orchestrator.consume(adapter);
                         running.consumers.borrow_mut().push(consumer);
                     }
@@ -1111,7 +1111,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
                     Err(error) => running.logger.warn(&format!("agent-host: adapter '{id}' is unavailable"), Some((&error).into())),
                 }
             }
-            // §3.3 runs before the gate opens, and never blocks or fails startup.
+            // The reconcile runs before the gate opens, and never blocks or fails startup.
             running.orchestrator.reconcile().await;
             // Boot cleanup must never fold conversation histories. Production threads can hold 40-100 MB event logs; the former deep sweep reread every
             // one after opening the gate, blocked the event loop, and made health + /stop time out until the supervisor killed the new host. The cheap
@@ -1173,13 +1173,13 @@ fn provider_probe(
     let (appdir, adapters) = (appdir.to_owned(), adapters.clone());
     let (session_path, ref_ids) = (session_path.to_owned(), ref_ids.clone());
     ProviderProbe {
-        // E9: an adapter whose catalogue lives behind a server it must start first needs a window covering the start too. Data, per adapter: every other
+        // An adapter whose catalogue lives behind a server it must start first needs a window covering the start too. Data, per adapter: every other
         // probe keeps the tight auth window.
         timeout_ms: *SNAPSHOT_TIMEOUTS_MS.get(id),
-        // §3.2 layer one: the synchronous seed the registry holds from construction, so `GET /providers` is never `[]`. Read from the module rather than
+        // Layer one: the synchronous seed the registry holds from construction, so `GET /providers` is never `[]`. Read from the module rather than
         // from the adapter: no adapter exists yet here.
         pending: Some(Rc::new(*ADAPTER_PENDING_SNAPSHOTS.get(id))),
-        // §3.2 layer two: what the on-disk cache is correlated against, the CLI it was probed against. Resolved against the SESSION path, exactly as a
+        // Layer two: what the on-disk cache is correlated against, the CLI it was probed against. Resolved against the SESSION path, exactly as a
         // launch resolves it, so a cache written before an `npm install -g` moved the binary is discarded rather than rendered. A plain PATH walk: cheap
         // enough to run at boot and on every store.
         identity: Some(Rc::new(move || {
@@ -1199,14 +1199,14 @@ fn provider_probe(
     }
 }
 
-/// The index handle the orchestrator is built with (design 2026-09-23, C): unavailable until the real index is [`open`](Self::open)ed into it after the
+/// The index handle the orchestrator is built with: unavailable until the real index is [`open`](Self::open)ed into it after the
 /// gate, then a pass-through. Before that an `observe` is dropped (the boot catch-up reads whatever it missed from the log, the index's only authority)
 /// while a `delete_thread` is remembered and replayed, because no catch-up ever visits a thread whose directory is gone.
 struct DeferredThreadIndex {
     target: RefCell<Rc<dyn ThreadIndex>>,
     opened: Cell<bool>,
     closed: Cell<bool>,
-    /// Host updates (P2.3 R18): closed for a retirement; an unretire opens it again.
+    /// Host updates: closed for a retirement; an unretire opens it again.
     suspended: Cell<bool>,
     deleted_before_open: RefCell<IndexSet<String>>,
 }
@@ -1235,7 +1235,7 @@ impl DeferredThreadIndex {
             index.delete_thread(&thread_id);
         }
     }
-    /// Host updates (P2.3 R18): a retiring host stops writing the shared file (what is queued is applied, then it closes) and the handle answers as one
+    /// Host updates: a retiring host stops writing the shared file (what is queued is applied, then it closes) and the handle answers as one
     /// not open yet ("unavailable" coverage) until an `open` after an unretire. A delete meanwhile is replayed then.
     async fn suspend(&self) {
         if self.closed.get() {
@@ -1363,7 +1363,7 @@ async fn read_json(path: &str) -> Result<Value> {
     json::parse(&fs::read_file_to_string(path).await?)
 }
 
-/// §3.3: "archived and deleted threads are settled, never continued".
+/// "archived and deleted threads are settled, never continued".
 ///
 /// The daemon's thread delete is fire-and-forget over the socket, so a tab closed while the host is **down** never gets a `thread.deleted` event: the
 /// log alone cannot tell the difference between "closed" and "orphaned", and resuming it spends tokens on a tab that no longer exists. The daemon's own
@@ -1389,7 +1389,7 @@ async fn resolve_workspaces_root(appdir: &str, home_dir: &str, env: &Env) -> Opt
     Some(path::resolve(&[&expand_vars(&config.workspaces_dir, &paths.vars)]))
 }
 
-/// §3.3: continuation is decided **per project** over a host-wide default that is **on** (spec 2026-11-01 R1): a chat a restart left silently stopped
+/// Continuation is decided **per project** over a host-wide default that is **on**: a chat a restart left silently stopped
 /// (its subagents killed, nothing waking it) is worse than one the continue prompt tells to check before repeating anything that changes state.
 ///
 /// The host reads `app.json` itself through the config seam rather than being handed the prefs by the daemon: the reconcile runs at boot, before any

@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/store/index.ts
 //!
-//! The thread store, `<appdir>/daemon/agent/` (spec §5.1).
+//! The thread store, `<appdir>/daemon/agent/`.
 //!
 //! ```text
 //! <rootDir>/
 //!   threads/<threadId>/
 //!     meta.json          the head, rewritten atomically every 50 events and on turn end
 //!     events.ndjson      append-only domain events, per-thread monotonic `seq`
-//!     state.json         the fold snapshot: a cache of the fold as of one seq (A2)
-//!     raw.ndjson         provider frames, rotated + redacted (§3.1)
+//!     state.json         the fold snapshot: a cache of the fold as of one seq
+//!     raw.ndjson         provider frames, rotated + redacted
 //!     attachments/<thread>-<uuid>.<ext>   the id `<thread>-<uuid>-<ext>`
 //!   pending-attachments/ uploads made before their thread existed, swept after 24 h
 //!   receipts.json        commandId -> {seq, status}, a ring of 500
@@ -22,7 +22,7 @@
 //! - **A thread directory that fails to parse marks THAT thread `error`** with the parse message. It never affects other threads or host
 //!   startup.
 //! - **A malformed line truncates the fold at that point** rather than discarding the file: `read_all`/`read_tail` stop at the first line that
-//!   does not decode and answer `truncated: true`, and §6.3 turns that into a snapshot rather than a replay.
+//!   does not decode and answer `truncated: true`, and the stream turns that into a snapshot rather than a replay.
 pub mod attachments;
 pub mod binding;
 pub mod head;
@@ -72,7 +72,7 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-/// Host updates (spec 2026-11-01 P2.3 R16, R18): the threads this host's sweeps may touch, and whether they run at all. Another host's thread
+/// Host updates: the threads this host's sweeps may touch, and whether they run at all. Another host's thread
 /// is never swept, neither its attachments nor its raw log, and a retiring host sweeps nothing (the primary does).
 #[derive(Clone)]
 pub struct SweepScope {
@@ -92,17 +92,17 @@ pub struct ThreadStoreOptions {
     pub clock: Option<Rc<dyn Clock>>,
     /// `None`: random UUIDs. Only `uuid` is asked.
     pub id_gen: Option<Rc<dyn IdGen>>,
-    /// Home dirs collapsed to `~` in `raw.ndjson`'s redaction pass (§3.1).
+    /// Home dirs collapsed to `~` in `raw.ndjson`'s redaction pass.
     pub home_dirs: Vec<String>,
-    /// Called by `delete_thread` before it removes the directory, so a thread can never be deleted and leave its checkpoint refs behind
-    /// (§5.4). The store deliberately owns no git; the `cwd` the service needs is read off the thread's head.
+    /// Called by `delete_thread` before it removes the directory, so a thread can never be deleted and leave its checkpoint refs behind.
+    /// The store deliberately owns no git; the `cwd` the service needs is read off the thread's head.
     pub delete_thread_refs: Option<DeleteThreadRefs>,
     /// TS's `logger.warn(message, detail)`: where the store says what it could not make right, today only an append whose rollback failed too.
     /// Silent by default (tests); the host wires its own logger.
     pub warn: Option<Rc<dyn Fn(&str, Value)>>,
     /// `None`: every thread, always.
     pub sweep_scope: Option<SweepScope>,
-    /// Host updates (P2.3, P2.5 I1): true while another host may write `receipts.json` beside this one. Each write then merges the ring on
+    /// Host updates: true while another host may write `receipts.json` beside this one. Each write then merges the ring on
     /// disk first, so neither host's receipts are lost to the other's rewrite. `None`: this host is the file's only writer.
     pub shared_receipts: Option<Rc<dyn Fn() -> bool>>,
 }
@@ -112,7 +112,7 @@ pub struct ThreadStoreOptions {
 /// It is also TS's `HostThreadStore` (`orchestrator.ts`) and the HTTP server's store, which are the seam with these members optional: every
 /// one has a default, "a store without it", which a test's store keeps. The store [`create_thread_store`] makes has them all.
 pub trait AgentThreadStore: ThreadStore {
-    /// The parse message for a thread marked `error`, or `None` (§5.1).
+    /// The parse message for a thread marked `error`, or `None`.
     fn thread_error(&self, _thread_id: &str) -> Option<String> {
         None
     }
@@ -120,10 +120,10 @@ pub trait AgentThreadStore: ThreadStore {
     fn pending_attachments_dir(&self) -> Option<String> {
         None
     }
-    /// `GET /api/sessions/:id/items/:itemId` (§6.3): one item with its FULL, unslimmed payload, or null.
+    /// `GET /api/sessions/:id/items/:itemId`: one item with its FULL, unslimmed payload, or null.
     ///
     /// The item's NEWEST write in the log, never the fold: the newest write for an id is the authoritative one, and an item that aged out of
-    /// the fold's activity window (§5.1) is exactly the kind of row a "load full output" click asks for. The tool-output cache's item cursor
+    /// the fold's activity window is exactly the kind of row a "load full output" click asks for. The tool-output cache's item cursor
     /// says where that write is, so an activity costs the log's tail and one read of its own line; a message (a body only its deltas folded
     /// rebuild) and a line that no longer checks out are read from the whole log.
     ///
@@ -150,13 +150,13 @@ pub trait AgentThreadStore: ThreadStore {
     ) -> Option<Promise<Result<Option<ThreadItemOutputWindowResponse>>>> {
         None
     }
-    /// Host updates (spec 2026-11-01 P2.3 R16): a thread another host serves, read off disk without a write and without a cache entry: its
+    /// Host updates: a thread another host serves, read off disk without a write and without a cache entry: its
     /// head, its binding and every complete line of its log (a trailing line still being written is left out; no torn tail is cut). `None`
     /// when it does not exist, which a store without this answers for every thread.
     fn read_thread_read_only(&self, _thread_id: &str) -> Promise<Result<Option<ForeignThreadRead>>> {
         Promise::resolved(Ok(None))
     }
-    /// Host updates (P2.3 R17): take in the receipts another host wrote to `receipts.json`: an adopted thread's command retried here is then
+    /// Host updates: take in the receipts another host wrote to `receipts.json`: an adopted thread's command retried here is then
     /// answered from its receipt, never run twice.
     fn refresh_receipts(&self) -> Promise<Result<()>> {
         Promise::resolved(Ok(()))
@@ -174,7 +174,7 @@ pub trait AgentThreadStore: ThreadStore {
     fn close(&self) {}
 }
 
-/// `meta.json` is rewritten after this many appended events (§5.1).
+/// `meta.json` is rewritten after this many appended events.
 const HEAD_CHECKPOINT_EVENTS: i64 = 50;
 
 /// A fold the store runs itself (the attachment sweep's) yields to the event loop every this many events, like the host's cold load: a big log
@@ -193,7 +193,7 @@ async fn yield_to_loop() {
 /// How far back an image reference's `attachmentId` key is looked for before the id it names.
 const REFERENCE_KEY_LOOKBEHIND: usize = 32;
 
-/// The stored extensions that make a file an image for the §4.1 size bound.
+/// The stored extensions that make a file an image for the size bound.
 const IMAGE_FILE_EXTENSIONS: [&str; 5] = [".gif", ".jpg", ".jpeg", ".png", ".webp"];
 
 /// Whether an attachment id is an image's: its stored extension is an image extension.
@@ -202,7 +202,7 @@ fn is_image_attachment_id(attachment_id: &str) -> bool {
 }
 
 /// What a fork copies from an ancestor under the same id (`copy_pages`): a published page or MCP App snapshot (`-html`), or an image an inline
-/// image row shows (design 2026-11-10 §9).
+/// image row shows.
 fn is_fork_copyable_attachment_id(attachment_id: &str) -> bool {
     is_html_render_attachment_id(attachment_id) || is_image_attachment_id(attachment_id)
 }
@@ -222,7 +222,7 @@ fn is_cursor_count(value: i64) -> bool {
     (0..=9_007_199_254_740_991).contains(&value)
 }
 
-/// An unreferenced attachment younger than this is never swept: it is a file uploaded for a turn that has not dispatched yet (§6.3).
+/// An unreferenced attachment younger than this is never swept: it is a file uploaded for a turn that has not dispatched yet.
 const UNREFERENCED_ATTACHMENT_GRACE_MS: i64 = PENDING_ATTACHMENT_MAX_AGE_MS;
 
 /// `receipts.json.lock` (host updates): how long a writer waits for it, how often it asks, when it is stale.
@@ -364,7 +364,7 @@ async fn fold_forward(state: ThreadFoldState, events: &[Rc<DomainEvent>], apply_
     folded
 }
 
-/// Every attachment id a thread's SURVIVING items still reference (§5.5).
+/// Every attachment id a thread's SURVIVING items still reference.
 fn referenced_attachment_ids(state: &ThreadFoldState) -> IndexSet<String> {
     /// Anything `AttachmentRef`-shaped counts, wherever it sits: a message's own list, or an answered question that carried files.
     fn visit(value: &Value, depth: usize, referenced: &mut IndexSet<String>) {
@@ -394,11 +394,11 @@ fn referenced_attachment_ids(state: &ThreadFoldState) -> IndexSet<String> {
             }
             ThreadItem::Activity(activity) => {
                 visit(&activity.payload, 0, &mut referenced);
-                // An agent's published page (spec 2026-10-14 §2.2): its reference sits in the tool's result, as JSON text more often than not.
+                // An agent's published page: its reference sits in the tool's result, as JSON text more often than not.
                 referenced.extend(html_render_reference_of_activity_payload(&activity.payload).map(|page| page.attachment_id));
-                // An MCP App's snapshot (§3): its reference sits on the call's row.
+                // An MCP App's snapshot: its reference sits on the call's row.
                 referenced.extend(mcp_app_reference_of_activity_payload(&activity.payload).map(|app| app.attachment_id));
-                // An inline image row (design 2026-11-10 §9).
+                // An inline image row.
                 let images = image_tool_reference_of_activity_payload(&activity.payload).map(|reference| reference.images);
                 referenced.extend(images.into_iter().flatten().map(|image| image.attachment_id));
             }
@@ -467,7 +467,7 @@ struct ThreadRuntime {
     /// The per-thread write queue: every mutation chains onto it.
     queue: RefCell<Promise<()>>,
     raw: RefCell<Option<Rc<RawFrameLog>>>,
-    /// Set when this thread's own directory failed to parse (§5.1).
+    /// Set when this thread's own directory failed to parse.
     error: RefCell<Option<String>>,
     /// The log may still end in a torn fragment the store could not cut. The next append cuts it first, or fails without writing: a batch
     /// glued onto a fragment is one malformed line `read_all` stops at forever.
@@ -799,7 +799,7 @@ impl Files {
         // A torn trailing fragment is a batch that never completed: `append` writes a whole batch and fsyncs before it answers, so nobody was
         // told about it. Cut it BEFORE anything appends: the next batch would otherwise be written onto it, one glued, malformed line that
         // `read_all` stops at forever while position-based reads step over it. A complete line that does not decode ends with its newline and is
-        // left alone: that stays §5.1's truncated read. The size this answers is the one `stat` behind every position this store reports.
+        // left alone: that stays the truncated read. The size this answers is the one `stat` behind every position this store reports.
         let events_path = self.events_path(thread_id);
         match truncate_torn_tail(&events_path).await {
             Ok(size) => entry.log_bytes.set(size),
@@ -838,7 +838,7 @@ impl Files {
 
     /// The sequence of a log whose last line is genuinely corrupt (an unknown TYPE decodes fine): a full scan, and then the highest sequence the
     /// file mentions rather than the scan's. The scan stops AT the bad line, so trusting it would let the next append re-use a sequence that is
-    /// already on disk (R1-8).
+    /// already on disk.
     async fn seq_past_corrupt_line(&self, thread_id: &str) -> Result<i64> {
         let tail = self.read_log(thread_id).await?;
         Ok(tail.seq.max(self.highest_seq_on_disk(thread_id).await?))
@@ -929,7 +929,7 @@ impl Files {
 
     /// Read the whole log, truncating at the first line that does not decode.
     ///
-    /// An event type this build does not know is **not** such a line (§8): it decodes, it advances `seq`, and the fold ignores it. Only corrupt
+    /// An event type this build does not know is **not** such a line: it decodes, it advances `seq`, and the fold ignores it. Only corrupt
     /// JSON, a broken envelope or a sequence that goes backwards truncates.
     async fn read_log(&self, thread_id: &str) -> Result<ThreadTail> {
         let Some(contents) = read_file_or_null(&self.events_path(thread_id)).await? else { return Ok(ThreadTail::default()) };
@@ -989,10 +989,10 @@ impl Files {
         atomic_write_file(&self.meta_path(&head.id), &format!("{}\n", json::stringify_pretty(head, 2)), None).await
     }
 
-    // provider session binding (§3.3, §4.1)
+    // provider session binding
 
     /// Read `binding.json` once per thread and cache it. An unreadable or undecodable file is "this thread has no binding", which the
-    /// orchestrator reads as "fall back to the head's cursor" (§8). It never marks the thread `error`: a lost binding costs one resume, a lost
+    /// orchestrator reads as "fall back to the head's cursor". It never marks the thread `error`: a lost binding costs one resume, a lost
     /// thread costs the conversation.
     async fn read_binding(&self, thread_id: &str) -> Result<Option<ProviderSessionBinding>> {
         let entry = self.runtime(thread_id)?;
@@ -1048,11 +1048,11 @@ impl Files {
 
     /// Which of `ids` the thread's log mentions anywhere: one streamed pass over `events.ndjson`, no decode. A published page's reference lives
     /// only in its tool's result, and the fold's activity window forgets a row long before the page stops being part of the conversation, so a
-    /// page the fold no longer holds is live while ANY line of the log still names it (spec 2026-10-14 §2.2). Attachment ids are `[a-z0-9_-]`
+    /// page the fold no longer holds is live while ANY line of the log still names it. Attachment ids are `[a-z0-9_-]`
     /// and never escaped in JSON, so a byte search is exact; a chunk keeps the previous one's tail so an id split across two reads is still
     /// found.
     ///
-    /// An id in `as_reference` counts only where the log names it as an image reference's `attachmentId` (design 2026-11-10 §9), in any JSON
+    /// An id in `as_reference` counts only where the log names it as an image reference's `attachmentId`, in any JSON
     /// escaping: an inline image row's picture stays while its row is in the log, but a pasted image a revert dropped (named only as a message's
     /// `id`) still goes.
     async fn log_mentions(&self, thread_id: &str, ids: &IndexSet<String>, as_reference: &IndexSet<String>) -> Result<IndexSet<String>> {
@@ -1207,7 +1207,7 @@ impl Files {
             entry.replay_cursors.borrow_mut().get_or_insert_with(|| ReplayCursorRing::new(now_ms)).note(&positions, now_ms);
         }
 
-        // STRICTLY after the events: a receipt must never exist for events that did not land (§5.1).
+        // STRICTLY after the events: a receipt must never exist for events that did not land.
         if let Some(receipt) = receipt {
             let (files, receipt) = (self.clone(), receipt.with_seq(entry.seq.get()));
             self.enqueue_receipt(async move { files.write_receipt(receipt).await }).await?;
@@ -1286,7 +1286,7 @@ impl Files {
         Ok(EventRangeResult { events: decoded.events, truncated: decoded.truncated || window.size < to_byte })
     }
 
-    /// `state.json` (A2), a cache of the log, so every doubt answers `None` and the caller folds from byte 0: missing, unreadable, not JSON,
+    /// `state.json`, a cache of the log, so every doubt answers `None` and the caller folds from byte 0: missing, unreadable, not JSON,
     /// another version or thread, or AHEAD of the log. Written after the append it covers, a snapshot can only trail the log; one that claims
     /// more would make the fold drop every event appended up to its seq.
     async fn load_fold_snapshot(self: &Rc<Self>, thread_id: &str) -> Option<FoldSnapshotFile> {
@@ -1378,7 +1378,7 @@ impl Files {
         Ok(())
     }
 
-    /// Field-wise, on the thread's own write queue, so two concurrent writers cannot lose each other's fields (§3.3). There is no "replace the
+    /// Field-wise, on the thread's own write queue, so two concurrent writers cannot lose each other's fields. There is no "replace the
     /// binding" call, by construction: that is what erased the cursor from the head.
     async fn upsert_session_binding(&self, input: UpsertSessionBindingInput) -> Result<ProviderSessionBinding> {
         let entry = self.runtime(&input.thread_id)?;
@@ -1403,7 +1403,7 @@ impl Files {
         threads
     }
 
-    /// Deletes the thread directory, its attachments, its raw log **and its checkpoint refs** (§5.4, §6.1). Two orderings matter: the refs go
+    /// Deletes the thread directory, its attachments, its raw log **and its checkpoint refs**. Two orderings matter: the refs go
     /// FIRST, so a failure leaves the thread whole and retryable instead of a directory-less pile of refs, and a failure of the hook aborts the
     /// delete rather than being swallowed.
     async fn delete_thread(self: &Rc<Self>, thread_id: &str) -> Result<()> {
@@ -1437,7 +1437,7 @@ impl Files {
         let image_mime_type = mime_type.clone().filter(|mime_type| SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES.contains(&mime_type.as_str()));
         let extension = attachment_file_extension(&input.name);
         // The image cap keys on BOTH the declared mime and the extension the host actually stores: the wider of the two claims decides, so
-        // neither string alone buys the larger bound (S1 #7).
+        // neither string alone buys the larger bound.
         let is_image = image_mime_type.is_some() || IMAGE_FILE_EXTENSIONS.contains(&extension.as_str());
         let limit = if is_image { MAX_TURN_IMAGE_BYTES } else { MAX_TURN_FILE_BYTES };
         if size_bytes > limit {
@@ -1450,11 +1450,11 @@ impl Files {
         let dir = self.attachments_dir(&input.thread_id);
         fs::mkdir(&dir, MkdirOptions::RECURSIVE).await?;
         let destination = path::join(&[&dir, &attachment_file_name(&id)]);
-        // COPIED, never hard-linked: an agent editing the delivered file in place must not mutate the retry source (§6.3).
+        // COPIED, never hard-linked: an agent editing the delivered file in place must not mutate the retry source.
         fs::copy_file(&input.source_path, &destination, 0).await?;
         fs::chmod(&destination, 0o600).await?;
 
-        // `path` is the absolute path the composer names in the prompt (§7.4). Only the upload reply carries it; `validate` strips it from
+        // `path` is the absolute path the composer names in the prompt. Only the upload reply carries it; `validate` strips it from
         // commands.
         let mut attachment = match image_mime_type {
             Some(mime_type) => AttachmentRef::image(id, input.name, mime_type, size_bytes),
@@ -1528,8 +1528,8 @@ impl Files {
         // `pending`-segment uploads and `.part` files: nothing references them by construction, so the age bounds are the whole rule.
         sweep_directory(&self.pending_dir, now_ms, |_| false).await;
 
-        // §3.1's host-wide raw-log ceiling rides the same schedule: it is the only bound above the per-thread rotation, and it cannot live inside
-        // a single thread's writer (S1 #5).
+        // The host-wide raw-log ceiling rides the same schedule: it is the only bound above the per-thread rotation, and it cannot live inside
+        // a single thread's writer.
         if input.thread_id.is_none() {
             self.prune_raw_logs(now_ms);
         }
@@ -1540,7 +1540,7 @@ impl Files {
         };
         targets.retain(|thread_id| self.sweeps(thread_id));
         for thread_id in targets {
-            // One unreadable thread never stops the sweep of the others (§5.1).
+            // One unreadable thread never stops the sweep of the others.
             let _ = self.prune_thread_attachments(&thread_id, now_ms).await;
             // One thread at a time, with the loop breathing in between.
             yield_to_loop().await;
@@ -1595,7 +1595,7 @@ impl Files {
                 raw.flush();
             }
         }
-        // A queued write may have enqueued another; settle once more so `drain` is the seam a test can wait on instead of sleeping (§9).
+        // A queued write may have enqueued another; settle once more so `drain` is the seam a test can wait on instead of sleeping.
         self.settle_queues().await;
     }
 

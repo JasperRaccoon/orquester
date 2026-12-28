@@ -63,7 +63,7 @@ async function setup(t: TestContext, auth: Record<string, unknown>) {
   return { peer, appdir, connection, fake, box, hostEnv };
 }
 
-test("OpenCode in a box refuses a host whose OpenCode is signed in with OAuth (spec §7, §17)", async (t) => {
+test("OpenCode in a box refuses a host whose OpenCode is signed in with OAuth", async (t) => {
   const { peer, fake, box, hostEnv } = await setup(t, { anthropic: { type: "oauth", refresh: "never-leaves", access: "x", expires: 0 } });
   try {
     await assert.rejects(

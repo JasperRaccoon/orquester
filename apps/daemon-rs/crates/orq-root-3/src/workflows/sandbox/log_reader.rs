@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/workflows/sandbox/log-reader.ts
 //!
-//! Automated workflows, reading a sandbox attempt's stdout.log / stderr.log for the run view and the chunked log route (spec §5.6,
-//! §5.7, §7.3).
+//! Automated workflows, reading a sandbox attempt's stdout.log
+//! / stderr.log for the run view and the chunked log route.
 //!
 //! Windows are cut in BYTES (offsets carry across requests and restarts) at UTF-8 character boundaries, and redacted before they are
 //! served. A secret must never leak in two halves across two windows, so a window reads a little past both of its ends (the longest

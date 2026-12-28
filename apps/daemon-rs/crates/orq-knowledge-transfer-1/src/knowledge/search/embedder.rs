@@ -37,7 +37,7 @@ pub trait KnowledgeEmbedder {
     async fn embed(&self, texts: &[String], kind: KnowledgeEmbedKind) -> Result<Vec<Rc<[f32]>>>;
 }
 
-/// all-MiniLM-L6-v2's cut-offs (the model shipped before the retrieval spec).
+/// all-MiniLM-L6-v2's cut-offs (the model shipped before hybrid retrieval).
 pub const MINILM_THRESHOLDS: KnowledgeVectorThresholds = KnowledgeVectorThresholds { minimum: 0.25, good: 0.4, strong: 0.55, duplicate: 0.92 };
 
 /// The embedder to use right now.

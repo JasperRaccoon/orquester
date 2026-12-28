@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — the per-agent preparer contract (spec §6, §6.5). A preparer turns one
+ * Agent Profiles — the per-agent preparer contract. A preparer turns one
  * {@link ResolvedAgentProfile} into the agent-native files a profile chat launches from, inside a
  * staging directory, and answers its `agentSection` for `manifest.json` (`manifest.ts`).
  *
@@ -30,18 +30,18 @@
  * state DB over) but never modify it. A step that only works AT the final path (a CLI that records
  * its own home's location while running there) cannot run in `prepare`; run it in staging only
  * when the result is location-independent, else at launch. When a launch finds the dir unusable
- * (Codex: its state DB is missing, spec §6.2), the preparer's `unusableReason` says so and the
+ * (Codex: its state DB is missing), the preparer's `unusableReason` says so and the
  * lifecycle prepares a new version (`lifecycle.markStale(...)` forces one from outside).
  *
  * STALENESS. A prepared dir is current while its fingerprint matches: profile revision +
  * {@link SessionProfilePreparer.version} + the agent CLI's version + the content of every file
- * {@link SessionProfilePreparer.inputs} names (the Global runtime config it carries over, §6.0).
+ * {@link SessionProfilePreparer.inputs} names (the Global runtime config it carries over).
  *
  * `accountKey`: `sessionProfileAccountKey(accountId)` when `perAccount` (Codex: one `CODEX_HOME`
- * per account, spec §6.2), else `SESSION_PROFILE_SHARED_ACCOUNT_KEY` (`@orquester/config`).
+ * per account), else `SESSION_PROFILE_SHARED_ACCOUNT_KEY` (`@orquester/config`).
  *
  * Rules for every preparer: never write into the global agent homes or an account's credential
- * files (it may LINK to an account's login file and the shared history folder, spec §2); never
+ * files (it may LINK to an account's login file and the shared history folder); never
  * copy credentials; files holding MCP secrets are 0600 in 0700 dirs; never log `resolved` (it
  * carries secret values) and never put a secret in argv.
  */
@@ -71,7 +71,7 @@ export interface SessionProfilePrepareContext<A extends SessionProfileAgentId = 
    * for the System account. `null` for a preparer that is not `perAccount`.
    */
   accountHome: string | null;
-  /** The daemon user's own agent homes (`resolveAgentHomes`): read-only inputs (runtime settings, §6.0). */
+  /** The daemon user's own agent homes (`resolveAgentHomes`): read-only inputs (runtime settings). */
   systemHomes: AgentHomes;
   /** An empty 0700 directory to build in; it is renamed to {@link preparedDir} after validation. */
   stagingDir: string;
@@ -122,7 +122,7 @@ export interface SessionProfilePreparer<A extends SessionProfileAgentId = Sessio
   /**
    * Whether a published version whose fingerprint is current can still be launched from: `null`
    * when it can, else why not — the lifecycle then prepares a new version instead of answering it
-   * (Codex: its seeded state DB is missing, spec §6.2). Asked by every job that would answer the
+   * (Codex: its seeded state DB is missing). Asked by every job that would answer the
    * current version, so before every launch (`ensureReady`). Read-only and cheap; a throw counts
    * as unusable.
    */

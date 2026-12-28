@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/ws-routes.ts: the devices WebSocket relay (devices spec §8), `/ws-device/:hostId/*` to the host's hub,
+//! Port of apps/daemon/src/devices/ws-routes.ts: the devices WebSocket relay, `/ws-device/:hostId/*` to the host's hub,
 //! on the desktops' model: a child context under the root WebSocket plugin, `?token=` checked after the upgrade (close 1008). Viewing needs
 //! a live lease on the host; the hub proxy (`hub_proxy.rs`) owns the allowlist, back-pressure and the controller handoff on the first input
 //! frame.

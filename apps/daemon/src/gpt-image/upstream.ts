@@ -1,12 +1,12 @@
 /**
- * The ChatGPT image endpoint Codex itself calls (design
- * `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §4; captures and findings in
- * `./fixtures/README.md`): building a request, classifying an answer, and one call with retries.
+ * The ChatGPT image endpoint Codex itself calls (captures and findings in
+ * `./fixtures/README.md`): building a request,
+ * classifying an answer, and one call with retries.
  *
  * - `POST https://chatgpt.com/backend-api/codex/images/generations` without reference images,
  *   `…/images/edits` with 1–5 (`images: [{image_url: "data:…;base64,…"}]`).
- * - Body: `{prompt, model: "gpt-image-2", background, quality: "auto", size: "auto"}`. The spike
- *   found `size` and `quality` are not honored, so they are always `auto` (as Codex sends them).
+ * - Body: `{prompt, model: "gpt-image-2", background, quality: "auto", size: "auto"}`. Tests found
+ *   `size` and `quality` are not honored, so they are always `auto` (as Codex sends them).
  * - Answer: `{data: [{b64_json, generation_id}], background, output_format, quality, size, usage}`.
  *
  * Retried (with backoff, honoring `Retry-After`): a 429 that is not a usage limit, a 5xx, a network
@@ -40,7 +40,7 @@ export interface ImageRequestInput {
 
 export interface UpstreamCredentials {
   accessToken: string;
-  /** The ChatGPT workspace (`ChatGPT-Account-Id`); the spike found it optional for a one-workspace login. */
+  /** The ChatGPT workspace (`ChatGPT-Account-Id`); tests found it optional for a one-workspace login. */
   chatgptAccountId: string | null;
 }
 

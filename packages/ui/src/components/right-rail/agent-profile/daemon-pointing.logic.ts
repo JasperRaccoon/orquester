@@ -1,6 +1,6 @@
 /**
- * The agent-profile panel's flag on an MCP server that reaches this Orquester's own `/mcp`
- * (unified MCP design 2026-10-15 §12.1): Orquester turns such a server off inside the chats it
+ * The agent-profile panel's flag on an MCP server that reaches this Orquester's own `/mcp`:
+ * Orquester turns such a server off inside the chats it
  * launches, and the row says so. The list is `GET /api/agent-profile/daemon-mcp-servers`.
  */
 

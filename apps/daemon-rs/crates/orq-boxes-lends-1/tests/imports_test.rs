@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/imports.test.ts
 //!
-//! Filling an Agent Profile (spec §4.5) end to end at the service level, over temp homes: Import from Global through the REAL Claude adapter (Global left
+//! Filling an Agent Profile end to end at the service level, over temp homes: Import from Global through the REAL Claude adapter (Global left
 //! byte for byte as it was), git / zip / md scans through the real import store (a fake `git clone`), copy from another profile, marketplace and Global
 //! plugins into the profile's own cache per agent, and export / import of a whole profile. No secret value may appear in any answer or export.
 use AgentProfileAgentId::{Claude, Codex, Grok, Opencode};

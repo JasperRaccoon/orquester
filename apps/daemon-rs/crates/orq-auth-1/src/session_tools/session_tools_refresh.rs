@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-tools/session-tools-refresh.ts
 //!
-//! The chat transport's daemon half of session-tool manifests (unified MCP design 2026-10-15 §9.4, §12.1):
+//! The chat transport's daemon half of session-tool manifests:
 //!
 //! - **The manifest route** (`daemon_routes_for_host::SESSION_TOOLS_MANIFEST`, socket-only, the agent host's bearer): `{tools, instructions, deny}`
 //!   for one provider session of a thread, built from the thread's tab, the workflow-owned trait (owner + lineage walk) and the daemon-pointing MCP
@@ -319,7 +319,7 @@ impl SessionToolsRefresher {
 
     /// The daemon-pointing servers of every project, reused for [`DAEMON_POINTING_CACHE_MS`]. Concurrent callers share ONE read per scope, which
     /// outlives a caller's bound ([`DAEMON_POINTING_READ_TIMEOUT_MS`]): when it lands it is cached, and the chats refused meanwhile get their manifest
-    /// pushed. Fails CLOSED (§12.1): every failed read is a warning and answers the last GOOD list (also after an invalidation, which only marks it
+    /// pushed. Fails CLOSED: every failed read is a warning and answers the last GOOD list (also after an invalidation, which only marks it
     /// stale), or `None` when none was ever read: the manifest is then unavailable (503) and the host waits for its denials (bounded), else refuses the
     /// launch. Only a route-miss 404 (a daemon without the detection) means "none", and only when its body is exactly Fastify's default not-found body
     /// ([`is_fastify_route_miss`]). Every answer of the detection itself that is not a 200 list (its own 404 or 400, e.g. a `projectPath` outside the
@@ -662,7 +662,7 @@ pub fn register_session_tools_manifest_route(app: &Fastify, deps: SessionToolsMa
             let purpose = if check { SessionToolsManifestPurpose::Check } else { SessionToolsManifestPurpose::Launch };
             match deps.refresher.manifest(thread_id, purpose).await {
                 ThreadManifest::NoThread => refuse(404, "THREAD_NOT_FOUND", "No chat thread with that id."),
-                // §12.1 fails closed: no denials can be derived. The host falls back to what it knows for this launch, and warns.
+                // Fails closed: no denials can be derived. The host falls back to what it knows for this launch, and warns.
                 ThreadManifest::Unavailable => refuse(503, "UNAVAILABLE", "The daemon-pointing MCP servers cannot be read yet."),
                 ThreadManifest::Manifest(manifest) => reply.code(200).send_json(&manifest),
             }

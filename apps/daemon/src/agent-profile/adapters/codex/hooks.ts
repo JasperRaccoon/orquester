@@ -1,5 +1,5 @@
 /**
- * Codex hooks (spec §4.6 Codex): `<CODEX_HOME>/hooks.json` and its
+ * Codex hooks: `<CODEX_HOME>/hooks.json` and its
  * `[hooks.state."<key>"]` entries in `config.toml`.
  *
  * `hooks.json` is `{hooks: {Event: [{matcher?, hooks: [{type, command,
@@ -203,7 +203,7 @@ export function codexHookHash(snake: string, handler: CodexHookHandler, matcher:
   return `sha256:${createHash("sha256").update(JSON.stringify(canonicalize(identity))).digest("hex")}`;
 }
 
-/** The fields a hook item's id hashes (spec §4.3): matcher plus the handler as written. */
+/** The fields a hook item's id hashes: matcher plus the handler as written. */
 export function hookIdentity(entry: Pick<CodexHookEntry, "matcher" | "handler">): Record<string, unknown> {
   return { matcher: entry.matcher ?? null, ...entry.handler };
 }
@@ -284,7 +284,7 @@ interface RekeyResult {
 }
 
 /**
- * The re-keying (spec §4.6). Every state entry under one of `paths` moves to
+ * The re-keying. Every state entry under one of `paths` moves to
  * a handler after the edit, decided in three passes so an entry stays with
  * its own handler whenever it can:
  *

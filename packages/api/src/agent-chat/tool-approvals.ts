@@ -1,5 +1,5 @@
 /**
- * Agent chat — Orquester approval cards (unified MCP design 2026-10-15 §7).
+ * Agent chat — Orquester approval cards.
  *
  * A chat agent's Admin tool call, a call that crosses a project boundary its permission mode does
  * not cover each raise a CARD in the chat's banner dock: provider-agnostic,
@@ -37,22 +37,22 @@ import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts
 export type ApprovalKind = "admin" | "boundary" | "toolset" | "spend";
 export const APPROVAL_KINDS: readonly ApprovalKind[] = ["admin", "boundary", "toolset", "spend"];
 
-/** The Admin families (spec §3.2, §6): what an Admin call changes. Grants are per family (§7.6). */
+/** The Admin families: what an Admin call changes. Grants are per family. */
 export const ADMIN_FAMILIES = ["workflows", "workflow-secrets", "agent-profile", "desktops", "saved-prompts", "secret-files", "secrets"] as const;
 export type AdminFamily = (typeof ADMIN_FAMILIES)[number];
 
 /**
- * Boundary families (spec §5.2): `cross-project` — an Act in another project the caller's mode
+ * Boundary families: `cross-project` — an Act in another project the caller's mode
  * does not cover; `cross-project-read` — a content read of another project of the same workspace
  * below `auto`; `cross-workspace-read` — a read in another workspace below `full-access`.
  */
 export const BOUNDARY_FAMILIES = ["cross-project", "cross-project-read", "cross-workspace-read"] as const;
 export type BoundaryFamily = (typeof BOUNDARY_FAMILIES)[number];
 
-// boxes: the `spend` kind's families (Ephemeral AI VMs spec §13.2) — `boxes`: renting a temporary box (`create_box`);
-// `devices`: renting a device host for a device an agent opens (`open_device`, devices spec §6.3);
+// boxes: the `spend` kind's families — `boxes`: renting a temporary box (`create_box`);
+// `devices`: renting a device host for a device an agent opens (`open_device`);
 // `accounts`: lending account logins to a box, which spends subscription quota (`box_lend_accounts`);
-// `machines`: an agent waking one of the owner's Ask-first machines (`wake_machine`, tailnet machines spec §4.8).
+// `machines`: an agent waking one of the owner's Ask-first machines (`wake_machine`).
 export const SPEND_FAMILIES = ["boxes", "devices", "accounts", "machines"] as const;
 export type SpendFamily = (typeof SPEND_FAMILIES)[number];
 
@@ -64,14 +64,14 @@ export function isApprovalFamily(value: unknown): value is ApprovalFamily {
   return typeof value === "string" && (APPROVAL_FAMILIES as readonly string[]).includes(value);
 }
 
-/** A grant's reach (§7.6): this chat, or every chat of the caller's project. */
+/** A grant's reach: this chat, or every chat of the caller's project. */
 export type ToolApprovalGrantScope = "chat" | "project";
 
 // ---------------------------------------------------------------------------
 // Limits and timing
 // ---------------------------------------------------------------------------
 
-/** How long every card kind waits for the user (D-17); then the call ends `APPROVAL_TIMEOUT`. */
+/** How long every card kind waits for the user; then the call ends `APPROVAL_TIMEOUT`. */
 export const ADMIN_APPROVAL_TIMEOUT_MS = 30 * 60 * 1000;
 /** The preview a summary (list answer, bus event) carries, at most: UTF-8 bytes of its sections' JSON. */
 export const TOOL_APPROVAL_SUMMARY_MAX_BYTES = 64 * 1024;
@@ -83,7 +83,7 @@ export const TOOL_APPROVAL_REASON_MAX_CHARS = 300;
 export const TOOL_APPROVAL_DENY_REASON_MAX_CHARS = 500;
 /** A title or label after sanitising. */
 export const TOOL_APPROVAL_LABEL_MAX_CHARS = 300;
-/** Keyboard approval (⌘/Ctrl+Enter) is ignored this long after a card appears or changes (§7.1). */
+/** Keyboard approval (⌘/Ctrl+Enter) is ignored this long after a card appears or changes. */
 export const TOOL_APPROVAL_KEYBOARD_GUARD_MS = 1_500;
 /** A card secret value, at most (as `request_secret`'s). */
 export const TOOL_APPROVAL_SECRET_MAX_CHARS = SECRET_VALUE_MAX_CHARS;
@@ -96,7 +96,7 @@ export const MAX_PENDING_TOOL_APPROVALS_PER_THREAD = 5;
 export const TOOL_APPROVAL_LIMIT = "APPROVAL_LIMIT";
 
 // ---------------------------------------------------------------------------
-// The card (§7.3)
+// The card
 // ---------------------------------------------------------------------------
 
 /** One section of a preview. `partial`: this copy is cut; the full preview has the rest. */
@@ -156,7 +156,7 @@ export interface ToolApprovalSummary {
   fullPreview: boolean;
   /** Masked inputs the user fills before approving (`{ask: true}` values, workflow secrets). */
   secretFields: { key: string; label: string }[];
-  /** Grant choices for the Approve menu; empty unless the caller is `full-access` and the family allows one (§7.6). */
+  /** Grant choices for the Approve menu; empty unless the caller is `full-access` and the family allows one. */
   grantOptions: ToolApprovalGrantScope[];
   /**
    * A second way to approve that also remembers this exact call for later ones (the secrets
@@ -306,7 +306,7 @@ export function toolApprovalReferenceOfActivityData(data: unknown): ToolApproval
 }
 
 // ---------------------------------------------------------------------------
-// Text safety (§7.1, ruling S7)
+// Text safety
 // ---------------------------------------------------------------------------
 
 /**
@@ -460,7 +460,7 @@ export function summarizeApprovalPreview(
 }
 
 // ---------------------------------------------------------------------------
-// The answer (validated server-side, S7)
+// The answer (validated server-side)
 // ---------------------------------------------------------------------------
 
 export type ToolApprovalAnswerCheck = { ok: true; answer: ToolApprovalAnswer } | { ok: false; message: string };

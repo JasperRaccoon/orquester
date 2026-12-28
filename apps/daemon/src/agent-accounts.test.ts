@@ -566,7 +566,7 @@ test("an invalid_grant for a refresh token a host CLI already rotated is that CL
 });
 
 // ---------------------------------------------------------------------------
-// Agent profile §5: the owner's instructions, commands, rules and skills are
+// the owner's instructions, commands, rules and skills are
 // shared into every managed account home.
 // ---------------------------------------------------------------------------
 

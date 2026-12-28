@@ -1,5 +1,5 @@
 /**
- * The file primitives the thread store is built on (spec §5.1).
+ * The file primitives the thread store is built on.
  *
  * Nothing clever, but two rules matter enough to live in one place:
  * - a whole-file rewrite is **tmp + rename**, so a crash mid-write leaves the

@@ -1,5 +1,5 @@
 /**
- * An agent's launch prompt in its drill-in (§7.6, "its prompt at the top").
+ * An agent's launch prompt in its drill-in.
  *
  * The prompt rides the agent's `task.started` as `payload.prompt` (the prompt
  * task's interface: verbatim, bounded at rest with `promptTruncated`, cut on

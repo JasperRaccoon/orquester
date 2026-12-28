@@ -3,7 +3,7 @@
  *
  * Every assertion here is about what git actually did — the captured tree, the
  * refs that exist, and, above all, what the user's repository looks like
- * afterwards (§5.4: nothing touches the index, HEAD, a branch, the stash or
+ * afterwards (nothing touches the index, HEAD, a branch, the stash or
  * the visible reflog).
  */
 
@@ -558,10 +558,10 @@ test("assertRollbackSupported refuses adapters without conversation rewind", () 
 });
 
 // ---------------------------------------------------------------------------
-// Fix-wave regressions (R5 #10, #11, #14, #20; Q1 #42, #43; S1 #9)
+// Regressions
 // ---------------------------------------------------------------------------
 
-test("R5 #10: a turn whose baseline is missing diffs against HEAD, not 404", async (t) => {
+test("a turn whose baseline is missing diffs against HEAD, not 404", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -589,8 +589,8 @@ test("R5 #10: a turn whose baseline is missing diffs against HEAD, not 404", asy
   assert.match(diff, /tracked\.txt/, "the HEAD fallback produced a real patch");
   assert.match(diff, /^\+second line$/m);
 
-  // A turn ABOVE the highest checkpoint is still a 404 — that is the one case
-  // the spec reserves it for.
+  // A turn ABOVE the highest checkpoint is still a 404 — that is
+  // the one case it is for.
   await assert.rejects(
     service.readTurnDiff({ threadId: THREAD, cwd: repo.dir, fromTurnCount: 1, toTurnCount: 2 }),
     (error: unknown) => {
@@ -602,7 +602,7 @@ test("R5 #10: a turn whose baseline is missing diffs against HEAD, not 404", asy
   );
 });
 
-test("R5 #10: with no HEAD at all the fallback is the empty tree", async (t) => {
+test("with no HEAD at all the fallback is the empty tree", async (t) => {
   const repo = await createTempRepo();
   t.after(() => repo.cleanup());
   await repo.write("only.txt", "hello\n");
@@ -626,7 +626,7 @@ test("R5 #10: with no HEAD at all the fallback is the empty tree", async (t) => 
   assert.match(diff, /^\+hello$/m);
 });
 
-test("R5 #11: a stale turn end for a turn that never started is refused", async (t) => {
+test("a stale turn end for a turn that never started is refused", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -655,7 +655,7 @@ test("R5 #11: a stale turn end for a turn that never started is refused", async 
   assert.equal(live.turnCount, 1);
 });
 
-test("R5 #11: a replayed turn end is refused even with no fold rows to check", async (t) => {
+test("a replayed turn end is refused even with no fold rows to check", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -682,7 +682,7 @@ test("R5 #11: a replayed turn end is refused even with no fold rows to check", a
   ]);
 });
 
-test("R5 #20: a non-cone sparse checkout that cannot be rebuilt fails the capture", async (t) => {
+test("a non-cone sparse checkout that cannot be rebuilt fails the capture", async (t) => {
   const repo = await createTempRepo();
   t.after(() => repo.cleanup());
   await repo.write("kept/a.txt", "a\n");
@@ -704,7 +704,7 @@ test("R5 #20: a non-cone sparse checkout that cannot be rebuilt fails the captur
   assert.deepEqual(await refNames(repo, checkpointRefNamespace(THREAD)), [], "no ref was written");
 });
 
-test("Q1 #42: a ref that survives deletion fails the prune instead of reporting success", async (t) => {
+test("a ref that survives deletion fails the prune instead of reporting success", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -733,7 +733,7 @@ test("Q1 #42: a ref that survives deletion fails the prune instead of reporting 
   );
 });
 
-test("E2E #E8: a capture for a turn a revert truncated is dropped", async (t) => {
+test("a capture for a turn a revert truncated is dropped", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -780,10 +780,10 @@ test("E2E #E8: a capture for a turn a revert truncated is dropped", async (t) =>
 });
 
 // ---------------------------------------------------------------------------
-// Turn-ordered numbering (§5.5): the host names the count, the refs follow it
+// Turn-ordered numbering: the host names the count, the refs follow it
 // ---------------------------------------------------------------------------
 
-test("§5.5: a named turn count numbers the baseline and the turn end — a sparse 26 → 27 pair", async (t) => {
+test("a named turn count numbers the baseline and the turn end — a sparse 26 → 27 pair", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -859,7 +859,7 @@ test("§5.5: a named turn count numbers the baseline and the turn end — a spar
   });
 });
 
-test("§5.5: a named turn count wins over a placeholder's count and over the derived counter", async (t) => {
+test("a named turn count wins over a placeholder's count and over the derived counter", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -894,7 +894,7 @@ test("§5.5: a named turn count wins over a placeholder's count and over the der
   );
 });
 
-test("§5.5: a turn count no ref can carry is ignored, never thrown into the turn", async (t) => {
+test("a turn count no ref can carry is ignored, never thrown into the turn", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
@@ -926,7 +926,7 @@ test("§5.5: a turn count no ref can carry is ignored, never thrown into the tur
   assert.equal(fractional?.turnCount, 2);
 });
 
-test("§5.5: pruneAbove also deletes the dropped turns' own counts, however low", async (t) => {
+test("pruneAbove also deletes the dropped turns' own counts, however low", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);

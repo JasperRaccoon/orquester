@@ -1,5 +1,5 @@
 /**
- * The todo tools' `/api/todos` client (unified MCP design 2026-10-15 D-19): the daemon's real todo
+ * The todo tools' `/api/todos` client: the daemon's real todo
  * routes (`createServer`, inject only — nothing listens) over a real TodoListManager, reached
  * through the in-process `InjectDaemonApi` exactly as the catalog tools reach them.
  */

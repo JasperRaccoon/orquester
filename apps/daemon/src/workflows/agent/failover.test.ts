@@ -1,4 +1,4 @@
-// The failover matrix (spec §5.4, §9): a usage limit or an auth failure never fails the block while
+// The failover matrix: a usage limit or an auth failure never fails the block while
 // an eligible candidate remains in its chain.
 
 import assert from "node:assert/strict";
@@ -36,7 +36,7 @@ function errorOf(result: NodeResult): { kind: string; message: string; detail?: 
 const ok = (text = "finished"): ProviderStep[] => [{ kind: "say", text }];
 const limitAt = (sc: Scenario, inMs = HOUR) => new Date(sc.clock.now().getTime() + inMs).toISOString();
 
-/** The same-family switch of §5.4 step 3: interrupt, idle, `/account`, the continue message — the session kept. */
+/** The same-family switch of step 3: interrupt, idle, `/account`, the continue message — the session kept. */
 function assertSwitched(sc: Scenario, out: AgentBlockOutput, accounts: string[]): void {
   assert.equal(sc.host.sessions.size, 1, "the session is kept");
   assert.deepEqual(out.hops.map((h) => h.accountId), accounts);

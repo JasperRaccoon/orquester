@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/daemon-mcp.ts
 //!
-//! Daemon-pointing MCP servers (unified MCP design 2026-10-15 §12.1, D-12): every MCP server an agent CLI would load that reaches THIS
+//! Daemon-pointing MCP servers: every MCP server an agent CLI would load that reaches THIS
 //! daemon's full-trust `/mcp`, so Orquester can deny it inside the chats it launches (the manifest's `deny`) and the agent-profile panel can
 //! say "Disabled inside Orquester chats".
 //!
@@ -23,8 +23,8 @@
 //! same reason every ancestor of a scanned project is read for a `.codex/config.toml` too, up to the filesystem root (Codex starts at its
 //! project root, which may lie above an Orquester project).
 //!
-//! Homes: the daemon user's own (`home: "system"`) and **every managed account home** of the agent's family (`home: <account id>`; spec
-//! S11). A file already read through another home (an account's `config.toml` is a symlink to the system one) is read once, under the first
+//! Homes: the daemon user's own (`home: "system"`) and **every managed account home** of the agent's family (`home: <account id>`).
+//! A file already read through another home (an account's `config.toml` is a symlink to the system one) is read once, under the first
 //! home. Project-level files carry `home: "system"`.
 //!
 //! ## When a server is flagged (most specific reason wins)

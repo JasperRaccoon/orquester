@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/resume.test.ts
 //!
-//! Resumability (spec §5.8): a daemon restart at EVERY phase of the agent block — the executor persisted its `WaitingOn` and died before (or right
+//! Resumability: a daemon restart at EVERY phase of the agent block — the executor persisted its `WaitingOn` and died before (or right
 //! after) the side effect — resumes correctly with a new executor, and a re-posted command is deduplicated by the host's receipts (same commandId).
 use super::*;
 use crate::workflows::agent::testing::fake_context::{CrashAt, FakeContext, SimulatedCrash, account, agent_node, test_workflow};
@@ -252,7 +252,7 @@ async fn the_deadline_is_wall_clock() {
     assert_eq!(sc.clock.now().get_time() - start, 30.0 * 60_000.0);
 }
 
-// Secrets (§5.7): the state the block persists (WaitingOn → run.json, unredacted) never holds a secret's value — only its marker; the POSTed body
+// Secrets: the state the block persists (WaitingOn → run.json, unredacted) never holds a secret's value — only its marker; the POSTed body
 // carries the real value, a resumed send too.
 const SECRET: &str = "tok-9f8e7d6c5b4a";
 

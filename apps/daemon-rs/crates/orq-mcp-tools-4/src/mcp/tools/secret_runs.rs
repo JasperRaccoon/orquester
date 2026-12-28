@@ -12,7 +12,7 @@
 //!   allowed commands for that target.
 //! - A workflow-owned chat cannot raise the card (`ADMIN_NOT_AVAILABLE`): it runs allowed commands only.
 //!
-//! Everything goes through `DaemonApi` (D-1): the list route, and the run operations (`secret_run_start` / `secret_run_read` /
+//! Everything goes through `DaemonApi`: the list route, and the run operations (`secret_run_start` / `secret_run_read` /
 //! `secret_run_cancel`, bound to the calling chat's principal).
 use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, spread, titled_text, tool_error, unwrap};
 use indexmap::{IndexMap, IndexSet};

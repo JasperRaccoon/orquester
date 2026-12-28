@@ -61,7 +61,7 @@ const ArchivedDataSection: React.FC = () => {
   const [confirmDisable, setConfirmDisable] = useState(false);
   const save = useSave("Couldn't change this. Try again.");
   const change = (next: boolean) => {
-    // Retype-to-disable (spec decision #6): the curtain must not be
+    // Retype-to-disable: the curtain must not be
     // one-click removable on an unattended open session.
     if (next) save.run(() => setProtectArchived(true));
     else setConfirmDisable(true);

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/errors.ts
 //!
-//! The one error a box launch fails with (spec 2026-10-19 §8.5). Its message is what the chat shows: written for the user, naming
+//! The one error a box launch fails with. Its message is what the chat shows: written for the user, naming
 //! the box step that failed and what to do. Never a token, never a secret.
 use rt::{Error, ErrorClass, str16};
 use std::borrow::Cow;

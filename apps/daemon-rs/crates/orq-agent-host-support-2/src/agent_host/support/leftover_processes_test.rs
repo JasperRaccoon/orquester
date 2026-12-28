@@ -418,7 +418,7 @@ async fn launch(thread_id: &str) -> (Rc<ProviderChild>, KillAtEnd) {
     (child, guard)
 }
 
-/// an adopting host stops the CLI another host left for the thread, and nothing of another thread (host updates P2.3 R17)
+/// an adopting host stops the CLI another host left for the thread, and nothing of another thread (host updates)
 #[cfg(target_os = "linux")]
 #[rt::test]
 async fn an_adopting_host_stops_the_cli_another_host_left() {

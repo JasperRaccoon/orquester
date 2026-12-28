@@ -1,7 +1,7 @@
-// Create or edit a knowledge graph (multiple graphs spec, "Knowledge tab"): its
-// name, one-line description, the subject its entries are indexed for, and the
-// switch "Visible to chats without a profile" — and delete one after a
-// confirmation that names what goes with it and says it cannot be undone.
+// Create or edit a knowledge graph: its name, one-line description, the subject
+// its entries are indexed for, and the switch "Visible to chats without a
+// profile" — and delete one after a confirmation that names what goes with it
+// and says it cannot be undone.
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Loader2, Trash2 } from "lucide-react";

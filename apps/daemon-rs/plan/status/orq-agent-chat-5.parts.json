@@ -1,1 +1,0 @@
-[{"title":"The agent-chat service (creates, forks and their reconcile, account and profile switches, launches, host control calls, uploads and pages, lineage stamps), Claude project trust and the session owner, with home_prep_test, service_boxes_test and service_profiles_test","modules":["src/agent_chat/service.rs","src/agent_chat/home_prep.rs","src/agent_chat/owner.rs"]}]

@@ -1,6 +1,6 @@
 /**
  * Agent host — the refresh of a profile thread's launch before every provider-session start
- * (spec 2026-10-18 §5.6, §6.5; `daemonRoutesForHost.threadLaunchProfile`).
+ * (`daemonRoutesForHost.threadLaunchProfile`).
  *
  * The daemon answers the profile's CURRENT prepared version and the launch fields its agent's
  * contribution derives from it, so an edited profile applies at the next start (resume, crash

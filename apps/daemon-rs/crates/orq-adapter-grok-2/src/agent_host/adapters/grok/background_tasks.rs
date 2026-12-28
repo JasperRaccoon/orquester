@@ -794,7 +794,7 @@ pub fn shell_linkage(task_id: &str, track: &BackgroundTrack) -> TaskAgentLinkage
     }
 }
 
-/// `killed` → `cancelled`, `paused` → `idle`, normalised at the adapter (§4.2).
+/// `killed` → `cancelled`, `paused` → `idle`, normalised at the adapter.
 fn normalize_task_status(status: &str) -> RuntimeTaskStatus {
     match str16::trim(status).to_lowercase().as_str() {
         "pending" => RuntimeTaskStatus::Pending,

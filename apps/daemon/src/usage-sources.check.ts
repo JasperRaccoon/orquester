@@ -93,7 +93,7 @@ async function codexTests() {
   await writeFile(join(codex, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "sk-x" }));
   assert.equal(await createCodexSource({ userhome: home, now })(), null, "api-key mode → null");
 
-  // REGRESSION (F8): auth.json missing (or no access_token) must NOT return null —
+  // REGRESSION: auth.json missing (or no access_token) must NOT return null —
   // usage rendered purely from rollout token_count events must still fall back to the
   // log-scrape reading, mirroring the old scan-rollouts-when-unauthenticated behavior.
   const noAuth = await mkdtemp(join(fixtureRoot, "usage-codex-noauth-"));

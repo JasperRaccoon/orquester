@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/secrets.ts
 //!
-//! The secrets store, `<appdir>/daemon/workflow-secrets.json` (spec §5.7): `{version:1, global:{NAME:{value, updatedAt}},
+//! The secrets store, `<appdir>/daemon/workflow-secrets.json`: `{version:1, global:{NAME:{value, updatedAt}},
 //! workflows:{<id>:{NAME:{…}}}}`, always 0600. Names (`[A-Z][A-Z0-9_]{0,63}`), scope and `updatedAt` are all that ever leave this module over
 //! the wire; values reach only the engine (`resolve`, a workflow's own secret shadowing a global one) and are never logged: no message here
 //! quotes one.

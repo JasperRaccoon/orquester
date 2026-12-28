@@ -1,5 +1,5 @@
 /**
- * The "Secret files…" dialog in a DOM (spec §6): with no vault it scans,
+ * The "Secret files…" dialog in a DOM: with no vault it scans,
  * pre-ticks conventional candidates, offers a source per differing file with
  * a value-class table (never values), validates hand-added paths, and sets up;
  * once the vault exists it shows every clone's states with confirmed Push.

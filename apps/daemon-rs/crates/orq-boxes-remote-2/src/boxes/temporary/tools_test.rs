@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/temporary/tools.test.ts
 //!
-//! The temporary-box backend (Ephemeral AI VMs spec §13) over `local_box_connection()` and an in-memory box service, with a
+//! The temporary-box backend over `local_box_connection()` and an in-memory box service, with a
 //! manual clock (no sleeps). It lives here because it needs the box disk double. Every test has its own directory.
 use crate::boxes::remote::fs::test_box::{BoxDiskConnection, BoxDiskOptions, FakeBoxRegistryOptions, box_disk_connection, fake_box_registry};
 use async_trait::async_trait;

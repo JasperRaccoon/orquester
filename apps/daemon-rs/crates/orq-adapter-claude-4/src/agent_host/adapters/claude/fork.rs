@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/fork.ts
 //!
-//! Claude adapter: forking a conversation into ANOTHER thread (thread lineage, spec 2026-10-14 §6).
+//! Claude adapter: forking a conversation into ANOTHER thread.
 //!
 //! Native: the SDK's `fork_session(session_id, { up_to_message_id })` copies the source transcript, sliced inclusively at a message uuid, into
 //! a NEW session file in the same config dir, the very call a rewind makes (`history.rs`, fixtures/claude README observation 8). Unlike a
 //! rewind, nothing about the source changes: no session is stopped, no cursor moves, and the fork is a different session id the child resumes
-//! through its minimal `{threadId, resume}` cursor, whose history the host then replays into the child's timeline (§4.1 `projectHistory`).
+//! through its minimal `{threadId, resume}` cursor, whose history the host then replays into the child's timeline (`projectHistory`).
 //!
 //! The cut is resolved by turn ID through the rewind planner (`plan_claude_rollback_by_id`): the boundary pairs the source's cursor carries,
 //! merged with the transcript's own human turn starts, so a projected history turn and a live one resolve alike, and a cut a later compaction

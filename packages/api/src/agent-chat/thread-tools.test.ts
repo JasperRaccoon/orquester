@@ -1,5 +1,5 @@
 /**
- * The thread and delegation tools' link to the thread they acted on (design 2026-10-14 §5): kept
+ * The thread and delegation tools' link to the thread they acted on: kept
  * through slimming on every provider's row, read only off a marked session-tool row.
  */
 
@@ -95,7 +95,7 @@ test("a lineage keeps the inherited workflowOwned marker only as `true`", () => 
   for (const bad of [false, "true", 1]) assert.equal(parseThreadLineage({ ...base, workflowOwned: bad })?.workflowOwned, undefined, String(bad));
 });
 
-test("the provenance header never outgrows its budget, whatever the title — quotes and backslashes included (T6-M1)", () => {
+test("the provenance header never outgrows its budget, whatever the title — quotes and backslashes included", () => {
   for (const title of ['"'.repeat(3000), "\\".repeat(3000), `${"x".repeat(199)}"tail`, "😀".repeat(150), "a\\\"b".repeat(80)]) {
     for (const origin of ["sent", "opened", "delegated"] as const) {
       const message = buildThreadMessage({ origin, fromTitle: title, text: "body" });
@@ -108,7 +108,7 @@ test("the provenance header never outgrows its budget, whatever the title — qu
   }
 });
 
-test("only a marked message is another chat's; recalled prompts lose Orquester's header (T6-M3)", () => {
+test("only a marked message is another chat's; recalled prompts lose Orquester's header", () => {
   const text = buildThreadMessage({ origin: "sent", fromTitle: "Main", text: "Run the tests." });
   assert.equal(isThreadAuthoredMessage({ context: [threadMessageContext("main")] }), true);
   assert.equal(isThreadAuthoredMessage({}), false, "a header typed by the user is not provenance");
@@ -121,7 +121,7 @@ test("only a marked message is another chat's; recalled prompts lose Orquester's
 });
 
 // ---------------------------------------------------------------------------
-// Header v2 (unified MCP design 2026-10-15 §8.2)
+// Header v2
 // ---------------------------------------------------------------------------
 
 test("a v2 message round-trips who, which session, which project, and the text alone — every origin and reply mode", () => {
@@ -146,7 +146,7 @@ test("a v2 message round-trips who, which session, which project, and the text a
   }
 });
 
-test("the v2 header is the spec's: session and project on the first line, a mode-dependent second line", () => {
+test("the v2 header: session and project on the first line, a mode-dependent second line", () => {
   const sent = buildThreadMessage({ origin: "sent", fromTitle: "Implement auth", fromSessionId: "s-1", fromProject: "ws/app", text: "x" });
   assert.equal(
     sent.split("\n")[0],
@@ -208,7 +208,7 @@ test("a reply delivery reads as another chat's by its chip; an older build's con
   assert.equal(stripThreadProvenance(reply), "LGTM");
 });
 
-test("reply notices: the empty reply reads exactly as §13 d says", () => {
+test("reply notices: the empty reply reads exactly as agreed", () => {
   assert.equal(
     replyNoticeText("empty", { title: "Codex review", sessionId: "9b1c" }),
     '"Codex review" finished its turn without a written reply. Read what it did with read_transcript {sessionId: "9b1c"}.'

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/infra/fs-write.ts
 //!
-//! The ONLY way an adapter writes or deletes an agent's files (spec §4.5). Every write:
+//! The ONLY way an adapter writes or deletes an agent's files. Every write:
 //!
 //!  1. goes to the REAL file: `target` is resolved through every symlink (a dangling one included, to the file it names), so a link into a
 //!     dotfiles repo or a managed account home's shared link is written through and never replaced by a regular file: the `write_file_atomic`

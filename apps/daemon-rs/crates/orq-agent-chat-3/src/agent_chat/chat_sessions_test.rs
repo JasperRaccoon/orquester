@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/chat-sessions.test.ts
 //!
-//! §5.2 tab records: the tolerant parse, the legacy `agent` migration, and the one per-project order that spans both kinds.
+//! tab records: the tolerant parse, the legacy `agent` migration, and the one per-project order that spans both kinds.
 use super::super::session_router::{ChatAwareSessionManager, ChatSessionLifecycle};
 use super::*;
 use async_trait::async_trait;
@@ -112,7 +112,7 @@ fn a_record_without_a_chat_block_is_skipped() {
 #[test]
 fn closing_a_tab_queues_a_durable_delete() {
     // Regression: the cascade was fire-and-forget over the host socket. With the host down at close time no `thread.deleted` is ever written,
-    // and §3.3's reconcile then finds an orphan with a cursor and a continuation marker and RESUMES it: a provider child and tokens spent for
+    // and the reconcile then finds an orphan with a cursor and a continuation marker and RESUMES it: a provider child and tokens spent for
     // a tab nobody has.
     let (chat, persists) = counting_manager();
     seed(&chat, "t1", 0);
@@ -156,7 +156,7 @@ fn fields(value: Value) -> AgentChatSessionSummaryFields {
     from_value(value).unwrap()
 }
 
-/// the derived §6.4 fields publish only when one actually moved
+/// the derived fields publish only when one actually moved
 #[test]
 fn derived_fields_publish_only_when_one_moved() {
     let chat = chat_manager();
@@ -193,7 +193,7 @@ fn a_delegated_childs_view_rides_the_tab() {
     assert_eq!(updates.borrow().len(), 4);
 }
 
-/// the goal rides the tab and republishes only when it moves (goals §4.7)
+/// the goal rides the tab and republishes only when it moves
 #[test]
 fn the_goal_rides_the_tab() {
     let chat = chat_manager();
@@ -404,7 +404,7 @@ async fn the_pty_only_surface_is_inert_for_a_chat() {
     assert_eq!(router.buffer("bash-1"), "pty");
 }
 
-// --- §3.4 account switch ---------------------------------------------------
+// --- account switch ---------------------------------------------------
 
 /// setAccount moves the summary AND the persisted chat block together
 #[test]

@@ -285,7 +285,7 @@ impl SavedPromptsService {
     /// Adds a prompt. `request` is a `CreateSavedPromptRequest` as it came off the wire: every field is checked here (400), and
     /// `Value::Null` is a request without a body.
     ///
-    /// `principal` is the request's server-stamped caller (unified MCP design 2026-10-15 D-16; TS's default: `USER_PRINCIPAL`): an
+    /// `principal` is the request's server-stamped caller (TS's default: `USER_PRINCIPAL`): an
     /// agent's create is stamped `createdBy: {kind: "agent", …}` from it, never from the body, whose `createdBy` is ignored, and may not
     /// pin the prompt (403 [`AGENT_PROMPT_PIN_REFUSED`]). Everyone else's prompt is the user's (no `createdBy`).
     pub async fn create(self: &Rc<Self>, request: &Value, principal: &CallerPrincipal) -> Result<SavedPrompt> {
@@ -644,8 +644,8 @@ fn pin_refused() -> Error {
 
 /// The workflows that reference `prompt_id`, as list rows carry them: every agent block whose prompt is `{kind: "saved", promptId}` (a
 /// disabled block too: it is still part of the definition), each workflow once, in the store's order, from the workflow store's
-/// reference index (Task 10's rule, `saved_prompt_id_of_node`). A referenced prompt is live workflow code (unified MCP design 2026-10-15
-/// §4.1): the list rows carry it as `usedByWorkflows`, and an agent's edit of it is a `workflows` approval card naming them (the agent
+/// reference index (the workflow preview's rule, `saved_prompt_id_of_node`). A referenced prompt is live workflow code:
+/// the list rows carry it as `usedByWorkflows`, and an agent's edit of it is a `workflows` approval card naming them (the agent
 /// tools read the index themselves, and fail closed when it cannot tell; a list row only names what it knows).
 fn saved_prompt_workflow_uses(index: &WorkflowReferenceIndex, prompt_id: &str, workspaces_dir: Option<&str>) -> Vec<SavedPromptWorkflowUse> {
     let uses = index.prompt_uses(prompt_id).workflows;

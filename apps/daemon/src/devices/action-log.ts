@@ -1,5 +1,5 @@
 /**
- * Each lease's action log (devices spec §9): the last {@link DEVICE_ACTION_LOG_LIMIT} agent and
+ * Each lease's action log: the last {@link DEVICE_ACTION_LOG_LIMIT} agent and
  * user actions, in memory only (a restart starts it empty), oldest first. The service appends a
  * row for every action and broadcasts it; the panel draws taps and swipes from it.
  */

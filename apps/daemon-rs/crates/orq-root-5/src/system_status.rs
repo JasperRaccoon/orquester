@@ -80,8 +80,8 @@ pub struct SystemStatusOptions {
     /// Extra pids `kill` must refuse, alongside the daemon and the tmux server: infrastructure that happens to sit in the daemon's own tree
     /// (today the agent host). Read at kill time (not construction): the set changes as things respawn.
     pub protected_pids: Option<Rc<dyn Fn() -> Result<Vec<ProtectedPid>>>>,
-    /// Extra tree ROOTS to descend from, beyond this process and the `orq-*` tmux panes: today the agent host (chat design spec §3.1 "Kill
-    /// guard"), whose service session `pane_pids()` deliberately excludes. The host pid itself stays in `protected_pids`; only its
+    /// Extra tree ROOTS to descend from, beyond this process and the `orq-*` tmux panes: today the agent host,
+    /// whose service session `pane_pids()` deliberately excludes. The host pid itself stays in `protected_pids`; only its
     /// descendants become reachable.
     pub extra_root_pids: Option<Rc<dyn Fn() -> Result<Vec<i64>>>>,
 }

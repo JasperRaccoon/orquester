@@ -75,7 +75,7 @@ async fn kill_is_idempotent_after_the_child_is_gone() {
     assert_eq!(a, ChildExitReason::Exit { code: 0 });
 }
 
-/// exitOutcome follows the §3.1 rule
+/// exitOutcome follows the rule
 #[test]
 fn exit_outcome_follows_the_rule() {
     let zero = ChildExitReason::Exit { code: 0 };

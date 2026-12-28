@@ -103,7 +103,7 @@ export interface ContinueInAgentDialogProps {
 }
 
 /**
- * "Continue in another agent…" (thread lineage, spec 2026-10-14 §6): pick the agent, model,
+ * "Continue in another agent…": pick the agent, model,
  * effort and account a fork runs on. The source's own agent comes first as the native fork; any
  * other agent — or another account — is a continuation, handed a budgeted transcript of this
  * chat with its first message. The summary line says what will be carried over before anything

@@ -3,7 +3,7 @@ import { utf8SequenceLength } from "@orquester/api/agent-chat";
 import { FsSandboxError } from "@orquester/config/fs";
 import { ToolError } from "./errors.ts";
 
-/** Claude Code discards MCP results above ~25k tokens; stay well under (spec §4.5). */
+/** Claude Code discards MCP results above ~25k tokens; stay well under. */
 export const MAX_RESULT_BYTES = 60_000;
 
 type TextContent = { type: "text"; text: string };

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import type { AgentChatSessionSummaryFields, LatestTurnSummary, TurnState } from "@orquester/api";
 import { pushTypeForFields, resolveChatActivity } from "./activity-ladder.ts";
 
-// The ONE ladder of §6.4. Every rung, in priority order, plus the two race
-// fallbacks the spec calls non-optional — each of these encodes a bug T3 hit.
+// The ONE ladder. Every rung, in priority order, plus the two race fallbacks
+// — each of these encodes a bug T3 hit.
 
 const turn = (state: TurnState, completedAt: string | null = null): LatestTurnSummary => ({
   turnId: "t1",
@@ -242,7 +242,7 @@ test("a plan-ready thread pushes even while background work is live", () => {
   );
 });
 
-// --- goals §4.7: a goal the provider keeps working on by itself ---------------
+// --- goals: a goal the provider keeps working on by itself ---------------
 
 const continuing = { objective: "ship it", status: "active" as const, continuing: true };
 
@@ -305,7 +305,7 @@ test("an errored session is an error unless the HOST says the goal still continu
   assert.equal(resolveChatActivity({ chatSessionStatus: "error", goal: notContinuing }).rung, "error");
   assert.equal(pushTypeForFields({ chatSessionStatus: "error", goal: notContinuing }), "finished");
   assert.equal(resolveChatActivity({ chatSessionStatus: "error", goal: null }).rung, "error");
-  // With one pending (goals §5.5: a goal turn killed by a restart, settled as
+  // With one pending (a goal turn killed by a restart, settled as
   // an error while its session is being resumed), the host's `continuing` is
   // authoritative: no finished stamp, no push — the ladder re-derives nothing.
   const gap = resolveChatActivity({

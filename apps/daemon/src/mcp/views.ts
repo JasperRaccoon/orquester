@@ -19,7 +19,7 @@ const VIEW_TEXT_CAP = 16_384;
 const SESSION_DETAIL_BYTES = MAX_RESULT_BYTES - 1_000;
 /** completed | failed | interrupted | cancelled — the fold's own set (`thread.ts`), typed for callers holding a plain string. */
 export const SETTLED_TURN_STATES: ReadonlySet<string> = TURN_SETTLED_STATES;
-/** §4.3's default four with the GUI's labels (`banner-model.ts` `DEFAULT_APPROVAL_OPTIONS`), listed approve-first as spec §6.2 does. */
+/** The default four with the GUI's labels (`banner-model.ts` `DEFAULT_APPROVAL_OPTIONS`), listed approve-first. */
 const DEFAULT_APPROVAL_DECISIONS: readonly ApprovalOption[] = [
   { decision: "accept", label: "Approve" },
   { decision: "acceptForSession", label: "Always allow this session" },
@@ -40,9 +40,9 @@ const GOAL_CHECK_CHARS = 2_000;
 type SessionReason = ChatActivityRung | "new" | "exited";
 /**
  * The provider's goal, where `reason` alone cannot tell "finished" from a goal that stopped short: every settled turn
- * reads "completed", whether the goal is paused, blocked or limited. `continuing` is the host's word (goals §4.7):
+ * reads "completed", whether the goal is paused, blocked or limited. `continuing` is the host's word:
  * the provider starts the next turn by itself (a Codex goal), and `reason` reads "goal-continuing" between its turns.
- * `heldForUpdate` (goals §5.7): an Orquester update paused the goal between two of its turns, and the agent host sets it
+ * `heldForUpdate`: an Orquester update paused the goal between two of its turns, and the agent host sets it
  * going again by itself once it has restarted — `paused` and still continuing, the GUI's "paused for update".
  */
 interface GoalView { objective: string; status: AgentGoalStatus; continuing: boolean; heldForUpdate?: true }
@@ -53,9 +53,9 @@ interface GoalView { objective: string; status: AgentGoalStatus; continuing: boo
 interface GoalDetailView extends GoalView { phase?: string; rounds?: number; lastCheck?: string; tokensUsed?: number; tokenBudget?: number | null; elapsedMs?: number; setAt?: string; updatedAt: string }
 export interface SessionView { id: string; kind: "chat" | "terminal"; agent: string; adapter?: AgentAdapterId; title: string; project: ProjectRef; cwd: string; createdAt: string; order: number;
   status: "working" | "waiting" | "idle"; attention: "needs-input" | "finished" | "bell" | null; needsAttentionAt: string | null; reason: SessionReason | null;
-  /** The chat session this one was forked from, delegated by or opened by (spec 2026-10-14 §6); get_session lists children. */
+  /** The chat session this one was forked from, delegated by or opened by; get_session lists children. */
   lineage?: { parentSessionId: string; relation: "fork" | "delegate" | "opened"; forkedFromTurnId?: string };
-  /** `profile`: the chat's Agent Profile (spec 2026-10-18), `null` = Global; `name` absent once the profile is gone. */
+  /** `profile`: the chat's Agent Profile, `null` = Global; `name` absent once the profile is gone. */
   chat?: { sessionStatus: ThreadSessionStatus; accountId: string; profile: ProfileRef; latestTurn: LatestTurnSummary | null; pending: { approvals: boolean; questions: boolean }; planReady: boolean; backgroundLiveness: "working" | "monitoring" | null; goal: GoalView | null };
   terminal?: { status: "running" | "exited"; exitCode?: number; legacyAgent?: boolean } }
 interface PendingApprovalView { requestId: string; kind: ProviderRequestKind; createdAt: string; detail?: string; reason?: string; appName?: string; tool?: { name: string; input: unknown }; decisions: { decision: ApprovalDecision; label: string; warning?: string }[] }
@@ -108,8 +108,8 @@ function sessionReason(s: SessionSummary): SessionReason | null {
 
 /**
  * The summary's goal, read as the GUI's tab marker reads it (`goalSummaryMarker`): the host reports only an unfinished
- * one (goals §4.7), and one without a usable objective and status, or a finished one, is none. A `paused` goal the host
- * reports continuing is one an Orquester update holds (goals §5.7, the GUI's `isGoalHeldForUpdate`): the host's own
+ * one, and one without a usable objective and status, or a finished one, is none. A `paused` goal the host
+ * reports continuing is one an Orquester update holds (the GUI's `isGoalHeldForUpdate`): the host's own
  * predicate needs an `active` goal otherwise.
  */
 function goalView(s: SessionSummary): GoalView | null {
@@ -128,7 +128,7 @@ function goalDetailView(snap: ThreadSnapshotPayload, summaryGoal: SessionSummary
   const g = parseThreadGoal(snap.goal);
   if (!g) return null;
   // The summary trails the snapshot by a host poll — right after a `/goal pause` it can still say continuing — and the
-  // host's own predicate needs an `active` goal, unless an Orquester update holds it (goals §5.7): then the host's
+  // host's own predicate needs an `active` goal, unless an Orquester update holds it: then the host's
   // reading is `paused` and continuing, the summary's status `paused` too, as the GUI's `isGoalHeldForUpdate` asks.
   const said = summaryGoal?.continuing === true;
   const held = said && g.status === "paused" && summaryGoal?.status === "paused";
@@ -237,7 +237,7 @@ function planView(snap: ThreadSnapshotPayload): PlanView | null {
   if (!plan) return null;
   const p = (plan.item.payload ?? {}) as { planId?: unknown; planMarkdown?: unknown; truncated?: unknown };
   const md = capText(typeof p.planMarkdown === "string" ? p.planMarkdown : "", VIEW_TEXT_CAP);
-  // The snapshot is slimmed on the wire (§5.6): a plan over 16 KiB of UTF-8 arrives already cut, `truncated` on its payload.
+  // The snapshot is slimmed on the wire: a plan over 16 KiB of UTF-8 arrives already cut, `truncated` on its payload.
   return { planId: typeof p.planId === "string" ? p.planId : plan.item.id, markdown: md.text, truncated: md.truncated || p.truncated === true, actionable: plan.actionable };
 }
 
@@ -388,7 +388,7 @@ export function sessionDetail(s: SessionSummary, snap: ThreadSnapshotPayload, ct
 }
 
 // ---------------------------------------------------------------------------
-// Content omitted (unified MCP design 2026-10-15 §13 a)
+// Content omitted
 // ---------------------------------------------------------------------------
 
 /** Where the content a metadata read left out can be asked for. */
@@ -402,7 +402,7 @@ function goalWithoutText<G extends GoalView>(goal: G | null): Omit<G, "objective
 }
 
 /**
- * A list row as a chat caller without content rights for its project reads it (§13 a): the goal's objective — words a
+ * A list row as a chat caller without content rights for its project reads it: the goal's objective — words a
  * user or an agent wrote — is left out; everything else on a row is metadata.
  */
 export function rowWithoutContent(view: SessionView): Record<string, unknown> {
@@ -411,7 +411,7 @@ export function rowWithoutContent(view: SessionView): Record<string, unknown> {
 }
 
 /**
- * A chat's detail as a metadata read returns it to a caller without content rights for its project (§13 a): status,
+ * A chat's detail as a metadata read returns it to a caller without content rights for its project: status,
  * settings, the pending-request counts, plan presence, the subagent roster and the context meter stay; the last reply,
  * the plan's text, the requests' texts, the subagents' texts and the goal's texts go.
  */

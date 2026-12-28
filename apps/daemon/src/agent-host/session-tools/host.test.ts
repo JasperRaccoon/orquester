@@ -1,6 +1,6 @@
 /**
  * The host's session-tool service end to end, through a real MCP client over
- * the loopback endpoint (design 2026-10-14 §1.1–§1.2): the thread a call acts
+ * the loopback endpoint: the thread a call acts
  * as is the credential's, an unknown or revoked credential is a 401, and a
  * call is cancelled by the provider, by an interrupt or by its credential's
  * revocation. The daemon is replaced by a recording forwarder, except where
@@ -274,7 +274,7 @@ test("an adapter whose grant cannot be issued starts without session tools, logg
 });
 
 // ---------------------------------------------------------------------------
-// Per-thread lists (unified MCP design 2026-10-15 §9.4, §9.3, §14.1)
+// Per-thread lists
 // ---------------------------------------------------------------------------
 
 test("each thread lists its own manifest's tools, instructions and denials", async (t) => {

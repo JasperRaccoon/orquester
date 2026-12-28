@@ -1,15 +1,15 @@
 //! Port of apps/daemon/src/mcp/tools/workflow-preview.ts
 //!
-//! Workflows family (unified MCP design 2026-10-15 §4.1, §7.1, §7.2, D-25): the pure half the workflow tools (`workflows.rs`) and the
+//! Workflows family: the pure half the workflow tools (`workflows.rs`) and the
 //! saved-prompt tools share, reaching the daemon through `DaemonApi` only (the catalog's import-graph rule):
 //!
 //! - the workflow route helpers (errors, problems, reads);
-//! - a workflow's project UNION (D-25): its project (an existing one, or a temporary one in a workspace), every block's
+//! - a workflow's project UNION: its project (an existing one, or a temporary one in a workspace), every block's
 //!   `project_override`, a `set_project` op's project, and, recursively, every sub-workflow a `workflow` block runs;
-//! - the Admin cards' COMPLETE previews (§7.1): triggers, every block with code/shell sources, HTTP requests and agent prompts in full
+//! - the Admin cards' COMPLETE previews: triggers, every block with code/shell sources, HTTP requests and agent prompts in full
 //!   (a saved prompt's current body in full, labelled with its title), the union with each workspace's git identity, validation
 //!   problems, and for an edit the ops and a graph diff;
-//! - the pins those previews freeze (§7.2: the workflow revision, each shown prompt's SHA-256) and their re-verification
+//! - the pins those previews freeze (the workflow revision, each shown prompt's SHA-256) and their re-verification
 //!   (`PREVIEW_STALE`);
 //! - which workflows reference a saved prompt ([`workflows_referencing_prompt`]);
 //! - the workflows that run one as a sub-workflow ([`workflow_callers`]).
@@ -304,7 +304,7 @@ pub fn workflow_project_label(project: &WorkflowProject, workspaces_dir: &str) -
     }
 }
 
-// The project union (D-25)
+// The project union
 
 /// A sub-workflow of a [`WorkflowUnion`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -387,7 +387,7 @@ async fn add_members(api: &dyn DaemonApi, union: &mut WorkflowUnion, members: &W
     }
 }
 
-/// The union of every project `definitions` touch (D-25), sub-workflows included (a `workflow` block runs its child in the child's own
+/// The union of every project `definitions` touch, sub-workflows included (a `workflow` block runs its child in the child's own
 /// projects: they are part of what the parent does): `workflow_union(api, [&current, &after])`. Stored members are lenient: a project
 /// removed since is listed in `missing`, not refused, so a broken workflow can still be fixed or deleted; members a caller names in
 /// ARGUMENTS are resolved strictly before they reach here (`PROJECT_NOT_FOUND`). Children are read up to the sub-workflow depth cap,
@@ -438,7 +438,7 @@ pub async fn workflow_union(
     Ok(union)
 }
 
-/// What a card needs for grants (§7.6): the [`ApprovalPreview`] fields [`union_grant_fields`] and [`caller_parts`] decide.
+/// What a card needs for grants: the [`ApprovalPreview`] fields [`union_grant_fields`] and [`caller_parts`] decide.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkflowGrantFields {
     pub child_workflow_ids: Option<Vec<String>>,
@@ -463,7 +463,7 @@ impl WorkflowGrantFields {
     }
 }
 
-/// What a card needs for grants (§7.6): every sub-workflow the call runs must be covered by the same grant (`child_workflow_ids`), and a
+/// What a card needs for grants: every sub-workflow the call runs must be covered by the same grant (`child_workflow_ids`), and a
 /// member that no longer resolves to a project, or a sub-workflow that does not exist, can be judged by no grant: fail closed
 /// (`ungrantable`).
 pub fn union_grant_fields(union: &WorkflowUnion) -> WorkflowGrantFields {
@@ -476,7 +476,7 @@ pub fn union_grant_fields(union: &WorkflowUnion) -> WorkflowGrantFields {
     }
 }
 
-// Callers: the workflows that run one as a sub-workflow (final review: the reverse direction)
+// Callers: the workflows that run one as a sub-workflow (the reverse direction)
 
 /// A workflow that runs another as a sub-workflow.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -578,7 +578,7 @@ pub fn caller_parts(callers: Option<&[WorkflowCaller]>, verb: CallerVerb) -> Cal
     }
 }
 
-// Secrets: a change to what a workflow does with one is never granted (final review)
+// Secrets: a change to what a workflow does with one is never granted
 
 /// `node.config ?? {}`.
 fn config_or_empty(node: &impl NodeLike) -> Value {
@@ -753,11 +753,11 @@ pub struct PromptWorkflowUse {
     pub nodes: Vec<WorkflowReferenceNode>,
 }
 
-/// For `update_saved_prompts` (spec §4.1 "Saved prompts", §7.1 "saved prompt edit"): every workflow whose agent blocks reference
-/// `prompt_id`. A non-empty answer makes an agent's update/delete of that prompt Admin `workflows`
-/// (`ApprovalPreview::workflow_referenced_prompt`, never grantable); the card names these workflows. From the daemon's reference index
-/// (one read). `None` when the answer may be incomplete (a definition this build cannot read) or cannot be read: the caller treats the
-/// prompt as used, fail closed.
+/// For `update_saved_prompts`: every workflow whose agent blocks reference `prompt_id`. A non-empty
+/// answer makes an agent's update/delete of that prompt Admin `workflows`
+/// (`ApprovalPreview::workflow_referenced_prompt`, never grantable); the card names these workflows.
+/// From the daemon's reference index (one read). `None` when the answer may be incomplete (a definition
+/// this build cannot read) or cannot be read: the caller treats the prompt as used, fail closed.
 pub async fn workflows_referencing_prompt(api: &dyn DaemonApi, prompt_id: &str) -> Result<Option<Vec<PromptWorkflowUse>>> {
     let res = get(api, &workflow_routes::prompt_references(prompt_id)).await?;
     if res.status >= 400 || res.body.get("unknownReason").is_some() {
@@ -780,7 +780,7 @@ pub async fn workflows_referencing_prompt(api: &dyn DaemonApi, prompt_id: &str) 
     Ok(Some(uses))
 }
 
-// Pins (§7.2)
+// Pins
 
 const WORKFLOW_PIN: &str = "workflow:";
 const PROMPT_PIN: &str = "prompt:";
@@ -867,7 +867,7 @@ async fn current_revision(api: &dyn DaemonApi, id: &str) -> Result<Option<String
     if error.code == "WORKFLOW_NOT_FOUND" { Ok(None) } else { Err(error.into()) }
 }
 
-/// Re-verify a card's pins immediately before the write (§7.2): the workflow's revision, then each shown prompt's body hash. Any
+/// Re-verify a card's pins immediately before the write: the workflow's revision, then each shown prompt's body hash. Any
 /// mismatch is `PREVIEW_STALE`, nothing written. No pins: nothing to verify.
 pub async fn verify_pins(api: &dyn DaemonApi, pins: Option<&IndexMap<String, String>>, opts: VerifyPinsOptions<'_>) -> Result<()> {
     let Some(pins) = pins else { return Ok(()) };
@@ -919,7 +919,7 @@ pub fn frozen_child_mismatch(pins: &IndexMap<String, String>, parent_id: &str, f
     None
 }
 
-// Preview sections (§7.1)
+// Preview sections
 
 /// Each workspace's git account label, by workspace name (best effort: a card still opens without them).
 pub async fn git_identities(api: &dyn DaemonApi) -> IndexMap<String, String> {
@@ -952,7 +952,7 @@ pub struct UnionSectionsOptions {
     pub children_join_grant: bool,
 }
 
-/// The union with each member's git identity (§5.5: a workflow runs with each member project's workspace identity), the caller's own
+/// The union with each member's git identity (a workflow runs with each member project's workspace identity), the caller's own
 /// project marked, temp workspaces and missing members named.
 pub async fn union_sections(
     api: &dyn DaemonApi,
@@ -1001,7 +1001,7 @@ pub async fn union_sections(
         ));
     }
     if !union.children.is_empty() {
-        // A chat grant chosen on this card covers these too (§7.6): each is named, with the revision it is at. The title says so only
+        // A chat grant chosen on this card covers these too: each is named, with the revision it is at. The title says so only
         // where a grant chosen on this card really records them (grantable update / run / create cards).
         let title = if opts.children_join_grant { "Workflows it also runs (a chat grant chosen here covers them too)" } else { "Workflows it also runs" };
         let child_row = |child: &WorkflowUnionChild| match &child.name {
@@ -1110,7 +1110,7 @@ fn agent_sections(node: &WorkflowNode, config: &Value, extras: Vec<ApprovalPrevi
     sections
 }
 
-/// One block, complete (§7.1): code and shell sources in full, an HTTP request whole (secret refs by name; a definition never holds a
+/// One block, complete: code and shell sources in full, an HTTP request whole (secret refs by name; a definition never holds a
 /// value), an agent's chain, session, accounts and its prompt in full (a saved prompt's current body, labelled with its title),
 /// anything else as its config JSON.
 pub fn block_sections(node: &WorkflowNode, prompts: &ReferencedPrompts, workspaces_dir: &str) -> Vec<ApprovalPreviewSection> {
@@ -1339,7 +1339,7 @@ fn change(label: impl Into<String>, change: ApprovalPreviewChangeKind, detail: O
     ApprovalPreviewChange { label: label.into(), change, detail }
 }
 
-/// The graph diff of an edit (§7.1): blocks, connections, settings, project, name, enabled, pinned data.
+/// The graph diff of an edit: blocks, connections, settings, project, name, enabled, pinned data.
 pub fn graph_diff(before: &Workflow, after: &Workflow, workspaces_dir: &str) -> GraphDiff {
     use ApprovalPreviewChangeKind::{Added, Changed, Removed};
     let mut items: Vec<ApprovalPreviewChange> = vec![];

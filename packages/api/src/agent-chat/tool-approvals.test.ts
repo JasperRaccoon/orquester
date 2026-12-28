@@ -1,5 +1,5 @@
 /**
- * Orquester approval cards (unified MCP design 2026-10-15 §7): the answer validator, secret
+ * Orquester approval cards: the answer validator, secret
  * stripping, the text sanitiser, summary sizing, the tolerant summary read and the row reference.
  */
 
@@ -200,7 +200,7 @@ test("a row reference carries the grant's scope and the user's deny reason, read
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1
+// More cases
 // ---------------------------------------------------------------------------
 
 test("every format character is unsafe: tag characters, interlinear annotations, the grapheme joiner, fillers", () => {

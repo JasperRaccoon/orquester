@@ -1,4 +1,4 @@
-// Automated workflows — the texts an agent block sends (spec §5.1, §5.3, §5.4, §5.5).
+// Automated workflows — the texts an agent block sends.
 //
 // Rendering is two passes, in this order and never the other: `{{…}}` expressions against the run
 // context first, with every inserted value escaped for the saved-prompt `{variables}` pass
@@ -21,7 +21,7 @@ import { HANDOFF_PREAMBLE_BYTES, handoffBudgetBytes } from "@orquester/api/agent
 import type { NodeExecutionContext, PromptRenderer } from "../contracts.ts";
 import { tailUtf8, truncateUtf8 } from "../run-context.ts";
 
-/** §5.1 step 3 — appended to every prompt this block sends while `autonomyNote` is on. */
+/** Appended to every prompt this block sends while `autonomyNote` is on. */
 const AUTONOMY_NOTE =
   "You are running unattended inside an automated workflow. No human will answer. Never ask questions or wait for confirmation; make reasonable decisions and complete the task fully.";
 
@@ -32,14 +32,14 @@ const AUTONOMY_NOTE =
 const REVIVE_STOPPED_WORK =
   "If subagents or background commands you started were stopped, relaunch the ones whose results you still need with the same instructions; check before repeating anything that changes state.";
 
-/** §5.4 step 3 — the first message after an in-session account switch. */
+/** The first message after an in-session account switch. */
 const CONTINUE_AFTER_SWITCH = `You were interrupted by a usage limit and have been moved to another account. Continue the task from exactly where you stopped. ${REVIVE_STOPPED_WORK}`;
 
-/** §5.5 — the custom answer to a question that allows one. */
+/** The custom answer to a question that allows one. */
 export const AUTONOMOUS_ANSWER = "No user is available. Choose the most reasonable option yourself and proceed autonomously.";
 
 /**
- * §5.4 step 4 — the handoff paragraph (the agent is named), saying why the previous agent stopped:
+ * The handoff paragraph (the agent is named), saying why the previous agent stopped:
  * a usage limit, a refused login, or (with no known reason) neither.
  */
 function handoffNotice(agent: string, reason?: AgentFailureReason): string {
@@ -70,7 +70,7 @@ function clipUtf8Tail(text: string, maxBytes: number): { text: string; truncated
 }
 
 /**
- * §5.4 step 4: the original rendered prompt, the handoff notice, the previous agent's last
+ * The original rendered prompt, the handoff notice, the previous agent's last
  * assistant messages (≤ 32 KiB, newest kept — less when the next model's window leaves less,
  * {@link handoffMessagesBudget}) and `git status --short` (≤ 8 KiB).
  */
@@ -114,10 +114,10 @@ export function handoffMessagesBudget(input: { contextWindow: number | undefined
   });
 }
 
-/** §5.4 step 3 for an account whose login was refused (the account moved for a sign-in failure). */
+/** For an account whose login was refused (the account moved for a sign-in failure). */
 const CONTINUE_AFTER_AUTH_SWITCH = `Your previous account's login failed and you have been moved to another account. Continue the task from exactly where you stopped. ${REVIVE_STOPPED_WORK}`;
 
-/** §5.4 — the same session resumed on the same account once its usage limit reset: nothing moved. */
+/** The same session resumed on the same account once its usage limit reset: nothing moved. */
 const CONTINUE_AFTER_RESET = `You were interrupted by a usage limit, which has now reset. Continue the task from exactly where you stopped. ${REVIVE_STOPPED_WORK}`;
 
 /**

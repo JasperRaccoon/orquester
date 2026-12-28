@@ -1,7 +1,7 @@
 /**
- * Metadata filters (retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md,
- * "Search", "Entries list filters", "Facets"): validated once per request, then evaluated per entry
- * inside the same predicate as visibility, so filtering happens while ranking, never after it.
+ * Metadata filters: validated once per request, then evaluated
+ * per entry inside the same predicate as visibility, so
+ * filtering happens while ranking, never after it.
  */
 
 import { KNOWLEDGE_FILTER_MAX_VALUES, type KnowledgeEntryMeta, type KnowledgeSearchFilters } from "@orquester/api";

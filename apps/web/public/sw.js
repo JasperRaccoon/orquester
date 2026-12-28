@@ -289,7 +289,7 @@ self.addEventListener("push", function (event) {
       // A session's notification names the session (its tap opens that tab).
       sessionId: typeof payload.sessionId === "string" ? payload.sessionId : undefined,
       // A workflow run's notification names its run (daemon push.ts, notifyWorkflowRun);
-      // a gate's (spec 2026-11-10 §6.4) names the gate of that run too.
+      // a gate's names the gate of that run too.
       workflowId: typeof payload.workflowId === "string" ? payload.workflowId : undefined,
       runId: typeof payload.runId === "string" ? payload.runId : undefined,
       gateId: typeof payload.gateId === "string" ? payload.gateId : undefined

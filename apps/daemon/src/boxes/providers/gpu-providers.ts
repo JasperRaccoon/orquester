@@ -1,5 +1,5 @@
 /**
- * GPU marketplaces and GPU clouds (spec §11.1, "Linux + GPU" and TensorDock).
+ * GPU marketplaces and GPU clouds ("Linux + GPU" and TensorDock).
  * `providers/index.ts` merges these with the VM providers and Blacksmith into
  * the registry. Per adapter:
  *

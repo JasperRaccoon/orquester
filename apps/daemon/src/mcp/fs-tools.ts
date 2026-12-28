@@ -5,7 +5,7 @@ import { utf8SequenceLength } from "@orquester/api/agent-chat";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
 import { ToolError } from "./errors.ts";
 import { wholeUtf8Length } from "./result.ts";
-// boxes: a path in a box project is read in its box (spec §8.7).
+// boxes: a path in a box project is read in its box.
 import type { BoxRegistry } from "../boxes/contracts.ts";
 import { BoxFsUnavailableError, errnoOf } from "../boxes/remote/fs/errors.ts";
 import { locateProjectFs, type BoxProjectFs } from "../boxes/remote/fs/project-fs.ts";

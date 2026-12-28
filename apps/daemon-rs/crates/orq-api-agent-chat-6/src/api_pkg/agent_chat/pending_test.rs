@@ -111,7 +111,7 @@ fn an_approval_names_the_subagent_that_asked() {
 #[test]
 fn a_replay_of_a_resolved_request_cannot_reopen_it() {
     // A replay is the same row delivered twice, so it carries the SAME stamp as the original, which is how it is told apart
-    // from a provider recycling the id for a genuinely new request (E2E R2-1).
+    // from a provider recycling the id for a genuinely new request.
     reset_activity_ids();
     let requested = activity_at(
         "approval.requested",
@@ -259,7 +259,7 @@ fn only_async_questions_are_dismissible() {
 /// `responseMode` is promoted onto the pending entry, with the turn that asked
 #[test]
 fn response_mode_is_promoted_onto_the_pending_entry() {
-    // §6.2: four behaviours branch on it, so it is a contract field rather than something each consumer re-derives.
+    // four behaviours branch on it, so it is a contract field rather than something each consumer re-derives.
     reset_activity_ids();
     let pending = derive(&[
         activity_in(
@@ -403,12 +403,12 @@ fn rows_with_no_request_id_and_other_kinds_are_ignored() {
     assert_eq!(rt::json::to_value(&pending), json!({ "approvals": [], "userInputs": [] }));
 }
 
-// --- R2-1: a recycled requestId must not be swallowed by an old tombstone ---
+// --- a recycled requestId must not be swallowed by an old tombstone ---
 
 /// a request that arrives AFTER a resolution with the same id opens fresh
 #[test]
 fn a_request_after_a_resolution_with_the_same_id_opens_fresh() {
-    // E2E round 2, R2-1 (blocker): Codex mints `codex-<threadId>-<n>` with a per-provider-session counter, but a THREAD
+    // Codex mints `codex-<threadId>-<n>` with a per-provider-session counter, but a THREAD
     // outlives its provider sessions, so after a restart a brand-new approval reused the id of a resolved one.
     reset_activity_ids();
     let pending = derive(&[
@@ -448,7 +448,7 @@ fn a_recycled_question_id_opens_fresh_too() {
 /// a seeded tombstone closes only requests at or before its stamp
 #[test]
 fn a_seeded_tombstone_closes_only_requests_at_or_before_its_stamp() {
-    // The R5 #4 guarantee (an aged-out resolution keeps its request closed) has to survive R2-1's fix, so the seed carries
+    // The guarantee (an aged-out resolution keeps its request closed) has to survive id reuse too, so the seed carries
     // WHEN the resolution happened.
     let closed = IndexSet::from(["r1".to_owned()]);
     let closed_at = IndexMap::from([("r1".to_owned(), "2026-01-01T00:00:05.000Z".to_owned())]);
@@ -468,7 +468,7 @@ fn a_seeded_tombstone_closes_only_requests_at_or_before_its_stamp() {
 #[test]
 fn a_seed_with_no_stamps_stays_conservative() {
     // A state built by a constructor that predates the stamp map: without ordering information the tombstone still closes
-    // (the R5 #4 behaviour) and never resurrects a dead card.
+    // and never resurrects a dead card.
     reset_activity_ids();
     let closed = IndexSet::from(["r1".to_owned()]);
     let pending = derive_pending_requests(

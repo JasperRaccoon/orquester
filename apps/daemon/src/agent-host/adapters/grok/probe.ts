@@ -1,12 +1,12 @@
 /**
- * Grok adapter — the provider snapshot probe (spec §4.1, §4.6.2, §4.6.4).
+ * Grok adapter — the provider snapshot probe.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/GrokProvider.ts` and
  * `apps/server/src/provider/Drivers/GrokSkills.ts`.
  *
  * Three steps, **none of which authenticate and none of which open a real
- * session** (§4.1, §6.3):
+ * session**:
  *
  * 1. `grok --version` (4 s) — the only step whose failure is fatal.
  * 2. `grok models` (10 s) — its text carries BOTH the model list and the login
@@ -45,7 +45,7 @@ import {
 } from "./launch.ts";
 import { modelStateOf } from "./xai-meta.ts";
 
-/** Provider commands the host removes from the catalog (§4.6.2). */
+/** Provider commands the host removes from the catalog. */
 const FILTERED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   // Permission mode is a host chip; a provider-side change desynchronises it,
   // and `/always-approve off` is additionally a no-op on this CLI.
@@ -55,14 +55,14 @@ const FILTERED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   "context"
 ]);
 
-/** Synthesised by the host on every provider that can serve it (§4.6.3). */
+/** Synthesised by the host on every provider that can serve it. */
 export const COMPACT_SLASH_COMMAND: SlashCommand = {
   name: "compact",
   description: "Summarize the conversation and reduce context usage"
 };
 
 /**
- * The bundled fallback catalog for the §3.2 pending snapshot, so a
+ * The bundled fallback catalog for the pending snapshot, so a
  * never-probed Grok row is still launchable: the catalogue the newest captured
  * CLI advertised in its `initialize` (grok 1.0.34 on 2026-09-25, fixtures
  * 15–23 — `pending.test.ts` holds the two equal), default included. An older
@@ -94,11 +94,11 @@ interface ProbeResult {
   slashCommands: SlashCommand[];
   skills: Skill[];
   /**
-   * Which catalogues this run could not read (§4.5: "typed probe errors so a
+   * Which catalogues this run could not read ("typed probe errors so a
    * failure never caches an empty catalogue"). A caller MUST keep its previous
    * non-empty list for every entry named here — one timed-out
    * `grok inspect --json` otherwise blanks the Settings card and the composer
-   * skill menu until a later refresh happens to succeed (R4 #5).
+   * skill menu until a later refresh happens to succeed.
    */
   unavailable: { models: boolean; skills: boolean; slashCommands: boolean };
 }
@@ -332,7 +332,7 @@ function effortDescriptors(meta: unknown): ProviderOptionDescriptor | null {
   };
 }
 
-/** `_meta.availableCommands` → the machine-level catalog, filtered (§4.6.2). */
+/** `_meta.availableCommands` → the machine-level catalog, filtered. */
 function slashCommandsFromInitialize(initialize: InitializeResponse): SlashCommand[] {
   const meta = initialize._meta as Record<string, unknown> | undefined | null;
   const entries = meta?.["availableCommands"];
@@ -569,7 +569,7 @@ async function probeInitialize(
 }
 
 /**
- * Per-cwd when a cwd is given — only SKILLS are re-scoped for Grok (§4.6.4).
+ * Per-cwd when a cwd is given — only SKILLS are re-scoped for Grok.
  *
  * `null` means **the catalogue could not be read**, which is a different thing
  * from "this directory has no skills"; the caller keeps whatever it had.

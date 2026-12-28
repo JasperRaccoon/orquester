@@ -1,5 +1,5 @@
-// Catalog family module `saved-prompts` (list_saved_prompts, update_saved_prompts) — unified MCP
-// design 2026-10-15 §4 rows 24–25, §4.1 "Saved prompts" (D-16), plan Task 12. Both audiences.
+// Catalog family module `saved-prompts` (list_saved_prompts, update_saved_prompts).
+// Both audiences.
 //
 // Tiers of `update_saved_prompts` (chat callers; external callers are full trust):
 // - create: Act — the daemon stamps `createdBy: agent` from the call's principal;
@@ -22,7 +22,7 @@
 // comes from the checkout's Git origin, which an agent can rewrite. The daemon still shares a
 // project prompt with every checkout of its repository (the right rail lists it there), but that
 // sharing never widens what the gate treats as the caller's own: a sibling checkout's prompt is
-// that sibling's (same workspace, or another), classified as §5.2 says (S13). A prompt whose first
+// that sibling's (same workspace, or another), classified. A prompt whose first
 // checkout is no project any more cannot be classified: `unknownProjects`, a boundary card naming it
 // in every mode, never grantable. `list_saved_prompts` shows a shared prompt only as that first
 // checkout's prompts would be shown; one from another workspace reaches a chat below Full access
@@ -155,7 +155,7 @@ const sameClaim = (a: Pick<ScopeClaim, "projects" | "unknownProjects">, b: Pick<
 const isAgentCreated = (prompt: SavedPrompt): boolean => prompt.createdBy?.kind === "agent";
 const workflowsOf = (prompt: SavedPrompt) => prompt.usedByWorkflows ?? [];
 
-/** What an agent's edit of `prompt` is (§4.1); `usesUnknown`: workflows may use it (fail closed). */
+/** What an agent's edit of `prompt` is; `usesUnknown`: workflows may use it (fail closed). */
 function editKind(prompt: SavedPrompt, usesUnknown: boolean): { tier: Tier; family?: AdminFamily } {
   if (usesUnknown || workflowsOf(prompt).length > 0) return { tier: "admin", family: "workflows" };
   return isAgentCreated(prompt) ? { tier: "act" } : { tier: "admin", family: "saved-prompts" };
@@ -168,7 +168,7 @@ function editKind(prompt: SavedPrompt, usesUnknown: boolean): { tier: Tier; fami
 type PromptRow = Omit<SavedPrompt, "body" | "projectPath" | "createdBy"> & {
   /**
    * `null`: global. Else the checkout that first saved it; left out (and `createdBy` reduced to its
-   * `kind`) for a prompt first saved in another workspace, for a chat below Full access (S13).
+   * `kind`) for a prompt first saved in another workspace, for a chat below Full access.
    */
   projectPath?: string | null;
   createdBy?: SavedPrompt["createdBy"];
@@ -176,12 +176,12 @@ type PromptRow = Omit<SavedPrompt, "body" | "projectPath" | "createdBy"> & {
   bodyChars: number;
   body?: string;
   bodyTruncated?: true;
-  /** Workflows in other workspaces using it, counted only (ruling S13: a chat below Full access). */
+  /** Workflows in other workspaces using it, counted only (a chat below Full access). */
   usedByWorkflowsElsewhere?: number;
 };
 
 /**
- * The workflows a caller may see by name (§5.2, ruling S13): every one for external callers and
+ * The workflows a caller may see by name: every one for external callers and
  * Full-access chats; for other chats, those of the chat's own workspace — the rest only counted (a
  * workflow whose workspace is unknown counts as elsewhere: fail closed).
  */
@@ -195,7 +195,7 @@ function visibleUses(prompt: SavedPrompt, caller: ScopeContext["caller"]): { use
 }
 
 /**
- * Whether `caller` may see where a prompt was first saved and who made it (ruling S13): always for
+ * Whether `caller` may see where a prompt was first saved and who made it: always for
  * external callers, Full-access chats, global prompts and the place the call claimed (the gate
  * judged it); else only when that first checkout lies in the caller's own workspace (the stored
  * path's workspace, as the daemon validated it at create).
@@ -418,7 +418,7 @@ function pinsOf(prompt: SavedPrompt, usesUnknown: boolean): Record<string, strin
   };
 }
 
-/** The card (§7.1 "saved prompt edit: title/body diff, and the workflows that reference it"). */
+/** The card. */
 async function preview(args: UpdateArgs, ctx: ScopeContext): Promise<ApprovalPreview> {
   const agent = ctx.caller.kind === "thread" ? agentLabel(ctx.caller.agentId) : "An agent";
   const { place, prompt, usesUnknown } = await targetOf(args, ctx);
@@ -501,7 +501,7 @@ function promptFields(prompt: { title: string; description: string; tags: readon
  * Before writing, the prompt as it is NOW (`target`, read once by `run`): the project it belongs to
  * must still be the one `scope` claimed (the gate judged that one) — else `PREVIEW_STALE`; a chat
  * call that passed no card must still be an Act (a workflow may have started using the prompt
- * since `scope()`); a carded or granted one must match what the card showed (§7.2).
+ * since `scope()`); a carded or granted one must match what the card showed.
  */
 async function recheck(target: Target, ctx: CallContext): Promise<void> {
   if (ctx.caller.kind !== "thread") return;

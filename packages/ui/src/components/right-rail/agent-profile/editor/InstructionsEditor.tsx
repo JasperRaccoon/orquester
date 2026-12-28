@@ -1,5 +1,5 @@
 /**
- * The agent's global instruction file (agent profile spec §3, §7.4): a large
+ * The agent's global instruction file: a large
  * CodeMirror markdown editor. Save carries the revision it read; when the file
  * changed on disk meanwhile the owner picks Reload (take the disk's text) or
  * Overwrite (re-read for the fresh revision, then write theirs). The file's

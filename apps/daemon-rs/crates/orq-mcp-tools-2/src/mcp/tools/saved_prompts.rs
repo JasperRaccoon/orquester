@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/saved-prompts.ts
 //!
-//! Catalog family module `saved-prompts` (`list_saved_prompts`, `update_saved_prompts`): unified MCP design 2026-10-15 §4 rows 24–25,
-//! §4.1 "Saved prompts" (D-16). Both audiences.
+//! Catalog family module `saved-prompts` (`list_saved_prompts`, `update_saved_prompts`). Both
+//! audiences.
 //!
 //! Tiers of `update_saved_prompts` (chat callers; external callers are full trust):
 //! - create: Act; the daemon stamps `createdBy: agent` from the call's principal;
@@ -20,7 +20,7 @@
 //! validated by the daemon when the prompt was created (a create stamps the project it is made in: by default the chat's own). NEVER
 //! its repository key: the key comes from the checkout's Git origin, which an agent can rewrite. The daemon still shares a project
 //! prompt with every checkout of its repository (the right rail lists it there), but that sharing never widens what the gate treats as
-//! the caller's own: a sibling checkout's prompt is that sibling's (same workspace, or another), classified as §5.2 says (S13). A
+//! the caller's own: a sibling checkout's prompt is that sibling's (same workspace, or another), classified. A
 //! prompt whose first checkout is no project any more cannot be classified: `unknown_projects`, a boundary card naming it in every
 //! mode, never grantable. `list_saved_prompts` shows a shared prompt only as that first checkout's prompts would be shown; one from
 //! another workspace reaches a chat below Full access only as a count.
@@ -177,7 +177,7 @@ fn workflows_of(prompt: &SavedPrompt) -> &[SavedPromptWorkflowUse] {
     prompt.used_by_workflows.as_deref().unwrap_or_default()
 }
 
-/// What an agent's edit of `prompt` is (§4.1); `uses_unknown`: workflows may use it (fail closed).
+/// What an agent's edit of `prompt` is; `uses_unknown`: workflows may use it (fail closed).
 fn edit_kind(prompt: &SavedPrompt, uses_unknown: bool) -> ScopeResolution {
     let admin = |family| ScopeResolution { admin_family: Some(family), ..Tier::Admin.into() };
     if uses_unknown || !workflows_of(prompt).is_empty() {
@@ -188,12 +188,12 @@ fn edit_kind(prompt: &SavedPrompt, uses_unknown: bool) -> ScopeResolution {
 
 // list_saved_prompts
 
-/// The caller when what it may see is limited (ruling S13): a chat below Full access.
+/// The caller when what it may see is limited: a chat below Full access.
 fn limited(caller: &ToolCaller) -> Option<&ThreadCaller> {
     caller.thread().filter(|caller| !is_full_access(caller))
 }
 
-/// The workflows a caller may see by name (§5.2, ruling S13): every one for external callers and Full-access chats; for other chats,
+/// The workflows a caller may see by name: every one for external callers and Full-access chats; for other chats,
 /// those of the chat's own workspace, the rest only counted (a workflow whose workspace is unknown counts as elsewhere: fail closed).
 fn set_visible_uses(row: &mut Map<String, Value>, prompt: &SavedPrompt, caller: &ToolCaller) {
     let uses = workflows_of(prompt);
@@ -209,7 +209,7 @@ fn set_visible_uses(row: &mut Map<String, Value>, prompt: &SavedPrompt, caller: 
     }
 }
 
-/// Whether `caller` may see where a prompt was first saved and who made it (ruling S13): always for external callers, Full-access
+/// Whether `caller` may see where a prompt was first saved and who made it: always for external callers, Full-access
 /// chats, global prompts and the place the call claimed (the gate judged it); else only when that first checkout lies in the caller's
 /// own workspace (the stored path's workspace, as the daemon validated it at create).
 fn sees_origin(prompt: &SavedPrompt, caller: &ToolCaller, workspaces_dir: &str, place: &Place) -> bool {
@@ -275,7 +275,7 @@ struct Rows<'c> {
 
 impl Rows<'_> {
     /// A prompt as a result shows it. `projectPath` (`null`: global; else the checkout that first saved it) is left out, and
-    /// `createdBy` reduced to its `kind`, for a prompt first saved in another workspace, for a chat below Full access (S13).
+    /// `createdBy` reduced to its `kind`, for a prompt first saved in another workspace, for a chat below Full access.
     fn row_of(&self, prompt: &SavedPrompt) -> Map<String, Value> {
         let Value::Object(mut row) = json::to_value(prompt) else { return Map::new() };
         for key in ["body", "usedByWorkflows", "projectPath", "createdBy"] {
@@ -560,7 +560,7 @@ fn shared_by(repo_key: Option<&str>) -> String {
     json::non_empty(repo_key).map(|key| format!(" — shared by every checkout of {key}")).unwrap_or_default()
 }
 
-/// The card (§7.1 "saved prompt edit: title/body diff, and the workflows that reference it").
+/// The card.
 async fn preview(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPreview> {
     let api = &*ctx.api;
     let agent = agent_label(ctx.caller.thread().map(|caller| caller.agent_id.as_str()));
@@ -678,7 +678,7 @@ fn prompt_fields(title: &str, description: &str, tags: &[String]) -> Vec<Approva
 
 /// Before writing, the prompt as it is NOW (`target`, read once by `run`): the project it belongs to must still be the one `scope`
 /// claimed (the gate judged that one), else `PREVIEW_STALE`; a chat call that passed no card must still be an Act (a workflow may have
-/// started using the prompt since `scope`); a carded or granted one must match what the card showed (§7.2).
+/// started using the prompt since `scope`); a carded or granted one must match what the card showed.
 async fn recheck(target: &Target, ctx: &CallContext) -> Result<()> {
     if ctx.caller.is_external() {
         return Ok(());

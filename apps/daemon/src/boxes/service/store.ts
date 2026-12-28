@@ -1,5 +1,5 @@
 /**
- * The plugin's two files (spec §12): `boxes.json` (box records and the non-secret settings) and
+ * The plugin's two files: `boxes.json` (box records and the non-secret settings) and
  * `box-secrets.json` (provider credentials, Tailscale credentials, Windows passwords; mode 0600).
  *
  * - **Tolerant.** Each file is kept as the JSON object it was read as, and every change edits that

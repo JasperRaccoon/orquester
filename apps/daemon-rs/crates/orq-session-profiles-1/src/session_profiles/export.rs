@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/export.ts
 //!
-//! Agent Profiles, a profile's portable `.zip` (spec §5.2 "⋯ → Export") and a new profile made from one (the library's "Import profile from
+//! Agent Profiles, a profile's portable `.zip` and a new profile made from one (the library's "Import profile from
 //! file").
 //!
 //! # The format (`SESSION_PROFILE_EXPORT_FORMAT`, version 1)

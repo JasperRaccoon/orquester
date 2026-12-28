@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/thumbnails.ts: lease thumbnails for the fleet view (phase 2 spec §2.9, §2.11: ≈1 fps JPEGs, ~20
+//! Port of apps/daemon/src/devices/thumbnails.ts: lease thumbnails for the fleet view (≈1 fps JPEGs, ~20
 //! kbit/s per card, never video): the daemon asks the host's hub for a screenshot (serve-emu or serve-sim `POST
 //! …/api/screenshot?device=`, with the hub token), shrinks it to the asked width and re-encodes it as JPEG with the in-tree encoder
 //! (`screenshot_image.rs`) in the image workers (`image_pool.rs`: off the event loop; a lease's queued frame gives way to its newer

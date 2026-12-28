@@ -1,6 +1,6 @@
 /**
- * Agent host — the requests an MCP App makes of its own MCP server (spec
- * 2026-10-14 §3), `POST /threads/:id/mcp-apps/:operation`.
+ * Agent host — the requests an MCP App makes of its own MCP server,
+ * `POST /threads/:id/mcp-apps/:operation`.
  *
  * The app is resolved from the tool call that produced it — the stored,
  * unslimmed row the client names by its activity id — so it reaches only that
@@ -123,7 +123,7 @@ function modelContextText(body: Record<string, unknown>): string {
 /**
  * Run one request. `body` is the JSON the daemon forwarded: `itemId` plus
  * the operation's own fields (`packages/api` `McpApp…Request`). Throws
- * {@link AgentChatCommandError}s, which the server maps to the §6.2 envelope.
+ * {@link AgentChatCommandError}s, which the server maps to the envelope.
  */
 export async function runMcpAppRequest(
   deps: McpAppRequestDeps,

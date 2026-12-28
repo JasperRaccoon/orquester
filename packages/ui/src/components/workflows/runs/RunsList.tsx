@@ -1,5 +1,5 @@
 /**
- * A workflow's runs (spec §7.3's runs list), newest first and grouped by day:
+ * A workflow's runs (the runs list), newest first and grouped by day:
  * what started each one, how it went — a failure says why, a live run says
  * where it is, one that waits says it needs the user — and when and how long.
  * A flask marks test runs. Status filters over the loaded runs; "Load more"

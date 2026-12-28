@@ -1,5 +1,5 @@
 /**
- * Codex adapter — pure-logic unit tests (spec §9 "Pure logic gets unit tests").
+ * Codex adapter — pure-logic unit tests.
  *
  * The item classifier, the usage accumulator, the probe's shaping and the
  * event queue's drop rule.
@@ -256,7 +256,7 @@ describe("token usage — the delta is two reported totals, not a sum of `last`"
     // A compaction turn the server started on its own, so `beginTurn` never
     // ran for it. The baseline is the thread total as it stood a moment
     // before — NOT zero, which would charge this turn the whole thread
-    // (Q1 finding 18; the previous assertion locked that bug in).
+    // (the previous assertion locked that bug in).
     usage.observe(usageNotification("compaction", 5500, 4500, 1000));
     const settled = usage.completeTurn("compaction");
     assert.equal(settled.usageStatus, "complete");
@@ -358,7 +358,7 @@ describe("rate limits", () => {
   });
 });
 
-describe("§4.6.8 skill mentions are normalised to `$name`", () => {
+describe("skill mentions are normalised to `$name`", () => {
   it("rewrites any currency symbol, because that is where $ sits on other layouts", () => {
     assert.equal(normaliseSkillMentions("run €review please"), "run $review please");
     assert.equal(normaliseSkillMentions("£deep-dive"), "$deep-dive");
@@ -399,7 +399,7 @@ function adapterRig(t: TestContext) {
   };
 }
 
-describe("§4.5 CODEX_HOME reaches the provider as an absolute path", () => {
+describe("CODEX_HOME reaches the provider as an absolute path", () => {
   it("expands tilde homes and preserves an absolute account home on session start", async (t) => {
     const r = adapterRig(t);
     const adapter = await r.adapter;
@@ -417,7 +417,7 @@ describe("§4.5 CODEX_HOME reaches the provider as an absolute path", () => {
   });
 });
 
-describe("§4.6.4 public provider snapshots", () => {
+describe("public provider snapshots", () => {
   it("an empty probe preserves the cached model and skills, including its cwd overlay", async (t) => {
     const r = adapterRig(t);
     const adapter = await r.adapter;

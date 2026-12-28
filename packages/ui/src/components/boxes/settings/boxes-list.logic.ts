@@ -1,5 +1,5 @@
 /**
- * The plugin page's Boxes list (spec §8.10, §13.3): every box that is not
+ * The plugin page's Boxes list: every box that is not
  * destroyed, plus the ones destroyed recently, with their state, price, cost
  * so far, countdown and setup progress.
  */

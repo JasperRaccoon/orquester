@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — the preparation lifecycle (spec §6.5): turns a profile into ready-to-launch
+ * Agent Profiles — the preparation lifecycle: turns a profile into ready-to-launch
  * prepared directories, one per KEY `(profileId, agent, accountKey)`, tracks their readiness and
  * keeps them fresh. The per-agent preparers (`preparer.ts`) do the agent-specific work; this owns
  * everything around them.
@@ -14,7 +14,7 @@
  * (`{"schema": 1, "version"}`) naming the current one. A version name (`v-<fingerprint>-<time>-<random>`)
  * is never reused, and nothing modifies a version dir once it is published: for Codex and Grok it
  * IS a running chat's config home, and OpenCode servers read it. Running chats keep the version
- * they launched with; new launches get the current one (spec §5.6).
+ * they launched with; new launches get the current one.
  *
  * Invariants:
  * - **Atomic publish.** readSource → `resolveForAgent` → a fresh 0700 dir under
@@ -257,7 +257,7 @@ export class SessionProfileLifecycle {
    * `perAccount` agent; `accountId` null/""/"system" = System). Waits for a preparation in flight;
    * prepares now when missing or stale. Throws `SessionProfileError`:
    * `PROFILE_UNSUPPORTED_AGENT` (no preparer), `PROFILE_NOT_FOUND` (deleted profile — the launch
-   * falls back to Global with a notice, spec §5.6), `PROFILE_NOT_READY` (preparation failed, the
+   * falls back to Global with a notice), `PROFILE_NOT_READY` (preparation failed, the
    * account is gone, or the daemon is stopping; the message is the reason). Never a Global fallback.
    */
   async ensureReady(profileId: string, agent: SessionProfileAgentId, accountId: string | null): Promise<SessionProfileReady> {
@@ -288,7 +288,7 @@ export class SessionProfileLifecycle {
 
   /**
    * Forces a fresh preparation of one key — e.g. Codex's launcher found the prepared home's state
-   * DB missing (spec §6.2) — in the background; the next `ensureReady` waits for it.
+   * DB missing — in the background; the next `ensureReady` waits for it.
    */
   markStale(profileId: string, agent: SessionProfileAgentId, accountId: string | null): void {
     const preparer = this.preparerOf(agent);

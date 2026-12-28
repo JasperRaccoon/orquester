@@ -1,10 +1,10 @@
-// concept-merges.json — the Knowledge Graph plugin's automatic concept merges (phase 2 spec
-// docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "Concept merges"):
-// a daemon-side overlay re-applied over myKG's graph at every load, since myKG rewrites its own
-// output on every run. `merges` are the merges made (in effect while their concepts exist);
-// `rejected` are merges a user undid, so the same concepts are never merged again; `checks` are
-// the LLM's answers on pairs the name guards refused (a merge with `source: "checked"` when they
-// are the same, remembered either way so the same names are never asked again).
+// concept-merges.json — the Knowledge Graph plugin's automatic concept merges:
+// a daemon-side overlay re-applied over myKG's graph at every load, since myKG
+// rewrites its own output on every run. `merges` are the merges made (in effect
+// while their concepts exist); `rejected` are merges a user undid, so the same
+// concepts are never merged again; `checks` are the LLM's answers on pairs the
+// name guards refused (a merge with `source: "checked"` when they are the same,
+// remembered either way so the same names are never asked again).
 //
 // This module imports only zod: the path helper (`knowledgeConceptMergesPath`) lives in index.ts,
 // which re-exports this file.

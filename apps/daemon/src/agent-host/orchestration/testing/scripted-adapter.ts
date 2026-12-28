@@ -1,16 +1,16 @@
 /**
- * Agent host — a scripted in-process adapter (spec §9).
+ * Agent host — a scripted in-process adapter.
  *
  * Ported in spirit from T3 Code (MIT):
  * `apps/server/integration/TestProviderAdapter.integration.ts` — a fake
  * `ProviderAdapterShape` with scripted per-turn events and an optional resume
  * failure.
  *
- * It emits canned {@link RuntimeEvent}s and records every call, so the §3.3
- * reconcile, the §3.4 restart policy and every §6.2 command can be asserted
+ * It emits canned {@link RuntimeEvent}s and records every call, so the
+ * reconcile, the restart policy and every command can be asserted
  * without a provider, an account or a network. **Nothing here waits on a
  * timer** — a test drives it by pushing events and awaiting the orchestrator's
- * drain (§9).
+ * drain.
  */
 
 import type {
@@ -62,7 +62,7 @@ export interface ScriptedCall {
 
 export interface ScriptedAdapterOptions {
   id?: AgentAdapterId;
-  /** The `readThread` result a resume replays (E6). */
+  /** The `readThread` result a resume replays. */
   history?: ThreadSnapshot;
   /** Omit to model an adapter with no `projectHistory` at all. */
   projectHistory?: (snapshot: ThreadSnapshot) => RuntimeEvent[];
@@ -74,7 +74,7 @@ export interface ScriptedAdapterOptions {
   failStopTask?: Error | null;
   version?: string | null;
   /**
-   * A host-parsed `/goal …` (goals §4.6). Omit to model an adapter with no
+   * A host-parsed `/goal …`. Omit to model an adapter with no
    * `goalCommand` at all — every provider but Codex. Every call is recorded,
    * as `goalCommand` with the command as its detail, before this runs.
    */
@@ -84,7 +84,7 @@ export interface ScriptedAdapterOptions {
     options?: GoalCommandOptions
   ) => Promise<GoalCommandResult>;
   /**
-   * Thread lineage's native fork (spec 2026-10-14 §6). Omit to model an
+   * Thread lineage's native fork. Omit to model an
    * adapter with no fork of its own (Grok). Every call is recorded, as
    * `forkConversation` with the input as its detail, before this runs.
    */
@@ -328,7 +328,7 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
       numTurns: number,
       target?: RollbackTarget
     ): Promise<void> {
-      // `target` is the cut by turn id (§5.5) — recorded whole, because naming
+      // `target` is the cut by turn id — recorded whole, because naming
       // the right turns is the whole point of it.
       calls.push({
         kind: "rollbackThread",
@@ -386,7 +386,7 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
       };
     },
 
-    /** §3.2 layer one: the synchronous, never-`error` pending seed. */
+    /** Layer one: the synchronous, never-`error` pending seed. */
     pendingSnapshot(checkedAt: string): ProviderSnapshot {
       return {
         id,

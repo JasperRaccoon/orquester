@@ -1,5 +1,5 @@
 /**
- * Adopts bring-your-own Macs as vphone research hosts (phase 3 §2.3): a box with provider `byo`,
+ * Adopts bring-your-own Macs as vphone research hosts: a box with provider `byo`,
  * macOS, used for device simulators (its machine's policy, else "Use for device simulators",
  * `BoxSummary.deviceHost`: `machine-access.ts`) and "Virtual iPhones (research)" on in Settings →
  * Devices (`settings.research.vphoneHosts[boxId].enabled`). Follows the box

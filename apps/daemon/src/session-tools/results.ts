@@ -49,7 +49,7 @@ export function errorResult(code: string, message: string): SessionToolResult {
 }
 
 /**
- * The text a call answers with while the daemon cannot be reached (§1.1): an
+ * The text a call answers with while the daemon cannot be reached: an
  * error result the agent can act on, never a crash or a hang.
  */
 export const DAEMON_UNAVAILABLE_MESSAGE = "Orquester is restarting; retry in a few seconds.";

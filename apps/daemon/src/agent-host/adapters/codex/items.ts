@@ -1,12 +1,12 @@
 /**
- * Codex adapter — `ThreadItem` → `item.*` classification (spec §4.2).
+ * Codex adapter — `ThreadItem` → `item.*` classification.
  *
  * T3 classifies on a **substring heuristic over a de-camel-cased type name**
  * (`apps/server/src/provider/Layers/CodexAdapter.ts:633-663`). This file
  * deliberately does not copy that: the generated bindings give us a closed
  * discriminant union, so the switch below ends in `satisfies never` and a
  * protocol release that adds an item type is a **typecheck error** rather than
- * a row silently landing in the wrong bucket (brief, W7).
+ * a row silently landing in the wrong bucket (brief).
  *
  * The one thing the heuristic had going for it — never failing at runtime — is
  * preserved by `classifyItem` answering `unknown` plus a warning for a type
@@ -37,10 +37,10 @@ export interface ClassifiedItem {
   /**
    * `data` keeps only a head of the item's output: a command's
    * `aggregatedOutput` past {@link COMMAND_OUTPUT_MAX_BYTES}. Rides the item
-   * event as its `truncated` (§5.6), so no reader takes the head for the whole.
+   * event as its `truncated`, so no reader takes the head for the whole.
    */
   truncated?: true;
-  /** Set when the type string is not in this build's catalogue (§10). */
+  /** Set when the type string is not in this build's catalogue. */
   unknownType?: string;
 }
 
@@ -146,13 +146,13 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
           readOnlyHint: item.readOnlyHint,
           durationMs: item.durationMs,
           // A session tool's result carries the reference fields its row
-          // renders from (design 2026-10-14 §1.5), and a call whose tool
-          // names an MCP App resource (§3) replays its result into the app,
-          // so those results are kept; slimming keeps the references and
-          // summarises the rest. Other servers' results stay out, as before.
-          // An app's result is persisted bounded as a session tool's is
-          // (ingestion): no image bytes, base64 blob or oversized string in
-          // `events.ndjson` — the model already had it whole.
+          // renders from, and a call whose tool names an MCP App resource
+          // replays its result into the app, so those results are kept;
+          // slimming keeps the references and summarises the rest. Other
+          // servers' results stay out, as before. An app's result is
+          // persisted bounded as a session tool's is (ingestion): no image
+          // bytes, base64 blob or oversized string in `events.ndjson` — the
+          // model already had it whole.
           ...(item.result !== null && ours
             ? { result: item.result }
             : item.result !== null && namesMcpAppResource(item)
@@ -190,7 +190,7 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
     case "subAgentActivity":
       // Codex emits `subAgentActivity {agentPath:"/root"}` ABOUT THE ROOT
       // THREAD; registering that as its own child made threads hang "working"
-      // forever (§4.5 "Trap"). It is a task signal, never a timeline row.
+      // forever. It is a task signal, never a timeline row.
       return {
         itemType: "unknown",
         data: {
@@ -222,7 +222,7 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
       };
 
     case "imageGeneration": {
-      // Codex's own image tool (design 2026-11-10 §9.4): an inline image row.
+      // Codex's own image tool: an inline image row.
       // The picture (`result`, base64, or `savedPath`) never rides the event:
       // the session stores a completion's image as an attachment and puts
       // its reference on `data.imageRef` (`image-generation.ts`). Classified
@@ -238,7 +238,7 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
 
     case "enteredReviewMode":
       // Classified and then dropped: the two review types stay in the closed
-      // enum exactly as in T3, but nothing starts a review here (§4.2, §2).
+      // enum exactly as in T3, but nothing starts a review here.
       return { itemType: "review_entered" };
 
     case "exitedReviewMode":
@@ -252,7 +252,7 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
     default: {
       // `satisfies never` proves the 19 generated arms are all handled; a new
       // item type in a newer protocol is a TYPE ERROR here rather than a row
-      // silently landing in the wrong bucket (§4.2).
+      // silently landing in the wrong bucket.
       item satisfies never;
       const type = (item as { type?: unknown }).type;
       return {

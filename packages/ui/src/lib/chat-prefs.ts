@@ -4,7 +4,7 @@ import { defaultRuntimeModeFor, RUNTIME_MODES, type AgentRuntimeMode } from "@or
 import type { FollowUpBehavior } from "./agent-chat/queue.logic";
 
 /**
- * Client-local agent-chat preferences (spec §7.4, §4.6.7).
+ * Client-local agent-chat preferences.
  *
  * Per **device**, not per daemon: "Enter sends / Enter queues" and "list skills
  * under `/`" are how one person likes the composer to behave, and the
@@ -18,7 +18,7 @@ import type { FollowUpBehavior } from "./agent-chat/queue.logic";
  */
 
 /**
- * Which of send/queue a plain Enter performs while a turn is running (§7.4).
+ * Which of send/queue a plain Enter performs while a turn is running.
  *
  * Re-exported, not re-declared: the queue logic owns the union because it is
  * the module that acts on it, and the composer re-exports the same one. Three
@@ -100,7 +100,7 @@ export function saveChatPrefs(prefs: ChatPrefs): void {
   }
 }
 
-/** The mode a launcher row starts an agent in: the remembered pick, else §4.4's default. */
+/** The mode a launcher row starts an agent in: the remembered pick, else the default. */
 export function runtimeModeForAgent(prefs: ChatPrefs, agentId: string): AgentRuntimeMode {
   return prefs.runtimeModeByAgent[agentId] ?? defaultRuntimeModeFor(agentId);
 }

@@ -1,5 +1,5 @@
 /**
- * The composer's account chip (spec §3.4, §7.4) — the gate, the option list
+ * The composer's account chip — the gate, the option list
  * and the labels, all pure.
  */
 
@@ -95,7 +95,7 @@ describe("the idle gate", () => {
       { connection: "connecting" },
       { connection: "reconnecting" },
       { backgroundLive: true },
-      // A composer send still on its way (§7.4): a switch racing its retried
+      // A composer send still on its way: a switch racing its retried
       // turn would leave it unclear which identity runs that message.
       { isSending: true },
       { compacting: true },
@@ -112,7 +112,7 @@ describe("the idle gate", () => {
   });
 });
 
-describe("the account chip while the chat is busy (spec 2026-11-14 §3–§4)", () => {
+describe("the account chip while the chat is busy", () => {
   it("switches at once when idle, and offers the stop-and-switch for what a stop clears", () => {
     assert.deepEqual(chatAccountSwitchGate(idle), { kind: "idle" });
     const stoppable: Array<Partial<ChatAccountSwitchState>> = [
@@ -183,7 +183,7 @@ describe("the account chip while the chat is busy (spec 2026-11-14 §3–§4)", 
   });
 });
 
-describe("a continuing goal closes the gate (goals §5.5)", () => {
+describe("a continuing goal closes the gate", () => {
   const CODEX: AdapterGoalSupport = {
     command: "host",
     actions: ["pause", "resume", "clear"],
@@ -267,7 +267,7 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
     }
   });
 
-  it("goals §5.7: a goal a deploy HELD is continuing — paused or not, whatever the session says", () => {
+  it("goals: a goal a deploy HELD is continuing — paused or not, whatever the session says", () => {
     // Without a summary verdict, the head's `goalHeldForHandover` reads as
     // the host's `goalHeld`: the next host sets the goal going again by itself.
     for (const status of ["paused", "active"] as const) {
@@ -293,7 +293,7 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
     assert.equal(canSwitchChatAccount(held), false, "the switch stays refused while the goal is held");
   });
 
-  it("goals §5.7: held without a continuing verdict still closes the chip, as the host refuses it", () => {
+  it("goals: held without a continuing verdict still closes the chip, as the host refuses it", () => {
     // The head's mark read before the provider's goal block has landed: the
     // chip reads the hold, and the host (which knows its adapter) refuses it.
     const held = {
@@ -310,7 +310,7 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
     assert.equal(canSwitchChatAccount(held), false);
   });
 
-  it("goals §5.7: the head's hold mark continues nothing the provider would not set going again", () => {
+  it("goals: the head's hold mark continues nothing the provider would not set going again", () => {
     for (const status of ["blocked", "budget-limited", "usage-limited", "complete", "failed"] as const) {
       assert.equal(
         isGoalContinuing({ goal: goal(status), support: CODEX, sessionStatus: "ready", goalHeldForHandover: true }),
@@ -338,7 +338,7 @@ describe("a continuing goal closes the gate (goals §5.5)", () => {
     );
   });
 
-  it("goals §5.7: the host's verdict still wins over the head's hold mark", () => {
+  it("goals: the host's verdict still wins over the head's hold mark", () => {
     // The mark is head-only: a snapshot refreshes it, no live event does, so
     // a hold the user ended (a Stop, `/goal …`) can outlive it here.
     const summary = (continuing: boolean) => ({ objective: "Make CI green", status: "paused", continuing });

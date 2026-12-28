@@ -1,8 +1,7 @@
 /**
- * Agent host — OpenCode wire shapes (spec §4.5 OpenCode).
+ * Agent host — OpenCode wire shapes.
  *
- * Hand-written from the server's own `GET /doc` (committed as
- * `apps/daemon/test/fixtures/opencode/openapi.json`, 162 routes and an
+ * Hand-written from the server's own `GET /doc` (162 routes and an
  * 89-member `Event` union) and from the real frames in
  * `apps/daemon/test/fixtures/opencode/*.ndjson`, captured from **opencode
  * 1.18.5**.
@@ -10,7 +9,7 @@
  * These are decode-tolerant *views*, not a generated mirror: every field the
  * adapter does not read is left off, every field it reads is optional where
  * the capture ever showed it missing. A structural `isX` guard is what lets an
- * unknown frame reach the §10 fallback (surface + `runtime.warning`) instead of
+ * unknown frame reach the fallback (surface + `runtime.warning`) instead of
  * throwing inside the demux.
  */
 
@@ -20,7 +19,7 @@
 
 /**
  * The frames the adapter genuinely maps. The demux switch over this union ends
- * in `satisfies never` (§4.2/§10).
+ * in `satisfies never`.
  */
 const HANDLED_EVENT_TYPES = [
   "session.created",
@@ -363,7 +362,7 @@ export function isHandledEventType(type: string): type is HandledEventType {
 /**
  * Structural narrowing for the frames the demux maps. Deliberately shallow:
  * this proves the fields the switch dereferences exist, nothing more. A frame
- * whose type is handled but whose shape is wrong falls through to the §10
+ * whose type is handled but whose shape is wrong falls through to the
  * warning rather than throwing inside the switch.
  */
 export function asHandledEvent(raw: OpenCodeRawEvent): OpenCodeHandledEvent | null {
@@ -480,7 +479,7 @@ export function eventSessionId(raw: OpenCodeRawEvent): string | undefined {
   return undefined;
 }
 
-/** Request events are the only child-session frames T3 lets through (§4.5). */
+/** Request events are the only child-session frames T3 lets through. */
 export function isRequestEventType(type: string): boolean {
   return (
     type === "permission.asked" ||

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/broker/credentials.ts
 //!
-//! Reading a managed account's credential file for the token broker (spec 2026-10-19 boxes §7): which file each CLI keeps, how to
+//! Reading a managed account's credential file for the token broker: which file each CLI keeps, how to
 //! pull ONLY the access token (and the non-secret facts a box CLI needs next to it) out of it, and the fs implementation of
 //! [`CredentialFiles`].
 //!
@@ -61,7 +61,7 @@ fn epoch_ms(value: Option<&Value>, unit_ms: f64) -> Option<i64> {
 ///
 /// - Claude: `claudeAiOauth.accessToken` and `expiresAt`; `extra` carries `subscriptionType`, `rateLimitTier` and `scopes`
 ///   (space-separated). They are not secrets: with them the box can write a `.credentials.json` holding no refresh token that still
-///   selects the subscription's default model (the spike found a bare `CLAUDE_CODE_OAUTH_TOKEN` falls back to Sonnet).
+///   selects the subscription's default model (tests found a bare `CLAUDE_CODE_OAUTH_TOKEN` falls back to Sonnet).
 /// - Codex: `tokens.access_token`, its JWT `exp`; `extra.chatgptAccountId` from `tokens.account_id` (else the token's
 ///   `chatgpt_account_id` claim). `app-server`'s `chatgptAuthTokens` login needs nothing else: no id token.
 /// - Grok: the preferred `issuer::client` entry's `key` and `expires_at`. `auth_provider_command` needs only
@@ -146,7 +146,7 @@ pub struct ClaudeBoxCredentials {
     pub marker: BoxFileMarker,
 }
 
-/// The box's `.credentials.json` for a grant (spikes doc (a)): the access token, its expiry and the non-secret `scopes`
+/// The box's `.credentials.json` for a grant: the access token, its expiry and the non-secret `scopes`
 /// (space-separated in `extra`), `subscriptionType` and `rateLimitTier` that give the CLI its subscription defaults. NEVER a
 /// `refreshToken`: without one the CLI cannot refresh, so it can never race the host's refresher.
 pub fn claude_box_credentials(grant: &AgentTokenGrant, now: i64) -> ClaudeBoxCredentials {
@@ -188,7 +188,7 @@ fn synthetic_codex_id_token(access_token: &str) -> String {
     format!("{}.{}.sig", part(&json!({ "alg": "none" })), part(&Value::Object(own)))
 }
 
-/// A lent Codex login's `auth.json` (lending spec §5). `refresh_token` is `""` because Codex needs the field to parse the file
+/// A lent Codex login's `auth.json`. `refresh_token` is `""` because Codex needs the field to parse the file
 /// (posting it is refused and consumes nothing); `last_refresh` is the write time, so its age-based refresh does not fire during a
 /// lend.
 fn codex_box_auth(grant: &AgentTokenGrant, now: i64) -> Value {

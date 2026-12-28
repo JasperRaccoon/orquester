@@ -330,7 +330,7 @@ pub fn host_render_problem(surface_flinger_dump: &str, frame_bytes: &str) -> Opt
 
 // Environment problems (an own machine's probe)
 
-/// What an own Linux machine's probe found wrong for devices, each with its fix (tailnet machines spec §4.4.8): `/dev/kvm` closed to
+/// What an own Linux machine's probe found wrong for devices, each with its fix: `/dev/kvm` closed to
 /// the account, or open only through the desktop login's ACL (gone when nobody is logged in), and systemd linger off (orq-agent's
 /// user services, and the emulators with them, stop at logout). `machine`: its name.
 pub fn android_probe_problems(probe: &AndroidBoxProbe, machine: &str) -> Vec<MachineProblem> {

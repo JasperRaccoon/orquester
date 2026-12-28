@@ -1,18 +1,18 @@
 //! Port of apps/daemon/src/agent-host/session-tools/endpoint.ts
 //!
-//! The loopback MCP endpoint Codex, Grok and OpenCode reach their `orquester` tools through (design §1.2): Streamable HTTP,
+//! The loopback MCP endpoint Codex, Grok and OpenCode reach their `orquester` tools through: Streamable HTTP,
 //! stateless, JSON responses, on `127.0.0.1:<ephemeral port>/mcp`, one listener per host process, started on the first
 //! credential issued.
 //!
 //! Every request must carry a live credential (`Authorization: Bearer …`, `credentials.rs`), anything else is a 401, and the
 //! thread a call acts as is the one that credential was issued for, never anything in the request.
 //!
-//! The list a request is served is its thread's CURRENT list (`list_for`, the manifest's names; unified MCP design 2026-10-15
-//! §9.4). Stateless, so nothing is pushed: a changed list reaches a provider that re-lists on its own or through its session's
+//! The list a request is served is its thread's CURRENT list (`list_for`, the manifest's names).
+//! Stateless, so nothing is pushed: a changed list reaches a provider that re-lists on its own or through its session's
 //! restart.
 //!
 //! `/mcp/denied` (no credential, nothing of any thread) is the inert server a denied MCP server name is shadowed with (Grok: an
-//! ACP entry replaces the user's config entry of that name, §12.1): it lists no tools and refuses every call.
+//! ACP entry replaces the user's config entry of that name): it lists no tools and refuses every call.
 //!
 //! Cancellation: a provider that cancels a call sends `notifications/cancelled` naming its JSON-RPC id, in a separate POST a
 //! stateless server cannot tie to the first. So in-flight calls are filed by (grant, request id) and such a notification aborts

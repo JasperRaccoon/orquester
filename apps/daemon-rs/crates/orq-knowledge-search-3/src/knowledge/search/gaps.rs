@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/gaps.ts
 //!
-//! Link gaps (phase 2 spec, "Link gaps"): pairs of linked entries that are very close in meaning but share no concept, so linking missed what ties
+//! Link gaps: pairs of linked entries that are very close in meaning but share no concept, so linking missed what ties
 //! them. The re-linker queues both entries; insights lists the pairs. Pure over the ports; yields to the event loop on large sets.
 //!
 //! Two artefacts are left out (126 real entries: 63 pairs at `strong` before, 15 after):

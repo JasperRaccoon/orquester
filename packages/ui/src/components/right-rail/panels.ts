@@ -69,7 +69,7 @@ export const RIGHT_RAIL_PANEL_REGISTRY: RightRailPanelRegistry = {
     Component: WorkflowsPanel
   },
   /*
-   * The Agent Profiles library and editor (agent profiles spec §5.1), in the
+   * The Agent Profiles library and editor, in the
    * slot the old "Agent profile" panel held — that per-agent global config
    * editor is Settings → Agent config. On desktop it lives in the left
    * sidebar (`sidebar/sidebar-view.ts`, `sidebar/ActivityBar.tsx`).
@@ -81,7 +81,7 @@ export const RIGHT_RAIL_PANEL_REGISTRY: RightRailPanelRegistry = {
     Component: SessionProfilesPanel
   },
   /*
-   * The visible chat's devices (Device simulators plugin, devices spec §10.1):
+   * The visible chat's devices (Device simulators plugin):
    * listed only while the plugin is on (`visibleRailPanels`).
    */
   device: {

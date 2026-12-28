@@ -1,5 +1,5 @@
 /**
- * The key bar (workflows spec §7.4): a row of the characters code, a shell
+ * The key bar: a row of the characters code, a shell
  * script or a prompt needs, above the soft keyboard. A key goes into the
  * focused field — a CodeMirror editor or a plain text field — at the caret,
  * without taking focus from it (so the keyboard stays up).

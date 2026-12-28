@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/desktops/ws-routes.ts
 //!
-//! Desktop WebSockets (spec §7.2), following the `/ws-devtools` proxy pattern: a child context under the root WebSocket plugin, `?token=`
+//! Desktop WebSockets, following the `/ws-devtools` proxy pattern: a child context under the root WebSocket plugin, `?token=`
 //! checked after the upgrade (close 1008), a bounded pre-open queue and high-water-mark backpressure.
 //!
 //! - `/ws-desktop/:id`: opaque RFB relay to the desktop's `vnc.sock`. Binary frames are RFB bytes both ways; client text frames are a control
 //!   side channel (`{type:"ping",t}` → `{type:"pong",t}`), never forwarded to the VNC socket.
 //! - `/ws-desktop-audio/:id`: the desktop's Opus stream from the audio hub.
-//! - `/ws-desktop-voxl/:id` (spec 2026-11-10 §5, R4.4): a `voxl` desktop's voxl `/ws`, frames 1:1 (type and boundaries kept) both ways. The
+//! - `/ws-desktop-voxl/:id`: a `voxl` desktop's voxl `/ws`, frames 1:1 (type and boundaries kept) both ways. The
 //!   daemon dials voxl itself on 127.0.0.1 (a VM's through the box link's `tcp` channel) with its password as a Bearer token, a loopback Host
 //!   and no Origin; the browser never sees voxl or its password. A viewer's `sz,w,h` is clamped to the desktop size limits. The first viewer
 //!   starts voxl, the last one leaving lets it stop.
@@ -201,8 +201,8 @@ impl VncRelay {
             return;
         }
         if !binary {
-            // Control side channel. The pong is queued behind any RFB bytes already sent, so its round trip includes the video backlog (spec
-            // §11.2).
+            // Control side channel. The pong is queued behind any RFB bytes
+            // already sent, so its round trip includes the video backlog.
             let Some(message) = parse_control(data) else { return };
             if message.get("type").and_then(Value::as_str) == Some("ping")
                 && let Some(t) = message.get("t").filter(|t| t.as_f64().is_some_and(f64::is_finite))

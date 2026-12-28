@@ -66,8 +66,8 @@ export interface KnowledgeDataRoutesDeps {
   /** Automatic concept merges (`search/concept-merges.ts`), read per request; absent: none to list or undo. */
   conceptMerges?: KnowledgeConceptMergesRoutePort | null;
   /**
-   * Which graph a request is for, and what its caller sees of it (multiple graphs spec, "Routes and
-   * events"): the service resolves `?graph=`, the graph that holds the entry a path names, or the
+   * Which graph a request is for, and what its caller sees of it:
+   * the service resolves `?graph=`, the graph that holds the entry a path names, or the
    * caller's default graph, and answers that graph's modules. Awaited after the plugin gate, in
    * place of `ready()`; throws the refusal answered (no such graph, the caller must name one).
    * Absent: one knowledge base, the fields above.
@@ -413,7 +413,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
       const metas = ctx.store.listMeta();
       const known = scope.known;
       // Every collection, whoever asks: a profile chat chooses where to save from this list and may
-      // save into collections it cannot see (spec goal 3, "Agent tools"). Names and counts are not
+      // save into collections it cannot see. Names and counts are not
       // the entries; the totals below are the caller's.
       return {
         collections: ctx.store.listCollections().map((c) => collectionView(c, counts, byCollection)),
@@ -670,7 +670,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     })
   );
 
-  // --- concept merges (phase 2 spec, "Concept merges") ---------------------
+  // --- concept merges ---------------------
 
   app.get(
     knowledgeRoutes.conceptMerges,
@@ -695,7 +695,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     })
   );
 
-  // --- insights (phase 2 spec, "Insights") ----------------------------------
+  // --- insights ----------------------------------
 
   // Scoped exactly like the similarity graph: the caller's visibility, narrowed by `collections`.
   app.get(

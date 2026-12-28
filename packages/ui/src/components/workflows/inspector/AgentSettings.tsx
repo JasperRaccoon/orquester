@@ -1,5 +1,5 @@
 /**
- * The agent block's form (workflows spec §5.1, §7.2), five sections that
+ * The agent block's form, five sections that
  * each say what they hold in one line when closed — what to do and who does
  * it come first and open, the rest is folded:
  *  - Prompt: written here with `{{ … }}` data and `{variables}`, or a saved

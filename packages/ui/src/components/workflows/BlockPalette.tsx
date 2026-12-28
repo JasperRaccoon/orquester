@@ -1,5 +1,5 @@
 /**
- * The block palette (workflows spec §7.2): the catalogue grouped Triggers ·
+ * The block palette: the catalogue grouped Triggers ·
  * Agents · Code · Flow · Integrations, searchable, collapsible to a rail of
  * icons. Drag a block onto the canvas, or click it to add it in the middle of
  * the view (wired after the selected block when one is selected).

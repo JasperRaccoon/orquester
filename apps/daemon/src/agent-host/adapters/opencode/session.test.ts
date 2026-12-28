@@ -1,6 +1,6 @@
 /**
  * Lifecycle tests for the OpenCode thread session, against an **injected
- * transport** (spec §9): a fake `fetch` that answers the real routes and an
+ * transport**: a fake `fetch` that answers the real routes and an
  * SSE stream the test pushes verbatim frames into. The adapter's own code —
  * the three completion machines, the settle-before-interrupt ordering, the
  * fork-based rollback, the native-command dispatch — is what runs.
@@ -379,11 +379,11 @@ async function startSession(
     requireResume?: boolean;
     runtimeMode?: "approval-required" | "full-access";
     cwd?: string;
-    /** The thread's session-tool server (design 2026-10-14 §1.2). */
+    /** The thread's session-tool server. */
     sessionTools?: OpenCodeSessionToolsLaunch;
     /** The host has session tools (this thread's grant may still have failed). */
     isolateSessionTools?: boolean;
-    /** The thread's denied MCP servers (§12.1). */
+    /** The thread's denied MCP servers. */
     deniedMcpServers?: readonly string[];
   } = {}
 ): Promise<OpenCodeThreadSession> {
@@ -672,7 +672,7 @@ test("a turn submits prompt_async with a minted id, the system addendum and the 
   assert.equal(body.agent, "build");
   assert.ok(body.system, "the per-turn runtime instructions are sent separately from user text");
   assert.deepEqual(body.parts, [{ type: "text", text: "hello" }]);
-  // No `reasoningEffort` / `thinking` field is EVER sent (§4.5).
+  // No `reasoningEffort` / `thinking` field is EVER sent.
   assert.equal("reasoningEffort" in body, false);
   assert.equal("thinking" in body, false);
 
@@ -681,7 +681,7 @@ test("a turn submits prompt_async with a minted id, the system addendum and the 
   assert.equal(started?.payload.effort, "high");
 });
 
-test("an xlsx rides as a path line in the text part; a csv is still a native file part (§4.5)", async () => {
+test("an xlsx rides as a path line in the text part; a csv is still a native file part", async () => {
   const harness = makeHarness();
   const session = await startSession(harness);
   await session.sendTurn({
@@ -730,7 +730,7 @@ test("an attachment-only turn with a non-native file no longer throws: the block
   ]);
 });
 
-test("a text file over the native cap rides as a path line, not a file part (§4.5)", async () => {
+test("a text file over the native cap rides as a path line, not a file part", async () => {
   const harness = makeHarness();
   const session = await startSession(harness);
   await session.sendTurn({
@@ -901,7 +901,7 @@ test("a refused submit settles the turn as failed rather than leaving it running
 });
 
 // ---------------------------------------------------------------------------
-// Slash commands (§4.6.5(c))
+// Slash commands
 // ---------------------------------------------------------------------------
 
 test("a name in `command.list` is dispatched through session.command", async () => {
@@ -958,7 +958,7 @@ test("a name that is NOT in `command.list` falls through to an ordinary prompt",
   ]);
 });
 
-test("a native command with a non-native file carries the path block in its arguments (§4.5)", async () => {
+test("a native command with a non-native file carries the path block in its arguments", async () => {
   const harness = makeHarness();
   harness.fake.commands = [{ name: "fixture", description: "a fixture command", hints: [] }];
   const session = await startSession(harness);
@@ -1000,7 +1000,7 @@ test("a native command with a non-native file carries the path block in its argu
   const body = command?.body as { command: string; arguments: string; parts: unknown[] };
   assert.equal(body.command, "fixture");
   // The command match runs on the APPENDED text, so the block rides `$ARGUMENTS`
-  // — after the typed arguments, never before them (§4.6.9).
+  // — after the typed arguments, never before them.
   assert.equal(body.arguments, "hello there\n\nAttached files:\n- q3.xlsx: /attachments/att-x");
   assert.deepEqual(body.parts, [], "a non-native file is never a file part");
 });
@@ -1509,8 +1509,8 @@ test("interrupting a turn closes its subagents too", async () => {
   assert.ok(order.lastIndexOf("task.completed") < order.lastIndexOf("turn.aborted"));
 });
 
-test("§6.2: an interrupt with NO active turn still stops all background work", async () => {
-  // R6 #1: Stop is addressed to the SESSION, not to a turn, and the client
+test("an interrupt with NO active turn still stops all background work", async () => {
+  // Stop is addressed to the SESSION, not to a turn, and the client
   // omits `turnId` whenever the session is not `running`. Claude and Codex
   // early-returned here; OpenCode aborted provider-side but never closed the
   // roster rows, so `backgroundLiveness` never dropped to null and the UI's
@@ -1555,7 +1555,7 @@ test("§6.2: an interrupt with NO active turn still stops all background work", 
   assert.equal(turn.turnId.length > 0, true);
 });
 
-test("§6.2: a session-scoped interrupt with nothing live is a clean no-op", async () => {
+test("a session-scoped interrupt with nothing live is a clean no-op", async () => {
   const harness = makeHarness();
   const session = await startSession(harness);
   await session.interruptTurn();
@@ -3319,7 +3319,7 @@ test("a Stop whose abort request failed: the stream's or the server's word that 
 });
 
 test("a steer after a failed Stop takes the turn back: the run's own end completes it, and the background work it started runs on", async () => {
-  // Probes S and S2 of the final review B's re-review.
+  // Two late completions.
   const harness = makeHarness();
   const session = await startSession(harness);
   const sessionId = session.sessionId;
@@ -4043,11 +4043,11 @@ test("answers prefer question ids, then headers, then question text, preserving 
 });
 
 // ---------------------------------------------------------------------------
-// Q1 #21 — the ancestry probe is capped, and released
+// the ancestry probe is capped, and released
 // ---------------------------------------------------------------------------
 
 /**
- * The server is per **project** (§3.2), so this thread's `GET /event` also
+ * The server is per **project**, so this thread's `GET /event` also
  * carries every co-tenant thread's frames. T3 could retry an unresolved
  * `*.asked` ancestry walk forever because its server was per *thread* and a
  * foreign frame could not arrive; here it can, and an uncapped chain meant one
@@ -4082,7 +4082,7 @@ function failReadsOf(harness: Harness, sessionId: string): void {
   });
 }
 
-test("Q1 #21: a co-tenant thread's ask is probed ONCE, not polled forever", async (t) => {
+test("a co-tenant thread's ask is probed ONCE, not polled forever", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const harness = makeHarness();
   await startSession(harness);
@@ -4109,7 +4109,7 @@ test("Q1 #21: a co-tenant thread's ask is probed ONCE, not polled forever", asyn
   assert.deepEqual(eventsOfType(harness.events, "request.opened"), []);
 });
 
-test("Q1 #21: an unreadable session is retried, but the chain is CAPPED", async (t) => {
+test("an unreadable session is retried, but the chain is CAPPED", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const harness = makeHarness();
   failReadsOf(harness, "ses_unreadable");
@@ -4133,7 +4133,7 @@ test("Q1 #21: an unreadable session is retried, but the chain is CAPPED", async 
   assert.equal(probeCount(harness, "ses_unreadable"), 5, "no later request survives the cap");
 });
 
-test("Q1 #21: closing the thread abandons an in-flight ancestry chain", async (t) => {
+test("closing the thread abandons an in-flight ancestry chain", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const harness = makeHarness();
   failReadsOf(harness, "ses_gone");
@@ -4157,7 +4157,7 @@ test("Q1 #21: closing the thread abandons an in-flight ancestry chain", async (t
 });
 
 // ---------------------------------------------------------------------------
-// A card nobody answered is withdrawn (final fix wave)
+// A card nobody answered is withdrawn
 // ---------------------------------------------------------------------------
 
 /** Every closing row the adapter wrote for one request. */
@@ -4284,7 +4284,7 @@ test("the user's own answers are never withdrawn — and the server's echo adds 
 });
 
 // ---------------------------------------------------------------------------
-// Session tools (design 2026-10-14 §1)
+// Session tools
 // ---------------------------------------------------------------------------
 
 function sessionToolsLaunch(): OpenCodeSessionToolsLaunch & { revoked: boolean } {

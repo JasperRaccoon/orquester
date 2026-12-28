@@ -1,5 +1,5 @@
 /**
- * The device tools (devices spec §9) through the executor, over a real `DeviceService` with fake
+ * The device tools through the executor, over a real `DeviceService` with fake
  * hosts: chat-only schemas, the principal forced onto the calling chat, per-call tiers, the
  * conditional `devices` spend card (only when a rental needs approval, pinned into the open), the
  * quick start and `deviceRef` in results, screenshots as image blocks, and refusals passing through.

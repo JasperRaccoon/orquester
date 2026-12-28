@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/resolve.ts
 //!
-//! Agent Profiles, what one agent gets from a profile (spec §4.1, §4.2): the input every per-agent preparer consumes
+//! Agent Profiles, what one agent gets from a profile: the input every per-agent preparer consumes
 //! ([`ResolvedAgentProfile`]).
 //!
 //! Pure: `store.read_source(profile_id)` does the reading (and holds the secret values); [`resolve_for_agent`] only filters and
@@ -8,7 +8,7 @@
 //! enabled, in-scope item that cannot be used is listed in `skipped` with the reason: never silently dropped, and it never blocks
 //! the other items or agents.
 //!
-//! Commands are NOT converted here: Codex ships them as skills, and that is the Codex preparer's job (spec §4.1).
+//! Commands are NOT converted here: Codex ships them as skills, and that is the Codex preparer's job.
 //!
 //! The result carries REAL secret values (MCP env/headers): never log it (its `Debug` text included), never return it from a route,
 //! never put it in argv.
@@ -158,7 +158,7 @@ pub struct ResolvedAgentProfile {
     pub skipped: Vec<ResolvedSkippedItem>,
 }
 
-/// The profile's settings with every default filled in (spec §4.3). The record keeps values raw (a newer build's shape survives a
+/// The profile's settings with every default filled in. The record keeps values raw (a newer build's shape survives a
 /// rewrite); one that does not read is the default here.
 pub fn resolve_session_profile_settings(record: Option<&SessionProfileSettingsRecord>) -> SessionProfileSettings {
     let defaults = &*SESSION_PROFILE_DEFAULT_SETTINGS;

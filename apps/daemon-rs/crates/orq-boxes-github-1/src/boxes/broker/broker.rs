@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/broker/broker.ts
 //!
-//! The agent token broker (spec 2026-10-19 boxes §7): a box CLI gets the current ACCESS token of the managed account it was launched
+//! The agent token broker: a box CLI gets the current ACCESS token of the managed account it was launched
 //! with, never a refresh token, and nothing but the existing single refresher ever spends that account's refresh token.
 //!
 //! One request, in order:
@@ -26,12 +26,12 @@
 //!    token the request waits (the credential file is watched for the CLI's rewrite, the holder set for the session ending, then the
 //!    daemon refreshes) until the request's signal ends the wait.
 //!
-//! `AgentTokenBroker::get_lent_token` is the same loop with its own step 1 (lending spec §7): the account is lent to the box
+//! `AgentTokenBroker::get_lent_token` is the same loop with its own step 1: the account is lent to the box
 //! (`is_account_lent`) rather than used by a launch in it. Only the host-side lend keeper calls it, and it takes no rejected token, so
 //! nothing on a box can get a lent account's token or force its renewal: `token.get` stays on `get_token`'s authorization.
 //!
-//! Evidence for step 4 and the per-CLI facts: docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md. Nothing here logs a
-//! token; errors name codes and accounts only.
+//! The per-CLI facts were checked live. Nothing here logs
+//! a token; errors name codes and accounts only.
 use super::credentials::{CLAUDE_REFRESH_LOCK_STALE_MS, CredentialFiles, claude_refresh_lock_paths, credential_path, grant_from_credentials};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};

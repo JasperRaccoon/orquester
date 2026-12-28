@@ -1,5 +1,5 @@
 /**
- * MCP Apps — the consent an app's request waits on (spec 2026-10-14 §3): a
+ * MCP Apps — the consent an app's request waits on: a
  * call to a tool its server does not mark read-only, a chat message, a file
  * to save. Asked in the chat's banner dock, as an approval is
  * (`ChatBannerDock` renders the front request of its session), one at a time,

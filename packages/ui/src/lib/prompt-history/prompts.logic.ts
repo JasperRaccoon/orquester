@@ -124,7 +124,7 @@ export function turnOrdinalsOf(turns: readonly Turn[]): ReadonlyMap<string, numb
 // What the chat has loaded
 // ---------------------------------------------------------------------------
 
-/** A user message of the PARENT conversation — never a subagent's (§7.2). */
+/** A user message of the PARENT conversation — never a subagent's. */
 function isParentUserMessage(item: ThreadItem): item is ThreadMessageItem {
   return (
     item.kind === "message" &&

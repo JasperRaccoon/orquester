@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/visuals.providers.test.ts
 //!
-//! `html_render` and `html_preview` through every provider (design 2026-10-14 §1.5, §2.1, §2.5): the catalog tool's REAL result, as THE executor
+//! `html_render` and `html_preview` through every provider: the catalog tool's REAL result, as THE executor
 //! answers a chat caller, carried in each provider's own recorded frame shape, through the adapter's normaliser and the host's ingestion (with
 //! the chat catalog's names, as the host passes its tool names) to the rows `events.ndjson` persists and the wire carries.
 //!

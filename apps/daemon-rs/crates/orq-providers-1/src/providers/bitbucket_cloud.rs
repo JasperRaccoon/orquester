@@ -104,7 +104,7 @@ async fn bb_request_once(
 ) -> rt::Result<CloudResponse> {
     let url = if path_or_url.starts_with("http") { path_or_url.to_owned() } else { format!("{API}{path_or_url}") };
     // A page's `next` link (and any absolute URL) is followed only on the API's own origin, over https, under its path: the
-    // credentials ride in Authorization and must never reach another host a response names (S-M4).
+    // credentials ride in Authorization and must never reach another host a response names.
     if !is_api_url(&url) {
         let message = "Bitbucket answered with a link outside its API; it was not followed.";
         return Err(GitRemoteError::new(502, message, GitRemoteErrorKind::Upstream).into());

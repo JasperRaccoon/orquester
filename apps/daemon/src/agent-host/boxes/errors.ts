@@ -1,5 +1,5 @@
 /**
- * Agent host — the one error a box launch fails with (spec 2026-10-19 §8.5).
+ * Agent host — the one error a box launch fails with.
  *
  * Its message is what the chat shows: written for the user, naming the box
  * step that failed and what to do. Never a token, never a secret.

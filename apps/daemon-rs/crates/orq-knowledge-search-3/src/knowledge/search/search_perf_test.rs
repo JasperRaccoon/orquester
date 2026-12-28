@@ -97,8 +97,8 @@ async fn hybrid_search_has_a_bounded_cpu() {
     }) * 8.0;
     let visibilities = [KnowledgeVisibility::All, only(&[&collections[0], &collections[1], &collections[2]])];
     let mut timings: Vec<f64> = Vec::new();
-    // Every request diversifies (MMR is the default); most also filter, count facets, sort by recency, page, or search by example (retrieval spec,
-    // "Performance budgets").
+    // Every request diversifies (MMR is the default); most also filter,
+    // count facets, sort by recency, page, or search by example.
     for q in 0..80 {
         let query = (0..2 + q % 4).map(|_| vocabulary[below(400)].as_str()).collect::<Vec<_>>().join(" ");
         let visibility = &visibilities[q % 2];

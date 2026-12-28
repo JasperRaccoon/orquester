@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/support/tail-file.ts
 //!
-//! An incremental, bounded tail of a file a provider child writes (spec §4.5 Claude, "background shells"):
+//! An incremental, bounded tail of a file a provider child writes:
 //! - **only the appended bytes** are read;
 //! - a multibyte character split across two reads is emitted once, whole;
 //! - two caps, [`TAIL_MAX_READ_BYTES`] per read and [`TAIL_MAX_TOTAL_BYTES`] per shell. At the cap the tail returns ONE notice
@@ -165,7 +165,7 @@ pub struct JsonlFileTailRead {
     pub done: bool,
 }
 
-/// An incremental tail of a JSONL file a provider appends to: a Claude workflow agent's transcript (spec §4.5). Unlike
+/// An incremental tail of a JSONL file a provider appends to: a Claude workflow agent's transcript. Unlike
 /// [`FileTail`] it has no total cap. A partial last line waits for its newline. A missing file is not an error: the CLI
 /// creates it on the agent's first write. Never through a link.
 pub struct JsonlFileTail {

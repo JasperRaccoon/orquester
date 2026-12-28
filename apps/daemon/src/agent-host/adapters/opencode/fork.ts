@@ -1,6 +1,6 @@
 /**
  * OpenCode adapter — forking a conversation into ANOTHER thread (thread
- * lineage, spec 2026-10-14 §6).
+ * lineage).
  *
  * Native: `POST /session/:id/fork {messageID?, directory}` copies the source
  * session's messages BEFORE `messageID` (all of them without one) into a new

@@ -1,5 +1,5 @@
 /**
- * The action log drawer under the device (spec §10.1): timestamped agent and user actions, failures
+ * The action log drawer under the device: timestamped agent and user actions, failures
  * in red, collapsible (its open state persists per browser), and windowed once it is long.
  */
 

@@ -1,5 +1,5 @@
 /**
- * The built-in plugins behind Settings → Plugins (spec §3.3, §4.3–4.4, §5).
+ * The built-in plugins behind Settings → Plugins.
  * Both are turned on once for the whole server (`enabled`). "Better TS
  * Typecheck" is one engine — tsrs or tsc-rs, native ports of TypeScript 7 —
  * installed and kept up to date under `<appdir>/daemon/plugins/ts-rust/`, and
@@ -36,7 +36,7 @@
  * `events` emits `"changed"` with the whole {@link PluginsResponse} after every
  * state or job change, in order.
  *
- * Boxes (Ephemeral AI VMs spec §10): the box tooling provisioner reads ts-rust's
+ * Boxes: the box tooling provisioner reads ts-rust's
  * state through `tsRustToolingState` and reports each box's install back
  * (`setBoxToolingStatusSource`, `boxToolingChanged`) as `PluginInfo.boxes`.
  *
@@ -409,7 +409,7 @@ export class PluginsService {
     return this.get(id);
   }
 
-  // ---- boxes (Ephemeral AI VMs spec §10) -----------------------------------------------------
+  // ---- boxes -----------------------------------------------------
 
   /**
    * ts-rust's state as the box tooling needs it: on or off, the engine

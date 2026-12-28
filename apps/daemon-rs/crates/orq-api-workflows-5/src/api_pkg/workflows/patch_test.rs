@@ -354,7 +354,7 @@ fn create_names_the_failing_node_or_edge() {
     create_error(with(json!({ "nodes": [], "project": { "kind": "nope" } })));
 }
 
-// loop edges in patches (spec 2026-11-10 §7.1)
+// loop edges in patches
 
 /// connect with loop makes a loop edge, session defaulting to continue
 #[test]

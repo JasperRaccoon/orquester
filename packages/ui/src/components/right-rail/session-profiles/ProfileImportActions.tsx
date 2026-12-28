@@ -1,8 +1,8 @@
 /**
- * The ways to bring items into a profile (agent profiles spec §4.5, §5.2):
- * from Global, a Git repository, a file, or another profile — and the Plugins
- * tab's "Add plugin" from a marketplace (routes `sessionProfileRoutes.importGlobal`,
- * `importGit`, `importUpload`, `importScan`, `copyFrom`, `plugins`).
+ * The ways to bring items into a profile: from Global, a Git repository,
+ * a file, or another profile — and the Plugins tab's "Add plugin" from a
+ * marketplace (routes `sessionProfileRoutes.importGlobal`, `importGit`,
+ * `importUpload`, `importScan`, `copyFrom`, `plugins`).
  *
  * One list, drawn twice by `ProfileEditorView`: `ProfileImportMenu` beside the
  * Add button of a tab that has items, and `ProfileImportWays` spelled out in

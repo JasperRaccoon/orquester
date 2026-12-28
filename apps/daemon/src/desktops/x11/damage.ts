@@ -1,6 +1,6 @@
 // DAMAGE extension (1.1) subset, and the XFIXES QueryVersion it needs first: the automation engine
-// follows every change to the screen through a RawRectangles damage on the root (spec 2026-11-10
-// §2.2–§2.3).
+// follows every change to the screen through
+// a RawRectangles damage on the root.
 
 import { extensionRequest } from "./protocol.ts";
 

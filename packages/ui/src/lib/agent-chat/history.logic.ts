@@ -1,7 +1,7 @@
 /**
- * Agent chat — the history below the retained window (design 2026-09-23
- * "thread index and lazy boot", §C "History page" and "Client"; design
- * 2026-09-23 "fold performance", "Client — the history bridge").
+ * Agent chat — the history
+ * below the retained
+ * window.
  *
  * The first paint of a thread is the fold's retained window (500 parent
  * activities, 2 000 messages); everything older is in the log and reachable
@@ -92,8 +92,8 @@ import {
 import { AgentChatCommandError } from "./transport";
 
 /**
- * How many older pages a reveal may pull in before it gives up (the design's
- * "bounded at 25 pages" — 500 turns at the default page size).
+ * How many older pages a reveal may pull in before it gives up (25 pages:
+ * 500 turns at the default page size).
  */
 export const HISTORY_REVEAL_PAGE_CAP = 25;
 
@@ -654,7 +654,7 @@ function historyTurns(pages: readonly ThreadHistoryPage[]): ThreadHistoryTurn[] 
  * the same retention the host runs, agents' rows included); its window has
  * evicted a row the parent renders (`windowEvicted`); or a page of older
  * history is loaded. What lets a drill-in say an agent's rows have LEFT the
- * window rather than that it never had any (§7.6).
+ * window rather than that it never had any.
  */
 export function windowHasDropped(
   fold: Pick<ThreadFoldState, "evicted">,
@@ -1366,7 +1366,7 @@ export interface HistoryRowsInput extends HistoryLiveInput {
   supportsConversationRollback: boolean;
   /**
    * The window's OWN rows hold a settled compaction ({@link hasSettledCompaction}):
-   * every history row is before it, so none may offer a rewind (§5.5).
+   * every history row is before it, so none may offer a rewind.
    */
   liveCompacted: boolean;
   /**

@@ -1,6 +1,6 @@
 /**
- * Agent Profiles: the refresh of a profile thread's launch before every session start (spec
- * 2026-10-18 §5.6, §6.5) — a new version is picked up, a removed one never fails the start, a
+ * Agent Profiles: the refresh of a profile thread's launch before every session start
+ * — a new version is picked up, a removed one never fails the start, a
  * daemon that cannot be asked leaves the persisted version only while its manifest validates, a
  * deleted profile falls back to Global with the notice — and the prepared-dir leases.
  */

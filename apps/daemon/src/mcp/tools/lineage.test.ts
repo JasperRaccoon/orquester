@@ -1,6 +1,6 @@
 /**
  * `fork_session` and `merge_back_session` for an external caller (full trust), ported from the
- * pre-catalog definitions' tests (spec §11): the fork cut by transcript turn number, the host's
+ * pre-catalog definitions' tests: the fork cut by transcript turn number, the host's
  * refusal passed through, one fork per call however often the host restarts (the same commandId),
  * a fork's merge back, and `resolve_merge_back` as `merge_back_session {mergeId, action}`.
  * `get_session_lineage` is `get_session`'s `lineage` (`sessions.test.ts`).
@@ -80,7 +80,7 @@ const PROFILES = { profiles: [
   { id: "prof-2", name: "Ops", description: "", revision: "1", preparation: [] }
 ], errors: [] };
 
-test("fork_session profile (Agent Profiles §5.5): by name or id, null or \"global\" for Global, omitted inherits; the result reports it", async () => {
+test("fork_session profile: by name or id, null or \"global\" for Global, omitted inherits; the result reports it", async () => {
   const { api } = harness();
   api.on("GET", "/api/session-profiles", { status: 200, body: PROFILES });
   // The fork tab as the daemon then lists it: the named profile, else the parent's (prof-2).

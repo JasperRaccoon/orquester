@@ -1,5 +1,5 @@
 /**
- * Thread lineage (spec 2026-10-14 §6): the tolerant read, the fold's head,
+ * Thread lineage: the tolerant read, the fold's head,
  * the snapshot round trip (old logs without lineage still load), and the
  * merge-back message both ways.
  */
@@ -121,7 +121,7 @@ describe("the merge-back message", () => {
   });
 });
 
-describe("opened chats and agent-created children (unified MCP design 2026-10-15 §4.1, §13 c)", () => {
+describe("opened chats and agent-created children", () => {
   it("reads `opened` and `agentCreated: true`; any other agentCreated value is dropped on its own", () => {
     const opened = { parentThreadId: "p", relation: "opened", createdAt: "x", delegationDepth: 1, agentCreated: true };
     assert.deepEqual(parseThreadLineage(opened), opened);

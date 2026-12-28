@@ -1,6 +1,6 @@
 /**
  * The environment of processes the daemon starts in a box: git, terminals and
- * workflow blocks (spec §7 "Git", §8.8, §10).
+ * workflow blocks.
  *
  * A box process is never given the host's environment: `orq-agent` starts it
  * with its OWN environment, and these helpers only add to it. That is what

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/recycle.test.ts
 //!
-//! Agent profile §4.8, OpenCode server recycling, at the adapter: the REAL adapter, its REAL server pool and REAL thread sessions against real
+//! OpenCode server recycling, at the adapter: the REAL adapter, its REAL server pool and REAL thread sessions against real
 //! server processes: the scripted mock peer of `testing/peer.rs`, spawned by the pool exactly as `opencode serve` is and stopped by its real group
 //! kill. Each peer forwards the session routes to one in-process OpenCode fake (`MOCK_UPSTREAM`): it records every request with the server it
 //! reached, answers the routes a session uses, and holds the SSE stream the test pushes verbatim-shaped frames into, so no `opencode`, no account

@@ -1,5 +1,5 @@
 /**
- * Grok adapter — what a profile thread launches with (Agent Profiles spec §6.0, §6.3).
+ * Grok adapter — what a profile thread launches with.
  *
  * A Grok profile chat runs with `GROK_HOME` = its prepared (version) directory and
  * `GROK_AUTH_PATH` = the account's `auth.json`; both arrive in the launch env from the daemon's
@@ -25,7 +25,7 @@
  *   plugin and the generated hooks plugin) and the env the child must carry (`GROK_HOME` = the
  *   home, `GROK_PROFILE_ENV`).
  *
- * SHARED HOME, NOT PER-THREAD (spec §10 left it to the builder). Every chat of a profile version
+ * SHARED HOME, NOT PER-THREAD (left it to the builder). Every chat of a profile version
  * uses the one home; the rendered `config.toml` does not depend on the thread, the project or the
  * account (inspect runs with cwd = the home), so concurrent spawns write the same content, and a
  * render taken after a Global change is right for a chat already running too. Renders in this

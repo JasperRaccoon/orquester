@@ -1,4 +1,4 @@
-// Automated workflows — validation (spec §7.2). One function for the daemon (on every write), the
+// Automated workflows — validation. One function for the daemon (on every write), the
 // editor (continuously) and the MCP (`validate_workflow`). Errors block ENABLING, not saving — except
 // schema errors, which the daemon cannot store. Warnings (a secret in a prompt, untrusted trigger text
 // in a prompt) never block. Codes are stable: clients key help text and UI on them.
@@ -72,7 +72,7 @@ export interface ValidateWorkflowOptions {
   /** Saved prompt ids; an unknown one warns only when given. */
   savedPromptIds?: readonly string[];
   /**
-   * Agent Profile ids (spec 2026-10-18 §5.5); an agent block naming one not among them warns
+   * Agent Profile ids; an agent block naming one not among them warns
    * (`unknown_profile`: its runs would fail) — only when given.
    */
   sessionProfileIds?: readonly string[];
@@ -128,7 +128,7 @@ function issueText(issue: ZodIssueLike): string {
   return issue.path.length > 0 ? `${issue.path.join(".")}: ${issue.message}` : issue.message;
 }
 
-/** Untrusted parts of a git event (attacker-controlled text, §6.2). */
+/** Untrusted parts of a git event (attacker-controlled text). */
 const UNTRUSTED_TRIGGER_PATHS: readonly (readonly string[])[] = [
   ["pr", "title"],
   ["pr", "body"],
@@ -416,7 +416,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
   });
 
   const graph = { nodes, edges };
-  // The forward graph: what every order, readiness and reachability helper reads (§7.1).
+  // The forward graph: what every order, readiness and reachability helper reads.
   const forward = withoutLoopEdges(graph);
 
   // -- Cycles (of the forward graph) and loop edges ------------------------------------------------
@@ -467,7 +467,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         nodeId: loop.source
       });
     }
-    // A disabled block passes through on its first outcome / choice (§7.5): were that a loop's
+    // A disabled block passes through on its first outcome / choice: were that a loop's
     // handle, the loop would only repeat itself — the engine never takes it.
     const source = byId.get(loop.source);
     if (source?.disabled === true && passThroughHandle(source) === loop.sourceHandle) {
@@ -924,7 +924,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         break;
       }
       case "gate": {
-        // Spec 2026-11-10 §6.1: 2–8 unique choices, a question, a bounded person phase, a valid
+        // 2–8 unique choices, a question, a bounded person phase, a valid
         // reviewer agent. Edges leave `choice:<id>` / `error` only (`outputHandles`, checked above).
         const config = node.config;
         const { min, max } = WORKFLOW_LIMITS.gateChoices;
@@ -1047,7 +1047,7 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
         push({ severity: "error", code: "pinned_outcome_missing", message: `${label(nodeId)}: ${outcomeProblem}`, nodeId, field: `pinned.${nodeId}` });
       }
       if (pinnedNode?.type === "gate") {
-        // A pinned gate takes the choice its pin names (§7.5): one of its own.
+        // A pinned gate takes the choice its pin names: one of its own.
         const choice = isRecord(value) ? value.choice : undefined;
         const ids = gateChoiceIds(pinnedNode);
         if (typeof choice !== "string" || !ids.includes(choice)) {
@@ -1084,9 +1084,9 @@ export function validateWorkflow(input: unknown, opts: ValidateWorkflowOptions =
 type Push = (problem: WorkflowProblem) => void;
 
 /**
- * An agent block's declared outcomes and outputs (spec 2026-11-10 §5.1): 2–12 outcomes with unique
+ * An agent block's declared outcomes and outputs: 2–12 outcomes with unique
  * ids, at most `maxOutputs` outputs with unique names, enum outputs with 1–50 unique values; a
- * disabled block with outcomes passes through on its first one (§7.5), which is worth a warning.
+ * disabled block with outcomes passes through on its first one, which is worth a warning.
  */
 function checkAgentReport(node: Extract<WorkflowNode, { type: "agent" }>, config: Extract<WorkflowNode, { type: "agent" }>["config"], push: Push): void {
   const where = (field: string) => ({ nodeId: node.id, field });
@@ -1154,7 +1154,7 @@ function checkAgentReport(node: Extract<WorkflowNode, { type: "agent" }>, config
   }
 }
 
-/** A block's own `timeoutMinutes` cap (§5.9). */
+/** A block's own `timeoutMinutes` cap. */
 function maxTimeoutMinutesFor(node: WorkflowNode): number {
   switch (node.type) {
     case "agent":

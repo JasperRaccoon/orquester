@@ -1,5 +1,5 @@
 /**
- * Agent chat — the client-seeded thread title (spec §7.7).
+ * Agent chat — the client-seeded thread title.
  *
  * Ported from T3 Code (MIT):
  * `apps/web/src/components/ChatView.tsx:8271-8287` (the seed chain) and
@@ -9,7 +9,7 @@
  * title-generation service and none is introduced: the client seeds the title
  * at creation from the first message — plain text, context references
  * stripped, truncated — falling back to the first attachment's name and then
- * to a literal default, and writes it through the §6.1 `PUT`.
+ * to a literal default, and writes it through the  `PUT`.
  *
  * *differs from T3:* T3 then generates a better title with a separate
  * `TextGeneration` model call; we have no such service, so the seed is the

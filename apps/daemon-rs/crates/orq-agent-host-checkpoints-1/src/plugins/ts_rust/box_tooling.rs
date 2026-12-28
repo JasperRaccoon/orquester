@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/ts-rust/box-tooling.ts
 //!
-//! Better TS Typecheck in boxes (Ephemeral AI VMs spec §10): the plugin's [`ToolingPlugin`] for the box tooling provisioner
+//! Better TS Typecheck in boxes: the plugin's [`ToolingPlugin`] for the box tooling provisioner
 //! (`boxes/tooling/`).
 //!
 //! - **Engine per target.** The engine plugins.json names when it has a build for the box, else the box's default: tsrs where it has one

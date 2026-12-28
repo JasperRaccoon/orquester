@@ -1,6 +1,6 @@
 /**
  * Agent host — replaying an OpenCode conversation that this host never saw
- * (E6, `AgentAdapter.projectHistory`).
+ * (`AgentAdapter.projectHistory`).
  *
  * A thread adopted from a `ses_…` the daemon did not drive has no
  * `events.ndjson` behind it: the transcript lives only in OpenCode's own
@@ -46,7 +46,7 @@ import { isRecord, type OpenCodeMessageInfo, type OpenCodePart } from "./protoco
  * The `raw.source` every replayed event carries, so a consumer can tell a
  * reconstructed row from one this host actually observed.
  *
- * Taken from the shared `HISTORICAL_RAW_SOURCE` (§4.2) rather than spelled
+ * Taken from the shared `HISTORICAL_RAW_SOURCE` rather than spelled
  * again here: the host tests that literal to decide what must not raise
  * attention, fire a push or move a live turn, so a second spelling would
  * silently make every replayed row look live.
@@ -109,7 +109,7 @@ function partTime(part: OpenCodePart): string | undefined {
 /**
  * `ThreadSnapshot` → the events a live turn would have produced.
  *
- * `items` is `unknown[]` by contract (§4.1, "opaque provider items"), so this
+ * `items` is `unknown[]` by contract, so this
  * is the only place that knows the snapshot's OpenCode shape:
  * `[userInfo?, assistantInfo, ...parts]`, which is what `readThread` packs.
  */
@@ -270,7 +270,7 @@ function projectPart(
         ...(typeof detail === "string" && detail.length > 0 ? { detail } : {}),
         data: {
           tool: tool.tool,
-          // The stable handle across a call's lifecycle (§5.1).
+          // The stable handle across a call's lifecycle.
           toolUseId: tool.callID,
           state: tool.state,
           ...(typeof command === "string" ? { command } : {}),

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/session-policy.ts
 //!
-//! Agent host: the session restart policy (spec §3.4).
+//! Agent host: the session restart policy.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/orchestration/Layers/ProviderCommandReactor.ts:752-779` (`runtimeModeChanged` / `cwdChanged` /
 //! `instanceChanged` / `shouldRestartForModelChange` / `shouldRestartForModelSelectionChange`).
@@ -26,7 +26,7 @@ pub struct DesiredSessionShape {
     pub model_selection: ModelSelection,
     /// The Agent Profile the thread launches with, as [`profile_key_of`] spells it: `""` for Global. Kept apart from `account_key` on purpose: a
     /// profile change restarts the session with reason `"profile"` and carries the cursor, and is never an account switch (transcripts and session
-    /// stores are shared across profiles, spec 2026-10-18 §7 "Resume identity").
+    /// stores are shared across profiles).
     pub profile_key: String,
     /// The autocompact limits the session's CLI starts with, as [`auto_compact_key_of`] spells them.
     pub auto_compact_key: String,
@@ -95,7 +95,7 @@ pub fn model_selection_equals(left: Option<&ModelSelection>, right: Option<&Mode
         && left.options.as_deref().unwrap_or_default() == right.options.as_deref().unwrap_or_default()
 }
 
-/// §3.4. A restart is a no-op when nothing changed, so the common case costs one comparison.
+/// A restart is a no-op when nothing changed, so the common case costs one comparison.
 pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessionShape, capabilities: &AdapterCapabilities) -> RestartDecision {
     let mut reasons = Vec::new();
 
@@ -134,7 +134,7 @@ pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessio
     RestartDecision { restart: !reasons.is_empty(), reasons, carry_resume_cursor: !model_restart }
 }
 
-// §3.4: switching the account of an EXISTING thread
+// Switching the account of an EXISTING thread
 
 /// Everything the identity gate reads, as data.
 ///
@@ -155,13 +155,13 @@ pub struct IdentitySwitchState {
     pub compacting: bool,
     /// A background shell or task is still reporting.
     pub background_live: bool,
-    /// The thread's goal is CONTINUING, in the summary's sense (goals §4.7, §5.5): `active` on an adapter whose provider starts its next turn by itself
+    /// The thread's goal is CONTINUING, in the summary's sense: `active` on an adapter whose provider starts its next turn by itself
     /// (`goals.continues_across_turns`, Codex), with a live session running a turn or inside the continuation grace, or a restart's resume still owed.
     /// Between its turns the thread only looks idle: a turn the provider starts under the old account would be killed by the next message's account
     /// restart. A stopped or errored session is not continuing, and may switch, unless its resume mark is still pending (after a handover the head may
     /// read `stopped` or `error`), which reads as continuing.
     pub goal_continuing: bool,
-    /// The thread's goal is HELD for an Orquester update (goals §5.7): a deploy's drain paused it between two of its turns, and the next host, or this
+    /// The thread's goal is HELD for an Orquester update: a deploy's drain paused it between two of its turns, and the next host, or this
     /// one, once the lease runs out, sets it going again by itself. It reads as continuing, but it is paused already, so "pause the goal" is the wrong
     /// advice: the user's own `/goal pause` takes it back instead, and the goal then stays paused, continues no more and may switch. A held goal the
     /// host has just set going again is not held any more: it continues.
@@ -178,7 +178,7 @@ pub struct IdentitySwitchState {
 /// The refusal for a continuing goal: the composer mirror shows these very words.
 const GOAL_CONTINUING_SWITCH_REFUSAL: &str = "Pause the goal before switching accounts.";
 
-/// The refusal for a goal held for an Orquester update (goals §5.7): the composer mirror shows these very words. It says what waiting would bring (the
+/// The refusal for a goal held for an Orquester update: the composer mirror shows these very words. It says what waiting would bring (the
 /// goal going again, which refuses the switch too) and what takes the goal back.
 const GOAL_HELD_SWITCH_REFUSAL: &str = "The goal is paused for an Orquester update and resumes by itself once the agent host has restarted. Send /goal pause to keep it paused, then switch accounts.";
 
@@ -211,9 +211,9 @@ fn identity_switch_refusal_words(state: &IdentitySwitchState) -> Option<&'static
     }
     // Ahead of the turn check: between a continuing goal's turns idle never comes, so waiting is the wrong advice; pausing the goal is the one that
     // works. Behind the compaction, which a goal command waits for too. A held goal continues as well, but its pause is the deploy's: its own words
-    // say how to take it back (goals §5.7).
-    // A busy switch keeps a held goal held (it reads continuing, maybe still `active` while its pause's update trails); any other goal it may switch
-    // only once the stop paused it.
+    // say how to take it back. A busy switch keeps a held goal held (it
+    // reads continuing, maybe still `active` while its pause's update
+    // trails); any other goal it may switch only once the stop paused it.
     let busy_may_switch_goal = state.busy_switch && (state.goal_held_for_update || !state.goal_running);
     if state.goal_held_for_update && !busy_may_switch_goal {
         return Some(GOAL_HELD_SWITCH_REFUSAL);

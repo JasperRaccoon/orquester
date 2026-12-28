@@ -88,7 +88,7 @@ const errorText = (err: unknown, fallback: string): string => {
 type Busy = "push" | "reset" | null;
 
 /**
- * The open project's secret-file drift (spec §7): a slim bar at the top of the
+ * The open project's secret-file drift: a slim bar at the top of the
  * main view while one of its files differs from the vault (`modified` /
  * `deleted`) — Push to vault, Reset to vault, Compare — or, for files it can't
  * get (`missing-dir` / `refused`), an informational variant pointing at the

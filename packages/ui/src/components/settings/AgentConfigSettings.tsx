@@ -11,8 +11,8 @@ const AGENT_CONFIG_INTRO =
   "Each agent's own setup on this server. Chats without a profile (Global) load it.";
 
 /**
- * Settings → Agent config (agent profiles spec §5.4): the per-agent global
- * config editor (agent profile spec §7), unchanged in behavior — Claude,
+ * Settings → Agent config: the per-agent global
+ * config editor, unchanged in behavior — Claude,
  * Codex, Grok and OpenCode, their instruction file and every item kind, with
  * add, import, copy and live sync. It is how "Global" is managed.
  *

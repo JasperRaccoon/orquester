@@ -1,5 +1,5 @@
 /**
- * Splitting a unified diff into per-file patches (spec §7.3).
+ * Splitting a unified diff into per-file patches.
  *
  * The daemon's `GET …/turns/:n/diff` answers one `git diff` blob covering
  * every file the turn touched, and a file-change activity row shows *its* file

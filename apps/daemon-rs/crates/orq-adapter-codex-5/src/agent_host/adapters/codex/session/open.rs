@@ -70,7 +70,7 @@ impl CodexSession {
         self.options.context.logger.warn(message, Some(json!({ "threadId": self.thread_id, "error": describe_error(error) }).into()));
     }
 
-    /// boxes (spec 2026-10-19 §7): `account/login/start` with `chatgptAuthTokens`: the broker's access token and the account's
+    /// boxes: `account/login/start` with `chatgptAuthTokens`: the broker's access token and the account's
     /// `chatgptAccountId` (`AgentTokenGrant::extra`). Codex keeps them in memory and asks `account/chatgptAuthTokens/refresh` when they stop
     /// working. A failure fails the start: an app-server without a login cannot run a turn.
     pub(super) async fn login_box(&self, box_: &CodexBoxLaunch) -> Result<()> {
@@ -98,7 +98,7 @@ impl CodexSession {
         Ok(BoxTokens { chatgpt_plan_type: extra("chatgptPlanType"), access_token: grant.access_token, chatgpt_account_id })
     }
 
-    /// boxes (spec 2026-10-19 §8.4): the thread's effective MCP servers (`config/read` with its cwd) planned for the box: every one that must
+    /// boxes: the thread's effective MCP servers (`config/read` with its cwd) planned for the box: every one that must
     /// run, or be reached, on the host is bridged. A read that fails leaves them as the box's config has them (logged), never the start failed.
     pub(super) async fn resolve_box_mcp_servers(&self, box_: &CodexBoxLaunch) -> Result<()> {
         let read = match self.request("config/read", json!({ "cwd": self.options.cwd }), AGENT_HOST_DEADLINES.session_open_ms).await {
@@ -233,7 +233,7 @@ impl CodexSession {
 
         if let Some(cursor) = cursor {
             // Every resume sends the thread's goal as a snapshot right after its reply (fixture 07), and it can be read off the wire before the
-            // reply itself is, so the tracker is told first (goals §6.2.2).
+            // reply itself is, so the tracker is told first.
             self.goals.expect_resume_snapshot();
             let mut params = self.thread_params([("threadId", cursor.into())]);
             // The documented path for paginated threads: full-history hydration is deprecated (fixtures README observation 17).
@@ -251,10 +251,10 @@ impl CodexSession {
             if self.options.require_resume {
                 return Err(error);
             }
-            // A resume that fails falls back to a FRESH thread rather than failing the session (§4.5). T3 decides this with an English-substring
-            // matcher over the error message; that matcher was never exercised on this CLI (fixtures README observation 17) and the brief forbids
-            // copying it, so the fallback is unconditional and the user is told. `runtime.error`, NOT a warning: a warning renders tone `info` and
-            // this row got buried among the host's bubblewrap notices while the user believed they had reopened their conversation (E2E E5/E19).
+            // A resume that fails falls back to a FRESH thread rather than failing the session. T3 decides this with an English-substring
+            // matcher over the error message; that matcher was never exercised on this CLI (fixtures README observation 17) and is not copied, so
+            // the fallback is unconditional and the user is told. `runtime.error`, NOT a warning: a warning renders tone `info` and
+            // this row got buried among the host's bubblewrap notices while the user believed they had reopened their conversation.
             // Losing the conversation is the loudest thing this adapter can say short of refusing, and refusing is the host's call, since the usual
             // cause is another LIVE session still holding that provider thread.
             let mut payload = RuntimeErrorPayload::new(
@@ -278,8 +278,8 @@ impl CodexSession {
             ))
         })?;
         self.adopt_thread(&started)?;
-        // A new thread has no goal and sends no snapshot, so whatever goal the fold still shows is gone, or, on an account switch, carried (goals
-        // §6.2.2).
+        // A new thread has no goal and sends no snapshot, so whatever goal
+        // the fold still shows is gone, or, on an account switch, carried.
         self.emit_goal(self.goals.fresh_thread());
         self.maybe_carry_goal();
         self.release_goal_waiters(false);

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/history.test.ts
 //!
-//! Replay tests for the E6 history projection: a committed `GET /session/:id/message` body, read through the thread session and
-//! `project_open_code_history`, asserting the `RuntimeEvent` sequence a resumed thread would render (spec §4.1, §9).
+//! Replay tests for the history projection: a committed `GET /session/:id/message` body, read through the thread session and
+//! `project_open_code_history`, asserting the `RuntimeEvent` sequence a resumed thread would render.
 //!
 //! Fixture 10 is the primary source because it captures the whole shape the projection cares about in one file: a prompt, its answer, a trailing
 //! unanswered prompt, the fork of that history under **new** ids, and an empty fork. Fixtures 3 and 6 add the two part kinds fixture 10 has no
@@ -293,7 +293,7 @@ async fn fixture_3_completed_tool_call_replays_under_its_lifecycle_type() {
     assert_eq!(tool["payload"]["status"], "completed");
     assert_eq!(tool["payload"]["title"], "echo hi");
     assert_eq!(tool["payload"]["detail"], "hi\n");
-    // §5.1: the stable handle across a call's lifecycle.
+    // the stable handle across a call's lifecycle.
     assert_eq!(tool["payload"]["data"]["toolUseId"], "tool_bash_hUFbWmc0v5dvHJZ6lgfR");
     assert_eq!(tool["itemId"], "tool_bash_hUFbWmc0v5dvHJZ6lgfR");
     assert_eq!(tool["payload"]["data"]["command"], "echo hi");
@@ -325,7 +325,7 @@ async fn fixture_6_reasoning_replays_and_an_aborted_tool_call_is_failed() {
 /// fixture 10: the per-turn system addendum — session-tool instructions included — never replays
 #[rt::test]
 async fn fixture_10_system_addendum_never_replays() {
-    // OpenCode stores a prompt's `system` on its user message info, beside the parts (design 2026-10-14 §1.4): the "Orquester" block must stay
+    // OpenCode stores a prompt's `system` on its user message info, beside the parts: the "Orquester" block must stay
     // there.
     let mut messages = history_for(FIXTURE_10, ROOT_SESSION);
     let user = messages.iter_mut().find(|message| message["info"]["role"] == "user").unwrap();

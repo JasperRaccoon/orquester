@@ -1,6 +1,6 @@
 /**
- * Verified install of the Knowledge Graph runtime (spec "Install and
- * updates"), in the ts-rust installer's discipline: every network access and
+ * Verified install of the Knowledge Graph runtime,
+ * in the ts-rust installer's discipline: every network access and
  * every child process goes through injected deps (the tests use fixtures), a
  * release is built in `.tmp/<version>-<uuid>/`, verified and smoke-tested
  * there, and only then renamed into `versions/<version>/`. Any failure
@@ -11,9 +11,9 @@
  *   versions/<mykg>/venv/      the relocatable venv with `mykg==<mykg>` and the prompt overlay
  *   versions/<mykg>/models/    the embedding model (`<models>/Xenova/multilingual-e5-small/…`); an update check
  *                              that finds another model here replaces only this dir ({@link installKnowledgeModel})
- *   versions/<mykg>/tiktoken/  tiktoken's cache (`TIKTOKEN_CACHE_DIR`): the encodings myKG loads,
+ *   versions/<mykg>/tiktoken/ tiktoken's cache (`TIKTOKEN_CACHE_DIR`): the encodings myKG loads,
  *                              hash-checked, under tiktoken's own names (sha1 of the URL)
- *   versions/<mykg>/runtime.json  written last, after the smoke test: what was installed
+ *   versions/<mykg>/runtime.json written last, after the smoke test: what was installed
  *   python/                    uv's managed CPython (`UV_PYTHON_INSTALL_DIR`), shared by the
  *                              venvs (a venv points at its interpreter by absolute path)
  *   home/                      HOME and the XDG dirs of every uv and myKG child
@@ -624,7 +624,7 @@ function manifestModel(model: EmbeddingModelSpec): KnowledgeRuntimeManifest["emb
  * Whether an install of `release` can be done by {@link installKnowledgeModel}: that version is
  * already in `versions/` from the same wheel, its myKG is complete as an install of this
  * Orquester would leave it (the shipped overlay, every encoding), and only `model` is missing or
- * another one (retrieval spec P0.2: an install from before the model change).
+ * another one (an install from before the model change).
  */
 export async function knowledgeModelRepairable(
   runtimeDir: string,

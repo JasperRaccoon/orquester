@@ -1,5 +1,5 @@
 /**
- * The key bar over a phone's soft keyboard (workflows spec §7.4): the
+ * The key bar over a phone's soft keyboard: the
  * characters a code, shell or prompt editor needs that a phone keyboard hides
  * behind a layer switch, plus `{{` for a template expression and Tab. Pure:
  * what a key inserts and where the caret lands.

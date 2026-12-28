@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/mcp-app-capture.ts
 //!
-//! MCP Apps: the capture both exposing adapters share (spec 2026-10-14 §3).
+//! MCP Apps: the capture both exposing adapters share.
 //!
 //! When a provider reports a completed MCP tool call whose tool names a `ui://` resource, the adapter reads the resource through the provider's
 //! own MCP client, stores the prepared document as a thread attachment and writes the [`McpAppReference`] on the call's completed row

@@ -12,7 +12,7 @@ import { ShimmerText } from "../../primitives";
 import { useTimelineRowContext } from "../context";
 
 /**
- * Images an agent put in the chat (design 2026-11-10 §9), in place of the
+ * Images an agent put in the chat, in place of the
  * `show_image` / `generate_image` call or Codex `image_generation` item that
  * produced them, left-aligned with the reply text and always visible: the
  * title above, one image sized to the chat column (or several in a grid),
@@ -86,10 +86,10 @@ export function ImageRow({
 }
 
 /**
- * The place an image is coming in (design 2026-11-10 §9.1): a running
+ * The place an image is coming in: a running
  * `generate_image` call or Codex `image_generation` item, as a quiet,
  * square placeholder where the image will be. While an Orquester approval
- * card for `generate_image` is open in this chat (unified MCP §7; a card
+ * card for `generate_image` is open in this chat (a card
  * names its tool, not its call), nothing is being made yet, so it says it
  * waits instead — as far as the chat host knows of such cards.
  */

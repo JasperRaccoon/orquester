@@ -213,7 +213,7 @@ export const RightRailFrame: React.FC<{ children: React.ReactNode }> = ({ childr
     [devicesOn, secretsOn]
   );
   const open = railState.open !== null && panels.includes(railState.open) ? railState.open : null;
-  // Devices §10.2: the rail opens on a device an agent opened for the visible chat (desktop only).
+  // The rail opens on a device an agent opened for the visible chat (desktop only).
   useFollowAgentDevices(devicesOn && isDesktop && projectPath !== null);
   return (
     <RightRailRow

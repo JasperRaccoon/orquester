@@ -5,7 +5,7 @@
 //! - Its directory is `~/.orquester/desktops/<id>` of the box's working user (the socket fallback, when that is too long for sun_path, is in the box's
 //!   `/tmp` under that user's uid: the same rule as on the host).
 //! - The shipped scripts (`desktops/assets/`) are copied into `~/.orquester/desktop-assets/<content hash>/` before the first desktop starts and whenever
-//!   they change; they run from there unchanged. The host's voxl binary (spec 2026-11-10 §5) goes the same way, into
+//!   they change; they run from there unchanged. The host's voxl binary goes the same way, into
 //!   `desktop-assets/voxl-<content hash>/voxl`, when a `voxl` desktop first starts; it is used once `voxl --version` runs there (its libraries come with
 //!   the GUI installer's packages), else that VM's desktops use RFB.
 //! - tmux: a private server in the box ([`BoxDesktopTmux`]). Files: `fs.*` requests and the file channels. Watches: `fs.watch` + `fs.change` events,

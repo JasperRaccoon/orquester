@@ -1,5 +1,5 @@
 /**
- * A skill or command from elsewhere (agent profile spec §6): Git URL and
+ * A skill or command from elsewhere: Git URL and
  * Upload scan into a checklist of what they found, and Import takes the ticked
  * ones — asking Replace or Keep both first when a ticked one already exists;
  * Copy from agent takes one of another agent's own items of the same kind.

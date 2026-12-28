@@ -1,5 +1,5 @@
 /**
- * The keeper of one lent login (lending spec §6): on the host, it keeps the login file of an account
+ * The keeper of one lent login: on the host, it keeps the login file of an account
  * lent to a box current until the lend ends, with nothing on the box asking. It is the chat logic of
  * `BoxLaunch` without a chat, with the same token policy (`agent-host/boxes/token-policy.ts`).
  *

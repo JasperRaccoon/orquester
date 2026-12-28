@@ -48,7 +48,7 @@ function agentRow(id: string, accounts: UsageAccount[], extra: Partial<AgentUsag
   };
 }
 
-// The owner's example (spec §5.2).
+// The owner's example.
 const claudeAccounts = [
   account("claude", "a-jasperclaude", "jasperclaude"),
   account("claude", "a-arakuma", "arakuma.panama"),

@@ -22,7 +22,7 @@ export type OverlayMark =
   | { kind: "text"; id: string; at: NormalizedPoint | null; text: string; failed: boolean }
   | { kind: "key"; id: string; label: string; failed: boolean };
 
-/** How long a mark stays (spec §10.1). */
+/** How long a mark stays. */
 export const OVERLAY_MARK_MS = 1200;
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));

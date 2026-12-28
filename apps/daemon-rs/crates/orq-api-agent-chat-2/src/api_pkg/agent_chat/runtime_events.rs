@@ -1,7 +1,7 @@
 //! Port of packages/api/src/agent-chat/runtime-events.ts
 //!
-//! The adapter-boundary runtime event union (spec §4.2), from T3 Code (MIT) `packages/contracts/src/providerRuntime.ts`:
-//! what every adapter emits and the host's ingestion (§5.1) consumes. It is NOT what is persisted: `events.ndjson` holds
+//! The adapter-boundary runtime event union, from T3 Code (MIT) `packages/contracts/src/providerRuntime.ts`:
+//! what every adapter emits and the host's ingestion consumes. It is NOT what is persisted: `events.ndjson` holds
 //! the *domain* events of `domain_events`. Keeping the two layers apart is what lets a provider capability change without
 //! changing the persisted shape.
 //!
@@ -83,18 +83,18 @@ fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     Ok(lenient_int_opt(d)?.unwrap_or_default())
 }
 
-// --- Envelope (§4.2) ---
+// --- Envelope ---
 
 /// The marker every event **projected from a provider's own transcript** carries (`AgentAdapter.projectHistory`), as
 /// opposed to one decoded from a live frame. A historical event describes something that already happened, so it never
 /// raises attention, never fires a push and never moves a live turn. Referred to by name, never spelled inline.
 pub const HISTORICAL_RAW_SOURCE: &str = "history.replay";
 
-/// Native protocol of a `raw` frame, used for normaliser replays (§4.2).
+/// Native protocol of a `raw` frame, used for normaliser replays.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RuntimeEventRawSource {
     /// [`HISTORICAL_RAW_SOURCE`]: not a provider frame, an event the HOST synthesised from an adapter's own `readThread`
-    /// when a resumed thread had no items of its own (§4.1). It describes the past, so anything that reacts to *new* work
+    /// when a resumed thread had no items of its own. It describes the past, so anything that reacts to *new* work
     /// must ignore it: test with [`is_historical_runtime_event`].
     Historical,
     ClaudeSdkMessage,
@@ -162,7 +162,7 @@ pub fn is_historical_runtime_event(event: &RuntimeEventBase) -> bool {
     event.raw.as_ref().is_some_and(|raw| raw.source.as_str() == HISTORICAL_RAW_SOURCE)
 }
 
-/// The untranslated provider frame an event was decoded from (§4.2).
+/// The untranslated provider frame an event was decoded from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeEventRaw {
@@ -174,7 +174,7 @@ pub struct RuntimeEventRaw {
     pub payload: Value,
 }
 
-/// The provider's own ids, kept beside ours so a captured log can be correlated with the CLI's own (§4.2).
+/// The provider's own ids, kept beside ours so a captured log can be correlated with the CLI's own.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderRefs {
@@ -186,7 +186,7 @@ pub struct ProviderRefs {
     pub provider_request_id: Option<String>,
 }
 
-/// Fields every runtime event carries (§4.2).
+/// Fields every runtime event carries.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeEventBase {
@@ -200,7 +200,7 @@ pub struct RuntimeEventBase {
     pub item_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// Owning subagent when this event happened inside one (§7.2 re-homing rule).
+    /// Owning subagent when this event happened inside one (re-homing rule).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -209,11 +209,11 @@ pub struct RuntimeEventBase {
     pub raw: Option<RuntimeEventRaw>,
 }
 
-// --- Enumerations (§4.2) ---
+// --- Enumerations ---
 
 string_enum! {
-    /// States `session.state.changed` carries (§4.2). `waiting` is derived from an unresolved request and never emitted
-    /// here; a runtime `waiting` maps to session status `running` (§5.1).
+    /// States `session.state.changed` carries. `waiting` is derived from an unresolved request and never emitted
+    /// here; a runtime `waiting` maps to session status `running`.
     RuntimeSessionState {
         Starting = "starting",
         Ready = "ready",
@@ -241,7 +241,7 @@ string_enum! {
 }
 
 string_enum! {
-    /// Terminal vocabulary of a turn. The ONLY vocabulary used for turn state anywhere in this design (§5.1).
+    /// Terminal vocabulary of a turn. The ONLY vocabulary used for turn state anywhere in this design.
     RuntimeTurnState {
         Completed = "completed",
         Failed = "failed",
@@ -293,7 +293,7 @@ string_enum! {
 }
 
 string_enum! {
-    /// Decides retry vs surface vs re-auth (§4.2).
+    /// Decides retry vs surface vs re-auth.
     RuntimeErrorClass {
         ProviderError = "provider_error",
         TransportError = "transport_error",
@@ -318,7 +318,7 @@ string_enum! {
     }
 }
 
-/// The item types that become activity rows (§5.1 ingestion rules). Everything else in [`CanonicalItemType`] is already
+/// The item types that become activity rows (ingestion rules). Everything else in [`CanonicalItemType`] is already
 /// represented as a message or as its own event and is dropped from the activity path.
 pub const TOOL_LIFECYCLE_ITEM_TYPES: &[ToolLifecycleItemType] = ToolLifecycleItemType::ALL;
 
@@ -329,8 +329,8 @@ pub fn is_tool_lifecycle_item_type(value: &str) -> bool {
 }
 
 string_enum! {
-    /// Closed item vocabulary (§4.2). `review_entered` / `review_exited` are here because the Codex item classifier needs
-    /// somewhere to put them; they never become a timeline row and nothing starts a review (§2).
+    /// Closed item vocabulary. `review_entered` / `review_exited` are here because the Codex item classifier needs
+    /// somewhere to put them; they never become a timeline row and nothing starts a review.
     CanonicalItemType {
         UserMessage = "user_message",
         AssistantMessage = "assistant_message",
@@ -375,7 +375,7 @@ impl From<ToolLifecycleItemType> for CanonicalItemType {
 }
 
 string_enum! {
-    /// The eleven canonical request types (§4.3). There is no dedicated plan-exit kind: Claude's `ExitPlanMode` arrives as
+    /// The eleven canonical request types. There is no dedicated plan-exit kind: Claude's `ExitPlanMode` arrives as
     /// `permission_approval`.
     CanonicalRequestType {
         CommandExecutionApproval = "command_execution_approval",
@@ -393,7 +393,7 @@ string_enum! {
 }
 
 rt::string_enum! {
-    /// The canonical kind the persisted approval activity is classified under (§5.1). Both this and the raw `requestType`
+    /// The canonical kind the persisted approval activity is classified under. Both this and the raw `requestType`
     /// are persisted, so a row written by an older adapter is still classifiable.
     pub enum ProviderRequestKind {
         Command = "command",
@@ -405,7 +405,7 @@ rt::string_enum! {
     }
 }
 
-// --- Questions (§4.2 / §4.3) ---
+// --- Questions ---
 
 /// One option of a [`UserInputQuestion`].
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -443,7 +443,7 @@ pub fn is_user_input_preview_format(value: &Value) -> bool {
     value.as_str().is_some_and(|name| UserInputPreviewFormat::from_name(name).is_some())
 }
 
-/// One structured question (§4.2). `id` must equal the full question text for Claude (§4.5), whose SDK looks answers up
+/// One structured question. `id` must equal the full question text for Claude, whose SDK looks answers up
 /// by text, so it is NOT trimmed or normalised anywhere.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
@@ -475,7 +475,7 @@ pub struct UserInputQuestion {
 }
 rt::as_read!(UserInputQuestion);
 
-// --- Task linkage (§4.2) ---
+// --- Task linkage ---
 
 /// Watch-loop task types: Monitor-tool tasks plus background shells. Canonical single copy: the host liveness registry,
 /// ingestion's `agentKind` stamp and the client roster fold all classify with these sets. TS `.has(x)` → `.contains(&x)`.
@@ -488,7 +488,7 @@ pub const MONITOR_TASK_TYPES: &[&str] = &["monitor", "monitor_mcp", "local_bash"
 pub const INERT_TASK_TYPES: &[&str] = &["plan", "dream", "scheduled", "goal"];
 
 string_enum! {
-    /// Server-stamped classification carried on every task row (§4.2).
+    /// Server-stamped classification carried on every task row.
     TaskAgentKind {
         Agent = "agent",
         Background = "background",
@@ -505,7 +505,7 @@ pub struct ClassifyTaskAgentKindInput<'a> {
 /// Agent-vs-background classification, stamped by the host at ingestion so persisted rows are self-describing and clients
 /// trust the stamp outright. A deliberate denylist: agent-flavoured type names drift, and an allowlist silently dropped
 /// real subagents. A task launched from inside a subagent is agent-internal background work UNLESS it is itself
-/// agent-flavoured: a nested agent can outlive its parent and stays in the roster (§3.1).
+/// agent-flavoured: a nested agent can outlive its parent and stays in the roster.
 pub fn classify_task_agent_kind(input: ClassifyTaskAgentKindInput<'_>) -> TaskAgentKind {
     let ClassifyTaskAgentKindInput { task_type, agent_id } = input;
     let non_agent_type = task_type.is_some_and(|t| MONITOR_TASK_TYPES.contains(&t) || INERT_TASK_TYPES.contains(&t));
@@ -566,7 +566,7 @@ pub struct RuntimeTaskUsage {
 }
 
 /// Optional agent-identity linkage repeated on EVERY task lifecycle payload, not just `task.started`, so a client fold can
-/// rebuild an agent whose start row aged out of activity retention (§4.2).
+/// rebuild an agent whose start row aged out of activity retention.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskAgentLinkage {
@@ -610,7 +610,7 @@ pub struct TaskAgentLinkage {
     /// Codex agent hierarchy path, e.g. "/root/marlow".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_path: Option<String>,
-    /// Set on provider-synthesized child-agent events whose activity belongs in the roster (§7.6), never the parent
+    /// Set on provider-synthesized child-agent events whose activity belongs in the roster, never the parent
     /// timeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_bypass: Option<bool>,
@@ -622,7 +622,7 @@ pub struct TaskAgentLinkage {
 }
 
 string_enum! {
-    /// The eight task statuses used on `task.progress` / `task.updated` and by the roster fold (§7.6), which uses these
+    /// The eight task statuses used on `task.progress` / `task.updated` and by the roster fold, which uses these
     /// names and no other. `task.completed` narrows to [`RuntimeTaskCompletedStatus`]; the roster folds `stopped` to
     /// `interrupted`.
     RuntimeTaskStatus {
@@ -646,7 +646,7 @@ string_enum! {
     }
 }
 
-// --- Token usage (§4.2) ---
+// --- Token usage ---
 
 string_enum! {
     /// Whose usage a [`TurnTokenUsage`] is.
@@ -759,7 +759,7 @@ impl TurnTokenUsage {
 }
 rt::as_read!(TurnTokenUsage);
 
-/// The thread-level context-window snapshot that drives the meter (§7.6). Without `max_tokens` there is no ring and no
+/// The thread-level context-window snapshot that drives the meter. Without `max_tokens` there is no ring and no
 /// percentage, only a bare total.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
@@ -795,7 +795,7 @@ rt::keys_as_set!(ThreadTokenUsage: [
     "promptCacheExpiresAt",
 ]);
 
-// --- Usage limits (§4.1, §4.2) ---
+// --- Usage limits ---
 
 string_enum! {
     /// Orders and labels a [`ProviderUsageWindow`]'s bar. A spelling this build does not know reads as `other`.
@@ -810,7 +810,7 @@ string_enum! {
 }
 
 /// One rolling quota window. `id` is stable per provider so a sparse turn-driven `account.rate-limits.updated` lands on
-/// the same row a full probe produced (§4.1); `kind` only orders and labels the bar.
+/// the same row a full probe produced; `kind` only orders and labels the bar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderUsageWindow {
@@ -834,7 +834,7 @@ pub struct ProviderUsageWindow {
 rt::as_read!(ProviderUsageWindow);
 
 string_enum! {
-    /// `unsupported` (API key, no subscription) clears the bars; `probeFailed` keeps the last good ones (§4.1), and so does a
+    /// `unsupported` (API key, no subscription) clears the bars; `probeFailed` keeps the last good ones, and so does a
     /// reason this build does not know.
     #[derive(Default)]
     ProviderUsageUnavailableReason {
@@ -881,7 +881,7 @@ pub struct ProviderUsageLimitsUpdate {
     pub windows: Vec<ProviderUsageWindow>,
 }
 
-// --- Payloads (§4.2) ---
+// --- Payloads ---
 
 /// `session.started`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -923,7 +923,7 @@ pub struct SessionExitedPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Whether the next `/turn` may resume from the persisted cursor or the thread must surface the error. Nothing is ever
-    /// respawned by a supervisor (§3.1).
+    /// respawned by a supervisor.
     pub recoverable: bool,
     pub exit_kind: RuntimeSessionExitKind,
 }
@@ -1104,7 +1104,7 @@ pub struct ItemLifecyclePayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_tool_use_id: Option<String>,
     /// The item's output was bounded and `data` holds only part of it. Ingestion carries it onto the row as the payload's
-    /// `truncated` (§5.6), the mark every reader takes for "the stored item is cut": the MCP's `read_tool_output` then
+    /// `truncated`, the mark every reader takes for "the stored item is cut": the MCP's `read_tool_output` then
     /// reads the call's streamed join instead. Absent when nothing was cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
@@ -1150,7 +1150,7 @@ impl ContentDeltaPayload {
     }
 }
 
-/// One advertised approval button (§4.3). The provider's own wording is what the user sees; `warning` is a
+/// One advertised approval button. The provider's own wording is what the user sees; `warning` is a
 /// provider-supplied caution such as a prompt-injection notice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
@@ -1167,8 +1167,8 @@ pub struct ApprovalOption {
 rt::as_read!(ApprovalOption);
 
 rt::string_enum! {
-    /// The five approval decisions (§4.3). `cancel` is issued by both sides: by the user, and by the host to settle every
-    /// request still open when a turn is interrupted or a session stops (§4.1).
+    /// The five approval decisions. `cancel` is issued by both sides: by the user, and by the host to settle every
+    /// request still open when a turn is interrupted or a session stops.
     pub enum ApprovalDecision {
         Accept = "accept",
         AcceptForSession = "acceptForSession",
@@ -1185,7 +1185,7 @@ rt::string_enum! {
 pub struct RequestOpenedPayload {
     pub request_type: CanonicalRequestType,
     /// False for every native-callback approval: the provider is blocked waiting on a reply and the request must be
-    /// answered or cancelled (§6.2).
+    /// answered or cancelled.
     pub dismissible: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -1198,7 +1198,7 @@ pub struct RequestOpenedPayload {
     pub requesting_agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_name: Option<String>,
-    /// When absent the UI shows the default set of §4.3.
+    /// When absent the UI shows the default set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<ApprovalOption>>,
     #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
@@ -1264,7 +1264,7 @@ pub struct UserInputRequestedPayload {
     pub questions: Vec<UserInputQuestion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_mode: Option<UserInputResponseMode>,
-    /// `response_mode` is `message`; what gates `/dismiss` (§6.2).
+    /// `response_mode` is `message`; what gates `/dismiss`.
     pub dismissible: bool,
     /// The provider is **blocked** on this reply (Codex's `isBlocking`): its own signal rather than our derivation. Absent
     /// when the provider does not say.
@@ -1309,7 +1309,7 @@ extends!(TaskStartedPayload, linkage: TaskAgentLinkage);
 
 /// How much of an agent's launch prompt ([`TaskStartedPayload::prompt`]) a `task.started` row keeps AT REST, in UTF-16 code
 /// units, cut on a code-point boundary and marked `promptTruncated: true` when cut. The wire cuts on another scale
-/// (`SLIM_MAX_STRING_BYTES`, 16 KiB of UTF-8, §5.6), so a prompt the row keeps whole can still reach the client cut;
+/// (`SLIM_MAX_STRING_BYTES`, 16 KiB of UTF-8), so a prompt the row keeps whole can still reach the client cut;
 /// `GET …/items/:itemId` returns the stored value.
 ///
 /// Bounded because an agent's start row is never evicted from the fold (it anchors the agent's row): a fleet's prompts stay
@@ -1341,7 +1341,7 @@ pub struct TaskProgressPayload {
 extends!(TaskProgressPayload, linkage: TaskAgentLinkage);
 
 /// `task.updated`: a non-terminal status patch. `killed`→`cancelled` and `paused`→`idle` are mapped at the adapter so the
-/// wire only carries the shared vocabulary (§4.2).
+/// wire only carries the shared vocabulary.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskUpdatedPayload {
@@ -1471,7 +1471,7 @@ pub struct ToolProgressPayload {
     pub task_id: Option<String>,
 }
 
-/// `tool.denied`: a policy/hook deny with no user approval behind it (§4.2).
+/// `tool.denied`: a policy/hook deny with no user approval behind it.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolDeniedPayload {
@@ -1513,7 +1513,7 @@ pub struct ModelReroutedPayload {
 }
 
 string_enum! {
-    /// Why a turn could not go on, when the adapter KNOWS (workflows spec §5.4). `usage_limit`: the account's quota is
+    /// Why a turn could not go on, when the adapter KNOWS. `usage_limit`: the account's quota is
     /// exhausted. `auth`: the account's login was refused. `overloaded`: the provider had no capacity for the model right
     /// now, which is not the account's fault, so never an account failure, but a chat stopped on it is retried shortly
     /// (`usage_limit`). Absent: not known to be any. The workflow engine's account failover reads this instead of matching
@@ -1567,7 +1567,7 @@ impl RuntimeErrorPayload {
     }
 }
 
-// --- The closed union (§4.2) ---
+// --- The closed union ---
 
 /// One arm of the union, borrowed: TS's `Extract<RuntimeEvent, { type: … }>`. Derefs to the envelope.
 #[derive(Debug)]
@@ -1594,8 +1594,8 @@ impl<P> Deref for RuntimeEventOf<'_, P> {
 /// The union's arms: [`RuntimeEventBody`], [`RuntimeEventType`], one borrowed view type and one `as_…` accessor each.
 macro_rules! runtime_events {
     ($($(#[$meta:meta])* $variant:ident = $text:literal, $payload:ident, $view:ident, $accessor:ident;)+) => {
-        /// `type` and `payload` of a [`RuntimeEvent`]: the closed union at the adapter boundary (§4.2). An unmapped provider
-        /// message emits `runtime.warning`, never a silent drop (§10).
+        /// `type` and `payload` of a [`RuntimeEvent`]: the closed union at the adapter boundary. An unmapped provider
+        /// message emits `runtime.warning`, never a silent drop.
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(tag = "type", content = "payload")]
         #[allow(clippy::large_enum_variant)]
@@ -1642,8 +1642,8 @@ runtime_events! {
     ThreadStateChanged = "thread.state.changed", ThreadStateChangedPayload, RuntimeThreadStateChangedEvent, as_thread_state_changed;
     ThreadMetadataUpdated = "thread.metadata.updated", ThreadMetadataUpdatedPayload, RuntimeThreadMetadataUpdatedEvent, as_thread_metadata_updated;
     ThreadTokenUsageUpdated = "thread.token-usage.updated", ThreadTokenUsageUpdatedPayload, RuntimeThreadTokenUsageUpdatedEvent, as_thread_token_usage_updated;
-    /// The provider's goal moved (goals §4.2). The payload is the WHOLE current goal, never a patch. Not transient, and
-    /// ingestion coalesces nothing: an adapter throttles its own `progress` updates (goals §6).
+    /// The provider's goal moved. The payload is the WHOLE current goal, never a patch. Not transient, and
+    /// ingestion coalesces nothing: an adapter throttles its own `progress` updates.
     ThreadGoalUpdated = "thread.goal.updated", GoalUpdatedPayload, RuntimeThreadGoalUpdatedEvent, as_thread_goal_updated;
     TurnStarted = "turn.started", TurnStartedPayload, RuntimeTurnStartedEvent, as_turn_started;
     TurnCompleted = "turn.completed", TurnCompletedPayload, RuntimeTurnCompletedEvent, as_turn_completed;
@@ -1703,7 +1703,7 @@ impl RuntimeEvent {
 }
 
 /// High-rate delta frames dropped from `raw.ndjson` rather than written: the decoded frame that follows carries the same
-/// information without a second copy of every token (§3.1 Observability).
+/// information without a second copy of every token (Observability).
 pub const TRANSIENT_RUNTIME_EVENT_TYPES: &[RuntimeEventType] = &[
     RuntimeEventType::ContentDelta,
     RuntimeEventType::ItemUpdated,

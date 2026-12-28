@@ -1,5 +1,5 @@
 /**
- * The live theme handed to agent-published pages (spec 2026-10-14 §2.3).
+ * The live theme handed to agent-published pages.
  *
  * Ported from T3 Code (MIT): `apps/web/src/hooks/useHtmlRenderTheme.ts`,
  * reading Orquester's scheme × mode instead of T3's palettes.

@@ -1,4 +1,4 @@
-// Automated workflows — gates (spec 2026-11-10 §6.3): the reviewer agent. It runs on the agent
+// Automated workflows — gates: the reviewer agent. It runs on the agent
 // block's own machinery — the agent executor, handed a synthetic agent node built from the gate's
 // decider (its chain, accounts, Agent Profile, unattended, `maxMinutes` = what is left of the agent
 // phase) under the gate's own node id, so its chat's owner names the gate's node. The executor's
@@ -114,7 +114,7 @@ export async function runReviewer(input: ReviewerRunInput): Promise<NodeResult> 
     services: ctx.services,
     log: ctx.log
   };
-  // A gate a loop runs again (spec 2026-11-10 §7.3): its reviewer follows the loop's session option
+  // A gate a loop runs again: its reviewer follows the loop's session option
   // like an agent block of the reset set — `continue` in its previous pass's chat (the gate block's
   // recorded `sessionId`), else a new chat with the previous pass's decision. Not the reminder: that
   // turn always goes into this pass's own chat.

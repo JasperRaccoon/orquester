@@ -40,8 +40,8 @@ impl Core {
                 if str16::len(title) > 300 {
                     return Err(invalid_command("title is too long.").into());
                 }
-                // A client-minted `rename:` id marks the user's OWN rename, which a provider retitle may never overwrite (§5.1). The client's auto-seed from
-                // the first message travels this same route but is not a rename (§7.7): it carries no such id and leaves `title_manual` alone, so the
+                // A client-minted `rename:` id marks the user's OWN rename, which a provider retitle may never overwrite. The client's auto-seed from
+                // the first message travels this same route but is not a rename: it carries no such id and leaves `title_manual` alone, so the
                 // provider's generated name can still land. Without this split every real thread (they all get seeded) froze at the seed forever.
                 let seeded = input.seed;
                 let command_id = (!seeded).then(|| format!("rename:{}", core.ids.uuid()));
@@ -58,7 +58,7 @@ impl Core {
         })
     }
 
-    /// §3.4's "account changed", for a thread that already exists; on the command queue. Answers the receipt's `seq`.
+    /// "account changed", for a thread that already exists; on the command queue. Answers the receipt's `seq`.
     ///
     /// **`launch.json` is rewritten before the head is.** The host's `build_env` and `resolve_home` both prefer the launch config over the head's account
     /// (they have to, it is the daemon's resolved answer), so a head that moved first would name the new account while every relaunch kept the old home's
@@ -68,7 +68,7 @@ impl Core {
     /// Nothing is started here: the next `/turn` runs `ensure_session`, which sees the changed `account_key`, restarts with reason `"account"` and carries
     /// the resume cursor. A thread with no live session simply starts under the new identity, the same rule `/mode` follows.
     ///
-    /// The same request switches the Agent Profile (spec 2026-10-18 §5.3): `profile` absent keeps the thread's, null is Global, a profile is that one. A
+    /// The same request switches the Agent Profile: `profile` absent keeps the thread's, null is Global, a profile is that one. A
     /// profile-only switch is NOT an account switch: the head's account and the binding's `provider_instance_id` stay, so the restart (reason `"profile"`,
     /// from the changed `profile_key`) carries the cursor and no goal. OpenCode takes a profile switch (`server_pool` moves it to the new profile's
     /// server) but still never an account switch.
@@ -90,7 +90,7 @@ impl Core {
         }
         let requested = requested_profile(request.profile.as_ref(), request.profile_id.as_ref(), true)?;
         let account_changed = account_id != head.account_id || home != head.home;
-        // One live session per thread, and OpenCode's is shared by every thread of the project and runs under the server's own identity (§3.2): there is no
+        // One live session per thread, and OpenCode's is shared by every thread of the project and runs under the server's own identity: there is no
         // per-thread account to move. Its profile can move: that is a server key.
         if head.adapter == AgentAdapterId::Antigravity && account_changed {
             return Err(invalid_command("Antigravity uses the CLI login on this host.").into());
@@ -129,14 +129,14 @@ impl Core {
             queued_turn_count: runtime.queued_turns.borrow().len(),
             compacting: runtime.compacting.get(),
             background_live: self.liveness.liveness(&runtime.id).is_some(),
-            // Goals §5.5, in the summary's sense: only a goal continuing NOW blocks the switch. A stopped or errored session may switch (pausing a stopped
+            // In the summary's sense: only a goal continuing NOW blocks the switch. A stopped or errored session may switch (pausing a stopped
             // Codex session would itself resume it and start a goal turn) and `carry_goal` re-creates the goal on the new account; except one whose resume
             // mark is still pending (after a handover it may read `stopped` or `error`), which reads as continuing and is refused.
             goal_continuing: self.goal_continuing_now(runtime, &head, adapter.as_ref()),
-            // Goals §5.7: a held goal continues too, but it is paused already: the refusal names the hold, and the user's own `/goal pause` that takes it
+            // A held goal continues too, but it is paused already: the refusal names the hold, and the user's own `/goal pause` that takes it
             // back. One the host has just set going again (`goal_just_resumed`) is not held: it gets the pause advice.
             goal_held_for_update: self.goal_held(runtime, adapter.as_ref()),
-            // Spec 2026-11-14 §3–§4: the daemon's busy switch stopped the work (pausing a continuing goal) or found a held goal, whose marks this switch
+            // The daemon's busy switch stopped the work (pausing a continuing goal) or found a held goal, whose marks this switch
             // leaves on the head.
             busy_switch: request.busy_switch,
             goal_running: goal_active || self.goal_just_resumed(runtime, &head, adapter.as_ref()),
@@ -287,7 +287,7 @@ impl Core {
         let runtime = self.load_runtime(thread_id).await?;
         let head = self.head_of(&runtime);
         // The host settles pending requests, stops the provider child, prunes every checkpoint ref under the thread's prefix and removes the directory. A
-        // closed tab whose record is gone is gone (§6.1).
+        // closed tab whose record is gone is gone.
         let (core, on) = (self.clone(), runtime.clone());
         runtime.effects.run(move || async move { core.stop_session_internal(&on).await }).await?;
         if let Some(head) = head {

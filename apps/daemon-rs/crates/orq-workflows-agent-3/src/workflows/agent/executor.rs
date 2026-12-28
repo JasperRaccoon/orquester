@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/workflows/agent/executor.ts
 //!
-//! The agent block (spec §5.1–§5.5, §5.8).
+//! The agent block.
 //!
 //! One block = one resumable state machine. Every phase that has a side effect persists its `WaitingOn {kind:"agent", …}` FIRST (the command id
 //! minted and written before its POST), so a daemon restart at any point re-enters the right phase with the same ids (the host's receipts dedupe
 //! a re-posted command) and the same baseline. The phases are [`AgentPhase`]'s.
 //!
-//! The invariant (§5.4): a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
+//! The invariant: a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
 use super::loop_turn::{LoopSessionChoice, LoopSessionHost, LoopSessionInput, LoopTurnMode, choose_loop_session, loop_template, new_chat_note};
 use super::secret_text::{protect_secrets, reveal_secrets};
 use super::step_report::{block_reports, no_report_message, reminder_message, report_handle, report_output_fields, with_step_protocol};
@@ -60,7 +60,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// The agent block's output (spec §3.2).
+/// The agent block's output.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentBlockOutput {
@@ -76,7 +76,7 @@ pub struct AgentBlockOutput {
     /// `Some(true)` only when `text` was cut at the cap.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_truncated: Option<bool>,
-    /// The reported outcome id (a block with `outcomes`, spec 2026-11-10 §5.4).
+    /// The reported outcome id (a block with `outcomes`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
     /// The report's summary (a block with `outcomes` / `outputs`).
@@ -91,14 +91,14 @@ rt::string_enum! {
     /// Where the block is (`WaitingOn.phase`).
     #[derive(Default)]
     pub enum AgentPhase {
-        /// Choose the first candidate (§5.2) and render the prompt; no side effect yet.
+        /// Choose the first candidate and render the prompt; no side effect yet.
         #[default]
         Selecting = "selecting",
         /// `POST /api/sessions` for `next` (idempotent through the session's `owner`).
         Creating = "creating",
         /// `POST …/turn {commandId, input, interactionMode:"default"}` (baseline persisted with it).
         Sending = "sending",
-        /// The unattended watcher (§5.5) from the persisted baseline.
+        /// The unattended watcher from the persisted baseline.
         Watching = "watching",
         /// `POST …/answer | …/approval` for an open request, then back to watching.
         Answering = "answering",
@@ -106,7 +106,7 @@ rt::string_enum! {
         Interrupting = "interrupting",
         /// Until the session is idle (no turn, request, queued turn or background work).
         WaitingIdle = "waiting-idle",
-        /// Pick the next candidate (§5.4): same entry → switching; else handing-off.
+        /// Pick the next candidate: same entry → switching; else handing-off.
         FailingOver = "failing-over",
         /// `POST …/account {commandId, accountId}`, then the continue message.
         Switching = "switching",
@@ -146,7 +146,7 @@ pub struct AgentExecutorDeps {
     pub logger: Rc<dyn WorkflowLogger>,
 }
 
-/// Everything the block persists in `WaitingOn.state` (§5.8). One that does not deserialize (another `v`, an unknown phase, no start or
+/// Everything the block persists in `WaitingOn.state`. One that does not deserialize (another `v`, an unknown phase, no start or
 /// deadline, no chain, an unreadable baseline) is not one this version wrote; TS only casts the rest, so any other field may be missing, and an odd
 /// one costs only itself.
 ///
@@ -162,7 +162,7 @@ pub struct AgentBlockState {
     /// Wall clock: `maxMinutes` from the start, pushed out by every wait for a reset.
     pub deadline_at: String,
     /// The prompt after `{{…}}` (before `{variables}`). Like `prompt`, `pending_input` and `command_body.input`, it never holds a secret's value:
-    /// each is kept with the secret's marker (`protect_secrets`) and revealed only in the body POSTed (§5.7: this state lands in `run.json`).
+    /// each is kept with the secret's marker (`protect_secrets`) and revealed only in the body POSTed (this state lands in `run.json`).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
     /// The original rendered prompt, without the autonomy note (secrets as markers).
@@ -226,10 +226,10 @@ pub struct AgentBlockState {
     pub wait_started_at: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub wait_until: Option<String>,
-    /// The one reminder to call `report_step_result` was sent (spec 2026-11-10 §5.3). Absent = false.
+    /// The one reminder to call `report_step_result` was sent. Absent = false.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub reminder_sent: Option<bool>,
-    /// A later loop pass (spec 2026-11-10 §7.3, `ctx.loop`): how it talks to its agent, chosen once before anything is sent.
+    /// A later loop pass (`ctx.loop`): how it talks to its agent, chosen once before anything is sent.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub loop_mode: Option<LoopTurnMode>,
     /// Keys this build does not know, kept on a rewrite.
@@ -611,7 +611,7 @@ impl AgentBlockRun {
         self.continue_session(summary, chain, &format!("the session \"{from_node}\" created")).await
     }
 
-    /// A later loop pass with `session: "continue"` (§7.3): a follow-up turn in its previous pass's chat; `None` (recording why, when it could
+    /// A later loop pass with `session: "continue"`: a follow-up turn in its previous pass's chat; `None` (recording why, when it could
     /// not continue) for a new chat.
     async fn start_loop_continue(&mut self) -> Result<Option<Step>> {
         let ctx = self.ctx.clone();
@@ -905,7 +905,7 @@ impl AgentBlockRun {
         self.enter(AgentPhase::Watching).await
     }
 
-    /// §5.4 step 1: cool the account down, close its hop, and stop its work (persisted first).
+    /// Cool the account down, close its hop, and stop its work (persisted first).
     async fn on_account_failure(&mut self, failure: ActivityFailureReason) -> Result<Step> {
         let current = self.current()?;
         let (cooldown, reason, activity) = match failure.reason {
@@ -1100,7 +1100,7 @@ impl AgentBlockRun {
         };
         let original_prompt = self.st.prompt.clone().unwrap_or_default();
         let handoff = build_handoff_prompt(HandoffPromptInput {
-            // A new session: it learns the reporting protocol again (spec 2026-11-10 §5.3).
+            // A new session: it learns the reporting protocol again.
             original_prompt: &with_step_protocol(&original_prompt, &(&self.config).into()),
             previous_agent: &previous.agent,
             previous_reason: self.last_hop_reason(),
@@ -1143,7 +1143,7 @@ impl AgentBlockRun {
         let reports = block_reports(&(&self.config).into());
         let report = if reports { self.ctx.step_report() } else { None };
         if reports && report.is_none() {
-            // §5.3: one reminder turn in the same session (persisted with `sending`, before the post).
+            // One reminder turn in the same session (persisted with `sending`, before the post).
             if self.st.reminder_sent != Some(true) {
                 self.st.reminder_sent = Some(true);
                 self.ctx.update(NodeRunPatch { activity: Some("No report yet — reminding the agent".into()), ..Default::default() });
@@ -1214,7 +1214,7 @@ impl AgentBlockRun {
         None
     }
 
-    /// Every candidate is burnt (§5.4 step 5).
+    /// Every candidate is burnt.
     async fn exhausted(&mut self, decision: AccountSelectionDecision) -> Result<Step> {
         let detail = json!({ "hops": self.st.hops, "skipped": decision.skipped, "reason": decision.reason });
         let hops = if self.st.hops.is_empty() { String::new() } else { format!(" Hops: {}.", describe_hops(&self.st.hops)) };
@@ -1480,7 +1480,7 @@ fn model_option(option: &ProviderOptionSelection) -> AgentModelOption {
 
 // Reading what the agent said
 
-/// §5.1 step 5: the parent's final assistant text of the latest settled turn (re-emitted Claude copies dropped, the MCP's rule; commentary only
+/// The parent's final assistant text of the latest settled turn (re-emitted Claude copies dropped, the MCP's rule; commentary only
 /// when it is all there is), uncapped by the MCP's view cap and cut at `max_agent_text_bytes`. A settled turn with no text (a woken turn that only
 /// ran tools) falls back to the newest earlier one this block owns; never to a turn from before the block.
 fn final_text(snap: &ThreadSnapshotPayload, session_start_turn_id: Option<&str>) -> ClippedText {

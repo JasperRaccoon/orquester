@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/infra/stash.ts
 //!
-//! The stash (spec §4.4): where an item goes when it is turned off on an agent that has no native "off" for its kind (Claude hooks and
+//! The stash: where an item goes when it is turned off on an agent that has no native "off" for its kind (Claude hooks and
 //! commands, Grok hooks, OpenCode commands and plugin files). Off moves the item here exactly as it was; on moves it back, byte for byte.
 //!
 //! Layout: `<dir>/<agent>/<kind>/<encoded id>/`

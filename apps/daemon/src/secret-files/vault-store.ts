@@ -16,7 +16,7 @@ import {
 import { writeFileAtomic } from "../agent-hooks.ts";
 
 /**
- * The secret-files vault store (spec §3): `<appdir>/daemon/secret-files/`
+ * The secret-files vault store: `<appdir>/daemon/secret-files/`
  * (dir 0700) holding `vaults.json` (0600, a tolerant schema in
  * `packages/config`) and content blobs (0600) keyed by content sha256.
  *

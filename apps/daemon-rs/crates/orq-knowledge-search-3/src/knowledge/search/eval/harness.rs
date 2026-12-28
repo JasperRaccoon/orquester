@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/eval/harness.ts
 //!
-//! The retrieval evaluation harness (retrieval spec P0.4): the evaluation set in an in-memory store behind a real [`KnowledgeSearch`], recall@k and
+//! The retrieval evaluation harness: the evaluation set in an in-memory store behind a real [`KnowledgeSearch`], recall@k and
 //! MRR over its queries, and the calibration data the model's similarity thresholds are chosen from (`install/pins.rs`). Test support: never runs in
 //! the daemon.
 use super::super::search::{KnowledgeSearch, KnowledgeSearchOptions};

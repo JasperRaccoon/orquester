@@ -1,5 +1,5 @@
 /**
- * The workflow editor's state (workflows spec §7.2): per open workflow a
+ * The workflow editor's state: per open workflow a
  * draft definition, the selection, undo/redo, live validation, and autosave.
  *
  * **The draft is the editor's; the daemon's copy is the record.** Every edit

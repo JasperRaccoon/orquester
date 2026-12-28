@@ -1,5 +1,5 @@
 /**
- * Pure decisions behind Settings → Plugins → GPT Image (spec §5, §8): the account choices, the
+ * Pure decisions behind Settings → Plugins → GPT Image: the account choices, the
  * edited form and the partial update it saves, the folder check (UX only: the daemon enforces
  * containment), and whose quota the pane shows. No React import.
  */

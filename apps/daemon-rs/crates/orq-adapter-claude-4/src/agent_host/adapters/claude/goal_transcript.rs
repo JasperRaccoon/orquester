@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/goal-transcript.ts
 //!
-//! Claude adapter: the `goal_status` rows of the CLI's own transcript (goals §3.1, §6.1 items 4 and 5).
+//! Claude adapter: the `goal_status` rows of the CLI's own transcript.
 //!
 //! A goal that is met, judged impossible, or cleared by an unrecoverable error says NOTHING on stdout: only the transcript records it, as an
 //! `attachment` row of type `goal_status` (`goal.rs`, [`ClaudeGoalStatusRow`]). So the session reads that file: after every `result` while a
@@ -15,12 +15,12 @@
 //! the next read; a line longer than one whole read is skipped, because a `goal_status` row never is.
 //!
 //! Nothing here fails for a transcript that is not there: that answers `None`, and the session's debug line says so. Other I/O errors do fail,
-//! and the session logs them at debug level too (goals §6.1.4).
+//! and the session logs them at debug level too.
 use orq_adapter_claude_2::agent_host::adapters::claude::goal::{ClaudeGoalStatusRow, parse_goal_status_row};
 use rt::{Error, Result, buffer, fs, json, path};
 use std::cell::{Cell, RefCell};
 
-/// At most this many bytes per `read()` (goals §6.1.4).
+/// At most this many bytes per `read()`.
 const GOAL_TRANSCRIPT_READ_BYTES: usize = 1024 * 1024;
 
 /// The SDK's `sanitizePath` keeps a project dir name whole up to this length; past it the name is cut here and a hash follows,
@@ -160,7 +160,7 @@ impl ClaudeGoalTranscript {
         Ok(Some(ClaudeGoalTranscriptChunk { rows, more: scanned.more }))
     }
 
-    /// The whole transcript's LAST `goal_status` row, what `--resume`'s restore rule reads (goals §6.1.5), leaving the position at the end, so
+    /// The whole transcript's LAST `goal_status` row, what `--resume`'s restore rule reads, leaving the position at the end, so
     /// the next [`Self::read_new`] starts from the tail. `None` when there is no transcript.
     pub async fn read_last(&self, session_id: &str) -> Result<Option<ClaudeGoalTranscriptLast>> {
         let Some(target) = self.target(session_id).await else { return Ok(None) };
@@ -174,7 +174,7 @@ impl ClaudeGoalTranscript {
     }
 
     /// Jump to the end of the transcript: a goal set from here on is judged only by rows written after this point, never by a previous run of
-    /// the same condition (goals §6.1.4, "start at the set point"). `false` when there is no transcript yet: reading then starts from its
+    /// the same condition. `false` when there is no transcript yet: reading then starts from its
     /// first byte anyway.
     pub async fn mark_set_point(&self, session_id: &str) -> Result<bool> {
         let Some(target) = self.target(session_id).await else { return Ok(false) };
@@ -206,7 +206,7 @@ impl ClaudeGoalTranscript {
         placed
     }
 
-    /// "Else the tail" (goals §6.1.4): when nothing has placed the read position in this session's file yet (the resume scan failed or ran out
+    /// "Else the tail": when nothing has placed the read position in this session's file yet (the resume scan failed or ran out
     /// of time), start from its end rather than its first byte, where an earlier run of the same goal may have been met. A position already
     /// placed is kept, so a row written after the scan is never skipped.
     pub async fn anchor_at_tail(&self, session_id: &str) -> Result<bool> {

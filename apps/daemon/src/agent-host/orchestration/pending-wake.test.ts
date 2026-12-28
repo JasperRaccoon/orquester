@@ -9,7 +9,7 @@
  * tests replay that timeline on the host: the end is held as a pending wake
  * (reported on `/health`, on `meta.json`) until a turn starts; a host that
  * stops anyway leaves it, and the next host hands the agent the result once,
- * under the §3.3 continuation rules.
+ * under the continuation rules.
  */
 
 import assert from "node:assert/strict";

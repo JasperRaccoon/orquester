@@ -1,13 +1,13 @@
 /**
- * Agent host — the thread index's writer: domain events → rows (design
- * 2026-09-23 "thread index and lazy boot", §C "Maintenance").
+ * Agent host — the thread index's
+ * writer: domain events → rows.
  *
  * Per thread it keeps a tiny TURN fold (`applyTurnEvent`, the turn half of
  * the shared fold — so turn rows and their ordinals can never disagree with
  * what the host's own fold and `/revert` count) plus the byte range each
  * started turn owns in `events.ndjson`. Everything a batch changes is written
  * in ONE transaction together with the thread's cursor, so the rows are
- * always exactly "the log up to `threads.last_seq`" (invariant 4).
+ * always exactly "the log up to `threads.last_seq`".
  *
  * **Byte ranges tile the log.** A started turn owns everything from its
  * opening prompt up to the first event of the next started turn; the latest
@@ -107,7 +107,7 @@ const MAX_OPEN_STREAMS = 256;
 const MAX_LATE_REFERENCE_BYTES = 2 * 1024 * 1024;
 /**
  * Threads whose turn fold stays in memory. The index grows with the log ON
- * DISK (invariant 3): a quiet thread beyond this is dropped, least recently
+ * DISK: a quiet thread beyond this is dropped, least recently
  * used first, and reloaded from its rows on its next batch. A thread with
  * something in flight that exists nowhere else — a message mid-stream, a
  * turn not started yet — is never dropped by count (`isQuiescent`).
@@ -817,7 +817,7 @@ export function createThreadIndexer(input: {
   }
 
   /**
-   * §5.5 by turn ORDER: the turn fold keeps the first `turnCount` started
+   * By turn ORDER: the turn fold keeps the first `turnCount` started
    * turns, and every row from the first removed turn's first line on goes —
    * its turn rows, its text, its item positions, its markers — and so does
    * every surviving turn's range past that line (`clipAtCut`). User messages
@@ -1091,7 +1091,7 @@ export function createThreadIndexer(input: {
    * rule: the merged row keeps its first event's) — and every later one
    * advances `seq` and re-states `turn_id`, which the fold takes from the
    * latest line.
-   * Text follows the fold's rule (§5.1): a `streaming: true` row appends; a
+   * Text follows the fold's rule: a `streaming: true` row appends; a
    * `streaming: false` row with text replaces the body, with empty text keeps
    * it. A message streaming again after it finished continues from the text
    * already indexed for it, as the fold continues from the item.
@@ -1517,7 +1517,7 @@ function activityText(activity: Record<string, unknown>): string {
 }
 
 /**
- * A `goal.updated` row the timeline hides (goals §8.4: a `progress` tick). It
+ * A `goal.updated` row the timeline hides (a `progress` tick). It
  * reads "Goal progress" every time, so full-text indexing it only flooded the
  * palette's search; its position is still indexed, as every row's is. A goal
  * row whose payload does not parse is kept searchable, like any other row.

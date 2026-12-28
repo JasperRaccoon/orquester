@@ -1,4 +1,4 @@
-//! Thread creation and forks (§6.1; thread lineage, spec 2026-10-14 §6) (orchestrator.ts 4745–5442).
+//! Thread creation and forks (orchestrator.ts 4745–5442).
 use super::state::*;
 use super::*;
 use super::commit::ActivityInput;
@@ -53,7 +53,7 @@ impl Core {
             if thread_id.is_empty() {
                 return Err(invalid_command("threadId is required.").into());
             }
-            // Host updates (P2.3 R18): a retiring host takes no new thread (a repeat for one it still owns answers its head, as on any host).
+            // Host updates: a retiring host takes no new thread (a repeat for one it still owns answers its head, as on any host).
             if core.ownership.retiring() && core.ownership.is_foreign(&thread_id) {
                 return Err(host_retiring().into());
             }
@@ -82,7 +82,7 @@ impl Core {
 
         let mut resume_cursor = None;
         if let Some(resume) = &request.resume {
-            // E5: the conversation may already be open in another tab. Resuming it there too would advance one provider cursor from two processes, and
+            // The conversation may already be open in another tab. Resuming it there too would advance one provider cursor from two processes, and
             // what the user actually saw was a silent FRESH thread that remembered nothing. Refuse by name unless the adapter can fork it.
             let owner = self.owner_of_provider_thread(&resume.conversation_id).filter(|owner| *owner != thread_id);
             if let Some(owner) = owner {
@@ -103,7 +103,7 @@ impl Core {
                     Some(json!({ "threadId": thread_id, "ownerThreadId": owner }).into()),
                 );
             }
-            // §6.1: refused at creation rather than opening a fresh thread the user believes is their old one. The only route that answers this code.
+            // Refused at creation rather than opening a fresh thread the user believes is their old one. The only route that answers this code.
             if !is_usable_conversation_id(&resume.conversation_id) {
                 let refusal = AgentChatCommandError::new(
                     AgentChatErrorCode::InvalidCommand,
@@ -120,7 +120,7 @@ impl Core {
             runtime_mode,
             home,
             resume_cursor,
-            // A delegate's parent, as the daemon checked it (spec 2026-10-14 §6).
+            // A delegate's parent, as the daemon checked it.
             lineage: request.lineage.clone(),
             profile,
             after_create: None,
@@ -128,7 +128,7 @@ impl Core {
         self.create_thread_now(&runtime, &request.fields, input).await
     }
 
-    /// The create itself, once everything that can refuse has run (§6.1): the `thread.created` (+ a resume's `session-set`), the launch config, the
+    /// The create itself, once everything that can refuse has run: the `thread.created` (+ a resume's `session-set`), the launch config, the
     /// binding a resume seeds, and a resume's eager session start with its history replay. Shared by create and fork: a native fork IS a create-time
     /// resume of the forked conversation.
     pub(crate) async fn create_thread_now(
@@ -183,7 +183,7 @@ impl Core {
             after_create().await?;
         }
         if let Some(resume_cursor) = resume_cursor {
-            // §6.1 create-time resume: the binding is seeded here, not at the first session start, so a host that dies before the eager start still has the
+            // create-time resume: the binding is seeded here, not at the first session start, so a host that dies before the eager start still has the
             // cursor the tab was opened with.
             self.upsert_binding(
                 runtime,
@@ -203,7 +203,7 @@ impl Core {
         self.require_head(runtime)
     }
 
-    /// E2E R2-2: open a resumed tab's session NOW rather than on the first turn. History can only be read through a live provider session, so a lazy start
+    /// Open a resumed tab's session NOW rather than on the first turn. History can only be read through a live provider session, so a lazy start
     /// left a resumed tab blank until the user typed, and then replayed the old conversation UNDER the new prompt, because the `/turn` had already
     /// committed its message. Queued on `effects`, so it neither delays the create's answer nor races a later turn's session start.
     fn open_resumed_session(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
@@ -239,7 +239,7 @@ impl Core {
                 core.report_history_import(&opened, HistoryImportProgress { phase: HistoryImportPhase::Done, done: 0, total: Some(0) });
             }
         });
-        // Counted in flight like every effect (host updates P2.3 R19); `start_session` refuses a runtime this host has let go of meanwhile.
+        // Counted in flight like every effect (host updates); `start_session` refuses a runtime this host has let go of meanwhile.
         self.ownership.track(&runtime.id, settled).detach();
     }
 
@@ -255,7 +255,7 @@ impl Core {
             if thread_id.is_empty() || thread_id == parent_thread_id {
                 return Err(invalid_command("threadId is required and must name a new thread.").into());
             }
-            // Host updates (P2.3 R18): a fork creates a thread, which a retiring host does not; the child counts in flight for the whole fork (its runtime
+            // Host updates: a fork creates a thread, which a retiring host does not; the child counts in flight for the whole fork (its runtime
             // is headless while the provider forks).
             if core.ownership.retiring() && core.ownership.is_foreign(&thread_id) {
                 return Err(host_retiring().into());
@@ -329,7 +329,7 @@ impl Core {
         thread_id: &str,
     ) -> Result<ForkHostThreadResponse> {
         let Some(adapter_id) = (self.options.adapter_for_ref_id)(&request.ref_id) else { return Err(no_chat_adapter(&request.ref_id)) };
-        // Host updates (P2.3 R16): a parent a retiring host still serves is read in place, never folded into this host, never written, and the child is
+        // Host updates: a parent a retiring host still serves is read in place, never folded into this host, never written, and the child is
         // this host's own thread.
         let parent = if self.ownership.is_foreign(parent_thread_id) {
             self.build_runtime(parent_thread_id, true).await?
@@ -636,7 +636,7 @@ impl Core {
                 named.insert(attachment_id);
             }
         }
-        // An image row's image (design 2026-11-10 §9) when a retained turn's row shows it, or, no fold row naming it, when the parent's log names it as an
+        // An image row's image when a retained turn's row shows it, or, no fold row naming it, when the parent's log names it as an
         // image reference: a row the window dropped, so one of the oldest, which a fork keeps (as a page no row names). An image the log names only as a
         // message's attachment is a pasted upload, never copied.
         let named = Rc::new(named);

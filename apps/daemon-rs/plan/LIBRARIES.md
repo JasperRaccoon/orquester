@@ -251,7 +251,6 @@ Both crates are finished and committed: `onnx` in c61e7157, `transcribe` in 98be
 - The native library reads `TRANSCRIBE_BACKENDS` and `TRANSCRIBE_NO_MMAP` from the C environment, not `rt_core::env`.
 - The Rust `tokenizers` crate gave different ids on 3/81 (e5) and 2/81 (MiniLM) texts, so I ported the JS package instead.
 - For rt-js: Node 24 uses Unicode 17; `regress` tables are older and `unicode-normalization` is 18.
-- `scripts/commit` always includes the shared `Cargo.toml`, `Cargo.lock` and `plan/external-deps.toml`, so 98befdb6 may carry siblings' dependency edits.
 
 **Not covered (unused by the daemon)**
 - onnx: token decoding, non-CPU providers, external data, preallocated outputs, profiling.

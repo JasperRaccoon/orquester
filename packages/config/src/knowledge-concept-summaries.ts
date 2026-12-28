@@ -1,5 +1,5 @@
 // concept-summaries.json — neutral summaries an LLM wrote of concepts with several entries
-// (Knowledge Graph plugin, quality round 4: `apps/daemon/src/knowledge/search/concept-summaries.ts`).
+// (Knowledge Graph plugin: `apps/daemon/src/knowledge/search/concept-summaries.ts`).
 // One record per concept (`conceptId`, the graph's id after the merge overlay): every entry behind
 // it when it was written, with their content hashes (`members`; `hash` = a hash of them, so a
 // summary is written again only when its entries change), the entries the writer was shown
@@ -31,7 +31,7 @@ export const knowledgeConceptSummaryRecordSchema = z
     inputs: z.array(z.string().min(1)),
     /**
      * Of `inputs`, those an author's link put there rather than the graph: the entry of a Person
-     * the graph links as recommending the concept (quality round 5). Absent: none (an older build).
+     * the graph links as recommending the concept. Absent: none (an older build).
      */
     attributed: z.array(z.string().min(1)).optional(),
     text: z.string().min(1),

@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 136-160, 916-1060): background shells' output files, tailed (§4.5).
+//! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 136-160, 916-1060): background shells' output files, tailed.
 use super::ClaudeSession;
 use super::state::BackgroundShellTail;
 use orq_adapter_claude_3::agent_host::adapters::claude::normalize::BackgroundShellChange;
@@ -15,7 +15,7 @@ use std::rc::Rc;
 /// slow enough that a chatty command costs a handful of `stat`s a second.
 pub(super) const BACKGROUND_SHELL_TAIL_INTERVAL_MS: i64 = 750;
 
-/// A file read that has not answered in this long is treated as failed, like every other wait on a child (§3.1). A stuck FUSE/NFS mount must not
+/// A file read that has not answered in this long is treated as failed, like every other wait on a child. A stuck FUSE/NFS mount must not
 /// hold the message loop, which is what the final drain awaits.
 pub(super) const BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS: i64 = 5_000;
 

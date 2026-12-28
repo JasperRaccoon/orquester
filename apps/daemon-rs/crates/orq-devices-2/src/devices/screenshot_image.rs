@@ -1,6 +1,6 @@
-//! Port of apps/daemon/src/devices/screenshot-image.ts: screenshots for an MCP image block. Devices (devices spec §9): the PNG
-//! agent-device saves, kept as PNG when its base64 fits the cap, else re-encoded as JPEG and halved until it does. Desktops
-//! (desktop agents spec R1.8): a raw RGB capture, scaled (area average) to a long-edge bound, then the same PNG-else-JPEG fit.
+//! Port of apps/daemon/src/devices/screenshot-image.ts: screenshots for an MCP image block. Devices: the PNG
+//! agent-device saves, kept as PNG when its base64 fits the cap, else re-encoded as JPEG and halved until it does. Desktops:
+//! a raw RGB capture, scaled (area average) to a long-edge bound, then the same PNG-else-JPEG fit.
 //! Holds a small PNG decoder (8-bit, non-interlaced) and encoder, and a baseline JPEG encoder (4:4:4, the standard tables).
 //! Synchronous and CPU-bound: the daemon runs these in its image workers (`image_pool.rs`), never on the event loop.
 use bytes::Bytes;

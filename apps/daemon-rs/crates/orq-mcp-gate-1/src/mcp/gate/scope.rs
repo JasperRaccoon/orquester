@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/mcp/gate/scope.ts
 //!
-//! The facts the gate judges (unified MCP design 2026-10-15 §5.1, §5.2, §5.4), read through [`DaemonApi`] only: the class of every
+//! The facts the gate judges, read through [`DaemonApi`] only: the class of every
 //! target project (own / same workspace / other workspace), path classification (inside a project, else denied), own children
 //! (lineage parent = caller and `agent_created`), the workflow-owned trait (owner + lineage walk), and the project union a
-//! workflow's scope is (§4.1, D-25).
+//! workflow's scope is.
 use crate::mcp::gate::policy::{GateFacts, GateTarget, GateWorkspaceTarget, TargetClass};
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{SessionOwner, SessionSummary};
@@ -27,7 +27,7 @@ fn by_id(sessions: &[SessionSummary]) -> HashMap<&str, &SessionSummary> {
     sessions.iter().map(|session| (session.id.as_str(), session)).collect()
 }
 
-/// Whether `id` is the caller's own child: lineage parent = the caller AND `agent_created` (§13 c).
+/// Whether `id` is the caller's own child: lineage parent = the caller AND `agent_created`.
 fn is_own_child(caller_id: &str, sessions: &HashMap<&str, &SessionSummary>, id: &str) -> bool {
     let lineage = sessions.get(id).and_then(|session| session.lineage.as_ref());
     lineage.is_some_and(|lineage| lineage.parent_thread_id == caller_id && lineage.agent_created)
@@ -106,7 +106,7 @@ fn is_agent_made_link(lineage: &ThreadLineage) -> bool {
     lineage.agent_created || lineage.relation != ThreadLineageRelation::Fork
 }
 
-/// Whether a thread is workflow-owned (§5.4): its tab, or any lineage ancestor's, has `owner.kind === "workflow"`. The walk follows
+/// Whether a thread is workflow-owned: its tab, or any lineage ancestor's, has `owner.kind === "workflow"`. The walk follows
 /// open tabs' `lineage.parent_thread_id`.
 ///
 /// The inheritable marker comes first: a lineage stamped `workflow_owned: true` at creation (its creator was owned, or carried the

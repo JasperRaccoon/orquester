@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/peer.test.ts
 //!
-//! Every test drives the peer through an injected transport (no child process) and waits on events rather than sleeps (§9).
+//! Every test drives the peer through an injected transport (no child process) and waits on events rather than sleeps.
 use super::*;
 use rt::abort::AbortController;
 
@@ -325,7 +325,7 @@ async fn an_aborted_request_rejects_with_the_signals_reason() {
 
 /// a frame that is not JSON-RPC 2.0 is warned about but still dispatched
 ///
-/// Tolerant reader, strict writer (R4 #14): a vendor extension that omits the field must not take the session down, but it must not
+/// Tolerant reader, strict writer: a vendor extension that omits the field must not take the session down, but it must not
 /// pass unseen either.
 #[test]
 fn a_frame_that_is_not_json_rpc_2_is_warned_about_but_dispatched() {
@@ -343,7 +343,7 @@ fn a_frame_that_is_not_json_rpc_2_is_warned_about_but_dispatched() {
 
 /// an inbound request id that is not a string or a number is refused
 ///
-/// Q1 #32: the one place an untrusted field would otherwise reach the handlers typed-but-wrong and be echoed back verbatim.
+/// the one place an untrusted field would otherwise reach the handlers typed-but-wrong and be echoed back verbatim.
 #[rt::test]
 async fn an_inbound_request_id_of_another_type_is_refused() {
     let h = Harness::new();
@@ -362,7 +362,7 @@ async fn an_inbound_request_id_of_another_type_is_refused() {
 
 /// a re-emitted error keeps the peer's own message, undecorated
 ///
-/// R4 #15: the error's message carries the method and the data for a human; sending THAT back produced "boom: Invalid params (bad)"
+/// the error's message carries the method and the data for a human; sending THAT back produced "boom: Invalid params (bad)"
 /// plus a duplicate.
 #[rt::test]
 async fn a_re_emitted_error_keeps_the_peers_own_message() {

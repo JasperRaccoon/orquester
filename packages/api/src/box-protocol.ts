@@ -1,8 +1,8 @@
 /**
  * The wire protocol between the daemon and `orq-agent`, the program Orquester
- * runs in every box (spec 2026-10-19-ephemeral-ai-vms-design.md §5). Pure
- * types and small pure helpers: shared by the daemon (`apps/daemon/src/boxes`)
- * and `orq-agent` (`apps/box-agent`), so both sides compile against one source.
+ * runs in every box. Pure types and small pure helpers: shared by the daemon
+ * (`apps/daemon/src/boxes`) and `orq-agent` (`apps/box-agent`), so both sides
+ * compile against one source.
  *
  * ## Transport
  *
@@ -137,7 +137,7 @@ export interface BoxSysInfo {
 }
 
 /**
- * How host paths map to box paths (spec §8.6). POSIX boxes use the host's
+ * How host paths map to box paths. POSIX boxes use the host's
  * absolute paths unchanged. Windows boxes put them under a drive prefix:
  * host `/var/lib/orquester/x` → `C:\orq\var\lib\orquester\x`.
  */
@@ -224,19 +224,19 @@ export interface BoxDetachedProcInfo {
 }
 
 /**
- * Optional `orq-agent` features (tailnet machines spec 2026-11-22):
- * - `ssh-server` — the built-in SSH server (§4.3 Phase 2): it serves `ssh` channels, takes
+ * Optional `orq-agent` features:
+ * - `ssh-server` — the built-in SSH server: it serves `ssh` channels, takes
  *   `ssh.keys`, and `hello.sshHostKey` is its host key;
  * - `desktop-session` — Windows: the desktop-session helper is installed, so an `exec` with
- *   `session: "desktop"` runs in the interactive desktop session (§4.2.6);
- * - `wake-sender` — `net.wake` sends a Wake-on-LAN magic packet onto one of the box's own LANs (§4.8).
+ *   `session: "desktop"` runs in the interactive desktop session;
+ * - `wake-sender` — `net.wake` sends a Wake-on-LAN magic packet onto one of the box's own LANs.
  * Receivers ignore values they do not know.
  */
 export type BoxAgentCapability = "ssh-server" | "desktop-session" | "wake-sender";
 export const BOX_AGENT_CAPABILITIES: readonly BoxAgentCapability[] = ["ssh-server", "desktop-session", "wake-sender"];
 
 /**
- * One network interface for Wake-on-LAN (tailnet machines spec 2026-11-22 §4.8). `orq-agent` lists
+ * One network interface for Wake-on-LAN. `orq-agent` lists
  * interfaces with a hardware address that are up or wired (no loopback, no tunnels).
  */
 export interface BoxNic {
@@ -513,7 +513,7 @@ export interface BoxHostToBoxMethods {
 /** Core box → host methods. */
 export interface BoxBoxToHostMethods {
   /**
-   * An agent CLI in the box needs its access token (spec §7). Never returns a refresh token.
+   * An agent CLI in the box needs its access token. Never returns a refresh token.
    * `agent` is the CLI; `accountId` the managed account the session was launched with;
    * `rejectedAccessToken` the token the CLI was just refused with (renewed when still current).
    */

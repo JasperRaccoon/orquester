@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/remote/fs/images.ts
 //!
-//! Local image inlining for `html_render` / `html_preview` when the thread's project lives in a box (spec §8.9): the agent's page
+//! Local image inlining for `html_render` / `html_preview` when the thread's project lives in a box: the agent's page
 //! names images by the paths it sees in the box, so they are realpath'd, checked and read there, with the guarantees of the host
 //! reader (`html_render_publish.rs`): only a regular file whose realpath is inside the project, at most limit + 1 bytes, and proven
 //! afterwards to still be that file inside the project (the box reads by path, so a swap is caught after the read instead of by

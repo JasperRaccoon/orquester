@@ -1,5 +1,5 @@
 /**
- * The timeline with no app around it (embeddable chat design §5.6): a thread
+ * The timeline with no app around it: a thread
  * folded from its events and projected the way the app projects it (fold →
  * entries → rows) renders in `ChatTimeline` with no provider of any kind — no
  * `OrquesterProvider`, no chat host, no thread store — and shows its messages.

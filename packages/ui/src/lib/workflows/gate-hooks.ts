@@ -1,6 +1,6 @@
 /**
- * Automated workflows — the React side of the gates in `store.ts` (spec
- * 2026-11-10 §6.4): a run's gates, a workflow's waiting ones, and the
+ * Automated workflows — the React side of the gates in `store.ts`:
+ * a run's gates, a workflow's waiting ones, and the
  * "Needs you" rows with their count, loaded while connected and asked again
  * after a reconnect (the event stream has no replay).
  */

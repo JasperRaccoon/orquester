@@ -1,5 +1,5 @@
 /**
- * Pure row-formatting rules (spec §7.3).
+ * Pure row-formatting rules.
  *
  * Everything a row *decides* rather than *draws* lives here, so it can be
  * unit-tested without a DOM and without dragging the store, `react-markdown`
@@ -32,7 +32,7 @@ export function rowShellClass(row: AgentChatTimelineRow): string {
   switch (row.kind) {
     case "message":
       // An agent's launch prompt is a bubble whatever it says; a `/compact`
-      // submission renders as a marker, not a bubble (§4.6.5(b)).
+      // submission renders as a marker, not a bubble.
       if (agentPromptOf(row.message) !== null) return "pb-4";
       if (isCompactCommandMessage(row.message)) return "ac-text py-2";
       if (row.message.role === "user") return "pb-3 pt-7";
@@ -96,7 +96,7 @@ export function compactionLabel(
 }
 
 /**
- * The muted line under an ended goal's marker (goals §8.4):
+ * The muted line under an ended goal's marker:
  * `<rounds> rounds · <elapsed> · <tokens> tokens`, each part only when the
  * provider reported it, and nothing at all when it reported none. Only an
  * `achieved` or `failed` marker has one — a set or a check has cost nothing

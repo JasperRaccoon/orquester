@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/gates/decider-agent.ts
 //!
-//! Gates (spec 2026-11-10 §6.3): the reviewer agent. It runs on the agent block's own machinery: the agent executor, handed a
+//! Gates: the reviewer agent. It runs on the agent block's own machinery: the agent executor, handed a
 //! synthetic agent node built from the gate's decider (its chain, accounts, Agent Profile, unattended, `maxMinutes` = what is left of
 //! the agent phase) under the gate's own node id, so its chat's owner names the gate's node. The executor's agent wait is kept inside
 //! the gate's (`GateWait::agent`), so a restart resumes the reviewer exactly like an agent block. The one reminder is a follow-up turn
@@ -187,7 +187,7 @@ pub async fn run_reviewer(input: ReviewerRunInput) -> Result<NodeResult> {
         node: Rc::new(node),
         signal: input.signal.clone(),
         timeout_ms: max_minutes as f64 * 60_000.0,
-        // A gate a loop runs again (spec 2026-11-10 §7.3): its reviewer follows the loop's session option like an agent block of the reset
+        // A gate a loop runs again: its reviewer follows the loop's session option like an agent block of the reset
         // set, `continue` in its previous pass's chat (the gate block's recorded `session_id`), else a new chat with the previous pass's
         // decision. Not the reminder: that turn always goes into this pass's own chat.
         r#loop: ctx.r#loop.clone().filter(|_| input.mode == ReviewerMode::New),

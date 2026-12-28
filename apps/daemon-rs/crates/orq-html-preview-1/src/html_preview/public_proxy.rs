@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/html-preview/public-proxy.ts
 //!
-//! The preview browser's only way out (design 2026-10-14 §2.1): a SOCKS5 proxy on loopback that connects to public addresses only.
+//! The preview browser's only way out: a SOCKS5 proxy on loopback that connects to public addresses only.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/htmlRender/publicProxy.ts`, from Effect to plain Node.
 //!
@@ -9,7 +9,7 @@
 //! public address for the check and to a private one a moment later (DNS rebinding) still never reaches this machine or its networks. It carries bytes
 //! only: HTTP, TLS and WebSockets pass through unchanged.
 //!
-//! Limit (S-M3): "this machine" is the local ranges below plus the addresses its interfaces hold. A host whose public address is NOT on an interface (behind
+//! Limit: "this machine" is the local ranges below plus the addresses its interfaces hold. A host whose public address is NOT on an interface (behind
 //! NAT, or with a cloud provider's elastic/floating IP) is reachable by a preview through that public address like any public server: a page can reach the
 //! host's own public listeners (its reverse proxy, e.g. Caddy), and through them only what they serve without authentication (the daemon's routes behind it
 //! require the bearer). Such an operator who wants the public address refused too can firewall the host from itself, or keep previews off (no

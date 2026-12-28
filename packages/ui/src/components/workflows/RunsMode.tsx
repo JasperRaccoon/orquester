@@ -1,5 +1,5 @@
 /**
- * The editor tab's Runs mode (workflows spec §7.3, §7.4):
+ * The editor tab's Runs mode:
  *
  * - **Desktop:** the runs list (live, filterable, paged) on the left — folded
  *   to a rail that opens it over the run when the tab is narrow; the selected

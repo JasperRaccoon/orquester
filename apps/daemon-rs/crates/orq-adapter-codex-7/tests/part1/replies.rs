@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/agent-chat/replies.test.ts
 //!
-//! Reply subscriptions (unified MCP design 2026-10-15 §8.3, §8.4, §13 d–e), service level (§14.2.6): turn and steer binding by command id,
-//! persisted-before-post, the waiter/router CAS in both orders, needs-input keeping notify, restart conversion, receipt-deduped re-posts, boot
-//! reconciliation (exactly once; claimed ones resumed), the empty-reply text, notices, hops.
+//! Reply subscriptions, service level: turn and steer binding by command id, persisted-before-post, the
+//! waiter/router CAS in both orders, needs-input keeping notify, restart conversion, receipt-deduped
+//! re-posts, boot reconciliation (exactly once; claimed ones resumed), the empty-reply text, notices, hops.
 //!
 //! The fake host behind the daemon's own routes and the world over it are in `replies_host.rs`.
 use crate::replies_host::{
@@ -305,7 +305,7 @@ async fn a_wait_that_would_close_a_cycle_is_refused_and_only_the_requester_may_w
 
 // reply subscriptions: notices
 
-/// an empty final reply delivers the §13 d text; a waiter gets emptyReply and no reply
+/// an empty final reply delivers the d text; a waiter gets emptyReply and no reply
 #[rt::test]
 async fn an_empty_final_reply_delivers_its_text_and_a_waiter_gets_empty_reply() {
     let w = fresh().await;
@@ -468,7 +468,7 @@ async fn caps_pending_subscriptions_honours_an_idempotency_key_and_refuses_anoth
     w.stop().await;
 }
 
-// reply subscriptions: restart (§13 e)
+// reply subscriptions: restart
 
 /// waiting becomes notify on load; a turn that settled while down is delivered exactly once
 #[rt::test]
@@ -544,7 +544,7 @@ async fn a_subscription_whose_message_never_reached_the_queue_is_dropped_at_boot
     w.stop().await;
 }
 
-// fix round 1: released waiters
+// released waiters
 
 /// a released waiter is never handed the reply: it is delivered as a message instead
 #[rt::test]
@@ -683,7 +683,7 @@ fn unavailable() -> DaemonResponse {
     DaemonResponse { status: 503, body: Value::Null }
 }
 
-// fix round 1: crash windows and duplicates
+// crash windows and duplicates
 
 /// the claim and its delivery record are one write: on disk together before the reply is posted
 #[rt::test]
@@ -744,7 +744,7 @@ async fn a_wait_that_would_close_a_cycle_is_refused_at_subscribe() {
     w.stop().await;
 }
 
-// fix round 1: late waiters, lost turns, quiet events
+// late waiters, lost turns, quiet events
 
 /// a reply that settled before the waiter attached is returned to it (taken back from the queue), not delivered
 #[rt::test]
@@ -840,7 +840,7 @@ async fn a_sessions_event_that_moves_nothing_reads_no_thread() {
     w.stop().await;
 }
 
-// fix round 1: exchanges
+// exchanges
 
 /// merge-back causedBy must name the merging session
 #[rt::test]
@@ -893,7 +893,7 @@ async fn a_delivery_queued_behind_a_question_keeps_its_caused_by() {
     w.stop().await;
 }
 
-// fix round 2
+// more cases
 
 /// a bound turn that left the snapshot's window is looked up in the history, not declared lost
 #[rt::test]
@@ -994,7 +994,7 @@ async fn a_take_back_whose_queue_write_fails_leaves_the_reply_queued() {
     w.stop().await;
 }
 
-// fix round 3
+// more cases
 
 /// A settled turn of the target's own at a given time (the window's turns carry real times).
 fn old_turn(host: &Host, turn_id: &str, requested_at: &str) {
@@ -1070,7 +1070,7 @@ async fn expiry_drops_the_still_queued_message() {
     w.stop().await;
 }
 
-// Task 8 fix round 1: the release tombstone
+// the release tombstone
 
 /// a release before the waiter attached: the late wait answers notify at once, and the reply is a message — never claimed-by-waiter
 #[rt::test]
@@ -1147,7 +1147,7 @@ async fn a_reply_taken_back_for_a_late_waiter_then_released_is_put_back() {
     let id = w.subscribe("tgt", request("wait")).await.subscription_id;
     w.host.settle("tgt", "Taken back.");
     w.idle().await;
-    // The requester is busy: the reply waits in its queue; a late waiter takes it back (D-4).
+    // The requester is busy: the reply waits in its queue; a late waiter takes it back.
     assert_eq!(w.wait(&id, 60).await["outcome"], "replied");
     assert_eq!(queued_replies(&w), 0);
     w.release(&id).await;
@@ -1159,7 +1159,7 @@ async fn a_reply_taken_back_for_a_late_waiter_then_released_is_put_back() {
     w.stop().await;
 }
 
-// Task 8 fix round 2: re-delivery after a release
+// re-delivery after a release
 
 /// the tombstone and the re-delivery are one write: a crash before the hand is delivered once by the restarted router
 #[rt::test]
@@ -1275,7 +1275,7 @@ async fn a_host_resending_the_same_call_gets_the_reply_again() {
     w.stop().await;
 }
 
-// Task 8 follow-up: re-delivery edges
+// re-delivery edges
 
 /// a release that lands while a re-sent call's answer is read: that call answers notify, and one message goes out
 #[rt::test]
@@ -1345,7 +1345,7 @@ async fn after_a_restart_a_resent_calls_lost_result_still_delivers_exactly_once(
     again.stop().await;
 }
 
-// final fix wave: re-delivery reads and closed targets
+// re-delivery reads and closed targets
 
 /// a look skipped while the history lookup backs off is no failed read: only lookups that ran count toward giving up
 #[rt::test]
@@ -1424,7 +1424,7 @@ async fn a_target_closed_after_replying_is_never_said_closed_before_replying() {
     again.stop().await;
 }
 
-// final fix wave follow-up: deferred releases and closed-after-reply answers
+// deferred releases and closed-after-reply answers
 
 /// a release that lands while the history lookup backs off is saved: after a restart the reply is re-delivered exactly once
 #[rt::test]

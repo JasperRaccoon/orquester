@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/orchestration/v1-residual.test.ts
 //!
-//! V1 verification residuals owned by W1, plus E2E round 2's R2-2.
+//! What the first round of fixes left over in the orchestrator.
 //!
-//! Every case here pins a behaviour the fix wave *claimed* and the verification found missing, so each one must fail against the pre-fix code, not
-//! merely exercise the neighbourhood of the fix (FIX-WAVE §2).
+//! Every case here pins a behaviour a first fix *claimed* and did not have, so each one must fail against the pre-fix code, not
+//! merely exercise the neighbourhood of the fix.
 use crate::common::*;
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::is_agent_chat_command_error;
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::ThreadSubscription;
@@ -26,9 +26,9 @@ fn rendered(host: &TestHost, thread_id: &str) -> Vec<String> {
     messages(&log(host, thread_id)).iter().map(|row| format!("{}: {}", row.role.as_str(), row.text)).collect()
 }
 
-// R4-6: the OpenCode pool key
+// the OpenCode pool key
 
-/// R4-6: the production start passes the PROJECT, not just the cwd > hands the project root to the adapter, so the pool keys on it
+/// the production start passes the PROJECT, not just the cwd > hands the project root to the adapter, so the pool keys on it
 #[rt::test]
 async fn hands_the_project_root_to_the_adapter_so_the_pool_keys_on_it() {
     let host = create_test_host(Default::default());
@@ -43,7 +43,7 @@ async fn hands_the_project_root_to_the_adapter_so_the_pool_keys_on_it() {
     host.stop().await.unwrap();
 }
 
-// R5-1: §6.3 replay is a read, so it slims
+// replay is a read, so it slims
 
 const HUGE: usize = 32_768;
 
@@ -61,7 +61,7 @@ fn translate_big_tool_row(event: &RuntimeEvent) -> Vec<DomainEvent> {
     vec![activity_event(&format!("d-{}", event["eventId"].as_str().unwrap()), event["threadId"].as_str().unwrap(), at, row)]
 }
 
-/// R5-1: a reconnect replay is slimmed like every other read > does not ship the full persisted tool payload on the replay branch
+/// a reconnect replay is slimmed like every other read > does not ship the full persisted tool payload on the replay branch
 #[rt::test]
 async fn does_not_ship_the_full_persisted_tool_payload_on_the_replay_branch() {
     let host = create_test_host(Default::default());
@@ -85,7 +85,7 @@ async fn does_not_ship_the_full_persisted_tool_payload_on_the_replay_branch() {
     assert_eq!(appended.len(), 1, "the oversized row is on disk in full");
     assert!(rt::json::stringify(&to_value(&appended)).len() > HUGE);
 
-    // The §6.3 replay branch: what a reconnecting stream and `GET …/thread?after=` both take. It shipped the row verbatim, `truncated` unset, so the
+    // The replay branch: what a reconnecting stream and `GET …/thread?after=` both take. It shipped the row verbatim, `truncated` unset, so the
     // client could never offer "load full output" for it.
     let read = host.orchestrator.read_thread(&thread_id, Some(before), Default::default()).await.unwrap();
     let ThreadReadResponse::Events { events: replayed, .. } = read else { panic!("the range is small enough to replay") };
@@ -96,9 +96,9 @@ async fn does_not_ship_the_full_persisted_tool_payload_on_the_replay_branch() {
     host.stop().await.unwrap();
 }
 
-// R2-7: the refusal must precede the commit
+// the refusal must precede the commit
 
-/// R2-7: a blocked provider command is refused before it is committed > refuses Grok's /always-approve with 400 and appends nothing
+/// a blocked provider command is refused before it is committed > refuses Grok's /always-approve with 400 and appends nothing
 #[rt::test]
 async fn refuses_groks_always_approve_with_400_and_appends_nothing() {
     let host = create_test_host(TestHostOptions { adapters: adapters(&[&scripted(AgentAdapterId::Grok)]), ..Default::default() });
@@ -119,7 +119,7 @@ async fn refuses_groks_always_approve_with_400_and_appends_nothing() {
     host.stop().await.unwrap();
 }
 
-/// R2-7: a blocked provider command is refused before it is committed > leaves the same text alone on another provider
+/// a blocked provider command is refused before it is committed > leaves the same text alone on another provider
 #[rt::test]
 async fn leaves_the_same_text_alone_on_another_provider() {
     let host = create_test_host(Default::default());
@@ -130,7 +130,7 @@ async fn leaves_the_same_text_alone_on_another_provider() {
     host.stop().await.unwrap();
 }
 
-// E2E round 2, R2-2: history lands eagerly, and in the right order
+// history lands eagerly, and in the right order
 
 fn old_turn(id: &str, question: &str, answer: &str) -> Value {
     json!({ "id": id, "items": [{ "role": "user", "text": question }, { "role": "assistant", "text": answer }] })
@@ -206,7 +206,7 @@ fn resuming(conversation_id: &str) -> TestThreadInput {
     TestThreadInput { resume: serde_json::from_value(json!({ "home": "account", "conversationId": conversation_id })).unwrap(), ..Default::default() }
 }
 
-/// E2E R2-2: a resumed tab fills itself, above the new prompt > projects history on CREATE, without waiting for a turn
+/// a resumed tab fills itself, above the new prompt > projects history on CREATE, without waiting for a turn
 #[rt::test]
 async fn projects_history_on_create_without_waiting_for_a_turn() {
     let host = resuming_host(resumed(), |snapshot| history_events(snapshot, "2000-01-01T00:00:00.000Z"));
@@ -223,7 +223,7 @@ async fn projects_history_on_create_without_waiting_for_a_turn() {
     host.stop().await.unwrap();
 }
 
-/// E2E R2-2: a resumed tab fills itself, above the new prompt > orders the old conversation ABOVE the new prompt
+/// a resumed tab fills itself, above the new prompt > orders the old conversation ABOVE the new prompt
 #[rt::test]
 async fn orders_the_old_conversation_above_the_new_prompt() {
     let host = resuming_host(resumed(), |snapshot| {
@@ -252,7 +252,7 @@ async fn orders_the_old_conversation_above_the_new_prompt() {
     host.stop().await.unwrap();
 }
 
-/// E2E R2-2: a resumed tab fills itself, above the new prompt > imports a long history and tells the tab how far it is
+/// a resumed tab fills itself, above the new prompt > imports a long history and tells the tab how far it is
 #[rt::test]
 async fn imports_a_long_history_and_tells_the_tab_how_far_it_is() {
     // Four runtime events per turn: just over the 500-event import chunk.

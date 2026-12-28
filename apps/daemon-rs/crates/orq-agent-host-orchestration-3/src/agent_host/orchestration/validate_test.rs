@@ -72,7 +72,7 @@ fn keeps_the_unknown_arm_still_bounded() {
     rejects(attachments(json!([{ "type": "future", "id": "a", "name": "x", "sizeBytes": 50 * 1024 * 1024 + 1 }])));
 }
 
-/// "strips a client-supplied path: a command's ref is a reference and nothing else (§6.3)"
+/// "strips a client-supplied path: a command's ref is a reference and nothing else "
 #[test]
 fn strips_a_client_supplied_path() {
     let file = attachments(json!([{ "type": "file", "id": "a", "name": "q3.xlsx", "sizeBytes": 10, "path": "/etc/passwd" }])).unwrap();

@@ -1,5 +1,5 @@
 /**
- * "New desktop…" / "Open app in desktop" (spec §10.2): a command line with
+ * "New desktop…" / "Open app in desktop": a command line with
  * suggestions (.desktop entries, project executables, recent launches), a
  * working directory, env rows and a target — a new desktop, or one of the
  * project's running desktops. Mounted once; opens from the store's

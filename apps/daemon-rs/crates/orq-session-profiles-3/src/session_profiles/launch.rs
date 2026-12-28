@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/launch.ts
 //!
-//! Agent Profiles, the launch side (spec 2026-10-18 §6, §7 "One seam"): what a chat launch adds to its account's launch environment once its
+//! Agent Profiles, the launch side: what a chat launch adds to its account's launch environment once its
 //! profile is prepared.
 //!
 //! - One contributor per agent, each turning the prepared directory's manifest section into env / unset / home / keyed-server fields (Codex:
@@ -66,7 +66,7 @@ pub struct ProfileLaunchContribution {
     pub env: Option<Env>,
     /// Removed from the child's env after everything else is layered (and from `env` here).
     pub unset_env: Option<Vec<String>>,
-    /// The thread's `homePath` (the resume identity's home, spec §7). Absent: whatever the agent's home variable names after `env` is applied,
+    /// The thread's `homePath` (the resume identity's home). Absent: whatever the agent's home variable names after `env` is applied,
     /// so a contributor that points `CODEX_HOME` at the prepared home moves `homePath` with it.
     pub home_path: Option<String>,
     /// The keyed provider server (OpenCode, `HostThreadServerPool`). Absent: the account's.
@@ -231,7 +231,7 @@ fn home_variable(agent: SessionProfileAgentId) -> &'static str {
     })
 }
 
-/// The user-facing notice of a deleted profile's fallback (spec §5.6).
+/// The user-facing notice of a deleted profile's fallback.
 pub fn deleted_profile_notice(name: Option<&str>) -> String {
     match name {
         Some(name) if !name.is_empty() => format!("Agent Profile \"{name}\" was deleted; this chat now uses Global."),
@@ -248,8 +248,8 @@ pub trait SessionProfileNamesSource {
     fn events(&self) -> SessionProfileServiceEvents;
 }
 
-/// Follows which profiles exist now ([`live_ids`](Self::live_ids)): what workflow validation checks an agent block's `profileId` against
-/// (§5.5), synchronously. Shared as the `Rc` [`new`](Self::new) answers.
+/// Follows which profiles exist now ([`live_ids`](Self::live_ids)): what workflow validation checks an agent block's `profileId` against,
+/// synchronously. Shared as the `Rc` [`new`](Self::new) answers.
 #[derive(Debug, Default)]
 pub struct SessionProfileNames {
     /// Created or changed since tracking began (live unless deleted after).
