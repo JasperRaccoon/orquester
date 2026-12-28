@@ -170,6 +170,49 @@ async fn a_graph_whose_record_is_lost_or_unreadable_comes_back_private() {
     assert_eq!(read(&entry).await, "x");
 }
 
+/// an empty graph whose record is unreadable is not removed, and comes back private with a notice
+#[rt::test]
+async fn an_empty_graph_whose_record_is_unreadable_is_not_removed() {
+    let home = temp_dir("kg-graphs-");
+    let appdir = home.path();
+    let request = CreateKnowledgeGraphRequest { description: Some("Company documents".to_owned()), global_chats: Some(true), ..named("Legal") };
+    let legal = open(appdir).await.create(request).await.unwrap();
+    write_file(&knowledge_graph_record_path(&legal.dir), r#"{"version":2,"name":"Legal"}"#).await.unwrap();
+
+    let registry = open(appdir).await;
+    let list: Vec<_> = registry.list().into_iter().map(|graph| (graph.info.name, graph.info.global_chats)).collect();
+    assert_eq!(list, [("Main".to_owned(), true), (legal.info.id, false)]);
+    assert_eq!(registry.notices().len(), 1);
+    assert!(names(&legal.dir).await.iter().any(|name| name.starts_with("graph.json.corrupt-")), "the record is kept beside the new one");
+}
+
+/// an empty private root graph comes back private with a notice when its record is unreadable, or lost with no other graph left
+#[rt::test]
+async fn an_empty_private_root_graph_comes_back_private() {
+    for (unreadable, beside) in [(true, vec![]), (true, vec!["Legal"]), (false, vec![])] {
+        let home = temp_dir("kg-graphs-");
+        let appdir = home.path();
+        let first = open(appdir).await;
+        for name in &beside {
+            first.create(named(name)).await.unwrap();
+        }
+        let private = UpdateKnowledgeGraphRequest { global_chats: Some(false), ..Default::default() };
+        first.update(KNOWLEDGE_ROOT_GRAPH_ID, private).await.unwrap();
+        let record = knowledge_graph_record_path(&knowledge_graph_plugin_dir(appdir));
+        if unreadable {
+            write_file(&record, "{ not json").await.unwrap();
+        } else {
+            rm(&record, RmOptions::default()).await.unwrap();
+        }
+
+        let registry = open(appdir).await;
+        let list: Vec<_> = registry.list().into_iter().map(|graph| (graph.info.name, graph.info.global_chats)).collect();
+        let expected: Vec<_> = ["Main"].into_iter().chain(beside).map(|name| (name.to_owned(), false)).collect();
+        assert_eq!(list, expected);
+        assert_eq!(registry.notices().len(), 1);
+    }
+}
+
 /// deleting a graph removes that graph only; the root graph's own files go without the runtime or the other graphs; the last graph stays
 #[rt::test]
 async fn deleting_a_graph_removes_that_graph_only() {
@@ -181,7 +224,9 @@ async fn deleting_a_graph_removes_that_graph_only() {
     let legal_entry = join(&[&legal.dir, "entries", "ke_bbbbbbbbbbbb.md"]);
     put(&legal_entry, "x").await;
 
-    // The root graph goes: its entries, collections and state, never runtime/ or graphs/.
+    put(&join(&[&knowledge_graph_plugin_dir(appdir), "origin.json"]), "{}").await;
+
+    // The root graph goes: its entries, collections, state and baseline, never runtime/ or graphs/.
     assert!(registry.remove(KNOWLEDGE_ROOT_GRAPH_ID).await.unwrap());
     registry.remove_files(KNOWLEDGE_ROOT_GRAPH_ID).await.unwrap();
     assert!(!exists(&entry).await);
@@ -468,19 +513,25 @@ async fn an_update_the_daemon_did_not_finish() {
     assert!(again.notices().is_empty());
 }
 
-/// deleting the root graph removes its baseline with its other own files
+/// deleting a copy removes what an update of it left aside: the next start does not bring it back
 #[rt::test]
-async fn deleting_the_root_graph_removes_its_baseline() {
+async fn deleting_a_copy_removes_what_an_update_of_it_left_aside() {
     let home = temp_dir("kg-graphs-");
     let appdir = home.path();
-    legacy_base(appdir).await;
     let registry = open(appdir).await;
-    registry.create(named("Legal")).await.unwrap();
-    let plugin_dir = knowledge_graph_plugin_dir(appdir);
-    write_file(&join(&[&plugin_dir, "origin.json"]), "{}").await.unwrap();
-    registry.remove(KNOWLEDGE_ROOT_GRAPH_ID).await.unwrap();
-    registry.remove_files(KNOWLEDGE_ROOT_GRAPH_ID).await.unwrap();
-    assert_eq!(names(&plugin_dir).await, ["graphs", "runtime"]);
+    let dir = unpacked_import(appdir, "one").await;
+    let copy = registry.adopt_imported(&dir, unpacked("Copy", "", "", KnowledgeGraphPrompts::Neutral), None).await.unwrap();
+    let graphs_dir = knowledge_graphs_dir(appdir);
+    // The replaced directory could not be removed when the update was applied.
+    let replaced = join(&[&graphs_dir, &format!(".replaced-{}-1000", copy.info.id)]);
+    for file in ["graph.json", "entries/ke_bbbbbbbbbbbb.md"] {
+        put(&join(&[&replaced, file]), &read(&join(&[&copy.dir, file])).await).await;
+    }
+    registry.remove(&copy.info.id).await.unwrap();
+    registry.remove_files(&copy.info.id).await.unwrap();
+
+    assert_eq!(graph_names(open(appdir).await.as_ref()), ["Main"]);
+    assert!(names(&graphs_dir).await.is_empty());
 }
 
 /// an update whose swap and way back both failed: the place a store opened without a record gives way to the copy moved aside

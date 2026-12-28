@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -109,6 +109,32 @@ test("a graph whose record is lost or unreadable is still a graph, and comes bac
   assert.equal(await readFile(join(legal.dir, "entries", "ke_bbbbbbbbbbbb.md"), "utf8"), "x");
 });
 
+test("an empty graph whose record is unreadable is not removed, and comes back private with a notice", async (t) => {
+  const appdir = await appdirOf(t);
+  const legal = await (await open(appdir)).create({ name: "Legal", description: "Company documents", globalChats: true });
+  await writeFile(knowledgeGraphRecordPath(legal.dir), JSON.stringify({ version: 2, name: "Legal" }));
+
+  const registry = await open(appdir);
+  assert.deepEqual(registry.list().map((graph) => [graph.info.name, graph.info.globalChats]), [["Main", true], [legal.info.id, false]]);
+  assert.equal(registry.notices().length, 1);
+  assert.ok((await readdir(legal.dir)).some((name) => name.startsWith("graph.json.corrupt-")), "the record is kept beside the new one");
+});
+
+test("an empty private root graph comes back private with a notice when its record is unreadable, or lost with no other graph left", async (t) => {
+  const unreadable = (path: string) => writeFile(path, "{ not json");
+  for (const { damage, beside } of [{ damage: unreadable, beside: [] }, { damage: unreadable, beside: ["Legal"] }, { damage: rm, beside: [] }]) {
+    const appdir = await appdirOf(t);
+    const first = await open(appdir);
+    for (const name of beside) await first.create({ name });
+    await first.update(KNOWLEDGE_ROOT_GRAPH_ID, { globalChats: false });
+    await damage(knowledgeGraphRecordPath(knowledgeGraphPluginDir(appdir)));
+
+    const registry = await open(appdir);
+    assert.deepEqual(registry.list().map((graph) => [graph.info.name, graph.info.globalChats]), ["Main", ...beside].map((name) => [name, false]));
+    assert.equal(registry.notices().length, 1);
+  }
+});
+
 test("deleting a graph removes that graph only; the root graph's own files go without the runtime or the other graphs; the last graph stays", async (t) => {
   const appdir = await appdirOf(t);
   const { entry, runtime } = await legacyBase(appdir);
@@ -117,7 +143,9 @@ test("deleting a graph removes that graph only; the root graph's own files go wi
   await mkdir(join(legal.dir, "entries"), { recursive: true });
   await writeFile(join(legal.dir, "entries", "ke_bbbbbbbbbbbb.md"), "x");
 
-  // The root graph goes: its entries, collections and state, never runtime/ or graphs/.
+  await writeFile(join(knowledgeGraphPluginDir(appdir), "origin.json"), "{}");
+
+  // The root graph goes: its entries, collections, state and baseline, never runtime/ or graphs/.
   assert.equal(await registry.remove(KNOWLEDGE_ROOT_GRAPH_ID), true);
   await registry.removeFiles(KNOWLEDGE_ROOT_GRAPH_ID);
   assert.equal(await exists(entry), false);
@@ -360,15 +388,18 @@ test("an update the daemon did not finish: a copy moved aside with no graph in i
   assert.deepEqual(again.notices(), []);
 });
 
-test("deleting the root graph removes its baseline with its other own files", async (t) => {
+test("deleting a copy removes what an update of it left aside: the next start does not bring it back", async (t) => {
   const appdir = await appdirOf(t);
-  await legacyBase(appdir);
   const registry = await open(appdir);
-  await registry.create({ name: "Legal" });
-  await writeFile(join(knowledgeGraphPluginDir(appdir), "origin.json"), "{}");
-  await registry.remove(KNOWLEDGE_ROOT_GRAPH_ID);
-  await registry.removeFiles(KNOWLEDGE_ROOT_GRAPH_ID);
-  assert.deepEqual((await readdir(knowledgeGraphPluginDir(appdir))).sort(), ["graphs", "runtime"]);
+  const copy = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Copy", description: "", subject: "", prompts: "neutral" });
+  const graphsDir = knowledgeGraphsDir(appdir);
+  // The replaced directory could not be removed when the update was applied.
+  await cp(copy.dir, join(graphsDir, `.replaced-${copy.info.id}-1000`), { recursive: true });
+  await registry.remove(copy.info.id);
+  await registry.removeFiles(copy.info.id);
+
+  assert.deepEqual((await open(appdir)).list().map((graph) => graph.info.name), ["Main"]);
+  assert.deepEqual(await readdir(graphsDir), []);
 });
 
 test("an update whose swap and way back both failed: the place a store opened without a record gives way to the copy moved aside", async (t) => {

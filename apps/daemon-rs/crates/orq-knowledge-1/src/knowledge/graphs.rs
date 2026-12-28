@@ -10,11 +10,12 @@
 //! - First start of a build with graphs (no `graphs/` directory yet): `graphs/` is created and the root record written, named "Main" and open to chats
 //!   without a profile, exactly as the single knowledge base behaved.
 //! - A graph whose record is missing or unreadable is still a graph, and comes back **private** (it fails closed): a directory under `graphs/` named like
-//!   a graph id, named after its id; the plugin directory when it holds entries or collections. An unreadable record is moved aside, never written over.
+//!   a graph id, named after its id; the plugin directory when it holds entries or collections, had an unreadable record, or no other graph is left. An
+//!   unreadable record is moved aside, never written over. A directory with no record at all and nothing saved is no graph.
 //!   [`KnowledgeGraphRegistry::notices`] says what happened.
 //! - Deleting a graph is permanent. Its record is marked first (`deletedAt`), and a graph in `graphs/` is moved aside in one step (`graphs/.deleted-…`)
-//!   before its files go, so a daemon that stops half-way finishes the deletion at its next start instead of bringing the graph back. Deleting the root
-//!   graph removes only that graph's own files (never `runtime/` or `graphs/`), its record last.
+//!   before its files go, so a daemon that stops half-way finishes the deletion at its next start instead of bringing the graph back. What an update of
+//!   it left aside goes first. Deleting the root graph removes only that graph's own files (never `runtime/` or `graphs/`), its record last.
 //! - At least one graph always exists; at most `KNOWLEDGE_GRAPHS_MAX`.
 //! - A graph made from a graph file (`transfer/graph_file.rs`) is unpacked in `graphs/.transfer-…`, which is never read as a graph, and becomes one in a
 //!   single rename ([`KnowledgeGraphRegistry::adopt_imported`]). What an import or export that did not finish left there is removed at the next start.
@@ -112,10 +113,11 @@ pub struct KnowledgeGraphReplacePatch {
     pub source_lineage_id: Option<String>,
 }
 
-/// What a graph directory's record says. `None`: none this build can read.
+/// What a graph directory's record says. `Unreadable`: this build cannot read it, and it was moved aside.
 enum RecordRead {
     Record(Box<KnowledgeGraphRecordConfig>),
     Deleted,
+    Unreadable,
     None,
 }
 
@@ -408,12 +410,7 @@ impl KnowledgeGraphRegistry {
             }
             registry.records.borrow_mut().insert(id.clone(), next);
             registry.notice_list.borrow_mut().clear();
-            if let Err(error) = remove_tree(&aside).await {
-                registry.logger.warn(&format!(
-                    "knowledge: the replaced directory of a graph could not be removed ({}); it goes at the next start",
-                    error.message()
-                ));
-            }
+            registry.discard(&aside).await;
             registry.entry(&id).map(Some)
         })
         .await
@@ -453,7 +450,7 @@ impl KnowledgeGraphRegistry {
         // What a deletion that did not finish moved aside, and what an import or export that did not finish left.
         for name in names_in(&graphs_dir).await? {
             if name.starts_with(DELETED_PREFIX) || name.starts_with(KNOWLEDGE_GRAPH_TRANSFER_PREFIX) {
-                remove_tree(&join(&[&graphs_dir, &name])).await?;
+                self.discard(&join(&[&graphs_dir, &name])).await;
             }
         }
         self.finish_replacements(&graphs_dir).await?;
@@ -465,13 +462,8 @@ impl KnowledgeGraphRegistry {
             }
             // The knowledge base as it always was: one graph, open to chats without a profile.
             RecordRead::None if first_start => self.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, true).await?,
-            RecordRead::None if self.holds_data(&plugin_dir).await? => {
-                // Its record was lost after graphs existed: it may have been private. Fail closed.
-                self.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, false).await?;
-                self.notice(format!(
-                    "The record of the graph \"{KNOWLEDGE_ROOT_GRAPH_NAME}\" was missing or unreadable: it is back as a private graph. Turn \"Visible to chats without a profile\" on again if it was."
-                ));
-            }
+            RecordRead::Unreadable => self.adopt_lost_root().await?,
+            RecordRead::None if self.holds_data(&plugin_dir).await? => self.adopt_lost_root().await?,
             RecordRead::None => {}
         }
         // Only now, with the root record written: a daemon that stops before this line starts over as a first start, and never takes the knowledge base for one whose
@@ -488,7 +480,9 @@ impl KnowledgeGraphRegistry {
             if !stat(&dir).await.is_ok_and(|stats| stats.is_directory()) {
                 continue;
             }
-            match self.read_record(&dir, &name).await? {
+            let read = self.read_record(&dir, &name).await?;
+            let unreadable = matches!(read, RecordRead::Unreadable);
+            match read {
                 RecordRead::Deleted => {
                     self.erase(&name).await?;
                     continue;
@@ -497,10 +491,10 @@ impl KnowledgeGraphRegistry {
                     self.records.borrow_mut().insert(name, *record);
                     continue;
                 }
-                RecordRead::None => {}
+                RecordRead::Unreadable | RecordRead::None => {}
             }
             // No record and nothing saved in it: what a creation or a deletion that did not finish left.
-            if !self.holds_data(&dir).await? {
+            if !unreadable && !self.holds_data(&dir).await? {
                 remove_tree(&dir).await?;
                 continue;
             }
@@ -526,9 +520,10 @@ impl KnowledgeGraphRegistry {
             names.insert(name.to_lowercase());
         }
 
+        // One graph always has a record, and this is no first start: the records were lost.
         let none = self.records.borrow().is_empty();
         if none {
-            self.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, true).await?;
+            self.adopt_lost_root().await?;
         }
         self.sort();
         Ok(())
@@ -561,9 +556,16 @@ impl KnowledgeGraphRegistry {
                     continue;
                 }
             }
-            remove_tree(&path).await?;
+            self.discard(&path).await;
         }
         Ok(())
+    }
+
+    /// Remove a directory or file set aside in `graphs/`. A failure is only logged: it is never read as a graph, and the next start tries again.
+    async fn discard(&self, path: &str) {
+        if let Err(error) = remove_tree(path).await {
+            self.logger.warn(&format!("knowledge: {path} could not be removed ({}); it goes at the next start", error.message()));
+        }
     }
 
     fn notice(&self, message: String) {
@@ -571,7 +573,7 @@ impl KnowledgeGraphRegistry {
         self.notice_list.borrow_mut().push(message);
     }
 
-    /// A graph directory's record: read, marked deleted, or none this build can read (moved aside when unreadable).
+    /// A graph directory's record: read, marked deleted, one this build cannot read (moved aside), or none.
     async fn read_record(&self, dir: &str, id: &str) -> Result<RecordRead> {
         let path = knowledge_graph_record_path(dir);
         let Some(text) = read_text_or_null(&path).await? else { return Ok(RecordRead::None) };
@@ -587,9 +589,18 @@ impl KnowledgeGraphRegistry {
                 if let Err(error) = rename(&path, &aside).await {
                     self.logger.error(&format!("knowledge: {path} could not be moved aside ({})", error.message()));
                 }
-                Ok(RecordRead::None)
+                Ok(RecordRead::Unreadable)
             }
         }
+    }
+
+    /// The root graph, its record lost after graphs existed: it may have been private. Fail closed.
+    async fn adopt_lost_root(&self) -> Result<()> {
+        self.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, false).await?;
+        self.notice(format!(
+            "The record of the graph \"{KNOWLEDGE_ROOT_GRAPH_NAME}\" was missing or unreadable: it is back as a private graph. Turn \"Visible to chats without a profile\" on again if it was."
+        ));
+        Ok(())
     }
 
     /// Write a first record for a graph directory that has none.
@@ -686,8 +697,16 @@ impl KnowledgeGraphRegistry {
     async fn erase(&self, id: &str) -> Result<()> {
         let dir = knowledge_graph_dir(&self.appdir, id);
         if id != KNOWLEDGE_ROOT_GRAPH_ID {
+            let graphs_dir = knowledge_graphs_dir(&self.appdir);
+            // What an update left aside goes before the graph's directory: without that one, the next start would put it back.
+            for name in names_in(&graphs_dir).await? {
+                let Some(rest) = name.strip_prefix(REPLACED_PREFIX).filter(|rest| rest.starts_with(&format!("{id}-"))) else { continue };
+                let leftover = join(&[&graphs_dir, &format!("{DELETED_PREFIX}{rest}")]);
+                rename(&join(&[&graphs_dir, &name]), &leftover).await?;
+                self.discard(&leftover).await;
+            }
             // Moved aside in one step first: a removal cut short leaves nothing that reads as a graph.
-            let aside = join(&[&knowledge_graphs_dir(&self.appdir), &format!("{DELETED_PREFIX}{id}-{}", self.now_ms())]);
+            let aside = join(&[&graphs_dir, &format!("{DELETED_PREFIX}{id}-{}", self.now_ms())]);
             return match rename(&dir, &aside).await {
                 Ok(()) => remove_tree(&aside).await,
                 Err(error) if is_not_found(&error) => Ok(()),
