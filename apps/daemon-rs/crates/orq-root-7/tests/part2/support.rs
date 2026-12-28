@@ -222,7 +222,6 @@ pub fn chat_route_deps() -> AgentChatRouteDeps {
         is_host_healthy: Rc::new(|| true),
         chat_session: Rc::new(|_| None),
         host_instance_id: None,
-        note_seq: Rc::new(|_, _| {}),
         agent_run_refusal: None,
         switch_account: Rc::new(|_, _| Box::pin(async { unasked() })),
         command_refusal: None,

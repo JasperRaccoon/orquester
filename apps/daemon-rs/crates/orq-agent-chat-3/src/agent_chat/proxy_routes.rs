@@ -90,8 +90,6 @@ pub struct AgentChatRouteDeps {
     /// host's routes (the head route's miss): a restart or a handover brings another id, and the host is asked afresh. Absent: nothing is
     /// remembered.
     pub host_instance_id: Option<Rc<dyn Fn() -> Option<String>>>,
-    /// Remember the sequence a client has been served to (`lastSeq`).
-    pub note_seq: Rc<dyn Fn(&str, i64)>,
     /// boxes: why a command that runs the agent CLI (a turn, a compaction) cannot run in this chat now (its project's box was destroyed), or
     /// `None`.
     pub agent_run_refusal: Option<Rc<dyn Fn(&str) -> Option<String>>>,
@@ -625,9 +623,7 @@ async fn read_thread(deps: Deps, request: Request, reply: Reply) -> Result<Paylo
         return refused;
     }
     let path = with_query(&agent_host_routes::read(id), &read_window(&request));
-    let answer = forward_json(&deps, &reply, "GET", &path, None, ForwardOptions::default()).await?;
-    note_seq_from(&deps, id, &answer);
-    Ok(answer.into())
+    forward(&deps, &reply, "GET", &path, None).await
 }
 
 async fn thread_head(deps: Deps, head_route_missing_on: Rc<RefCell<Option<String>>>, request: Request, reply: Reply) -> Result<Payload> {
@@ -659,9 +655,6 @@ async fn thread_head(deps: Deps, head_route_missing_on: Rc<RefCell<Option<String
             let Some(value) = response.value.filter(|value| !value.is_null()) else {
                 return unreadable(&reply);
             };
-            if response.status < 400 {
-                note_head_seq(&deps, id, &value);
-            }
             return reply.code(response.status).send(value);
         }
         // Kept only when the same instance was adopted before and after the answer: a host swapped mid-request may be the one that has the
@@ -671,7 +664,6 @@ async fn thread_head(deps: Deps, head_route_missing_on: Rc<RefCell<Option<String
         }
     }
     let mut answer = forward_json(&deps, &reply, "GET", &agent_host_routes::read(id), None, ForwardOptions::default()).await?;
-    note_seq_from(&deps, id, &answer);
     if let Forwarded::Value(Value::Object(value)) = &mut answer
         && value.get("kind").and_then(Value::as_str) == Some("snapshot")
         && let Some(thread @ Value::Object(_)) = value.get_mut("thread")
@@ -932,27 +924,6 @@ fn is_host_route_miss(response: &HostJsonResponse) -> bool {
     let Some(error) = response.value.as_ref().filter(|_| response.status == 404).and_then(|value| value.get("error")) else { return false };
     error.get("code").and_then(Value::as_str) == Some("THREAD_NOT_FOUND")
         && error.get("message").and_then(Value::as_str).is_some_and(|message| message.starts_with("No route for"))
-}
-
-/// A head names the thread's sequence as a snapshot does: noted alike ([`note_seq_from`]). A number that is no integer is no sequence.
-fn note_head_seq(deps: &AgentChatRouteDeps, id: &str, value: &Value) {
-    if let Some(seq) = value.get("seq").and_then(Value::as_f64).and_then(rt::num::safe_int) {
-        (deps.note_seq)(id, seq);
-    }
-}
-
-/// Remember the sequence a read served, so a reconnect resumes from it.
-fn note_seq_from(deps: &AgentChatRouteDeps, id: &str, answer: &Forwarded) {
-    let Forwarded::Value(row) = answer else { return };
-    match row.get("kind").and_then(Value::as_str) {
-        Some("snapshot") => {
-            if let Some(thread) = row.get("thread") {
-                note_head_seq(deps, id, thread);
-            }
-        }
-        Some("events") => note_head_seq(deps, id, row),
-        _ => {}
-    }
 }
 
 /// Pipe the host's NDJSON straight to the client.

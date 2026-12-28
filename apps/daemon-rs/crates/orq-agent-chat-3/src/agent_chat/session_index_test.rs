@@ -170,7 +170,6 @@ async fn reattach_routes_chat_records_to_their_contributor() {
     let h = Harness::new(vec![chat_record("chat-1", 0), terminal_record("bash-1", "shell", 1)], &["chat-1", "bash-1"]);
     h.manager.reattach().await.unwrap();
     assert_eq!(h.chat.get("chat-1").unwrap().kind, RegistryKind::AgentChat);
-    assert_eq!(h.chat.last_seq("chat-1"), 7, "the render cursor survives a daemon restart");
     assert!(h.manager.get("chat-1").is_none(), "the PTY manager never holds a chat tab");
     let bash = h.manager.get("bash-1").unwrap();
     assert_eq!(bash.id, "bash-1");
@@ -212,14 +211,16 @@ async fn a_legacy_agent_record_with_no_live_pane_is_forgotten() {
 async fn one_persisted_index_holds_updated_chat_and_terminal_records() {
     let h = Harness::new(vec![chat_record("chat-1", 1), terminal_record("bash-1", "shell", 0)], &["bash-1"]);
     h.manager.reattach().await.unwrap();
-    h.chat.note_seq("chat-1", 11);
+    h.chat.rename("chat-1", "renamed", "claude");
     h.manager.persist_index_now();
     h.drain().await;
     let index = read_index(&h.index_path).await;
     let mut rows = ids(&index);
     rows.sort_unstable();
     assert_eq!(rows, ["bash-1", "chat-1"]);
-    assert_eq!(record_of(&index, "chat-1").unwrap()["chat"]["lastSeq"], 11);
+    let chat = record_of(&index, "chat-1").unwrap();
+    assert_eq!(chat["title"], "renamed");
+    assert_eq!(chat["chat"]["lastSeq"], 7, "the stored `lastSeq` is written back as it was");
     h.close().await;
 }
 

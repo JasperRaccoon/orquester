@@ -200,20 +200,6 @@ impl ChatSessionManager {
         self.ids_where(|chat| chat.create_unconfirmed == Some(true))
     }
 
-    /// The last sequence this tab was rendered at, for a reconnect; 0 for no such tab.
-    pub fn last_seq(&self, id: &str) -> i64 {
-        self.sessions.borrow().get(id).map_or(0, |session| session.chat.last_seq)
-    }
-
-    /// Monotonic: a stale frame can never rewind a tab's cursor.
-    pub fn note_seq(&self, id: &str, seq: i64) {
-        match self.sessions.borrow_mut().get_mut(id) {
-            Some(session) if seq > session.chat.last_seq => session.chat.last_seq = seq,
-            _ => return,
-        }
-        (self.options.request_persist)();
-    }
-
     /// The account ids a live chat tab pins, for the idle-account refresher.
     pub fn live_account_ids(&self) -> IndexSet<String> {
         let sessions = self.sessions.borrow();

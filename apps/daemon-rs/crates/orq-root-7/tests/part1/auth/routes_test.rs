@@ -547,7 +547,6 @@ impl AgentChatRoutes for Chat {
             is_host_healthy: Rc::new(|| true),
             chat_session: Rc::new(|id| Some(session(json!({ "id": id, "kind": "agent-chat" })))),
             host_instance_id: None,
-            note_seq: Rc::new(|_, _| {}),
             agent_run_refusal: None,
             switch_account: Rc::new(|_, _| unreachable!("no account is switched here")),
             command_refusal: None,

@@ -370,7 +370,6 @@ impl AgentChatService {
                 code_stamp: read_code_stamp(),
                 adapters: Self::supervisor_adapters(service, &opts),
                 pending_wake_cap_ms: None,
-                background_end_grace_ms: None,
                 create_client: None,
             });
             // The hosts the daemon talks to: the supervisor owns which serves what.
@@ -660,7 +659,6 @@ impl AgentChatService {
             is_host_healthy: with!(|service| service.supervisor.is_healthy() || !service.host_directory.hosts().is_empty()),
             host_instance_id: Some(with!(|service| service.supervisor.status().host_instance_id)),
             chat_session: with!(|service, id| service.chat.get(id)),
-            note_seq: with!(|service, id, seq| service.chat.note_seq(id, seq)),
             agent_run_refusal: Some(with!(|service, id| service.destroyed_box_refusal(id))),
             switch_account: with!(|service, id, body| {
                 let service = service.clone();
