@@ -54,9 +54,9 @@ scenario.
   redaction post-check (`apps/daemon/src/agent-host/adapters/fixture-redaction.test.ts`)
   allows it by name, beside the `fixture-password` credentials above.
 
-`openapi.json` is the server's own `GET /doc`, complete and minified (479 KB):
-162 routes and an 89-member `Event` union. It is the reference for anything the
-scenarios below do not exercise.
+The server's own OpenAPI document (`GET /doc` of opencode 1.18.5, 479 KB, not kept here:
+162 routes and an 89-member `Event` union) is the reference for anything the scenarios
+below do not exercise.
 
 ## The fixtures
 
@@ -118,7 +118,7 @@ a server this daemon does not own. Pass a probed free port; keep trusting the st
 
 ### 3. There is now a parallel `/api/*` namespace. The routes T3 uses all still exist
 
-`openapi.json` has 162 routes. Alongside every legacy route the adapter needs, 1.18.5
+The OpenAPI document has 162 routes. Alongside every legacy route the adapter needs, 1.18.5
 adds an `/api/…` family with a different shape for exactly the two things the spec warns
 about:
 
@@ -210,7 +210,7 @@ status poll — but `session.idle` is the cheapest signal and is free to add.
 Busy: `{"ses_f3e59fb7affeW8iTraEqOrrRL6":{"type":"busy"}}`. Idle: `{}` — the key is
 simply absent. T3's "a **missing entry counts as idle**" and its loose
 `Record(String, Struct({type: String}))` decode are both correct against 1.18.5. The
-three status literals are `idle`, `busy`, `retry` (`SessionStatus` in `openapi.json`;
+three status literals are `idle`, `busy`, `retry` (`SessionStatus` in `GET /doc`;
 only `idle`/`busy` were observed live).
 
 ### 8. `prompt_async` answers `204` with an empty body
@@ -406,7 +406,7 @@ the stream.
 
 ### 18. `session.next.*` and `*.v2.*` are documented but dormant; `server.heartbeat` is the reverse
 
-The documented `Event` union in `openapi.json` has **89** members. Of those, **32** are a
+The documented `Event` union in `GET /doc` has **89** members. Of those, **32** are a
 `session.next.*` family that looks like a future per-token streaming protocol
 (`session.next.text.delta`, `tool.input.started/delta/ended`, `tool.called/progress/success/failed`,
 `step.started/ended/failed`, `compaction.*`, `revert.*`, `prompt.admitted`), and five are
@@ -424,7 +424,7 @@ The reverse also holds — one event is emitted that the OpenAPI does **not** do
 ```
 
 It arrives roughly every 10 s on an idle stream. Any `satisfies never` guard generated
-from `openapi.json` will trip on it, so the adapter's fallback (surface + `runtime.warning`,
+from `GET /doc` will trip on it, so the adapter's fallback (surface + `runtime.warning`,
 per spec §4.2) must be genuinely reachable — and `server.heartbeat` specifically should be
 allow-listed as "known, ignored" rather than warned about every ten seconds.
 

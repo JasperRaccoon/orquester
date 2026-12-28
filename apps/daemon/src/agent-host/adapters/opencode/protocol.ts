@@ -1,8 +1,7 @@
 /**
  * Agent host — OpenCode wire shapes (spec §4.5 OpenCode).
  *
- * Hand-written from the server's own `GET /doc` (committed as
- * `apps/daemon/test/fixtures/opencode/openapi.json`, 162 routes and an
+ * Hand-written from the server's own `GET /doc` (162 routes and an
  * 89-member `Event` union) and from the real frames in
  * `apps/daemon/test/fixtures/opencode/*.ndjson`, captured from **opencode
  * 1.18.5**.

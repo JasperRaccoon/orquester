@@ -2,7 +2,7 @@
 //!
 //! Agent host: OpenCode wire shapes (spec §4.5 OpenCode).
 //!
-//! Hand-written from the server's own `GET /doc` (`apps/daemon/test/fixtures/opencode/openapi.json`) and from the real frames in
+//! Hand-written from the server's own OpenAPI document (`GET /doc`) and from the real frames in
 //! `apps/daemon/test/fixtures/opencode/*.ndjson`, captured from **opencode 1.18.5**.
 //!
 //! These are decode-tolerant *views*, not a generated mirror: a field the adapter does not read is left off (or kept in `extra`
