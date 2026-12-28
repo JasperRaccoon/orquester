@@ -5,6 +5,8 @@
  * must never reach typed code).
  */
 
+import { browserStorage } from "../browser-storage";
+
 export const INSPECTOR_MIN_WIDTH = 320;
 export const INSPECTOR_MAX_WIDTH = 640;
 export const INSPECTOR_DEFAULT_WIDTH = 380;
@@ -52,19 +54,11 @@ function parseEditorLayout(raw: unknown): WorkflowEditorLayout {
   };
 }
 
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
 /** The layout for this device: stored choices, else the defaults (the palette folded on a narrow window). */
 export function loadEditorLayout(): WorkflowEditorLayout {
   const wide = typeof window === "undefined" || window.innerWidth >= PALETTE_OPEN_MIN_WIDTH;
   const fallback = { ...DEFAULT_EDITOR_LAYOUT, paletteOpen: wide };
-  const store = storage();
+  const store = browserStorage();
   if (store === null) return fallback;
   try {
     const raw = store.getItem(STORAGE_KEY);
@@ -75,7 +69,7 @@ export function loadEditorLayout(): WorkflowEditorLayout {
 }
 
 export function saveEditorLayout(layout: WorkflowEditorLayout): void {
-  const store = storage();
+  const store = browserStorage();
   if (store === null) return;
   try {
     store.setItem(

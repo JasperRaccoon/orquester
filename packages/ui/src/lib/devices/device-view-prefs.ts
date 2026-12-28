@@ -6,6 +6,8 @@
  * falls back to its default. Never throws.
  */
 
+import { browserStorage } from "../browser-storage";
+
 export type DeviceViewMode = "3d" | "flat";
 
 export interface DeviceViewPrefs {
@@ -53,17 +55,9 @@ function sanitizeDevicePanelPrefs(raw: unknown): DevicePanelPrefs {
   return { logOpen: typeof raw.logOpen === "boolean" ? raw.logOpen : DEFAULT_DEVICE_PANEL_PREFS.logOpen };
 }
 
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
 function read(key: string): unknown {
   try {
-    const text = storage()?.getItem(key);
+    const text = browserStorage()?.getItem(key);
     return text ? JSON.parse(text) : undefined;
   } catch {
     return undefined;
@@ -72,7 +66,7 @@ function read(key: string): unknown {
 
 function write(key: string, value: unknown): void {
   try {
-    storage()?.setItem(key, JSON.stringify(value));
+    browserStorage()?.setItem(key, JSON.stringify(value));
   } catch {
     /* storage full or unavailable — the preference just doesn't persist */
   }

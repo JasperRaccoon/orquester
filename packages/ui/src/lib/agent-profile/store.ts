@@ -47,6 +47,7 @@ import {
   type TrustProfileItemRequest
 } from "@orquester/api";
 
+import { browserStorage } from "../browser-storage";
 import { agentProfileErrorCode, agentProfileErrorStatus, agentProfileErrorText } from "./errors";
 import { sanitizeAgentProfileSnapshot, sanitizeMutationResponse, sanitizeOverview } from "./sanitize";
 
@@ -607,12 +608,6 @@ interface AgentProfilePrefs {
   tabs: Partial<Record<AgentProfileAgentId, ProfileItemKind>>;
 }
 
-/** The browser storage methods used by device preferences. */
-interface AgentProfileStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
@@ -659,18 +654,10 @@ function serializeAgentProfilePrefs(prefs: AgentProfilePrefs, previous?: string 
 /** Read on first use, so importing this module never touches storage. */
 let prefsCache: AgentProfilePrefs | undefined;
 
-function storage(): AgentProfileStorage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
 function prefs(): AgentProfilePrefs {
   if (prefsCache === undefined) {
     try {
-      prefsCache = parseAgentProfilePrefs(storage()?.getItem(AGENT_PROFILE_STORAGE_KEY));
+      prefsCache = parseAgentProfilePrefs(browserStorage()?.getItem(AGENT_PROFILE_STORAGE_KEY));
     } catch {
       prefsCache = { agent: null, tabs: {} };
     }
@@ -682,7 +669,7 @@ function prefs(): AgentProfilePrefs {
 function writePrefs(next: AgentProfilePrefs): void {
   prefsCache = next;
   try {
-    const store = storage();
+    const store = browserStorage();
     if (store === null) return;
     store.setItem(AGENT_PROFILE_STORAGE_KEY, serializeAgentProfilePrefs(next, store.getItem(AGENT_PROFILE_STORAGE_KEY)));
   } catch {

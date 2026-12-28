@@ -4,6 +4,7 @@ import {
   DESKTOP_MIN_HEIGHT,
   DESKTOP_MIN_WIDTH
 } from "@orquester/config";
+import { browserStorage } from "./browser-storage";
 
 /**
  * Per-desktop viewer preferences, per device: stored in
@@ -103,18 +104,10 @@ function coarsePointer(): boolean {
   return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 }
 
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
 export function readDesktopPrefs(desktopId: string): DesktopPrefs {
   let raw: unknown = undefined;
   try {
-    const text = storage()?.getItem(prefsKey(desktopId));
+    const text = browserStorage()?.getItem(prefsKey(desktopId));
     if (text) raw = JSON.parse(text);
   } catch {
     raw = undefined; // unreadable or corrupt JSON → defaults
@@ -124,7 +117,7 @@ export function readDesktopPrefs(desktopId: string): DesktopPrefs {
 
 export function writeDesktopPrefs(desktopId: string, prefs: DesktopPrefs): void {
   try {
-    storage()?.setItem(prefsKey(desktopId), JSON.stringify(prefs));
+    browserStorage()?.setItem(prefsKey(desktopId), JSON.stringify(prefs));
   } catch {
     /* storage full or unavailable — prefs just don't persist */
   }
@@ -133,7 +126,7 @@ export function writeDesktopPrefs(desktopId: string, prefs: DesktopPrefs): void 
 /** Remove a closed desktop's prefs. */
 export function clearDesktopPrefs(desktopId: string): void {
   try {
-    storage()?.removeItem(prefsKey(desktopId));
+    browserStorage()?.removeItem(prefsKey(desktopId));
   } catch {
     /* storage unavailable */
   }
