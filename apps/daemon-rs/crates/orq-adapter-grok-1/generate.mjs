@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // generate.mjs: writes generated/{meta,schema,xai}.rs from apps/daemon/src/agent-host/adapters/grok/acp/_generated/*.ts.
-// Run it again after the TypeScript catalog is regenerated or trimmed to other roots (or `xai.ts` is edited). What the output's types promise is in lib.rs.
+// Run it again after the TypeScript files are regenerated or trimmed to other roots (or `xai.ts` is edited). What the output's types promise is in lib.rs.
 import fs from "node:fs"; import path from "node:path"; import { createRequire } from "node:module";
 const HERE = import.meta.dirname, REPO = path.join(HERE, "../../../..");
 const ts = createRequire(path.join(REPO, "apps/daemon/package.json"))("typescript"), K = ts.SyntaxKind;

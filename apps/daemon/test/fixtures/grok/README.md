@@ -4,7 +4,7 @@ Real Agent Client Protocol traffic recorded from the Grok CLI installed on this 
 Grok adapter (`apps/daemon/src/agent-host/adapters/grok/`) and its ACP client are written
 against what the CLI *does* rather than what the spec assumes.
 
-The method/type catalog derived from these captures lives in
+The ACP types the adapter uses, and the `x.ai/*` surface derived from these captures, live in
 `apps/daemon/src/agent-host/adapters/grok/acp/_generated/` (see its own `README.md`).
 
 ## Provenance

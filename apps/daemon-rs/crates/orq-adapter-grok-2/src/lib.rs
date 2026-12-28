@@ -1,5 +1,5 @@
 //! orq-adapter-grok-2: port of 9 TypeScript modules (see plan/PORTMAP.tsv): the Grok normaliser (provider frames to runtime events)
-//! and its concerns, the history projection and the session-tool wiring. The ACP catalog and the readers are in
+//! and its concerns, the history projection and the session-tool wiring. The ACP types and the readers are in
 //! `orq-adapter-grok-1`, the session and the process in `-3`.
 //!
 //! Frames enter as the JSON they came as (`&Value`): `raw.payload` hands on the whole frame, which the typed catalog would trim.
