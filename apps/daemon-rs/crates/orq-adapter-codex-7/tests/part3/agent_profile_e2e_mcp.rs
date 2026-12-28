@@ -121,7 +121,6 @@ async fn mcp_edits_persist_secrets_without_returning_them() {
         let shown = item.map(|item| &item["meta"]["url"]);
         assert_eq!(shown, Some(&json!(redacted)), "{operation}: summary metadata hides the complete userinfo");
     }
-    // TS also leaves the four answers in a temp file and prints its path: a diagnostic, nothing is asserted on it.
     mcp.close().await.unwrap();
     app.close().await.unwrap();
     service.stop().await;

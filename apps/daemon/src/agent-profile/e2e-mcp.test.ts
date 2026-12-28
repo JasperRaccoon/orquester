@@ -15,9 +15,9 @@ import { FakeApprovalPort } from "../mcp/catalog/approval-double.ts";
 import type { ThreadCaller } from "../mcp/catalog/contract.ts";
 import { executeToolCall } from "../mcp/executor.ts";
 import { ClaudeProfileAdapter } from "./adapters/claude/index.ts";
-import type { AgentHomes } from "./adapters/types.ts";
 import { OpenCodeProfileAdapter } from "./adapters/opencode/index.ts";
 import { createProfileConverter } from "./convert.ts";
+import { resolveAgentHomes } from "./homes.ts";
 import { ProfileImportStore } from "./import.ts";
 import { ProfileBackups, ProfileStash, parseMarkdownDocument } from "./infra/index.ts";
 import { registerAgentProfileRoutes } from "./routes.ts";
@@ -41,15 +41,7 @@ test("MCP profile creation and partial edits persist secrets without returning t
   const config = join(opencodeDir, "opencode.jsonc");
   await mkdir(opencodeDir, { recursive: true });
   await writeFile(config, "{}\n");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir,
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const opencode = new OpenCodeProfileAdapter(
     { homes, appdir, bin: "/unused/opencode", accountHomes: async () => [], logger: quiet, now: () => new Date() },
@@ -126,15 +118,6 @@ test("MCP profile creation and partial edits persist secrets without returning t
     const item = (result.item ?? (result.items as Record<string, unknown>[]).find((entry) => entry.id === id)) as { meta?: { url?: string } } | undefined;
     assert.equal(item?.meta?.url, redacted, `${operation}: summary metadata hides the complete userinfo`);
   }
-
-  const artifactDir = await mkdtemp(join(tmpdir(), "orq-profile-mcp-artifact-"));
-  const artifact = join(artifactDir, "result.json");
-  await writeFile(artifact, JSON.stringify({
-    workflow: "MCP profile create and partial update",
-    checks: ["native secret values persisted", "partial update preserved omitted secrets", "responses omitted secrets", "URL userinfo redacted"],
-    detail, remote, listed, updated
-  }, null, 2), { mode: 0o600 });
-  t.diagnostic(`Verified artifact: ${artifact}`);
 });
 
 // a chat agent adds a skill to Claude Code through edit_agent_profile.
@@ -153,10 +136,7 @@ test("chat: add a skill to Claude Code through edit_agent_profile with a card, t
   const appdir = join(root, "appdir");
   const claudeDir = join(home, ".claude");
   await mkdir(claudeDir, { recursive: true });
-  const homes: AgentHomes = {
-    home, claudeDir, claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"), grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const backups = { backups: new ProfileBackups({ dir: agentProfileBackupsDir(appdir) }), stash: new ProfileStash({ dir: agentProfileStashDir(appdir) }) };
   const claude = new ClaudeProfileAdapter({ homes, appdir, bin: "/unused/claude", accountHomes: async () => [], logger: quiet, now: () => new Date() }, backups);
@@ -225,10 +205,7 @@ test("chat: one batch writing the same name twice — two picks, two creates —
   await writeFile(join(claudeDir, "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: Mine\n---\nmine\n");
   await mkdir(join(claudeDir, "commands"), { recursive: true });
   await writeFile(join(claudeDir, "commands", "deploy.md"), "Deploy the existing version.\n");
-  const homes: AgentHomes = {
-    home, claudeDir, claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"), grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const claude = new ClaudeProfileAdapter({ homes, appdir, bin: "/unused/claude", accountHomes: async () => [], logger: quiet, now: () => new Date() },
     { backups: new ProfileBackups({ dir: agentProfileBackupsDir(appdir) }), stash: new ProfileStash({ dir: agentProfileStashDir(appdir) }) });
