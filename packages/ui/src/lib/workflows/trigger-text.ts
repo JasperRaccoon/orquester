@@ -1,6 +1,6 @@
 /**
- * The trigger inspector's words (TriggerSettings): a schedule as a headline
- * and a one-line summary, the time zone's offset, what a monthly day 29–31
+ * The trigger inspector's words (TriggerSettings): a schedule as a headline,
+ * the time zone's offset, what a monthly day 29–31
  * skips, a git trigger's repository / event / polling in plain language, the
  * pull-request actions' labels, and the manual trigger's JSON example checks.
  *
@@ -47,17 +47,6 @@ export function scheduleHeadline(preset: SchedulePreset, cron: string): string {
   const described = describeSchedule(preset, cron);
   if (!described.startsWith("Cron ")) return described;
   return cronInWords(cron) ?? "Custom schedule";
-}
-
-/**
- * The collapsed section's one-liner: the headline and, when the schedule runs
- * at clock times (anything but "every N minutes"), the zone they are read in —
- * "Weekdays at 09:00 (Europe/Madrid)".
- */
-export function scheduleSummary(preset: SchedulePreset, cron: string, timeZone: string): string {
-  const headline = scheduleHeadline(preset, cron);
-  const matchesPreset = !describeSchedule(preset, cron).startsWith("Cron ");
-  return matchesPreset && preset.kind === "minutes" ? headline : `${headline} (${timeZone})`;
 }
 
 /** `timeZone`'s current UTC offset ("GMT+2", "GMT+5:30"), or null for UTC itself or an unknown zone. */
