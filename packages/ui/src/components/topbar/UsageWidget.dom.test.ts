@@ -143,7 +143,7 @@ describe("the popover's Cost tab", () => {
     });
     const chip = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("12%"))!;
     await click(chip);
-    const cost = [...document.querySelectorAll('[role="group"][aria-label="Usage view"] button')].find(
+    const cost = [...document.querySelectorAll('[role="radiogroup"][aria-label="Usage view"] button')].find(
       (b) => b.textContent?.trim() === "Cost"
     )!;
     await click(cost);
