@@ -7,7 +7,7 @@
  * sizes the fields). Validation problems show on their own field.
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 
 import type { WorkflowInputDecl, WorkflowInputType } from "@orquester/api";
@@ -37,7 +37,7 @@ import {
   TextInput,
   ToggleRow
 } from "../ui/controls";
-import { GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemList, Messages, useMoveFocus } from "./form";
+import { GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemList, Messages, useMoveFocus, useRowKeys } from "./form";
 import { FieldAnchor, InspectorSection, problemText, useConfigSetter, useFieldMessages, useInspector, useRevealOpen, useSectionProblems } from "./inspector-context";
 
 interface ManualConfig {
@@ -237,17 +237,8 @@ export const InputsSection: React.FC = () => {
   // A problem with the list itself (too many inputs); each input's own show in its row.
   const listProblem = problems.find((problem) => problem.field === "config.inputs" && problem.severity === "error");
 
-  // A stable key per input, so its open state follows its input when inputs move.
-  const nextKey = useRef(inputs.length);
-  const [keys, setKeys] = useState<number[]>(() => inputs.map((_, index) => index));
-  const [added, setAdded] = useState<ReadonlySet<number>>(() => new Set());
+  const rows = useRowKeys(inputs.length);
   const focus = useMoveFocus(inputs);
-  if (keys.length !== inputs.length) {
-    // Inputs added or removed elsewhere (undo, another client): keep the first keys, mint the rest.
-    const fitted = keys.slice(0, inputs.length);
-    while (fitted.length < inputs.length) fitted.push((nextKey.current += 1));
-    setKeys(fitted);
-  }
 
   const write = (next: readonly WorkflowInputDecl[], key: string): void => {
     if (readOnly) return;
@@ -270,26 +261,24 @@ export const InputsSection: React.FC = () => {
           ) : (
             <ItemList label="Inputs">
               {inputs.map((decl, index) => {
-                const key = keys[index] ?? index;
+                const key = rows.keys[index] ?? -1 - index;
                 return (
                   <div key={key} data-item={key}>
                     <InputItem
                       decl={decl}
                       index={index}
                       count={inputs.length}
-                      isNew={added.has(key)}
+                      isNew={rows.isNew(key)}
                       onChange={(next) => write(inputs.map((current, i) => (i === index ? next : current)), `input-${key}`)}
                       onMove={(delta) => {
                         const target = index + delta;
                         if (target < 0 || target >= inputs.length) return;
-                        const moved = [...keys];
-                        [moved[index], moved[target]] = [moved[target]!, moved[index]!];
                         focus.moved(key, delta);
-                        setKeys(moved);
+                        rows.move(index, target);
                         write(moveInputDecl(inputs, index, delta), "move-input");
                       }}
                       onRemove={() => {
-                        setKeys(keys.filter((_, i) => i !== index));
+                        rows.remove(index);
                         write(removeInputDecl(inputs, index), "remove-input");
                       }}
                     />
@@ -303,9 +292,7 @@ export const InputsSection: React.FC = () => {
             icon={<Plus size={13} />}
             disabled={readOnly}
             onClick={() => {
-              const key = (nextKey.current += 1);
-              setKeys([...keys, key]);
-              setAdded(new Set([...added, key]));
+              rows.add();
               write(addInputDecl(inputs), "add-input");
             }}
             className="-ml-1"
