@@ -153,15 +153,8 @@ describe("secret requests — delivery", () => {
 describe("secret requests — an unconfirmed delivery", () => {
   it("a result that has not left the daemon within the bound is reported unconfirmed, never not-delivered", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const events: AgentChatSecretRequestEventPayload[] = [];
-    const waiters: Array<() => void> = [];
-    const requests = new SecretRequestRegistry({
-      publish: (payload) => {
-        events.push(payload);
-        for (const waiter of waiters.splice(0)) waiter();
-      }
-    });
-    const opened = new Promise<void>((resolve) => waiters.push(resolve));
+    const { registry: requests, events, next } = registry();
+    const opened = next();
     // The route never says either way (a stalled socket).
     const call = requests.request("t1", INPUT, new AbortController().signal, new Promise<boolean>(() => {}));
     await opened;

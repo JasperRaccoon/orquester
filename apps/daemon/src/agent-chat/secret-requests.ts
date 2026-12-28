@@ -53,7 +53,7 @@ interface Pending {
 
 /**
  * How long a provided value's call may take to hand its result over before
- * the answer is reported as not delivered. A safety bound only: the route
+ * the answer is reported as `unconfirmed`. A safety bound only: the route
  * resolves `delivered` as soon as its reply finishes or its connection drops.
  */
 const DELIVERY_BOUND_MS = 30_000;

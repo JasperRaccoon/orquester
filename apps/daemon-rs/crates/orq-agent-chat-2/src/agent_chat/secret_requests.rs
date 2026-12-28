@@ -31,7 +31,7 @@ use std::rc::{Rc, Weak};
 /// An answer body is a value and a word: anything bigger is refused unread.
 const ANSWER_BODY_LIMIT: i64 = 64 * 1024;
 
-/// How long a provided value's call may take to hand its result over before the answer is reported as not delivered. A safety
+/// How long a provided value's call may take to hand its result over before the answer is reported as `unconfirmed`. A safety
 /// bound only: the route resolves `delivered` as soon as its reply finishes or its connection drops.
 const DELIVERY_BOUND_MS: i64 = 30_000;
 
