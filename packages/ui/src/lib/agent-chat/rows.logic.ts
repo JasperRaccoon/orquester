@@ -200,7 +200,11 @@ function isGroupMessage(message: ThreadMessageItem): boolean {
  *
  * *T3: `apps/web/src/components/ChatView.tsx:735-738` (`isCompactCommandMessage`).*
  */
-function isCompactCommandMessage(message: ThreadMessageItem): boolean {
+export function isCompactCommandMessage(message: {
+  role: string;
+  text: string;
+  attachments?: readonly unknown[] | undefined;
+}): boolean {
   return (
     message.role === "user" &&
     (message.attachments?.length ?? 0) === 0 &&

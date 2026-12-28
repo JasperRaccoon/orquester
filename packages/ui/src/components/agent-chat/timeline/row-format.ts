@@ -11,9 +11,9 @@ import type { ThreadMessageOrigin } from "@orquester/api/agent-chat";
 
 import { agentPromptOf } from "../../../lib/agent-chat/agent-prompt.logic";
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
+import { isCompactCommandMessage } from "../../../lib/agent-chat/rows.logic";
 import { formatContextTokens } from "../status/context-meter";
 import { formatGoalElapsed } from "../status/goal-chip";
-import { isCompactCommandMessage } from "./row-chrome";
 
 type Row<K extends AgentChatTimelineRow["kind"]> = Extract<AgentChatTimelineRow, { kind: K }>;
 
@@ -65,15 +65,6 @@ export function rowShellClass(row: AgentChatTimelineRow): string {
   }
 }
 
-
-/** Compact token counts: `128k`, `12.4k`, `840`. */
-function formatTokenCount(tokens: number): string {
-  if (!Number.isFinite(tokens) || tokens < 0) return "0";
-  if (tokens < 1000) return String(Math.round(tokens));
-  const thousands = tokens / 1000;
-  return thousands >= 100 ? `${Math.round(thousands)}k` : `${thousands.toFixed(1).replace(/\.0$/, "")}k`;
-}
-
 /**
  * The compaction label.
  *
@@ -90,7 +81,7 @@ export function compactionLabel(
   // A failed compaction left the conversation unchanged, so any counts on it
   // describe a saving that never happened. Never spell them.
   if (row.failed !== true && typeof beforeTokens === "number" && typeof afterTokens === "number") {
-    return `${row.label} · ${formatTokenCount(beforeTokens)} → ${formatTokenCount(afterTokens)} tokens`;
+    return `${row.label} · ${formatContextTokens(beforeTokens)} → ${formatContextTokens(afterTokens)} tokens`;
   }
   return row.label;
 }
@@ -207,4 +198,47 @@ export function queuedStatusLabel(holdUntilUserAction: boolean, isNext: boolean)
 /** Cheap enough to run on every expanded tool row; no parse involved. */
 export function looksLikeUnifiedDiff(text: string): boolean {
   return /^diff --git /m.test(text) || (/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m.test(text) && /^[+-]/m.test(text));
+}
+
+const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+const FILE_META =
+  /^(?:index |old mode |new mode |new file mode |deleted file mode |similarity index |dissimilarity index |rename (?:from|to) |copy (?:from|to) |--- |\+\+\+ |Binary files .* differ$)/;
+
+/**
+ * A text that ends in a diff, as what stands before the diff (`git show`'s
+ * commit, a `git status`) and the diff itself. Null when it holds none, or when
+ * anything that is not diff follows its first line: the diff view shows only
+ * files and hunks, so that text is shown as it is.
+ */
+export function splitTrailingDiff(text: string): { lead: string; diff: string } | null {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex(
+    (line, index) =>
+      line.startsWith("diff --git ") || HUNK.test(line) || (line.startsWith("--- ") && (lines[index + 1] ?? "").startsWith("+++ "))
+  );
+  if (start < 0) return null;
+  let oldLeft = 0;
+  let newLeft = 0;
+  // `--- x` / `+++ y` and git's extended headers belong before a file's first hunk only.
+  let inHeader = true;
+  for (const line of lines.slice(start)) {
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith("+")) newLeft -= 1;
+      else if (line.startsWith("-")) oldLeft -= 1;
+      else if (line === "" || line.startsWith(" ")) {
+        oldLeft -= 1;
+        newLeft -= 1;
+      } else if (!line.startsWith("\\")) return null;
+      continue;
+    }
+    const hunk = HUNK.exec(line);
+    if (hunk) {
+      oldLeft = Number(hunk[1] ?? 1);
+      newLeft = Number(hunk[2] ?? 1);
+      inHeader = false;
+    } else if (line.startsWith("diff --git ")) inHeader = true;
+    else if (line !== "" && !line.startsWith("\\") && !(inHeader && FILE_META.test(line))) return null;
+  }
+  const raw = text.split("\n");
+  return { lead: raw.slice(0, start).join("\n"), diff: raw.slice(start).join("\n") };
 }

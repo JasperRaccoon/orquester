@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorkLogEntry } from "../../../lib/agent-chat/contracts";
-import { isCompactCommandMessage, joinLifecycleDetails, splitSkillMentions } from "./row-chrome";
+import { isCompactCommandMessage } from "../../../lib/agent-chat/rows.logic";
+import { joinLifecycleDetails, splitSkillMentions } from "./row-chrome";
 
 function entry(over: Partial<WorkLogEntry> = {}): WorkLogEntry {
   return {

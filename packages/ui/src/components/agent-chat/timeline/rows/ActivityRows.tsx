@@ -38,18 +38,17 @@ import {
   workEntryIsRerouteNotice,
   type RowGlyphName
 } from "../row-chrome";
-import { COMPACTING_LABEL } from "../row-format";
+import { COMPACTING_LABEL, looksLikeUnifiedDiff, splitTrailingDiff } from "../row-format";
 import {
   deriveAgentSpawnSummary,
   isTerminalSubagentStatus,
   resolveSpawnRowAgents
 } from "../../../../lib/agent-chat/roster.logic";
 import { TimelineRowTimestamp } from "../timestamp";
-import { splitTrailingDiff } from "../unified-diff";
 import { ChatMarkdown, REASONING_PROSE } from "../markdown/ChatMarkdown";
 import { Unfold } from "../Unfold";
 import { FileTypeIcon } from "../../../../icons/files";
-import { InlineDiff, looksLikeUnifiedDiff } from "./InlineDiff";
+import { InlineDiff } from "./InlineDiff";
 import { WorkEntryIcon } from "./icons";
 import { FailedMark, TRAIL_INDENT, TRAIL_LINE, TRAIL_PRESS, TrailChevron, TrailSlot } from "./Trail";
 import { ChatIconButton } from "../../primitives/ChatIconButton";
@@ -232,16 +231,9 @@ function NoticeLine({
 }
 
 /**
- * "You asked for X, Y answered".
- *
- * DELIBERATE DIFFERENCE FROM T3: T3 has **no** rerouted-model UI at all —
- * `model.rerouted` exists in its contracts (`providerRuntime.ts:757-762,
- * 1127-1132`) and is never rendered. Here it is a banded inline notice, because
- * a provider silently answering with a different model than the chip says is the
- * kind of thing a user must be able to see without reading a log.
- *
- * It is an inline row rather than a banner on purpose: it is a fact about *this
- * point in the conversation*, and a banner would outlive the turn it describes.
+ * "You asked for X, Y answered": shown because a provider silently answering with another model
+ * must be visible without reading a log. Inline, not a banner, which would outlive the turn it
+ * describes.
  */
 function RerouteNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElement {
   const detail = entry.detail?.trim() ?? "";
@@ -436,11 +428,9 @@ function liveLabel(entry: WorkLogEntry, active: boolean, workspaceRoot: string |
 
 const ToolEntryRow = React.memo(function ToolEntryRow({
   entry,
-  insideExpandedGroup = false,
   displayLabel
 }: {
   entry: WorkLogEntry;
-  insideExpandedGroup?: boolean;
   displayLabel?: string | undefined;
 }): React.ReactElement {
   const ctx = useTimelineRowContext();
@@ -695,20 +685,13 @@ export const WorkRow = React.memo(function WorkRow({ row }: { row: Row<"work"> }
   return (
     <div className={cn("flex min-w-0 flex-col", row.isExpandedToolGroup && "ms-[1.625rem] max-sm:ms-3")}>
       {entries.map((entry) =>
-        // A spawn batch is its spawn row in every state — "Kicked off …" while
-        // a member works, "Ran …" once all are done, its members one click
-        // from their drill-ins — never a plain tool row labelled with its
-        // entry's merged detail, the latest member row's (usually the
-        // last-finished member's result), as a settled batch was.
-        // *T3: `SimpleWorkEntryRow`, `MessagesTimeline.tsx:4701-4711`, active
-        // unless inside a group.*
+        // A spawn batch is its spawn row in every state, never a tool row labelled with one member's detail.
         entry.agentSpawn ? (
           <AgentSpawnRow key={entry.id} entry={entry} active={!row.isExpandedToolGroup} />
         ) : (
           <ToolEntryRow
             key={entry.id}
             entry={entry}
-            insideExpandedGroup={row.isExpandedToolGroup}
             displayLabel={entries.length === 1 ? row.displayLabel : undefined}
           />
         )
@@ -774,19 +757,13 @@ export const WorkLiveRow = React.memo(function WorkLiveRow({
   );
 });
 
-/** The "+N more" toggle inside a long expanded group. */
+/** The toggle of a tool group, named by what the group did. */
 export const WorkToggleRow = React.memo(function WorkToggleRow({
   row
 }: {
   row: Row<"work-toggle">;
 }): React.ReactElement {
   const ctx = useTimelineRowContext();
-  // The row always reads as what the group did ("Read 3 files", "Ran a
-  // command"), collapsed or expanded, exactly as T3's
-  // `WorkGroupToggleTimelineRow` (`MessagesTimeline.tsx:3320-3348`). A bare
-  // "+N more" told the user nothing — a settled Codex turn rendered as three
-  // consecutive "+1 more" rows — and the chevron already says it opens.
-  const label = row.summary;
   return (
     <button
       type="button"
@@ -796,8 +773,8 @@ export const WorkToggleRow = React.memo(function WorkToggleRow({
       className={cn(TRAIL_LINE, TRAIL_PRESS)}
     >
       <TrailSlot iconName={toolGroupSummaryIconName(row.summaryKind)} />
-      <span className={cn("min-w-0 truncate", row.expanded ? "text-neutral-200" : "text-neutral-400")} title={label}>
-        {label}
+      <span className={cn("min-w-0 truncate", row.expanded ? "text-neutral-200" : "text-neutral-400")} title={row.summary}>
+        {row.summary}
       </span>
       <TrailChevron open={row.expanded} />
       <span className="ms-auto flex shrink-0">
@@ -878,7 +855,7 @@ export const ActivityGroupRow = React.memo(function ActivityGroupRow({
     for (let index = 0; index < joined.length; index += 1) {
       const entry = joined[index]!;
       if (entry.tone !== "thinking") {
-        details.push(<ToolEntryRow key={entry.id} entry={entry} insideExpandedGroup />);
+        details.push(<ToolEntryRow key={entry.id} entry={entry} />);
         continue;
       }
       const run = [entry];
