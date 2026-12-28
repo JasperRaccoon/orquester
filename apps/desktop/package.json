@@ -48,7 +48,8 @@
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "!node_modules"
     ],
     "extraResources": [
       { "from": "daemon-dist", "to": "daemon" },
@@ -60,6 +61,9 @@
       },
       "target": "dmg",
       "executableName": "orquester"
+    },
+    "dmg": {
+      "writeUpdateInfo": false
     },
     "linux": {
       "target": ["AppImage"],
