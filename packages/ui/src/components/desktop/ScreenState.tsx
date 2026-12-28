@@ -1,6 +1,5 @@
 import React from "react";
 
-import { cn } from "../../lib/cn";
 import { CopyButton } from "../agent-chat/primitives/CopyButton";
 import { ActivityPulse } from "../ui/activity-pulse";
 
@@ -18,7 +17,6 @@ export interface ScreenStateProps {
   command?: { label: string; text: string } | null;
   /** The way back (buttons). */
   action?: React.ReactNode;
-  className?: string;
 }
 
 /**
@@ -32,15 +30,11 @@ export const ScreenState: React.FC<ScreenStateProps> = ({
   description,
   detail,
   command,
-  action,
-  className
+  action
 }) => (
   <div
     role="status"
-    className={cn(
-      "flex h-full w-full flex-col items-center overflow-y-auto px-5 py-6 text-center animate-fade-in motion-reduce:animate-none short:py-3",
-      className
-    )}
+    className="flex h-full w-full flex-col items-center overflow-y-auto px-5 py-6 text-center animate-fade-in motion-reduce:animate-none short:py-3"
   >
     {/* `my-auto`, not `justify-center`: a state taller than its screen scrolls from its top. */}
     <div className="my-auto flex w-full max-w-md flex-col items-center gap-4 short:gap-2.5">
