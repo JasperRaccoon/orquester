@@ -14,7 +14,6 @@ import {
   deleteSecretVault,
   fetchSecretVault,
   getSecretVault,
-  isContentChangedError,
   loadSecretVaults,
   pushSecretFiles,
   resetCloneSecretFiles,
@@ -649,8 +648,6 @@ describe("mutations", () => {
     const push = pushSecretFiles(api, req);
     assert.deepEqual(mutations[0].args, [req]);
     const failure = Object.assign(new Error("changed"), { status: 409, body: { code: "CONTENT_CHANGED" } });
-    assert.equal(isContentChangedError(failure), true);
-    assert.equal(isContentChangedError(new Error("x")), false);
     mutations[0].answer.reject(failure);
     await assert.rejects(push, (error) => error === failure);
     await flush();

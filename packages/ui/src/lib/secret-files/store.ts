@@ -656,7 +656,7 @@ async function mutate(
 }
 
 /** The daemon refused a push / reset because a file changed since the UI showed it (409 CONTENT_CHANGED). Duck-typed on `ApiError`. */
-export function isContentChangedError(error: unknown): boolean {
+function isContentChangedError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   const body = (error as { body?: unknown }).body;
   return isRecord(body) && body.code === "CONTENT_CHANGED";

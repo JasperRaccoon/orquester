@@ -4,7 +4,6 @@ import { CheckCircle2, FileText } from "lucide-react";
 import type { SecretFileCompare, SecretKeyChange } from "@orquester/api";
 
 import { useApi } from "../../context/orquester-context";
-import { ApiError } from "../../lib/api-client";
 import { useSecretVault } from "../../lib/secret-files/hooks";
 import { useAppStore } from "../../store/app";
 import { Badge, Button, Modal, ModalCloseButton, Skeleton, type BadgeTone } from "../ui";
@@ -13,6 +12,7 @@ import {
   compareTargets,
   countKeyChanges,
   differingKeys,
+  secretFilesErrorText,
   secretFileStateText
 } from "./drift.logic";
 
@@ -20,11 +20,6 @@ type FileCompare =
   | { status: "loading" }
   | { status: "ok"; compare: SecretFileCompare }
   | { status: "error"; message: string };
-
-const errorText = (err: unknown): string => {
-  if (err instanceof ApiError) return err.serverMessage ?? "Could not compare this file.";
-  return err instanceof Error && err.message ? err.message : "Could not compare this file.";
-};
 
 const CHANGE_BADGE: Record<Exclude<SecretKeyChange, "same">, { label: string; title: string; tone: BadgeTone }> = {
   added: { label: "added", title: "In this project, not in the vault", tone: "ok" },
@@ -82,7 +77,7 @@ const CompareBody: React.FC<{
         },
         (err: unknown) => {
           if (controller.signal.aborted) return;
-          setResults((prev) => new Map(prev).set(target, { status: "error", message: errorText(err) }));
+          setResults((prev) => new Map(prev).set(target, { status: "error", message: secretFilesErrorText(err) }));
         }
       );
     }

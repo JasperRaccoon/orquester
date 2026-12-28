@@ -29,7 +29,7 @@ import { FieldError } from "../right-rail/form";
 import { RailNotice } from "../right-rail/primitives";
 import { Badge, Button, ConfirmDialog, Input, Modal, ModalCloseButton, Select, SkeletonRows } from "../ui";
 import { SecretFileCompareModal } from "./SecretFileCompareModal";
-import { expectedContent } from "./drift.logic";
+import { expectedContent, pushReach, secretFilesErrorText } from "./drift.logic";
 import {
   buildAddRequest,
   buildSetupRequest,
@@ -48,12 +48,10 @@ import {
   mergePrimaryOptions,
   needsSourceChoice,
   newestVariant,
-  pushImpact,
   pushableFiles,
   refusalText,
   resettableFiles,
   scannedCandidate,
-  secretFilesErrorText,
   stateLabel,
   stateTone,
   variantSizeText,
@@ -114,23 +112,21 @@ function useRequests() {
       requestRef.current += 1;
     };
   }, []);
-  const run = useCallback(async (key: string, work: () => Promise<void>): Promise<boolean> => {
+  const run = useCallback(async (key: string, work: () => Promise<void>): Promise<void> => {
     const token = ++requestRef.current;
     setBusy(key);
     setError(null);
+    let failure: string | null = null;
     try {
       await work();
-      if (!liveRef.current || token !== requestRef.current) return false;
-      setBusy(null);
-      return true;
-    } catch (failure) {
-      if (!liveRef.current || token !== requestRef.current) return false;
-      setBusy(null);
-      setError(secretFilesErrorText(failure));
-      return false;
+    } catch (caught) {
+      failure = secretFilesErrorText(caught);
     }
+    if (!liveRef.current || token !== requestRef.current) return;
+    setBusy(null);
+    setError(failure);
   }, []);
-  return { busy, error, setError, run, liveRef };
+  return { busy, error, run, liveRef };
 }
 
 const spinner = <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden />;
@@ -712,20 +708,20 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
         </>
       );
     }
-    const impact = pushImpact(vault, action.clone, action.files);
+    const reach = pushReach(vault.clones, action.clone.projectPath, action.files);
     return (
       <span className="space-y-2">
         <span className="block">
           Make {action.clone.projectName}'s {files} the vault's version.
         </span>
         <span className="block">
-          {impact.overwritten.length > 0
-            ? `${listText(impact.overwritten.map((clone) => clone.projectName))} will be overwritten with it.`
+          {reach.receives.length > 0
+            ? `${listText(reach.receives.map((clone) => clone.projectName))} will be overwritten with it.`
             : "No other clone is overwritten."}
         </span>
-        {impact.keptFlagged.length > 0 && (
+        {reach.keepsChanges.length > 0 && (
           <span className="block">
-            {listText(impact.keptFlagged.map((clone) => clone.projectName))} keep their own changes, still flagged.
+            {listText(reach.keepsChanges.map((clone) => clone.projectName))} keep their own changes, still flagged.
           </span>
         )}
       </span>

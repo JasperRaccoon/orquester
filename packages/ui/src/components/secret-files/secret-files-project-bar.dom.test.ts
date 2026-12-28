@@ -391,6 +391,25 @@ describe("the secret-files project bar", () => {
     assert.equal(compares.length, 2);
   });
 
+  it("a refusal goes with its drift: a later edit brings the bar back without it", async () => {
+    const show = async (file: SecretFileCloneState) => {
+      await act(async () => applySecretVault("ws", KEY, vault([file])));
+      await flush();
+    };
+    const path = "MatsSmileBack/.env";
+    await render();
+    await show({ path, state: "modified", contentToken: "t1" });
+    changedTo = vault([{ path, state: "modified", contentToken: "t2" }]);
+    await click(button("Push to vault"));
+    await click(confirmButton("Push to vault"));
+    assert.ok(document.querySelector('[role="alert"]'), "the refusal is shown");
+    await show({ path, state: "synced" });
+    assert.equal(bar() === null, true);
+    await show({ path, state: "modified", contentToken: "t3" });
+    assert.ok(bar());
+    assert.equal(document.querySelector('[role="alert"]') === null, true);
+  });
+
   it("counts several files, without Push when only deletions are flagged", async () => {
     applySecretVault(
       "ws",
