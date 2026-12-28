@@ -34,7 +34,7 @@ import { GIT_PR_ACTIONS } from "@orquester/config";
 
 import { useApi } from "../../../context/orquester-context";
 import { cn } from "../../../lib/cn";
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
 import { useWorkflowsState } from "../../../lib/workflows/hooks";
 import {
   cronInWords,
@@ -789,7 +789,7 @@ export const GitSettings: React.FC = () => {
             {!workflow.enabled
               ? "Nothing is checked while the workflow is off."
               : lastPollAt
-                ? `Last checked ${formatAgo(lastPollAt, now)}.`
+                ? `Last checked ${relativeTime(lastPollAt, now)}.`
                 : "The first check only notes what is there; later changes start runs."}
           </Hint>
         )}

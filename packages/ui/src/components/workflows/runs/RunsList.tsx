@@ -16,7 +16,8 @@ import { FlaskConical, Loader2 } from "lucide-react";
 import type { WorkflowRunSummary } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { formatAgo, formatDuration, runElapsedMs } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
+import { formatDuration, runElapsedMs } from "../../../lib/workflows/format";
 import { runGateBadge } from "../../../lib/workflows/gates";
 import {
   filterRuns,
@@ -234,7 +235,7 @@ const RunRow: React.FC<{
   const note = runNote(run, now);
   const elapsed = skipped ? null : runElapsedMs(run, now);
   const at = run.startedAt ?? run.queuedAt;
-  const when = today ? formatAgo(at, now) : (formatClock(at, now).split(" ").at(-1) ?? "");
+  const when = today ? relativeTime(at, now) : (formatClock(at, now).split(" ").at(-1) ?? "");
   return (
     <li data-flip={run.id}>
       <button

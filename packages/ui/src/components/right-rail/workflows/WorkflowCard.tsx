@@ -19,8 +19,8 @@ import { AlertCircle, AlertTriangle, Clock, Copy, GitBranch, Hand, Loader2, More
 import type { WorkflowRunSummary, WorkflowSummary, WorkflowTriggerSummary } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
+import { relativeTime } from "../../../lib/relative-time";
 import {
-  formatAgo,
   formatDuration,
   liveRunOf,
   runElapsedMs,
@@ -116,7 +116,7 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
   const status = last ? runStatusView(last) : live ? runStatusView(live) : null;
   const failure = last && (last.status === "failed" || last.status === "interrupted") ? last : null;
   const triggerError = workflow.triggers.find((trigger) => trigger.lastError)?.lastError ?? null;
-  const ago = last ? formatAgo(last.endedAt ?? last.startedAt ?? last.queuedAt, now) : "";
+  const ago = last ? relativeTime(last.endedAt ?? last.startedAt ?? last.queuedAt, now) : "";
   const liveMs = live ? runElapsedMs(live, now) : null;
 
   // The trigger that fires first stands for them all on the row.
@@ -586,7 +586,7 @@ const RecentRun: React.FC<{ run: WorkflowRunSummary; now: number; sheet: boolean
           {asks ? "Needs you" : startedByText(run)}
           {run.test ? <span className="text-neutral-500"> · test</span> : null}
         </span>
-        <span className="shrink-0 tabular-nums text-neutral-400">{formatAgo(run.startedAt ?? run.queuedAt, now)}</span>
+        <span className="shrink-0 tabular-nums text-neutral-400">{relativeTime(run.startedAt ?? run.queuedAt, now)}</span>
         <span className="w-12 shrink-0 text-right tabular-nums text-neutral-500">{elapsed === null ? "" : formatDuration(elapsed)}</span>
       </button>
     </li>

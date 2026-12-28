@@ -23,7 +23,7 @@ import {
   type ProfileItemKind
 } from "@orquester/api";
 
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
 import { instructionsFileName } from "./editor/instructions.logic";
 
 /** The tabs' short labels ("MCP" rather than "MCP servers"). */
@@ -405,7 +405,7 @@ export function instructionsLine(
   const fileName = instructionsFileName(info.path) || "Instructions";
   if (!info.exists) return { fileName, detail: "Not created yet — click to write it" };
   const parts = [`${info.lines} ${info.lines === 1 ? "line" : "lines"}`];
-  const ago = formatAgo(info.mtime ?? null, now);
+  const ago = relativeTime(info.mtime ?? null, now);
   if (ago.length > 0) parts.push(`edited ${ago}`);
   return { fileName, detail: parts.join(" · ") };
 }

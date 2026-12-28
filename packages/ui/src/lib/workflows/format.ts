@@ -1,6 +1,6 @@
 /**
  * Automated workflows — the rail's words: filters, trigger lines, run status,
- * durations and relative times. Pure (every clock is a parameter), so the
+ * durations and next firings. Pure (every clock is a parameter), so the
  * panel and the tests read the same sentences.
  */
 
@@ -53,10 +53,21 @@ export function filterWorkflows(
 // Time
 // ---------------------------------------------------------------------------
 
-function parse(iso: string | null | undefined): number | null {
+/** An ISO time in ms; `null` for none or an unreadable one. */
+export function parseTime(iso: string | null | undefined): number | null {
   if (!iso) return null;
   const time = Date.parse(iso);
   return Number.isNaN(time) ? null : time;
+}
+
+/** When a run started (or was queued), in ms; one without a readable time is the oldest. */
+export function runTime(run: Pick<WorkflowRunSummary, "startedAt" | "queuedAt">): number {
+  return parseTime(run.startedAt ?? run.queuedAt) ?? Number.NEGATIVE_INFINITY;
+}
+
+/** Newest first; ties by id so the order is stable. */
+export function byNewest(a: WorkflowRunSummary, b: WorkflowRunSummary): number {
+  return runTime(b) - runTime(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 }
 
 /** "8s", "12m", "1h 4m", "2d 3h" — a duration at a glance. */
@@ -70,22 +81,6 @@ export function formatDuration(ms: number): string {
   if (hours < 24) return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
   const days = Math.floor(hours / 24);
   return hours % 24 === 0 ? `${days}d` : `${days}d ${hours % 24}h`;
-}
-
-/** "just now", "3m ago", "2h ago", "5d ago"; "" for no parseable time. A future time reads "just now". */
-export function formatAgo(iso: string | null | undefined, now: number): string {
-  const time = parse(iso);
-  if (time === null) return "";
-  const seconds = Math.max(0, Math.floor((now - time) / 1000));
-  if (seconds < 60) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  const months = Math.floor(days / 30);
-  return months < 12 ? `${months}mo ago` : `${Math.floor(months / 12)}y ago`;
 }
 
 const pad = (value: number): string => String(value).padStart(2, "0");
@@ -104,7 +99,7 @@ function startOfDay(time: number): number {
  * "due" for a time already passed (the engine fires it within its grace).
  */
 export function formatNextRun(iso: string | null | undefined, now: number): string {
-  const time = parse(iso);
+  const time = parseTime(iso);
   if (time === null) return "";
   const delta = time - now;
   if (delta <= 0) return "due";
@@ -159,25 +154,6 @@ export function runTriggerText(run: WorkflowRunSummary): string {
 
 export type RunTone = "ok" | "danger" | "warn" | "info" | "neutral";
 
-/** The status dot's colour. */
-export function runStatusTone(status: WorkflowRunStatus): RunTone {
-  switch (status) {
-    case "succeeded":
-      return "ok";
-    case "failed":
-    case "interrupted":
-      return "danger";
-    case "cancelled":
-    case "stopped":
-      return "warn";
-    case "queued":
-    case "running":
-      return "info";
-    case "skipped":
-      return "neutral";
-  }
-}
-
 const STATUS_LABEL: Record<WorkflowRunStatus, string> = {
   queued: "Queued",
   running: "Running",
@@ -198,9 +174,9 @@ export function runStatusLabel(run: Pick<WorkflowRunSummary, "status" | "skipRea
 /** How long a run took — or, still running, has taken so far. `null` when unknown. */
 export function runElapsedMs(run: WorkflowRunSummary, now: number): number | null {
   if (!isRunActive(run.status) && typeof run.durationMs === "number") return run.durationMs;
-  const start = parse(run.startedAt);
+  const start = parseTime(run.startedAt);
   if (start === null) return null;
-  const end = isRunActive(run.status) ? now : (parse(run.endedAt) ?? null);
+  const end = isRunActive(run.status) ? now : (parseTime(run.endedAt) ?? null);
   return end === null ? null : Math.max(0, end - start);
 }
 

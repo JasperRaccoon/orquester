@@ -26,14 +26,14 @@ import { useApi } from "../../context/orquester-context";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { cn } from "../../lib/cn";
 import type { NodeSummaryContext } from "../../lib/workflows/catalog-ui";
-import { formatAgo } from "../../lib/workflows/format";
+import { relativeTime } from "../../lib/relative-time";
 import { pendingGateFocus, subscribeGateFocus, takeGateFocus } from "../../lib/workflows/gate-focus";
 import { useRunGates } from "../../lib/workflows/gate-hooks";
-import { useWorkflowRun } from "../../lib/workflows/hooks";
+import { useWorkflowRun, useWorkflowRunError } from "../../lib/workflows/hooks";
 import { deriveRunOverlay } from "../../lib/workflows/overlay";
 import { runStatusView, runTimeline, type RunStatusFilter } from "../../lib/workflows/run-view";
 import { pickBlockId, pickRunId, type PhoneRunPane } from "../../lib/workflows/runs-mode";
-import type { WorkflowRunEntry } from "../../lib/workflows/store";
+import { loadWorkflowRun, type WorkflowRunEntry } from "../../lib/workflows/store";
 import { EmptyState } from "../main/EmptyState";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
@@ -71,10 +71,15 @@ export const WorkflowRunsMode: React.FC<WorkflowRunsModeProps> = (context) => {
 
 /** Everything both layouts read: the history, the run, its timeline, the selected block. */
 function useRunsView(context: WorkflowRunsModeProps) {
-  const api = useApi() as unknown as WorkflowRunsApi;
+  const client = useApi();
+  const api = client as unknown as WorkflowRunsApi;
   const history = useRunHistory(api, context.workflowId);
   const runId = pickRunId(context.runId, history.runs);
   const entry = useWorkflowRun(runId);
+  const runError = useWorkflowRunError(runId);
+  const reloadRun = useCallback(() => {
+    if (runId) void loadWorkflowRun(client, runId, { force: true });
+  }, [client, runId]);
   const live = entry ? isRunActive(entry.summary.status) : history.runs.some((run) => isRunActive(run.status));
   useRunOnScreen(entry ? runId : null, context.show, entry !== null && !isRunActive(entry.summary.status));
   const now = useNow(live);
@@ -141,7 +146,7 @@ function useRunsView(context: WorkflowRunsModeProps) {
         .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt)),
     [gates]
   );
-  return { api, history, runId, entry, now, definition, items, overlay, blockId, pick, pass, actions, filter, setFilter, focused, gateCanvas, waiting };
+  return { api, history, runId, entry, runError, reloadRun, now, definition, items, overlay, blockId, pick, pass, actions, filter, setFilter, focused, gateCanvas, waiting };
 }
 
 const RUN_PANES: ReadonlyArray<SegmentedOption<PhoneRunPane>> = [
@@ -315,13 +320,15 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                   />
                 </GateCanvasContext.Provider>
               ) : (
-                <RunLoading entry={entry} />
+                <RunLoading error={entry.error} onRetry={view.reloadRun} />
               )}
               {pane === "canvas" ? <FrozenNote entry={entry} onEdit={() => context.openEditor(blockId ?? undefined)} /> : null}
             </div>
           </>
+        ) : runId ? (
+          <RunLoading error={view.runError} onRetry={view.reloadRun} />
         ) : (
-          <NoRun loading={history.loading} failed={history.error !== null} hasRuns={history.runs.length > 0} onEditor={() => context.openEditor()} />
+          <NoRun loading={history.loading} failed={history.error !== null} onEditor={() => context.openEditor()} />
         )}
       </div>
 
@@ -359,22 +366,30 @@ const FrozenNote: React.FC<{ entry: WorkflowRunEntry; onEdit: () => void }> = ({
       >
         <PencilRuler size={13} aria-hidden className="shrink-0" />
         <span className="truncate">
-          As it ran {formatAgo(entry.summary.startedAt ?? entry.summary.queuedAt, Date.now())} · Edit the workflow
+          As it ran {relativeTime(entry.summary.startedAt ?? entry.summary.queuedAt)} · Edit the workflow
         </span>
       </button>
     </div>
   ) : null;
 
-const RunLoading: React.FC<{ entry: WorkflowRunEntry }> = ({ entry }) =>
-  entry.error ? (
-    <EmptyState title="Couldn't load the run" description={entry.error} />
+const RunLoading: React.FC<{ error: string | null; onRetry: () => void }> = ({ error, onRetry }) =>
+  error ? (
+    <EmptyState
+      title="Couldn't load the run"
+      description={error}
+      action={
+        <Button type="button" variant="secondary" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
   ) : (
     <div className="p-4">
       <SkeletonRows rows={4} label="Loading the run" />
     </div>
   );
 
-const NoRun: React.FC<{ loading: boolean; failed: boolean; hasRuns: boolean; onEditor: () => void }> = ({ loading, failed, hasRuns, onEditor }) => {
+const NoRun: React.FC<{ loading: boolean; failed: boolean; onEditor: () => void }> = ({ loading, failed, onEditor }) => {
   if (loading) {
     return (
       <div className="flex-1 p-4">
@@ -388,7 +403,6 @@ const NoRun: React.FC<{ loading: boolean; failed: boolean; hasRuns: boolean; onE
     </Button>
   );
   if (failed) return <EmptyState title="Couldn't load the runs" action={back} />;
-  if (hasRuns) return <EmptyState title="Pick a run to see how it went" action={back} />;
   return (
     <EmptyState
       mascot="asleep"
@@ -448,7 +462,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
     return focusWorkflowSession(sessionId);
   };
   const detailsName = detailsFor ? (entry?.blocks[detailsFor]?.name ?? definition?.nodes.find((node) => node.id === detailsFor)?.name ?? "Step") : "";
-  const summary = entry?.summary ?? null;
+  const summary = entry?.summary ?? history.runs.find((run) => run.id === runId) ?? null;
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -457,8 +471,10 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
         {entry ? <Segmented label="Show the run as" options={PHONE_RUN_PANES} value={pane} onChange={setPane} /> : null}
       </div>
 
-      {!entry ? (
-        <NoRun loading={history.loading} failed={history.error !== null} hasRuns={history.runs.length > 0} onEditor={() => context.openEditor()} />
+      {!entry && runId ? (
+        <RunLoading error={view.runError} onRetry={view.reloadRun} />
+      ) : !entry ? (
+        <NoRun loading={history.loading} failed={history.error !== null} onEditor={() => context.openEditor()} />
       ) : pane === "canvas" ? (
         <div className="relative min-h-0 flex-1">
           {definition && overlay ? (
@@ -479,7 +495,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
               />
             </GateCanvasContext.Provider>
           ) : (
-            <RunLoading entry={entry} />
+            <RunLoading error={entry.error} onRetry={view.reloadRun} />
           )}
         </div>
       ) : (
@@ -594,7 +610,7 @@ const RunPicker: React.FC<{
       <History size={15} aria-hidden className="text-neutral-500" />
     )}
     <span className="min-w-0 flex-1 truncate text-ui font-medium text-neutral-100">
-      {run ? `${startedByText(run)} · ${formatAgo(run.startedAt ?? run.queuedAt, now) || "now"}` : loading ? "Loading the runs" : "No runs yet"}
+      {run ? `${startedByText(run)} · ${relativeTime(run.startedAt ?? run.queuedAt, now) || "now"}` : loading ? "Loading the runs" : "No runs yet"}
     </span>
     {count > 1 ? (
       <span className="shrink-0 text-xs tabular-nums text-neutral-400">

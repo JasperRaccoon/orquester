@@ -30,7 +30,7 @@ import { TOOL_APPROVAL_KEYBOARD_GUARD_MS } from "@orquester/api/agent-chat";
 import type { WorkflowGateChoiceColor, WorkflowGateChoiceView, WorkflowGateState } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
 import { commentRule, gateDeciderNote, type ChoiceDestination } from "../../../lib/workflows/gates";
 import { formatClock } from "../../../lib/workflows/run-view";
 import { toolApprovalClickGuarded } from "../../agent-chat/banners/banner-model";
@@ -180,7 +180,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
   };
 
   const deciderNote = gateDeciderNote(gate);
-  const asked = formatAgo(gate.openedAt, now);
+  const asked = relativeTime(gate.openedAt, now);
   const until = gate.phase === "person" && gate.phaseDeadlineAt ? formatClock(gate.phaseDeadlineAt, now) : "";
   /** In a rail row, whose own dot already says it wants the user. */
   const inRow = variant === "docked" && context !== undefined;

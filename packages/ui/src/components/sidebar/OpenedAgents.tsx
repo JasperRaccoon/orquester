@@ -20,7 +20,7 @@ import {
 } from "../../lib/project-index";
 import { agentRepo, groupAgentSessionsByRepo } from "../../lib/opened-agents";
 import { useRepoIdentities, useRepoIdentity } from "../../lib/repo-identities/hooks";
-import { formatAgo } from "../../lib/workflows/format";
+import { relativeTime } from "../../lib/relative-time";
 import { dismissWorkflowAttention } from "../../lib/workflows/notifications";
 import { useGateAttention } from "../../lib/workflows/gate-hooks";
 import { RepoIcon } from "../repo/RepoIcon";
@@ -408,7 +408,7 @@ export const OpenedAgents: React.FC = () => {
               </div>
             ),
             ...gates.map((row) => {
-              const age = formatAgo(row.openedAt, now);
+              const age = relativeTime(row.openedAt, now);
               return (
                 <WorkflowRow
                   key={row.key}
@@ -434,7 +434,7 @@ export const OpenedAgents: React.FC = () => {
                 detail={run.detail}
                 detailClassName="text-danger"
                 projectName={projectNameOf(run.projectPath)}
-                age={formatAgo(run.at, now)}
+                age={relativeTime(run.at, now)}
                 label={`${run.workflowName} failed: ${run.detail}`}
                 onOpen={() =>
                   void openWorkflowRunInEditor({

@@ -18,7 +18,7 @@ import {
 
 import { useApi } from "../../../context/orquester-context";
 import { cn } from "../../../lib/cn";
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
 import { blockOutputGuide } from "../../../lib/workflows/guide-text";
 import { useWorkflowRun, useWorkflowRuns } from "../../../lib/workflows/hooks";
 import {
@@ -326,7 +326,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
               <State view={blockView ?? runView} asks={block?.status === "waiting" && (node.type === "gate" || block.gateId !== undefined)} />
               {block && block.attempt > 1 ? <span>after {block.attempt} tries</span> : null}
               <span className="tabular-nums">
-                {live ? `for ${formatStepDuration(blockElapsedMs(block, now))}` : formatAgo(latest.startedAt ?? latest.queuedAt, now)}
+                {live ? `for ${formatStepDuration(blockElapsedMs(block, now))}` : relativeTime(latest.startedAt ?? latest.queuedAt, now)}
               </span>
               {latest.test ? <Badge>Test run</Badge> : null}
               {block?.pinned ? <Badge>Pinned output</Badge> : null}

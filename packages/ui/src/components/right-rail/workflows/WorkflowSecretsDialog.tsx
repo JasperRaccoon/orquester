@@ -15,7 +15,7 @@ import { useApi } from "../../../context/orquester-context";
 import { useTouchLayout } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
-import { formatAgo } from "../../../lib/workflows/format";
+import { relativeTime } from "../../../lib/relative-time";
 import { useWorkflowSecrets } from "../../../lib/workflows/hooks";
 import { isValidSecretName, normalizeSecretName } from "../../../lib/workflows/new-workflow";
 import { deleteWorkflowSecret, setWorkflowSecret } from "../../../lib/workflows/store";
@@ -178,7 +178,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                       </div>
                       {secret.updatedAt ? (
                         <div className="text-xs text-neutral-500">
-                          Updated {formatAgo(secret.updatedAt, Date.now()) || "—"}
+                          Updated {relativeTime(secret.updatedAt) || "—"}
                         </div>
                       ) : null}
                     </div>
