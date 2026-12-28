@@ -8,8 +8,9 @@ import { cn } from "../../lib/cn";
 import { repoIdentityErrorText } from "../../lib/repo-identities/errors";
 import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { prepareRepoIconUpload, RepoIconPrepareError, type PreparedRepoIcon } from "../../lib/repo-identities/shrink";
-import { formatBytes, IMAGE_UNREADABLE } from "../../lib/repo-identities/shrink.logic";
+import { IMAGE_UNREADABLE } from "../../lib/repo-identities/shrink.logic";
 import { clearRepoIcon, fetchRepoFavicon, setRepoEmoji, uploadRepoIcon } from "../../lib/repo-identities/store";
+import { formatBytes } from "../system/system-format";
 import { Button, Glide, Input, Kbd, Modal, ModalCloseButton } from "../ui";
 import { RepoIcon } from "./RepoIcon";
 
@@ -112,7 +113,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
     if (previewUrlRef.current !== null) URL.revokeObjectURL(previewUrlRef.current);
   }, []);
 
-  const run = async (kind: Exclude<Busy, null>, work: () => Promise<string | null | void>, failureDomain = "") => {
+  const run = async (kind: Exclude<Busy, null>, work: () => Promise<string | null | void>) => {
     const token = ++requestRef.current;
     setBusy(kind);
     setError(null);
@@ -125,7 +126,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
     } catch (failure) {
       if (!liveRef.current || token !== requestRef.current) return;
       setBusy(null);
-      setError(failure instanceof RepoIconPrepareError ? failure.message : repoIdentityErrorText(failure, failureDomain));
+      setError(failure instanceof RepoIconPrepareError ? failure.message : repoIdentityErrorText(failure));
     }
   };
 
@@ -176,15 +177,11 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
       return;
     }
     const host = shownDomain(value);
-    void run(
-      "website",
-      async () => {
-        const answered = await fetchRepoFavicon(api, repoKey, value);
-        const source = answered?.icon?.kind === "image" ? answered.icon.source?.domain : undefined;
-        return `Using the icon from ${source ?? host}.`;
-      },
-      host
-    );
+    void run("website", async () => {
+      const answered = await fetchRepoFavicon(api, repoKey, value);
+      const source = answered?.icon?.kind === "image" ? answered.icon.source?.domain : undefined;
+      return `Using the icon from ${source ?? host}.`;
+    });
   };
 
   const remove = () => {
