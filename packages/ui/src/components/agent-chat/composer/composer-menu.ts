@@ -10,8 +10,9 @@
  *  - **Position gating.** Away from offset 0, provider commands are removed;
  *    host commands and skills stay. A provider expands a command only when it
  *    opens the whole message.
- *  - **Ranking.** Name match beats description match; ties break host commands
- *    → provider commands → skills, through a `0\0` / `1\0` / `2\0` tie-breaker
+ *  - **Ranking.** A name that contains the query beats a description match,
+ *    which beats a fuzzy (subsequence) name match; ties break host commands →
+ *    provider commands → skills, through a `0\0` / `1\0` / `2\0` tie-breaker
  *    rather than a second sort pass.
  *  - **A skill the provider also advertises as a command is listed once, as
  *    the skill** — the skill row knows its path, scope and invocability; the
@@ -315,37 +316,45 @@ function scoreQueryMatch(input: {
   return null;
 }
 
-/** Name match beats description match: the two bases never overlap. */
-function scoreSlashMenuItem(item: SlashMenuItem, query: string): number | null {
-  const primaryValue =
+const NAME_MATCH_BASES = {
+  exactBase: 0,
+  prefixBase: 2,
+  boundaryBase: 4,
+  includesBase: 6,
+  boundaryMarkers: ["-", "_", "/"]
+} as const;
+
+interface SlashMenuRank {
+  /** 0: the name contains the query; 1: the description does; 2: fuzzy name match. */
+  tier: 0 | 1 | 2;
+  /** Orders the rows of one tier; a score's position and length parts are unbounded across tiers. */
+  score: number;
+}
+
+function rankSlashMenuItem(item: SlashMenuItem, query: string): SlashMenuRank | null {
+  const name = (
     item.type === "host-command"
-      ? item.command.toLowerCase()
+      ? item.command
       : item.type === "provider-command"
-        ? item.command.name.toLowerCase()
-        : item.skill.name.toLowerCase();
+        ? item.command.name
+        : item.skill.name
+  ).toLowerCase();
 
-  const scores = [
-    scoreQueryMatch({
-      value: primaryValue,
-      query,
-      exactBase: 0,
-      prefixBase: 2,
-      boundaryBase: 4,
-      includesBase: 6,
-      fuzzyBase: 100,
-      boundaryMarkers: ["-", "_", "/"]
-    }),
-    scoreQueryMatch({
-      value: item.description.toLowerCase(),
-      query,
-      exactBase: 20,
-      prefixBase: 22,
-      boundaryBase: 24,
-      includesBase: 26
-    })
-  ].filter((score): score is number => score !== null);
+  const nameScore = scoreQueryMatch({ value: name, query, ...NAME_MATCH_BASES });
+  if (nameScore !== null) return { tier: 0, score: nameScore };
 
-  return scores.length === 0 ? null : Math.min(...scores);
+  const descriptionScore = scoreQueryMatch({
+    value: item.description.toLowerCase(),
+    query,
+    exactBase: 0,
+    prefixBase: 2,
+    boundaryBase: 4,
+    includesBase: 6
+  });
+  if (descriptionScore !== null) return { tier: 1, score: descriptionScore };
+
+  const fuzzyScore = scoreSubsequenceMatch(name, query);
+  return fuzzyScore === null ? null : { tier: 2, score: fuzzyScore };
 }
 
 function tieBreakerFor(item: SlashMenuItem): string {
@@ -382,16 +391,17 @@ function searchSlashMenuItems(
   const normalized = normalizeSearchQuery(query, /^\/+/);
   if (!normalized) return [...items];
 
-  const ranked: Array<{ item: SlashMenuItem; score: number; tieBreaker: string }> = [];
+  const ranked: Array<SlashMenuRank & { item: SlashMenuItem; tieBreaker: string }> = [];
   for (const item of items) {
-    const score = scoreSlashMenuItem(item, normalized);
-    if (score === null) continue;
-    ranked.push({ item, score, tieBreaker: tieBreakerFor(item) });
+    const rank = rankSlashMenuItem(item, normalized);
+    if (rank === null) continue;
+    ranked.push({ item, ...rank, tieBreaker: tieBreakerFor(item) });
   }
-  ranked.sort((left, right) =>
-    left.score !== right.score
-      ? left.score - right.score
-      : left.tieBreaker.localeCompare(right.tieBreaker)
+  ranked.sort(
+    (left, right) =>
+      left.tier - right.tier ||
+      left.score - right.score ||
+      left.tieBreaker.localeCompare(right.tieBreaker)
   );
   return ranked.map((entry) => entry.item);
 }
@@ -404,12 +414,8 @@ function searchSkills(skills: readonly Skill[], query: string): Skill[] {
     const score = scoreQueryMatch({
       value: skill.name.toLowerCase(),
       query: normalized,
-      exactBase: 0,
-      prefixBase: 2,
-      boundaryBase: 4,
-      includesBase: 6,
-      fuzzyBase: 100,
-      boundaryMarkers: ["-", "_", "/"]
+      ...NAME_MATCH_BASES,
+      fuzzyBase: 100
     });
     if (score === null) continue;
     ranked.push({ skill, score });

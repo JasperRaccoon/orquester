@@ -144,6 +144,19 @@ test("a name match outranks a description match", () => {
   );
 });
 
+test("a literal name match outranks a description match wherever it sits in the name; a fuzzy one does not", () => {
+  const items = buildSlashMenuItems({ ...BASE, query: "find",
+    slashCommands: [
+      command("fix-lint-deps", "Tidy the imports"),
+      command("triage", "Find bugs"),
+      command("security-findings", "Review the reported issues")
+    ] });
+  assert.deepEqual(
+    items.map((item) => item.type === "provider-command" ? item.command.name : null),
+    ["security-findings", "triage", "fix-lint-deps"]
+  );
+});
+
 test("insertion: provider commands and skills insert text, host commands insert nothing", () => {
   assert.equal(
     menuItemReplacement({
