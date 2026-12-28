@@ -378,6 +378,8 @@ pub struct GrokSession {
     session_grants: RefCell<IndexSet<String>>,
 
     active_turn: RefCell<Option<Rc<ActiveTurn>>>,
+    /// The prompts a steer or a Stop cut, by the provider's id: what they still say is not the open turn's.
+    cut_prompts: RefCell<IndexSet<String>>,
     recorded_turns: RefCell<Vec<ProviderThreadTurnSnapshot>>,
     epoch: Cell<i64>,
 
@@ -498,6 +500,7 @@ impl GrokSession {
                 pending_user_inputs: RefCell::default(),
                 session_grants: RefCell::default(),
                 active_turn: RefCell::default(),
+                cut_prompts: RefCell::default(),
                 recorded_turns: RefCell::default(),
                 epoch: Cell::default(),
                 wakes,
@@ -806,6 +809,7 @@ impl GrokSession {
                 // that "sending a message interrupts the wait and runs your message right away") and becomes this prompt's: the woken prompt's
                 // cancelled `turn_completed` must not settle it.
                 turn.epoch.set(epoch);
+                session.note_cut_prompt(turn);
                 turn.provider_prompt_id.take();
                 turn.wake_prompt_id.take();
                 session.settle_pending_as_cancelled().await;
@@ -877,6 +881,7 @@ impl GrokSession {
             let stopped = session.serialize(move || async move {
                 this.settle_pending_as_cancelled().await;
                 this.wakes.cancel_ends();
+                this.note_cut_prompt(&turn);
                 this.notify_cancel();
                 // The turn's own calls the cancel cut, closed on that turn before it settles: the CLI never answers them (fixtures 05, 23, 31).
                 // Work that outlives the turn (a background shell, a subagent's run) is not a call of it ([`GrokNormalizer::cut_turn_calls`]).
@@ -920,11 +925,21 @@ impl GrokSession {
     }
 
     /// Resolve the provider's own prompt id for the active turn, keyed on `_meta.promptId`, which **every** `session/update` carries (README
-    /// 19), not on the prompt TEXT. The FIRST id seen for a turn wins, so a steer keeps reporting the prompt that actually produced the answer.
+    /// 19), not on the prompt TEXT. The FIRST id seen for a turn wins; after a steer, the first of a prompt it did not cut.
     fn note_prompt_id(&self, prompt_id: Option<&str>) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty() && !self.wakes.is_cli_prompt(id)) else { return };
+        if self.cut_prompts.borrow().contains(prompt_id) {
+            return;
+        }
         let Some(turn) = self.active_turn().filter(|turn| !turn.settled.get()) else { return };
         turn.provider_prompt_id.borrow_mut().get_or_insert_with(|| prompt_id.to_owned());
+    }
+
+    /// The turn's running prompt is being cancelled.
+    fn note_cut_prompt(&self, turn: &ActiveTurn) {
+        if let Some(prompt_id) = &*turn.provider_prompt_id.borrow() {
+            self.cut_prompts.borrow_mut().insert(prompt_id.clone());
+        }
     }
 
     /// Emit in order, noting each row of new user work.
@@ -1822,10 +1837,14 @@ impl GrokSession {
     /// duplicate, not a substitute, and the poorer of the two, because only the RPC result carries the usage block. So it is recorded and the RPC
     /// wins.
     ///
-    /// Its `cancellationCategory` is the one thing the RPC does not carry, and it is what tells a declined tool apart from a user Stop.
+    /// Its `cancellationCategory` is the one thing the RPC does not carry, and it is what tells a declined tool apart from a user Stop. A cut
+    /// prompt's comes after its turn moved on, and is nobody's.
     fn on_prompt_complete(self: &Rc<Self>, params: &Value) {
         let Some(turn) = self.active_turn().filter(|turn| !turn.settled.get()) else { return };
         let text = |key: &str| params.get(key).and_then(Value::as_str);
+        if text("promptId").is_some_and(|prompt_id| self.cut_prompts.borrow().contains(prompt_id)) {
+            return;
+        }
         turn.outcome.replace(Some(GrokTurnOutcome {
             stop_reason: text("stopReason").map(str::to_owned),
             cancellation_category: text("cancellationCategory").map(str::to_owned),

@@ -440,6 +440,8 @@ export class GrokSession {
   private readonly sessionGrants = new Set<string>();
 
   private activeTurn: ActiveTurn | null = null;
+  /** The prompts a steer or a Stop cut, by the provider's id: what they still say is not the open turn's. */
+  private readonly cutPrompts = new Set<string>();
   private readonly recordedTurns: RecordedTurn[] = [];
   private epoch = 0;
 
@@ -1220,6 +1222,7 @@ export class GrokSession {
         // away" — and becomes this prompt's: the woken prompt's cancelled
         // `turn_completed` must not settle it.
         this.activeTurn!.epoch = epoch;
+        this.noteCutPrompt(this.activeTurn!);
         this.activeTurn!.providerPromptId = undefined;
         this.activeTurn!.wakePromptId = undefined;
         await this.settlePendingAsCancelled();
@@ -1345,18 +1348,30 @@ export class GrokSession {
   /**
    * Resolve the provider's prompt id for the active turn from `_meta.promptId`,
    * which every `session/update` carries (README 19), not from the prompt
-   * text. The first id seen wins, so a steer keeps reporting the prompt that
-   * answered.
+   * text. The first id seen wins; after a steer, the first of a prompt it did
+   * not cut.
    */
   private notePromptId(promptId: string | undefined): void {
     if (promptId === undefined || promptId.length === 0 || this.wakes.isCliPrompt(promptId)) {
       return;
     }
     const turn = this.activeTurn;
-    if (turn === null || turn.settled || turn.providerPromptId !== undefined) {
+    if (
+      turn === null ||
+      turn.settled ||
+      turn.providerPromptId !== undefined ||
+      this.cutPrompts.has(promptId)
+    ) {
       return;
     }
     turn.providerPromptId = promptId;
+  }
+
+  /** The turn's running prompt is being cancelled. */
+  private noteCutPrompt(turn: ActiveTurn): void {
+    if (turn.providerPromptId !== undefined) {
+      this.cutPrompts.add(turn.providerPromptId);
+    }
   }
 
   /** A frame of the thread's own ACP session — not a subagent's child session. */
@@ -1590,11 +1605,12 @@ export class GrokSession {
    * RPC result carries the usage block. So it is recorded and the RPC wins.
    *
    * Its `cancellationCategory` is the one thing the RPC does not carry, and it
-   * is what tells a declined tool apart from a user Stop.
+   * is what tells a declined tool apart from a user Stop. A cut prompt's
+   * comes after its turn moved on, and is nobody's.
    */
   private onPromptComplete(params: XaiPromptCompleteParams): void {
     const turn = this.activeTurn;
-    if (turn === null || turn.settled) {
+    if (turn === null || turn.settled || (params.promptId !== undefined && this.cutPrompts.has(params.promptId))) {
       return;
     }
     const record = params as unknown as Record<string, unknown>;
@@ -1753,6 +1769,7 @@ export class GrokSession {
     await this.serialize(async () => {
       await this.settlePendingAsCancelled();
       this.wakes.cancelEnds();
+      this.noteCutPrompt(turn);
       this.notifyCancel();
       // The turn's own calls the cancel cut, closed on that turn before it
       // settles: the CLI never answers them (fixtures 05, 23, 31). Work that

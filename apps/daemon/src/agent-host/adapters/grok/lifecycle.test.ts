@@ -2157,7 +2157,8 @@ for (const [message, reason] of [
 
 for (const [failure, env] of [
   ["an error", { GROK_MOCK_PROMPT_ERROR_MESSAGE: "Prompt failed" }],
-  ["a usage limit", { GROK_MOCK_STOP_REASON: "rate_limit" }]
+  ["a usage limit", { GROK_MOCK_STOP_REASON: "rate_limit" }],
+  ["a usage limit its result alone names", { GROK_MOCK_STOP_REASON: "rate_limit", GROK_MOCK_NO_PROMPT_COMPLETE: "1" }]
 ] as const) {
   test(`a prompt a steer superseded that answers with ${failure} does not fail the steered turn`, async () => {
     const r = await rig({ scenario: "steer-tail", env });

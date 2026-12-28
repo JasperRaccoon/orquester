@@ -436,14 +436,16 @@ let permissionAnswer = null;
 
 /**
  * Answer a prompt with a failure, when the test asks for one: the JSON-RPC
- * error `GROK_MOCK_PROMPT_ERROR_MESSAGE`, or a result that stops with
- * `GROK_MOCK_STOP_REASON` and no `prompt_complete` before it.
+ * error `GROK_MOCK_PROMPT_ERROR_MESSAGE`, or a stop with
+ * `GROK_MOCK_STOP_REASON`, which `prompt_complete` names first unless
+ * `GROK_MOCK_NO_PROMPT_COMPLETE=1`.
  */
 function answeredFailure(id, promptId) {
   const { GROK_MOCK_PROMPT_ERROR_MESSAGE: message, GROK_MOCK_STOP_REASON: stopReason } = process.env;
   if (message !== undefined) {
     send({ jsonrpc: "2.0", id, error: { code: -32603, message } });
   } else if (stopReason !== undefined) {
+    if (process.env.GROK_MOCK_NO_PROMPT_COMPLETE !== "1") notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason });
     result(id, { stopReason, _meta: { sessionId, promptId } });
   }
   return message !== undefined || stopReason !== undefined;

@@ -1771,8 +1771,14 @@ async fn a_failed_prompts_message_names_its_reason() {
 /// a prompt a steer superseded that answers with ${failure} does not fail the steered turn
 #[rt::test]
 async fn a_superseded_prompts_failure_does_not_fail_the_steered_turn() {
-    for failure in [("GROK_MOCK_PROMPT_ERROR_MESSAGE", "Prompt failed"), ("GROK_MOCK_STOP_REASON", "rate_limit")] {
-        let r = rig_with(RigOptions { scenario: "steer-tail", env: vec![(failure.0, failure.1.to_owned())], ..Default::default() }).await;
+    let failures: [&[(&'static str, &str)]; 3] = [
+        &[("GROK_MOCK_PROMPT_ERROR_MESSAGE", "Prompt failed")],
+        &[("GROK_MOCK_STOP_REASON", "rate_limit")],
+        &[("GROK_MOCK_STOP_REASON", "rate_limit"), ("GROK_MOCK_NO_PROMPT_COMPLETE", "1")],
+    ];
+    for failure in failures {
+        let env = failure.iter().map(|(name, value)| (*name, (*value).to_owned())).collect();
+        let r = rig_with(RigOptions { scenario: "steer-tail", env, ..Default::default() }).await;
         r.start().await;
         let turn_id = r.turn("count").await;
         r.events.first("content.delta").await;
