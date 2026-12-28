@@ -538,3 +538,161 @@ async fn an_abbreviated_commit_no_ref_resolves_fails_and_removes_the_clone() {
     assert!(!fake.calls().iter().any(|call| command(&call.args)[0] == "fetch"));
     assert!(!sync::exists(&dest));
 }
+
+/// "an abbreviated commit is resolved against the remote's whole ref list, however large"
+#[rt::test]
+async fn an_abbreviated_commit_is_resolved_against_the_whole_ref_list() {
+    let world = World::new();
+    let short = &SHA[..12];
+    let fake = FakeExec::new(move |args| {
+        let command = command(args);
+        match command[0] {
+            _ if command.contains(&"--branch") => Err(git_failure(&format!("fatal: Remote branch {short} not found in upstream origin"))),
+            "checkout" if command.contains(&short) => Err(git_failure("error: pathspec did not match")),
+            "ls-remote" => Ok(format!("{SHA}\trefs/pull/7/head\n")),
+            _ => Ok(String::new()),
+        }
+    });
+    world.service(fake.exec.clone()).clone_repo("gh", REPO_SSH, "wf-big", &world.workspace, &at_ref(short)).await.unwrap();
+    let calls = fake.calls();
+    let listing = calls.iter().find(|call| command(&call.args)[0] == "ls-remote").unwrap();
+    assert!(listing.options.max_buffer.unwrap_or(0) >= 64 * 1024 * 1024);
+    assert!(calls.iter().any(|call| command(&call.args) == ["fetch", "origin", SHA]));
+}
+
+// The files other tools sign in with.
+
+/// "HTTPS git as an account bound to no workspace finds its credential store, also after git emptied it"
+#[rt::test]
+async fn https_git_as_an_unbound_account_finds_its_credential_store() {
+    let world = World::new();
+    let store = path::join(&[&world.keys_dir, "cloud.git-credentials"]);
+    let line = rt::re!(r"^https:\/\/[^:]+:ATATTsecret@bitbucket\.org\n$");
+    for _ in 0..2 {
+        let service = world.service(FakeExec::silent().exec);
+        service.ls_remote(Some("cloud"), "https://bitbucket.org/acme/web-app.git", LsRemoteOptions::default()).await.unwrap();
+        assert!(line.test(&std::fs::read_to_string(&store).unwrap()));
+        std::fs::write(&store, "").unwrap();
+    }
+}
+
+/// A service of its own whose HOME is a temp dir, with one GitHub account that has a token.
+struct AtHome {
+    home: TempDir,
+    service: Rc<AccountsService>,
+}
+impl AtHome {
+    fn new() -> Self {
+        let home = rt::testing::temp_dir("orq-accounts-home-");
+        let keys = home.join("keys");
+        std::fs::create_dir(&keys).unwrap();
+        std::fs::create_dir(home.join("ws")).unwrap();
+        let account = json!({
+            "id": "gh", "label": "gh", "provider": "github", "login": "octocat", "keyPath": home.join("keys/gh"), "token": "ghp_secret",
+            "gitName": "Test", "gitEmail": "test@example.invalid", "publicKey": "ssh-ed25519 AAAA test", "createdAt": "2026-09-28T00:00:00.000Z",
+        });
+        let config = home.write("accounts.json", json!({ "version": 1, "accounts": [account] }).to_string());
+        rt::env::set("HOME", home.path());
+        let service = AccountsService::new(config, keys, AccountsServiceOptions { refresh_known_hosts: Some(false), ..Default::default() });
+        Self { home, service }
+    }
+    async fn bind(&self) {
+        self.service.bind_workspace("gh", &self.home.join("ws")).await.unwrap();
+    }
+    async fn disconnect(&self) {
+        self.service.remove("gh", &[]).await.unwrap();
+    }
+    fn write_hosts(&self, text: &str) {
+        self.home.write(".config/gh/hosts.yml", text);
+    }
+    fn hosts_text(&self) -> String {
+        std::fs::read_to_string(self.home.join(".config/gh/hosts.yml")).unwrap()
+    }
+    fn hosts(&self) -> Value {
+        yaml_js::parse(&self.hosts_text(), &yaml_js::Options::default()).unwrap().to_json()
+    }
+}
+
+/// "binding and disconnecting a GitHub account leaves gh's other logins alone"
+#[rt::test]
+async fn binding_and_disconnecting_leaves_ghs_other_logins_alone() {
+    let world = AtHome::new();
+    world.write_hosts(
+        "ghe.corp.example:
+    user: corp
+    oauth_token: ghe-token
+    git_protocol: https
+github.com:
+    users:
+        alice:
+            oauth_token: alice-token
+    git_protocol: https
+    user: alice
+    oauth_token: alice-token
+",
+    );
+    let enterprise = json!({ "user": "corp", "oauth_token": "ghe-token", "git_protocol": "https" });
+    world.bind().await;
+    assert_eq!(
+        world.hosts(),
+        json!({
+            "ghe.corp.example": enterprise,
+            "github.com": {
+                "users": { "alice": { "oauth_token": "alice-token" }, "octocat": { "oauth_token": "ghp_secret" } },
+                "git_protocol": "https", "user": "octocat", "oauth_token": "ghp_secret",
+            },
+        })
+    );
+    world.disconnect().await;
+    assert_eq!(
+        world.hosts(),
+        json!({
+            "ghe.corp.example": enterprise,
+            "github.com": {
+                "users": { "alice": { "oauth_token": "alice-token" } },
+                "git_protocol": "https", "user": "alice", "oauth_token": "alice-token",
+            },
+        })
+    );
+}
+
+/// "disconnecting a GitHub account signs gh out of it, and only of it"
+#[rt::test]
+async fn disconnecting_signs_gh_out_of_that_account_only() {
+    let world = AtHome::new();
+    world.bind().await;
+    assert_eq!(world.hosts(), json!({ "github.com": { "git_protocol": "ssh", "oauth_token": "ghp_secret", "user": "octocat" } }));
+    world.disconnect().await;
+    assert_eq!(world.hosts(), json!({}));
+
+    let other = AtHome::new();
+    let foreign = "github.com:\n    oauth_token: alice-token # hers\n";
+    other.write_hosts(foreign);
+    other.disconnect().await;
+    assert_eq!(other.hosts_text(), foreign);
+}
+
+/// "a hosts.yml gh could not read is left as it is"
+#[rt::test]
+async fn a_hosts_yml_gh_could_not_read_is_left_as_it_is() {
+    let world = AtHome::new();
+    let broken = "github.com: {oauth_token: other-token\n";
+    world.write_hosts(broken);
+    world.bind().await;
+    assert_eq!(world.hosts_text(), broken);
+    let error = world.service.read_gh_hosts().await.unwrap_err();
+    assert!(!error.message().contains("other-token"));
+}
+
+/// "an account whose gh login cannot be written is connected with its key"
+#[rt::test]
+async fn an_account_whose_gh_login_cannot_be_written_is_connected_with_its_key() {
+    let world = AtHome::new();
+    world.home.write(".config", "a file, not a directory");
+    let _stub = Stub::new(r#"{"login":"mona","name":"Mona","email":"mona@example.invalid","id":7}"#);
+    let request = CreateAccountRequest::Github { label: "mona".to_owned(), token: "ghp_mona".to_owned() };
+    let account = world.service.add(request).await.unwrap();
+    assert_eq!(account.login, "mona");
+    assert!(world.service.list().await.unwrap().iter().any(|listed| listed.id == account.id));
+    assert!(sync::exists(&world.home.join(&format!("keys/{}", account.id))));
+}

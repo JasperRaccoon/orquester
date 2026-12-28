@@ -11,6 +11,7 @@ async-trait.workspace = true
 indexmap.workspace = true
 pty.workspace = true
 ws.workspace = true
+yaml-js.workspace = true
 orq-agent-host-orchestration-1.workspace = true
 orq-api-5.workspace = true
 orq-config-3.workspace = true
