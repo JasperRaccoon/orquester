@@ -28,3 +28,9 @@ it("sorts numbers by value and leaves empty cells last both ways", () => {
   assert.deepEqual(sortCsvRows(rows, 0, true, true), [["10"], ["9"], [""]]);
   assert.deepEqual(rows, [["10"], [""], ["9"]]);
 });
+
+it("keeps a numeric column in order around a value that is no number", () => {
+  const rows = [["3"], ["n/a"], ["1"], [""], ["2"]];
+  assert.deepEqual(sortCsvRows(rows, 0, true, false), [["1"], ["2"], ["3"], ["n/a"], [""]]);
+  assert.deepEqual(sortCsvRows(rows, 0, true, true), [["3"], ["2"], ["1"], ["n/a"], [""]]);
+});
