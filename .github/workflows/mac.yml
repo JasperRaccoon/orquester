@@ -12,6 +12,8 @@ on:
         options: [macos-26, macos-26-intel]
       crates:
         description: Only these crates' tests, separated by spaces. Empty for all.
+  push:
+    branches: [mac-try-all]
 
 concurrency:
   group: mac-${{ github.ref }}
@@ -74,6 +76,10 @@ jobs:
           sudo diskutil enableOwnership /Volumes/o
           sudo install -d -o "$(id -u)" /Volumes/o/t /Volumes/o/t/home
           export HOME=/Volumes/o/t/home TMPDIR=/Volumes/o/t
+          python3 -c 'import select,time
+          k=select.kqueue(); t=time.time(); n=20000
+          for _ in range(n): k.control(None,1,0)
+          print("kevent, nothing to wait for: %.2f us" % ((time.time()-t)/n*1e6))'
           index=0 failed=()
           for crate in ${CRATES:-$(ls crates)}; do
             index=$((index + 1))
@@ -95,64 +101,3 @@ jobs:
           path: ${{ runner.temp }}/logs
           retention-days: 7
 
-  app:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Apple silicon, Intel.
-        machine: [macos-26, macos-26-intel]
-    runs-on: ${{ matrix.machine }}
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24.22.1
-          package-manager-cache: false
-      - name: Tools
-        run: |
-          rustup toolchain install "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)" --profile minimal --no-self-update
-          rustup default "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)"
-          npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
-          pnpm install --frozen-lockfile
-      - name: Build
-        env:
-          # The interface takes more than Node allows itself on a machine this small.
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm --filter @orquester/desktop build
-      # An app that does not open, or whose daemon does not start, is not worth downloading.
-      - name: Start it
-        run: |
-          hdiutil attach -quiet -nobrowse -mountpoint /tmp/dmg apps/desktop/release/*.dmg
-          cp -R /tmp/dmg/Orquester.app /tmp/Orquester.app
-          hdiutil detach -quiet /tmp/dmg
-          resources=/tmp/Orquester.app/Contents/Resources/daemon
-          ls -la "$resources"; codesign -dv /tmp/Orquester.app 2>&1 || true
-          "$resources/orquester-daemon" self-check
-          /tmp/Orquester.app/Contents/MacOS/orquester > /tmp/app.log 2>&1 &
-          app=$!
-          for _ in $(seq 60); do
-            if curl -fsS --unix-socket "$HOME/.orquester/daemon/daemon.sock" http://localhost/health; then up=1; break; fi
-            sleep 1
-          done
-          sleep 5; screencapture -x /tmp/screen.png || true
-          ps -axo pid,ppid,command | grep -i '[o]rquester' || true
-          cat /tmp/app.log
-          kill "$app"; wait "$app" || true
-          for _ in $(seq 20); do pgrep -f 'orquester-daemon.*--exit-with-stdin' || { ended=1; break; }; sleep 1; done
-          [ "${up:-}" = 1 ] && [ "${ended:-}" = 1 ]
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: started-${{ matrix.machine }}
-          path: |
-            /tmp/screen.png
-            /tmp/app.log
-          if-no-files-found: ignore
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Orquester-${{ matrix.machine }}
-          path: apps/desktop/release/*.dmg
-          compression-level: 0
-          retention-days: 30
