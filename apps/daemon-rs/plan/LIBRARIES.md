@@ -197,13 +197,13 @@ What users must know:
 - `prepare_cached` is an addition; better-sqlite3 has no such cache.
 - I moved `rusqlite` to 0.40, which bundles better-sqlite3's exact SQLite, 3.53.2. `.cargo/config.toml` sets its build flags, so build from `apps/daemon-rs`.
 
-**pty** exports `spawn(file, &args, IPtyForkOptions)`, `IPty` (`on_data`, `on_buffer`, `on_exit`, `write`, `resize`, `kill(Option<i32>)`, `pause`, `resume`, `destroy`, `pid`, `process`, `cols`, `rows`, `pts_name`), `IExitEvent` and `Encoding`.
+**pty** exports `spawn(file, &args, IPtyForkOptions)`, `IPty` (`on_data`, `on_exit`, `write`, `resize`, `kill(Option<i32>)`) and `IExitEvent`.
 - A missing file or cwd is not an `Err`: it is printed on the terminal and the exit code is 1, as in node-pty.
 - Deliberate difference: the terminal's master descriptor does not leak into other child processes.
 
 Not covered:
 - **sqlite, unused by the daemon:** `function`, `aggregate`, `table`, `loadExtension`, `serialize`, opening from a Buffer, `verbose`, `unsafeMode`.
-- **pty, unused by the daemon:** `uid`/`gid`, `handleFlowControl`, `open`.
+- **pty, unused by the daemon:** `uid`/`gid`, `handleFlowControl`, `open`, `encoding: null`, `pause`, `resume`, `destroy`, `clear`, and the `pid`, `process`, `cols` and `rows` of a terminal.
 - **`DELETE`/`UPDATE … LIMIT`:** the bundled SQLite parser lacks it; no index query uses it.
 - **macOS pty:** type-checked only (aarch64 and x86_64), never run on a Mac. I added the aarch64 rustup target to the host toolchain.
 

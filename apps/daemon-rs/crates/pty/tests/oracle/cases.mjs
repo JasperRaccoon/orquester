@@ -12,7 +12,6 @@ const sh = (script, rest = {}) => ({ file: "sh", args: ["-c", script], ...rest, 
 const cases = {
   "output and exit code": sh("echo hello; exit 3"),
   "line discipline": sh("stty -a"),
-  "line discipline, encoding null": sh("stty -a", { options: { encoding: null } }),
   "size given": sh("stty size", { options: { cols: 132, rows: 43 } }),
   "size absent": sh("stty size"),
   "size zero": sh("stty size", { options: { cols: 0, rows: 0 } }),
@@ -50,7 +49,7 @@ for (const [title, c] of Object.entries(cases)) {
   golden[title] = await new Promise((resolve) => {
     const term = pty.spawn(c.file, c.args, { ...c.options });
     const chunks = [];
-    const output = () => c.options.encoding === null ? Buffer.concat(chunks).toString() : chunks.join("");
+    const output = () => chunks.join("");
     const steps = [...(c.steps ?? [])];
     term.onData((d) => {
       chunks.push(d);
