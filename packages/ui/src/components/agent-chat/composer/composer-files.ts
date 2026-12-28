@@ -1,5 +1,5 @@
 /**
- * File paths in the prompt (spec §7.4 Built note, owner request 2026-09-22).
+ * File paths in the prompt (Built note, owner request 2026-09-22).
  *
  * Before agent tabs were chat tabs, a file dropped on an agent terminal was
  * uploaded and its absolute daemon-side path typed into the PTY so the agent

@@ -1,7 +1,7 @@
 import type { SelfUpdateRun, SelfUpdateStatusResponse } from "@orquester/api";
 
 /**
- * The client's side of a self-update (spec 2026-11-13-self-update-design.md): what to show while
+ * The client's side of a self-update: what to show while
  * the host updater runs, and which out-of-date toast the user has already dismissed.
  */
 export type UpdatePhase = "idle" | "updating" | "waiting" | "done" | "failed" | "reverted" | "stalled";

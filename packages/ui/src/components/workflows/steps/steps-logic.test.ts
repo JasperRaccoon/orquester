@@ -60,7 +60,7 @@ describe("addStepAfter", () => {
 describe("connect and move", () => {
   it("connect candidates: connectable first, with why the rest cannot", () => {
     const candidates = connectCandidates(chain(), { nodeId: "b", handle: "success" });
-    // Review runs before Report: connecting back to it makes a loop (spec 2026-11-10 §7.1).
+    // Review runs before Report: connecting back to it makes a loop.
     const review = candidates.find((c) => c.nodeId === "a")!;
     assert.equal(review.refusal, null);
     assert.equal(review.loop, true);
@@ -195,7 +195,7 @@ describe("loops in the step list", () => {
   });
 });
 
-describe("an agent with outcomes on the phone's step list (spec 2026-11-10 §5)", () => {
+describe("an agent with outcomes on the phone's step list", () => {
   it("lists one output per outcome, labelled, in declared order, then failure", () => {
     const wf = workflow(
       [

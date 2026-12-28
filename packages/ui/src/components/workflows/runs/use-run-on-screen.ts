@@ -1,5 +1,5 @@
 /**
- * A run view reports what it shows (workflows spec §5.11): the run on screen
+ * A run view reports what it shows: the run on screen
  * gets no toast when it finishes, and a finished run the user actually looks
  * at has its toast and Attention entry cleared. "On screen" means the tab is
  * in Runs mode (only then is a run view mounted), the tab is shown, and the

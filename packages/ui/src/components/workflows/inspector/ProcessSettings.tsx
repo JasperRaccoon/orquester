@@ -1,5 +1,5 @@
 /**
- * The forms of the blocks that run something (workflows spec §4, §5.6, §7.2):
+ * The forms of the blocks that run something:
  * Code (a JavaScript module in the sandbox), Shell (a script, with values
  * passed only through environment variables) and HTTP (a request, templates
  * and secrets welcome). Each section says what it holds while collapsed, and

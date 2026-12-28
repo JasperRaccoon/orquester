@@ -1,6 +1,6 @@
 /**
- * A collapsible JSON tree for a block's input, output and error detail (spec
- * §7.3). Big values cost what is on screen: children render only when their
+ * A collapsible JSON tree for a block's input, output and error detail.
+ * Big values cost what is on screen: children render only when their
  * parent is open, 100 at a time ("Show 100 more of 5,000"), and a long string
  * shows its head until asked for all of it.
  *

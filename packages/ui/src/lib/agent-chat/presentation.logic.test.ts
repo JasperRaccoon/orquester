@@ -34,7 +34,7 @@ describe("the output heuristic never judges a call still in progress", () => {
   });
 });
 
-describe("session tool labels (unified MCP §4)", () => {
+describe("session tool labels", () => {
 
   it("a gated call's row says how its card ended", () => {
     const gated = (
@@ -65,7 +65,7 @@ describe("session tool labels (unified MCP §4)", () => {
   });
 });
 
-describe("device tool rows (devices §10.3)", () => {
+describe("device tool rows", () => {
   const device = { device: "local/emulator-5554", leaseId: "l1" };
 
   it("preserves device names and action targets, resolving a missing name from the store", () => {

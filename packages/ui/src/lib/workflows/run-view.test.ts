@@ -188,7 +188,7 @@ describe("the timeline", () => {
     assert.equal(input.truncated, true);
   });
 
-  it("a loop edge is neither order, outline nor input (spec 2026-11-10 §7.1)", () => {
+  it("a loop edge is neither order, outline nor input", () => {
     // Start → Fix → Check(if) ─true→ Done; false loops back to Fix.
     const wf = {
       nodes: [node("Start", "trigger.manual"), node("Fix", "agent"), node("Check", "if"), node("Done", "code")],
@@ -324,7 +324,7 @@ describe("runs mode", () => {
   });
 });
 
-describe("agent outcomes in the run view (spec 2026-11-10 §5)", () => {
+describe("agent outcomes in the run view", () => {
   const review = node("r", "agent", {
     config: { outcomes: [{ id: "approved", label: "Approved" }, { id: "changes_requested" }], outputs: [{ name: "pr_url", type: "string" }, { name: "count", type: "number" }] }
   });
@@ -357,7 +357,7 @@ describe("agent outcomes in the run view (spec 2026-11-10 §5)", () => {
   });
 });
 
-describe("a run held back by a gate (spec 2026-11-10 §6.2)", () => {
+describe("a run held back by a gate", () => {
   it("says why it was skipped or is queued", () => {
     const detail = "previous run is waiting on gate “Deploy?”";
     assert.equal(runOutcomeText(summary({ status: "skipped", skipReason: "overlap", skipDetail: detail }), NOW), `Skipped — ${detail}`);

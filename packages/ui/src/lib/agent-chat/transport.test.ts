@@ -509,7 +509,7 @@ describe("commands", () => {
   });
 });
 
-describe("indexed history and search (design 2026-09-23 §C)", () => {
+describe("indexed history and search", () => {
   it("asks for an older page by cursor and turn count", async () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);
@@ -813,7 +813,7 @@ describe("attachments", () => {
     );
   });
 
-  it("keeps the host's absolute path so the composer can name the file in the prompt (§7.4)", () => {
+  it("keeps the host's absolute path so the composer can name the file in the prompt", () => {
     const fromHost = {
       type: "file" as const,
       id: "t1-uuid-xlsx",
@@ -824,7 +824,7 @@ describe("attachments", () => {
     assert.deepEqual(attachmentRefFromUpload(fromHost, { name: "q3.xlsx" }), fromHost);
   });
 
-  it("reads an attachment's bytes back over requestBytes, and refuses where the transporter has none (§7.4)", async () => {
+  it("reads an attachment's bytes back over requestBytes, and refuses where the transporter has none", async () => {
     const plain = new FakeTransporter();
     await assert.rejects(
       () => createAgentChatTransport(plain).fetchAttachment("s1", "att-1"),

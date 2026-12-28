@@ -2,7 +2,7 @@
  * Saved prompts — the `{variable}` values, gathered at use time (Insert, Send).
  *
  * A thin adapter over `@orquester/api`'s `resolvePromptVariables` (the resolver moved there so
- * workflow agent blocks render prompts daemon-side with the very same rules, spec §5.3): this module
+ * workflow agent blocks render prompts daemon-side with the very same rules): this module
  * binds it to the `ApiClient`'s git routes, the browser's clock and zone, and the target chat's
  * labels. Only what the body uses is computed; which names exist and how a body renders is
  * `@orquester/api`'s (`promptVariablesUsed`, `renderPromptTemplate`).

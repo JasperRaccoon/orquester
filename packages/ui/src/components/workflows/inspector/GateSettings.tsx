@@ -1,5 +1,5 @@
 /**
- * The gate block's form (spec 2026-11-10 §6.1), four sections that each say
+ * The gate block's form, four sections that each say
  * what they hold in one line when closed:
  *  - Question: what the decider is asked (data from earlier blocks works) and
  *    its Markdown details;

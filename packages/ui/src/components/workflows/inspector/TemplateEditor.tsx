@@ -1,5 +1,5 @@
 /**
- * A text field that takes workflow templates (workflows spec §3.3): CodeMirror
+ * A text field that takes workflow templates: CodeMirror
  * with `{{ … }}` expressions, `{variables}` and `secrets.*` set as chips, and
  * autocompletion of what the block can read at the caret — upstream blocks'
  * outputs, the trigger, the run, the project, secrets, filters, and (in an

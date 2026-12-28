@@ -1,5 +1,5 @@
 /**
- * MCP Apps — what an app's requests do on this client (spec 2026-10-14 §3):
+ * MCP Apps — what an app's requests do on this client:
  * which reach the daemon, which wait on the user's consent first, and what the
  * app is told when they are refused. Pure (no React): the frame supplies the
  * daemon request, the consent prompt and the browser's link and file

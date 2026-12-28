@@ -42,7 +42,7 @@ function DiffStatLabel({ stat }: { stat: DiffStat }): React.ReactElement | null 
 }
 
 /**
- * The end-of-turn changed-files card (§7.3), fed by
+ * The end-of-turn changed-files card, fed by
  * `thread.turn-diff-completed`.
  *
  * It opens as the summary line alone ("N changed files · +a −b" and the

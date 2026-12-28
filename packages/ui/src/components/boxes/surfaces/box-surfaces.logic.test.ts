@@ -1,8 +1,8 @@
 /**
- * What the box surfaces say (Ephemeral AI VMs spec §8.8, §8.10, §8.11, §9.3,
- * §13.3, §8.3): badge text and countdowns, the destroyed wording, the project
- * menu, the chat's composer gate, the "+" menu and account rules, temporary-box
- * cards and config-change cards.
+ * What the box surfaces say: badge text and
+ * countdowns, the destroyed wording, the project menu,
+ * the chat's composer gate, the "+" menu and account
+ * rules, temporary-box cards and config-change cards.
  */
 
 import assert from "node:assert/strict";

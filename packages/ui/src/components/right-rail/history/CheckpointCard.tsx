@@ -123,7 +123,7 @@ interface CheckpointCardViewProps {
 }
 
 /**
- * One checkpoint — a turn's captured working tree (§5.4). Collapsed: "Turn 12
+ * One checkpoint — a turn's captured working tree. Collapsed: "Turn 12
  * · 14:05", the files chip, and what started the turn. Open: the changed
  * files, View diff, and "Rewind to here" on the prompt that started it (the
  * conversation-only rewind: files stay as they are).

@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/web/src/components/composerFooterLayout.ts
 /**
- * The bottom content inset the composer publishes to the timeline (spec §7.4).
+ * The bottom content inset the composer publishes to the timeline.
  *
  * The overlay is measured live, but a resting composer is much shorter than an
  * expanded one. Reserving only the resting height lets a scroll to the end land
@@ -33,7 +33,7 @@ export function resolveComposerTimelineInset(input: {
 
 /**
  * Below the narrow breakpoint the composer collapses to a single row until it
- * is focused or the draft goes multiline (§7.8). Anything docked above it —
+ * is focused or the draft goes multiline. Anything docked above it —
  * a banner, an attachment strip — keeps it open, because a control the user
  * can see must stay reachable.
  *

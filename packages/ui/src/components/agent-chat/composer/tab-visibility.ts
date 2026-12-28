@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Escape ownership (V1 §10.1)
+// Escape ownership
 // ---------------------------------------------------------------------------
 
 /**
@@ -38,7 +38,7 @@ export function composerOwnsEscape(input: {
   /** The target is the textarea, which handles Escape on its own. */
   isTextarea: boolean;
   isTurnActive: boolean;
-  /** A subagent's drill-in is open on this tab (§7.6). */
+  /** A subagent's drill-in is open on this tab. */
   drillInOpen: boolean;
   /** A layer that closes on Escape is up: the key is that layer's. */
   layerOpen: boolean;
@@ -53,7 +53,7 @@ export function composerOwnsEscape(input: {
 }
 
 // ---------------------------------------------------------------------------
-// The textarea's own Escape (§7.4)
+// The textarea's own Escape
 // ---------------------------------------------------------------------------
 
 /**
@@ -73,7 +73,7 @@ export function composerOwnsEscape(input: {
  *   over. The case that bit: the context meter's panel opens on hover, so it
  *   can be up with the caret in the textarea, and one Escape stopped the turn
  *   AND closed the panel.
- * - `"leave-drill-in"` — a subagent's view is open (§7.6): back to the
+ * - `"leave-drill-in"` — a subagent's view is open: back to the
  *   thread, not a stopped agent and not half of Esc Esc. It is the shell's own
  *   precedence (`resolveChatEscape`: the drill-in wins over the interrupt),
  *   which this side used to miss — the composer never knew a child was open,
@@ -81,7 +81,7 @@ export function composerOwnsEscape(input: {
  *   stopped the parent's turn instead. Stop stays one click away on the
  *   composer's own button.
  * - `"interrupt"` — a turn is running.
- * - `"rewind-press"` — idle: one half of Esc Esc (§5.5).
+ * - `"rewind-press"` — idle: one half of Esc Esc.
  *
  * The composer's `window` arm, once it owns an Escape (`composerOwnsEscape`),
  * asks the same question for its two actions: leave, else interrupt.
@@ -101,7 +101,7 @@ export interface ComposerEscapeInput {
   menuOpen: boolean;
   /** Another layer is up: `anotherLayerOwnsTheKeyboard()`. */
   layerOpen: boolean;
-  /** A subagent's drill-in is open on this tab (§7.6). */
+  /** A subagent's drill-in is open on this tab. */
   drillInOpen: boolean;
   isTurnActive: boolean;
 }

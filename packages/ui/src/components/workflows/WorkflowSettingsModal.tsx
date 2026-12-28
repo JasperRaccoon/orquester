@@ -1,9 +1,9 @@
 /**
- * A workflow's settings (workflows spec §3.1, §5.10, §5.11, §7.2): where it
- * runs (an existing project, or a temporary one per run), what happens when a
- * trigger fires while it is still running, its time zone, run timeout,
- * notifications, how long a failed temporary project is kept, and its secrets.
- * Every change is an edit of the draft — autosaved and undoable like the rest.
+ * A workflow's settings: where it runs (an existing project, or a temporary
+ * one per run), what happens when a trigger fires while it is still running,
+ * its time zone, run timeout, notifications, how long a failed temporary
+ * project is kept, and its secrets. Every change is an edit of the draft —
+ * autosaved and undoable like the rest.
  */
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";

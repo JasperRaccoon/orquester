@@ -1,5 +1,5 @@
 /**
- * The phone's sheet (workflows spec §7.4): slides up from the bottom, a drag
+ * The phone's sheet: slides up from the bottom, a drag
  * handle to pull it down, a header, a body that scrolls, an optional footer.
  * `size="full"` is the inspector's full-height sheet; `"auto"` fits its
  * content (menus, pickers).

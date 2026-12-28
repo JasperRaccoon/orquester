@@ -1,5 +1,5 @@
 /**
- * A loop edge's settings on a phone (spec 2026-11-10 §7.4): the sheet a
+ * A loop edge's settings on a phone: the sheet a
  * "↺ back to …" row of the step list — or a loop's label on the phone's
  * canvas — opens. The same body as the desktop inspector's, sized for a
  * finger.

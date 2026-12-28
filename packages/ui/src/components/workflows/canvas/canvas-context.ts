@@ -79,7 +79,7 @@ export interface BlockNodeData extends Record<string, unknown> {
   pinned: boolean;
   /** The pulsing "+" of a brand-new workflow. */
   hint: boolean;
-  /** A trigger whose last poll failed (§6.2): the daemon's words. */
+  /** A trigger whose last poll failed: the daemon's words. */
   triggerError?: string | null;
   /** Tap-to-connect in progress: the block it starts from, a block it may feed, one it may not. */
   connectRole?: "source" | "valid" | "invalid" | null;
@@ -93,7 +93,7 @@ export interface EdgeData extends Record<string, unknown> {
   runView: boolean;
   /** Its target waits (on a person, a clock) rather than works: nothing travels along it. */
   parked?: boolean;
-  /** A loop edge (spec 2026-11-10 §7.4): drawn dashed, back over the blocks it runs again, always labelled. */
+  /** A loop edge: drawn dashed, back over the blocks it runs again, always labelled. */
   loop?: EdgeLoopData | null;
   /** The validator's worst problem on this edge. */
   problem?: { severity: "error" | "warning"; message: string } | null;

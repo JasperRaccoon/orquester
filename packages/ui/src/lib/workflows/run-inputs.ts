@@ -1,6 +1,6 @@
 /**
- * The Run now form built from a manual trigger's typed inputs (spec
- * 2026-11-10 §4.3): its starting values (the defaults), the input a run sends
+ * The Run now form built from a manual trigger's typed inputs:
+ * its starting values (the defaults), the input a run sends
  * from them, the errors placed beside their fields, and the round trip to and
  * from the "Edit as JSON" editor. The same `validateWorkflowInput` the daemon
  * runs checks the form before it goes, so what the form says is what the

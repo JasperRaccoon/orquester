@@ -29,7 +29,7 @@ export interface ComposerAddMenuProps {
   attachmentsFull: boolean;
   /** "Send later". Absent: the daemon cannot, or a plan is waiting. */
   schedule: ComposerSchedule | null;
-  /** The rewind picker (§5.5); absent while there is nothing to go back to. */
+  /** The rewind picker; absent while there is nothing to go back to. */
   rewind: { targets: readonly RewindTarget[]; enabled: boolean; onRewind: (target: RewindTarget) => void } | null;
   /** The access level's page; absent while its own chip is in the row. */
   permissions: Pick<RuntimeModeChipProps, "mode" | "onChange"> | null;

@@ -1,5 +1,5 @@
 /**
- * One item of an Agent Profile (spec §5.2): its name, then a short description
+ * One item of an Agent Profile: its name, then a short description
  * on the second line — led by the agents it is for when that is not all of
  * them ("Claude only") — the on/off switch and a "…" menu (Edit · Delete). The
  * name and description are a button too: a tap opens the editor (the menu's Edit).

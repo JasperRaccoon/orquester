@@ -52,7 +52,7 @@ describe("workLogEntryFromActivity", () => {
     assert.equal(workLogEntryFromActivity(activity("tool.completed", { profileId: "p-dev" })).profileSwitch, undefined);
   });
 
-  it("promotes the §3.4 account switch as IDS, never a label", () => {
+  it("promotes the account switch as IDS, never a label", () => {
     assert.deepEqual(
       workLogEntryFromActivity(
         activity("session.identity-changed", {
@@ -462,7 +462,7 @@ describe("deriveTimelineEntriesFromItems", () => {
     assert.equal(projection.proposedPlans[0]?.implementedAt, stamp(2));
   });
 
-  it("marks a proposal whose markdown the wire cut at 16 KiB (§5.6), and only that one", () => {
+  it("marks a proposal whose markdown the wire cut at 16 KiB, and only that one", () => {
     const projection = deriveTimelineEntriesFromItems(
       [
         activity(
@@ -594,7 +594,7 @@ describe("drill-in ownership and streamed output", () => {
   });
 });
 
-describe("a subagent's own messages in its drill-in (§7.6)", () => {
+describe("a subagent's own messages in its drill-in", () => {
   const items = [
     message("user", "go"),
     message("assistant", "parent answer"),
@@ -624,7 +624,7 @@ describe("a subagent's own messages in its drill-in (§7.6)", () => {
   });
 });
 
-describe("an OpenCode child's own drill-in lists no spawn row for itself (item 4, review N2)", () => {
+describe("an OpenCode child's own drill-in lists no spawn row for itself (item 4)", () => {
   /**
    * OpenCode stamps a child session's task rows with the child itself
    * (`childLinkage`: `agentId: sessionId`, `taskId: sessionId`), under its
@@ -663,7 +663,7 @@ describe("an OpenCode child's own drill-in lists no spawn row for itself (item 4
 
 });
 
-describe("goal rows (goals §8.4)", () => {
+describe("goal rows", () => {
   const goal = { objective: "Make CI green", status: "active" };
   const goalRow = (payload: unknown, summary: string, tone: "info" | "error" = "info") =>
     activity("goal.updated", payload, { tone, summary, turnId: "t1" });
@@ -681,7 +681,7 @@ describe("goal rows (goals §8.4)", () => {
     );
   });
 
-  it("keeps a goal row it cannot read as the generic row, with its summary (goals §9)", () => {
+  it("keeps a goal row it cannot read as the generic row, with its summary", () => {
     const [entry] = deriveWorkLogEntries([
       goalRow({ goal: null, change: "renamed" }, "Goal renamed")
     ]);
@@ -710,7 +710,7 @@ describe("goal rows (goals §8.4)", () => {
   });
 });
 
-describe("a re-emitted assistant message in an old log (§7.3)", () => {
+describe("a re-emitted assistant message in an old log", () => {
   // Hosts before the pre-turn-stream fix flushed a CLI-started Claude turn's
   // opening paragraph AGAIN at `result`, under a new message id (live thread
   // 19976137, seq 38664/38963). `events.ndjson` is never rewritten, so those
@@ -731,7 +731,7 @@ describe("a re-emitted assistant message in an old log (§7.3)", () => {
 
 });
 
-describe("session tools (design 2026-10-14 §1.5)", () => {
+describe("session tools", () => {
   it("labels a row the host marked as its own session tool's, under every provider's shape", () => {
     const marker = { sessionTool: { name: "thread_wait" } };
     const rows = [
@@ -797,7 +797,7 @@ describe("session tools (design 2026-10-14 §1.5)", () => {
     assert.equal(row({ toolName: marked.toolName, result: liveResult }).deviceLink, undefined);
   });
 
-  it("links live and persisted desktop rows and reads them as what they did (desktops R2.6)", () => {
+  it("links live and persisted desktop rows and reads them as what they did (desktops)", () => {
     const desktopRef = { desktopId: "d1", projectPath: "/w/p", screenshotId: "s1", action: "click", summary: "Clicked at 412, 300" };
     const row = (data: Record<string, unknown>) => workLogEntryFromActivity(activity("tool.completed", { itemType: "mcp_tool_call", title: "MCP tool call", data }));
     const marked = (name: string) => ({ toolName: `mcp__orquester__${name}`, sessionTool: { name } });
@@ -833,7 +833,7 @@ describe("session tools (design 2026-10-14 §1.5)", () => {
     }
   });
 
-  it("a gated call's row reads its toolApproval reference (unified MCP §7.3); an unmarked row never does", () => {
+  it("a gated call's row reads its toolApproval reference; an unmarked row never does", () => {
     const toolApproval = { approvalId: "ap1", kind: "admin", family: "workflows", title: "Create “Nightly”", outcome: "approved" };
     const entry = workLogEntryFromActivity(
       activity("tool.completed", {

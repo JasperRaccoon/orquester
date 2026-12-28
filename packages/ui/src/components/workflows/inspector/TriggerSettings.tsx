@@ -1,5 +1,5 @@
 /**
- * The triggers' forms (workflows spec §6): a schedule built from presets —
+ * The triggers' forms: a schedule built from presets —
  * shown back in words and as its next five fire times, computed here with
  * croner and confirmed by the daemon — a git event (which repository, which
  * event, which branches), and the manual trigger's typed inputs (`InputsEditor`)

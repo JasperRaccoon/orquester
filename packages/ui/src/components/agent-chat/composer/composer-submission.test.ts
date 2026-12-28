@@ -262,7 +262,7 @@ test("text in the draft refines the plan and STAYS in plan mode", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Staging an already-uploaded reference (§7.4, §7.7)
+// Staging an already-uploaded reference
 // ---------------------------------------------------------------------------
 
 test("a ref that arrives under a different key is still matched by its id", () => {
@@ -333,14 +333,14 @@ test("large attachment batches fit up to the per-message limit", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * R7-3 / R8-B1: "Implement" is defined on an EMPTY draft — the plan supplies
+ *  "Implement" is defined on an EMPTY draft — the plan supplies
  * the text. `ChatComposer.submit` used to return on `!sendable` before ever
  * resolving the plan, so the enabled button was a silent no-op. The composer
  * now resolves the plan first and guards with `!sendable && plan === null`;
  * this pins the resolver half of that contract.
  */
 
-test("Q2-5: Enter during an IME composition is not a send", () => {
+test("Enter during an IME composition is not a send", () => {
   // Deleting the guard makes this fail: the same input differs only by
   // `isComposing`, and the composing one must resolve to null.
   const base = {
@@ -353,7 +353,7 @@ test("Q2-5: Enter during an IME composition is not a send", () => {
   assert.equal(composerSubmissionIntentForEnter({ ...base, isComposing: true }), null);
 });
 
-test("Q2-5: the keyCode 229 fallback is honoured for engines without isComposing", () => {
+test("the keyCode 229 fallback is honoured for engines without isComposing", () => {
   const base = {
     isMobileViewport: false,
     shiftKey: false,
@@ -365,7 +365,7 @@ test("Q2-5: the keyCode 229 fallback is honoured for engines without isComposing
   assert.equal(composerSubmissionIntentForEnter({ ...base, keyCode: 13 }), "foreground");
 });
 
-test("R7-3: an empty draft with an actionable plan is NOT a no-op submit", () => {
+test("an empty draft with an actionable plan is NOT a no-op submit", () => {
   // The bug: `if (!sendable) return;` ran before the plan was resolved, so the
   // enabled Implement button did nothing. Deleting the `hasActionablePlan`
   // term makes this fail.
@@ -374,14 +374,14 @@ test("R7-3: an empty draft with an actionable plan is NOT a no-op submit", () =>
   assert.equal(submitIsNoOp({ hasSendableContent: true, hasActionablePlan: false }), false);
 });
 
-test("R2-3: /plan is swallowed only where the toggle is shown", () => {
+test("/plan is swallowed only where the toggle is shown", () => {
   const base = { text: "/plan", attachmentCount: 0 };
   assert.equal(swallowsStandalonePlanCommand({ ...base, showPlanModeToggle: true }), "plan");
   // OpenCode/Grok: the toggle is hidden, so it goes to the wire as text.
   assert.equal(swallowsStandalonePlanCommand({ ...base, showPlanModeToggle: false }), null);
 });
 
-test("R2-3: /default follows the same gate, and an attachment defeats both", () => {
+test("/default follows the same gate, and an attachment defeats both", () => {
   assert.equal(
     swallowsStandalonePlanCommand({ text: "/default", attachmentCount: 0, showPlanModeToggle: true }),
     "default"
@@ -392,7 +392,7 @@ test("R2-3: /default follows the same gate, and an attachment defeats both", () 
   );
 });
 
-test("R2-3: only a STANDALONE command is swallowed", () => {
+test("only a STANDALONE command is swallowed", () => {
   assert.equal(
     swallowsStandalonePlanCommand({
       text: "/plan the migration",
@@ -404,7 +404,7 @@ test("R2-3: only a STANDALONE command is swallowed", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Goals §8.2 — a goal chip action goes through the composer's own send path
+// a goal chip action goes through the composer's own send path
 // ---------------------------------------------------------------------------
 
 const ACTION = {
@@ -415,7 +415,7 @@ const ACTION = {
   adapterId: "codex"
 };
 
-test("goals §8.2: a chip action is refused for exactly what refuses the composer's own send", () => {
+test("goals: a chip action is refused for exactly what refuses the composer's own send", () => {
   assert.equal(planExternalSend(ACTION).notice, null);
   for (const overrides of [
     { reverting: true }, { hasPendingRequest: true }, { sending: true },
@@ -476,7 +476,7 @@ test("final wave (4): everything else still waits for the card", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The send step: Implement reads a cut plan back whole (§5.6, §7.3, §7.4)
+// The send step: Implement reads a cut plan back whole
 // ---------------------------------------------------------------------------
 
 /** A stand-in for the store's `sendTurn`: records what reached the wire. */
@@ -604,7 +604,7 @@ test("every Implement reads its plan at send time, intact or cut, and no other s
 });
 
 // ---------------------------------------------------------------------------
-// What a settled send leaves in the draft: a failed one comes back whole (§7.4)
+// What a settled send leaves in the draft: a failed one comes back whole
 // ---------------------------------------------------------------------------
 
 /** A file picked or pasted here: keyed per staging, uploaded, ready to send. */
@@ -812,14 +812,14 @@ test("a failed send comes back ahead of the draft exactly as it was sent, the dr
 });
 
 // ---------------------------------------------------------------------------
-// Where it comes back: the thread it was sent FROM (§7.4)
+// Where it comes back: the thread it was sent FROM
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Goals §8.2 × §7.4: a goal chip action that fails leaves the draft alone
+// A goal chip action that fails leaves the draft alone
 // ---------------------------------------------------------------------------
 
-test("goals §8.2: a failed goal chip action says why and writes nothing back into any draft", async () => {
+test("goals: a failed goal chip action says why and writes nothing back into any draft", async () => {
   const refusing = recordingSend(new Error("The agent host is restarting."));
   const outcome = await sendComposerTurn({
     text: "/goal pause",

@@ -1,6 +1,6 @@
 /**
- * Client-local memory of the Agent Profile last picked per agent (agent
- * profiles spec §5.3), exactly like the account and model preferences: a new
+ * Client-local memory of the Agent Profile last picked per agent,
+ * exactly like the account and model preferences: a new
  * chat and a resumed conversation launch with it. Keyed by the daemon
  * connection (profile ids belong to one daemon), then by the agent's registry
  * id (the tab's `refId`); an agent with no entry is Global.

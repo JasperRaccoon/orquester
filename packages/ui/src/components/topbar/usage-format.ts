@@ -294,7 +294,7 @@ export function normalizeUsageWindows(
 
 /**
  * Merge an `account.rate-limits.updated` payload onto the windows already held
- * for one agent (spec §7.7).
+ * for one agent.
  *
  * **Sparse by contract** (`ProviderUsageLimitsUpdate`): windows merge *by id*
  * and an omitted window is unchanged, never cleared — a provider that reports

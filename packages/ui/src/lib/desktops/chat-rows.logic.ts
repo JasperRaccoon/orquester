@@ -1,5 +1,5 @@
 /**
- * Desktops — how a chat row of a desktop tool reads and what it links (spec 2026-11-10 R2.6), pure:
+ * Desktops — how a chat row of a desktop tool reads and what it links, pure:
  * "Used Firefox · Clicked at 412, 300", "Took a screenshot of Firefox", with **Show desktop** and a
  * kept screenshot's thumbnail.
  *

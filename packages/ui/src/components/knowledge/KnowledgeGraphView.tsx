@@ -311,7 +311,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     setPicked(null);
     setConceptMarks(null);
   };
-  // Cross navigation (phase 2 spec): a cluster's concept opens in the Concepts layer, through the
+  // Cross navigation: a cluster's concept opens in the Concepts layer, through the
   // selection (the panel opens it; the canvas moves to its neighbourhood when it is not shown)…
   const openConcept = (concept: KnowledgeConceptRef) => {
     chooseLayer("concepts");

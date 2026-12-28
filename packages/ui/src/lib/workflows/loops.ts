@@ -1,5 +1,5 @@
 /**
- * Loop edges in the editor and the run view (spec 2026-11-10 §7.1, §7.4), as
+ * Loop edges in the editor and the run view, as
  * pure functions: the words a loop is shown with ("↺ back to Fix (max 2, same
  * chat)", "changes · 1/2"), its settings edits (clamped to the limits the
  * validator enforces), turning an edge into a loop or back, and a run's
@@ -225,7 +225,7 @@ export function loopEdgeView(workflow: Graph, edge: WorkflowEdge): LoopEdgeView 
 
 /**
  * `nodeId` is run again by some loop: it is a loop's target or downstream of
- * one through ordinary edges (its reset set, §3) — `{{ loop.* }}` means
+ * one through ordinary edges (its reset set) — `{{ loop.* }}` means
  * something there.
  */
 export function inLoopBody(workflow: Graph, nodeId: string): boolean {
@@ -236,7 +236,7 @@ export function inLoopBody(workflow: Graph, nodeId: string): boolean {
 }
 
 /**
- * The blocks a loop edge runs again (its reset set, §3): its target and every
+ * The blocks a loop edge runs again (its reset set): its target and every
  * block downstream of the target through ordinary edges, in definition order.
  */
 export function loopResetSet(workflow: Graph, edge: Pick<WorkflowEdge, "target">): Workflow["nodes"] {

@@ -1,6 +1,6 @@
 /**
- * Automated workflows — finished-run notifications in the open clients
- * (workflows spec §5.11): a toast when a run fails (and, when the workflow
+ * Automated workflows — finished-run notifications in the open clients:
+ * a toast when a run fails (and, when the workflow
  * asks for it, when one succeeds), and a "Workflow failed" entry in the
  * Attention Center that opens the run, is dismissible, and clears once the
  * run is viewed. The Web Push is the daemon's; this is the in-app half.
@@ -46,7 +46,7 @@ type RunOutcomeKind = "failure" | "success" | "quiet";
 
 /**
  * How a finished run counts for notifications: failed/interrupted are
- * failures; succeeded and a Stop block's end are successes (§3.4); a user's
+ * failures; succeeded and a Stop block's end are successes; a user's
  * cancel and a skipped fire say nothing (the user did it, or nothing ran).
  */
 function runOutcomeKind(status: WorkflowRunSummary["status"]): RunOutcomeKind {

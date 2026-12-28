@@ -228,7 +228,7 @@ export function liveRunOf(summary: WorkflowSummary): WorkflowRunSummary | null {
 }
 
 /**
- * The poll errors of a workflow's triggers (§6.2: a git trigger's failing
+ * The poll errors of a workflow's triggers (a git trigger's failing
  * poll), by trigger node id — what the canvas's trigger card and the phone's
  * Steps card show. Empty when the row reports none.
  */

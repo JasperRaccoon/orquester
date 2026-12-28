@@ -1,5 +1,5 @@
 /**
- * The add menu (workflows spec §7.2): opened by a "+" on an output, by the
+ * The add menu: opened by a "+" on an output, by the
  * "+" on a hovered edge, by Tab or a double-click on empty canvas. Search
  * first, arrows to move, Enter to add. From an output or into an edge it
  * offers only blocks that take an input.

@@ -1,5 +1,5 @@
 /**
- * File-type icons for attachment chips (spec §7.4 Built note).
+ * File-type icons for attachment chips (Built note).
  *
  * A closed set of icon ids, each backed by one vendored Material Icon Theme
  * SVG in `icons/files/` (MIT; version pinned in `icons/files/README.md`).

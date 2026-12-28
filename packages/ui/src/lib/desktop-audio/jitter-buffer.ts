@@ -1,4 +1,4 @@
-// Adaptive jitter buffer for the desktop audio stream (spec §8.2). A pure policy: no DOM, no
+// Adaptive jitter buffer for the desktop audio stream. A pure policy: no DOM, no
 // timers. Its clock is the output itself — every `render` call advances time by the frames it
 // renders — so the AudioWorklet processor is a thin shell around it and tests drive it with a
 // simulated clock by interleaving `push` (sender clock) and `render` (receiver clock).

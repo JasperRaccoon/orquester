@@ -8,7 +8,7 @@ import type { DesktopSize } from "@orquester/api";
 import type { DesktopTextSize } from "../../lib/desktop-prefs";
 
 /**
- * Text-size presets on touch devices (spec 2026-11-10 R3.5): the display size
+ * Text-size presets on touch devices: the display size
  * is the view's CSS size times a factor, so the desktop's own text renders at
  * the chosen size instead of being scaled.
  *

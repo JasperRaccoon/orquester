@@ -3,7 +3,7 @@
 //   packages/client-runtime/src/state/threads.ts:186-228, :917-950 (the resume cache + its owner token)
 
 /**
- * Agent chat — the **retained thread snapshot** cache (spec §6.5, §7.2).
+ * Agent chat — the **retained thread snapshot** cache.
  *
  * T3 splits a thread's client state in two, and the split is the whole point:
  *

@@ -10,7 +10,7 @@ async function loadPage(): Promise<void> {
 beforeEach(loadPage);
 afterEach(async () => { await page.dispose(); });
 /**
- * The §6.5/§7.2 retained-snapshot behaviour of the thread store.
+ * The retained-snapshot behaviour of the thread store.
  *
  * `store.test.ts` owns the slice's own rules; this file owns the *split*: a
  * value-only retained snapshot with a 5-minute idle TTL beside a live
@@ -49,7 +49,7 @@ function fakeTransport(): {
     async command() {
       return { seq: 1 };
     },
-    // §3.4's account switch rides its own daemon-owned route.
+    // the account switch rides its own daemon-owned route.
     async switchAccount() {
       return { seq: 0 };
     },

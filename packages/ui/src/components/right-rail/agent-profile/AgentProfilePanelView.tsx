@@ -1,5 +1,5 @@
 /**
- * The Agent config page's editor as drawn (agent profile spec §7.3): the agent picker, the
+ * The Agent config page's editor as drawn: the agent picker, the
  * instructions row, the search, the kind tabs and — for the shown kind — how
  * many are on and its Add button, pinned at the top; under them the notice,
  * the files that could not be read and the shown tab's items, or, while

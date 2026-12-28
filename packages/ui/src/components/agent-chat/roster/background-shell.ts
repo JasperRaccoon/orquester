@@ -1,5 +1,5 @@
 /**
- * The drill-in body of a **background shell** (§7.6).
+ * The drill-in body of a **background shell**.
  *
  * A Claude shell's output arrives as ordinary tool-lifecycle activities
  * attributed to the shell itself (`agentId === <taskId>`): one
@@ -11,7 +11,7 @@
  * into the ONE timeline row the drill-in renders, and it exists as its own
  * projection rather than reusing the shared one for two reasons:
  *
- *  - **The shared derivation hides these rows on purpose.** §7.2's
+ *  - **The shared derivation hides these rows on purpose.** the
  *    quiet-timeline rule (`isAgentInternalActivity`) drops every activity
  *    stamped with an `agentId` so a child's work never clutters the parent
  *    timeline. Inside the child's own view that filter has already been
@@ -218,7 +218,7 @@ export interface BackgroundShellProjection {
  * thread's items change on every token of any stream — the parent's answer,
  * another agent's thought — and a row rebuilt for each of them made `WorkRow`
  * join the shell's whole output again every time (a dev server's log: ~0.8 ms
- * and a fresh ~780 KiB string per token, final review C's M1). A chunk of the
+ * and a fresh ~780 KiB string per token). A chunk of the
  * shell's own, or a row the store replaced, is a new item: the rows are
  * derived again. What the rows are held with is what they read, so a held row
  * is exactly the row a fresh derivation would make.

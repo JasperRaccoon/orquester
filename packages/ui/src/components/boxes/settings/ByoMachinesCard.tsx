@@ -35,7 +35,7 @@ const NAME_PLACEHOLDERS: Readonly<Record<ByoMachineKind, string>> = { macos: "Ma
 const TICK_MS = 15_000;
 
 /**
- * "Your machines" (Devices phase 3 §2.1): the owner's own always-on Mac,
+ * "Your machines": the owner's own always-on Mac,
  * Linux or Windows machines. "Add your machine" shows a one-line pairing command and
  * follows it live (waiting → connected); each machine can be removed (it
  * uninstalls its own service when connected). What agents may do on a paired

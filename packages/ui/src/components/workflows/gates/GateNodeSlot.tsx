@@ -1,5 +1,5 @@
 /**
- * The decision card on the run canvas (spec 2026-11-10 §6.4): a block waiting
+ * The decision card on the run canvas: a block waiting
  * on a gate — a gate block, or any block whose loop reached its limit — shows
  * the card under its status line, and a decided gate block keeps its record
  * line. React Flow draws the blocks itself, so the run rides a context the

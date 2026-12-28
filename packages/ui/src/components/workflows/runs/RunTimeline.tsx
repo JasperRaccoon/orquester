@@ -1,5 +1,5 @@
 /**
- * A run as a vertical timeline of its steps (spec §7.4): each step's live
+ * A run as a vertical timeline of its steps: each step's live
  * state, its type, the agent's account and hop count, and its duration
  * (ticking while it runs). A quiet step is one line; one that works, waits or
  * failed says so under its name — a failed script with the last lines it
@@ -7,7 +7,7 @@
  * a join comes once after its branches. Where there is room, each step also
  * draws when it ran and for how long on the run's own time span, so what took
  * the time shows at a glance. Tap a step to open it; a step a loop ran again
- * lists its passes (#1, #2, …; spec 2026-11-10 §7.4), each opening the step
+ * lists its passes (#1, #2, …), each opening the step
  * on that pass.
  */
 

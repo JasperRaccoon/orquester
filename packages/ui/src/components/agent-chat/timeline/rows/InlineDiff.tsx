@@ -12,7 +12,7 @@ import { shortenPath } from "../../../../lib/agent-chat/presentation.logic";
  *
  * The daemon hands a file-change activity's patch through the slimmed `detail`
  * field; when it parses as a diff the git tab's own rows draw it. Clicking the
- * file heading opens it in an editor tab (§7.3); with no `onOpenFile` the
+ * file heading opens it in an editor tab; with no `onOpenFile` the
  * heading is plain.
  */
 export const InlineDiff = React.memo(function InlineDiff({

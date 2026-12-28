@@ -86,7 +86,7 @@ function useVmDesktopNote(projectPath: string, inVm: boolean): string | null {
 }
 
 /**
- * Why the host cannot run desktops (spec §10.2), with a button that installs its
+ * Why the host cannot run desktops, with a button that installs its
  * missing packages when the daemon can run apt-get as root (else the command to copy).
  */
 const DesktopHostGap: React.FC = () => {
@@ -163,7 +163,7 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
   const openWhiteboard = useAppStore((s) => s.openWhiteboard);
   const whiteboardsOn = useAppStore((s) => isGlobalPluginEnabled(s.plugins, EXCALIDRAW_PLUGIN_ID));
   const registry = useRegistry();
-  // boxes: a box project offers agent chats and plain shells of the box's OS (spec §8.8);
+  // boxes: a box project offers agent chats and plain shells of the box's OS;
   // desktops in a Linux VM run inside it, and are not offered in macOS / Windows VMs.
   const boxView = useProjectBox(projectPath, ctx.project.box);
   const boxGates = newTabMenuGates(boxView?.info);
@@ -171,8 +171,8 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
 
   const shells = boxShellChoices(registry.shells.filter((s) => s.enabled), boxView?.info.kind ?? null);
   // Only installed agents an adapter can actually drive: agent tabs are chat
-  // only now (§1), so a catalog row with no `chat` block (the detect-only
-  // `deepseek`) has no launch path left and must not be offered one (§5.3).
+  // only now, so a catalog row with no `chat` block (the detect-only
+  // `deepseek`) has no launch path left and must not be offered one.
   const agents = registry.agents.filter((a) =>
     a.enabled && canOpenChat(a.id) && !(boxView?.info && a.chat?.adapter === "antigravity")
   );

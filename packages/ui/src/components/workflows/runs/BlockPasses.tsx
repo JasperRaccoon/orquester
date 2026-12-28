@@ -1,5 +1,5 @@
 /**
- * A block's passes in the run view (spec 2026-11-10 §7.4): a loop ran it
+ * A block's passes in the run view: a loop ran it
  * again, so the details pane offers one chip per pass (#1, #2, …) — each
  * showing how that pass ended — and picking one shows that pass's status,
  * output, error, report, sessions and decision, and opens its chat. A pass

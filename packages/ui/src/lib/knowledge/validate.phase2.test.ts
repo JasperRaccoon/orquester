@@ -1,4 +1,4 @@
-// Phase 2 wire validation (phase 2 spec, "U — UI"): every new field is optional (an older daemon
+// Phase 2 wire validation: every new field is optional (an older daemon
 // sends none), a malformed item is left out on its own, and a broken envelope reads as nothing.
 
 import assert from "node:assert/strict";

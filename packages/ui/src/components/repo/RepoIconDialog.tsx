@@ -55,7 +55,7 @@ function preparedNote(prepared: PreparedRepoIcon): string | null {
 
 /**
  * "Change icon…" for one repo: an emoji, an uploaded image (shrunk to fit
- * first) or a website's favicon (spec 2026-10-18 §3, §3a, §3b).
+ * first) or a website's favicon.
  *
  * Every change is applied to the shared identity store as soon as the daemon
  * answers — even when the dialog was closed meanwhile; only the dialog's own

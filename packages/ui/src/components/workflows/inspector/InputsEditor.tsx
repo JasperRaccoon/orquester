@@ -1,10 +1,10 @@
 /**
- * The manual trigger's typed inputs (spec 2026-11-10 §4.1, §4.3): add,
- * reorder and remove inputs, and set each one's name, type, whether it is
- * required, its default, its help text, an enum's values and whether text is
- * multi-line. Run now builds its form from them, and every run is checked
- * against them. The same editor serves the desktop inspector and the phone's
- * step settings (its `wf-touch` sheet sizes the fields). Validation problems show on their own field.
+ * The manual trigger's typed inputs: add, reorder and remove inputs, and set
+ * each one's name, type, whether it is required, its default, its help text,
+ * an enum's values and whether text is multi-line. Run now builds its form
+ * from them, and every run is checked against them. The same editor serves
+ * the desktop inspector and the phone's step settings (its `wf-touch` sheet
+ * sizes the fields). Validation problems show on their own field.
  */
 
 import React, { useEffect, useRef, useState } from "react";

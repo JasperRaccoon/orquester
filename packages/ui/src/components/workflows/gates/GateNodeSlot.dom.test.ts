@@ -1,5 +1,5 @@
 /**
- * The decision in a block on the run canvas (spec 2026-11-10 §6.4): a click in
+ * The decision in a block on the run canvas: a click in
  * it is the decision's, never the block's (it neither selects nor opens it);
  * on a phone the block shows a 40 px "Decide" row that opens the whole card
  * in a bottom sheet.

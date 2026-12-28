@@ -21,7 +21,7 @@ import {
 import { createDiagramBlobUrl, createDiagramSanitizers, type DiagramSanitizers } from "./mermaid-svg";
 
 /**
- * A ` ```mermaid ` fence (spec §4): a diagram once the message settles, the
+ * A ` ```mermaid ` fence: a diagram once the message settles, the
  * highlighted source before that and whenever it cannot be drawn.
  *
  *  - **Streaming shows code.** A half-written diagram is a syntax error on

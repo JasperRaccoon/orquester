@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT): apps/web/src/lib/turnDiffTree.ts
 
 /**
- * The changed-files card's tree model (spec §7.3).
+ * The changed-files card's tree model.
  *
  * A turn's `CheckpointFile[]` is a flat list of paths with add/delete counts.
  * The card shows it as a real tree, because a turn that touched

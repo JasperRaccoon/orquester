@@ -1,4 +1,4 @@
-// The run view's components (workflows spec §7.3, §7.4, §5.11) — self-contained and prop-driven,
+// The run view's components — self-contained and prop-driven,
 // composed into the editor tab's Runs mode and the phone's run view by the editor.
 export { RunsList, type RunsListProps } from "./RunsList";
 export { RunHeader, type RunHeaderProps } from "./RunHeader";

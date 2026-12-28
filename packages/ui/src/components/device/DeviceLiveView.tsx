@@ -1,5 +1,5 @@
 /**
- * One ready device, live (spec §10.1): its stream in the 3D or flat frame, touch and keyboard
+ * One ready device, live: its stream in the 3D or flat frame, touch and keyboard
  * input, the controller pill and handoff, the agent overlay, the toolbar, and the action log.
  *
  * - Connects only while `visible` (the panel is on screen and the page is not hidden).
@@ -130,7 +130,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
   const { lease, api } = props;
   const docVisible = useDocumentVisible();
   const daemonUrls = React.useMemo(() => (api ? deviceStreamUrls(api, lease) : null), [api, lease.hostId, lease.stream?.kind, lease.stream?.deviceParam]);
-  // Straight from the owner's machine when this client reaches it, else through the daemon (spec §4.5).
+  // Straight from the owner's machine when this client reaches it, else through the daemon.
   const streamRoute = useStreamRoute({ api, hostId: lease.hostId, deviceParam: lease.stream?.deviceParam ?? null, enabled: props.visible && docVisible && daemonUrls !== null });
   const route = streamRoute.route;
   const urls = React.useMemo(() => {

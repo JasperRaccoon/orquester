@@ -1,8 +1,8 @@
 /**
- * The model chip's selection maths (spec §7.4, §4.6.5(a)).
+ * The model chip's selection maths.
  *
  * `ModelSelection` is `{instanceId?, model, options?}` and a **deep-equality
- * change of the whole object restarts a Claude session** (§3.4), so every
+ * change of the whole object restarts a Claude session**, so every
  * edit here rebuilds it deliberately rather than mutating in place, and an
  * edit that changes nothing returns the identical object so a no-op click
  * cannot restart a session.
@@ -18,7 +18,7 @@ import {
 
 /**
  * The picker's read-side logic lives in `@orquester/api` (`agent-chat/model-selection.ts`) so
- * `list_agents` reports exactly what the composer shows (unified MCP design 2026-10-15 §4.1).
+ * `list_agents` reports exactly what the composer shows.
  */
 export {
   REASONING_OPTION_IDS,
@@ -86,7 +86,7 @@ export function applyModelSelection(
 }
 
 /**
- * `/effort <id>` applies directly (§4.6.5(a)). The id is matched against the
+ * `/effort <id>` applies directly. The id is matched against the
  * descriptor's own choices — by id first, then case-insensitively by label —
  * and an unknown one is refused rather than written through, because a bogus
  * effort silently degrades every later turn.

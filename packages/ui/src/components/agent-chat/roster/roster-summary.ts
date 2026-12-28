@@ -1,5 +1,5 @@
 /**
- * The roster's kind-aware counts and labels (spec §7.6).
+ * The roster's kind-aware counts and labels.
  *
  * A background shell is listed in the roster on purpose — the deliberate
  * difference from T3, which keeps shells in the work log — so the roster has

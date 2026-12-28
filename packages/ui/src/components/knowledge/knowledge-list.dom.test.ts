@@ -1,5 +1,5 @@
 /**
- * The Knowledge view's List view in a DOM (retrieval spec, "List view (U1)"): searching as you
+ * The Knowledge view's List view in a DOM: searching as you
  * type, explained and paged hits, the keyboard, filter chips with facet counts, "More like this"
  * examples and "Less like this", and the Rediscover strip. The list is mounted with its query held
  * by a small harness, as KnowledgeView holds it.

@@ -19,8 +19,8 @@ const browserStorage = (): Storage | null => {
 };
 
 /**
- * Toast for a server behind its branch on GitHub that can update itself (spec
- * 2026-11-13-self-update-design.md). Read on mount, on a connection switch or reconnect, and
+ * Toast for a server behind its branch on GitHub that can update itself.
+ * Read on mount, on a connection switch or reconnect, and
  * hourly; only while connected, so a signed-out or unreachable server is never asked. Dismissing
  * it (or opening Settings from it) hides it for that branch head on that server until a newer
  * commit lands; timing out hides it for this page only.

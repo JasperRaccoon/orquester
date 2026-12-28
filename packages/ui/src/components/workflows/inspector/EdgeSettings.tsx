@@ -1,5 +1,5 @@
 /**
- * A connection's settings (spec 2026-11-10 §7.4): for a loop edge its limit
+ * A connection's settings: for a loop edge its limit
  * ("at most N times per run", 1–20) and what the agent steps it runs again
  * do ("Continue in the same chat" / "Start a new chat"), which blocks it runs
  * again, and making it ordinary when nothing makes it point back any more;

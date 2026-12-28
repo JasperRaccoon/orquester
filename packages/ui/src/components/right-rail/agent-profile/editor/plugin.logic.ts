@@ -1,5 +1,5 @@
 /**
- * The plugin installer's rules (agent profile spec §7.4): Claude, Codex and
+ * The plugin installer's rules: Claude, Codex and
  * Grok install a plugin from one of their marketplaces; OpenCode takes an npm
  * spec or a file path.
  */

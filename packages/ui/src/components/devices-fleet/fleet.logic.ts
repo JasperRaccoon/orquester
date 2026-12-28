@@ -1,5 +1,5 @@
 /**
- * The Devices fleet view's pure logic (devices phase 2 §2.9): which hosts and leases show and in
+ * The Devices fleet view's pure logic: which hosts and leases show and in
  * what order, how a host's kind and status read, what a host and a lease cost so far, the pool
  * header's numbers, and the hub path a lease's thumbnail is polled from. No React, no store.
  *

@@ -1,8 +1,8 @@
 /**
- * Agent chat — the composer's account chip (spec §3.4, §7.4).
+ * Agent chat — the composer's account chip.
  *
  * The account a thread runs under is changed from the composer and applied on
- * the **next message**: the daemon records the new identity and §3.4's
+ * the **next message**: the daemon records the new identity and the
  * ensure-session step restarts the provider child on the send path, carrying
  * the resume cursor. Everything here is pure, so the gate and the option list
  * are testable without a DOM.
@@ -23,7 +23,7 @@ import type {
  * Whether this thread can switch accounts at all.
  *
  * OpenCode runs **one server per project** under the daemon's own identity and
- * refuses a non-system home (§3.2), so there is no per-thread account to move
+ * refuses a non-system home, so there is no per-thread account to move
  * and the daemon answers 400. Decided from the registry id **first** — that is
  * known synchronously, while the provider snapshot may not have landed yet, and
  * a chip that offers a switch for a few hundred milliseconds and then errors is
@@ -73,32 +73,32 @@ export interface ChatAccountSwitchState {
   isTurnActive: boolean;
   /** An approval or a question is parked. */
   hasPendingRequest: boolean;
-  /** Client-side queued messages waiting for a boundary (§7.4). */
+  /** Client-side queued messages waiting for a boundary. */
   queuedCount: number;
-  /** A `/revert` is rewriting the thread (§7.5). */
+  /** A `/revert` is rewriting the thread. */
   reverting: boolean;
   /** The stream's own state; anything but `synchronized` is not idle. */
   connection: string;
   /** A background shell or task is still reporting. */
   backgroundLive: boolean;
   /**
-   * A composer send from this thread is still on its way (§7.4,
-   * `composer-sends.ts`) — possibly retrying after the composer that sent it
+   * A composer send from this thread is still on its way (`composer-sends.ts`)
+   * — possibly retrying after the composer that sent it
    * was unmounted. The host has not seen the turn yet, so its own gate cannot
    * refuse the switch; a switch racing that turn would leave it unclear which
    * identity runs the message.
    */
   isSending: boolean;
   /**
-   * The thread's goal is continuing — {@link isGoalContinuing} (goals §5.5),
-   * a goal a deploy holds included (§5.7). Absent reads as no.
+   * The thread's goal is continuing — {@link isGoalContinuing},
+   * a goal a deploy holds included. Absent reads as no.
    *
    * *Added with agent goals; additive.*
    */
   goalContinuing?: boolean;
   /**
    * The thread's goal is HELD for an Orquester update — `isGoalHeldForUpdate`
-   * (`goal.logic.ts`, goals §5.7), the goal chip's "paused for update". It
+   * (`goal.logic.ts`), the goal chip's "paused for update". It
    * closes the chip like a continuing goal, but its pause is the deploy's,
    * so the reason names the hold instead of asking for a pause. Absent reads
    * as no.
@@ -111,7 +111,7 @@ export interface ChatAccountSwitchState {
    * `isCompacting`). The host refuses a switch for it first, ahead of a
    * continuing goal. Absent reads as no.
    *
-   * *Added with agent goals (fix round 2); additive.*
+   * *Added with agent goals; additive.*
    */
   compacting?: boolean;
   /**
@@ -132,7 +132,7 @@ export interface ChatAccountSwitchState {
 }
 
 /**
- * Goals §5.5, §5.7: the goal is **continuing** — the provider will start the
+ * The goal is **continuing** — the provider will start the
  * thread's next turn by itself, so the gaps between its turns are not idle.
  *
  * The host computes exactly this for the tab summary
@@ -142,13 +142,13 @@ export interface ChatAccountSwitchState {
  * received, a malformed one — a coarser form of the host's predicate, with no
  * running-turn or grace check, in the host's order:
  *
- *  - First a goal a deploy HELD (goals §5.7, the head's
- *    `goalHeldForHandover`; the host's `goalHeld`): paused between two of its
- *    turns so the drain could go ahead, and set going again by the next host,
- *    so it continues whatever the session says — on an adapter that continues
- *    across turns (Codex), and only while the goal reads `paused` (or still
- *    `active`, the pause's update on its way). One that ended, blocked or hit
- *    a limit during its final turn is set going by nobody.
+ *  - First a goal a deploy HELD (the head's `goalHeldForHandover`; the host's
+ *    `goalHeld`): paused between two of its turns so the drain could go
+ *    ahead, and set going again by the next host, so it continues whatever
+ *    the session says — on an adapter that continues across turns (Codex),
+ *    and only while the goal reads `paused` (or still `active`, the pause's
+ *    update on its way). One that ended, blocked or hit a limit during its
+ *    final turn is set going by nobody.
  *  - Then an `active` goal on such an adapter with a provider session that is
  *    live (`starting`/`ready`/`running`) or a head marked for a resume after a
  *    restart (`resumeGoalAfterRestart`).
@@ -173,7 +173,7 @@ export function isGoalContinuing(input: {
   /** The head carries `resumeGoalAfterRestart` (a deploy handover's mark). */
   resumeGoalAfterRestart?: boolean;
   /**
-   * The head carries `goalHeldForHandover` (goals §5.7: a deploy's drain
+   * The head carries `goalHeldForHandover` (a deploy's drain
    * holds the goal between its turns, and the next host resumes it).
    *
    * *Added with the deploy hold; additive.*
@@ -206,12 +206,12 @@ export function isGoalContinuing(input: {
   );
 }
 
-/** The host's own words for goals §5.5's refusal (`identitySwitchRefusal`). */
+/** The host's own words for the refusal (`identitySwitchRefusal`). */
 export const GOAL_CONTINUING_SWITCH_REFUSAL = "Pause the goal before switching accounts.";
 
 /**
- * The host's own words for a goal held for an Orquester update (goals §5.7,
- * `identitySwitchRefusal`): paused already, set going again by the next agent
+ * The host's own words for a goal held for an Orquester update (`identitySwitchRefusal`):
+ * paused already, set going again by the next agent
  * host, and taken back — paused for good — by the user's own `/goal pause`.
  */
 const GOAL_HELD_SWITCH_REFUSAL =
@@ -222,15 +222,15 @@ const COMPACTION_SWITCH_REFUSAL =
   "Wait for the context compaction to finish before switching accounts.";
 
 /**
- * The client half of §3.4's identity gate, mirroring
+ * The client half of the identity gate, mirroring
  * `identitySwitchRefusal` on the host — the daemon is authoritative and
  * answers 409, this only decides whether the chip is offered. One clause the
  * host cannot mirror: a send the client has not finished posting.
  *
- * A continuing goal closes it too (goals §5.5): a turn the provider starts
+ * A continuing goal closes it too: a turn the provider starts
  * under the old account would be killed by the next message's account
  * restart. Pausing the goal opens it again, and the host re-creates the goal
- * on the new account (`carryGoal`). So does a goal a deploy holds (§5.7) —
+ * on the new account (`carryGoal`). So does a goal a deploy holds —
  * continuing as well, and checked on its own as the host checks it, so a
  * reason the chip names is always a closed chip's.
  */
@@ -252,13 +252,13 @@ export function canSwitchChatAccount(state: ChatAccountSwitchState): boolean {
 }
 
 /**
- * What the account chip does with a pick (spec 2026-11-14 §3–§4):
+ * What the account chip does with a pick:
  * - `idle`: switch at once, as {@link canSwitchChatAccount} always has;
  * - `busy`: the chat works, but a stop can clear what it does — a running or
  *   unsettled turn, live background work, an open approval or question,
  *   queued messages, a continuing goal or one held for an update. A pick opens
  *   the warning modal, and its confirm posts the account route with
- *   `whileBusy: true`. `goal` names the goal the daemon will handle (§4);
+ *   `whileBusy: true`. `goal` names the goal the daemon will handle;
  * - `switching`: a busy switch is in flight; the chip is closed and says so;
  * - `refused`: what the host refuses even with `whileBusy` — a running
  *   compaction (named, in the host's words), a starting session — and what
@@ -333,8 +333,8 @@ const BUSY_SWITCH_STEPS: ReadonlySet<ChatBusySwitchStep> = new Set([
  * (`identitySwitchRefusal`), so the chip and a refused switch never disagree:
  * a running compaction first, then a goal held for an Orquester update —
  * paused already, so it names the hold and the `/goal pause` that takes it
- * back (goals §5.7) — then a continuing goal, which only a pause ends
- * (§5.5); between its turns idle never comes, so both outrank a running
+ * back — then a continuing goal, which only a pause ends;
+ * between its turns idle never comes, so both outrank a running
  * turn. `null` otherwise, where the chip's own "available when the agent is
  * idle" is the truth. `subject` "profiles": the Agent Profile chip's words.
  */

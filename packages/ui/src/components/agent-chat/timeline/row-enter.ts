@@ -1,5 +1,5 @@
 /**
- * Which rows play the one-shot 200 ms rise (§7.3).
+ * Which rows play the one-shot 200 ms rise.
  *
  * A row that ARRIVED rises; a list the user just opened does not — a hundred
  * fades on the way into a thread read as noise. Decided once per row id and

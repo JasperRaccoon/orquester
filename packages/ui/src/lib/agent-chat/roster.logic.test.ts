@@ -151,7 +151,7 @@ describe("the dock", () => {
   });
 });
 
-describe("a shell known by its items alone, for a drill-in with no roster row (final review C, M2)", () => {
+describe("a shell known by its items alone, for a drill-in with no roster row", () => {
   const task = (activityKind: string, payload: Record<string, unknown>, agentId?: string): ThreadItem =>
     activity(activityKind, payload, { tone: "info", ...(agentId !== undefined ? { agentId } : {}) });
 

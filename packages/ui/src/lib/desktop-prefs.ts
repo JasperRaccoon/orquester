@@ -6,7 +6,7 @@ import {
 } from "@orquester/config";
 
 /**
- * Per-desktop viewer preferences (spec §10.5), per device: stored in
+ * Per-desktop viewer preferences, per device: stored in
  * localStorage under `orq.desktop.prefs.<desktopId>` and removed when the
  * desktop is closed.
  *
@@ -23,9 +23,9 @@ export interface DesktopPrefs {
   view: "fit" | "fixed";
   fixedSize?: { width: number; height: number };
   fixedMode?: "scale" | "pan";
-  /** Touch devices: how a finger drives the pointer (spec 2026-11-10 R3.1). Absent: `trackpad`. */
+  /** Touch devices: how a finger drives the pointer. Absent: `trackpad`. */
   inputMode?: DesktopInputMode;
-  /** Touch devices: a display size derived from the tab instead of `view` (R3.5). Absent: `fit`. */
+  /** Touch devices: a display size derived from the tab instead of `view`. Absent: `fit`. */
   textSize?: DesktopTextSize;
 }
 

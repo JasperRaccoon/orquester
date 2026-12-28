@@ -4,14 +4,14 @@ import type { AgentConversationSummary, RegistryEntry, SessionSummary } from "@o
 import { DEFAULT_THREAD_TITLE } from "./agent-chat/title.logic";
 
 /**
- * Session-kind predicates every ambient surface shares (spec §5.2, §5.3, §7.1).
+ * Session-kind predicates every ambient surface shares.
  *
  * `kind` is a *session* discriminant, not a tab discriminant: `ProjectTab.type`
  * names the tab arm and `SessionSummary.kind` names what the daemon is running.
  * Three kinds exist after the chat GUI lands:
  *
  * - `shell`      — a plain terminal, unchanged.
- * - `agent`      — a **legacy** agent terminal (§5.2): a pre-chat record with a
+ * - `agent`      — a **legacy** agent terminal: a pre-chat record with a
  *                  live `orq-*` tmux session, reattached as a terminal until it
  *                  is closed and tagged as such. Nothing creates one any more.
  * - `agent-chat` — the chat GUI. Never a `REGISTRY` catalog kind: the entry is
@@ -29,7 +29,7 @@ export function isChatSession(session: Pick<SessionSummary, "kind">): boolean {
 }
 
 /**
- * A pre-chat agent terminal. Kept alive until its tab is closed (§5.2 migration);
+ * A pre-chat agent terminal. Kept alive until its tab is closed (migration);
  * surfaces tag it so it is not mistaken for a chat tab that failed to render.
  */
 export function isLegacyAgentTerminal(session: Pick<SessionSummary, "kind">): boolean {
@@ -38,7 +38,7 @@ export function isLegacyAgentTerminal(session: Pick<SessionSummary, "kind">): bo
 
 /**
  * Either flavour of "a coding agent lives in this tab". Every kind-branching
- * surface listed in `orq-3-ui-surfaces.md` §1 — the Attention Center, the
+ * surface — the Attention Center, the
  * `Ctrl+Shift+A` cycle, the browser element picker's target list — asks this
  * rather than `kind === "agent"`, which would silently drop every chat tab.
  */

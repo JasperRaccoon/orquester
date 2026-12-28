@@ -1,11 +1,11 @@
 /**
- * `useStreamRoute` picks, and keeps re-picking, the way one device streams while `enabled`
- * (tailnet machines spec §4.5): it asks the daemon for the routes and a ticket
- * (`deviceRoutes.streamTicket`), checks a direct route's identity before using it, renews the
- * ticket before it expires (without reconnecting: the stream reads {@link StreamRouteHandle.ticket}
- * at each connect), and feeds the roaming state machine (`routes.ts`) with network changes,
- * resume, a periodic tick and stream failures. The daemon's proxy is the answer whenever nothing
- * better works, including a daemon that does not offer tickets.
+ * `useStreamRoute` picks, and keeps re-picking, the way one device streams while `enabled`:
+ * it asks the daemon for the routes and a ticket (`deviceRoutes.streamTicket`), checks
+ * a direct route's identity before using it, renews the ticket before it expires
+ * (without reconnecting: the stream reads {@link StreamRouteHandle.ticket} at each
+ * connect), and feeds the roaming state machine (`routes.ts`) with network changes,
+ * resume, a periodic tick and stream failures. The daemon's proxy is the answer
+ * whenever nothing better works, including a daemon that does not offer tickets.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";

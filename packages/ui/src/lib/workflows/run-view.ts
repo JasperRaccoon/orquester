@@ -1,6 +1,6 @@
 /**
- * Automated workflows — the run view's words and shapes (workflows spec §7.3,
- * §7.4, §5.4): the vertical timeline of a run's steps, a block's hops and
+ * Automated workflows — the run view's words and shapes:
+ * the vertical timeline of a run's steps, a block's hops and
  * account decision in words, its input, the status vocabulary of blocks and
  * runs, live durations, and the runs list's filter.
  *
@@ -169,7 +169,7 @@ const RUN_TONE: Record<WorkflowRunStatus, RunTone> = {
   skipped: "neutral"
 };
 
-/** A run's status as the run view shows it. A Stop block's end is a success here (§3.4). */
+/** A run's status as the run view shows it. A Stop block's end is a success here. */
 export function runStatusView(run: Pick<WorkflowRunSummary, "status" | "skipReason">): StatusView {
   return {
     tone: RUN_TONE[run.status] ?? "neutral",
@@ -236,7 +236,7 @@ export function blockErrorKindHint(kind: WorkflowBlockErrorKind | string): strin
   return null;
 }
 
-/** An agent block's report as the run view shows it (spec 2026-11-10 §5): outcome, summary, outputs. */
+/** An agent block's report as the run view shows it: outcome, summary, outputs. */
 export interface BlockReportView {
   /** The outcome's label (else its id); absent when the block declares only outputs. */
   outcome?: string;
@@ -279,7 +279,7 @@ export function runOutcomeText(run: WorkflowRunSummary, now: number): string {
   const error = run.error?.trim();
   switch (run.status) {
     case "queued":
-      // Held back by a previous run that waits (spec 2026-11-10 §6.2): say why, never a silent queue.
+      // Held back by a previous run that waits: say why, never a silent queue.
       if (run.skipDetail) return `Queued — ${run.skipDetail}`;
       return took ? `Queued · ${took}` : "Queued";
     case "running": {
@@ -313,7 +313,7 @@ export function runOutcomeText(run: WorkflowRunSummary, now: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Accounts and hops (§5.2, §5.4)
+// Accounts and hops
 // ---------------------------------------------------------------------------
 
 /** "claude/jasperclaude"; the daemon user's own login reads "claude/system login". */
@@ -436,7 +436,7 @@ export function agentLiveLine(block: WorkflowBlockRun, now: number): string | nu
   if (block.status === "running") return took ? `Working · ${took}` : "Working";
   if (block.status === "queued") return "Queued — waiting for a free agent slot";
   if (block.status === "waiting") {
-    // A loop that reached its limit asks the user (spec 2026-11-10 §7.2).
+    // A loop that reached its limit asks the user.
     if (block.gateId) return "Needs your decision";
     const until = formatClock(block.waitingUntil, now);
     return until ? `Waiting for a reset · until ${until}` : "Waiting for a reset";
@@ -455,7 +455,7 @@ export function waitLine(block: WorkflowBlockRun, now: number): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// The timeline (§7.4)
+// The timeline
 // ---------------------------------------------------------------------------
 
 type TimelineNode = Pick<WorkflowNode, "id" | "type" | "name" | "position"> & {
@@ -511,7 +511,7 @@ export interface TimelineItem {
   skippedReason?: string;
   /** The latest activity line of a working agent, or a live wait/queue line. */
   liveLine?: string;
-  /** An agent block's report summary (spec 2026-11-10 §5), one line. */
+  /** An agent block's report summary, one line. */
   reportSummary?: string;
   sessionId?: string;
   childRunId?: string;
@@ -555,7 +555,7 @@ export function blockSkipReason(
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const node = byId.get(nodeId);
   if (!node) return null;
-  // A loop edge never decides whether a block runs (spec 2026-11-10 §7.1).
+  // A loop edge never decides whether a block runs.
   const edges = workflow.edges.filter((edge) => byId.has(edge.source) && byId.has(edge.target) && !isLoopEdge(edge));
   return skippedReasonFor(node, byId, edges, blocks);
 }
@@ -580,7 +580,7 @@ export function runTimeline(
 ): TimelineItem[] {
   const nodes = workflow.nodes.filter((node) => node.type !== "note");
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  // Order and outline follow the forward graph: loop edges point back (spec 2026-11-10 §7.1).
+  // Order and outline follow the forward graph: loop edges point back.
   const edges = workflow.edges.filter((edge) => byId.has(edge.source) && byId.has(edge.target) && !isLoopEdge(edge));
   const order = topologicalOrder({ nodes, edges });
   const stepOf = new Map((order ?? []).map((id, index) => [id, index + 1]));
@@ -703,7 +703,7 @@ export function defaultSelectedStep(items: readonly TimelineItem[]): string | nu
 }
 
 // ---------------------------------------------------------------------------
-// A block's input (§3.2)
+// A block's input
 // ---------------------------------------------------------------------------
 
 export interface BlockInputView {

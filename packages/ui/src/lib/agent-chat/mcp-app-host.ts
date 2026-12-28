@@ -1,5 +1,5 @@
 /**
- * MCP Apps — the host side of the bridge (spec 2026-10-14 §3; ext-apps spec
+ * MCP Apps — the host side of the bridge (ext-apps spec
  * 2026-01-26, plus the draft additions the current SDK sends:
  * `ui/download-file` and `ui/notifications/request-teardown`): JSON-RPC 2.0
  * over postMessage between the client and one app document. Transport-free
@@ -491,7 +491,7 @@ function readDownloads(contents: unknown): ReadonlyArray<McpAppDownload> | undef
 }
 
 /**
- * Maps the page theme tokens (`htmlRenderThemeTokens`, spec §2.3) to the
+ * Maps the page theme tokens (`htmlRenderThemeTokens`) to the
  * MCP Apps spec's standardized style names, so apps written for any host pick
  * up the thread's colours and fonts.
  */

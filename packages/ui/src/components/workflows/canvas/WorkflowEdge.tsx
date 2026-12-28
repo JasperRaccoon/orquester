@@ -9,7 +9,7 @@
  * from its source as the run takes it, work travels along the one into a
  * running block, an edge not reached yet is quiet and a closed one fades.
  *
- * A loop edge (spec 2026-11-10 §7.4) is dashed and routed back above the
+ * A loop edge is dashed and routed back above the
  * blocks it runs again (`loop-path`), and always labelled: "↺ changes · max
  * 2" in the editor — a button that opens its settings — and "↺ changes · 1/2"
  * in a run, faded once the loop is used up. An edge the validator flags

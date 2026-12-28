@@ -1,7 +1,7 @@
 import type { ProviderModel, ProviderSnapshot } from "@orquester/api/agent-chat";
 
 /**
- * Picking a model at launch (agent chat spec §6.1).
+ * Picking a model at launch.
  *
  * Two problems this solves, both found end to end:
  *
@@ -33,7 +33,7 @@ export const LAUNCH_MODEL_SEARCH_LIMIT = 40;
  * catalogue at all — the caller must not post a launch it knows will be
  * refused, and says so instead.
  *
- * **A PENDING snapshot is an ordinary snapshot here** (host §3.2 layer one:
+ * **A PENDING snapshot is an ordinary snapshot here** (host layer one:
  * `status:"unknown"`, `auth:{status:"unknown"}`, the adapter's bundled
  * catalogue). It resolves like any other, and it must: the whole point of the
  * pending seed is that a cold host is launchable the instant a client loads,

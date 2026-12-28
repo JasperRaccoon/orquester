@@ -159,7 +159,7 @@ export interface ActiveChatTabCandidate {
  * active tab id.
  *
  * Lifted out of `MainView` because this — not the registry above — is where
- * Q2-1/Q2-2 were: the registry only ever reports what it is told, so a wrong
+ * those bugs were: the registry only ever reports what it is told, so a wrong
  * derivation here hands the keyboard to a thread the user cannot see. Three
  * cases have to stay pinned: a **terminal** tab is active (a chat tab is
  * mounted but hidden ⇒ `null`, not "the last chat tab"), the active id names

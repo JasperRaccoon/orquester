@@ -598,7 +598,7 @@ export function parseKnowledgeItemResponse(value: unknown): KnowledgeItemRespons
 }
 
 // ---------------------------------------------------------------------------
-// Concept merges (phase 2 spec, "Concept merges")
+// Concept merges
 // ---------------------------------------------------------------------------
 
 /** One merge: null without an id or a concept kept; unreadable merged concepts are left out. */
@@ -623,7 +623,7 @@ export function parseKnowledgeConceptMergesResponse(value: unknown): KnowledgeCo
 }
 
 // ---------------------------------------------------------------------------
-// Insights (phase 2 spec, "Insights")
+// Insights
 // ---------------------------------------------------------------------------
 
 /** Two different readable entries, or null. */

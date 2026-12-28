@@ -107,7 +107,7 @@ const RepoLabelInput: React.FC<{
 };
 
 /**
- * One repo group inside the open workspace (spec 2026-10-18 §1, §3): a header
+ * One repo group inside the open workspace: a header
  * — chevron, repo icon, label, count, "+" (a fresh clone) and a ⋯ menu that
  * right-click also opens — and, unless collapsed, its project rows. With the
  * Secret files plugin on, the menu opens the repo's "Secret files…" dialog and

@@ -2,7 +2,7 @@
 // apps/web/src/components/chat/ContextWindowMeter.logic.ts:100-110
 
 /**
- * The context-window meter's arithmetic (spec §7.6).
+ * The context-window meter's arithmetic.
  *
  * The rule the whole file exists to enforce: **without `maxTokens` there is no
  * ring and no percentage, only a bare total.** An adapter with

@@ -1,5 +1,5 @@
 /**
- * Settings › Agent tools (unified MCP §7.6) — the pure half: how a grant reads (shared with the
+ * Settings › Agent tools — the pure half: how a grant reads (shared with the
  * chat's Tools chip).
  *
  * No React import. Tested by `agent-tools-settings.logic.test.ts`.

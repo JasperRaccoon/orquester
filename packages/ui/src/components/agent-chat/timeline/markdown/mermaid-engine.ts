@@ -7,7 +7,7 @@ import { KATEX_OPTIONS } from "./math";
 import { loadMathEngine } from "./math-typeset";
 
 /**
- * Loading the diagram renderer (spec §4). `pele` draws Mermaid syntax to SVG
+ * Loading the diagram renderer. `pele` draws Mermaid syntax to SVG
  * synchronously, with no runtime dependencies; this file only decides what to
  * download and when.
  *

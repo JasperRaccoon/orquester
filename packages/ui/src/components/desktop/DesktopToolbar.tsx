@@ -300,7 +300,7 @@ const TEXT_SIZES: { value: DesktopTextSize; label: string }[] = [
   { value: "more", label: "Small" }
 ];
 
-/** The View menu's Video choice (spec 2026-11-10 R4.1); null while the daemon does not know voxl. */
+/** The View menu's Video choice; null while the daemon does not know voxl. */
 export interface DesktopVideoChoice {
   current: DesktopVideoBackend;
   /** A switch is in flight. */

@@ -1,5 +1,5 @@
 /**
- * The gate decision card, mounted (spec 2026-11-10 §6.4): one button per choice
+ * The gate decision card, mounted: one button per choice
  * saying where it leads, no focus taken when it appears, clicks ignored right
  * after it appears or changes, a comment box for a choice that asks for one
  * (Send off while a required one is empty), and the agent-phase note.

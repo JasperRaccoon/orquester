@@ -1,5 +1,5 @@
 /**
- * The Activity popover's body (spec 2026-11-10 R2.4): the desktop's last 50 agent actions, newest
+ * The Activity popover's body: the desktop's last 50 agent actions, newest
  * first, with time, actor and summary; failures in red; a screenshot row shows its thumbnail. It
  * mounts while the popover is open: it reloads the daemon's log and marks everything seen, and
  * live actions keep arriving through the store.

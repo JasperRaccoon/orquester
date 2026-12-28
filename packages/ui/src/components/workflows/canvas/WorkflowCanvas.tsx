@@ -1,8 +1,8 @@
 /**
- * The workflow canvas (workflows spec §7.2, §7.3): React Flow over a
- * definition, fully controlled — the definition, the selection and the run
- * overlay come in as props, every edit goes out as a pure recipe through
- * `onChange` (the editor store turns each into one undo step).
+ * The workflow canvas: React Flow over a definition, fully controlled —
+ * the definition, the selection and the run overlay come in as props,
+ * every edit goes out as a pure recipe through `onChange` (the editor
+ * store turns each into one undo step).
  *
  * Only transient state lives here: node sizes React Flow measured, the
  * positions of a drag in progress (committed once, on drop), the hovered edge,
@@ -10,7 +10,7 @@
  * view: pass a frozen definition, an `overlay` and `readOnly`.
  *
  * A connection dragged onto a block that runs before its source makes a loop
- * edge (spec 2026-11-10 §7.4), selected at once so its settings open; one the
+ * edge, selected at once so its settings open; one the
  * rules refuse says why while it is dragged and once it is dropped.
  *
  * `WorkflowCanvas` needs a `ReactFlowProvider` above it (the editor tab has one

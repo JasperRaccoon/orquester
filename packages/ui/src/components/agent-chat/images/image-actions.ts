@@ -1,5 +1,5 @@
 /**
- * The inline image row's actions (design 2026-11-10 §9.1), over the image's
+ * The inline image row's actions, over the image's
  * loaded object URL so no action reads the image from the host twice:
  *
  * - Copy image: the Async Clipboard API, as PNG (the one image type every

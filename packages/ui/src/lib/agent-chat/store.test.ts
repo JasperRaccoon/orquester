@@ -33,7 +33,7 @@ import type { AgentChatTimelineRow } from "./contracts";
 import { activity, CLAUDE_WORKFLOW_ID, claudeWorkflow, ev, foldTurn, head, message, resetBuilders, snapshot, stamp } from "./test-helpers";
 
 interface Posted {
-  /** `"account"` and `"profile"` are daemon-owned routes, not §6.2 command names. */
+  /** `"account"` and `"profile"` are daemon-owned routes, not command names. */
   name: AgentChatCommandName | "account" | "profile";
   body: Record<string, unknown>;
 }
@@ -75,8 +75,8 @@ function fakeTransport(): {
       beforeAnswer?.();
       return { seq: posted.length };
     },
-    // §3.4's account switch: a daemon-owned route, recorded under its own name
-    // so a test can assert it never travels as a §6.2 command.
+    // the account switch: a daemon-owned route, recorded under its own name
+    // so a test can assert it never travels as a command.
     async switchAccount(_sessionId, body) {
       attempts.push({ name: "account", body: body as unknown as Record<string, unknown> });
       if (failures && failures.times > 0) {
@@ -314,7 +314,7 @@ describe("commands", () => {
     assert.equal(state().slice.entries.length, 0, "the message appears when its event arrives");
   });
 
-  it("setAccount posts the daemon-owned route with a minted commandId (§3.4)", async () => {
+  it("setAccount posts the daemon-owned route with a minted commandId", async () => {
     const { api, fake, state } = await store();
     await api.getState().actions.setAccount({ accountId: "acc-2" });
     assert.equal(fake.posted.length, 1);
@@ -327,7 +327,7 @@ describe("commands", () => {
     assert.equal(state().slice.errorBanner, null);
   });
 
-  it("setProfile posts the daemon-owned profile route with a minted commandId (agent profiles §5.3)", async () => {
+  it("setProfile posts the daemon-owned profile route with a minted commandId", async () => {
     const { api, fake, state } = await store();
     await api.getState().actions.setProfile({ profileId: "p-dev" });
     await api.getState().actions.setProfile({ profileId: null });
@@ -398,7 +398,7 @@ describe("commands", () => {
 });
 
 /**
- * "Rewind to here" end to end (§5.5, §7.5): the host answers `/revert` with a
+ * "Rewind to here" end to end: the host answers `/revert` with a
  * `{seq}` long before it has rewritten anything, so the store waits for the
  * thread itself to say how it went — the message truncated away, or a new
  * `checkpoint.revert.failed` row — and only then hands the message back.
@@ -653,7 +653,7 @@ describe("client-local view state", () => {
   it("retries a lost response with the SAME commandId", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const { api, fake } = await store();
-    // A transport-level throw: the response never arrived (§6.6).
+    // A transport-level throw: the response never arrived.
     fake.fail(new Error("socket hang up"), 1);
     const stopping = api.getState().actions.stopSession();
     await settle();
@@ -683,7 +683,7 @@ describe("client-local view state", () => {
 });
 
 /**
- * The composer's unsent draft lives here, not in the component (§7.4).
+ * The composer's unsent draft lives here, not in the component.
  *
  * The composer mounts, loads this, and writes back on every change — so the
  * two halves that have to hold are "a save reaches `localStorage` under this
@@ -768,8 +768,8 @@ describe("the persisted composer draft", () => {
 
   /**
    * `updateThreadDraft` rewrites ONE thread's draft from outside its composer:
-   * a failed send whose composer no longer shows the thread it left from
-   * (§7.4). The draft it reads and the one it writes must be the one the next
+   * a failed send whose composer no longer shows the thread it left from.
+   * The draft it reads and the one it writes must be the one the next
    * composer mount of that thread loads.
    */
   describe("rewritten from outside the composer", () => {
@@ -808,7 +808,7 @@ describe("the persisted composer draft", () => {
 });
 
 /**
- * A send outlives the store generation that posted it (§7.4). A project
+ * A send outlives the store generation that posted it. A project
  * switch lets go of the thread's slice, which is destroyed 2 s later while its
  * post keeps retrying; the user may be back on the thread by the time it
  * settles. Whatever it settles to lands in the thread as the user now sees it
@@ -1263,7 +1263,7 @@ describe("stopping one task (/task/stop)", () => {
 });
 
 /**
- * Switching accounts while the chat works (spec 2026-11-14 §3): the daemon
+ * Switching accounts while the chat works: the daemon
  * stops the work, switches and continues, refusing every other turn with
  * `TURN_NOT_IDLE` meanwhile. The user's queued messages stay queued through
  * it and go out once, after it — never drained to the composer, never dropped.

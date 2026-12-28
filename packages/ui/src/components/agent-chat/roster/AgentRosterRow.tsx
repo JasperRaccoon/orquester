@@ -1,7 +1,7 @@
 // Ported from T3 Code (MIT): apps/web/src/components/AgentsPanel.tsx:139-192
 
 /**
- * One roster row — the agent rows and the thread's own `main` row (§7.6).
+ * One roster row — the agent rows and the thread's own `main` row.
  *
  * The shape — columns, fixed height, how a narrow roster stacks it — is
  * `RosterRow.tsx`, shared by every row. Every slot is always rendered: the
@@ -34,7 +34,7 @@ export function rosterRowIcon(agent: Pick<RuntimeSubagent, "kind">): typeof Bot 
 
 export interface AgentRosterRowProps {
   agent: RuntimeSubagent;
-  /** Rendered, but on its way out after the turn settled (§7.6). */
+  /** Rendered, but on its way out after the turn settled. */
   fading?: boolean;
   /** Under its phase's own heading, which is then not repeated beside the name. */
   inPhase?: boolean;
@@ -118,7 +118,7 @@ export function AgentRosterRow({
 }
 
 /**
- * A background shell's row (§7.6).
+ * A background shell's row.
  *
  * A shell is a command, not a persona: it has no model, spends no tokens and
  * calls no tools. Its row carries the one fact a process has — running, or how

@@ -1,5 +1,5 @@
 /**
- * The account policy of one chain entry (workflows spec §5.1, §5.2): which
+ * The account policy of one chain entry: which
  * account runs it — the one with the most quota left, the one whose quota
  * resets soonest, or a fixed order — the usage that rules an account out
  * (5-hour, weekly, and each scoped window the usage data knows, e.g. Fable,

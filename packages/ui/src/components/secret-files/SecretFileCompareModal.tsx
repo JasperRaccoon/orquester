@@ -33,7 +33,7 @@ const CHANGE_BADGE: Record<Exclude<SecretKeyChange, "same">, { label: string; ti
 };
 
 /**
- * Compare one clone's secret files with the vault (spec §7): per file, the
+ * Compare one clone's secret files with the vault: per file, the
  * variable names added / removed / changed (or line counts) — never values.
  * `path` absent: every managed file of that clone that isn't synced.
  */

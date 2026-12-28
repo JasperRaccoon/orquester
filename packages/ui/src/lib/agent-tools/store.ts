@@ -1,7 +1,7 @@
 /**
- * Agent tools in the client (unified MCP design 2026-10-15 §7, §9): the pending Orquester
- * approval cards of each chat, Settings › Agent tools' grants, and each chat's grants (the Tools
- * chip). Every chat tool is on in every chat: there are no toolset switches to show or change.
+ * Agent tools in the client: the pending Orquester approval cards of each chat, Settings › Agent
+ * tools' grants, and each chat's grants (the Tools chip). Every chat tool is on in every chat:
+ * there are no toolset switches to show or change.
  *
  * The daemon owns all of it; these copies converge on it the way the secret cards do
  * (`lib/agent-chat/secret-requests.ts`): a **load** when a view mounts or the connection comes
@@ -171,7 +171,7 @@ export function toolApprovalsFor(state: ToolApprovalsState, sessionId: string): 
   return state.bySession[sessionId] ?? NO_APPROVALS;
 }
 
-/** Oldest first (spec §7.1: cards stack oldest first); equal times keep their id order. */
+/** Oldest first (cards stack oldest first); equal times keep their id order. */
 function byRequestedAt(a: ParsedToolApprovalSummary, b: ParsedToolApprovalSummary): number {
   return a.requestedAt.localeCompare(b.requestedAt) || a.approvalId.localeCompare(b.approvalId);
 }

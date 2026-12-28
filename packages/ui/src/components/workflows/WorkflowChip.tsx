@@ -5,7 +5,7 @@ import { cn } from "../../lib/cn";
 import { openWorkflowRun, workflowRunTargetOf } from "../../lib/workflows/open-bridge";
 
 /**
- * The "Workflow" chip on a chat tab an automated workflow started (workflows spec §5.10). Clicking it
+ * The "Workflow" chip on a chat tab an automated workflow started. Clicking it
  * opens the run through the open-run bridge; with nothing listening the click does nothing.
  *
  * It stops only its OWN click from reaching the tab (which would activate it): a drag that starts

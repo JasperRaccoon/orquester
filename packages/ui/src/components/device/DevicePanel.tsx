@@ -1,5 +1,5 @@
 /**
- * The Device panel (right rail, devices spec §10): the visible chat's devices.
+ * The Device panel (right rail): the visible chat's devices.
  *
  * - Tabs over the chat's leases (name, platform glyph, controller dot; middle-click or × releases)
  *   and "+" for the picker.

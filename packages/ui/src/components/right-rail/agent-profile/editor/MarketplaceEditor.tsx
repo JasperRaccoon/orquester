@@ -1,5 +1,5 @@
 /**
- * "Add a marketplace" (agent profile spec §7.4): a GitHub `owner/repo`, a git
+ * "Add a marketplace": a GitHub `owner/repo`, a git
  * URL or a local path, an optional ref and name. Marketplaces are added and
  * removed, never edited. Rules: `marketplace.logic.ts`.
  */

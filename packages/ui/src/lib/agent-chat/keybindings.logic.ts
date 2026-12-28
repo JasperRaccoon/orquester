@@ -1,6 +1,6 @@
 /**
  * Agent chat — the composer keybinding table and the `data-composer-shortcut`
- * convention (spec §7.4).
+ * convention.
  *
  * Ported from T3 Code (MIT): `packages/shared/src/keybindings.ts:44-55` (the
  * command names and their default chords) and
@@ -82,14 +82,14 @@ export function resolveChatShortcut(event: ChatShortcutEventLike): ChatShortcutC
     return null;
   }
   if (event.shiftKey && key === "enter") {
-    // Send the head of the queue now, leaving the current draft alone (§7.4).
+    // Send the head of the queue now, leaving the current draft alone.
     return { kind: "steer-queued" };
   }
   if (event.shiftKey && (key === "d" || event.code === "KeyD")) {
     return { kind: "control", command: "dictate" };
   }
   if (event.shiftKey && key === "m") {
-    // T3 uses mod+shift+A; that chord is the Attention Center's here (§7.4).
+    // T3 uses mod+shift+A; that chord is the Attention Center's here.
     return { kind: "control", command: "mode" };
   }
   if (event.shiftKey) {

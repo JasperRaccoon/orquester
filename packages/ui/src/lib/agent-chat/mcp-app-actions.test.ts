@@ -1,5 +1,5 @@
 /**
- * MCP Apps' consent gating (spec 2026-10-14 §3): which of an app's requests
+ * MCP Apps' consent gating: which of an app's requests
  * wait on the user, what is asked, and what the app is told — through the
  * real consent queue the banner dock answers.
  */

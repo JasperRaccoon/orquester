@@ -1,6 +1,6 @@
 /**
- * A fleet card's thumbnail (devices phase 2 §2.9, §2.11): about one small JPEG a second from the
- * daemon's lease thumbnail route (`deviceRoutes.thumbnail`: the hub's screenshot, downscaled), never video, and only while the card is on screen and the page is visible.
+ * A fleet card's thumbnail: about one small JPEG a second from the daemon's lease thumbnail route (`deviceRoutes.thumbnail`: the hub's screenshot, downscaled), never
+ * video, and only while the card is on screen and the page is visible.
  *
  * One request at a time: the next starts an interval after the previous one started (later when
  * the capture itself took longer). A failure keeps the last frame and retries with a growing

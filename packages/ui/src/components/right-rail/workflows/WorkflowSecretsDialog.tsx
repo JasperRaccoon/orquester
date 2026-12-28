@@ -1,8 +1,8 @@
 /**
  * Workflow secrets: the NAMES this daemon holds — global, or one workflow's
  * own (which shadow a global one of the same name) — with set / replace and
- * delete. Values are write-only: typed here, sent once, never read back
- * (spec §5.7). A value under 4 characters is not redacted from logs, so the
+ * delete. Values are write-only: typed here, sent once, never read back.
+ * A value under 4 characters is not redacted from logs, so the
  * form and the list both warn about it.
  */
 
@@ -27,7 +27,7 @@ import { SkeletonRows } from "../../ui/skeleton";
 import { RailChip, RailNotice, RailSectionLabel, RailSegmented } from "../primitives";
 import { DialogHeader, Field, SelectField } from "./dialog-parts";
 
-/** Values under this many characters are not redacted (spec §5.7). */
+/** Values under this many characters are not redacted. */
 export const SHORT_SECRET_CHARS = 4;
 const MAX_VALUE_BYTES = 64 * 1024;
 

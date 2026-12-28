@@ -1,9 +1,9 @@
 /**
  * Automated workflows — the JSON tree viewer's rules (a block's input, output
- * and error detail in the run view, workflows spec §7.3): what kind a value
+ * and error detail in the run view): what kind a value
  * is, its one-line preview, its children one page at a time, the expression
  * path of a child (`nodes.Review.output.items[0]["a key"]` — the `{{…}}`
- * grammar of §3.3, so a copied path pastes straight into a prompt), and the
+ * grammar, so a copied path pastes straight into a prompt), and the
  * text a copy puts on the clipboard.
  *
  * Every function is bounded: a preview reads a few keys, a page reads its own

@@ -101,7 +101,7 @@ describe("loading a persisted draft back into the composer", () => {
 
 });
 
-describe("a message coming back behind the draft (§7.4)", () => {
+describe("a message coming back behind the draft", () => {
   const withPath = (id: string, sizeBytes = 12): AttachmentRef => ({
     type: "file",
     id,
@@ -139,7 +139,7 @@ describe("a message coming back behind the draft (§7.4)", () => {
   });
 });
 
-describe("a message coming back to a draft no composer shows (§7.4)", () => {
+describe("a message coming back to a draft no composer shows", () => {
   it("merges behind the persisted draft, keeping every file and its context", () => {
     const persisted: ComposerDraft = {
       text: "[Image #1] typed since",

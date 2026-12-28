@@ -1,4 +1,4 @@
-// The entry detail's retrieval fields on the wire (retrieval spec R5): `similar` and
+// The entry detail's retrieval fields on the wire: `similar` and
 // `possibleDuplicates` with their reasons, read from a current daemon, absent from an older one.
 
 import assert from "node:assert/strict";

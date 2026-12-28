@@ -1,5 +1,5 @@
 /**
- * Run now (workflows spec §6.3, §7.2): an optional JSON input — prefilled with
+ * Run now: an optional JSON input — prefilled with
  * the manual trigger's example — checked as JSON before it goes, then the run.
  * An overlap skip is not a failure: it says so and offers "Run anyway".
  *

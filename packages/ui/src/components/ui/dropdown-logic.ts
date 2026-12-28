@@ -23,8 +23,8 @@ export function dropdownPanelMaxWidth(viewportWidth: number, margin: number): nu
  * is returned unchanged whenever the panel fits, so every dropdown that fitted
  * before sits exactly where it did. Only a panel that would leave the viewport
  * (less `margin`) is clamped back inside as a `left`: a right-aligned `w-72`
- * under a chip on a 360px phone used to start off the left edge (fix round 1,
- * the goal popover of goals §8.2).
+ * under a chip on a 360px phone used to start
+ * off the left edge (the goal popover).
  *
  * `panelWidth` is `null` before the panel has been measured; the anchor is the
  * first guess, and the measurement that follows corrects it before paint.
@@ -59,7 +59,7 @@ export type DropdownRole = "menu" | "dialog";
 
 /**
  * Marks a control that must never take focus by itself: a destructive one,
- * which the Enter that follows an open would fire (fix round 2 — "Clear goal"
+ * which the Enter that follows an open would fire ("Clear goal"
  * as the goal popover's only action).
  */
 export const DROPDOWN_DESTRUCTIVE_ATTRIBUTE = "data-destructive";

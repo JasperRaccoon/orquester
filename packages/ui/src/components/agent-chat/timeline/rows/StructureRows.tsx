@@ -50,7 +50,7 @@ type Row<K extends AgentChatTimelineRow["kind"]> = Extract<AgentChatTimelineRow,
  * memory of the conversation above, and everything else is gone. Collapsed by
  * default, exactly as the CLI's own `ctrl+o` keeps it — the marker is a
  * divider, not a wall of text — and rendered as markdown, because that is what
- * the provider wrote. A summary long enough to have met §5.6's wire cap says
+ * the provider wrote. A summary long enough to have met the wire cap says
  * so and offers the full read (`GET …/items/:itemId`, the same path a
  * truncated tool output uses).
  */
@@ -110,7 +110,7 @@ export const CompactionRow = React.memo(function CompactionRow({
 });
 
 /**
- * A goal's landmark in the conversation (goals §8.4): set, checked, paused,
+ * A goal's landmark in the conversation: set, checked, paused,
  * resumed, stopped, achieved, failed, cleared. The compaction marker's
  * hairline, carrying a target — it is the same kind of fact, something about
  * the thread as a whole that happened HERE — and never `progress`, which only
@@ -150,7 +150,7 @@ export const GoalMarkerRow = React.memo(function GoalMarkerRow({
 });
 
 /**
- * The user's own `/compact` submission (§4.6.5(b)).
+ * The user's own `/compact` submission.
  *
  * The host persists the command verbatim as a user message so the thread's
  * record is exactly what was sent; the timeline re-recognises it by string
@@ -322,11 +322,11 @@ function downloadPlanMarkdown(markdown: string): void {
 }
 
 /**
- * The plan card (§7.3).
+ * The plan card.
  *
  * **The approve affordance is deliberately not on the card.** A plan is
  * retired by the turn that implements it, and that turn is started from the
- * composer's split button behind the "Plan ready" banner (§7.4) — putting an
+ * composer's split button behind the "Plan ready" banner — putting an
  * Approve button here would give the user two different ways to start the same
  * turn, one of which cannot carry the draft.
  * *T3: `ProposedPlanCard.tsx:36-259` — copy / download / save only.*
@@ -338,7 +338,7 @@ function downloadPlanMarkdown(markdown: string): void {
  * rather than in the repo.
  *
  * **Copy and Download hand over the whole plan.** A proposal the wire cut at
- * 16 KiB (§5.6, the row's `truncated`) is read back first, through the same
+ * 16 KiB (the row's `truncated`) is read back first, through the same
  * store read Implement makes; a read that fails hands over nothing rather than
  * a plan that ends in "…". The preview still renders the cut text.
  */

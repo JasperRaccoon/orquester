@@ -265,7 +265,7 @@ const DEFAULT_USAGE_PREFS: UsagePrefs = {
 const DEFAULT_AGENT_PREFS: AgentPrefs = {
   claudeTimeoutMinutes: 30,
   claudeSubagentCacheTtl: "auto",
-  // Agent chat §3.3: continuing after a restart is on by default (spec 2026-11-01 R1), per project.
+  // Continuing after a restart is on by default, per project.
   continueThreadsAfterRestart: true,
   continueThreadsByProject: {},
   // Usage-limit recovery: resuming at the reset is on, moving to another account is opt-in.
@@ -792,19 +792,19 @@ export interface WhiteboardTab {
 /**
  * A tab in the current project: a daemon session or a local tool tab.
  *
- * `agent-chat` is a SIXTH arm (spec §7.1) rather than a `kind` check inside the
+ * `agent-chat` is a SIXTH arm rather than a `kind` check inside the
  * `session` arm, for one concrete reason: every PTY-shaped surface already keys
  * off `tab.type === "session"` — the mobile key bar's mount guard most of all —
  * so a separate arm makes "the terminal key bar does not mount for chat tabs"
  * structural instead of a rule each surface has to remember.
  *
- * It still carries the whole `SessionSummary`, because §7.1's other half is that
- * the tab strip and every ambient surface read a **shell** (the six §6.4 fields
+ * It still carries the whole `SessionSummary`, because the other half is that
+ * the tab strip and every ambient surface read a **shell** (the six fields
  * on the summary) and never open a thread. Read it through {@link tabSession} so
  * a surface that treats both arms alike says so once.
  */
 /**
- * A client-local automated-workflow editor tab (workflows spec §7.2). Bound to
+ * A client-local automated-workflow editor tab. Bound to
  * a workflow by `workflowId`, one per workflow per project; `title` mirrors
  * the workflow's name (kept in sync by `workflow.upserted`), and `runId` is the
  * run the editor shows in its run view, when one was asked for. The tab is a
@@ -886,7 +886,7 @@ export function tabSession(tab: ProjectTab): SessionSummary | null {
  *
  * `resumeConversationId` is the TERMINAL resume path — the daemon substitutes it
  * into the entry's `resumeArgs` — and applies only to `kind: "agent"`. A chat
- * launch resumes through `chat.resume` instead (§5.3).
+ * launch resumes through `chat.resume` instead.
  */
 export interface OpenTabRequest {
   kind: SessionKind;
@@ -900,7 +900,7 @@ export interface OpenTabRequest {
    * spawn (see `createProjectWithCommand`). Terminals only.
    */
   initialCommand?: string;
-  /** The §6.1 chat block. Required in practice for `kind: "agent-chat"`. */
+  /** The chat block. Required in practice for `kind: "agent-chat"`. */
   chat?: CreateAgentChatSessionFields;
   // boxes: a shell attached to one of a chat's temporary boxes (its "Watch" button).
   /** Start the shell in this box instead of on this host (`CreateSessionRequest.boxId`). */
@@ -968,7 +968,7 @@ function upsertSession(sessions: SessionSummary[], next: SessionSummary): Sessio
 }
 
 /**
- * Record a visit to a chat thread the user is **currently looking at** (§7.7).
+ * Record a visit to a chat thread the user is **currently looking at**.
  * The rule — stamp the turn's completion, never `now()` — lives in
  * `lib/thread-visits.ts`; this is only the `SessionSummary` adapter.
  */
@@ -1118,7 +1118,7 @@ export interface AppState {
    * loads them on this connection; live via `plugins.changed`.
    */
   plugins: PluginInfo[] | null;
-  /** The open launch dialog (spec §10.2), or null. */
+  /** The open launch dialog, or null. */
   launchDialog: LaunchDialogTarget | null;
   /** Client-derived working/idle + attention per session id (drives the status dot). */
   activityById: Record<string, SessionActivity>;
@@ -1157,8 +1157,8 @@ export interface AppState {
     chat?: CreateAgentChatSessionFields;
   } | null;
   /**
-   * Transient notice for a chat provider's `auth.status` reporting an error
-   * (§7.7): the agent's credential is gone or expired, so every turn on that
+   * Transient notice for a chat provider's `auth.status` reporting an error:
+   * the agent's credential is gone or expired, so every turn on that
    * thread will fail until it is fixed. Carries its own action — "Open Settings
    * → Accounts" — rather than being folded into the plain `notice`, which has
    * none. Advisory, dismissible, never persisted.
@@ -1172,7 +1172,7 @@ export interface AppState {
   agentAuthError: AgentAuthNotice | null;
   /**
    * Provider rate-limit windows harvested from the chat streams'
-   * `account.rate-limits.updated` (§7.7), merged **by window id** per agent so a
+   * `account.rate-limits.updated`, merged **by window id** per agent so a
    * sparse update only replaces the windows it names. Read by the Settings usage
    * overview alongside the daemon's own `usage` snapshot; never persisted (a
    * window is only as good as the live thread that reported it).
@@ -1202,7 +1202,7 @@ export interface AppState {
   whiteboardTabsByProject: Record<string, WhiteboardTab[]>;
   /** The server-level Knowledge view: whether it covers the main area, and what it shows. */
   knowledgeView: KnowledgeViewState;
-  /** The server-level Devices fleet view (devices phase 2 §2.9) covers the main area; client-local, in memory. */
+  /** The server-level Devices fleet view covers the main area; client-local, in memory. */
   devicesFleetOpen: boolean;
   /** The server-level Usage view (history, cost and limits) covers the main area; client-local, in memory. */
   usageViewOpen: boolean;
@@ -1224,20 +1224,20 @@ export interface AppState {
   /** The last full model selection (model + options) per agent, from the composer's pickers too. */
   preferredModelSelectionByAgent: Record<string, ModelSelection>;
   /**
-   * The Agent Profile last picked per agent (agent profiles spec §5.3), from the composer's
+   * The Agent Profile last picked per agent, from the composer's
    * profile chip; an agent with no entry is Global. A new chat and a resume launch with it.
    * Per daemon connection (loaded on a switch); pruned to the ids the daemon's profile list
    * has, and an agent's pick is forgotten when a launch with it is refused as gone.
    */
   preferredProfileByAgent: Record<string, string>;
   /**
-   * Agent-chat composer + launcher preferences, per device (chat spec §7.4,
-   * §4.6.7): steer-vs-queue, skills under `/`, and the last permission mode
+   * Agent-chat composer + launcher preferences, per device:
+   * steer-vs-queue, skills under `/`, and the last permission mode
    * picked per agent. Persisted client-side through a validating loader.
    */
   chatPrefs: ChatPrefs;
   /**
-   * Per-device last-visit stamps for chat tabs (§7.7). Unread is derived from
+   * Per-device last-visit stamps for chat tabs. Unread is derived from
    * these and `SessionSummary.latestTurn.completedAt`; it is deliberately NOT
    * the same thing as needs-attention, which the daemon owns.
    */
@@ -1378,7 +1378,7 @@ export interface AppState {
    * Launch a tab in the current project.
    *
    * An options object rather than positionals: the terminal path already took
-   * seven, and a chat launch (§6.1) adds a whole `chat` block on top —
+   * seven, and a chat launch adds a whole `chat` block on top —
    * account, model selection, runtime mode and an optional resume cursor.
    *
    * Resolves to the created session, or `undefined` when nothing launched (no
@@ -1386,7 +1386,7 @@ export interface AppState {
    */
   openTab: (request: OpenTabRequest) => Promise<SessionSummary | undefined>;
   /**
-   * Thread lineage (spec 2026-10-14 §6): fork a chat tab from a message into a
+   * Thread lineage: fork a chat tab from a message into a
    * new tab of the same project, and open it. Rejects with the daemon's
    * refusal (an `ApiError`) — a reply still being written, a host that needs
    * its update — for the caller to show.
@@ -1401,13 +1401,13 @@ export interface AppState {
   clearContinueInRequest: () => void;
   /** Dismiss the transient refused-resume notice. */
   dismissResumeError: () => void;
-  /** Raise the chat provider auth-error toast (§7.7). Replaces any current one. */
+  /** Raise the chat provider auth-error toast. Replaces any current one. */
   reportAgentAuthError: (error: AgentAuthNotice) => void;
   /** Dismiss the chat provider auth-error toast. */
   dismissAgentAuthError: () => void;
   /**
    * Merge a chat stream's `account.rate-limits.updated` into the usage overview
-   * **by window id** (§7.7): windows the update does not name stay as they were.
+   * **by window id**: windows the update does not name stay as they were.
    */
   applyProviderRateLimits: (agentRefId: string, update: ProviderUsageLimitsUpdate) => void;
   /** Open Settings, optionally on a named section (the auth toast's action) and at one of its settings. */
@@ -1550,7 +1550,7 @@ export interface AppState {
    * Rename a session tab.
    *
    * `opts.seed` says the title is the chat shell's auto-seed from the thread's
-   * first message (§7.7), not something the user typed — the host keeps such a
+   * first message, not something the user typed — the host keeps such a
    * title replaceable by a provider retitle. Every other caller omits it and
    * gets the manual-rename semantics.
    */
@@ -3086,7 +3086,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openTab: async (request) => {
     const { kind, refId, title, accountId, resumeConversationId, initialCommand } = request;
-    // Agent profiles §5.3: a new chat and a resumed conversation launch with the
+    // A new chat and a resumed conversation launch with the
     // agent's remembered profile (none = Global) unless the caller named one.
     const profileId = kind === "agent-chat" ? (request.chat?.profileId ?? get().preferredProfileByAgent[refId]) : undefined;
     const chat = request.chat && profileId !== undefined ? { ...request.chat, profileId } : request.chat;
@@ -3181,7 +3181,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           return;
         }
-        // Agent profiles §5.3: the launch carried the agent's REMEMBERED profile and the daemon
+        // The launch carried the agent's REMEMBERED profile and the daemon
         // refused it. Gone: forget the pick (the next chat is Global) and say so — this launch is
         // not retried as Global behind the user's back. Not ready: keep it, say why and how to
         // pick another. A profile the caller named itself stays a plain failure.
@@ -3711,8 +3711,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const state = get();
     const desktop = state.desktops.find((d) => d.id === id);
     if (desktop) {
-      // Closing terminates its apps, so running ones are always confirmed
-      // (spec §10.6), whatever `confirmCloseSession` says; an idle desktop just closes.
+      // Closing terminates its apps, so running ones are always confirmed,
+      // whatever `confirmCloseSession` says; an idle desktop just closes.
       if (runningDesktopApps(desktop).length > 0) {
         set({ pendingCloseTabId: id });
         return true;
@@ -3747,7 +3747,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!key) {
         return state;
       }
-      // Looking at a chat tab IS the visit that clears its unread mark (§7.7).
+      // Looking at a chat tab IS the visit that clears its unread mark.
       // Only chat sessions carry one: a terminal has no "latest turn completed"
       // to be newer than a visit.
       const session = state.sessions.find((s) => s.id === id);
@@ -4127,7 +4127,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (event.type === "agent.providers.changed") {
-      // Coarse by design (§6.4): the payload names at most the adapter, and the
+      // Coarse by design: the payload names at most the adapter, and the
       // client re-reads `GET /api/agent/providers`. The snapshot cache is
       // process-wide, so one re-read serves every open chat tab.
       notifyProvidersChanged(event.payload as { adapterId?: AgentAdapterId } | undefined);
@@ -4180,7 +4180,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const payload = parseDesktopWindowsPayload(event.payload);
         if (payload) set((state) => ({ desktops: applyDesktopWindows(state.desktops, payload) }));
       } else if (event.type === "desktop.action") {
-        // Agent automation (spec 2026-11-10 §3.2): the overlay's and the Activity popover's ring.
+        // Agent automation: the overlay's and the Activity popover's ring.
         applyDesktopActionEvent(event.payload);
       }
       return;
@@ -4367,7 +4367,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // sessions only); server "session.activity" events keep it fresh after.
       set((state) => {
         // A completion that lands WHILE the user is on the tab is already read
-        // (§7.7, T3 `ChatView.tsx:2108-2125` — the effect keyed on
+        // (T3 `ChatView.tsx:2108-2125` — the effect keyed on
         // `latestTurn.completedAt`, not just on mount). Without this, only the
         // activation stamps, so finishing a turn in front of the user left the
         // tab marked unread.
@@ -4480,7 +4480,7 @@ useAppStore.subscribe((state, previous) => {
   else if (state.api) void loadKnowledge(state.api).catch(() => undefined);
 });
 
-// Agent profiles §5.3: a remembered pick the connected daemon does not have (deleted while this
+// A remembered pick the connected daemon does not have (deleted while this
 // client was away, or another daemon's id) would make every new chat of that agent fail. Each
 // time its profile list loads cleanly, the picks it does not know are forgotten (an unreadable
 // profile still counts: it exists). The session-profiles store is per connection: it resets on
@@ -4498,9 +4498,9 @@ sessionProfilesStore.subscribe((state, previous) => {
 });
 
 /**
- * The provider snapshot's two ambient facts reach this store here (§7.7).
+ * The provider snapshot's two ambient facts reach this store here.
  *
- * `auth.status` and `account.rate-limits.updated` are not thread facts (§5.1):
+ * `auth.status` and `account.rate-limits.updated` are not thread facts:
  * they ride the snapshot and surface in the usage overview and in a toast. The
  * snapshot cache registers sinks rather than importing this store, because the
  * store imports the cache. The auth toast is keyed by a synthetic
@@ -5054,7 +5054,7 @@ export function useSessionActivity(id: string): SessionActivity | undefined {
 }
 
 /**
- * Whether a chat tab has a completion this client has not looked at (§7.7).
+ * Whether a chat tab has a completion this client has not looked at.
  *
  * A boolean selector on purpose: it compares two stamps in the store and hands
  * back `true`/`false`, so a tab re-renders only when its unread state actually

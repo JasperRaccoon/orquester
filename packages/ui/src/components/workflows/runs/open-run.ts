@@ -24,7 +24,7 @@ export interface RunTarget {
 
 /**
  * Open the workflow's editor tab on the run: in the project that is open (the
- * tab is a view, not a binding — spec §7.2), else in the run's own project.
+ * tab is a view, not a binding), else in the run's own project.
  * `false` when there is nowhere to open it (no project open, none known).
  */
 export function openWorkflowRunInEditor(target: RunTarget): boolean {

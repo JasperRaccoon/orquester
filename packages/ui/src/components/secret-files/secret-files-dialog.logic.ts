@@ -1,5 +1,5 @@
 /**
- * The "Secret files…" dialog's pure rules (spec §6): which candidates start
+ * The "Secret files…" dialog's pure rules: which candidates start
  * ticked, which copy each file's first version comes from, the request a setup
  * or an add sends, the variable comparison table (value classes as letters,
  * never values), state labels, and when Push / Reset / Compare apply.

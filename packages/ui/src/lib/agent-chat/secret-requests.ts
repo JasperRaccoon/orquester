@@ -1,6 +1,6 @@
 /**
  * Agent chat — the pending `request_secret` cards this client knows, per
- * chat session (design 2026-10-14 §5 "Secrets").
+ * chat session.
  *
  * The daemon holds the requests (memory only); this copy converges on it two
  * ways: a **load** (`GET …/secret-requests`) when a chat view mounts or the

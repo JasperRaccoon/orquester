@@ -1,5 +1,5 @@
 /**
- * The phone's add menu (workflows spec §7.4): the block catalogue in a sheet —
+ * The phone's add menu: the block catalogue in a sheet —
  * a search field, then every block that fits where it goes, grouped, each a
  * finger-sized row with its tile and a line of what it does. "+ Add after" on
  * a step, the empty workflow's "Add first step" and the toolbar's Add open it.

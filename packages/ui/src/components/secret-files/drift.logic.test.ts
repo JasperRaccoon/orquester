@@ -1,5 +1,5 @@
 /**
- * Where secret-file drift shows (spec §7), as pure rules: the project-row
+ * Where secret-file drift shows, as pure rules: the project-row
  * badge, the repo-header count, the project bar's model, message, confirms and
  * dismissal key, and the compare summaries.
  */

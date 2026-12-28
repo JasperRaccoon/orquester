@@ -1,6 +1,6 @@
 // Adapted from T3 Code (MIT): apps/web/src/components/chat/ComposerFooterControls.tsx
 /**
- * The composer's row of choices (§7.4), one sentence with the send button at
+ * The composer's row of choices, one sentence with the send button at
  * its end: the "+" menu, the access level, then only what differs from the
  * default (plan mode, an Agent Profile, an account, the "When you return"
  * compaction), and on the right the model with how it runs.
@@ -44,7 +44,7 @@ import { ResumeCompactionChip } from "./ResumeCompactionChip";
 import { rewindPickerEnabled } from "./RewindControl";
 
 export interface ComposerFooterControlsProps {
-  /** A revert is rewriting the thread: every control waits (§7.5). */
+  /** A revert is rewriting the thread: every control waits. */
   reverting: boolean;
   /** The attach button is disabled when the tray is full. */
   attachmentsFull: boolean;

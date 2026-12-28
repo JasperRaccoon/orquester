@@ -113,7 +113,7 @@ const PluginTile: React.FC<{ plugin: PluginInfo }> = ({ plugin }) => (
 );
 
 /**
- * Settings → Plugins (spec §6): the built-in plugins, each turned on once for
+ * Settings → Plugins: the built-in plugins, each turned on once for
  * the whole server, and one plugin's own view when it is opened. The daemon
  * owns the state, and every change comes back through `plugins.changed`.
  */
@@ -556,7 +556,7 @@ const PluginDetail: React.FC<{
 };
 
 /**
- * The Secrets management plugin's part of its detail panel (spec §1): what it
+ * The Secrets management plugin's part of its detail panel: what it
  * does — the named secrets of the right sidebar's Secrets panel and the synced
  * secret files — and, while it is on, every repo with a vault and its sync
  * status, each opening that repo's "Secret files…" dialog.

@@ -1,6 +1,6 @@
 /**
- * One Agent Profile, drilled into from the library (agent profiles spec
- * §5.2, "Option A"): a header with the back arrow, the icon and name, the
+ * One Agent Profile, drilled into from the library:
+ * a header with the back arrow, the icon and name, the
  * gear (profile settings) and a "⋯" menu (Rename · Duplicate · Export · Delete);
  * what the profile is for and whether each agent is ready for it; the
  * Instructions row; the segmented bar of the five kinds; "N of M on" with

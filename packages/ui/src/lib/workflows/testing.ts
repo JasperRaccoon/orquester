@@ -32,7 +32,7 @@ export function edge(source: string, target: string, sourceHandle = "success", i
   };
 }
 
-/** A loop edge (spec 2026-11-10 §7.1); id `<source>-<handle>-loop-<target>`. */
+/** A loop edge; id `<source>-<handle>-loop-<target>`. */
 export function loopEdge(
   source: string,
   target: string,

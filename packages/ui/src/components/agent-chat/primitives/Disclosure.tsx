@@ -62,7 +62,7 @@ export function DisclosurePanel({
 }
 
 export interface DisclosureProps {
-  /** Controlled. Per spec §7.2 disclosure state belongs to the thread store. */
+  /** Controlled. Disclosure state belongs to the thread store. */
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The always-visible header content, right of the chevron. */

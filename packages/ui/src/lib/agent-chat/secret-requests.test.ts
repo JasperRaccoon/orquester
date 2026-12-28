@@ -1,6 +1,6 @@
 /**
- * The client's copy of the pending `request_secret` cards (design 2026-10-14
- * §5): bus events and loads converge, a closed card never comes back, and a
+ * The client's copy of the pending `request_secret` cards:
+ * bus events and loads converge, a closed card never comes back, and a
  * malformed payload never reaches state.
  */
 

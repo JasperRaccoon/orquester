@@ -1,5 +1,5 @@
 /**
- * Run now with typed inputs (spec 2026-11-10 §4.3): a form built from the
+ * Run now with typed inputs: a form built from the
  * manual trigger's declared inputs — text (a textarea when multi-line), a
  * number, a switch for a boolean, a choice for an enum — with the required
  * ones marked, each description as help text and the defaults filled in. The

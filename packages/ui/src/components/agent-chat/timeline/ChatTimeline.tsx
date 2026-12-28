@@ -48,7 +48,7 @@ import {
 } from "./follow";
 
 /**
- * How long a scroll settles before its position is written into the §7.2 LRU.
+ * How long a scroll settles before its position is written into the LRU.
  *
  * Long enough that a flick is one write instead of sixty, short enough that a
  * tab switch a moment after scrolling still records where the user was — and
@@ -70,7 +70,7 @@ const DISCLOSURE_HOLD_MS = 320;
 const REVEAL_TOP_MARGIN_PX = 16;
 
 /**
- * The timeline (spec §7.3).
+ * The timeline.
  *
  * **A plain scroll container, not a virtualiser.** T3 virtualises with
  * LegendList (`recycleItems` deliberately off on the main list); with threads
@@ -88,11 +88,11 @@ const REVEAL_TOP_MARGIN_PX = 16;
  *  2. **The thread-level error is an overlay, not a row.** It must not change
  *     the list's content height, or an error arriving mid-read would shove the
  *     page under the pointer.
- *  3. **Rows are `memo`ised on W11's stable row identity** and read everything
+ *  3. **Rows are `memo`ised on the client store's stable row identity** and read everything
  *     else from a context, so one streamed token re-renders one row.
  *
  * **It renders exactly the rows it is given**, in both of its surfaces: the
- * thread's own, and the subagent drill-in (§7.6), which projects its agent's
+ * thread's own, and the subagent drill-in, which projects its agent's
  * rows itself (`AgentDrillIn`, through `useAgentChatDrillIn`) and sets
  * `agentId`, which makes the surface read-only. A second projection in here
  * once rendered its own rows whenever it had any — two projections per token,
@@ -146,7 +146,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   const host = useChatHost();
   const { peekThread } = host;
   /**
-   * "Load older turns" (design 2026-09-23 §C): only on the thread's own,
+   * "Load older turns": only on the thread's own,
    * writable timeline — the drill-in and a read-only surface page nothing.
    */
   const showLoadOlder =
@@ -180,7 +180,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     emptyThreadPanel !== null;
 
   /**
-   * This surface is a **background shell's** drill-in (§7.6).
+   * This surface is a **background shell's** drill-in.
    *
    * The drill-in hands over its row and its kind (`drilledAgent`,
    * `backgroundShell`): the roster may no longer have the row — it keeps 100
@@ -274,7 +274,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   React.useLayoutEffect(() => setScroller(scrollerRef.current), []);
 
   // A turn — or a drill-in's live agent — is live exactly when the projection
-  // says so; nothing here re-derives turn state from items (§7.2: the UI
+  // says so; nothing here re-derives turn state from items (the UI
   // renders, it does not fold).
   const working = React.useMemo(() => timelineIsWorking(rows), [rows]);
 
@@ -454,12 +454,12 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   }, []);
 
   /**
-   * Writes the reading position through W11's store action, debounced.
+   * Writes the reading position through the client store's store action, debounced.
    *
    * The `onScrollPositionChange` prop is the host's: the thread view passes
    * the same store action, which writes `slice.scroll`, sets `follow` and
-   * persists the §7.2 100-entry LRU entry on every published position (a
-   * no-op during its §7.1 paint hold); a drill-in hands the position to the
+   * persists the 100-entry LRU entry on every published position (a
+   * no-op during its paint hold); a drill-in hands the position to the
    * view's per-agent memory (`roster/drill-in-memory.ts`). **This** is the
    * timeline's own write of the thread's LRU — for the thread's view a second
    * one, which also keeps the last position when a host passes nothing. Two
@@ -510,7 +510,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
    *
    * The children are in document order and `offsetTop` is monotonic, so this
    * reads O(log rows) offsets instead of calling `getBoundingClientRect()` on
-   * every row above the viewport (Q2-6). `offsetTop` is relative to a shared
+   * every row above the viewport. `offsetTop` is relative to a shared
    * `offsetParent`, so the container's own offset is subtracted rather than
    * assumed to be zero. The two spacers carry no row id; the walk forward past
    * them is bounded by their count, not by the row count.
@@ -574,7 +574,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
    *
    * A flick fires scroll events far faster than the compositor paints, and each
    * measurement forces a layout flush; coalescing to a frame is the difference
-   * between a smooth flick and a janky one (Q2-6). The follow flag is
+   * between a smooth flick and a janky one. The follow flag is
    * consequently decided from the frame's position, which is the one the user
    * actually sees.
    */
@@ -755,7 +755,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   }, [sessionId, agentId]);
 
   // Re-pin on new rows. `bottomInset` is deliberately NOT a dependency — the
-  // composer growing must never move the messages the user is reading (§7.3).
+  // composer growing must never move the messages the user is reading.
   React.useLayoutEffect(() => {
     // A cold thread's rows arrive AFTER mount (a snapshot fetch and a fold,
     // 1–3 s on a long thread) — that landing is this list's fresh-data layout
@@ -899,11 +899,11 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   }, [rows]);
 
   /**
-   * `mod+J` — the keyboard half of the scroll-to-end pill (R7-8).
+   * `mod+J` — the keyboard half of the scroll-to-end pill.
    *
    * The shared table has always resolved this chord; nothing implemented it, so
    * the composer advertised a shortcut that did nothing. It re-arms follow
-   * through the same `reArmFollow` the pill uses, because §7.3 wants exactly
+   * through the same `reArmFollow` the pill uses, because there must be exactly
    * one place that scrolls the user back.
    *
    * **It acts only for the visible tab.** Every chat tab stays mounted
@@ -912,7 +912,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
    * on screen?", and the layout check behind it is a second discriminator: a
    * timeline with no layout box never takes the chord. The drill-in's timeline
    * shares its thread's session id, but the thread's own is UNMOUNTED while a
-   * child is open (not hidden, §7.6) — the check stays as defence, so a
+   * child is open (not hidden) — the check stays as defence, so a
    * surface that did keep a hidden timeline under one session id could not
    * take the chord twice.
    */
@@ -937,7 +937,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* Overlaid, so an error never changes the list's content height (§7.3). */}
+      {/* Overlaid, so an error never changes the list's content height. */}
       {errorBanner !== null ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col px-3 pt-2 sm:px-5">
           {/* Opaque: the conversation runs on under it. */}
@@ -1097,7 +1097,7 @@ function streamedDuring(hold: DisclosureHold, scroller: HTMLElement | null): num
   return hold.streamed + Math.max(0, heightFrom(scroller, element, from) - height);
 }
 
-/** A read-only surface's rewind: the drill-in dispatches no commands (§7.6). */
+/** A read-only surface's rewind: the drill-in dispatches no commands. */
 const NOOP_REVERT = (_input: { messageId: string; targetTurnCount: number }): void => {};
 const NOOP_STRING = (): void => {};
 /** No roster: one shared value, so a timeline given none never re-renders its spawn rows for it. */

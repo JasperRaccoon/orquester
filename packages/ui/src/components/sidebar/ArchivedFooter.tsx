@@ -20,7 +20,7 @@ export type ArchivedScope = "workspaces" | "projects";
  * Muted sidebar entry for archived items: the archived workspaces (under the
  * workspace list), or the open workspace's archived projects (inside its
  * expanded row). Hidden entirely when nothing is archived in that scope.
- * Rows are inert except Unarchive — no navigation into archived items (spec). With "Protect archived data" on, the panel body demands the
+ * Rows are inert except Unarchive — no navigation into archived items. With "Protect archived data" on, the panel body demands the
  * password on every open: the dropdown/sheet unmounts its children on close,
  * so the `verified` state below cannot outlive one open.
  */
@@ -111,7 +111,7 @@ const ArchivedList: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
           .map((p) => ({
             key: p.path,
             name: p.name,
-            // boxes: an archived box project's VM keeps running (§8.11).
+            // boxes: an archived box project's VM keeps running.
             note: p.box ? <ArchivedBoxNote projectPath={p.path} listed={p.box} /> : null,
             unarchive: () => void setProjectArchived(p, false)
           }))

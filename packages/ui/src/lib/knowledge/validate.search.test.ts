@@ -1,4 +1,4 @@
-// Search, facets and the entries list on the wire (retrieval spec): the new optional fields, an
+// Search, facets and the entries list on the wire: the new optional fields, an
 // older daemon's answers without them, malformed values, and what the client sends.
 
 import assert from "node:assert/strict";

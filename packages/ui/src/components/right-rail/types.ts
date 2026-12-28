@@ -1,6 +1,6 @@
 /**
  * Every panel the rail's registry knows — all of them are a phone's sections.
- * "profile" is the Agent Profiles library (agent profiles spec §5.1); the
+ * "profile" is the Agent Profiles library; the
  * per-agent global config editor that held the id before is Settings → Agent
  * config, so a stale stored "profile" now opens the library.
  */

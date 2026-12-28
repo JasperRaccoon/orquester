@@ -1,5 +1,5 @@
 /**
- * What an empty drill-in says, and where (§7.3, §7.6).
+ * What an empty drill-in says, and where.
  *
  * A drill-in reads the thread's live window alone, and retention can empty an
  * agent's share of it — an agent's own window keeps 200 rows, the cross-agent
@@ -151,7 +151,7 @@ type TimelineSlot =
  * spliced in at its place. Rendered as separate arrays around it, a row that
  * crossed the notice — a live agent's working row, the moment its first own row
  * lands and the notice goes — moved to another array and remounted, replaying
- * its rise; §7.3 wants the working row swapped in place, never remounted.
+ * its rise; the working row must be swapped in place, never remounted.
  */
 function timelineSlots(rows: readonly AgentChatTimelineRow[], notice: EmptyNotice | null): TimelineSlot[] {
   const slots: TimelineSlot[] = [];
@@ -174,7 +174,7 @@ function timelineSlots(rows: readonly AgentChatTimelineRow[], notice: EmptyNotic
  * notice — every thread with a row — the rows are mapped directly, under
  * exactly the keys and in exactly the order the slots give them, so no row
  * remounts when a notice comes or goes, and a token allocates no slot object
- * per row (the slots cost ~62 µs a token at 2 500 rows; final review C, O1).
+ * per row (the slots cost ~62 µs a token at 2 500 rows).
  */
 export function timelineChildren<T>(
   rows: readonly AgentChatTimelineRow[],

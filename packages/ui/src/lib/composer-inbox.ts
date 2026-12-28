@@ -3,7 +3,7 @@ import type { AttachmentRef } from "@orquester/api";
 import { attachmentPathOf } from "./agent-chat/composer.logic";
 
 /**
- * Deliveries into a chat tab's composer **draft** (spec §7.4, §7.7).
+ * Deliveries into a chat tab's composer **draft**.
  *
  * Two existing surfaces write *into* a session from outside it: the browser
  * element picker (`PickComposeSheet`) and a file drop/paste/attach. On a
@@ -24,7 +24,7 @@ import { attachmentPathOf } from "./agent-chat/composer.logic";
  * render. Queued deliveries therefore survive until something takes them.
  *
  * In-memory only, and deliberately so: a delivery is a live intent, the same
- * rule §7.4 states for queued messages. It does not outlive a reload.
+ * rule as for queued messages. It does not outlive a reload.
  */
 
 export interface ComposerDelivery {
@@ -102,7 +102,7 @@ export function clearComposerInbox(sessionId: string): void {
  *
  * Attachments the composer could not stage are appended one per line as their
  * **absolute host path** when the upload answered one (`AttachmentRef.path`,
- * §7.4 — the same contract the terminal path had, minus the bracketed-paste
+ * the same contract the terminal path had, minus the bracketed-paste
  * escape a textarea has no use for), else as their id. An older host's reply
  * carried only the id, which is all the fallback can write then; a current
  * host's carries the path the adapters read.

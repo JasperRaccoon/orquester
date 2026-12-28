@@ -1,5 +1,5 @@
 /**
- * The new-project modal opened by a repo group's "+" (spec 2026-10-18 §4): the
+ * The new-project modal opened by a repo group's "+": the
  * repo is fixed, only a fresh, unused name is asked for, and the submit goes
  * through the existing server-side clone or typed `git clone` paths. Without
  * a preset it opens as it always did.

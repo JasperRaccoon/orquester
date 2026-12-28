@@ -5,7 +5,7 @@ import { useChatHost } from "../../chat-host";
 import { useTimelineRowContext } from "../context";
 
 /**
- * An MCP App (spec 2026-10-14 §3), framed inline in place of the tool call
+ * An MCP App, framed inline in place of the tool call
  * that produced it, as wide as the column. Keyed by the snapshot,
  * so the frame — and the app's session with its host — survives
  * re-derivation. The frame is the chat host's (`ChatHost.McpAppFrame`); a

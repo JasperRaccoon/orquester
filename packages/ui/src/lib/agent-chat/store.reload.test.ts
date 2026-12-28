@@ -10,7 +10,7 @@ async function loadPage(): Promise<void> {
   ({ isComposerSending } = page.sends);
 }
 /**
- * A reload never loses or duplicates a message (§7.4).
+ * A reload never loses or duplicates a message.
  *
  * `submit` clears the draft before the send leaves, and a queued message lives
  * in the thread store: a reload used to take both with it. What was still

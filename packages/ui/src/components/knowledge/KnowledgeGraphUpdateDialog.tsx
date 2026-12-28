@@ -1,8 +1,8 @@
-// Updating a copy from a newer graph file (update-from-file spec, "What the user sees"): the
-// preview the daemon computed from one upload, for the copy here the file's graph is. Two choices
-// ("Keep their own", marked, and "Mirror"), what each leaves, what changed in the file and here,
-// with titles and the changed paragraphs; then the update, or a cancel that drops the preview.
-// Nothing changes until the primary button is pressed; while it applies, it cannot be dismissed.
+// Updating a copy from a newer graph file: the preview the daemon computed from one upload, for
+// the copy here the file's graph is. Two choices ("Keep their own", marked, and "Mirror"), what
+// each leaves, what changed in the file and here, with titles and the changed paragraphs; then
+// the update, or a cancel that drops the preview. Nothing changes until the primary button is
+// pressed; while it applies, it cannot be dismissed.
 
 import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, Info, Loader2 } from "lucide-react";

@@ -1,5 +1,5 @@
 /**
- * The agent roster, docked below the composer (§7.6).
+ * The agent roster, docked below the composer.
  *
  * What the product owner asked for, in the shape the Claude Code CLI has it:
  * the agents sit *below the input box* — a `main` row for the thread itself,

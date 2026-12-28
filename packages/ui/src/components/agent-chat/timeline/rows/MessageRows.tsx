@@ -33,7 +33,7 @@ import { TRAIL_INDENT, TRAIL_LINE, TRAIL_PRESS, TrailChevron, TrailSlot } from "
 type Row<K extends AgentChatTimelineRow["kind"]> = Extract<AgentChatTimelineRow, { kind: K }>;
 
 /**
- * The caption over a message another chat sent (unified MCP §8.2): how it came — sent, opened,
+ * The caption over a message another chat sent: how it came — sent, opened,
  * delegated, a reply to this chat's own message, or Orquester's notice that a task it delegated
  * needs input — and from which chat (and project, when the v2 header names one).
  */
@@ -51,7 +51,7 @@ export function threadMessageCaption(message: Pick<ParsedThreadMessage, "origin"
   return `${verb} “${message.fromTitle}”${message.fromProject ? ` · ${message.fromProject}` : ""}`;
 }
 
-/** The caption over a child chat's result sent back here (thread lineage §6; `opened` chats too). */
+/** The caption over a child chat's result sent back here (thread lineage; `opened` chats too). */
 export function mergedBackCaption(relation: ThreadLineageRelation, childTitle: string): string {
   const what =
     relation === "delegate" ? "Result of delegated task" : relation === "opened" ? "Merged back from opened chat" : "Merged back from fork";
@@ -74,8 +74,8 @@ function formatBytes(bytes: number | undefined): string {
  * Attachment chips.
  *
  * DELIBERATE DIFFERENCE FROM T3: T3 renders image thumbnails from a signed
- * asset URL. §6.3's read-back route exists, but the timeline does not fetch
- * it (§7.3 Built): nothing decodes a 10 MiB image into a bubble on a phone.
+ * asset URL. The read-back route exists, but the timeline does not fetch
+ * it (Built): nothing decodes a 10 MiB image into a bubble on a phone.
  * An attachment renders as a named chip with the file-type icon the composer
  * uses (`icons/files`), so a sent `.xlsx` looks like the chip the user staged.
  */
@@ -102,7 +102,7 @@ function AttachmentChips({ attachments }: { attachments: readonly AttachmentRef[
 }
 
 /**
- * A sent message's text, with `$skill` mentions re-chipped (§4.6.7).
+ * A sent message's text, with `$skill` mentions re-chipped.
  *
  * **No `isCommand` flag is persisted** — the text is the record — so the chip
  * is derived at render time by running the same shape of tokeniser the composer
@@ -159,10 +159,10 @@ function MessageBodyText({ text }: { text: string }): React.ReactElement {
 // ---------------------------------------------------------------------------
 
 /**
- * "Fork from here" (thread lineage, spec 2026-10-14 §6): a new chat tab whose
- * conversation is this one's up to this message — through its turn for a
- * reply, just before it for a prompt (whose text the fork offers as its
- * draft). The host refuses a reply still being written and says so.
+ * "Fork from here": a new chat tab whose conversation is this one's up to
+ * this message — through its turn for a reply, just before it for a prompt
+ * (whose text the fork offers as its draft). The host refuses a reply still
+ * being written and says so.
  */
 function ForkFromHereButton({
   messageId,
@@ -391,7 +391,7 @@ function FoldedThreadMessage({
 }
 
 /**
- * The user's filled bubble (§5.1 of the design reference) — the one filled
+ * The user's filled bubble (of the design reference) — the one filled
  * bubble in the timeline, which an agent's launch prompt reuses in its drill-in
  * ({@link AgentPromptRow}): to the agent the prompt is its user turn.
  *
@@ -405,7 +405,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
   row: Row<"message">;
 }): React.ReactElement {
   const ctx = useTimelineRowContext();
-  // "Rewind to here" (§5.5): the host's control, with its confirm; none where it has none.
+  // "Rewind to here": the host's control, with its confirm; none where it has none.
   const { RewindToHere } = useChatHost();
   // The meta row is hover-revealed; while the rewind confirm is open it stays
   // shown, so the button the popover is anchored to does not fade out under it.
@@ -413,15 +413,15 @@ export const UserMessageRow = React.memo(function UserMessageRow({
   const text = row.message.text;
   const attachments = row.message.attachments ?? [];
   const revertTurnCount = row.revertTurnCount;
-  // A fork's result sent back to this thread (spec 2026-10-14 §6): its header
+  // A fork's result sent back to this thread: its header
   // becomes a caption, and the bubble holds the result alone.
   // Only a message Orquester marked as such (its context chip, T6-M3) — the same header typed by
   // the user is the user's own text, never another chat's.
   const markedMerge = isMergeBackMessage(row.message);
   const markedThread = isThreadAuthoredMessage(row.message);
   const merged = React.useMemo(() => (markedMerge ? parseMergeBackMessage(text) : null), [markedMerge, text]);
-  // Sent, opened or delegated by another thread through a session tool (design 2026-10-14 §5), or
-  // another chat's reply to this one's message (unified MCP §8.2): the provenance header the agent
+  // Sent, opened or delegated by another thread through a session tool, or
+  // another chat's reply to this one's message: the provenance header the agent
   // read becomes a caption; the bubble holds the message alone.
   const fromThread = React.useMemo(() => (merged || !markedThread ? null : parseThreadMessage(text)), [merged, markedThread, text]);
   // An older build's automatic "continue" after an approved toolset card (legacy chip): Orquester's own.
@@ -498,7 +498,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
 });
 
 // ---------------------------------------------------------------------------
-// An agent's launch prompt (§7.6)
+// An agent's launch prompt
 // ---------------------------------------------------------------------------
 
 /**
@@ -508,7 +508,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
  * In the user's bubble, because to the agent it IS its user turn — what it was
  * asked, verbatim — with a caption that says whose words these are not. Read-
  * only like the whole drill-in: no rewind. A long prompt clamps behind "Show
- * full prompt". One the wire cut (§5.6) offers that same ONE affordance, which
+ * full prompt". One the wire cut offers that same ONE affordance, which
  * reads the whole prompt in the parent's viewer (titled "Prompt"; the item
  * read, as the compaction summary's "Load the full summary" does) rather than
  * unclamping the cut text, and offers no Copy of the cut text; one ingestion
@@ -634,7 +634,7 @@ function firstLine(text: string): string {
 }
 
 /**
- * Collapsed to one line (§7.3).
+ * Collapsed to one line.
  *
  * The badge reads "summary" only where the provider actually sent
  * `reasoning_summary_text`; raw reasoning gets no badge, and an item from an

@@ -1,5 +1,5 @@
 /**
- * Render checks for "a send in flight outlives its composer" (§7.4).
+ * Render checks for "a send in flight outlives its composer".
  *
  * `composer-sends.test.ts` owns the registry; this exists because "a composer
  * mounted for a thread whose send is still in flight renders Sending, not an

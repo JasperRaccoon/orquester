@@ -4,7 +4,7 @@ import fuzzysort from "fuzzysort";
 import { useApi } from "../../../context/orquester-context";
 
 /**
- * The `@` menu's file search (spec §7.4: "`@` opens the existing file search
+ * The `@` menu's file search ("`@` opens the existing file search
  * as a token overlay and inserts a canonical path").
  *
  * It reuses exactly what the file browser's quick-open uses — one recursive

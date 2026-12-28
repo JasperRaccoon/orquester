@@ -1,5 +1,5 @@
 /**
- * Markdown images of the chat in a DOM (design 2026-11-10 §9.2): a chat image Markdown names
+ * Markdown images of the chat in a DOM: a chat image Markdown names
  * without its type is saved under the extension of what its bytes are, and an image inside a link
  * is the link's, never an enlarge button inside it.
  */

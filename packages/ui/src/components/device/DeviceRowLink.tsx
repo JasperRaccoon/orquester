@@ -1,5 +1,5 @@
 /**
- * A device tool's chat row extras (devices spec §10.3): **Show device**, which brings the Device
+ * A device tool's chat row extras: **Show device**, which brings the Device
  * panel up on the lease the call used, and the thumbnail of a screenshot the daemon kept (loaded
  * from the authenticated screenshot route with a query token, like a desktop socket). The app's
  * chat host hands them to the timeline's tool rows (`ChatHost.deviceRows`).

@@ -10,7 +10,7 @@ import { cn } from "../../lib/cn";
 import { useAppStore, useTerminalFontSize } from "../../store/app";
 import { uploadFilesToSession, type UploadStatus } from "../../lib/session-upload";
 // This view only ever renders the `"session"` tab arm, so its "is this an
-// agent?" branches are asking about a LEGACY agent terminal (§5.2) — the TUI
+// agent?" branches are asking about a LEGACY agent terminal — the TUI
 // quirks below (bracketed paste, Shift+Enter → ESC+CR) are its quirks, and a
 // chat tab has no PTY to apply them to.
 import { isLegacyAgentTerminal } from "../../lib/session-kind";

@@ -1,5 +1,5 @@
 /**
- * An Orquester approval card, mounted (unified MCP §7.1): it never takes focus, ⌘/Ctrl+Enter is
+ * An Orquester approval card, mounted: it never takes focus, ⌘/Ctrl+Enter is
  * ignored for 1.5 s after the card appears or changes, Enter alone never approves, typed secrets
  * leave the card's state once sent, the deny reason goes with a denial, "View all" fetches the
  * whole preview, and a grant is only ever one the card offered.

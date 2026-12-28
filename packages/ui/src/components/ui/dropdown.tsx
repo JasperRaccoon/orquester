@@ -42,7 +42,7 @@ export interface DropdownProps {
   /**
    * What the panel announces itself as: a `menu` (the default, unchanged), or
    * a `dialog` for a panel holding a readout and plain buttons rather than
-   * menu items — the goal popover (goals §8.2). The trigger then says it opens
+   * menu items — the goal popover. The trigger then says it opens
    * a dialog.
    */
   role?: DropdownRole;

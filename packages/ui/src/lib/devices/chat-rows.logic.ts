@@ -1,5 +1,5 @@
 /**
- * Devices — how a chat row of a device tool reads (devices spec §10.3), pure: "Opened Pixel 9",
+ * Devices — how a chat row of a device tool reads, pure: "Opened Pixel 9",
  * "Tapped “Search”", "Took a screenshot of Pixel 9". The row's `deviceLink` (the result's
  * `deviceRef`) carries the device's name, the action and its action-log summary when the daemon
  * filled them; the name may also come from the devices store (a resolver the caller passes).

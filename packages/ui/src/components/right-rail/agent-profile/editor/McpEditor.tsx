@@ -1,5 +1,5 @@
 /**
- * The MCP server editor (agent profile spec §7.4): name, transport, the
+ * The MCP server editor: name, transport, the
  * command and its arguments (a pasted command line is split into them), or
  * the URL; env and headers as key/value rows whose values on disk show only
  * as "••• set" with Replace and Remove; and an Advanced disclosure of the
@@ -178,7 +178,7 @@ export interface RunInBoxSwitch {
   note?: string;
 }
 
-/** boxes: the switch's help text (spec 2026-10-19 §8.4). */
+/** boxes: the switch's help text. */
 export const RUN_IN_BOX_HELP = "Runs this server inside the VM for box chats; its secrets will be present in the VM while it runs.";
 
 export const McpFormView: React.FC<McpFormViewProps> = ({

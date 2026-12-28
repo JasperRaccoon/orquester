@@ -1,5 +1,5 @@
 /**
- * The chat's Tools chip (unified MCP §7.6) — the pure half: the chip's text. Every Orquester tool
+ * The chat's Tools chip — the pure half: the chip's text. Every Orquester tool
  * is on in every chat, so the chip is about the grants that apply to this chat (and, for a chat a
  * workflow runs, why it has no Admin tools).
  *

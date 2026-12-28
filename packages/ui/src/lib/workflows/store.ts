@@ -1,6 +1,6 @@
 /**
  * Automated workflows — this client's copy of the connected daemon's
- * workflows, their runs and their secret names (workflows spec §7.1, §8.1).
+ * workflows, their runs and their secret names.
  *
  * One module-level store, like saved prompts: every rail panel (docked, a
  * phone's section) and the editor tab read the same maps, so a change in one
@@ -96,7 +96,7 @@ export interface WorkflowsApi {
   listWorkflowSecrets(workflowId?: string | null, signal?: AbortSignal): Promise<ListWorkflowSecretsResponse>;
   setWorkflowSecret(name: string, value: string, workflowId?: string | null): Promise<void>;
   deleteWorkflowSecret(name: string, workflowId?: string | null): Promise<void>;
-  /** Gates (spec 2026-11-10 §6, §8). Optional: a fake without them reads as a daemon without gates. */
+  /** Gates. Optional: a fake without them reads as a daemon without gates. */
   listWorkflowGates?(query?: ListWorkflowGatesQuery, signal?: AbortSignal): Promise<ListWorkflowGatesResponse>;
   decideWorkflowGate?(runId: string, gateId: string, req: DecideWorkflowGateRequest): Promise<DecideWorkflowGateResponse>;
 }
@@ -139,7 +139,7 @@ export interface WorkflowRunEntry {
   blocks: Readonly<Record<string, WorkflowBlockRun>>;
   takenEdges: readonly string[];
   deadEdges: readonly string[];
-  /** How often each loop edge was taken, and limits raised for this run (spec 2026-11-10 §7.2); absent = none. */
+  /** How often each loop edge was taken, and limits raised for this run; absent = none. */
   loopCounters?: Readonly<Record<string, number>>;
   loopLimits?: Readonly<Record<string, number>>;
   /** The last load of the whole run failed. */
@@ -178,7 +178,7 @@ export interface WorkflowsState {
   secrets: Readonly<Record<string, WorkflowSecretsList>>;
   notice: WorkflowsNotice | null;
   /**
-   * Every gate this client knows (spec 2026-11-10 §6.4), by run id then gate id: a loaded run's,
+   * Every gate this client knows, by run id then gate id: a loaded run's,
    * an update's, and the waiting ones of every project (`loadWorkflowGates`, the attention rows).
    */
   gates: GatesByRun;
@@ -311,7 +311,7 @@ const BLOCK_RANK: Record<WorkflowBlockStatus, number> = {
 
 /**
  * `incoming` replaces `current` unless it is behind it: an earlier pass (a
- * loop ran the block again, spec 2026-11-10 §7.2), an earlier attempt, or the
+ * loop ran the block again), an earlier attempt, or the
  * same attempt at an earlier stage (a loaded run that predates a delta).
  */
 function mergeBlock(current: WorkflowBlockRun | undefined, incoming: WorkflowBlockRun): WorkflowBlockRun {
@@ -468,7 +468,7 @@ function applyRunSummary(run: WorkflowRunSummary): void {
 }
 
 // ---------------------------------------------------------------------------
-// Gates (spec 2026-11-10 §6.4)
+// Gates
 // ---------------------------------------------------------------------------
 
 /** Gates from any source (a run, an update, the list, a decide answer): per gate, the one further along stands. */
@@ -888,8 +888,8 @@ export function loadWorkflowSecrets(
 }
 
 /**
- * The gates waiting anywhere — every project's (spec 2026-11-10 §8,
- * `GET /api/workflow-gates`) — for the attention rows and badges. Concurrent
+ * The gates waiting anywhere — every project's (`GET /api/workflow-gates`)
+ * — for the attention rows and badges. Concurrent
  * callers share one request; a loaded, fresh list is not asked again unless
  * `force`. A held waiting gate the answer no longer lists (decided or gone
  * while this client looked away) is dropped — unless an event touched it
@@ -941,7 +941,7 @@ export function loadWorkflowGates(api: WorkflowsApi, options?: { force?: boolean
   return promise;
 }
 
-/** The list's answer over what is held: see `loadWorkflowGates`. Test runs' gates are not the list's (§7.5). */
+/** The list's answer over what is held: see `loadWorkflowGates`. Test runs' gates are not the list's. */
 function applyLoadedGates(fresh: readonly WorkflowGateState[], touched: ReadonlySet<string>): void {
   const listed = new Set(fresh.map((gate) => `${gate.runId}/${gate.gateId}`));
   const state = getState();
@@ -1038,7 +1038,7 @@ export function dismissWorkflowsNotice(): void {
 
 export type WorkflowMutationResult<T> =
   | { ok: true; value: T }
-  /** `inputErrors`: an `INVALID_INPUT` refusal's errors, field by field (spec 2026-11-10 §4.2). */
+  /** `inputErrors`: an `INVALID_INPUT` refusal's errors, field by field. */
   | { ok: false; error: string; code: string | null; inputErrors?: WorkflowInputError[] };
 
 const CONNECTION_CHANGED = "The connection changed before the daemon answered.";
@@ -1248,7 +1248,7 @@ export async function runWorkflowNow(
 }
 
 /**
- * Decide a gate (spec 2026-11-10 §6.2). The answer's gate is applied at once —
+ * Decide a gate. The answer's gate is applied at once —
  * the card becomes its record and the badges drop without waiting for the
  * update event. A gate decided first by someone else is not a failure: the
  * answer says `alreadyDecided` with the decision that stands.

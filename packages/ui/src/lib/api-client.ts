@@ -492,12 +492,12 @@ export class ApiClient {
   }
 
   /**
-   * The agent-chat surface (spec §7.1): `{stream, command, read, …}` for the
-   * §6.2 commands and the §6.3 chunked-NDJSON thread stream.
+   * The agent-chat surface: `{stream, command, read, …}` for the
+   *  commands and the chunked-NDJSON thread stream.
    *
    * Built from this client's transporter — `request` + `openStream`, which
    * every runtime already has — so it works unchanged on the web HTTP
-   * transport and on the desktop unix-socket transport (§6.5: nothing in the
+   * transport and on the desktop unix-socket transport (nothing in the
    * chat UI depends on WebSockets). A transporter may override it by
    * implementing `agentChat()`.
    */
@@ -587,7 +587,7 @@ export class ApiClient {
     return this.send("POST", selfUpdateRoutes.status);
   }
 
-  // --- Tailnet (`tailnetRoutes`, spec 2026-11-22 §4.7): answers validated by `tailnet/validate.ts`;
+  // --- Tailnet (`tailnetRoutes`): answers validated by `tailnet/validate.ts`;
   // a refusal's `{ problem }` (409 TAILNET_PROBLEM) is read with `problemOfError`. ---
 
   private async tailnetStatus(method: TransportMethod, path: string, signal?: AbortSignal, query?: Record<string, string>): Promise<TailnetHttpsStatus> {
@@ -1787,14 +1787,14 @@ export class ApiClient {
     return this.send("POST", `/api/saved-prompts/${encodeURIComponent(id)}/used`);
   }
 
-  // --- Agent profile (agent profile spec §8) --------------------------------
+  // --- Agent profile --------------------------------
   // A refusal is an ApiError whose body is `{error: {code, message}}`.
 
   getAgentProfileOverview(signal?: AbortSignal): Promise<AgentProfileOverviewResponse> {
     return this.send("GET", agentProfileRoutes.overview, { signal });
   }
 
-  /** MCP servers in the agents' configs that reach this daemon's own `/mcp` (unified MCP design §12.1). */
+  /** MCP servers in the agents' configs that reach this daemon's own `/mcp`. */
   getDaemonMcpServers(signal?: AbortSignal): Promise<DaemonMcpServersResponse> {
     return this.send("GET", AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, { signal });
   }
@@ -2035,7 +2035,7 @@ export class ApiClient {
     return this.send("GET", agentProfileRoutes.marketplacePlugins(agent, marketplace), { signal });
   }
 
-  // --- Automated workflows (workflows spec §8.1) ---------------------------
+  // --- Automated workflows ---------------------------
 
   /**
    * One workflow route: a refusal is a {@link WorkflowApiError} carrying the
@@ -2077,7 +2077,7 @@ export class ApiClient {
     return this.workflowSend("PUT", workflowRoutes.workflow(id), { body: req });
   }
 
-  /** Atomic patch operations (§8.2). */
+  /** Atomic patch operations. */
   patchWorkflow(id: string, req: PatchWorkflowRequest): Promise<WorkflowWriteResponse> {
     return this.workflowSend("POST", workflowRoutes.patch(id), { body: req });
   }
@@ -2128,12 +2128,12 @@ export class ApiClient {
     return this.workflowSend("POST", workflowRoutes.runDeleteTempProject(runId));
   }
 
-  /** Decide (or, for agent deciders, escalate) a gate; a gate decided earlier answers `alreadyDecided: true` (spec 2026-11-10 §6.2). */
+  /** Decide (or, for agent deciders, escalate) a gate; a gate decided earlier answers `alreadyDecided: true`. */
   decideWorkflowGate(runId: string, gateId: string, req: DecideWorkflowGateRequest): Promise<DecideWorkflowGateResponse> {
     return this.workflowSend("POST", workflowRoutes.gateDecide(runId, gateId), { body: req });
   }
 
-  /** Gates across projects, waiting ones unless `includeDecided` (spec 2026-11-10 §8). */
+  /** Gates across projects, waiting ones unless `includeDecided`. */
   listWorkflowGates(query: ListWorkflowGatesQuery = {}, signal?: AbortSignal): Promise<ListWorkflowGatesResponse> {
     return this.workflowSend("GET", workflowRoutes.gates, {
       query: { projectPath: query.projectPath, includeDecided: query.includeDecided ? "1" : undefined },
@@ -2511,7 +2511,7 @@ export class ApiClient {
     return this.send("DELETE", `/api/sessions/${encodeURIComponent(id)}`);
   }
 
-  // Thread lineage (spec 2026-10-14 §6) — daemon-owned chat routes.
+  // Thread lineage — daemon-owned chat routes.
 
   /** A new chat tab whose conversation is this one's up to a message. */
   forkSession(id: string, req: ForkSessionRequest): Promise<ForkSessionResponse> {
@@ -2534,7 +2534,7 @@ export class ApiClient {
   }
 
   /**
-   * A chat turn's unified diff (agent chat spec §6.3), for the changed-files
+   * A chat turn's unified diff, for the changed-files
    * card's "view diff". Shows every change by default; `ignoreWhitespace`
    * hides whitespace-only ones.
    *
@@ -2549,14 +2549,14 @@ export class ApiClient {
     return this.agentChat.turnDiff(id, turnCount, query);
   }
 
-  /** One activity item's full, unslimmed payload (§5.6's "load full output"). */
+  /** One activity item's full, unslimmed payload. */
   agentChatItem(id: string, itemId: string): Promise<ThreadItemResponse> {
     return this.agentChat.readItem(id, itemId);
   }
 
   /**
    * The whole streamed output of the tool call an item belongs to, as the
-   * host joins its chunks (§6.3 `GET …/items/:itemId/output`, read window by
+   * host joins its chunks (`GET …/items/:itemId/output`, read window by
    * window) — "load full output" on a command whose output streamed. `null`
    * where the host has none to give (a 404) or the transport cannot ask: the
    * caller reads the item instead.
@@ -2595,7 +2595,7 @@ export class ApiClient {
   }
 
   /**
-   * A frameable URL for an agent's published page (spec 2026-10-14 §2.2):
+   * A frameable URL for an agent's published page:
    * the daemon mints a short-lived signed path over this authenticated
    * transport, and the frame loads it — from this connection's endpoint on
    * the web, through the desktop's page scheme on the desktop. Rejects when
@@ -2620,8 +2620,8 @@ export class ApiClient {
   }
 
   /**
-   * One request of the MCP App a completed tool row carries (spec 2026-10-14
-   * §3): `operation` with its body, answered by the daemon through the
+   * One request of the MCP App a completed tool row carries:
+   * `operation` with its body, answered by the daemon through the
    * thread's live provider session. Rejects with the daemon's own message,
    * which is what the app is told.
    */
@@ -2659,7 +2659,7 @@ export class ApiClient {
     return this.send("POST", agentChatRoutes.secretRequest(id, requestId), { body });
   }
 
-  /** The chat's pending Orquester approval cards (unified MCP §7.3; never a secret value). */
+  /** The chat's pending Orquester approval cards (never a secret value). */
   listToolApprovals(id: string, signal?: AbortSignal): Promise<ToolApprovalListResponse> {
     return this.send("GET", agentChatRoutes.toolApprovals(id), { signal });
   }
@@ -2670,7 +2670,7 @@ export class ApiClient {
   }
 
   /**
-   * Answer a card — the only way to (§7.3). Card secrets ride in this body only, never a URL, a
+   * Answer a card — the only way to. Card secrets ride in this body only, never a URL, a
    * log or a store; the response carries the outcome alone.
    */
   answerToolApproval(id: string, approvalId: string, body: ToolApprovalAnswer): Promise<ToolApprovalAnswerResponse> {
@@ -2715,7 +2715,7 @@ export class ApiClient {
     return this.send("POST", agentChatRoutes.scheduledPromptSend(id, promptId), { body: {} });
   }
 
-  /** Settings › Agent tools: every grant (§7.6). */
+  /** Settings › Agent tools: every grant. */
   getAgentTools(signal?: AbortSignal): Promise<AgentToolsResponse> {
     return this.send("GET", agentToolsRoutes.settings, { signal });
   }
@@ -2779,7 +2779,7 @@ export class ApiClient {
 
   /**
    * `opts.seed` marks a chat thread's CLIENT-generated first-message title
-   * (agent chat §7.7) rather than a rename the user typed, so a provider
+   * rather than a rename the user typed, so a provider
    * retitle may still replace it. Omitted everywhere else.
    */
   renameSession(
@@ -2856,7 +2856,7 @@ export class ApiClient {
     return this.send("POST", desktopRoutes.create, { body });
   }
 
-  /** Change a desktop's settings (its video backend: only the stream restarts, spec 2026-11-10 R4.1). */
+  /** Change a desktop's settings (its video backend: only the stream restarts). */
   updateDesktop(id: string, body: UpdateDesktopRequest): Promise<DesktopSummary> {
     return this.send("PATCH", desktopRoutes.desktop(id), { body });
   }
@@ -2896,12 +2896,12 @@ export class ApiClient {
     return this.send("POST", desktopRoutes.windowAction(id, windowId, action));
   }
 
-  /** The desktop's last agent actions (spec 2026-11-10 §3.3); validated by `lib/desktops/actions-store.ts`. */
+  /** The desktop's last agent actions; validated by `lib/desktops/actions-store.ts`. */
   desktopActionLog(id: string, signal?: AbortSignal): Promise<DesktopActionLogResponse> {
     return this.send("GET", desktopRoutes.actionLog(id), { signal });
   }
 
-  /** Hand control of a desktop's input over: `user` takes over, `agent` gives back, `null` clears (§3.1). */
+  /** Hand control of a desktop's input over: `user` takes over, `agent` gives back, `null` clears. */
   setDesktopControl(id: string, controller: DesktopController | null): Promise<DesktopSummary> {
     const body: DesktopControlRequest = { controller };
     return this.send("PUT", desktopRoutes.control(id), { body });
@@ -3260,7 +3260,7 @@ export class WorkflowApiError extends ApiError {
   }
 }
 
-/** A §6.2 command id (the idempotency key), minted by the client. */
+/** A command id (the idempotency key), minted by the client. */
 function newCommandId(): string {
   const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (cryptoRef?.randomUUID) return cryptoRef.randomUUID();

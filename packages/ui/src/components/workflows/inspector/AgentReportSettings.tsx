@@ -1,5 +1,5 @@
 /**
- * The agent block's Result section (spec 2026-11-10 §5.1): named outcomes —
+ * The agent block's Result section: named outcomes —
  * each its own output on the canvas, in this order — and typed outputs the
  * agent reports with `report_step_result`. The id of an outcome is its
  * handle, so the edits go through `outcomes-edit` (connections follow a

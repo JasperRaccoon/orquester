@@ -1,5 +1,5 @@
 /**
- * An agent block's choices (workflows spec §5.1): the agents it may run, in
+ * An agent block's choices: the agents it may run, in
  * the order the engine falls back across them on usage limits. One choice is
  * just its fields; with more, each is an item of a list — "Claude · Opus" and
  * what else is set, opening into the same fields, any with a problem opening
@@ -178,7 +178,7 @@ const ChainCard: React.FC<{
   const loaded = modelsLoaded(entry.agent, providers);
   const exactModel = models.find((model) => model.slug === entry.model) ?? null;
   const descriptors = optionDescriptors(exactModel).filter(
-    // OpenCode's `agent` option is never set by a workflow (spec §5.1 step 3).
+    // OpenCode's `agent` option is never set by a workflow.
     (descriptor) => !(entry.agent === "opencode" && descriptor.id === "agent")
   );
   const stray = strayOptions(entry, exactModel, descriptors);

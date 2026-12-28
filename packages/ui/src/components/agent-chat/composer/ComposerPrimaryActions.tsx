@@ -15,7 +15,7 @@ export interface ComposerPrimaryActionsProps {
   isSendBusy: boolean;
   /** Non-null disables send and becomes the button's accessible name. */
   sendDisabledReason: string | null;
-  /** True once a plain send would queue rather than steer (§7.4). */
+  /** True once a plain send would queue rather than steer. */
   willQueue: boolean;
   /**
    * What Send does to the card in front of the user, when one is up ("Decline

@@ -1,10 +1,10 @@
 /**
- * Settings → Agent config (agent profiles spec §5.4; formerly the right rail's
- * Agent profile panel, agent profile spec §7): each agent
- * CLI's global MCP servers, skills, plugins, marketplaces, hooks, commands and
- * instruction file — listed, turned on and off, copied between agents and
- * deleted here; created and edited in the editor (`AgentProfileEditorHost`,
- * opened through `editor-bridge.ts`).
+ * Settings → Agent config (formerly the right rail's
+ * Agent profile panel): each agent CLI's global MCP servers,
+ * skills, plugins, marketplaces, hooks, commands and instruction
+ * file — listed, turned on and off, copied between agents and
+ * deleted here; created and edited in the editor
+ * (`AgentProfileEditorHost`, opened through `editor-bridge.ts`).
  *
  * This is the container: the store (`lib/agent-profile`), which agent is
  * shown (`default-agent.ts`), the editor bridge, the confirms (a dialog
@@ -121,7 +121,7 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
     [agents]
   );
 
-  // Until the user picks, the panel follows the visible chat tab (spec §7.3).
+  // Until the user picks, the panel follows the visible chat tab.
   const [picked, setPicked] = useState<AgentProfileAgentId | null>(null);
   const agent =
     picked ?? defaultAgentProfileAgent({ chatAgent, remembered: lastAgentProfileAgent(), installed: installedOf });

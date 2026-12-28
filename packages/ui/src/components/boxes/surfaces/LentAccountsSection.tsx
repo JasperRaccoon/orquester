@@ -1,5 +1,5 @@
 /**
- * "Lent logins" on a box (lending spec 2026-11-03 §9): one row per lend, each with End, and End all.
+ * "Lent logins" on a box: one row per lend, each with End, and End all.
  * Ending has no confirm: it is the safe direction. Shared by the chat's box panel and Settings.
  */
 

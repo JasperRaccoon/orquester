@@ -1,5 +1,5 @@
 /**
- * "Open the run with the gate selected" (spec 2026-11-10 §6.4): a gate's push
+ * "Open the run with the gate selected": a gate's push
  * notification, a "Needs you" row and a rail card's "Open run" ask for it;
  * the run view showing that run takes the request once it knows the gate's
  * block, selects it, and the request is gone. One per run: the newest wins.

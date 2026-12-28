@@ -59,7 +59,7 @@ export interface WorkflowCardProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onRetryRuns: () => void;
-  /** Its runs' decisions waiting on the user (spec 2026-11-10 §6.4), under the row. */
+  /** Its runs' decisions waiting on the user, under the row. */
   gates?: React.ReactNode;
 }
 

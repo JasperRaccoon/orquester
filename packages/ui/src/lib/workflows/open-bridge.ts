@@ -1,5 +1,5 @@
 /**
- * Open a workflow run from anywhere — a chat tab's Workflow chip (workflows spec §5.10) — without
+ * Open a workflow run from anywhere — a chat tab's Workflow chip — without
  * holding a ref to the workflows UI. Whatever shows runs (the rail's Workflows panel / the run view)
  * subscribes once; with no listener, opening does nothing and reports `false`.
  *

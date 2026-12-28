@@ -1,5 +1,5 @@
 /**
- * Editing a manual trigger's typed inputs (spec 2026-11-10 §4.1, §4.3): the
+ * Editing a manual trigger's typed inputs: the
  * pure steps the inspector's inputs editor (desktop and phone alike) takes —
  * add one with a free name, move, remove, change its type (keeping what still
  * fits: a default that converts, `values` only on a choice, `multiline` only

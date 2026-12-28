@@ -54,7 +54,7 @@ describe("pinnableOutputOf", () => {
   });
 });
 
-describe("pins on an agent block with outcomes (spec 2026-11-10 §7.5)", () => {
+describe("pins on an agent block with outcomes", () => {
   const review = node("r", "agent", { outcomes: [{ id: "approved" }, { id: "changes_requested" }] });
 
   it("can be pinned, and the pin must name a declared outcome", () => {

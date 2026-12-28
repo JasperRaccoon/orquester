@@ -1,6 +1,6 @@
 /**
- * The agent-profile panel's "Disabled inside Orquester chats" chip (unified MCP design 2026-10-15
- * §12.1): the panel's view asks `daemonPointingFor` per row and the MCP row whose server reaches
+ * The agent-profile panel's "Disabled inside Orquester chats" chip:
+ * the panel's view asks `daemonPointingFor` per row and the MCP row whose server reaches
  * this Orquester's own /mcp carries the red chip — rendered, not mounted. Shared by the desktop
  * and web clients (one `packages/ui` panel).
  */

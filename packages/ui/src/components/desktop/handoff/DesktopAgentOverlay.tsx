@@ -1,5 +1,5 @@
 /**
- * What the agent does, drawn over the desktop (spec 2026-11-10 R2.4): a ripple where it clicked
+ * What the agent does, drawn over the desktop: a ripple where it clicked
  * (a right click in another colour, the count shown), the trail of a drag, chevrons for a scroll, a
  * bubble with typed text, a chip for a key combo. Each mark fades in and out over
  * {@link DESKTOP_MARK_MS}; with `prefers-reduced-motion` it shows still, then disappears.

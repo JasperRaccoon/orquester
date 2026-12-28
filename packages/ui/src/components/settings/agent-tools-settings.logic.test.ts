@@ -1,5 +1,5 @@
 /**
- * Settings › Agent tools (unified MCP §7.6): grant wording, and the rendered page — every tool is
+ * Settings › Agent tools: grant wording, and the rendered page — every tool is
  * available, no toolset switch or matrix, the grants with Revoke and Revoke all.
  */
 

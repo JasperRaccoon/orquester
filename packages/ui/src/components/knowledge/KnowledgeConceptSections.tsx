@@ -1,4 +1,4 @@
-// The concept panel's phase 2 sections (phase 2 spec, "Concept panel"): the concepts merged into
+// The concept panel's phase 2 sections: the concepts merged into
 // this one as duplicates, each merge with its Undo (confirmed first), the similar concepts below the
 // merge bar, each entry's position, and the concept's family. Logic in `panel.logic.ts`.
 

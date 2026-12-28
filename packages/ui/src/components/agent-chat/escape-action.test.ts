@@ -36,7 +36,7 @@ test("Escape interrupts a running turn from anywhere in the tab", () => {
 });
 
 test("a hidden tab never acts, whatever it is doing", () => {
-  // Every chat tab stays mounted (§7.1), so without this one Escape would stop
+  // Every chat tab stays mounted, so without this one Escape would stop
   // an agent in a thread the user cannot see.
   assert.equal(
     resolveChatEscape({ ...base, isActiveTab: false, turnActive: true }),
@@ -93,7 +93,7 @@ test("only Escape", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The double Escape — the CLI's "jump to a previous message" (§5.5)
+// The double Escape — the CLI's "jump to a previous message"
 // ---------------------------------------------------------------------------
 
 const rewindReady: ChatEscapeInput = { ...base, secondPress: true, rewindAvailable: true };

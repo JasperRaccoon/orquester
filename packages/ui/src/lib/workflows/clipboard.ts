@@ -1,5 +1,5 @@
 /**
- * Copy / paste / duplicate of workflow blocks (workflows spec §7.2).
+ * Copy / paste / duplicate of workflow blocks.
  *
  * The clipboard holds JSON with a marker, so a paste recognises its own
  * payload among whatever else the user copied — as `text/plain` (what every

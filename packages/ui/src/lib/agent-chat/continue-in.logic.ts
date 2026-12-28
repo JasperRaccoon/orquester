@@ -1,5 +1,5 @@
 /**
- * "Continue in another agent…" — the picker's rules (thread lineage, spec 2026-10-14 §6): which
+ * "Continue in another agent…" — the picker's rules: which
  * agents a chat can continue in, what the fork request says for the choice, and the line that
  * tells the user what will be carried over.
  *

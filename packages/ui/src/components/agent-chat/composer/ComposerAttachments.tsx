@@ -21,7 +21,7 @@ export interface StagedAttachment {
   error?: string;
   /**
    * An object URL of the local `File`, while the composer still holds it —
-   * the chip's thumbnail and hover preview (§7.4). Never persisted: a reloaded
+   * the chip's thumbnail and hover preview. Never persisted: a reloaded
    * chip has none and resolves one lazily through `resolvePreview` on hover.
    */
   previewUrl?: string;

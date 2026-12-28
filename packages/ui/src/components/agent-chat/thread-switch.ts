@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/web/src/components/ChatView.logic.ts:374-405
 /**
- * The thread-switch paint hold (spec §7.1).
+ * The thread-switch paint hold.
  *
  * > the outgoing thread's rows keep painting until the next thread's snapshot
  * > lands, so a tab switch never flashes an empty timeline. While that hold is

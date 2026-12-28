@@ -1,5 +1,5 @@
 /**
- * The workflow editor on a phone (workflows spec §7.4). The editor tab keeps
+ * The workflow editor on a phone. The editor tab keeps
  * the draft, autosave, validation and Run now; this lays them out for a
  * finger:
  *
@@ -12,7 +12,7 @@
  *   connected by tapping it, then the block it should feed;
  * - the inspector as a full-height sheet; the add menu as a sheet;
  * - a floating toolbar: Add · Undo · Redo · Fit · Tidy · Run;
- * - a loop (spec 2026-11-10 §7.4) — its "↺ back to …" row in Steps, its label
+ * - a loop — its "↺ back to …" row in Steps, its label
  *   on the canvas — opens its settings in a sheet.
  */
 

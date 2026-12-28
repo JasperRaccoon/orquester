@@ -109,7 +109,7 @@ function baseSurfaceTriple(root: HTMLElement): string | null {
 }
 
 /**
- * Agent visuals (spec 2026-10-14 §2.3): the live theme as the tokens an
+ * Agent visuals: the live theme as the tokens an
  * agent-published page styles against — T3's names, as hex — mapped from
  * this scheme's `--n-*` and the mode's `--sem-*` / `--lane-*` triples (the
  * mapping is `@orquester/api`'s, which the daemon's bootstrap shares for its

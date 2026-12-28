@@ -474,7 +474,7 @@ function boundsOfWindow(
 }
 
 /**
- * The snapshot of a store's state as it would be saved: the fold's own §6.3
+ * The snapshot of a store's state as it would be saved: the fold's own
  * read shape (`toThreadSnapshot`) plus the window's bounds. `null` for a
  * state there is nothing to keep of — headless, deleted, or never folded.
  */

@@ -172,7 +172,7 @@ describe("a Codex completion that kept only its output's head (stored cut past 6
       { id: "done-7", turnId: "t1" }
     );
   const stored = codex({ truncated: true });
-  // The row as the timeline derives it from what a snapshot sends: slimmed on the wire (§5.6), and none of the call's
+  // The row as the timeline derives it from what a snapshot sends: slimmed on the wire, and none of the call's
   // chunks in view — the retention boundary between its last chunk and its completion, or a page between them.
   const rowOf = (item: ThreadActivityItem): WorkLogEntry => {
     const wire = { ...item, payload: slimActivityPayload(item.payload) } as ThreadActivityItem;
@@ -217,7 +217,7 @@ describe("a Codex completion that kept only its output's head (stored cut past 6
   });
 
   it("an update stored cut reads the join too, then (nothing streamed) its payload, never its preview", async () => {
-    // Ingestion persists every tool.updated already slimmed (§5.6): its data is a one-line preview, no part of it.
+    // Ingestion persists every tool.updated already slimmed: its data is a one-line preview, no part of it.
     const live = activity(
       "tool.updated",
       {
@@ -313,7 +313,7 @@ describe("the viewer's reads, one at a time", () => {
   });
 });
 
-describe("an agent's launch prompt in the viewer (§7.6: a wire-cut prompt's 'Show full prompt')", () => {
+describe("an agent's launch prompt in the viewer (a wire-cut prompt's 'Show full prompt')", () => {
   const start = (extra: Record<string, unknown>) =>
     activity("task.started", { taskId: "a1", agentKind: "agent", title: "Find callers", ...extra }, { turnId: "t1" });
 
@@ -323,7 +323,7 @@ describe("an agent's launch prompt in the viewer (§7.6: a wire-cut prompt's 'Sh
   });
 });
 
-describe("a wire-cut launch prompt never makes its spawn row a 'Load full output' (review M2)", () => {
+describe("a wire-cut launch prompt never makes its spawn row a 'Load full output'", () => {
   it("a task row is no tool output: the prompt has its own read, the prompt row's", () => {
     // Wire input from an older host may retain only a launch prompt preview.
     const payload = {

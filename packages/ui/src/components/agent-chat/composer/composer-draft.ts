@@ -2,7 +2,7 @@
 // the composer draft per thread on *every* change (a zustand `persist` store,
 // key `t3code:composer-drafts:v1`).
 /**
- * The pure half of "what the user has not sent yet survives" (§7.4).
+ * The pure half of "what the user has not sent yet survives".
  *
  * The composer holds a live draft — text plus attachment chips, some of them
  * still uploading — and the thread store holds the persisted one
@@ -199,7 +199,7 @@ export function loadComposerDraft(persisted: ComposerDraft): LoadedComposerDraft
 
 /**
  * A send that did not go out, put back into a thread's PERSISTED draft
- * (§7.4) — for when no composer shows the thread it was sent from any more,
+ * — for when no composer shows the thread it was sent from any more,
  * so there is no live draft to put it back into.
  *
  * The restore a live draft gets, on the persisted one: loaded exactly as a
@@ -232,7 +232,7 @@ export function persistedDraftAfterSend(input: {
 }
 
 /**
- * A message coming BACK into the composer's live draft (§7.4) — a queued
+ * A message coming BACK into the composer's live draft — a queued
  * message returned, the queue a Stop drained, a rewound message — behind what
  * the draft holds: `mergeMessageIntoDraft` at the back, the merge a failed send
  * makes the other way round, so its `[Image #N]` keep naming its own images
@@ -315,7 +315,7 @@ function withPathsAppended(text: string, refs: readonly AttachmentRef[]): string
 }
 
 /**
- * A message coming back into a thread's PERSISTED draft (§7.4), when no
+ * A message coming back into a thread's PERSISTED draft, when no
  * composer is mounted to take it: {@link draftAfterReturn} over the stored
  * refs, with the same bounds and the same fallback a mounted composer's
  * caller applies — a returned file a type or a size bound refuses is written

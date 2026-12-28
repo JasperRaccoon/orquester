@@ -200,10 +200,10 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   }, [api, projectPath, active]);
 
   // An open chat tab's `thread.turn-diff-completed` means the agent just
-  // finished writing files in this project (agent chat spec §7.7). The daemon's
+  // finished writing files in this project. The daemon's
   // own watcher will see it too, but only on its poll cadence and only while a
   // `/events?project=` stream is open — the chat stream already knows, so it
-  // relays in-process rather than adding a bus event (§6.4).
+  // relays in-process rather than adding a bus event.
   useEffect(() => {
     if (!active) return;
     return subscribeProjectGitNudge(projectPath, () => reconcileRef.current());

@@ -1,9 +1,9 @@
 /**
- * A workflow's decisions in its rail card (spec 2026-11-10 §6.4): each gate of
+ * A workflow's decisions in its rail card: each gate of
  * its runs that waits — for the user, or for an agent the user may beat to it
  * — as its decision card, with the way to its run. On a phone the card is a
  * row that opens the decision in a bottom sheet (40 px targets, the full
- * card). A test run's gate is answered in the editor only (§7.5), so it is
+ * card). A test run's gate is answered in the editor only, so it is
  * never here. Where each choice leads comes from the run's own definition,
  * loaded on demand.
  */

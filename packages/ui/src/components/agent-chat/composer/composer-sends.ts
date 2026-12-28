@@ -1,5 +1,5 @@
 /**
- * Which threads have a composer send in flight (§7.4) — kept OUTSIDE the
+ * Which threads have a composer send in flight — kept OUTSIDE the
  * composer, because the send outlives it.
  *
  * `submit` clears the draft and posts the turn; the post settles whenever its
@@ -93,7 +93,7 @@ export function subscribeComposerSends(listener: Listener): () => void {
 }
 
 // ---------------------------------------------------------------------------
-// The queue's send in flight (§7.4)
+// The queue's send in flight
 // ---------------------------------------------------------------------------
 
 type QueuedListener = (sessionId: string) => void;

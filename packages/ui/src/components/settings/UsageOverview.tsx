@@ -61,14 +61,14 @@ const AgentCard: React.FC<{
   hidden: boolean;
   resetFormat: UsageResetFormat;
   now: number;
-  /** Merged `account.rate-limits.updated` windows for this agent (§7.7). */
+  /** Merged `account.rate-limits.updated` windows for this agent. */
   liveWindows: readonly ProviderUsageWindow[];
   showPace: boolean;
 }> = ({ agent, hidden, resetFormat, now, liveWindows, showPace }) => {
   const accounts = agent.accounts ?? [];
   const pollWindows = normalizeUsageWindows(agent.id, agent.lastKnown ?? agent);
-  // Windows an open chat thread reported through `account.rate-limits.updated`
-  // (§7.7). They merge by window id — already done in the store — and anything
+  // Windows an open chat thread reported through `account.rate-limits.updated`.
+  // They merge by window id — already done in the store — and anything
   // the daemon's own poll covers is dropped here rather than printed twice with
   // two slightly different readings.
   const providerWindows = providerWindowsToNormalized(

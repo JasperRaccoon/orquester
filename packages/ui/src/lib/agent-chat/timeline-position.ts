@@ -1,5 +1,5 @@
 /**
- * Agent chat — the per-thread scroll/disclosure LRU (spec §7.2).
+ * Agent chat — the per-thread scroll/disclosure LRU.
  *
  * Ported from T3 Code (MIT):
  * `apps/web/src/components/chat/timelineScrollAnchoring.ts:110-141` — the

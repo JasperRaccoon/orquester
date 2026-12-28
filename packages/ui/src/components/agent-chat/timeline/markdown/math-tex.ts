@@ -1,5 +1,5 @@
 /**
- * `\(…\)` and `\[…\]` math (spec §4), the delimiters GPT and Codex write.
+ * `\(…\)` and `\[…\]` math, the delimiters GPT and Codex write.
  *
  * Two `micromark` constructs, both keyed on the backslash and tried before
  * CommonMark's character escape, so whenever one declines, `\(` and `\[` are

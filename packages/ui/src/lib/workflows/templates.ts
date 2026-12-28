@@ -2,7 +2,7 @@
  * Automated workflows — what "New workflow" and the empty state's starters
  * send to `POST /api/workflows`.
  *
- * The starter templates (spec §7.1) are the owner's own examples, built by
+ * The starter templates are the owner's own examples, built by
  * `buildTemplate` in `@orquester/api` (the MCP's too), created DISABLED so
  * nothing runs before the user has read them, in the creating browser's time
  * zone. The ids here are the rail's; `API_TEMPLATE_ID` maps them.

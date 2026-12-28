@@ -1,6 +1,6 @@
 /**
- * Agent chat — an agent's launch prompt, at the head of its drill-in (§7.6:
- * "its prompt at the top").
+ * Agent chat — an agent's launch prompt, at the
+ * head of its drill-in ("its prompt at the top").
  *
  * The prompt rides the agent's `task.started` activity as `payload.prompt`:
  * verbatim, what THIS launch was given — a relaunch's start carries its own —
@@ -34,7 +34,7 @@ import { agentItemFilter } from "./entries.logic";
 export interface AgentPrompt {
   /** The launch's activity: the item read that holds the whole stored prompt. */
   readonly itemId: string;
-  /** The wire cut it (§5.6): the whole of it is one item read away. */
+  /** The wire cut it: the whole of it is one item read away. */
   readonly truncated: boolean;
   /** Ingestion cut it at rest: only its start was ever kept ({@link PROMPT_CUT_AT_REST_NOTE}). */
   readonly cutAtRest: boolean;

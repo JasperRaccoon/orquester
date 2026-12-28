@@ -1,5 +1,5 @@
 /**
- * Settings → Plugins → Ephemeral AI VMs: the Providers card (spec §11.3) — one
+ * Settings → Plugins → Ephemeral AI VMs: the Providers card — one
  * row per provider with its status, the inline credentials form and its
  * validation, the Windows prepared-image status, and the card's totals line.
  * Pure: the component renders what these return.

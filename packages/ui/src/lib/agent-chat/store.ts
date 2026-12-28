@@ -1,5 +1,5 @@
 /**
- * Agent chat — the per-thread zustand slice (spec §7.2, §6.6).
+ * Agent chat — the per-thread zustand slice.
  *
  * **A zustand slice per open thread, created on tab open and dropped on tab
  * close.** Closed tabs keep nothing; the tab strip reads only
@@ -10,13 +10,13 @@
  * project switch unmounts the whole tab set — lingers for a short grace before
  * it is torn down.
  *
- * **Server-authoritative, cursor-ordered** (§6.6): every mutation is a command
+ * **Server-authoritative, cursor-ordered**: every mutation is a command
  * answered with `{seq}`; sends, approvals, answers and interrupts have **no**
  * optimistic path — the user's message appears when its event arrives. The one
  * narrow optimistic rule (tab-local reorder/rename) lives in the app store, not
  * here.
  *
- * **Older history rides the slice too** (design 2026-09-23): the pages the
+ * **Older history rides the slice too**: the pages the
  * user paged in, and the bridge of rows the window evicted since, projected
  * above the window's own rows (`history.logic.ts`). The bridge is the one part
  * that grows on its own, so this is where its cap is held and where a bridge
@@ -241,12 +241,12 @@ const DEFAULT_SCROLL_POSITION: RememberedTimelinePosition = {
 // ---------------------------------------------------------------------------
 
 export interface AgentChatThreadState {
-  /** What the hooks read (§7.2). */
+  /** What the hooks read. */
   slice: AgentChatThreadSlice;
   /** The three memoised projection layers, kept so each can take its fast path. */
   rows: AgentChatTimelineRow[];
   /**
-   * The provider is rewriting the conversation right now (§7.3, §7.6). Derived
+   * The provider is rewriting the conversation right now. Derived
    * here beside the rows because the phase and the rows read the same three
    * facts, and the status line must never disagree with the timeline about
    * what the turn is doing.
@@ -256,14 +256,14 @@ export interface AgentChatThreadState {
    * The thread's retained window has dropped rows (`windowHasDropped`): the
    * host's snapshot said older history lies beyond it, or this client's fold
    * has evicted rows since. What lets a drill-in say an agent's rows have LEFT
-   * the window rather than that it never had any (§7.6).
+   * the window rather than that it never had any.
    *
    * *Added with the drill-in fixes (2026-09-27).*
    */
   retentionDropped: boolean;
   activePlan: ActivePlanState | null;
   /**
-   * The proposal the composer's primary action acts on (§7.3): the latest
+   * The proposal the composer's primary action acts on: the latest
    * un-implemented plan, preferring the current turn. `null` when there is
    * none, which is what turns the split button back into a plain send.
    *
@@ -274,7 +274,7 @@ export interface AgentChatThreadState {
   actionableProposedPlan: AgentChatThreadView["actionableProposedPlan"];
   /**
    * True while a `/revert` is in flight — for `rewindTo`, until the host has
-   * answered it on the stream; §7.5's one reason the composer goes inert.
+   * answered it on the stream; the one reason the composer goes inert.
    */
   reverting: boolean;
   /** The composer's persisted draft for this thread. */
@@ -304,7 +304,7 @@ interface InternalState extends AgentChatThreadState {
   stableRows: StableRowsState;
   /**
    * Every loaded history page's items and the bridge as one list, memoised
-   * by the `pages` and `bridge` arrays (design 2026-09-23 "Client", and fold
+   * by the `pages` and `bridge` arrays (and fold
    * performance "Client — the history bridge").
    */
   historyItems: HistoryItemsState;
@@ -324,8 +324,8 @@ interface InternalState extends AgentChatThreadState {
    */
   rowTimeline: ThreadTimelineProjection;
   /**
-   * The loaded history's rows, projected together and memoised (design
-   * 2026-09-23 "Client"). Kept beside the window's own layers rather than
+   * The loaded history's rows, projected together and memoised.
+   * Kept beside the window's own layers rather than
    * inside them, so the window's streaming fast path is exactly what it is
    * without history.
    */
@@ -343,8 +343,8 @@ interface InternalState extends AgentChatThreadState {
    * `shallowEqualInput` compares them by **reference**, so rebuilding them on
    * every projection made the layer-2 fast path unreachable — a single
    * streamed token re-ran the whole grouping and folding pass and allocated a
-   * new row array, on a provider that emits hundreds of delta frames per turn
-   * (fix-wave Q2-4). Recomputing only when the source identity moves is what
+   * new row array, on a provider that emits hundreds of delta frames per turn.
+   * Recomputing only when the source identity moves is what
    * makes `replaceStreamingMessageRows` reachable at all.
    */
   derivedSets: {
@@ -359,7 +359,7 @@ interface InternalState extends AgentChatThreadState {
 export type ThreadStore = StoreApi<AgentChatThreadState>;
 
 // ---------------------------------------------------------------------------
-// Retention (spec §6.5, §7.2)
+// Retention
 // ---------------------------------------------------------------------------
 
 /**
@@ -471,7 +471,7 @@ function retainableFrom(state: InternalState): RetainedThread<RetainedThreadStat
 }
 
 // ---------------------------------------------------------------------------
-// Rewind (§5.5, §7.5)
+// Rewind
 // ---------------------------------------------------------------------------
 
 /**
@@ -484,7 +484,7 @@ function retainableFrom(state: InternalState): RetainedThread<RetainedThreadStat
  */
 const REWIND_TIMEOUT_MS = 120_000;
 
-/** What §5.5 step 6 appends, as an `error` activity, for any failed rewind. */
+/** What a failed rewind appends, as an `error` activity, for any failed rewind. */
 const REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
 
 const REWIND_TARGET_UNAVAILABLE = "The message to rewind to is no longer available.";
@@ -554,7 +554,7 @@ function revertFailureReason(activity: ThreadActivityItem): string {
 
 /**
  * Where a rewind stands, read off the thread alone. The host answers a
- * `/revert` with `{seq}` long before the rollback runs (§6.2), so the command
+ * `/revert` with `{seq}` long before the rollback runs, so the command
  * settling proves nothing: the outcome is the truncation — `thread.reverted`,
  * or a snapshot, removing the message — or a new `checkpoint.revert.failed`
  * row. A message that is gone wins over a failure row: the user asked for it
@@ -564,7 +564,7 @@ function rewindProgress(
   entries: readonly ThreadItem[],
   messageId: string,
   knownFailureIds: ReadonlySet<string>,
-  /** The message is still on a loaded history page or the bridge (design 2026-09-23). */
+  /** The message is still on a loaded history page or the bridge. */
   inHistory = false
 ): RewindProgress {
   let messagePresent = inHistory;
@@ -589,10 +589,10 @@ function rewindProgress(
 // ---------------------------------------------------------------------------
 
 /**
- * `backgroundLiveness` is the §3.1 registry value: `"working"` while any agent
+ * `backgroundLiveness` is the registry value: `"working"` while any agent
  * work is live, `"monitoring"` only when watch loops and background shells are
  * the *only* live work, `null` otherwise. The authoritative copy rides
- * `SessionSummary` for the ambient surfaces (§6.4); the open tab derives the
+ * `SessionSummary` for the ambient surfaces; the open tab derives the
  * same answer from the roster it already has rather than waiting on a bus
  * event, and the two agree because both read the same task classification —
  * which is why a loop and a goal count for nothing here: the host's registry
@@ -647,12 +647,12 @@ function project(state: InternalState): InternalState {
   }
   const slice = state.slice;
   const timeline = timeline0;
-  // `supportsConversationRollback` is the ADAPTER capability (§6.3). It is
+  // `supportsConversationRollback` is the ADAPTER capability. It is
   // read here rather than passed in so one projection covers a snapshot that
   // loads after the thread did; the store re-projects on a providers change.
   const provider = slice.head ? providerForRefId(providersStore.getState().providers, slice.head.refId) : null;
   const supportsRollback = provider ? provider.capabilities.supportsConversationRollback !== false : null;
-  // Rebuilt only when their source arrays move (Q2-4) — see `derivedSets`.
+  // Rebuilt only when their source arrays move — see `derivedSets`.
   const cachedSets =
     state.derivedSets &&
     state.derivedSets.disclosures === slice.disclosures &&
@@ -673,7 +673,7 @@ function project(state: InternalState): InternalState {
   }
   const sets = cachedSets;
   // An item a loaded history page or the bridge also holds renders at the
-  // history's position (design 2026-09-23 "Client"), and so does every window
+  // history's position, and so does every window
   // item before the window cut, so the window's rows are built from what the
   // window alone holds after it. With nothing loaded none of this runs: the
   // window's rows read `timeline` exactly as they always did.
@@ -722,8 +722,8 @@ function project(state: InternalState): InternalState {
     historyItems.ids.size > 0 &&
     !liveSplit.rowsHavePrompt &&
     (historyItems.hasPrompt || liveSplit.sharedHavePrompt);
-  // The loaded history pages and the bridge sit ABOVE the window (design
-  // 2026-09-23 "Client"): projected together through the same row derivation,
+  // The loaded history pages and the bridge sit ABOVE the window:
+  // projected together through the same row derivation,
   // and merged in with the window winning any id both project. With nothing
   // loaded both calls hand their input straight back. A running turn's rows
   // up there render live, exactly as the window renders that turn.
@@ -757,12 +757,12 @@ function project(state: InternalState): InternalState {
       isCompacting,
       activeTurnStartedAt,
       checkpoints: slice.checkpoints,
-      // "Rewind to here" is numbered by turn order (§5.5). The fold keeps this
+      // "Rewind to here" is numbered by turn order. The fold keeps this
       // array's identity across streamed tokens, so the fast path survives.
       turns: slice.turns,
       // The adapter capability, not "a head exists": stamping `revertTurnCount`
       // on a provider that cannot roll back leaves an affordance that only a
-      // second gate in the view saves (fix-wave R7-12). `null` while the
+      // second gate in the view saves. `null` while the
       // snapshot has not loaded means withheld, never offered-and-failing.
       supportsConversationRollback: supportsRollback ?? false,
       liveAgentTaskIds: sets.liveAgentTaskIds,
@@ -880,12 +880,12 @@ function samePlan(left: ActivePlanState | null, right: ActivePlanState | null): 
 }
 
 // ---------------------------------------------------------------------------
-// Commands (§6.2, §6.6)
+// Commands
 // ---------------------------------------------------------------------------
 
 /**
  * How long one attempt of a command may go unanswered before it is aborted
- * and retried with the SAME `commandId` (§6.6). Longer than the daemon's own
+ * and retried with the SAME `commandId`. Longer than the daemon's own
  * 20 s socket-idle timeout to the host (`HOST_REQUEST_TIMEOUT_MS`), which
  * answers a hung host with a 503 first: this bounds what the daemon cannot —
  * a connection that went half-open between the browser and the daemon — so
@@ -894,7 +894,7 @@ function samePlan(left: ActivePlanState | null, right: ActivePlanState | null): 
 const COMMAND_ATTEMPT_TIMEOUT_MS = 25_000;
 
 /**
- * One attempt of a busy account switch (`whileBusy`, spec 2026-11-14 §3): the
+ * One attempt of a busy account switch (`whileBusy`): the
  * daemon answers only once it has stopped the work, waited for the thread to
  * settle (up to a minute, as limit recovery waits), switched and sent the
  * continue turn. An attempt past this is retried under the same `commandId`.
@@ -907,7 +907,7 @@ const COMMAND_TIMED_OUT = "The agent host did not answer in time.";
 const NO_TASK_IDS: readonly string[] = [];
 
 /**
- * The commands whose retries outlive their store generation (§7.4). A turn
+ * The commands whose retries outlive their store generation. A turn
  * and an answer are the user's own words, and a lost response of either may
  * be one the host already accepted: giving up when the tab's slice was torn
  * down — 2 s after a project switch unmounted it — turned it into a failed
@@ -930,7 +930,7 @@ const STALE_SEND_NOTICE =
 /**
  * Why a queued message that came back waits for its Send now: nobody had seen
  * its queue for longer than `OUTBOX_QUEUE_ABSENCE_MAX_MS`, so it does not go
- * out by itself on the thread's first frame (§7.4).
+ * out by itself on the thread's first frame.
  */
 const QUEUE_AWAY_NOTICE =
   "These queued messages were last on screen more than ten minutes ago, so they wait for Send now instead of going out by themselves.";
@@ -1004,7 +1004,7 @@ function attemptCommand(
 // The store
 // ---------------------------------------------------------------------------
 
-/** A generation's hook for the thread's other generations (§7.4) — see `holdQueuedMessageInThread`. */
+/** A generation's hook for the thread's other generations — see `holdQueuedMessageInThread`. */
 type HoldingThreadStore = ThreadStore & {
   holdQueuedAtFront?: (
     message: QueuedComposerMessage,
@@ -1019,7 +1019,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
   /** Epoch ms when a send left, as the tab's outbox measures it. */
   const clock = (): number => Date.now();
 
-  // §6.5/§7.2: take the retained snapshot (removing it — this generation is
+  // Take the retained snapshot (removing it — this generation is
   // now the live copy) and claim the key, so only this generation may write it
   // back. Reading before claiming is T3's order too: `get.once(resumeAtom)`
   // then `resumeCache.owner = owner`.
@@ -1050,12 +1050,12 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
   const agentRowsOptIn = (): { agentRows?: typeof AGENT_ROWS_ON_DEMAND } =>
     agentRows?.enabled === true && transport.requestAgentRows !== undefined ? { agentRows: AGENT_ROWS_ON_DEMAND } : {};
   /**
-   * The §7.4 queue's drive loop re-checks when a queued send of this thread
+   * The queue's drive loop re-checks when a queued send of this thread
    * settles — this generation's or one a torn-down generation still had out
    * (`beginQueuedSend`, which is also its in-flight latch).
    */
   let unsubscribeQueuedSends: (() => void) | null = null;
-  /** Decided inside a zustand updater, acted on after `set` returns (Q2-9). */
+  /** Decided inside a zustand updater, acted on after `set` returns. */
   let resyncWanted = false;
   /**
    * The history's bridge outgrew its cap and everything loaded was dropped
@@ -1123,7 +1123,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * §6.2: `commandId` is minted by the client and is the idempotency key. A
+     * `commandId` is minted by the client and is the idempotency key. A
      * 503 `HOST_UNAVAILABLE`, and an attempt left unanswered for
      * {@link COMMAND_ATTEMPT_TIMEOUT_MS}, is retried with the **same** id,
      * which the receipt makes free; anything else is surfaced. A turn or an
@@ -1144,7 +1144,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * The busy account switch's fence on the queue (spec 2026-11-14 §3). While
+     * The busy account switch's fence on the queue. While
      * a switch is in flight the daemon refuses every turn into the chat with
      * `TURN_NOT_IDLE`, so the queue does not flush — and a composer send is
      * queued instead of posted — while this client's own `whileBusy` request
@@ -1169,8 +1169,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       error instanceof AgentChatCommandError && error.code === TURN_NOT_IDLE;
 
     /**
-     * The retry + error-banner half of {@link command}, shared with the §3.4
-     * account switch — which posts to a daemon-owned route rather than a §6.2
+     * The retry + error-banner half of {@link command}, shared with the
+     * account switch — which posts to a daemon-owned route rather than a
      * command path but carries the same `commandId` and the same envelope, so
      * it must retry on the same rules. `run` is re-invoked with the SAME body,
      * never a re-minted id, and each attempt with its own abort signal.
@@ -1190,13 +1190,13 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           await attemptCommand(run, options.attemptTimeoutMs);
           return;
         } catch (error) {
-          // §6.6: an in-flight command whose response was lost is retried with
+          // An in-flight command whose response was lost is retried with
           // the SAME `commandId`, which the receipt makes free. That covers a
           // 503 `HOST_UNAVAILABLE`, an attempt that timed out, and any
           // transport-level throw — including one from a custom
           // `Transporter.agentChat()` that does not wrap its failures. Only a
           // decoded, non-retryable error envelope stops here — and a torn-down
-          // generation, for every command but a turn or an answer (§7.4).
+          // generation, for every command but a turn or an answer.
           const retryable =
             error instanceof AgentChatCommandError ? error.retryable : true;
           if (
@@ -1242,13 +1242,13 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       try {
         return await run();
       } finally {
-        // A failed command removes the pending marker in a `finally` (§6.6).
+        // A failed command removes the pending marker in a `finally`.
         update((state) => {
           const ids = state.slice.respondingRequestIds.filter((id) => id !== requestId);
           const reducer = patchSlice(state.reducer, { respondingRequestIds: ids });
           return reducer === state.reducer ? state : { ...state, reducer, slice: reducer.slice };
         });
-        // Answering the last pending request lifts the queue's gate (§7.4).
+        // Answering the last pending request lifts the queue's gate.
         driveQueue();
       }
     };
@@ -1261,7 +1261,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
      * stream connection instead was what made the queue undeliverable: every
      * `snapshot` frame sets `connection: "connecting"` on the way to
      * `synchronized`, so a boundary arriving as a snapshot always reported
-     * "connecting" and nothing was ever due (fix-wave R7-1).
+     * "connecting" and nothing was ever due.
      *
      * *T3: `apps/web/src/session-logic.ts:1747-1760` (`derivePhase`).*
      */
@@ -1292,28 +1292,28 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * Return a message's content to the composer (§7.4): a queued message
+     * Return a message's content to the composer: a queued message
      * returned, the queue a Stop drained, a rewound message, a queued send
      * that lost the race with an interrupt.
      *
      * **There is one visible draft, and a mounted composer owns it.** When a
      * composer is mounted for this session the whole message goes to it
-     * through W13's `composer-bridge` (`returnMessage`): merged behind its live
-     * draft, every file staged as a returning chip — never refused for the
-     * count; the send gate holds a draft over the eight — and its
-     * `[Image #N]` following its own images, never naming one of the
-     * composer's (`draftAfterReturn`, the merge a failed send makes the other
-     * way round). A file it still refuses (a type or a size it never stages)
-     * comes back into its draft as the path the user can see — the bridge's
-     * documented fallback — and nothing is parked in this store's draft behind
-     * it: the composer saves its own whole draft back, so anything left here
-     * was invisible until its next mount and overwritten by its next save
-     * (fix-wave R7-5). With no composer mounted the same merge runs over the
-     * persisted draft (`persistedDraftAfterReturn`), every file kept — a file
-     * a bound refuses as its path — where the next mount loads it; from a
-     * torn-down generation, over the thread's live slice or storage, never its
-     * own stale copy. A queued message returned by an interrupt while the user
-     * is on another tab must not be lost, and two live drafts would disagree.
+     * through the composer's `composer-bridge` (`returnMessage`): merged behind
+     * its live draft, every file staged as a returning chip — never refused for
+     * the count; the send gate holds a draft over the eight — and its
+     * `[Image #N]` following its own images, never naming one of the composer's
+     * (`draftAfterReturn`, the merge a failed send makes the other way round).
+     * A file it still refuses (a type or a size it never stages) comes back
+     * into its draft as the path the user can see — the bridge's documented
+     * fallback — and nothing is parked in this store's draft behind it: the
+     * composer saves its own whole draft back, so anything left here was
+     * invisible until its next mount and overwritten by its next save. With no
+     * composer mounted the same merge runs over the persisted draft
+     * (`persistedDraftAfterReturn`), every file kept — a file a bound refuses
+     * as its path — where the next mount loads it; from a torn-down generation,
+     * over the thread's live slice or storage, never its own stale copy. A
+     * queued message returned by an interrupt while the user is on another tab
+     * must not be lost, and two live drafts would disagree.
      */
     const appendToDraft = (message: QueuedComposerMessage): void => {
       const returned: ComposerDraft = {
@@ -1347,7 +1347,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * Guard 2's hold (§7.4): the failed message goes back to the FRONT, held
+     * Guard 2's hold: the failed message goes back to the FRONT, held
      * for the user — right behind the last of the messages `behind` names
      * still in the queue (`holdAtFront`), so failures that land one after the
      * other keep the order they were posted in. `reason` is the failure's
@@ -1376,7 +1376,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     (storeApi as unknown as HoldingThreadStore).holdQueuedAtFront = holdQueuedAtFront;
 
     /**
-     * A send that did not go out, given back from this store (§7.4): a re-post
+     * A send that did not go out, given back from this store: a re-post
      * a reload left behind that the host refused, or one too old to re-post.
      * It goes where `restoreFailedSendDraft` puts any send whose composer is
      * gone — the live draft of the composer that shows the thread, through the
@@ -1410,7 +1410,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       if (next !== null) setDraft(next);
     };
 
-    /** The thread's banner, unless the user already closed this one (§7.3). */
+    /** The thread's banner, unless the user already closed this one. */
     const showBanner = (message: string): void => {
       if (!closed && !dismissedErrorBanners.has(`${sessionId}\u0000${message}`)) {
         setSlice({ errorBanner: message });
@@ -1419,7 +1419,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
 
     /**
      * A composer send a reload left behind, re-posted under its own
-     * `commandId` (§7.4): the host's receipt answers one that had landed with
+     * `commandId`: the host's receipt answers one that had landed with
      * the seq it recorded, and one that had not goes out now — once, either
      * way. The thread reads "Sending" meanwhile (`settleSending`, opened when
      * the thread took it over), whichever composer shows it, so none offers
@@ -1441,7 +1441,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * Guard 2 (§7.4): a queued send that failed goes back to the FRONT with
+     * Guard 2: a queued send that failed goes back to the FRONT with
      * `holdUntilUserAction`, so nothing overtakes it — in the queue the user
      * sees: this generation's, or — its turn keeps retrying after this one is
      * torn down — the thread's live generation's, else its persisted draft.
@@ -1463,7 +1463,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * A queued message on its way (§7.4), from the moment it left the queue
+     * A queued message on its way, from the moment it left the queue
      * until it settles: posted under the `commandId` it was queued with — which
      * a re-post after a reload shares, so the host's receipt dedupes the two —
      * and holding the thread's queue meanwhile (`beginQueuedSend`), in every
@@ -1494,7 +1494,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         removeOutboxEntry(message.commandId);
       } catch (error) {
         if (!closed && isFenceRefusal(error)) {
-          // A busy account switch's fence (spec 2026-11-14 §3): refused for
+          // A busy account switch's fence: refused for
           // the moment, never landed. Back at the front, not held and with no
           // banner, to go at the next boundary after the switch — under a new
           // id, so the refused one is never answered from a receipt, and
@@ -1524,7 +1524,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     /**
      * What a reload left on its way, re-posted ONE AT A TIME in the order it
      * was first posted — a composer send among the queued ones — so none can
-     * land ahead of one posted before it (§7.4). The queue holds for the whole
+     * land ahead of one posted before it. The queue holds for the whole
      * run: what waits in it goes only once every one of these has settled.
      * Each composer send reads "Sending" from the start, not only on its turn.
      * A queued one the host refuses is held right behind the last message the
@@ -1565,7 +1565,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * What a previous page of this tab left for this thread (§7.4) — the sends
+     * What a previous page of this tab left for this thread — the sends
      * and the queue a reload interrupted, handed to the thread's first store
      * after it (`adoptOutboxLeftovers`). A send posted less than
      * `OUTBOX_REPLAY_MAX_AGE_MS` ago is re-posted under its own `commandId`,
@@ -1872,7 +1872,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       });
 
     /**
-     * A composer send a busy account switch keeps out (spec 2026-11-14 §3),
+     * A composer send a busy account switch keeps out,
      * queued as the composer would queue it: behind what already waits, under
      * a new id. What only a direct send carries — a model pick, approvals to
      * decline (the switch's stop settles those), a compaction first — stays
@@ -1891,7 +1891,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
 
     const actions: AgentChatActions = {
       async sendTurn(input) {
-        // A busy account switch in flight (spec 2026-11-14 §3) would refuse
+        // A busy account switch in flight would refuse
         // the turn: it waits in the queue instead, and goes after the switch.
         if (accountSwitchInFlight()) {
           queueRefusedSend(input);
@@ -1911,7 +1911,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         // In the tab's outbox from before its first post until it settles:
         // `submit` already cleared the draft, so after a reload this is the
         // one copy of the message — re-posted under this id, which the host's
-        // receipt dedupes, or given back to the draft (§7.4).
+        // receipt dedupes, or given back to the draft.
         recordOutboxSend({
           sessionId,
           commandId,
@@ -1959,14 +1959,14 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       async interrupt(input) {
         refuseOnDeviceCopy();
         // Interrupting returns EVERY queued message to the composer rather
-        // than discarding it (§7.4), and it happens BEFORE the command so the
+        // than discarding it, and it happens BEFORE the command so the
         // drain generation is already bumped when the post lands.
         actions.drainQueueToComposer();
         update((state) => ({ ...state, stopping: true }));
         const slice = get().slice;
         // The client omits `turnId` whenever the session is not `running`, so
         // a stale interrupt cannot kill the next turn and a background-only
-        // stop is still valid (§6.2, §7.6).
+        // stop is still valid.
         const turnId =
           input?.turnId ??
           (slice.sessionStatus === "running" ? (slice.head?.session.activeTurnId ?? undefined) : undefined);
@@ -1974,7 +1974,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           await command("interrupt", turnId === undefined ? {} : { turnId });
         } catch (error) {
           // A failed command clears the pending flag at once and surfaces the
-          // error; a successful one holds it until liveness clears (§7.6).
+          // error; a successful one holds it until liveness clears.
           update((state) => ({ ...state, stopping: false }));
           throw error;
         }
@@ -2018,8 +2018,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         const entries = get().slice.entries;
         const isTarget = (item: ThreadItem): item is ThreadMessageItem =>
           item.kind === "message" && item.role === "user" && item.id === input.messageId;
-        // A rewind from a history row (design 2026-09-23 "Client") names a
-        // prompt the window no longer holds; the bridge or a page still does.
+        // A rewind from a history row names a prompt the window no longer
+        // holds; the bridge or a page still does.
         const { history } = get().slice;
         const target =
           entries.find(isTarget) ??
@@ -2036,7 +2036,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           context: [...(target.context ?? [])]
         };
         const knownFailureIds = revertFailureIds(entries);
-        // §7.5: inert for the WHOLE rewind, not just the post. The host answers
+        // Inert for the WHOLE rewind, not just the post. The host answers
         // `{seq}` long before it has rewritten anything, and a turn sent in
         // between lands against history that is about to stop existing.
         update((state) => ({ ...state, reverting: true }));
@@ -2101,7 +2101,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       },
 
       async setAccount(input) {
-        // §3.4: applied on the NEXT message. Nothing is optimistic here — the
+        // Applied on the NEXT message. Nothing is optimistic here — the
         // head's identity arrives as `thread.meta-updated` on the stream and
         // the tab's as `session.updated`, so a refusal leaves the chip exactly
         // where it was.
@@ -2112,7 +2112,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           );
           return;
         }
-        // The busy switch (spec 2026-11-14 §3): the daemon stops the work,
+        // The busy switch: the daemon stops the work,
         // settles, switches and continues before it answers. The queue is
         // fenced meanwhile and NOT drained to the composer, as a manual Stop
         // does: its messages go after the continue turn.
@@ -2161,7 +2161,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       },
 
       queueMessage(message) {
-        // Minted now and carried by every post of it (§7.4): the tab's outbox
+        // Minted now and carried by every post of it: the tab's outbox
         // keeps it with the message, so a reload that re-posts it, or a copy of
         // the tab that sends it too, is deduped by the host's receipt.
         const commandId = message.commandId ?? newId();
@@ -2171,7 +2171,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           // moment it was queued, and only the store observes activities. A
           // caller that passes `null` (the composer does — it has no activity
           // feed) would otherwise flush at the very next boundary check
-          // instead of the next *new* tool call (§7.4).
+          // instead of the next *new* tool call.
           const anchored = {
             ...message,
             commandId,
@@ -2217,7 +2217,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         );
         // Guard 1: a send that grabbed a message before an interrupt and
         // finished after it must detect the drain and give up, or Stop is
-        // followed by a queued message starting a new turn (§7.4).
+        // followed by a queued message starting a new turn.
         if (get().queue.drainGeneration !== before) {
           removeOutboxEntry(message.commandId);
           appendToDraft(message);
@@ -2285,7 +2285,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           return reducer === state.reducer ? state : { ...state, reducer, slice: reducer.slice };
         });
         // The LRU remembers the shape of the page as well as the position, so
-        // a disclosure change is written straight through (§7.2).
+        // a disclosure change is written straight through.
         const slice = get().slice;
         positions.remember(sessionId, {
           ...(slice.scroll ?? DEFAULT_SCROLL_POSITION),
@@ -2296,7 +2296,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
 
       rememberScroll(position) {
         // Computed in the updater, persisted after `set` returns: an updater
-        // that writes `localStorage` is not replay-safe (fix-wave Q2-9).
+        // that writes `localStorage` is not replay-safe.
         let remembered: RememberedTimelinePosition | null = null;
         update((state) => {
           // A new row brings its own turn, or none: never the previous row's.
@@ -2319,7 +2319,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       },
 
       /**
-       * Persist what the composer has not sent, for this thread (§7.4).
+       * Persist what the composer has not sent, for this thread.
        *
        * The composer calls this on every change (debounced) and synchronously
        * before it unmounts or swaps threads, so the draft outlives the
@@ -2337,7 +2337,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         stream.retry();
       },
       dismissErrorBanner() {
-        // §7.3: a dismissal is remembered per `(threadId, message)` for the
+        // A dismissal is remembered per `(threadId, message)` for the
         // session, so navigating away and back cannot resurrect a banner the
         // user closed — while a DIFFERENT error still can.
         const message = get().slice.errorBanner;
@@ -2460,9 +2460,9 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         fromDevice?: boolean;
       } = {}
     ): void => {
-      // §7.7: when an open chat tab's stream delivers `thread.turn-diff-completed`
+      // When an open chat tab's stream delivers `thread.turn-diff-completed`
       // the client refreshes the git tab for that project. No new bus event is
-      // introduced for it (§6.4) — the thread stream already knows.
+      // introduced for it — the thread stream already knows.
       if (
         frames.some(
           (frame) => frame.kind === "event" && frame.event.type === "thread.turn-diff-completed"
@@ -2483,9 +2483,9 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       update((state) => {
         let reducer = state.reducer;
         for (const frame of frames) {
-          // §6.3/§8: a different host instance id means re-read, not resume.
+          // A different host instance id means re-read, not resume.
           // Decided inside the updater, performed after `set` returns: a zustand
-          // updater must be pure, or a replay double-fires the read (Q2-9).
+          // updater must be pure, or a replay double-fires the read.
           resyncWanted ||= needsResync(reducer.hostInstanceId, frame);
           if (frame.kind === "event" && (reducer.slice.omittedAgentIds?.length ?? 0) > 0) {
             const owner = eventAgentId(frame.event);
@@ -2508,8 +2508,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           reducer = patchSlice(reducer, { fromDeviceCache: false });
         }
         // The bridge is the one part of the history that grows without the
-        // user asking, so it is where the cap is held (design 2026-09-23 fold
-        // performance, "Client"): the oldest pages go first, and a bridge that
+        // user asking, so it is where the cap is held:
+        // the oldest pages go first, and a bridge that
         // no longer fits takes everything with it, for fresh bounds — asked
         // for after `set` returns, like the resync above.
         const history = reducer.slice.history;
@@ -2522,7 +2522,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         }
         // A `snapshot` replaces loaded history, so every projection cached
         // against the old one is invalidated by the epoch rather than trusted
-        // to self-heal (fix-wave Q2-7). The queue survives — it is the user's
+        // to self-heal. The queue survives — it is the user's
         // live intent — and so do drafts, disclosures and scroll.
         if (reducer.historyEpoch !== state.reducer.historyEpoch) {
           return {
@@ -2569,7 +2569,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         resyncWanted = false;
         // The fresh snapshot below brings fresh history bounds as well.
         historyResyncWanted = false;
-        // A changed host instance id means re-read, not resume (§6.3, §8) —
+        // A changed host instance id means re-read, not resume —
         // and the re-read rides the stream itself: it is reopened without a
         // cursor, so the host answers with a snapshot and then everything
         // after it, in one ordered stream. A separate `GET …/thread` beside
@@ -2577,7 +2577,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         // already delivered and roll the fold back over them for good, and
         // when it failed the thread stayed "connecting" on a healthy stream.
         // A fresh reader also starts from no sequence floor, so a host that
-        // restarted its sequence space lower is followed (Q2-8).
+        // restarted its sequence space lower is followed.
         if (!closed && stream !== null && openStream !== null) {
           stream.close();
           stream = openStream({});
@@ -2590,7 +2590,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       }
       // The Stop button reads "Stopping…" until `backgroundLiveness` clears,
       // not until the command returns: an accepted interrupt is not yet a dead
-      // process (§7.6).
+      // process.
       const state = get();
       if (
         state.stopping &&
@@ -2626,7 +2626,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
      * Paint the device cache's copy of the thread (`persistent-cache.ts`) as
      * the snapshot frame it was saved from, under the host instance it
      * synchronized with — so the cursor resume that follows, and a changed
-     * host's re-read, are the store's own (§6.3). Only onto a thread nothing
+     * host's re-read, are the store's own. Only onto a thread nothing
      * has been folded into yet. Until the host confirms it (`synchronized`)
      * the slice says it is the device's copy: nothing pending in it is
      * offered (`useAgentChatPending`), and nothing acts on it
@@ -2648,10 +2648,10 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * The history's re-read (design 2026-09-23 fold performance, "Client"):
-     * once the cap dropped everything loaded, fresh bounds — and in them a
-     * "load older" cursor for the window as it now stands — come from a fresh
-     * snapshot.
+     * The history's re-read: once the cap dropped
+     * everything loaded, fresh bounds — and in
+     * them a "load older" cursor for the window as
+     * it now stands — come from a fresh snapshot.
      *
      * The store's resync path, minus what only a changed host needs. The host
      * is the same one, so the stream's sequence floor stays where it is. And
@@ -2671,7 +2671,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * **The queue's drive loop** (§7.4).
+     * **The queue's drive loop**.
      *
      * The ghost bubble promises "sends after the next tool call or when the
      * turn ends"; something has to keep that promise. Every state change that
@@ -2700,7 +2700,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       const due = nextDueQueuedMessage(state.queue, {
         phase: phase(),
         latestToolActivityId: latestCompletedToolActivityId(state.timeline.activities),
-        // Nothing flushes while an approval or a question is pending (§7.4).
+        // Nothing flushes while an approval or a question is pending.
         hasPendingRequests:
           state.slice.pending.approvals.length + state.slice.pending.userInputs.length > 0
       });
@@ -2727,7 +2727,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
 
     const warm = retained ? cachedThreadState(retained.state) : null;
     // The queue starts from the one this page keeps in the tab's outbox
-    // (§7.4) — the thread's queue as it last stood, a message held while no
+    // — the thread's queue as it last stood, a message held while no
     // generation was live included (`holdQueuedMessageInThread`), which the
     // retained snapshot, taken at the teardown, does not have — else from that
     // snapshot. Dropping it when the snapshot expired lost every message still
@@ -2908,7 +2908,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
 
   deviceCache?.watch(store);
 
-  // The tab's outbox holds this thread's queue as it stands (§7.4): a reload
+  // The tab's outbox holds this thread's queue as it stands: a reload
   // brings it back in order, and so does a generation that starts with
   // nothing retained. Written by the live generation only — a torn-down one's
   // queue is a snapshot of the past.
@@ -2918,8 +2918,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     }
   });
 
-  // When this thread's queue was last on screen or driven by this live page
-  // (§7.4), for the absence bound a queue coming back is measured against:
+  // When this thread's queue was last on screen or driven by this live page,
+  // for the absence bound a queue coming back is measured against:
   // stamped as the page is hidden, on `pagehide`, and when this generation is
   // torn down — unless the page is hidden then, when the stamp it took on
   // hiding stands.
@@ -2969,7 +2969,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     }
     if (!pageHidden()) stampQueueShown();
     // The live subscription is gone; the VALUE survives for the idle TTL so a
-    // remount paints it instantly and resumes by cursor (§6.5, §7.2). Refused
+    // remount paints it instantly and resumes by cursor. Refused
     // outright when a newer generation already claimed this key.
     retention.retain(sessionId, retentionOwner, retainableFrom(store.getState()));
     // And the device keeps what this generation had not written yet.
@@ -2986,8 +2986,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
 }
 
 /**
- * Thread-level error banners the user closed, keyed `threadId\0message`
- * (§7.3). Session-scoped and module-level on purpose: it must survive the
+ * Thread-level error banners the user closed, keyed `threadId\0message`.
+ * Session-scoped and module-level on purpose: it must survive the
  * slice being dropped and re-created by a tab switch, which is exactly the
  * navigation that would otherwise resurrect the banner.
  */
@@ -3020,7 +3020,7 @@ const registry = new Map<string, RegistryEntry>();
 /**
  * How long an unreferenced slice lingers before its stream is closed.
  *
- * Two reasons it is not zero. §7.1's paint hold: a view handed another thread
+ * Two reasons it is not zero. The paint hold: a view handed another thread
  * keeps painting the outgoing thread's rows until the next thread's snapshot
  * lands, and tearing its stream down on the same tick would flash — a
  * defensive case, since each chat tab owns its `AgentChatView` (the placement
@@ -3104,7 +3104,7 @@ export function retainThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
   return store;
 }
 
-/** Drop a reference; the slice and its stream go once the grace elapses (§7.2). */
+/** Drop a reference; the slice and its stream go once the grace elapses. */
 export function releaseThreadStore(sessionId: string): void {
   const entry = registry.get(sessionId);
   if (!entry) {
@@ -3122,7 +3122,7 @@ export function peekThreadStore(sessionId: string): ThreadStore | null {
 }
 
 /**
- * Rewrite one thread's persisted draft from outside its composer (§7.4): a
+ * Rewrite one thread's persisted draft from outside its composer: a
  * send that did not go out, settling after the composer it left from stopped
  * showing its thread. `change` gets the draft as it is now and answers the
  * draft to write, or `null` to leave it as it is.
@@ -3151,7 +3151,7 @@ export function updateThreadDraft(
 
 /**
  * Hold a queued message whose send failed after the generation that sent it
- * was torn down (§7.4) — its turn retries past the teardown — where the user
+ * was torn down — its turn retries past the teardown — where the user
  * will see it: at the front of the thread's live generation's queue, held for
  * the user's action like any failed queued send — nothing queued behind it
  * went meanwhile: the queue waited for it (`beginQueuedSend`) — and with the
@@ -3187,7 +3187,7 @@ function holdQueuedMessageInThread(
 
 /**
  * Per thread, whether the last write of its queue to the tab's outbox reached
- * the storage (§7.4). A write that failed — the storage full — leaves the kept
+ * the storage. A write that failed — the storage full — leaves the kept
  * queue behind the thread's own, so a generation does not start from it as
  * if it were current (`seedQueueFrom`). Module-level, as the queue it
  * describes outlives every generation; forgotten with the page.
@@ -3195,7 +3195,7 @@ function holdQueuedMessageInThread(
 const keptQueueCurrent = new Map<string, boolean>();
 
 /**
- * Which queue a store generation starts from (§7.4): the page's kept queue —
+ * Which queue a store generation starts from: the page's kept queue —
  * the thread's queue as it last stood, a message held while no generation was
  * live included, which the retained snapshot (taken at the teardown) lacks —
  * unless its last write failed and a snapshot was retained: then the snapshot,

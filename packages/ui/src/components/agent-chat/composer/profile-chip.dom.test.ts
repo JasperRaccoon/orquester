@@ -1,5 +1,5 @@
 /**
- * The composer's Agent Profile chip in a DOM (agent profiles spec §5.3): it
+ * The composer's Agent Profile chip in a DOM: it
  * names the thread's profile (or Global), lists Global then the profiles,
  * disables one not ready for the chat's agent with the reason, switches
  * through `onChange`, and is closed while the thread is busy.

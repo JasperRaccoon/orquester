@@ -1,5 +1,5 @@
 /**
- * The launch dialog's pure logic (spec §10.2): suggestion ranking, env-row
+ * The launch dialog's pure logic: suggestion ranking, env-row
  * validation and request building. `LaunchAppDialog` holds the form state and
  * renders; everything that decides what gets sent lives here.
  */

@@ -7,7 +7,7 @@ test("only the published tab is active; every other mounted tab is not", () => {
   setActiveChatTab("a");
   assert.equal(isActiveChatTab("a"), true);
   // The regression this exists for: two hidden chat tabs must not both act on
-  // a window-level chord (Q2-1 sent a queued message on every thread, Q2-2
+  // a window-level chord (one sent a queued message on every thread, one
   // answered a question on every thread).
   assert.equal(isActiveChatTab("b"), false);
   assert.equal(isActiveChatTab("c"), false);
@@ -44,8 +44,8 @@ test("a tab releases the keyboard only while it still holds it", () => {
 });
 
 /*
- * The call site (V1 §10, item 8): the registry above only reports what it is
- * told, so Q2-1/Q2-2 are only really closed if the derivation feeding it is.
+ * The call site: the registry above only reports what it is
+ * told, so those bugs are only really closed if the derivation feeding it is.
  */
 
 const tabs = [

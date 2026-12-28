@@ -15,7 +15,7 @@ function failureMessage(cause: unknown, fallback: string): string {
 }
 
 /**
- * The actions on one image (design 2026-11-10 §9.1), on hover over it and in
+ * The actions on one image, on hover over it and in
  * the enlarged view: Copy image; Save to project… (a chat image, in a chat
  * with a project); Reveal in files (only for an image that is a file of this
  * project); Use as reference (a chat image of the chat being viewed, where

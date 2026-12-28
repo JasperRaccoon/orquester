@@ -1,5 +1,5 @@
 /**
- * The workflows store's gates (spec 2026-11-10 §6.4): what a loaded run, an
+ * The workflows store's gates: what a loaded run, an
  * update, the cross-project list and a decision bring, merged so nothing goes
  * backwards; a run that ends settles its gates; the list drops what is no
  * longer waiting; a decision drops the badges at once; a reconnect, or a

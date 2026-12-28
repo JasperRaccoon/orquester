@@ -526,7 +526,7 @@ const ProjectMain: React.FC<{ hidden: boolean }> = ({ hidden }) => {
                       <TerminalView session={tab.session} active={active} viewMode={viewMode} />
                     ) : tab.type === "agent-chat" ? (
                       // `active={show}`, not `active={active}`: in grid view every
-                      // visible cell keeps its thread stream open (§7.1 ties the
+                      // visible cell keeps its thread stream open (ties the
                       // stream to tab VISIBILITY), while a hidden tab drops it and
                       // repaints from the held snapshot when it comes back.
                       <AgentChatView

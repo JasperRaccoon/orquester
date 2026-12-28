@@ -131,10 +131,10 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
   /** The backend of the current connection attempt, and why a voxl desktop fell back to RFB. */
   const [stream, setStream] = useState<{ backend: DesktopVideoBackend; fallback: string | null } | null>(null);
   /**
-   * Consecutive voxl connections that closed before their `hello` or soon after it (spec R4.6,
-   * `voxlFailuresAfterClose`): kept across reconnects, so the third failure falls back to RFB;
-   * reset when a voxl connection streamed past that, the desktop's stream changes, or its stream
-   * becomes `ready`.
+   * Consecutive voxl connections that closed before their `hello` or soon
+   * after it (`voxlFailuresAfterClose`): kept across reconnects, so the
+   * third failure falls back to RFB; reset when a voxl connection streamed
+   * past that, the desktop's stream changes, or its stream becomes `ready`.
    */
   const voxlFailuresRef = useRef(0);
   const voxlUsable = voxlStreamUsable(desktop);
@@ -155,7 +155,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
   // ---- Touch -----------------------------------------------------------------
 
   // A touch device: a coarse pointer, or any touch seen on the view. The touch
-  // layer, key bar and View-menu options are for those only (spec R3.8).
+  // layer, key bar and View-menu options are for those only.
   const [touchSeen, setTouchSeen] = useState(false);
   const touch = coarse || touchSeen;
   const touchRef = useRef(touch);
@@ -171,7 +171,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
   const textSize: DesktopTextSize = touch ? (prefs.textSize ?? "fit") : "fit";
   const textSizeRef = useRef(textSize);
   textSizeRef.current = textSize;
-  // R2.3: while an agent works the desktop, no viewer changes its size.
+  // While an agent works the desktop, no viewer changes its size.
   const agentControls = desktop.control?.controller === "agent";
   const agentControlsRef = useRef(agentControls);
   agentControlsRef.current = agentControls;
@@ -538,7 +538,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     );
   };
   // Fullscreen covers the layout viewport; on touch devices it follows the
-  // visual one instead, so the soft keyboard never covers the desktop (R3.4).
+  // visual one instead, so the soft keyboard never covers the desktop.
   const viewportBox = useVisualViewportBox(fullscreen && touch);
 
   // An error'd desktop may be a host problem: show the install hint if any.
@@ -556,7 +556,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     return () => ctrl.abort();
   }, [desktop.status, api, desktop.box?.id, desktop.projectPath]);
 
-  // ---- Video backend (spec 2026-11-10 R4.1) ---------------------------------
+  // ---- Video backend ---------------------------------
 
   // The View menu's Video choice shows once the daemon knows about voxl (it reports `video`); Fast
   // is offered when this host's (or VM's) voxl works and this browser can decode it.
@@ -811,7 +811,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     api.desktopWindowAction(desktop.id, win.id, action).catch((err: unknown) => setActionError(errorText(err)));
   };
 
-  // ---- Agent handoff (spec 2026-11-10 §3) ----------------------------------
+  // ---- Agent handoff ----------------------------------
   const handoff = useDesktopHandoff({ root: rootRef, viewport: viewportRef, stage: stageRef }, desktop, conn === "connected");
   handoffInputRef.current = handoff.inputReachedDesktop;
 
@@ -938,7 +938,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
         ref={viewportRef}
         className={cn(
           "relative min-h-0 flex-1 overflow-hidden",
-          // R3.7: no page pan/zoom, selection or long-press callout on touch.
+          // No page pan/zoom, selection or long-press callout on touch.
           touch && "touch-none select-none [-webkit-touch-callout:none]"
         )}
       >

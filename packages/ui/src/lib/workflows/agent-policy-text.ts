@@ -1,6 +1,6 @@
 /**
- * The agent block's account policy and "Who would run now?" in words
- * (workflows spec §5.2): the one-line summaries the inspector shows on a
+ * The agent block's account policy and "Who would run now?" in words:
+ * the one-line summaries the inspector shows on a
  * collapsed chain card, and the daemon's selection decision — its reason and
  * every skip — as sentences with labels instead of ids.
  *

@@ -1,6 +1,6 @@
 /**
- * The command palette's "Search conversations" mode (design 2026-09-23 §C
- * "Search", "Client") — its pure half: entering the mode, what is sent,
+ * The command palette's "Search conversations" mode
+ * — its pure half: entering the mode, what is sent,
  * how a snippet's «marks» split, and what the list says when it has no rows.
  */
 

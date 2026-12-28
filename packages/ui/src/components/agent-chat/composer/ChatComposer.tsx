@@ -182,13 +182,13 @@ const PROMPT_GROW = "height 160ms cubic-bezier(0.16, 1, 0.3, 1)";
 const EFFORT_ARGUMENT = /^\/effort\s+(\S+)$/i;
 
 /**
- * §4.6.5(a) says `/effort <id>` "applies directly", and §4.6.7's trigger dies
+ * `/effort <id>` "applies directly", and the trigger dies
  * at the first space — so an argument can never reach the menu through
  * `detectComposerTrigger`. This is the narrow bridge between the two: when the
  * whole draft is `/effort <id>`, the menu stays open with a single row that
  * applies it. The submit path is untouched, so typing it and pressing Enter
- * with the menu closed still sends ordinary text, exactly as §4.6.5(a) says
- * for `/model` and `/effort`.
+ * with the menu closed still sends ordinary text, as for
+ * `/model` and `/effort`.
  */
 function effortArgumentFromDraft(text: string): string | null {
   return EFFORT_ARGUMENT.exec(text.trim())?.[1] ?? null;
@@ -213,7 +213,7 @@ function isApplePlatform(): boolean {
 export interface ChatComposerExtraProps {
   /**
    * `true` when the thread has something to compact — the `/compact` menu row
-   * is hidden until it does (§4.6.7). Defaults to `true` so a caller that has
+   * is hidden until it does. Defaults to `true` so a caller that has
    * not wired it cannot hide a command that would have worked.
    */
   threadHasContent?: boolean;
@@ -228,18 +228,18 @@ export interface ChatComposerExtraProps {
   /**
    * `false` while this tab is open but not the visible one. **Every global
    * keyboard listener gates on it** — `MainView` keeps hidden tabs mounted, so
-   * without it one chord acts on every open thread at once (Q2-1).
+   * without it one chord acts on every open thread at once.
    */
   active?: boolean;
   /**
-   * Leaves the subagent drill-in (§7.6) — passed exactly while one is open.
+   * Leaves the subagent drill-in — passed exactly while one is open.
    * Escape in the composer then goes back to the thread before it would stop
    * the turn, as it does everywhere else in the tab (`composerEscapeAction`);
    * the shell owns the drill-in, and this composer is its direct child.
    */
   onLeaveDrillIn?: (() => void) | undefined;
   /**
-   * The Agent Profile chip (agent profiles spec §5.3), drawn between the
+   * The Agent Profile chip, drawn between the
    * permission / plan controls and the account chip. Absent: no chip (a chat
    * whose agent no profile serves). Picking one calls `actions.setProfile`.
    */
@@ -260,7 +260,7 @@ export interface ChatComposerExtraProps {
 /**
  * The composer.
  *
- * **A `<textarea>`, not a rich-text editor** (§7.4, and the spec's "differs"
+ * **A `<textarea>`, not a rich-text editor** (and the spec's "differs"
  * note): T3's Tiptap document buys inline atom chips and costs three cursor
  * coordinate spaces. A textarea plus a token overlay buys `@` and `/` for a
  * fraction of that, at the cost of chips being plain text — which is exactly
@@ -274,7 +274,7 @@ export interface ChatComposerExtraProps {
  * Focus never leaves it: the banners dock above it, the token menu is a
  * `listbox` the textarea owns through `aria-activedescendant`, and every
  * popover returns focus here on close. It goes `inert` for exactly one
- * reason — while a revert is running (§7.5).
+ * reason — while a revert is running.
  *
  * *T3: `ChatView.tsx:9987-9998` (the overlay), `:5900-5917` (the republished
  * height), `ChatComposer.tsx:5880-5901` (`openControl`).*
@@ -361,7 +361,7 @@ function ChatComposerView({
   const storeDraftRef = React.useRef(storeDraft);
   storeDraftRef.current = storeDraft;
   /**
-   * The context records a persisted draft carried in (§4.1). The composer has
+   * The context records a persisted draft carried in. The composer has
    * no context UI, so they ride along untouched — loaded with the draft,
    * persisted with it, cleared with it — rather than being dropped on the
    * floor the moment a draft is picked up.
@@ -398,7 +398,7 @@ function ChatComposerView({
   const [notice, setNotice] = React.useState<string | null>(null);
   /**
    * A send from THIS thread is in flight — from this composer, or from one a
-   * project switch unmounted while the post kept retrying (§7.4). Read from
+   * project switch unmounted while the post kept retrying. Read from
    * the registry (`composer-sends.ts`), never held here: a flag in component
    * state started every new instance at `false`, and the user could send the
    * same message twice.
@@ -407,7 +407,7 @@ function ChatComposerView({
 
   /**
    * The CLI's double Escape — "press Esc twice to jump to a previous message"
-   * (§5.5) — counted on THIS composer's own sequence for the Escapes its
+   * — counted on THIS composer's own sequence for the Escapes its
    * textarea receives. The shell counts the ones landing outside the composer
    * on a sequence of its own (`resolveChatEscape`), so one Escape can never
    * advance both.
@@ -422,7 +422,7 @@ function ChatComposerView({
   caretRef.current = cursor;
 
   // ---------------------------------------------------------------------
-  // The draft is the store's (§7.1, §7.4)
+  // The draft is the store's
   // ---------------------------------------------------------------------
   // Each chat tab owns its composer: `MainView` mounts an `AgentChatView` per
   // tab, keyed by the tab id — the session id — and a tab switch only hides
@@ -536,7 +536,7 @@ function ChatComposerView({
   }, []);
 
   // ---------------------------------------------------------------------
-  // Height publishing (§7.4)
+  // Height publishing
   // ---------------------------------------------------------------------
   const resting =
     !focused &&
@@ -589,7 +589,7 @@ function ChatComposerView({
   }, [publishHeight]);
 
   // ---------------------------------------------------------------------
-  // The last plan-ready condition (§7.3): an empty attachment tray
+  // The last plan-ready condition: an empty attachment tray
   // ---------------------------------------------------------------------
   // The shell owns every other term of `shouldShowPlanFollowUpPrompt` and
   // hands over `null` when one fails. This one it cannot evaluate — the draft
@@ -644,7 +644,7 @@ function ChatComposerView({
   }, [collapsed, draft.text, shortViewport, keyboardOpen]);
 
   // ---------------------------------------------------------------------
-  // Draft insertion, shared with every other surface (§7.4)
+  // Draft insertion, shared with every other surface
   // ---------------------------------------------------------------------
   const focusAtEnd = React.useCallback(() => {
     const element = textareaRef.current;
@@ -658,7 +658,7 @@ function ChatComposerView({
   /**
    * Whether the composer already owns focus. An insert that is not the
    * composer's own input — any bridge insert, user event or not, and a finished
-   * upload's path — places the caret but never takes focus by itself (§7.4).
+   * upload's path — places the caret but never takes focus by itself.
    */
   const isTextareaFocused = React.useCallback(
     () => typeof document !== "undefined" && document.activeElement === textareaRef.current,
@@ -719,7 +719,7 @@ function ChatComposerView({
    * calls in one synchronous tick would otherwise all read the same pre-batch
    * text and the last write would win. `drainQueueToComposer` calls this once
    * per queued message in a loop, so a non-batch-safe version silently drops
-   * every returned message but the last — the exact data loss §7.4 forbids.
+   * every returned message but the last — a data loss.
    *
    * The caret comes from `caretRef` — synced from state on render, advanced
    * optimistically here — never from the closure: a call that lands late (a
@@ -793,7 +793,7 @@ function ChatComposerView({
     );
     // An image gets its `[Image #N]` at the caret, as the CLI does on paste,
     // so the text can name it. A file gets its absolute path — unless the text
-    // already names it, as a returned queued message's text does (§7.4).
+    // already names it, as a returned queued message's text does.
     const ordinal = imageOrdinal(draftRef.current.attachments, entry.key);
     const path = attachmentPathOf(ref);
     if (ordinal !== null) {
@@ -805,7 +805,7 @@ function ChatComposerView({
   }, [insertText, isTextareaFocused]);
 
   /**
-   * A message coming BACK into this draft (§7.4) — a queued message returned,
+   * A message coming BACK into this draft — a queued message returned,
    * the queue a Stop drained, a rewound message — through the bridge's
    * `returnMessage`: behind what the draft holds, its files staged as
    * returning chips (never refused for the count) and its `[Image #N]`
@@ -853,7 +853,7 @@ function ChatComposerView({
   );
 
   /**
-   * R8-m12: §7.8 suppresses autofocus **on mobile only** — "a keyboard on every
+   * Autofocus is suppressed **on mobile only** — "a keyboard on every
    * navigation is worse than a tap". On a desktop viewport opening a thread
    * should put the caret in the composer, which is what T3 does; without this
    * every desktop tab switch cost a click. Skipped while a request is docked,
@@ -867,7 +867,7 @@ function ChatComposerView({
   }, [sessionId, isMobile, active]);
 
   /**
-   * Put a send that did not go out back into the LIVE draft (§7.4): its text
+   * Put a send that did not go out back into the LIVE draft: its text
    * and chips ahead of anything typed or staged since (`draftAfterSend`), its
    * notice with them — when this composer shows `thread`, the one the send
    * left from. Its own send, or one a composer that no longer shows the thread
@@ -946,7 +946,7 @@ function ChatComposerView({
   // A LAYOUT effect, as the draft load and the draft scheduler are: the handle
   // names this composer's thread from the commit that loads that thread's
   // draft to the one that lets it go, so a failed send that settles in between
-  // finds the composer that shows its thread (§7.4) — never a stale handle,
+  // finds the composer that shows its thread — never a stale handle,
   // and never nothing while a composer that has just mounted already shows it.
   React.useLayoutEffect(
     () =>
@@ -981,7 +981,7 @@ function ChatComposerView({
   );
 
   // ---------------------------------------------------------------------
-  // Provider catalog, scoped to this thread's cwd (§4.6.4)
+  // Provider catalog, scoped to this thread's cwd
   // ---------------------------------------------------------------------
   const workspaceSnapshot = React.useMemo(
     () => provider?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === root),
@@ -989,7 +989,7 @@ function ChatComposerView({
   );
   /**
    * The per-cwd overlay wins, **per array and only when it is non-empty**
-   * (R2-1, defence in depth).
+   * (defence in depth).
    *
    * `??` alone falls back on `undefined` but not on `[]`, and an adapter whose
    * overlay carries skills but drops `slashCommands` (Claude's did) therefore
@@ -1003,7 +1003,7 @@ function ChatComposerView({
     : (provider?.slashCommands ?? []);
   const skills = workspaceSkills(provider, root);
   const models = provider?.models ?? [];
-  // Goals §8.5: where the host parses `/goal` (Codex) the menu advertises it;
+  // Where the host parses `/goal` (Codex) the menu advertises it;
   // a provider that parses its own lists it in the catalog above.
   const hostGoalCommand = provider?.capabilities?.goals?.command === "host";
   const selectedModel = resolveSelectedModel(models, modelSelection);
@@ -1024,7 +1024,7 @@ function ChatComposerView({
   );
 
   // ---------------------------------------------------------------------
-  // Trigger + menu (§4.6.7)
+  // Trigger + menu
   // ---------------------------------------------------------------------
   const effortArgument = reasoningDescriptor ? effortArgumentFromDraft(draft.text) : null;
   const trigger: ComposerTrigger | null = !focused
@@ -1124,9 +1124,9 @@ function ChatComposerView({
       setDraft((state) => ({ ...state, text: applied.text }));
       applyCaret(applied.cursor);
 
-      // §4.6.5(a): a host command never reaches the draft — the trigger is
+      // A host command never reaches the draft — the trigger is
       // erased above (its replacement is "") and the action happens here.
-      // Goals §8.5: the host `/goal` is the exception — the replacement above
+      // The host `/goal` is the exception — the replacement above
       // TYPED it, the host parses the sent text, and the caret already sits
       // after `/goal ` for the objective or subcommand: no action, nothing sent.
       const action = menuItemAction(item);
@@ -1227,7 +1227,7 @@ function ChatComposerView({
     [actions, insertText, isTextareaFocused]
   );
 
-  /** A reloaded or delivered image chip has no local `File`; its preview comes from §6.3's read-back. */
+  /** A reloaded or delivered image chip has no local `File`; its preview comes from the read-back. */
   const resolvePreview = React.useCallback(
     async (attachment: StagedAttachment): Promise<string | null> => {
       if (!attachment.ref) return null;
@@ -1353,7 +1353,7 @@ function ChatComposerView({
   );
 
   // ---------------------------------------------------------------------
-  // Send (§7.4)
+  // Send
   // ---------------------------------------------------------------------
   const uploadBlock = uploadsBlockSend(draft.attachments);
   const sendable = hasSendableContent({
@@ -1362,7 +1362,7 @@ function ChatComposerView({
     quoteCount: draft.quotes.length
   });
   // A restored draft can exceed the attachment limit. Keep every file
-  // and it is neither sent nor queued until the user removes enough (§7.4).
+  // and it is neither sent nor queued until the user removes enough.
   const countBlock = attachmentCountBlockSend(draft.attachments);
   // Told what the dock holds, a card never disables Send: a message over an
   // approval redirects the agent and one over a question answers it, and what
@@ -1498,8 +1498,8 @@ function ChatComposerView({
   );
 
   /**
-   * Send a message another surface hands over — a goal chip action (goals
-   * §8.2) — through THIS send path: the same guards, the thread's mode and
+   * Send a message another surface hands over — a goal chip action
+   * — through THIS send path: the same guards, the thread's mode and
    * model, the same `actions.sendTurn`, so it lands as the user's message and
    * reaches the host's `/turn`. The draft is left exactly as it is.
    *
@@ -1602,7 +1602,7 @@ function ChatComposerView({
   const submit = React.useCallback(
     (intent: "foreground" | "alternate") => {
       // The live registry, not this render's snapshot: a send another
-      // composer of this thread started is in flight too (§7.4).
+      // composer of this thread started is in flight too.
       if (reverting || isComposerSending(sessionId)) return;
       const text = draft.text;
       const quotes = draft.quotes;
@@ -1610,9 +1610,9 @@ function ChatComposerView({
       // the message is this one text, measured, queued and sent as a whole.
       const composed = composeQuotedPrompt(quotes, text);
 
-      // §4.6.5(a): `/plan` and `/default` are re-recognised on submit, but only
+      // `/plan` and `/default` are re-recognised on submit, but only
       // when the whole trimmed draft is that command and nothing is attached.
-      // §4.6.5(a): swallowed client-side ONLY where the toggle exists. On
+      // Swallowed client-side ONLY where the toggle exists. On
       // OpenCode/Grok the provider may dispatch `/plan` natively, so with the
       // toggle hidden the draft is ordinary text and goes to the wire. A draft
       // with quotes is a message about them, never a bare command.
@@ -1635,7 +1635,7 @@ function ChatComposerView({
         return;
       }
 
-      // R7-3: the plan is resolved BEFORE the emptiness guard, because an
+      // The plan is resolved BEFORE the emptiness guard, because an
       // empty draft is exactly the input "Implement" is defined on — the plan
       // supplies the text. Guarding first made the enabled Implement button a
       // silent no-op. Quotes count as the draft's text here: quoting part of
@@ -1657,9 +1657,9 @@ function ChatComposerView({
         return;
       }
 
-      // §4.6.5(c): Grok's `/always-approve` would desynchronise the host's
+      // Grok's `/always-approve` would desynchronise the host's
       // runtime mode. Refuse on the SEND path, not just in the menu — the user
-      // can type it by hand. (Absorbed from W11's slash-commands.logic.ts.)
+      // can type it by hand. (The same rule as the slash menu.)
       const blocked = blockedProviderCommandMessage(provider?.id, composed);
       if (blocked) {
         setNotice(blocked);
@@ -1668,10 +1668,10 @@ function ChatComposerView({
       const outgoing = plan?.text ?? composed.trim();
       const outgoingMode = plan?.interactionMode ?? interactionMode;
       // Implement resolves its prompt at send time through the store's read:
-      // as is when intact, read back whole when §5.6 cut it at 16 KiB. It sends
-      // nothing when the plan cannot be read, or when the whole prompt is over
-      // the bound the cut one passed below. A failed Implement never writes its
-      // prompt into the draft (`sendComposerTurn`).
+      // as is when intact, read back whole when the wire cap cut it at 16 KiB.
+      // It sends nothing when the plan cannot be read, or when the whole prompt
+      // is over the bound the cut one passed below. A failed Implement never
+      // writes its prompt into the draft (`sendComposerTurn`).
       const implementationText = implementationTextResolver({
         action: plan?.action ?? null,
         proposal: planFollowUp,
@@ -1723,7 +1723,7 @@ function ChatComposerView({
         intent,
         // A plan follow-up is the answer to a settled turn: never queued.
         isRunning: isTurnActive && plan === null,
-        // Nor is a `/goal …` the host applies itself (goals §5.1): it starts
+        // Nor is a `/goal …` the host applies itself: it starts
         // no turn, so holding it behind the running one only delays it.
         hostCommand: isHostGoalCommandText(outgoing, hostGoalCommand),
         // Nor a redirect: it answers the card the running turn waits on.
@@ -1734,7 +1734,7 @@ function ChatComposerView({
       setDraft(EMPTY_DRAFT);
       // The persisted draft is cleared NOW rather than on the debounce: a
       // reload between the send and the next window would otherwise resurrect
-      // a message that is already on its way (§7.4). From here the message is
+      // a message that is already on its way. From here the message is
       // the thread store's — sent or queued, it is kept in the tab's outbox
       // until it settles, and a reload finishes it from there
       // (`composer-outbox.ts`), never from the draft.
@@ -1880,8 +1880,8 @@ function ChatComposerView({
    * queued is indistinguishable from losing it.
    */
   const interrupt = React.useCallback(() => {
-    // The store's own `interrupt()` drains the queue back into the composer
-    // (§7.4), one `appendToDraft` per message, each routed through the bridge
+    // The store's own `interrupt()` drains the queue back into the composer,
+    // one `appendToDraft` per message, each routed through the bridge
     // into `insertText` above. This used to ALSO join the queue locally and
     // then call `drainQueueToComposer()` itself — two writers for one draft,
     // where the store's per-message writes landed a microtask later and
@@ -1892,7 +1892,7 @@ function ChatComposerView({
   }, [actions]);
 
   // ---------------------------------------------------------------------
-  // Esc Esc — the rewind picker (§5.5, the CLI's "jump to a previous message")
+  // Esc Esc — the rewind picker (the CLI's "jump to a previous message")
   // ---------------------------------------------------------------------
   /** The picker can act — the same gate its button renders with. */
   const rewindEnabled = rewindPickerEnabled({
@@ -1943,7 +1943,7 @@ function ChatComposerView({
   // ---------------------------------------------------------------------
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      // Q2-1: every open chat tab keeps this listener alive (MainView hides
+      // Every open chat tab keeps this listener alive (MainView hides
       // inactive tabs with a class, it does not unmount them), so without this
       // gate one chord fires on every thread at once.
       if (!isChatTabListenerActive(active, shellRef.current)) return;
@@ -1991,7 +1991,7 @@ function ChatComposerView({
        * Escape stopped the turn and closed the popover too.
        */
       if (shortcut.kind === "interrupt") {
-        // V1 §10.1: the shell registers a second window Escape listener. It
+        // The shell registers a second window Escape listener. It
         // owns everything OUTSIDE this composer shell; we own inside it, minus
         // the textarea (whose own handler gives the token menu first refusal).
         // `stopPropagation` cannot silence a sibling on the same node, so both
@@ -2232,7 +2232,7 @@ function ChatComposerView({
   return (
     <div
       ref={shellRef}
-      // The ONE reason the composer goes inert (§7.5).
+      // The ONE reason the composer goes inert.
       {...(reverting ? { inert: "" } : {})}
       data-agent-chat-composer-shell={sessionId}
       data-slot="composer-shell"

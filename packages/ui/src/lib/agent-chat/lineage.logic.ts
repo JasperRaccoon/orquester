@@ -1,5 +1,5 @@
 /**
- * Thread lineage in the client (spec 2026-10-14 §6): a chat tab's parent and
+ * Thread lineage in the client: a chat tab's parent and
  * children, read off the tab list the store already holds — every tab record
  * carries its `lineage`, so nothing here asks the daemon.
  *
@@ -11,7 +11,7 @@ import { isMessageStreaming, type MessageStreamingContext } from "@orquester/api
 
 /**
  * The chip's verb: what the child is to its parent. A chat another chat's agent opened
- * (`opened`, unified MCP §4.1) reads "Opened by" — it is not a fork: it starts empty, with that
+ * (`opened`) reads "Opened by" — it is not a fork: it starts empty, with that
  * chat's first message.
  */
 export function lineageVerb(lineage: Pick<ThreadLineage, "relation" | "sourceAgent">): string {

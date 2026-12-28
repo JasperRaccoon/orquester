@@ -19,7 +19,7 @@ import type {
 
 /**
  * The RFB stream client: noVNC 1.7 over the daemon's RFB relay socket
- * (`/ws-desktop/:id`, spec 2026-09-30 §7.2), behind `DesktopStreamClient`.
+ * (`/ws-desktop/:id`), behind `DesktopStreamClient`.
  *
  * It keeps the v1 viewer's behaviour: noVNC loads lazily, the relay's
  * ping/pong RTT adapts the video quality (`desktop-quality.ts`), the three view

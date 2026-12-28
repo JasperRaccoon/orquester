@@ -1,7 +1,7 @@
 /**
- * Settings → Machines (tailnet machines spec 2026-11-22 §4.1, §4.2, §6): the pure parts — the state
- * badge, which actions a machine offers, and the "Pair over SSH" form's validation. The daemon
- * decides and enforces every policy; these only choose what to show and what to send.
+ * Settings → Machines: the pure parts — the state badge, which actions a machine offers, and the
+ * "Pair over SSH" form's validation. The daemon decides and enforces every policy; these only
+ * choose what to show and what to send.
  */
 
 import type { MachineCapability, MachineSshOverrides, MachineState, MachineSummary, MachineVisibility, PairMachineOverSshRequest, WakeMachineResponse } from "@orquester/api";

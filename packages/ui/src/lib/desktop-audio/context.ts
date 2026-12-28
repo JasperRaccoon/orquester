@@ -1,4 +1,4 @@
-// The one app-wide AudioContext every desktop tab plays through (spec §8.2, §10.5). It is created
+// The one app-wide AudioContext every desktop tab plays through. It is created
 // or resumed only by `unlockDesktopAudio()` inside a user gesture, so a single "Enable sound" per
 // page load unlocks every desktop tab. `isDesktopAudioUnlocked()` is true while the context runs;
 // if the OS interrupts or suspends it, it is resumed when possible and the flag follows its state.

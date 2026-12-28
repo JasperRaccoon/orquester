@@ -1,5 +1,5 @@
 /**
- * The sheets a step opens on a phone (workflows spec §7.4): its ⋯ menu
+ * The sheets a step opens on a phone: its ⋯ menu
  * (settings, rename, duplicate, disable, connect, move, delete), a rename
  * field, and the pickers "Connect to…" (an output — when it has several —
  * then the block it should feed; a block that runs before it makes a loop)

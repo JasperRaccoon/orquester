@@ -1,5 +1,5 @@
 /**
- * The composer's Agent Profile chip (agent profiles spec §5.3), between the
+ * The composer's Agent Profile chip, between the
  * permission / plan controls and the account chip: the thread's profile icon
  * and name, or "Global". Its menu lists Global, a separator, then every
  * profile with its counts; a profile not ready for this chat's agent

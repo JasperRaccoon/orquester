@@ -1,5 +1,5 @@
 /**
- * The gate inspector's edits, as pure recipes (spec 2026-11-10 §6.1): a new
+ * The gate inspector's edits, as pure recipes: a new
  * choice with a fresh id, renaming a choice's id (the edges drawn from its
  * `choice:<id>` output and the timeout naming it follow), removing one (its
  * edges go with it), and the sections' one-line summaries.

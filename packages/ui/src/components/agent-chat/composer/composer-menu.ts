@@ -2,7 +2,7 @@
 // packages/shared/src/searchRanking.ts, packages/client-runtime/src/providerSkills.ts
 /**
  * The `/` and `$` menus: what is offered, in what order, and what each row
- * inserts (spec §4.6.7, §4.6.8).
+ * inserts.
  *
  * Everything here is pure — the component feeds it a snapshot and a trigger and
  * renders the rows it gets back. Three rules carry the design:
@@ -25,14 +25,14 @@ import type { ProviderSnapshot, Skill, SlashCommand } from "@orquester/api/agent
 // ---------------------------------------------------------------------------
 
 /**
- * §4.6.5(a) — the rows that never leave the browser. Selecting one erases the
+ * The rows that never leave the browser. Selecting one erases the
  * typed text and performs the action; it is never inserted into the draft.
  *
- * `/compact` is deliberately NOT here: §4.6.3 synthesises it into every
+ * `/compact` is deliberately NOT here: the host synthesises it into every
  * adapter's catalog, so it arrives as an ordinary provider command and is
  * gated by {@link compactCommandAvailable}.
  *
- * **`goal` is the one host row that is TYPED** (goals §8.5): where the host
+ * **`goal` is the one host row that is TYPED**: where the host
  * parses `/goal` (Codex, `capabilities.goals.command === "host"`) there is no
  * provider catalog row for it, so the host advertises it — but the host acts
  * on the SENT text, in `decide("turn")`, so picking it inserts `/goal ` and
@@ -56,7 +56,7 @@ export type ComposerMenuItem =
       label: string;
       description: string;
       command: HostComposerCommand;
-      /** The argument grammar, shown beside the label (goals §8.5's `/goal`). */
+      /** The argument grammar, shown beside the label (`/goal`). */
       hint?: string;
     }
   | { id: string; type: "provider-command"; label: string; description: string; command: SlashCommand }
@@ -69,7 +69,7 @@ export type SlashMenuItem = Extract<
 >;
 
 // ---------------------------------------------------------------------------
-// Skills (§4.6.8)
+// Skills
 // ---------------------------------------------------------------------------
 
 /**
@@ -97,7 +97,7 @@ function dedupeSkillsByName(skills: readonly Skill[]): Skill[] {
 }
 
 /**
- * The skills a thread works with (§4.6.4): its cwd's overlay where the
+ * The skills a thread works with: its cwd's overlay where the
  * overlay lists any, else the provider's machine-level catalogue. Per array
  * and only when non-empty — an overlay can carry skills and drop commands
  * (Claude's did), and an empty one is never a blank catalogue. One catalogue,
@@ -117,7 +117,7 @@ export function workspaceSkills(
 
 /**
  * The skill names a sent message's `$mentions` are re-chipped against
- * (§4.6.7, `ChatTimelineProps.skills`) — the thread's and a drill-in's alike —
+ * (`ChatTimelineProps.skills`) — the thread's and a drill-in's alike —
  * each once: every skill in the thread's catalogue ({@link workspaceSkills}),
  * enabled or not, user-invocable or not — wider than what the `$` menu offers.
  */
@@ -142,14 +142,14 @@ function skillsForSkillMenu(skills: readonly Skill[]): Skill[] {
 }
 
 /**
- * Drop any command whose name collides with a visible skill (§4.6.8) **or with
- * a host command** (§4.6.5(a)).
+ * Drop any command whose name collides with a visible skill **or with
+ * a host command**.
  *
  * The host collision is not hypothetical: the Codex and OpenCode snapshots
  * synthesise an `effort` entry, and `/effort` is client-only — picking the
  * provider row would insert the literal text `/effort ` and forward it to a
  * CLI that does not implement it. `/compact` is the one host command a
- * provider catalog legitimately carries (§4.6.3 synthesises it), and it is
+ * provider catalog legitimately carries (synthesised), and it is
  * deduped the same way: one row, which takes the host-native path rather than
  * being typed into the draft.
  */
@@ -165,12 +165,12 @@ function providerCommandsForSlashMenu(
   return commands.filter((command) => !taken.has(command.name.trim().toLowerCase()));
 }
 
-// Absorbed from W11's `lib/agent-chat/slash-commands.logic.ts`, which this
-// module replaces (fix-wave arbitration R2-5).
+// It replaces `lib/agent-chat/slash-commands.logic.ts`, which this
+// module replaces.
 /**
  * **Grok's `/always-approve` is refused** with a pointer at the permission
  * chip, because a provider-side permission change would desynchronise the
- * host's runtime mode (§4.6.5(c)).
+ * host's runtime mode.
  *
  * The daemon enforces it too; the composer checks first so the user gets the
  * pointer instead of a turn that fails after the message is already committed.
@@ -355,7 +355,7 @@ function tieBreakerFor(item: SlashMenuItem): string {
 }
 
 /**
- * §4.6.7: away from offset 0 provider commands are removed; host commands
+ * Away from offset 0 provider commands are removed; host commands
  * apply locally and skills insert a `$` mention the host dispatches from any
  * position, so both stay.
  *
@@ -367,7 +367,7 @@ function slashMenuItemsForPromptPosition(
 ): SlashMenuItem[] {
   if (isAtPromptStart) return [...items];
   // The typed host `/goal` is positioned like a provider command: the host
-  // recognises it only when it opens the message (goals §5.1), and anywhere
+  // recognises it only when it opens the message, and anywhere
   // else it would reach the model as text — the bug it exists to fix.
   return items.filter(
     (item) =>
@@ -427,11 +427,11 @@ function searchSkills(skills: readonly Skill[], query: string): Skill[] {
 export interface SlashMenuInput {
   slashCommands: readonly SlashCommand[];
   skills: readonly Skill[];
-  /** §4.6.7: `/plan` and `/default` only where the toggle is shown (§4.4). */
+  /** `/plan` and `/default` only where the toggle is shown. */
   showPlanModeToggle: boolean;
   /** `/effort` only when the selected model carries a reasoning descriptor. */
   hasEffortOption: boolean;
-  /** §4.6.7 precondition list for `/compact` — see {@link compactCommandAvailable}. */
+  /** Precondition list for `/compact` — see {@link compactCommandAvailable}. */
   compactAvailable: boolean;
   /** User setting, default on. `$` always lists skills regardless. */
   showSkillsInSlashMenu: boolean;
@@ -439,7 +439,7 @@ export interface SlashMenuInput {
   query: string;
   /**
    * The host parses `/goal` for this adapter (`capabilities.goals.command ===
-   * "host"`, Codex), so the host advertises it (goals §8.5). A provider that
+   * "host"`, Codex), so the host advertises it. A provider that
    * parses its own (Claude, Grok) lists it in its catalog, used unchanged.
    */
   hostGoalCommand?: boolean;
@@ -453,13 +453,13 @@ const HOST_COMMAND_DESCRIPTIONS: Record<HostComposerCommand, string> = {
   goal: "Set, check, pause, resume or clear a goal"
 };
 
-/** The argument grammar of the host-parsed `/goal` (goals §5.1, §8.5). */
+/** The argument grammar of the host-parsed `/goal`. */
 const HOST_COMMAND_HINTS: Partial<Record<HostComposerCommand, string>> = {
   goal: "<objective> | pause | resume | clear | edit <objective>"
 };
 
 /**
- * §4.6.7's `/compact` precondition, in full: the thread has something to
+ * The `/compact` precondition, in full: the thread has something to
  * compact, and the draft is otherwise empty — no text after the trigger, no
  * text before it, no attachments and no context chips — because the
  * host-native path discards all of that.
@@ -506,7 +506,7 @@ export function buildSlashMenuItems(input: SlashMenuInput): SlashMenuItem[] {
     input.slashCommands,
     visibleSkills,
     // `/effort` is client-only, so a synthesised provider row for it is a
-    // duplicate that would reach the CLI as literal text (R2-2). `/compact` is
+    // duplicate that would reach the CLI as literal text. `/compact` is
     // handled below: it stays a provider row, because the host-native path
     // recognises it from the sent text.
     hostCommands
@@ -549,7 +549,7 @@ export function buildSkillMenuItems(skills: readonly Skill[], query: string): Co
 }
 
 // ---------------------------------------------------------------------------
-// Insertion (§4.6.7)
+// Insertion
 // ---------------------------------------------------------------------------
 
 /**
@@ -560,7 +560,7 @@ export function buildSkillMenuItems(skills: readonly Skill[], query: string): Co
  *  - a path inserts the canonical path with a trailing space,
  *  - **a host command inserts nothing** — it erases the trigger and acts —
  *    except the host `/goal`, which the host reads off the sent text and so
- *    inserts `` `/goal ` `` for the user to finish (goals §8.5).
+ *    inserts `` `/goal ` `` for the user to finish.
  *
  * *T3: `ChatComposer.tsx:3597-3643`.*
  */
@@ -581,7 +581,7 @@ export function menuItemReplacement(item: ComposerMenuItem): string {
  * What picking a row DOES beyond the text {@link menuItemReplacement} puts in
  * the draft: the host command to perform, or `null` when the insertion is the
  * whole pick — every provider command, skill and path, and the host `/goal`,
- * which the host parses from the sent text (goals §8.5). No pick sends a
+ * which the host parses from the sent text. No pick sends a
  * message.
  */
 export function menuItemAction(

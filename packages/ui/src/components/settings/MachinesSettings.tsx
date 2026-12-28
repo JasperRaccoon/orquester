@@ -43,10 +43,10 @@ import {
 } from "./machines-settings.logic";
 
 /**
- * Settings → Machines (tailnet machines spec 2026-11-22 §4.1, §6): every machine on this server's
- * tailnet and every paired machine, with the owner's visibility and capability choices, Pair over
- * SSH, Wake and Remove. Discovery needs no plugin; pairing needs Ephemeral AI VMs. Live through
- * `machines.changed`; the daemon enforces every choice made here.
+ * Settings → Machines: every machine on this server's tailnet and every paired
+ * machine, with the owner's visibility and capability choices, Pair over SSH,
+ * Wake and Remove. Discovery needs no plugin; pairing needs Ephemeral AI VMs.
+ * Live through `machines.changed`; the daemon enforces every choice made here.
  */
 export const MachinesSettings: React.FC = () => {
   const openSettings = useAppStore((s) => s.openSettings);

@@ -13,7 +13,7 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), [tabin
 const SWIPE_MIN_PX = 48;
 
 /**
- * An image of the chat enlarged (design 2026-11-10 §9.1): the app's modal
+ * An image of the chat enlarged: the app's modal
  * (a portal over a dimmed backdrop; Escape, a click outside and Back close
  * it), the image as large as the window allows, its caption, the same
  * actions as on hover, and ←/→ through the other images of its row. Focus

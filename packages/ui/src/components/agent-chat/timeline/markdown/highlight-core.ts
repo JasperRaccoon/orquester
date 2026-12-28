@@ -1,5 +1,5 @@
 /**
- * Syntax highlighting for chat code blocks — Lezer, not Shiki (spec §7.3).
+ * Syntax highlighting for chat code blocks — Lezer, not Shiki.
  *
  * T3 forces Shiki onto its Oniguruma **WASM** engine, because the JS regex
  * engine can backtrack catastrophically and hang tokenisation. WASM is not an
@@ -168,7 +168,7 @@ export function plainLines(code: string): HighlightedLine[] {
 /**
  * Cuts a `[from, to)` styled run across line boundaries and appends it.
  *
- * Lines are the unit of DOM identity while a message streams (§7.3): appending
+ * Lines are the unit of DOM identity while a message streams: appending
  * a line must never rebuild the lines above it, or the browser re-parses and
  * re-styles thousands of unchanged token spans on every chunk — and the user's
  * text selection dies with them.

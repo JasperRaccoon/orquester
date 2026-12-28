@@ -11,10 +11,10 @@ import { Button, ConfirmDialog, Input } from "../ui";
 import { Badge, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
 
 /**
- * Settings → Server's tailnet part (tailnet machines spec 2026-11-22 §4.7): the daemon's
- * `https://<host>.ts.net:<port>` address with a copy button and a QR code, turning it on and off,
- * the one-time operator grant, problems with their fixes, and the dev-server previews shared on
- * the tailnet. Both transports: these are the owner's settings, not local-socket-only ones.
+ * Settings → Server's tailnet part: the daemon's `https://<host>.ts.net:<port>` address with a
+ * copy button and a QR code, turning it on and off, the one-time operator grant, problems with
+ * their fixes, and the dev-server previews shared on the tailnet. Both transports: these are the
+ * owner's settings, not local-socket-only ones.
  */
 
 /** `text` with its `backticked` parts as code (fixes name commands that way). */

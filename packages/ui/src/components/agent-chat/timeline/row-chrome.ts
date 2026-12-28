@@ -17,13 +17,13 @@ import { escapeRegExp } from "../../../lib/regexp";
  */
 export type RowGlyphName = WorkEntryIconName | "minimize-2" | "shuffle";
 
-/** The inline "the model you asked for was not the model that ran" notice (§7.3). */
+/** The inline "the model you asked for was not the model that ran" notice. */
 export function workEntryIsRerouteNotice(entry: WorkLogEntry): boolean {
   return entry.sourceActivityKind === "model.rerouted";
 }
 
 /**
- * The §3.4 account switch marker — "from here on, another identity".
+ * The account switch marker — "from here on, another identity".
  *
  * Like the reroute notice it is a statement about *this point in the
  * conversation* rather than an action the agent took, so it renders as an
@@ -38,12 +38,12 @@ export function workEntryIsStopCascade(entry: WorkLogEntry): boolean {
   return entry.sourceActivityKind === STOP_CASCADED_ACTIVITY_KIND && entry.stopCascade !== undefined;
 }
 
-/** A chat continued in another agent or account (thread lineage §6): where it came from. */
+/** A chat continued in another agent or account: where it came from. */
 export function workEntryIsContinuation(entry: WorkLogEntry): boolean {
   return entry.sourceActivityKind === "thread.forked" && entry.continuation !== undefined;
 }
 
-/** The Agent Profile switch marker (agent profiles §5.3): the same kind of statement. */
+/** The Agent Profile switch marker: the same kind of statement. */
 export function workEntryIsProfileChange(entry: WorkLogEntry): boolean {
   return entry.sourceActivityKind === PROFILE_CHANGED_ACTIVITY_KIND && entry.profileSwitch !== undefined;
 }
@@ -62,10 +62,10 @@ function nonEmpty(value: string | undefined): string | null {
  * Folds one tool call's lifecycle rows into the row that renders it.
  *
  * Two realities from the protocol captures make this necessary, and both are
- * keyed on `toolUseId` (`toolCallId` here), which §5.6 guarantees is stable
+ * keyed on `toolUseId` (`toolCallId` here), which guarantees is stable
  * across every update of one call:
  *
- *  - **Streamed command output arrives as its own rows.** W3 turns
+ *  - **Streamed command output arrives as its own rows.** Ingestion turns
  *    `content.delta {command_output|file_change_output}` into chunked, batched
  *    `tool.output` activities. They are the *inside* of a tool row, not twenty
  *    sibling rows: they are concatenated in arrival order and become the owning
@@ -184,13 +184,13 @@ export function joinLifecycleDetails<T extends WorkLogEntry>(entries: readonly T
 }
 
 // ---------------------------------------------------------------------------
-// §4.6.5(b) — a `/compact` submission is a marker, not a bubble
+// A `/compact` submission is a marker, not a bubble
 // ---------------------------------------------------------------------------
 
 /**
  * A user message that is the `/compact` command itself.
  *
- * §4.6.5(b): the submission is persisted **verbatim** and re-recognised by
+ * The submission is persisted **verbatim** and re-recognised by
  * string comparison at render time, so the timeline shows a compaction marker
  * rather than a literal `/compact` bubble. The orchestrator stores the raw
  * input, so `"  /COMPACT  "` reaches us untrimmed — hence trim + lowercase.
@@ -222,7 +222,7 @@ export function compactRequestLabel(message: { sentBy?: unknown }): string {
 }
 
 // ---------------------------------------------------------------------------
-// §4.6.7 — `$skill` mentions are re-chipped from the stored text
+// `$skill` mentions are re-chipped from the stored text
 // ---------------------------------------------------------------------------
 
 /** One run of a user message: plain text, or a recognised skill mention. */
@@ -233,7 +233,7 @@ export interface MessageTextRun {
 }
 
 /**
- * Splits a message into text and skill-mention runs, for re-chipping (§4.6.7).
+ * Splits a message into text and skill-mention runs, for re-chipping.
  *
  * **What counts as a mention is decided entirely by the one `$skill`
  * tokeniser** ({@link skillMentionsInText}, `lib/agent-chat/skill-mentions.ts`),

@@ -1,10 +1,10 @@
 /**
- * One block on the canvas (workflows spec §7.2), one anatomy for all of them:
+ * One block on the canvas, one anatomy for all of them:
  *
  *     [glyph]  Name                 [state]
  *              what it does
  *              (a run: how it went)
- *                      a branch's name  o   one row per output, when it branches
+ *                      a branch's name o   one row per output, when it branches
  *
  * The state slot holds one thing: the run's status, else the validator's
  * count, else "Off", else a pin. The border repeats that state; the outline
@@ -35,7 +35,7 @@ import { blockAt, HANDLE_HIT, HANDLE_TOP, useCanvasActions, type BlockNodeData }
 
 export type BlockFlowNode = Node<BlockNodeData, "block">;
 
-/** A gate choice's colour as a handle's paint (spec 2026-11-10 §6.1). */
+/** A gate choice's colour as a handle's paint. */
 const CHOICE_TONE: Partial<Record<WorkflowGateChoiceColor, { dot: string; text: string }>> = {
   primary: { dot: "var(--accent)", text: "text-accent" },
   success: { dot: "var(--sem-ok-400)", text: "text-ok" },
@@ -209,7 +209,7 @@ function RunLine({ overlay, asks }: { overlay: OverlayNodeState; asks: boolean }
   const view = asks ? ASKS_VIEW : STATUS_VIEW[overlay.status];
   const bits: string[] = [];
   if (overlay.durationMs !== undefined) bits.push(formatDuration(overlay.durationMs) || "0s");
-  // A loop ran it again (spec 2026-11-10 §7.4): which pass this is.
+  // A loop ran it again: which pass this is.
   if (overlay.pass !== undefined && (overlay.passCount ?? 1) > 1) bits.push(`pass ${overlay.pass}`);
   if (overlay.attempt > 1) bits.push(`attempt ${overlay.attempt}`);
   if (overlay.accountLabel) bits.push(overlay.accountLabel);
@@ -224,7 +224,7 @@ function RunLine({ overlay, asks }: { overlay: OverlayNodeState; asks: boolean }
   );
 }
 
-/** What a running agent has reported so far (spec 2026-11-10 §5); once it finishes, its output row says it. */
+/** What a running agent has reported so far; once it finishes, its output row says it. */
 function ReportedOutcome({ label }: { label: string }): React.ReactElement {
   const text = `Reported so far: ${label}`;
   return (

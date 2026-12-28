@@ -366,7 +366,7 @@ const OVERVIEW_LIMIT = 10;
 export const ProjectOverview: React.FC<{ projectPath: string }> = ({ projectPath }) => {
   const registry = useRegistry();
   const box = useProjectBox(projectPath);
-  // Agent tabs are chat only (§1), so this lists exactly the installed
+  // Agent tabs are chat only, so this lists exactly the installed
   // entries an adapter can drive — a detect-only row has no launch path left.
   const agents = registry.agents.filter((a) =>
     a.enabled && canOpenChat(a.id) && !(box && a.chat?.adapter === "antigravity")

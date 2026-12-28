@@ -1,5 +1,5 @@
 /**
- * The secret-files project bar and compare modal in a DOM (spec §7): the bar
+ * The secret-files project bar and compare modal in a DOM: the bar
  * shows the open project's drift with the compare summary, Push asks first
  * naming the clones it overwrites, a dismissal holds until something changes
  * (a further edit included), Push / Reset send the content tokens shown and a

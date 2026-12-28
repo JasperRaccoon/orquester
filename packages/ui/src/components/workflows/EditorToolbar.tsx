@@ -1,5 +1,5 @@
 /**
- * The editor tab's toolbar (workflows spec §7.2). On the left what this is:
+ * The editor tab's toolbar. On the left what this is:
  * the workflow's name (renamed in place) and whether it is saved. On the right
  * what to do with it, from the canvas outwards: undo/redo and Tidy up, the
  * Editor | Runs switch, Settings, the enabled switch (refused while it has

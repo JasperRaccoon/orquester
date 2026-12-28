@@ -1,5 +1,5 @@
 /**
- * Settings → Plugins → GPT Image (spec §8): which Codex account makes the images, where they are
+ * Settings → Plugins → GPT Image: which Codex account makes the images, where they are
  * saved besides the chat, and the active account's Codex quota. The settings are read and saved
  * with `gptImageRoutes.settings` whether or not the plugin is on, so they can be set before turning
  * it on; the quota is the usage the app already holds (the `usage` snapshot the daemon pushes on its

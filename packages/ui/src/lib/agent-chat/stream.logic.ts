@@ -1,5 +1,5 @@
 /**
- * Agent chat — the pure parts of the §6.3 stream client.
+ * Agent chat — the pure parts of the stream client.
  *
  * No React, no transport: line framing, frame validation, the reconnect
  * schedule and the resume-vs-resync decision live here so they can be tested
@@ -7,7 +7,7 @@
  *
  * Ported from T3 Code (MIT): `packages/client-runtime/src/state/threads.ts`
  * (the cursor rules) — the NDJSON framing itself is ours, because T3 rides an
- * Effect-RPC WebSocket and we ride a chunked HTTP body (§6).
+ * Effect-RPC WebSocket and we ride a chunked HTTP body.
  */
 
 import {
@@ -23,8 +23,8 @@ import { backoffDelayMs } from "../connection/backoff";
 /**
  * Incremental NDJSON line splitter.
  *
- * The daemon writes `\n`-terminated JSON plus bare `:hb` comment lines
- * (§6.3), and a chunk boundary can land anywhere — including inside a
+ * The daemon writes `\n`-terminated JSON plus bare `:hb` comment lines,
+ * and a chunk boundary can land anywhere — including inside a
  * multi-byte character, which is why the caller decodes with
  * `{ stream: true }` before pushing text in here.
  */
@@ -84,13 +84,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  *
  * Deliberately structural rather than schema-driven: a newer host may add
  * fields to a `DomainEvent`, and an older client must still apply the arms it
- * knows (§5.1's rollback boundary). We check only what the reducer indexes on.
+ * knows (rollback boundary). We check only what the reducer indexes on.
  */
 export function parseStreamLine(line: string): StreamLine {
   if (line.length === 0 || line.trim().length === 0) {
     return { kind: "blank" };
   }
-  // A comment line is anything starting with `:` — `:hb` today (§6.3).
+  // A comment line is anything starting with `:` — `:hb` today.
   if (line.startsWith(":")) {
     return { kind: "heartbeat" };
   }
@@ -266,13 +266,13 @@ export function wakeStaleAfterMs(liveness: StreamLiveness): number {
 }
 
 // ---------------------------------------------------------------------------
-// Cursor rules (§6.3, §6.6)
+// Cursor rules
 // ---------------------------------------------------------------------------
 
 /**
  * What a reconnect should ask for.
  *
- * A **changed `hostInstanceId` is a resync, not a resume** (§6.3, §8): the new
+ * A **changed `hostInstanceId` is a resync, not a resume**: the new
  * host's sequence space is its own, so resuming by our cursor could silently
  * skip or replay. `after: undefined` makes the host send a snapshot.
  */

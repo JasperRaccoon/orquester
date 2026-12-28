@@ -54,7 +54,7 @@ export const ProjectRow: React.FC<{
   onOpen: () => void;
   onMenu?: (at: { x: number; y: number }) => void;
 }> = ({ project, active, tempMarker, grouped = false, onOpen, onMenu }) => {
-  // Secret files (spec §7): a key badge only while one of its files needs attention.
+  // Secret files: a key badge only while one of its files needs attention.
   const secretsOn = useSecretFilesEnabled();
   const secrets = useProjectSecretFiles(secretsOn ? project.path : undefined);
   const secretBadge = projectSecretBadge(secretsOn, secrets?.clone);
@@ -163,7 +163,7 @@ export const WorkspaceProjects: React.FC<{
     activePath: currentProject?.path ?? null
   });
 
-  // §5.10: a workflow run's temporary project carries a small marker. The
+  // A workflow run's temporary project carries a small marker. The
   // workflows store is the evidence; it is asked for only when a project's
   // name looks like one and nothing loaded the workflows yet.
   const api = useApi();
@@ -191,7 +191,7 @@ export const WorkspaceProjects: React.FC<{
     />
   );
 
-  // boxes: the open menu's and the pending delete's box (§8.11): a failed destroy offers
+  // boxes: the open menu's and the pending delete's box: a failed destroy offers
   // "Retry destroy" (the same as Delete), and the confirmation says the VM goes too.
   const menuBox = boxProjectMenu(useProjectBox(menu?.project.path, menu?.project.box)?.info);
   const deleteBox = boxProjectMenu(useProjectBox(pendingDelete?.path, pendingDelete?.box)?.info);
@@ -401,7 +401,7 @@ export const WorkspaceProjects: React.FC<{
           const project = pendingDelete;
           setPendingDelete(null);
           if (project?.box) {
-            // boxes: a refused destroy leaves the project in "Destroy failed" (§8.11): say why,
+            // boxes: a refused destroy leaves the project in "Destroy failed": say why,
             // and re-read the list so the row shows it.
             void deleteProject(project).catch((error: unknown) => {
               setNotice({

@@ -7,7 +7,7 @@ goalSummaryMarker,
 isGoalHeldForUpdate
 } from "./goal.logic";
 
-describe("goalSummaryMarker — the tab marker, off `SessionSummary.goal` (goals §8.3)", () => {
+describe("goalSummaryMarker — the tab marker, off `SessionSummary.goal`", () => {
 
   it("draws nothing for no goal or a finished one", () => {
     assert.equal(goalSummaryMarker(null), null);
@@ -43,7 +43,7 @@ describe("final wave (5): an objective in an accessible name is capped at 200 ch
   });
 });
 
-describe("isGoalHeldForUpdate — a deploy HELD the goal between two of its turns (goals §5.7)", () => {
+describe("isGoalHeldForUpdate — a deploy HELD the goal between two of its turns", () => {
   const paused = { status: "paused" } as const;
   const active = { status: "active" } as const;
   /** `SessionSummary.goal` as the host sends it. */

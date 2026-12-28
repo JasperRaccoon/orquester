@@ -76,7 +76,7 @@ function tempProjectsSnapshot(): WorkflowTempProjects {
   return value;
 }
 
-/** The temporary projects of the runs this client knows (the sidebar's marker, §5.10). */
+/** The temporary projects of the runs this client knows (the sidebar's marker). */
 export function useWorkflowTempProjects(): WorkflowTempProjects {
   return useSyncExternalStore(workflowsStore.subscribe, tempProjectsSnapshot, tempProjectsSnapshot);
 }

@@ -11,11 +11,11 @@ async function loadPage(): Promise<void> {
 beforeEach(loadPage);
 afterEach(async () => { await page.dispose(); });
 /**
- * The thread store's indexed history (design 2026-09-23 §C "History page",
- * "Client"): paging older turns in above the window, resetting on a new
- * snapshot, revealing a turn for the command palette's search hit — and the
- * bridge that keeps the pages joined to a window that keeps evicting (fold
- * performance, "Client — the history bridge"), with its cap.
+ * The thread store's indexed history: paging older turns in above the
+ * window, resetting on a new snapshot, revealing a turn for the command
+ * palette's search hit — and the bridge that keeps the pages joined to a
+ * window that keeps evicting (fold performance, "Client — the history
+ * bridge"), with its cap.
  *
  * `history.logic.test.ts` owns the pure rules; this file owns the wiring —
  * which request goes out, when, and what the slice and the rows look like
@@ -744,10 +744,10 @@ describe("retention", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The history bridge (design 2026-09-23 fold performance, "Client — the
-// history bridge"). Every drop below comes from the REAL fold the store
-// applies, and is read back from the fold state — never assumed: retention
-// trims one row at a time at its exact limits, or a whole batch once a class
+// The history bridge. Every drop below comes from the REAL
+// fold the store applies, and is read back from the fold
+// state — never assumed: retention trims one row at a time
+// at its exact limits, or a whole batch once a class
 // outgrows its slack, and every test holds under either.
 // ---------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 /**
- * The command palette's "Search conversations" mode — the pure half (design
- * 2026-09-23 "thread index and lazy boot", §C "Search" and "Client").
+ * The command palette's "Search
+ * conversations" mode — the pure half.
  *
  * The palette searches every indexed chat thread on the host
  * (`GET /api/agent/search`, full text, ranked by the host) and a hit opens

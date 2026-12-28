@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { nodeSummary, PALETTE_GROUPS } from "./catalog-ui.ts";
 import { node } from "./testing.ts";
 
-describe("the gate block in the editor (spec 2026-11-10 §6.1)", () => {
+describe("the gate block in the editor", () => {
   it("is in the palette's Flow group", () => {
     assert.ok(PALETTE_GROUPS.find((group) => group.id === "flow")?.types.includes("gate"));
   });
@@ -21,7 +21,7 @@ describe("the gate block in the editor (spec 2026-11-10 §6.1)", () => {
   });
 });
 
-describe("the manual trigger in the editor (spec 2026-11-10 §4)", () => {
+describe("the manual trigger in the editor", () => {
   it("a manual trigger's line names its typed inputs, else says whether it has an example", () => {
     assert.equal(nodeSummary(node("t", "trigger.manual")), "Run now");
     assert.equal(nodeSummary(node("t", "trigger.manual", { inputExample: "{}" })), "Run now · with input");

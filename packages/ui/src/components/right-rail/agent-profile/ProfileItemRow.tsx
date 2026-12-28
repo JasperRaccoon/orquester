@@ -9,7 +9,7 @@
  * row — with a Trust button where the agent offers one, and Copy path where
  * the fix is in a file; an inherited row names its owner in the badge and
  * offers "Manage in …" in the menu. An MCP server that reaches this Orquester's own `/mcp` carries a red "Disabled
- * inside Orquester chats" line (unified MCP design §12.1).
+ * inside Orquester chats" line.
  *
  * The row never shifts: the switch and the menu keep fixed widths (the menu's
  * place is held when it has nothing to offer), the badge shrinks before the

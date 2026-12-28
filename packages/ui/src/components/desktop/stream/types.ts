@@ -1,5 +1,5 @@
-// The seam between DesktopView and whatever renders a desktop's video and carries its input
-// (spec 2026-11-10 §4.1): `rfb-client.ts` (noVNC) and `voxl-client.ts` (voxl H.264) implement it.
+// The seam between DesktopView and whatever renders a desktop's video and carries its input:
+// `rfb-client.ts` (noVNC) and `voxl-client.ts` (voxl H.264) implement it.
 // Coordinates are display pixels; keys are X keysyms.
 
 import type { DesktopSize, DesktopVideoBackend } from "@orquester/api";

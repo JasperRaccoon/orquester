@@ -200,7 +200,7 @@ const SECTIONS: SectionDef[] = [
     render: () => <AgentAccountsSettings />
   },
   {
-    // Agent profiles spec §5.4: the per-agent global config editor, moved here from the rail.
+    // The per-agent global config editor, moved here from the rail.
     id: "agent-config",
     group: "agents",
     label: "Agent config",
@@ -214,7 +214,7 @@ const SECTIONS: SectionDef[] = [
     render: () => <AgentConfigSettings />
   },
   {
-    // Unified MCP §7.6.
+    // Unified MCP: per-tool rules.
     id: "agent-tools",
     group: "agents",
     label: "Agent tools",
@@ -296,7 +296,7 @@ const SECTIONS: SectionDef[] = [
     render: () => <SecuritySettings />
   },
   {
-    // Tailnet machines (spec 2026-11-22 §4.1, §6): a core section — discovery needs no plugin.
+    // Tailnet machines: a core section — discovery needs no plugin.
     id: "machines",
     group: "server",
     label: "Machines",
@@ -306,7 +306,7 @@ const SECTIONS: SectionDef[] = [
     render: () => <MachinesSettings />
   },
   {
-    // Device simulators plugin (devices spec §10.5).
+    // Device simulators plugin.
     id: "devices",
     group: "server",
     label: "Devices",
@@ -585,7 +585,7 @@ export const SettingsModal: React.FC = () => {
   // are refreshed on open in case another client changed them.
   //
   // A caller may deep-link a section — the agent-auth toast opens Accounts
-  // (§7.7) — so an opening modal honours the request. The name is validated
+  // — so an opening modal honours the request. The name is validated
   // against the real list: it arrives as a plain string so the store stays
   // free of this module's union.
   useEffect(() => {

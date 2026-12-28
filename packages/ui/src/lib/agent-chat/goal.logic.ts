@@ -1,18 +1,18 @@
 /**
- * Agent chat — the goal's client-side readings (goals §8, `docs/superpowers/
- * specs/2026-09-24-agent-goals-design.md`).
+ * Agent chat — the goal's
+ * client-side readings.
  *
- * The goal is the PROVIDER's (goals §1): the fold keeps the last `goal.updated`
+ * The goal is the PROVIDER's: the fold keeps the last `goal.updated`
  * row as the thread's goal, and the slice hands it to the status-line chip
  * (`components/agent-chat/status/goal-chip.ts`, which reads the fold's goal
  * directly). What lives here is every other surface: the timeline's marker
- * rows (§8.4) and the tab marker (§8.3) — and the one reading the chip and
- * the tab marker share, a goal a deploy HELD (§5.7).
+ * rows and the tab marker — and the one reading the chip and
+ * the tab marker share, a goal a deploy HELD.
  *
  * Nothing reaches typed code raw. A row's payload goes through the shared
  * `parseGoalUpdatedPayload`, and a summary's `goal` is validated field-wise,
  * because both come off the wire from a host that may be older or newer than
- * this client (goals §9) — a goal row that does not parse is a generic row,
+ * this client — a goal row that does not parse is a generic row,
  * and a summary goal that does not validate draws nothing.
  *
  * No React import.
@@ -34,7 +34,7 @@ import {
 import type { WorkLogEntry } from "./contracts";
 
 // ---------------------------------------------------------------------------
-// Timeline rows (§8.4)
+// Timeline rows
 // ---------------------------------------------------------------------------
 
 const parsedUpdates = new WeakMap<ThreadActivityItem, GoalUpdatedPayload | null>();
@@ -59,11 +59,11 @@ export function goalUpdateOf(activity: ThreadActivityItem): GoalUpdatedPayload |
 }
 
 /**
- * `progress` never becomes a row (goals §8.4): it is the goal's heartbeat,
+ * `progress` never becomes a row: it is the goal's heartbeat,
  * which keeps the chip current and says nothing a reader of the conversation
  * needs. A row this client cannot read is never hidden — it renders as the
  * generic row, with its summary, exactly as an older client renders every
- * goal row (goals §9).
+ * goal row.
  */
 export function isHiddenGoalActivity(activity: ThreadActivityItem): boolean {
   const update = goalUpdateOf(activity);
@@ -112,7 +112,7 @@ export function clipGoalText(text: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// A goal held for an Orquester update (§5.7)
+// A goal held for an Orquester update
 // ---------------------------------------------------------------------------
 
 /**
@@ -136,7 +136,7 @@ export interface GoalHoldInput {
 }
 
 /**
- * Goals §5.7: the goal is HELD for an Orquester update. A deploy's drain
+ * The goal is HELD for an Orquester update. A deploy's drain
  * paused a continuing Codex goal between two of its turns, and the next agent
  * host sets it going again by itself — so the fold reads `paused`, as if the
  * user had paused it, while the host keeps reporting the goal CONTINUING and
@@ -178,14 +178,14 @@ export function isGoalHeldForUpdate(input: GoalHoldInput): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// The tab marker (§8.3)
+// The tab marker
 // ---------------------------------------------------------------------------
 
 const GOAL_STATUSES: ReadonlySet<string> = new Set(AGENT_GOAL_STATUSES);
 
 export interface GoalSummaryMarker {
   /**
-   * `info` while the goal is active — or held for an Orquester update (§5.7),
+   * `info` while the goal is active — or held for an Orquester update,
    * which goes on by itself — and `warn` once it has stopped short.
    */
   tone: "info" | "warn";
@@ -204,8 +204,8 @@ export interface GoalSummaryMarker {
  * objective that is not a non-empty string or a status outside the enum draws
  * nothing. Only an unfinished goal draws — the host sends only those, and a
  * finished one reaching a tab would claim work that is over. `continuing` is
- * read for one thing only, a goal held for an Orquester update (§5.7,
- * {@link isGoalHeldForUpdate}, the summary being the only goal a tab has):
+ * read for one thing only, a goal held for an Orquester update
+ * ({@link isGoalHeldForUpdate}, the summary being the only goal a tab has):
  * `paused` and continuing is the host's own reading of a hold, whose dot says
  * working — a warn target beside it would call the deploy's pause the user's.
  * An older host omits `continuing`, and its paused goal reads as a pause.

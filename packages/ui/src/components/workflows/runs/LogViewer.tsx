@@ -1,5 +1,5 @@
 /**
- * A code or shell block's log (spec §7.3): stdout / stderr, read window by
+ * A code or shell block's log: stdout / stderr, read window by
  * window (`GET …/nodes/:nodeId/log?stream=&offset=`) to its end and polled
  * while the block runs (only while on screen), ANSI stripped, the DOM capped
  * at `LOG_MAX_LINES` lines (the dropped count is said above the log) with the

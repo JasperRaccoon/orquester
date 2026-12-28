@@ -1,8 +1,8 @@
 /**
- * The drill-in's per-agent memory (§7.6).
+ * The drill-in's per-agent memory.
  *
  * The thread's own timeline remembers its disclosures, reading position and
- * follow in the store and the §7.2 LRU; a drill-in must never write that LRU —
+ * follow in the store and the LRU; a drill-in must never write that LRU —
  * it reuses the parent's slice, and a child's position is not the thread's
  * (`ChatTimeline` refuses the write). It forgot everything instead: Back, an
  * auto-return and A → B all reopened an agent at its end with every group

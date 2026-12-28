@@ -1,5 +1,5 @@
 /**
- * A gate's decision card (spec 2026-11-10 §6.4), the one every surface shows —
+ * A gate's decision card, the one every surface shows —
  * the gate's block on the run canvas, the block's run details, the workflow's
  * rail row and a phone's bottom sheet: the question, its details (Markdown;
  * folded where the card shares a narrow list), one row per choice in its

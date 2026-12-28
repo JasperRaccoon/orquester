@@ -1,5 +1,5 @@
 /**
- * The Connection card (spec §6): how boxes reach this daemon — its public
+ * The Connection card: how boxes reach this daemon — its public
  * HTTPS address, or Tailscale (an API token or an OAuth client, and the
  * daemon's tailnet address). The form edits a draft; Save sends only what
  * changed, and secrets only when typed (they are write-only).

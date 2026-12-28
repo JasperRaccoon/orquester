@@ -1,7 +1,7 @@
 import type { DesktopVncControlMessage } from "@orquester/api";
 
 /**
- * The RFB relay socket for a desktop viewer (spec §7.2).
+ * The RFB relay socket for a desktop viewer.
  *
  * `/ws-desktop/:id` carries RFB bytes in binary frames and a small control side
  * channel in text frames: the client sends `{type:"ping", t}` every 2 s and the
@@ -11,7 +11,7 @@ import type { DesktopVncControlMessage } from "@orquester/api";
  *
  * - binary frames are handed to noVNC's `onmessage` unchanged;
  * - text frames are consumed here; a pong yields an RTT sample (the congestion
- *   signal for adaptive quality, §11.2);
+ *   signal for adaptive quality);
  * - no frame at all for 20 seconds (pongs arrive every 2 s even on an idle
  *   display) closes the socket, so a dead link turns into a reconnect.
  *

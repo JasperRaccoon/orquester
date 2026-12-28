@@ -1,6 +1,6 @@
-// The entry panel's pure parts (retrieval spec, "Entry panel and citations (U2)"): the similar
-// entries and their reason chips, the possible-duplicate merge, the long-body cut for the Markdown
-// view, and what the panel remembers for the session ("Plain text", "Keep both"). No React.
+// The entry panel's pure parts: the similar entries and their reason chips, the possible-duplicate
+// merge, the long-body cut for the Markdown view, and what the panel remembers for the session
+// ("Plain text", "Keep both"). No React.
 
 import {
   knowledgeMergeKeep,
@@ -121,7 +121,7 @@ export interface Disagreement {
 }
 
 /**
- * The "Disagrees with" section (phase 2 spec, "Contradictions"): the entry's `disagreements` (every
+ * The "Disagrees with" section: the entry's `disagreements` (every
  * entry it disagrees with, beyond the similar list's cap), or from an older daemon the similar
  * entries carrying a `contradicts` reason; each once and never the entry itself, in the daemon's order.
  */
@@ -162,7 +162,7 @@ export function clusterText(cluster: { label: string | null; size: number }): st
 }
 
 // ---------------------------------------------------------------------------
-// Concept merges (phase 2 spec, "Concept merges")
+// Concept merges
 // ---------------------------------------------------------------------------
 
 /**

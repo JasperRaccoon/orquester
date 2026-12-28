@@ -1,5 +1,5 @@
 /**
- * Desktops — this client's recent agent actions per desktop (spec 2026-11-10 §3.2–§3.3): a ring of
+ * Desktops — this client's recent agent actions per desktop: a ring of
  * the last 50 entries for the agent overlay and the Activity popover, with the badge's unseen count.
  *
  * Fed by `desktop.action` events (the app store's `applyEvent` routes them here) and by the daemon's

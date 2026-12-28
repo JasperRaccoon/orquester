@@ -1,5 +1,5 @@
 /**
- * Devices — "Show the device when an agent opens one" (spec §10.2), as a pure reducer.
+ * Devices — "Show the device when an agent opens one", as a pure reducer.
  *
  * - The first lease list a connection loads is the **baseline**: nothing in it opens the panel
  *   (a reload never reopens a device, as t3code's `useAgentOpenedPreviews`).

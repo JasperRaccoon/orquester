@@ -173,7 +173,7 @@ export function knowledgeCountsText(status: Pick<KnowledgeStatus, "entries" | "c
 }
 
 /**
- * The automatic re-linking (phase 2 spec): "Re-linking 37/126" and its tooltip while entries are
+ * The automatic re-linking: "Re-linking 37/126" and its tooltip while entries are
  * left to re-link, else null (nothing left, or an older daemon).
  */
 export function relinkView(relink: KnowledgeStatus["relink"]): { label: string; detail: string } | null {
@@ -340,7 +340,7 @@ export function deleteCollectionMessage(collection: Pick<KnowledgeCollectionView
 }
 
 // ---------------------------------------------------------------------------
-// Graphs (multiple graphs spec, "Knowledge tab")
+// Graphs
 // ---------------------------------------------------------------------------
 
 export interface GraphForm {
@@ -400,7 +400,7 @@ export function importedGraphText(imported: ImportKnowledgeGraphResponse["import
 }
 
 // ---------------------------------------------------------------------------
-// Updating a copy from a graph file (update-from-file spec, "What the user sees")
+// Updating a copy from a graph file
 // ---------------------------------------------------------------------------
 
 /** "Updated “Main (2)”: 18 added, 6 updated, 2 removed; 12 documents of yours are being linked". */
@@ -630,7 +630,7 @@ export function patchNeedsLinking(patch: UpdateKnowledgeEntryRequest): boolean {
 export const KNOWLEDGE_KIND_SUGGESTIONS = ["post", "thread", "article", "case study", "note"] as const;
 
 // ---------------------------------------------------------------------------
-// The List view: requests, filters, results (retrieval spec, "List view (U1)")
+// The List view: requests, filters, results
 // ---------------------------------------------------------------------------
 
 /** Entries per page of the plain list. */

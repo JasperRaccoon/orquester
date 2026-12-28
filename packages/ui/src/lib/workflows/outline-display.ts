@@ -1,5 +1,5 @@
 /**
- * The shared step outline (`buildStepOutline`, workflows spec §7.4) as the
+ * The shared step outline (`buildStepOutline`) as the
  * phone's Steps view and the run timeline draw it. The outline indents every
  * child of a block with several outputs; drawn as is, a plain chain of
  * success/failure blocks becomes a staircase and every failure edge a row.
@@ -10,7 +10,7 @@
  * - a failure edge into a block shown elsewhere is no row of its own (the
  *   step's own output says where its failure goes);
  * - a join only failures lead to is labelled "failure";
- * - loop edges (spec 2026-11-10 §7.1) are left out: the outline is the
+ * - loop edges are left out: the outline is the
  *   forward graph, and the Steps view shows a loop as a row of its source.
  */
 

@@ -1,5 +1,5 @@
 /**
- * "Install a plugin" (agent profile spec §7.4). Claude, Codex and Grok: pick
+ * "Install a plugin". Claude, Codex and Grok: pick
  * one of the agent's marketplaces, then a plugin from its catalogue (searchable,
  * the installed ones marked); with no marketplace yet it says so and offers to
  * add one. OpenCode: an npm package or a file path. Plugins are installed and

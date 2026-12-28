@@ -64,7 +64,7 @@ import {
 type CloneRef = { projectPath: string; projectName: string };
 
 /**
- * "Secret files…" for one repo in one workspace (spec §6): first setup (file
+ * "Secret files…" for one repo in one workspace: first setup (file
  * selection, source per file) and, once the vault exists, file management and
  * every clone's per-file state with Push / Reset / Compare.
  *
