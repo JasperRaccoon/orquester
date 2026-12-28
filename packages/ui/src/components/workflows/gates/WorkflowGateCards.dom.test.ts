@@ -143,6 +143,22 @@ describe("a workflow's decisions in its rail card", () => {
     assert.equal(opened[0]?.workflowId, "wf-child", "not the rail card's workflow");
   });
 
+  it("a sub-workflow's gate shows once the run that started it is known", () => {
+    store.workflowsStore.setState({
+      gates: { "child-run": { g1: gate({ runId: "child-run", workflowId: "wf-child", rootRunId: "root-run" }) } }
+    });
+    render();
+    assert.doesNotMatch(mount.textContent ?? "", /Deploy v2/);
+    act(() => {
+      store.workflowsStore.setState({
+        runs: {
+          "root-run": { summary: summary("root-run", "wf-1"), detail: null, blocks: {}, takenEdges: [], deadEdges: [], error: null }
+        }
+      });
+    });
+    assert.match(mount.textContent ?? "", /Deploy v2/);
+  });
+
   it("a loop-limit gate's title reads the limit the run raised since it loaded", () => {
     const definition = workflow([node("fix", "agent", {}, { name: "Fix" }), node("rev", "if", {}, { name: "Review" })], [loopEdge("rev", "fix", "false")]);
     const edgeId = definition.edges[0]!.id;

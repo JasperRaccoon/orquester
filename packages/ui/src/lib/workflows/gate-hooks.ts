@@ -65,18 +65,18 @@ export function useGateAttention(): readonly GateAttentionRow[] {
   return useSyncExternalStore(workflowsStore.subscribe, rowsSnapshot, rowsSnapshot);
 }
 
-const workflowCache = new Map<string, { gates: WorkflowsState["gates"]; list: WorkflowGateState[] }>();
+const workflowCache = new Map<string, { gates: WorkflowsState["gates"]; runs: WorkflowsState["runs"]; list: WorkflowGateState[] }>();
 
 /** A workflow's gates waiting on a decision (its rail card's decision cards), oldest first. */
 export function useWorkflowWaitingGates(workflowId: string): readonly WorkflowGateState[] {
   const read = (): WorkflowGateState[] => {
     const state = workflowsStore.getState();
     const held = workflowCache.get(workflowId);
-    if (held && held.gates === state.gates) return held.list;
+    if (held && held.gates === state.gates && held.runs === state.runs) return held.list;
     const list = waitingGatesOfWorkflow(state.gates, workflowId, (runId) => state.runs[runId]?.summary.workflowId);
     const same = held && held.list.length === list.length && held.list.every((gate, index) => gate === list[index]);
     const value = same ? held.list : list;
-    workflowCache.set(workflowId, { gates: state.gates, list: value });
+    workflowCache.set(workflowId, { gates: state.gates, runs: state.runs, list: value });
     return value;
   };
   return useSyncExternalStore(workflowsStore.subscribe, read, read);
