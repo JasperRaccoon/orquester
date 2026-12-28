@@ -8,10 +8,6 @@ import (
 	"strings"
 )
 
-// serviceEnvKeys are persisted into `<dataDir>/agent.env` by install-service
-// (the service manager starts orq-agent without the bootstrap's env).
-var serviceEnvKeys = []string{"ORQ_DAEMON_URL", "ORQ_BOX_ID", "ORQ_WORK_USER", "ORQ_GITHUB_OIDC", "ORQ_PROXY"}
-
 // writeServiceEnv stores the non-secret config, and the bootstrap token (if
 // any) in its own 0600 file that orq-agent deletes after the first connect.
 func writeServiceEnv(cfg Config) error {
@@ -35,18 +31,18 @@ func writeServiceEnv(cfg Config) error {
 }
 
 // serviceEnv renders agent.env and returns the bootstrap token to store beside
-// it in `<dataDir>/bootstrap-token` ("" when there is none). It writes nothing,
-// so install-service --dry-run can show agent.env.
+// it in `<dataDir>/bootstrap-token` ("" when there is none). The values come from
+// `cfg`, which LoadConfig also fills from an existing agent.env, so installing again
+// keeps them. It writes nothing, so install-service --dry-run can show agent.env.
 func serviceEnv(cfg Config) (string, string, error) {
-	values := map[string]string{"ORQ_DATA_DIR": cfg.DataDir}
-	for _, key := range serviceEnvKeys {
-		if value := os.Getenv(key); value != "" {
+	values := map[string]string{"ORQ_DATA_DIR": cfg.DataDir, "ORQ_DAEMON_URL": cfg.DaemonURL}
+	for key, value := range map[string]string{"ORQ_BOX_ID": cfg.BoxID, "ORQ_WORK_USER": cfg.WorkUser, "ORQ_PROXY": cfg.Proxy} {
+		if value != "" {
 			values[key] = value
 		}
 	}
-	values["ORQ_DAEMON_URL"] = cfg.DaemonURL
-	if cfg.BoxID != "" {
-		values["ORQ_BOX_ID"] = cfg.BoxID
+	if cfg.GithubOIDC {
+		values["ORQ_GITHUB_OIDC"] = "1"
 	}
 	token := cfg.BootstrapToken
 	if token == "" && cfg.BootstrapTokenFile != "" {
