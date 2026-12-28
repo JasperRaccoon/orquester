@@ -321,6 +321,26 @@ test("commitDetail reports Unicode renames and binary changes", async (t) => {
   ]);
 });
 
+test("a merge commit's files and their diffs are its changes against the first parent", async (t) => {
+  const dir = await tempRepo();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = (...args: string[]) => exec("git", args, { cwd: dir });
+  await run("checkout", "-qb", "feature");
+  await writeFile(join(dir, "new.txt"), "new\n");
+  await run("rm", "-q", "kept.txt");
+  await run("add", "new.txt");
+  await run("commit", "-qm", "feature");
+  await run("checkout", "-q", "main");
+  await run("merge", "-q", "--no-ff", "feature", "-m", "merge");
+
+  const git = new GitService();
+  assert.deepEqual((await git.commitDetail(dir, "HEAD")).files, [
+    { path: "kept.txt", status: "deleted", additions: 0, deletions: 1, binary: false },
+    { path: "new.txt", status: "added", additions: 1, deletions: 0, binary: false }
+  ]);
+  assert.match((await git.diff(dir, "new.txt", { commit: "HEAD" })).diff, /^\+new$/m);
+});
+
 test("stash list returns newest first with branch and named or default message", async (t) => {
   const dir = await tempRepo();
   t.after(() => rm(dir, { recursive: true, force: true }));

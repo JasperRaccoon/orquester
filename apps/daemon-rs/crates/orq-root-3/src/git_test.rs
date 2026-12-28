@@ -349,6 +349,30 @@ async fn commit_detail_files() {
     );
 }
 
+/// a merge commit's files and their diffs are its changes against the first parent
+#[rt::test]
+async fn a_merge_commit_against_its_first_parent() {
+    let dir = temp_repo().await;
+    run(&dir, &["checkout", "-qb", "feature"]).await;
+    dir.write("new.txt", "new\n");
+    run(&dir, &["rm", "-q", "kept.txt"]).await;
+    run(&dir, &["add", "new.txt"]).await;
+    run(&dir, &["commit", "-qm", "feature"]).await;
+    run(&dir, &["checkout", "-q", "main"]).await;
+    run(&dir, &["merge", "-q", "--no-ff", "feature", "-m", "merge"]).await;
+
+    let git = GitService::new();
+    assert_eq!(
+        to_value(&git.commit_detail(&dir, "HEAD").await.unwrap().files),
+        json!([
+            { "path": "kept.txt", "status": "deleted", "additions": 0, "deletions": 1, "binary": false },
+            { "path": "new.txt", "status": "added", "additions": 1, "deletions": 0, "binary": false }
+        ])
+    );
+    let diff = git.diff(&dir, "new.txt", GitDiffOptions { commit: Some("HEAD".into()), ..Default::default() }).await.unwrap().diff;
+    assert!(has_line(&diff, "+new"), "{diff}");
+}
+
 /// stash list returns newest first with branch and named or default message
 #[rt::test]
 async fn stash_list_newest_first() {

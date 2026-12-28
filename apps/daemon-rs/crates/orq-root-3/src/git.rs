@@ -460,7 +460,7 @@ impl GitService {
     pub async fn diff(&self, cwd: &str, file: &str, opts: GitDiffOptions) -> Result<GitDiffResponse> {
         let spec = &pathspec(file, if opts.in_project { "literal" } else { "top,literal" });
         let args = if let Some(commit) = opts.commit.as_deref().filter(|commit| !commit.is_empty()) {
-            strings(&["show", "--no-color", "--format=", commit, "--", spec])
+            strings(&["show", FIRST_PARENT[0], FIRST_PARENT[1], "--no-color", "--format=", commit, "--", spec])
         } else if opts.staged {
             strings(&["diff", "--no-color", "--staged", "--", spec])
         } else {
@@ -559,7 +559,8 @@ impl GitService {
 
     /// Full detail for one commit: metadata plus its changed files with additions/deletions (from --numstat) and status letters (from
     /// --name-status), merged by path. The name-status pass is authoritative for `path`/`old_path`/`status` (its rename form is clean
-    /// `R<score>\t<old>\t<new>`, whereas numstat renders renames as `old => new` / `a/{b => c}/d`). A blank `sha` is a 400.
+    /// `R<score>\t<old>\t<new>`, whereas numstat renders renames as `old => new` / `a/{b => c}/d`). A merge is read
+    /// against its first parent (`FIRST_PARENT`). A blank `sha` is a 400.
     pub async fn commit_detail(&self, cwd: &str, sha: &str) -> Result<GitCommitDetail> {
         if str16::trim(sha).is_empty() {
             return Err(GitError::new(400, "A commit SHA is required.").into());
@@ -571,7 +572,7 @@ impl GitService {
         // `-z` is not optional here: the plain form C-quotes any path with unicode
         // or spaces (`"new n\303\244me.txt"`), and that quoted string then fails as
         // the pathspec the UI sends back to /api/git/diff.
-        let names = self.exec(cwd, strings(&["show", "--no-color", "--name-status", "-z", "--format=", sha]), ExecOptions::default()).await?.stdout;
+        let names = self.exec(cwd, strings(&["show", FIRST_PARENT[0], FIRST_PARENT[1], "--no-color", "--name-status", "-z", "--format=", sha]), ExecOptions::default()).await?.stdout;
         let mut by_path: IndexMap<String, GitCommitFile> = IndexMap::new();
         let mut order: Vec<String> = Vec::new();
         for PathEntry { status, path, old_path } in parse_name_status_z(&names) {
@@ -589,7 +590,7 @@ impl GitService {
         }
 
         // numstat: additions/deletions, matched onto the name-status entries.
-        let stats = self.exec(cwd, strings(&["show", "--no-color", "--numstat", "-z", "--format=", sha]), ExecOptions::default()).await?.stdout;
+        let stats = self.exec(cwd, strings(&["show", FIRST_PARENT[0], FIRST_PARENT[1], "--no-color", "--numstat", "-z", "--format=", sha]), ExecOptions::default()).await?.stdout;
         for NumstatEntry { additions, deletions, path } in parse_numstat_z(&stats) {
             if path.is_empty() {
                 continue;
@@ -886,6 +887,10 @@ impl GitOriginReader for GitService {
         GitService::top_level(self, cwd).await
     }
 }
+
+/// What makes `git show` print a merge as its changes against the first parent. By default it prints only the files that differ from
+/// every parent (for a clean merge: none), and `--numstat` disagrees with `--name-status`. Other commits print the same either way.
+const FIRST_PARENT: [&str; 2] = ["-m", "--first-parent"];
 
 /// The empty tree's SHA-1 id.
 const EMPTY_TREE_SHA1: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";

@@ -368,6 +368,7 @@ export class GitService {
     if (opts.commit) {
       const { stdout } = await this.exec(cwd, [
         "show",
+        ...FIRST_PARENT,
         "--no-color",
         "--format=",
         opts.commit,
@@ -520,7 +521,8 @@ export class GitService {
    * additions/deletions (from --numstat) and status letters (from
    * --name-status), merged by path. The name-status pass is authoritative for
    * `path`/`oldPath`/`status` (its rename form is clean `R<score>\t<old>\t<new>`,
-   * whereas numstat renders renames as `old => new` / `a/{b => c}/d`).
+   * whereas numstat renders renames as `old => new` / `a/{b => c}/d`). A merge
+   * is read against its first parent ({@link FIRST_PARENT}).
    */
   async commitDetail(cwd: string, sha: string): Promise<GitCommitDetail> {
     if (!sha.trim()) {
@@ -541,6 +543,7 @@ export class GitService {
     // the pathspec the UI sends back to /api/git/diff.
     const { stdout: nameOut } = await this.exec(cwd, [
       "show",
+      ...FIRST_PARENT,
       "--no-color",
       "--name-status",
       "-z",
@@ -565,6 +568,7 @@ export class GitService {
     // numstat: additions/deletions, matched onto the name-status entries.
     const { stdout: numOut } = await this.exec(cwd, [
       "show",
+      ...FIRST_PARENT,
       "--no-color",
       "--numstat",
       "-z",
@@ -937,6 +941,14 @@ function pathspec(path: string, magic: "literal" | "top,literal" = "top,literal"
 function pathspecs(paths: Iterable<string>): string[] {
   return Array.from(paths, (path) => pathspec(path));
 }
+
+/**
+ * What makes `git show` print a merge as its changes against the first parent. By
+ * default it prints only the files that differ from every parent (for a clean
+ * merge: none), and `--numstat` disagrees with `--name-status`. Other commits
+ * print the same either way.
+ */
+const FIRST_PARENT: readonly string[] = ["-m", "--first-parent"];
 
 /** The empty tree's SHA-1 id. */
 const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
