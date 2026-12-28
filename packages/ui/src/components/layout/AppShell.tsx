@@ -41,14 +41,7 @@ const LaunchAppDialogHost: React.FC = () => {
   ) : null;
 };
 
-/**
- * Primary layout: full-height sidebar on the left, and a main column whose top
- * bar occupies the titlebar region above the content area. Below the top bar,
- * the tab content shares a row with the right rail (desktop, a project open):
- * `[MainView | docked panel | icon rail]`. A phone has a bar of sections at
- * the bottom instead, under the terminal key bar, which a section hides (it
- * covers the terminal).
- */
+/** A phone's bar of sections, under the terminal key bar, which a section hides (it covers the terminal). */
 const MobileBottomBars: React.FC = () => {
   const section = useMobileSection();
   // A server-level view (Knowledge, the Devices fleet) covers the project: its key bar and sections go with it.
@@ -62,6 +55,12 @@ const MobileBottomBars: React.FC = () => {
   );
 };
 
+/**
+ * Primary layout: full-height sidebar on the left, and a main column whose top
+ * bar occupies the titlebar region above the content area. Below the top bar,
+ * the tab content shares a row with the right rail (desktop, a project open):
+ * `[MainView | docked panel | icon rail]`. A phone has `MobileBottomBars` instead.
+ */
 export const AppShell: React.FC = () => (
   // The frame (rails, sidebar, top bar) is one tone; what you work in is a pane
   // on it (`RightRailFrame`). On a phone the pane is the whole screen.
