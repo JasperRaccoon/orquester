@@ -1,10 +1,10 @@
 /**
- * list_saved_prompts / update_saved_prompts (unified MCP design 2026-10-15 §4 rows 24–25, §4.1
- * D-16): through the executor, the in-process client with the caller's principal, and the daemon's
- * real `/api/saved-prompts` routes over a real library — so `createdBy` is what the daemon stamps
- * from the principal. Tiers: Act on an agent-created prompt no workflow uses, Admin `saved-prompts`
- * on the user's, Admin `workflows` (never grantable, the card naming the workflows) on a referenced
- * one; no pinning from chats.
+ * list_saved_prompts / update_saved_prompts: through the executor, the in-process
+ * client with the caller's principal, and the daemon's real `/api/saved-prompts`
+ * routes over a real library — so `createdBy` is what the daemon stamps from the
+ * principal. Tiers: Act on an agent-created prompt no workflow uses, Admin
+ * `saved-prompts` on the user's, Admin `workflows` (never grantable, the card
+ * naming the workflows) on a referenced one; no pinning from chats.
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -272,7 +272,7 @@ test("list_saved_prompts: the chat's project and the global prompts, with create
   assert.equal(port.cards[0]?.family, "cross-workspace-read");
 });
 
-test("ruling S13: workflows of another workspace reach a chat below Full access only as a count; the user's card still names them", async (t) => {
+test("workflows of another workspace reach a chat below Full access only as a count; the user's card still names them", async (t) => {
   const h = await harness(t);
   const created = (await h.value("update_saved_prompts", { action: "create", title: "Shared", body: "b", global: true }, h.chat())).prompt as Row;
   h.reference(created, { id: "wf_own", name: "Own nightly" });

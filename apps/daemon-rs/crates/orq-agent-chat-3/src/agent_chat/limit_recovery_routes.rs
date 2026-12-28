@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/limit-recovery-routes.ts
 //!
 //! Usage-limit recovery's routes (`agent_chat_routes::usage_limit`, `limit_recovery.rs`): arm or cancel the automatic resume, resume now,
-//! switch account and continue, dismiss the switch notice. Daemon-owned (never proxied to the host) and answered in the §6.2 error envelope,
+//! switch account and continue, dismiss the switch notice. Daemon-owned (never proxied to the host) and answered in the error envelope,
 //! so the client's command error handling reads them as every chat route. Registered on BOTH transports, inheriting their auth unchanged
 //! (bearer on HTTP, none on the unix socket).
 use super::limit_recovery::{ChatLimitRecovery, SwitchAndContinueInput, UsageLimitError};

@@ -262,7 +262,7 @@ export class SavedPromptsService {
   }
 
   /**
-   * `principal` is the request's server-stamped caller (unified MCP design 2026-10-15 D-16): an
+   * `principal` is the request's server-stamped caller: an
    * agent's create is stamped `createdBy: {kind: "agent", …}` from it — never from the body, whose
    * `createdBy` is ignored — and may not pin the prompt (403 {@link AGENT_PROMPT_PIN_REFUSED}).
    * Everyone else's prompt is the user's (no `createdBy`).
@@ -651,11 +651,11 @@ function pinRefused(): SavedPromptError {
 /**
  * The workflows that reference `promptId`, as list rows carry them: every agent block whose prompt
  * is `{kind: "saved", promptId}` (a disabled block too — it is still part of the definition), each
- * workflow once, in the store's order, from the workflow store's reference index (Task 10's rule,
- * `savedPromptIdOfNode`). A referenced prompt is live workflow code (unified MCP design 2026-10-15
- * §4.1): the list rows carry it as `usedByWorkflows`, and an agent's edit of it is a `workflows`
- * approval card naming them (the agent tools read the index themselves, and fail closed when it
- * cannot tell; a list row only names what it knows).
+ * workflow once, in the store's order, from the workflow store's reference index (the
+ * workflow preview's rule, `savedPromptIdOfNode`). A referenced prompt is live workflow
+ * code: the list rows carry it as `usedByWorkflows`, and an agent's edit of it is a
+ * `workflows` approval card naming them (the agent tools read the index themselves, and
+ * fail closed when it cannot tell; a list row only names what it knows).
  */
 function savedPromptWorkflowUses(
   index: Pick<WorkflowReferenceIndex, "promptUses">,

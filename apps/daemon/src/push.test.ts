@@ -1,5 +1,5 @@
 /**
- * Agent pushes (unified MCP design 2026-10-15 §4.1, §5.6, §7.5): `notify_user`'s payload and rate limits (a fake clock),
+ * Agent pushes: `notify_user`'s payload and rate limits (a fake clock),
  * the approval-card push, and `POST /api/push/notify` keyed on the request's principal — never on its body.
  */
 import { test, type TestContext } from "node:test";

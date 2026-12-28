@@ -1,5 +1,5 @@
 /**
- * Agent profile — content hashes and item ids (spec §4.3).
+ * Agent profile — content hashes and item ids.
  *
  * Ids are derived from content, never from positions: `<kind>:<name>` for
  * named items and `hook:<event>:<16 hex>` for hooks, whose only identity is
@@ -94,7 +94,7 @@ interface HookIdentity {
 
 /**
  * A hook's id: `hook:<event>:<16 hex of sha256(stableStringify({matcher, handler}))>`
- * where `handler` is every field but `matcher` (spec §4.3). An absent or empty
+ * where `handler` is every field but `matcher`. An absent or empty
  * matcher hashes as `null` — "" and no matcher mean the same to every CLI —
  * and `undefined` handler fields vanish, so optional fields left unset do not
  * move the id.

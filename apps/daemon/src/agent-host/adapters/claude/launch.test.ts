@@ -1,6 +1,6 @@
 /**
- * The §4.4 permission-mode table (Claude's column, every row), the §4.3
- * decision mapping (every row), and the model/version gate of §3.2 and §10.
+ * The permission-mode table (Claude's column, every row), the
+ * decision mapping (every row), and the model/version gate.
  */
 
 import assert from "node:assert/strict";
@@ -83,7 +83,7 @@ function build(runtimeMode: RuntimeMode, modelSelection?: ModelSelection) {
   });
 }
 
-describe("claude launch — §4.4 permission modes", () => {
+describe("claude launch — permission modes", () => {
   it("approval-required leaves permissionMode undefined so canUseTool is the gate", () => {
     const { options, basePermissionMode } = build("approval-required");
     assert.equal(options.permissionMode, undefined);
@@ -112,8 +112,8 @@ describe("claude launch — §4.4 permission modes", () => {
   });
 });
 
-describe("claude launch — the options object (§4.5)", () => {
-  it("sets exactly what §4.5 prescribes", () => {
+describe("claude launch — the options object", () => {
+  it("sets exactly the agreed launch options", () => {
     const { options } = build("approval-required", {
       model: "sonnet",
       options: [{ id: "effort", value: "xhigh" }]
@@ -227,7 +227,7 @@ describe("claude launch — the options object (§4.5)", () => {
   });
 });
 
-describe("claude decisions — §4.3, every row of the Claude column", () => {
+describe("claude decisions — every row of the Claude column", () => {
   const toolInput = { command: "rm -f scratch.txt" };
 
   it("accept allows with the original input", () => {
@@ -410,7 +410,7 @@ describe("claude models and the version gate", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Agent Profiles (spec 2026-10-18 §6.0, §6.1)
+// Agent Profiles
 // ---------------------------------------------------------------------------
 
 const SESSION_TOOLS: ClaudeSessionToolsLaunch = {
@@ -591,7 +591,7 @@ describe("claude launch — ENABLE_TOOL_SEARCH auto modes", () => {
   });
 });
 
-describe("claude launch — Agent Profile chats (spec 2026-10-18 §6.1)", () => {
+describe("claude launch — Agent Profile chats", () => {
   it("a Global chat is untouched: user source, no strict MCP, no plugins, no skills, no launch files", () => {
     const built = buildWith(undefined, { model: "default", options: [{ id: "thinking", value: true }] });
     const { options } = built;
@@ -612,7 +612,7 @@ describe("claude launch — Agent Profile chats (spec 2026-10-18 §6.1)", () => 
     assert.equal((options.systemPrompt as { append: string }).append.endsWith("ORQUESTER BLOCK"), true);
   });
 
-  it("a profile chat gets the §6.1 recipe", () => {
+  it("a profile chat gets the recipe", () => {
     const { options } = buildWith(profileLaunch());
     assert.deepEqual(options.settingSources, ["project", "local"]);
     assert.equal(options.strictMcpConfig, true);

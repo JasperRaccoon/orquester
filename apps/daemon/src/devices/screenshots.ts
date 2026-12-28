@@ -1,5 +1,5 @@
 /**
- * Screenshots kept for chat rows (devices spec §9): the last {@link SCREENSHOTS_PER_LEASE} of each
+ * Screenshots kept for chat rows: the last {@link SCREENSHOTS_PER_LEASE} of each
  * lease under `deviceScreenshotsDir` as `<leaseId>/<screenshotId>.<png|jpg>`, with a `thread` file
  * naming the chat, so a `deviceRef` thumbnail still loads after its lease ended and everything of a
  * chat goes when the chat closes. Ids are generated here and checked on every read: a request can

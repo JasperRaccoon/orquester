@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/history.test.ts
 //!
-//! History projection, replayed from the REAL resume capture (E2E finding E6; §4.5 `readThread`, §7.3).
+//! History projection, replayed from the REAL resume capture (`readThread`).
 //!
 //! `07-thread-resume-new-process.ndjson` is the capture where a second process resumes a thread and hydrates it with `thread/turns/list`. Its
 //! payload is exactly what `readThread` returns, so the test feeds the recorded bytes through the projection.

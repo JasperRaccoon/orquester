@@ -1,10 +1,10 @@
-// Automated workflows — the agent block's reporting protocol (spec 2026-11-10 §5.3): the protocol
+// Automated workflows — the agent block's reporting protocol: the protocol
 // block appended to a prompt when the block declares `outcomes` / `outputs`, the one reminder turn
-// sent when a turn settles without a report, and the block output's report fields (§5.4).
+// sent when a turn settles without a report, and the block output's report fields.
 //
 // Kept apart from the executor's state machine on purpose: the executor only asks "does this block
 // report?", "what to append", "what to remind with" and "what did it report?"; the loop work
-// (spec §7.3, a follow-up turn into the previous pass's session) applies the same protocol again by
+// (a follow-up turn into the previous pass's session) applies the same protocol again by
 // calling `withStepProtocol` on its own message.
 
 import {
@@ -30,7 +30,7 @@ function oneLine(text: string | undefined): string {
 }
 
 /**
- * The protocol block (§5.3): the allowed outcomes with their descriptions, the outputs with their
+ * The protocol block: the allowed outcomes with their descriptions, the outputs with their
  * types, the call to make as the last action, and not to end the turn to wait on background work.
  */
 export function stepProtocolBlock(config: Pick<AgentBlockConfig, "outcomes" | "outputs">): string {
@@ -65,12 +65,12 @@ export function withStepProtocol(text: string, config: Pick<AgentBlockConfig, "o
   return blockReports(config) ? `${text}\n\n${stepProtocolBlock(config)}` : text;
 }
 
-/** The one reminder turn (§5.3): sent in the same session when a turn settled with no report. */
+/** The one reminder turn: sent in the same session when a turn settled with no report. */
 export function reminderMessage(config: Pick<AgentBlockConfig, "outcomes" | "outputs">): string {
   return `Your turn ended without a report. Call \`report_step_result\` now — it is required to finish this workflow step; without it the step fails.\n\n${stepProtocolBlock(config)}`;
 }
 
-/** The fields a report adds to the block's output (§5.4). */
+/** The fields a report adds to the block's output. */
 export function reportOutputFields(report: WorkflowStepReport): { outcome?: string; summary: string; outputs?: Record<string, unknown> } {
   return {
     ...(report.outcome !== undefined ? { outcome: report.outcome } : {}),
@@ -84,7 +84,7 @@ export function reportHandle(report: WorkflowStepReport): string {
   return report.outcome !== undefined ? outcomeHandle(report.outcome) : "success";
 }
 
-/** The `no_report` failure's message (§5.3). */
+/** The `no_report` failure's message. */
 export function noReportMessage(): string {
   return "The agent ended its turn twice without calling report_step_result (once after a reminder), so this step has no result.";
 }

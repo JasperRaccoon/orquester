@@ -1,11 +1,11 @@
 /**
  * Grok adapter — projecting a provider-side transcript into runtime events
- * (E6, `AgentAdapter.projectHistory`).
+ * (`AgentAdapter.projectHistory`).
  *
- * A thread resumed from a conversation the host has never seen — the §6.1
+ * A thread resumed from a conversation the host has never seen — the
  * resume picker, or a thread whose `events.ndjson` predates this host — has an
  * empty timeline while the provider happily knows the whole conversation. This
- * module turns what Grok replays into the §4.2 events a timeline is built
+ * module turns what Grok replays into the events a timeline is built
  * from, stamped so the fold can tell reconstructed history from live traffic.
  *
  * **What Grok actually gives us.** There is no transcript RPC. The one source
@@ -68,7 +68,7 @@ import { xaiToolMeta } from "./xai-meta.ts";
 const GROK_HISTORY_RAW_METHOD = "_x.ai/session/update#replay";
 
 /**
- * One opaque item of a `ThreadSnapshot` turn (§4.1 calls these opaque; this is
+ * One opaque item of a `ThreadSnapshot` turn (opaque to the host; this is
  * the shape THIS adapter puts in them).
  */
 export type GrokHistoryItem =
@@ -195,7 +195,7 @@ function projectTurn(turn: ProviderThreadTurnSnapshot, deps: ProjectHistoryDeps)
         // whole collected message — a chunk is not a message, and a block
         // can straddle two. A goal's message is replayed as the CLI's ~6 KB
         // goal `<system-reminder>`, never the `/goal …` that was typed, so it
-        // reads as that command instead (goals §6.3 item 5).
+        // reads as that command instead.
         const text = stripAttachmentPathLines(
           stripForkHandoff(goalCommandFromReminder(item.text) ?? item.text)
         );

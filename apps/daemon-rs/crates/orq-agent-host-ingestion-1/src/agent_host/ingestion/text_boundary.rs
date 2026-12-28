@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/text-boundary.ts
 //!
-//! Where a buffered stream of markdown may be cut (spec §5.6).
+//! Where a buffered stream of markdown may be cut.
 //!
 //! A flush "never splits a code block", so the splitter reports both the last safe boundary and whether the tail is sitting inside an open
 //! fence. The 250 ms timer uses the second fact to hold a fenced block back one more window; the 8 KB valve ignores it, because memory is

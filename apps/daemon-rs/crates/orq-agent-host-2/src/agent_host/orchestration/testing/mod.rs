@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/testing/index.ts
 //!
-//! Agent host: the test kit every host package may use (spec §9).
+//! Agent host: the test kit every host package may use.
 //!
 //! `ScriptedAdapter` plus in-memory `ThreadStore` / `Ingestion` / `CheckpointService` fakes and a manual event clock. Elapsed-time tests use the
 //! runtime's paused clock; none of this support is reachable from `main`.

@@ -119,7 +119,7 @@ export interface ISessionManager {
   settleResize?(id: string, signal?: AbortSignal): Promise<void>;
   /**
    * `opts.seed` marks a title the CLIENT auto-generated from the thread's
-   * first message rather than one the user typed (agent chat §7.7). Only the
+   * first message rather than one the user typed. Only the
    * chat backend cares: a seed stays replaceable by a provider retitle, a
    * manual rename never is. PTY sessions ignore it.
    */
@@ -139,7 +139,7 @@ export interface ISessionManager {
   liveAccountIds(): Set<string>;
   /**
    * Ask for an immediate write of the reattach index. Exists because a second
-   * owner of the same file (the agent-chat tabs of the chat design spec §5.2)
+   * owner of the same file (the agent-chat tabs)
    * contributes records through {@link SessionManagerOptions.indexContributor}
    * and must be able to make a change durable without becoming a second writer.
    */
@@ -148,7 +148,7 @@ export interface ISessionManager {
 
 /**
  * A second source of `sessions.json` records sharing this manager's index file
- * (agent chat spec §5.2: chat tabs are records in the same file). The manager
+ * (chat tabs are records in the same file). The manager
  * stays the ONLY writer — two atomic writers would race each other's rename —
  * and hands the contributor the records it read on boot.
  */
@@ -190,7 +190,7 @@ interface SessionManagerOptions {
    */
   onAgentLaunch?: (entry: RegistryEntry, launchEnv: Record<string, string>) => void | Promise<void>;
   /**
-   * Agent-chat tabs sharing `sessions.json` (chat spec §5.2). Their records are
+   * Agent-chat tabs sharing `sessions.json`. Their records are
    * merged into every write and handed back on boot; this manager never
    * interprets them.
    */
@@ -444,7 +444,7 @@ export class SessionManager implements ISessionManager {
       ...entry.env
     } as Record<string, string>;
 
-    // The plugins' NODE_OPTIONS preload (plugins spec §3.3), appended after the
+    // The plugins' NODE_OPTIONS preload, appended after the
     // launcher env is applied, as on the direct backend: to nothing when the
     // launcher unsets NODE_OPTIONS, else to the addon wrapper's value when it
     // sets one, else the entry's `-e` one, else the server's global one. The
@@ -539,7 +539,7 @@ export class SessionManager implements ISessionManager {
     const { id } = session.summary;
     // Strip the multiplexer vars before spawning: when the daemon itself was
     // launched from inside a tmux pane (the common dev case — `pnpm dev:daemon`
-    // / `dev:daemon:bare` / `tsx cli.ts` run in tmux, exactly the Task 5
+    // / `dev:daemon:bare` / `tsx cli.ts` run in tmux, exactly the
     // restart-survival path), `$TMUX`/`$TMUX_PANE` are in process.env and
     // node-pty passes them straight through to the child. tmux applies its
     // nesting guard to `attach` REGARDLESS of the `-S` socket and refuses
@@ -732,7 +732,7 @@ export class SessionManager implements ISessionManager {
     }
   }
 
-  /** Immediate index write requested by the agent-chat contributor (§5.2). */
+  /** Immediate index write requested by the agent-chat contributor. */
   persistIndexNow(): void {
     void this.persistIndex();
   }
@@ -886,7 +886,7 @@ export class SessionManager implements ISessionManager {
     await this.tmux.scrubGlobalSecrets();
 
     const known = new Set<string>();
-    // Agent-chat tabs (chat spec §5.2) are host-owned, not tmux-owned: hand
+    // Agent-chat tabs are host-owned, not tmux-owned: hand
     // them to their contributor and keep their ids in `known` so the orphan
     // reap below never mistakes one for an unclaimed pane.
     const contributed = index.sessions.filter((record) => this.options.indexContributor?.owns(record));
@@ -924,7 +924,7 @@ export class SessionManager implements ISessionManager {
         status: "running",
         order: record.order,
         createdAt: record.createdAt,
-        // Chat spec §5.2 migration: a `kind: "agent"` record with a LIVE tmux
+        // Migration: a `kind: "agent"` record with a LIVE tmux
         // pane is a legacy agent-in-terminal tab. It keeps working as a
         // terminal until the user closes it, and the flag is what lets the UI
         // tag it. (A `kind: "agent"` record with no live pane is simply
@@ -969,7 +969,7 @@ export class SessionManager implements ISessionManager {
 
     await this.persistIndex();
     // What was reattachable is reattached; the caller still learns that the tab records did not
-    // load, so nothing takes a missing tab for a deleted thread this run (D-M2).
+    // load, so nothing takes a missing tab for a deleted thread this run.
     if (!indexLoaded) throw new SessionsIndexUnreadableError();
   }
 
@@ -993,7 +993,7 @@ export class SessionManager implements ISessionManager {
     const sessions = [...this.sessions.values()]
       .filter((s) => s.summary.status === "running")
       .map((s) => this.recordOf(s));
-    // Agent-chat tabs live in the same file (chat spec §5.2) but are owned by
+    // Agent-chat tabs live in the same file but are owned by
     // the chat manager; this stays their only writer.
     try {
       sessions.push(...(this.options.indexContributor?.records() ?? []));
@@ -1092,8 +1092,8 @@ export class LocalSessionManager implements ISessionManager {
     private readonly options: SessionManagerOptions = {},
     /**
      * `<appdir>/daemon/sessions.json`. Direct PTYs cannot survive a restart, so
-     * this backend persists NOTHING of its own — but agent-chat tabs (chat spec
-     * §5.2) are host-owned, not PTY-owned, and their records must still be
+     * this backend persists NOTHING of its own — but agent-chat tabs
+     * are host-owned, not PTY-owned, and their records must still be
      * written and re-read here or a chat tab would vanish on every restart of a
      * tmux-less host.
      */
@@ -1149,7 +1149,7 @@ export class LocalSessionManager implements ISessionManager {
     // The direct node-pty backend has no launch wrapper, so honor `unset` by
     // removing those keys from the child's environment before spawning.
     for (const key of unsetEnv) delete env[key];
-    // The plugins' NODE_OPTIONS preload (plugins spec §3.3), appended to whatever
+    // The plugins' NODE_OPTIONS preload, appended to whatever
     // NODE_OPTIONS the child would otherwise get.
     const nodeOptions = sessionNodeOptions(env.NODE_OPTIONS);
     if (nodeOptions !== undefined) env.NODE_OPTIONS = nodeOptions;
@@ -1414,7 +1414,7 @@ export class LocalSessionManager implements ISessionManager {
   /**
    * Direct PTYs do not outlive the daemon, so there is nothing of this
    * backend's to reattach — but the agent-chat tabs in the same index are
-   * host-owned and must be handed back to their contributor (chat spec §5.2).
+   * host-owned and must be handed back to their contributor.
    */
   async reattach(): Promise<void> {
     const contributor = this.options.indexContributor;
@@ -1425,7 +1425,7 @@ export class LocalSessionManager implements ISessionManager {
     this.indexPreserved = read.preserved;
     this.indexBlocked = read.writable ? null : "the sessions index could not be read";
     if (!read.loaded) {
-      // The tab records did not load: nothing may take a missing tab for a deleted thread (D-M2).
+      // The tab records did not load: nothing may take a missing tab for a deleted thread.
       throw new SessionsIndexUnreadableError();
     }
     contributor.adopt(read.config.sessions.filter((record) => contributor.owns(record)));

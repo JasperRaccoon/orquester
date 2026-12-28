@@ -1,8 +1,8 @@
 //! Port of packages/api/src/workflows/outcomes.ts
 //!
-//! Automated workflows, an agent block's typed outcomes and outputs (spec 2026-11-10 §5): whether a block needs a report, how a
-//! `report_step_result` call is checked against its declarations, and the handle a disabled or pinned block with outcomes takes
-//! (§7.5). Pure; shared by the daemon (the engine and the tool) and the validator.
+//! Automated workflows, an agent block's typed outcomes and outputs: whether a block needs a report, how a
+//! `report_step_result` call is checked against its declarations, and the handle a disabled or pinned block with outcomes takes.
+//! Pure; shared by the daemon (the engine and the tool) and the validator.
 use std::borrow::Cow;
 
 use indexmap::IndexSet;
@@ -68,7 +68,7 @@ fn readable_decl<T: DeserializeOwned>(decl: &Value) -> Option<T> {
     json::from_value(Value::Object(kept)).ok()
 }
 
-/// A block that declared outcomes or outputs must report with `report_step_result` (§5.1).
+/// A block that declared outcomes or outputs must report with `report_step_result`.
 pub fn report_required(decl: &StepReportDecl<'_>) -> bool {
     decl.outcomes.as_deref().is_some_and(|outcomes| !outcomes.is_empty())
         || decl.outputs.as_deref().is_some_and(|outputs| !outputs.is_empty())
@@ -139,9 +139,9 @@ pub struct CheckedStepReport {
 /// `Ok`: the report to store. `Err`: every problem, each naming what is allowed.
 pub type StepReportCheck = Result<CheckedStepReport, Vec<String>>;
 
-/// Check a report against the block's declarations (§5.2): the outcome is a declared id (required when outcomes are declared,
+/// Check a report against the block's declarations: the outcome is a declared id (required when outcomes are declared,
 /// refused when none are), the summary is text of at most `report_summary_chars`, every required output is present, each output
-/// fits its type (with §4.2's coercion) and enum values, there is no undeclared output, and the outputs are at most
+/// fits its type (with the coercion) and enum values, there is no undeclared output, and the outputs are at most
 /// `report_outputs_bytes` as JSON. Every problem is listed, each naming what is allowed.
 pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> rt::Result<StepReportCheck> {
     let mut problems: Vec<String> = Vec::new();
@@ -204,7 +204,7 @@ pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> rt
                 }
                 continue;
             };
-            // The run inputs' coercion (§4.2): numbers and booleans may come as their text.
+            // The run inputs' coercion: numbers and booleans may come as their text.
             match coerce_typed_value(output, value)? {
                 Err(_) => problems.push(format!("outputs.{} must be {}.", output.name, output_type_text(output))),
                 Ok(value) => {
@@ -234,10 +234,10 @@ pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> rt
     Ok(Ok(CheckedStepReport { outcome, summary, outputs: (!declared_outputs.is_empty()).then_some(outputs) }))
 }
 
-/// The handle a disabled block passes through on (§7.5): a gate takes its first choice, an agent block with outcomes its first
+/// The handle a disabled block passes through on: a gate takes its first choice, an agent block with outcomes its first
 /// outcome; every other block `success` (a trigger's only handle).
 pub fn pass_through_handle(node: &(impl NodeLike + ?Sized)) -> String {
-    // A disabled gate takes its first choice (spec 2026-11-10 §7.5).
+    // A disabled gate takes its first choice.
     if let Some(choice) = gate_choice_ids(node).first() {
         return choice_handle(choice);
     }
@@ -249,11 +249,11 @@ fn declared_id<'a>(value: &'a Value, key: &str, ids: &[String]) -> Option<&'a st
     value.as_object()?.get(key)?.as_str().filter(|id| ids.iter().any(|declared| declared == id))
 }
 
-/// The handle a pinned output takes (§7.5): `success` for a block that has one; for an agent block with outcomes, the pin's
+/// The handle a pinned output takes: `success` for a block that has one; for an agent block with outcomes, the pin's
 /// `outcome`, and for a gate its `choice` (each must be a declared id). `None` when the pin cannot stand in for the block (no
 /// `success` handle, or a pin without a valid `outcome` / `choice`).
 pub fn pinned_handle(node: &(impl NodeLike + ?Sized), value: &Value) -> Option<String> {
-    // A pinned gate takes the choice its pin names (§7.5); a pin without a valid one is not used.
+    // A pinned gate takes the choice its pin names; a pin without a valid one is not used.
     if node.node_type() == WorkflowNodeType::Gate {
         return declared_id(value, "choice", &gate_choice_ids(node)).map(choice_handle);
     }

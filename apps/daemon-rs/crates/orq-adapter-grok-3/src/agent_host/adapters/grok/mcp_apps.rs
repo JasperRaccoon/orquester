@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/mcp-apps.ts
 //!
-//! Grok adapter: MCP Apps (spec 2026-10-14 §3): what the CLI says about a UI resource, and the client→agent extension requests that reach the
+//! Grok adapter: MCP Apps: what the CLI says about a UI resource, and the client→agent extension requests that reach the
 //! thread's MCP servers through the CLI's own MCP client. Pure; `session.rs` drives it.
 //!
 //! Evidence (Grok CLI 1.0.46, probed 2026-10-14 against a stub MCP Apps server; xAI publishes no schema):
@@ -58,7 +58,7 @@ pub struct GrokMcpAppCall {
 /// Every MCP call reaches Grok's model through `use_tool` (fixture 32): the first frames are titled `use_tool` with `rawInput.tool_name`
 /// qualified as `<server>__<tool>`, and only this completed frame, whose `_meta` is the tool definition's, names the server and the tool
 /// apart, in `rawOutput`. Those two fields are the call's identity here and on the row (`mcp_call_of_activity_payload`); the qualified name
-/// is never split, as a server name may itself hold `__`. A session-tools server's call (Orquester's own `orquester`, design 2026-10-14 §1)
+/// is never split, as a server name may itself hold `__`. A session-tools server's call (Orquester's own `orquester`)
 /// is never an app: its pages are `visual` rows.
 pub fn grok_mcp_app_call_of(notification: &Value) -> Option<GrokMcpAppCall> {
     let update = json::get_object(notification, &["update"])?;

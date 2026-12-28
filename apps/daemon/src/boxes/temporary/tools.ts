@@ -1,5 +1,5 @@
 /**
- * Temporary boxes for agent chats (Ephemeral AI VMs spec §13) — the daemon side of the box MCP
+ * Temporary boxes for agent chats — the daemon side of the box MCP
  * tools: the ownership rule, and every operation the tools reach through `DaemonApi` and the
  * temporary-box routes (`./routes.ts`).
  *
@@ -554,7 +554,7 @@ export class TemporaryBoxTools {
   }
 
   /**
-   * A chat closed (spec §13.3): destroy every temporary box it created and has not destroyed yet,
+   * A chat closed: destroy every temporary box it created and has not destroyed yet,
    * with reason `chat-closed`. Never throws; failures are logged (the box shows `destroy-failed`).
    */
   chatClosed(threadId: string): void {
@@ -911,7 +911,7 @@ export class TemporaryBoxTools {
   }
 
   /**
-   * `show_image` in a box chat (design 2026-11-10 §9.3): one regular file of the calling chat's OWN
+   * `show_image` in a box chat: one regular file of the calling chat's OWN
    * project box — never a temporary box or another project's — as the agent there names it
    * (absolute, or from the box user's home), symlinks followed inside the box, read whole up to
    * `maxBytes`. Nothing is written anywhere; what the bytes are is the caller's to check.

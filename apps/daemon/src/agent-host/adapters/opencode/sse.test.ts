@@ -1,5 +1,5 @@
 /**
- * `readSseFrames` protocol tests (spec §9).
+ * `readSseFrames` protocol tests.
  *
  * The committed fixtures store already-decoded frames, so the replay harness
  * never exercises this parser: multi-line `data:`, `:`-comment keep-alives,

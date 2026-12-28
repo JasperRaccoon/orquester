@@ -1,7 +1,7 @@
 /**
- * The `visuals` family (unified MCP design 2026-10-15 §4 rows 42–43; design 2026-10-14 §2.1),
- * ported from `session-tools/html/html.test.ts` and run through THE executor as a chat caller:
- * what it may send and what it gets back. Advertised metadata and byte budgets live in
+ * The `visuals` family, ported from `session-tools/html/html.test.ts` and run
+ * through THE executor as a chat caller: what it may send and what it gets
+ * back. Advertised metadata and byte budgets live in
  * `catalog/registry.test.ts`, measured through the serializers clients consume.
  */
 

@@ -1,6 +1,6 @@
 /**
  * Agent isolation — per-agent, profile-agnostic primitives for preparing an
- * Agent Profile chat (spec §6). Plain inputs and outputs; see README.md.
+ * Agent Profile chat. Plain inputs and outputs; see README.md.
  */
 
 export {

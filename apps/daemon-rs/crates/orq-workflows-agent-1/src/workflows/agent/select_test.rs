@@ -61,7 +61,7 @@ fn usage_of(agents: Vec<AgentUsage>) -> UsageResponse {
     UsageResponse { agents }
 }
 
-// The owner's example (spec §5.2).
+// The owner's example.
 fn claude_accounts() -> Vec<AgentAccount> {
     [
         ("a-jasperclaude", "jasperclaude"),

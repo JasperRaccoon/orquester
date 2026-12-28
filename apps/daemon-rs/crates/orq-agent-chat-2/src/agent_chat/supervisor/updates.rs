@@ -1,4 +1,4 @@
-//! Host updates (spec 2026-11-01 Phase 2, `supervisor.ts`): the switch, the retiring hosts, adoption, and who serves a thread.
+//! Host updates (`supervisor.ts`): the switch, the retiring hosts, adoption, and who serves a thread.
 //!
 //! State: one primary (`primary_generation`) and up to `MAX_RETIRING_HOSTS` retiring hosts (`retiring`). An update moves the primary
 //! through `switching` (retire → spawn the next generation → promote, or unretire on failure); each retiring host is polled until it
@@ -17,21 +17,21 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
 use rt::{Deferred, Error};
 use std::rc::Rc;
 
-/// P2.4 R28: a retiring host that answers nothing for this long is taken as gone although its process is still there.
+/// A retiring host that answers nothing for this long is taken as gone although its process is still there.
 const RETIRING_HOST_UNRESPONSIVE_MS: i64 = 60_000;
 
-/// I1: a host whose kill could not be confirmed is killed again at most this often.
+/// A host whose kill could not be confirmed is killed again at most this often.
 const HOST_KILL_RETRY_MS: i64 = 30_000;
 
-/// P2.4 R26: an adoption is retried until it lands, with this backoff.
+/// An adoption is retried until it lands, with this backoff.
 const ADOPT_RETRY_BASE_MS: i64 = 1_000;
 const ADOPT_RETRY_MAX_MS: i64 = 30_000;
 
-/// P2.3 R21: `/unretire` is retried this many times before the update gives the old host up.
+/// `/unretire` is retried this many times before the update gives the old host up.
 const UNRETIRE_ATTEMPTS: i64 = 3;
 const UNRETIRE_RETRY_MS: i64 = 1_000;
 
-/// P2.4 R23/R26: the longest [`HostDirectory::host_for_thread`] holds a request for a switch or an adoption in flight.
+/// The longest [`HostDirectory::host_for_thread`] holds a request for a switch or an adoption in flight.
 const ROUTE_WAIT_MS: i64 = 20_000;
 
 /// What [`AgentHostSupervisor::retire_and_switch`] came to.
@@ -46,7 +46,7 @@ pub(super) enum SwitchOutcome {
     /// The old host could not be unretired, so it is never left as a retiring primary: the caller restarts it (Phase 1, its
     /// `/stop` marks what it keeps).
     Restart,
-    /// The new host's kill could not be confirmed (I1), so the old one keeps its chats and takes nothing back until it is
+    /// The new host's kill could not be confirmed, so the old one keeps its chats and takes nothing back until it is
     /// ([`AgentHostSupervisor::retry_unstoppable`]).
     Blocked,
 }
@@ -66,7 +66,7 @@ pub(super) enum EndCause {
 enum AdoptionEnd {
     /// The primary adopted it (or had it, or it is gone).
     Adopted,
-    /// A retiring host owns it now (nothing to adopt: never sent to the primary, I1/I4).
+    /// A retiring host owns it now (nothing to adopt: never sent to the primary).
     Owned,
     /// Supervision stopped or the run was cancelled.
     Halted,
@@ -94,7 +94,7 @@ impl HostDirectory for AgentHostSupervisor {
     }
 
     /// The host `thread_id`'s requests go to: the retiring host that owns it, else the primary, once no switch and no adoption of it
-    /// is in flight (I2). `None` when no host can serve it within 20 s (no primary, or an adoption still failing): the caller
+    /// is in flight. `None` when no host can serve it within 20 s (no primary, or an adoption still failing): the caller
     /// answers 503.
     async fn host_for_thread(&self, thread_id: &str) -> rt::Result<Option<HostEndpoint>> {
         let deadline = self.now() + ROUTE_WAIT_MS;
@@ -123,7 +123,7 @@ impl HostDirectory for AgentHostSupervisor {
 
     /// Every retiring host's owned set is re-read: one that released the thread before our poll saw it has it adopted now, and a
     /// thread none of them still owns is the primary's to adopt. A thread a retiring host still lists, or that cannot be re-read, is
-    /// never moved on a 409 alone (I1). Either way the adoption is awaited (bounded) before the caller retries once.
+    /// never moved on a 409 alone. Either way the adoption is awaited (bounded) before the caller retries once.
     async fn ownership_stale(&self, thread_id: &str, _generation: i64) -> rt::Result<()> {
         self.refresh_retiring_ownership().await;
         if self.retiring_owner_of(thread_id).is_none() && !self.switch_keeps_thread(thread_id) {
@@ -160,14 +160,14 @@ impl AgentHostSupervisor {
         self.switch_keeps.borrow().as_ref().is_some_and(|keeps| keeps.thread_ids.contains(thread_id))
     }
 
-    /// P2.6: whether a busy stale primary can retire instead of waiting for its drain.
+    /// Whether a busy stale primary can retire instead of waiting for its drain.
     pub(super) fn phase2_available(&self, health: &AgentHostHealthResponse) -> bool {
         self.opts.adapters.request_retire.is_some()
             && agent_host_supports(Some(health), AgentHostCapability::Retire, 1)
             // A protocol change is still a hard restart: the daemon cannot route to both versions.
             && health.protocol_version == AGENT_HOST_PROTOCOL_VERSION
             && self.phase2_refused_instance.borrow().as_deref() != Some(health.host_instance_id.as_str())
-            // I1/I3: a foreign file cannot list what a host that could not be stopped owns.
+            // A foreign file cannot list what a host that could not be stopped owns.
             && self.unstoppable.borrow().is_empty()
     }
 
@@ -178,8 +178,8 @@ impl AgentHostSupervisor {
         next
     }
 
-    /// P2.4 R23, the update flow. The busy stale primary retires (keeping K, its working threads), the next generation starts with a
-    /// foreign file naming every thread a retiring host keeps (I3), and becomes the primary; on any failure the new host is killed, the
+    /// The update flow. The busy stale primary retires (keeping K, its working threads), the next generation starts with a
+    /// foreign file naming every thread a retiring host keeps, and becomes the primary; on any failure the new host is killed, the
     /// old one unretired and the registry restored, and the caller falls back to Phase 1. While it runs, `primary()` is `None` and
     /// requests for threads outside K wait for it (`host_for_thread`).
     pub(super) async fn retire_and_switch(&self, health: &AgentHostHealthResponse, blockers: &str) -> SwitchOutcome {
@@ -193,7 +193,7 @@ impl AgentHostSupervisor {
     async fn try_switch(&self, health: &AgentHostHealthResponse, blockers: &str) -> SwitchOutcome {
         let Some(request_retire) = &self.opts.adapters.request_retire else { return SwitchOutcome::Unavailable };
         let old_generation = self.primary_generation.get();
-        // P2.2: room for one more: the oldest retiring host is ended through the cap path first.
+        // Room for one more: the oldest retiring host is ended through the cap path first.
         while self.retiring.borrow().len() >= MAX_RETIRING_HOSTS {
             let oldest = self.retiring.borrow().values().filter(|host| !host.ending.get()).min_by_key(|host| host.retiring_since).cloned();
             // Every one is already being ended (a kill not confirmed): no room now; Phase 1 meanwhile.
@@ -207,7 +207,7 @@ impl AgentHostSupervisor {
         *self.switching.borrow_mut() = Some(Deferred::new());
         *self.retire_answer.borrow_mut() = Some(Deferred::new());
         self.set_state(AgentHostState::Starting, Some("updating the agent host".into()));
-        // I2: an adoption already sent to this host lands (or fails) before it decides what it keeps.
+        // An adoption already sent to this host lands (or fails) before it decides what it keeps.
         let in_flight: Vec<_> = self.adopt_requests.borrow().values().cloned().collect();
         rt::promise::all_settled(in_flight).await;
         let keep = match request_retire(old_generation).await {
@@ -234,7 +234,7 @@ impl AgentHostSupervisor {
             Some(SwitchKeeps { generation: old_generation, thread_ids: kept.clone(), since, starting: generation });
         // Requests for K that waited on the switch go to the old host now (`host_for_thread`).
         self.settle_retire_answer();
-        // I1/I4: an adoption of a kept thread still waiting (in backoff) must never reach the new primary while the old host runs it;
+        // An adoption of a kept thread still waiting (in backoff) must never reach the new primary while the old host runs it;
         // its release starts a fresh one.
         for thread_id in &keep {
             self.cancel_adoption(thread_id);
@@ -243,7 +243,7 @@ impl AgentHostSupervisor {
             "agent host update: generation {old_generation} retires keeping {} working chat(s) ({blockers}); starting generation {generation}",
             keep.len()
         ));
-        // I5: the registry names both before the spawn.
+        // The registry names both before the spawn.
         self.registry_in_use.set(true);
         let mut failure = None;
         let mut ready = ProbeOutcome::Unreachable;
@@ -257,7 +257,7 @@ impl AgentHostSupervisor {
         }
         let ProbeOutcome::Healthy { health: ready } = ready else {
             let why = format!("generation {generation} never became ready");
-            // I1: the new host may have booted far enough to own every chat the old one released; the old one takes them back only once
+            // The new host may have booted far enough to own every chat the old one released; the old one takes them back only once
             // it is confirmed gone.
             if self.kill_host(generation).await {
                 return self.undo_switch(health, old_generation, generation, &why, failure.as_ref()).await;
@@ -291,7 +291,7 @@ impl AgentHostSupervisor {
         self.last_background_threads.borrow_mut().clear();
         self.end_switch(false);
         self.adopt(&ready);
-        // I5: persisted right after the promotion.
+        // Persisted right after the promotion.
         self.persist_registry().await;
         self.log(&format!(
             "agent host updated: generation {generation} ({}) is primary; generation {old_generation} finishes {} chat(s)",
@@ -321,7 +321,7 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// A failed update's replacement is confirmed gone: drop its files, give the old host back what it released (P2.3 R21) and fall back
+    /// A failed update's replacement is confirmed gone: drop its files, give the old host back what it released and fall back
     /// to Phase 1, or, when it cannot be unretired, restart it.
     async fn undo_switch(
         &self,
@@ -341,7 +341,7 @@ impl AgentHostSupervisor {
         self.switch_fell_back(health, why, failure)
     }
 
-    /// The update did not happen and the old host serves everything again: Phase 1 for it (P2.6).
+    /// The update did not happen and the old host serves everything again: Phase 1 for it.
     fn switch_fell_back(&self, health: &AgentHostHealthResponse, why: &str, error: Option<&Error>) -> SwitchOutcome {
         let error = error.map(|error| format!(" {error:?}")).unwrap_or_default();
         self.warn(&format!("agent host update could not retire the old host ({why}); restarting it once drained instead{error}"));
@@ -359,7 +359,7 @@ impl AgentHostSupervisor {
         SwitchOutcome::Restart
     }
 
-    /// P2.3 R21, retried a few times. False when the host still refuses (or cannot be reached).
+    /// Retried a few times. False when the host still refuses (or cannot be reached).
     async fn unretire(&self, generation: i64) -> bool {
         let Some(request) = &self.opts.adapters.request_unretire else { return true };
         let mut attempt = 1;
@@ -374,7 +374,7 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// I1: `generation`'s kill could not be confirmed: it is killed again from [`HOST_KILL_RETRY_MS`] on.
+    /// `generation`'s kill could not be confirmed: it is killed again from [`HOST_KILL_RETRY_MS`] on.
     pub(super) fn note_unstoppable(
         &self,
         generation: i64,
@@ -385,7 +385,7 @@ impl AgentHostSupervisor {
         self.unstoppable.borrow_mut().insert(generation, Rc::new(UnstoppableHost { reason, next_kill_at, on_gone }));
     }
 
-    /// I1: kill each host whose kill could not be confirmed again (when due, or at once when `now`) and run what its confirmed death
+    /// Kill each host whose kill could not be confirmed again (when due, or at once when `now`) and run what its confirmed death
     /// unblocks. Once none is left and no primary serves, the primary boots as on a fresh start.
     pub(super) async fn retry_unstoppable(&self, now: bool) {
         let hosts: Vec<_> = self.unstoppable.borrow().iter().map(|(generation, host)| (*generation, host.clone())).collect();
@@ -409,7 +409,7 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// Why nothing may be spawned (I1), or `None`.
+    /// Why nothing may be spawned, or `None`.
     pub(super) fn unstoppable_reason(&self) -> Option<String> {
         let reasons: Vec<String> = self.unstoppable.borrow().values().map(|host| host.reason.clone()).collect();
         (!reasons.is_empty()).then(|| reasons.join("; "))
@@ -445,13 +445,13 @@ impl AgentHostSupervisor {
         *self.cancel_retiring_poll.borrow_mut() = Some(cancel);
     }
 
-    /// One round over the retiring hosts (R26–R28, R30): adopt what each released, end one that owns nothing or reached the cap, and take
+    /// One round over the retiring hosts: adopt what each released, end one that owns nothing or reached the cap, and take
     /// over the threads of one that died.
     async fn poll_retiring_hosts(&self) {
         let hosts: Vec<_> = self.retiring.borrow().values().cloned().collect();
         for host in hosts {
             if host.ending.get() {
-                // Being ended, its exit not confirmed (I1): killed again when due; its chats stay there.
+                // Being ended, its exit not confirmed: killed again when due; its chats stay there.
                 if host.kill_unconfirmed_since.get().is_some() && self.now() >= host.next_kill_at.get() {
                     self.forget_retiring_host(&host).await;
                 }
@@ -461,7 +461,7 @@ impl AgentHostSupervisor {
             let now = self.now();
             if let ProbeOutcome::Healthy { health } = probed {
                 if health.protocol_version != AGENT_HOST_PROTOCOL_VERSION {
-                    // P2.6: a protocol change is a hard restart: the daemon cannot route to that host.
+                    // A protocol change is a hard restart: the daemon cannot route to that host.
                     self.end_retiring_host(&host, EndCause::Protocol).await;
                     continue;
                 }
@@ -525,7 +525,7 @@ impl AgentHostSupervisor {
         self.retiring.borrow().get(&host.generation).is_some_and(|current| Rc::ptr_eq(current, host))
     }
 
-    /// R26: `host` no longer owns these: the primary adopts each.
+    /// `host` no longer owns these: the primary adopts each.
     async fn release_threads(&self, host: &Rc<RetiringHost>, thread_ids: &[String]) {
         for thread_id in thread_ids {
             // The owner changes and the adoption is registered in the same tick: no request routes in between. In this order, so the
@@ -537,8 +537,8 @@ impl AgentHostSupervisor {
         self.persist_registry().await;
     }
 
-    /// R26: adopt `thread_id` on the primary, retried with backoff until it is, never dropped. It stays in the registry's
-    /// `pendingAdoptions` until then (I5): the caller persists the registry after registering it, and its completion persists it again.
+    /// Adopt `thread_id` on the primary, retried with backoff until it is, never dropped. It stays in the registry's
+    /// `pendingAdoptions` until then: the caller persists the registry after registering it, and its completion persists it again.
     pub(super) fn start_adoption(&self, thread_id: &str) {
         if self.adoptions.borrow().contains_key(thread_id) || self.opts.adapters.request_adopt.is_none() {
             return;
@@ -573,7 +573,7 @@ impl AgentHostSupervisor {
         self.adoption_tokens.borrow().get(thread_id) == Some(&token)
     }
 
-    /// I1/I4: `thread_id` belongs to a retiring host again (its `/retire` kept it): an adoption of it still waiting (in backoff, say)
+    /// `thread_id` belongs to a retiring host again (its `/retire` kept it): an adoption of it still waiting (in backoff, say)
     /// must never reach the primary. Its entries go; a later release starts a fresh one.
     fn cancel_adoption(&self, thread_id: &str) {
         if self.adoption_tokens.borrow_mut().shift_remove(thread_id).is_none() {
@@ -647,7 +647,7 @@ impl AgentHostSupervisor {
         }
     }
 
-    /// End a retiring host (R27, R30, `restart_now`): `/stop` (which marks what it cuts for continuation; nothing when it owns nothing),
+    /// End a retiring host (`restart_now`): `/stop` (which marks what it cuts for continuation; nothing when it owns nothing),
     /// wait for its process to exit, then forget it: the primary adopts what it still owned.
     pub(super) async fn end_retiring_host(&self, host: &Rc<RetiringHost>, why: EndCause) {
         if host.ending.get() || !self.still_retiring(host) {
@@ -670,7 +670,7 @@ impl AgentHostSupervisor {
             let chats = host.owned.borrow().len();
             self.warn(&format!("ending agent host {generation} ({cause}): its {chats} chat(s) are interrupted and resumed on the current host"));
         }
-        // I5: what it owns is on disk before the stop: a daemon that dies from here adopts it at boot.
+        // What it owns is on disk before the stop: a daemon that dies from here adopts it at boot.
         self.persist_registry().await;
         if let Err(error) = (self.opts.adapters.request_stop)(generation).await {
             self.warn(&format!("agent host {generation} stop request failed; killing it {error:?}"));
@@ -679,7 +679,7 @@ impl AgentHostSupervisor {
         self.forget_retiring_host(host).await;
     }
 
-    /// R28: a retiring host died or stopped answering: its last-known threads move to the primary.
+    /// A retiring host died or stopped answering: its last-known threads move to the primary.
     async fn retiring_host_gone(&self, host: &Rc<RetiringHost>, reason: &str) {
         if host.ending.replace(true) {
             return;
@@ -692,7 +692,7 @@ impl AgentHostSupervisor {
     pub(super) async fn forget_retiring_host(&self, host: &Rc<RetiringHost>) {
         let generation = host.generation;
         if !self.kill_host(generation).await {
-            // I1: a host that may still run keeps its chats: it may still be writing them. It stays listed (and in every foreign file);
+            // A host that may still run keeps its chats: it may still be writing them. It stays listed (and in every foreign file);
             // the poll kills it again.
             let now = self.now();
             if host.kill_unconfirmed_since.get().is_none() {
@@ -703,8 +703,8 @@ impl AgentHostSupervisor {
             host.next_kill_at.set(now + HOST_KILL_RETRY_MS);
             return;
         }
-        // The host leaves the set and each adoption is registered in the same tick (I2), in this order, so the adoption's own check sees
-        // no retiring owner. Its process is gone, so none of its provider sessions is resumed twice (I4).
+        // The host leaves the set and each adoption is registered in the same tick, in this order, so the adoption's own check sees
+        // no retiring owner. Its process is gone, so none of its provider sessions is resumed twice.
         self.retiring.borrow_mut().shift_remove(&generation);
         let owned = host.owned.borrow().clone();
         for thread_id in &owned {

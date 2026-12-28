@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/files.ts
 //!
-//! Catalog family module `files` (read_file) (unified MCP design 2026-10-15 §4 row 20, §5.1 ruling S6, D-19): a file
-//! (paged) or a directory listing, through `DaemonApi::read_file_range` / `list_directory`.
+//! Catalog family module `files` (read_file): a file (paged) or a directory listing, through
+//! `DaemonApi::read_file_range` / `list_directory`.
 use super::{object, object_of, set, tool_error};
 use orq_api_5::api_pkg::ToolsetId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonApiOptional, ListFilesResult, ReadFileWindowOptions, ReadFileWindowResult};
@@ -39,7 +39,7 @@ fn fit_listing(mut listing: ListFilesResult) -> ListFilesResult {
     listing
 }
 
-/// The path a call reads: a chat caller's relative path is taken from its working directory (the one the gate classified, §5.1), an
+/// The path a call reads: a chat caller's relative path is taken from its working directory (the one the gate classified), an
 /// external caller's from the sandbox root (as `read_file` always took it).
 fn target_path(path: &str, caller: &ToolCaller) -> Result<String> {
     match caller.thread() {

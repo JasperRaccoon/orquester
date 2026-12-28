@@ -1,5 +1,5 @@
 /**
- * Launching, finding and stopping Android emulators (spikes §2). Orquester launches every
+ * Launching, finding and stopping Android emulators. Orquester launches every
  * emulator itself (the hub only streams them by serial): read-only instances of a profile's AVD
  * booted from its golden snapshot, a console/adb port pair in 5554–5682, a gRPC port with a token,
  * output to a per-device log file, detached in its own process group so a daemon restart keeps it.
@@ -12,7 +12,7 @@ import type { ExecFn } from "./exec.ts";
 import { type DeviceExecutor, isLocalPortFree, LOCAL_EXECUTOR } from "./executor.ts";
 import { delay, descendantsOf, type ProcStat } from "./procs.ts";
 
-/** The GPU mode every AVD is configured, snapshotted and booted with (spikes §2: fastest without a GPU). */
+/** The GPU mode every AVD is configured, snapshotted and booted with (fastest without a GPU). */
 export const EMULATOR_GPU_MODE = "swangle_indirect";
 
 /** Console ports: even, 5554–5682 (adb uses the odd port above each). */
@@ -37,7 +37,7 @@ export interface EmulatorLaunch {
   coldBoot?: boolean;
 }
 
-/** The emulator's arguments (spikes §2 flags). */
+/** The emulator's arguments (flags). */
 export function emulatorArgs(launch: EmulatorLaunch): string[] {
   const common = [
     "-avd",

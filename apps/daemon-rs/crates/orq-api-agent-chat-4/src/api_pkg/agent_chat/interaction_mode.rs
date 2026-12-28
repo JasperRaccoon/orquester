@@ -38,7 +38,7 @@ pub fn current_interaction_mode(active_turn_id: Option<&str>, turns: &[Turn], it
 }
 
 /// The thread's running turn as every daemon-side reader picks it: the active turn, else the latest unsettled one, else
-/// the latest: the turn [`current_interaction_mode`] reads and whose `caused_by` a session tool's call continues (§8.4).
+/// the latest: the turn [`current_interaction_mode`] reads and whose `caused_by` a session tool's call continues.
 /// `None` for a thread with no turn.
 pub fn running_turn_of<'t>(active_turn_id: Option<&str>, turns: &'t [Turn]) -> Option<&'t Turn> {
     active_turn_id

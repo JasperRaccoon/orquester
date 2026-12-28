@@ -148,7 +148,7 @@ function rosterRow(drafts: readonly RuntimeEventDraft[]): RuntimeSubagent {
   return row;
 }
 
-describe("a settled child's own turn launches it again (I2)", () => {
+describe("a settled child's own turn launches it again", () => {
   // Every way a child's run can settle, each after the launch's first turn.
   const settles: [string, (normaliser: CodexNormaliser) => void][] = [
     ["its own turn/completed", (n) => turnCompleted(n, "child-turn-1")],
@@ -266,7 +266,7 @@ describe("a settled child's own turn launches it again (I2)", () => {
   });
 });
 
-describe("an end record never ends a run a relaunch opened (I4)", () => {
+describe("an end record never ends a run a relaunch opened", () => {
   // How `subAgentActivity` records are ordered against the child's own
   // notifications is unverified (fixtures README observation 19). A
   // `completed`/`interrupted` record that arrives while a turn a relaunch
@@ -402,7 +402,7 @@ function collabCall(
   return normaliser.notification("item/completed", params);
 }
 
-describe("a child's start carries the prompt its collab call gave it (§7.6)", () => {
+describe("a child's start carries the prompt its collab call gave it", () => {
   const SPAWN = "Survey packages/ui and list every store.";
 
   it("a spawn naming the child as its receiver: the launch record's start carries the spawn's prompt", () => {

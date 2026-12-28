@@ -1,4 +1,4 @@
-// The agent block's reporting protocol (spec 2026-11-10 §5.3, §5.4): the protocol block, the one
+// The agent block's reporting protocol: the protocol block, the one
 // reminder turn, `no_report`, the output's report fields and handle — and a daemon restart at every
 // step of the reminder, which resumes with the same command ids and never sends a second reminder.
 

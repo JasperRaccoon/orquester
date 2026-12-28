@@ -1,5 +1,5 @@
 /**
- * Token usage and subscription windows (§4.1, §4.2, §4.5 "Token usage").
+ * Token usage and subscription windows.
  */
 
 import assert from "node:assert/strict";
@@ -151,7 +151,7 @@ describe("claude subscription windows", () => {
     return (line?.data as { result?: unknown }).result;
   })();
 
-  it("reads the captured response into §4.1's window shape", () => {
+  it("reads the captured response into the window shape", () => {
     const { limits, names } = usageResponseToLimits({
       response: usageResponse,
       checkedAt: "2026-09-21T00:00:00.000Z"

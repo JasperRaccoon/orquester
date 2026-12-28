@@ -75,7 +75,7 @@ impl CodexPeerHandlers for PeerHandlers {
         session.receive_notification(method, Rc::new(params.cloned().unwrap_or_default()))
     }
     fn on_unknown_frame(&self, frame: &Value, reason: &str) {
-        // Surfaced, NEVER dropped by a catch-all (§10). A warning never ends an active turn.
+        // Surfaced, NEVER dropped by a catch-all. A warning never ends an active turn.
         if let Some(session) = self.0.upgrade() {
             session.warn(format!("codex: {reason}"), Some(frame.clone()));
         }
@@ -90,7 +90,7 @@ impl CodexPeerHandlers for PeerHandlers {
 impl CodexSession {
     /// Spawn the child, handshake, then `thread/resume` or `thread/start`.
     ///
-    /// Every wait here is bounded and an expired deadline KILLS the child rather than leaving the thread `starting` forever (§3.1).
+    /// Every wait here is bounded and an expired deadline KILLS the child rather than leaving the thread `starting` forever.
     pub fn start(self: &Rc<Self>) -> Promise<Result<ProviderSession>> {
         let session = self.clone();
         rt::spawn(async move { session.open_session().await })
@@ -99,7 +99,7 @@ impl CodexSession {
     async fn open_session(self: &Rc<Self>) -> Result<ProviderSession> {
         // Exactly `app-server`. The registry row's `--yolo` is the terminal CLI's flag (`app-server` does not take it); the runtime mode rides
         // the protocol instead: `approvalPolicy`, `approvalsReviewer` and the sandbox go on `thread/start`, on `thread/resume` and on every
-        // `turn/start` (§4.4).
+        // `turn/start`.
         let options = &self.options;
         let (command, args, env, cwd) = (options.bin.clone(), vec!["app-server".to_owned()], options.env.clone(), options.cwd.clone());
         let child = match &options.box_ {
@@ -155,7 +155,7 @@ impl CodexSession {
                     "capabilities": {
                         "experimentalApi": true,
                         "requestAttestation": false,
-                        // MCP Apps (SEP-1724 extension negotiation, spec 2026-10-14 §3): Codex's MCP client declares the UI extension to the
+                        // MCP Apps (SEP-1724 extension negotiation): Codex's MCP client declares the UI extension to the
                         // user's servers only when its own client does, so servers attach their UI resources and Codex names them on the call's
                         // item.
                         "extensions": { MCP_APP_EXTENSION_ID: { "mimeTypes": [MCP_APP_MIME_TYPE] } },
@@ -176,7 +176,7 @@ impl CodexSession {
             && home != Some(&profile.codex_home)
             && home != profile.codex_home_real.as_deref()
         {
-            // A profile thread that is not running in its prepared home would load the account's global setup: refuse it (spec §2 anti-goals)
+            // A profile thread that is not running in its prepared home would load the account's global setup: refuse it (anti-goals)
             // rather than warn.
             return Err(Error::new(
                 "This chat's Agent Profile could not be applied: Codex did not start in the profile's prepared home, so the agent was not started.",
@@ -207,7 +207,7 @@ impl CodexSession {
         Ok(self.summary())
     }
 
-    /// Stop the session on purpose. Settles everything first (§4.1), then waits for the child's end. Idempotent: every call shares the first's
+    /// Stop the session on purpose. Settles everything first, then waits for the child's end. Idempotent: every call shares the first's
     /// promise. Never fails.
     pub fn stop(self: &Rc<Self>) -> Promise<()> {
         let closed = self.closed_promise.borrow().clone();
@@ -233,7 +233,7 @@ impl CodexSession {
         closed
     }
 
-    /// §3.1, the whole rule in one place: a dead child never leaves a running turn. Every parked request is failed (each card's one `withdrawn`
+    /// The whole rule in one place: a dead child never leaves a running turn. Every parked request is failed (each card's one `withdrawn`
     /// row), the open items close, the turn is settled, every live task is closed `stopped`, and only THEN is `session.exited` emitted.
     fn handle_exit(self: &Rc<Self>, reason: &ChildExitReason) {
         if self.exit_handled.replace(true) {
@@ -244,7 +244,7 @@ impl CodexSession {
             leftovers.sweep().detach();
         }
         self.disarm_liveness_watchdog();
-        // The child that held the credential is gone (design 2026-10-14 §1.2).
+        // The child that held the credential is gone.
         if let Some(tools) = &self.options.session_tools {
             (tools.revoke)();
         }
@@ -268,7 +268,7 @@ impl CodexSession {
         self.release_goal_waiters(true);
 
         // 1. Close every item the dead child left `inProgress`. A SIGTERM'd child writes not one further byte (fixtures README obs. 16), so no
-        //    `item/completed` is ever coming and the timeline would keep a command row spinning for ever (R3 finding 1). Before the turn row, so the
+        //    `item/completed` is ever coming and the timeline would keep a command row spinning for ever. Before the turn row, so the
         //    tool never outlives the turn that owns it.
         for draft in self.normaliser.close_open_items(RuntimeItemStatus::Failed, None, None) {
             self.emit(draft);

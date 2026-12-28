@@ -1,12 +1,12 @@
 //! Port of packages/api/src/workflows/expressions.ts
 //!
-//! Automated workflows: the `{{ … }}` expression language (spec §3.3), a hand-written parser and evaluator. The grammar:
+//! Automated workflows: the `{{ … }}` expression language, a hand-written parser and evaluator. The grammar:
 //!
 //! ```text
-//! template   := ( text | "\{{" | "{{" expression "}}" )*
-//! expression := path ( "|" filter )*
-//! path       := root ( "." ident | "[" index "]" | "[" string "]" )*
-//! filter     := ident ( "(" literal ( "," literal )* ")" )?
+//! template   := (text | "\{{" | "{{" expression "}}" )*
+//! expression := path ("|" filter )*
+//! path       := root ("." ident | "[" index "]" | "[" string "]" )*
+//! filter     := ident ("(" literal ("," literal )* ")" )?
 //! literal    := string | number | true | false | null
 //! ```
 //!
@@ -238,7 +238,7 @@ pub struct ExpressionNodeState {
     pub error: Option<Value>,
 }
 
-/// What an expression reads (§3.2). A `None` root is JS `undefined`: it reads as missing.
+/// What an expression reads. A `None` root is JS `undefined`: it reads as missing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExpressionContext {
     /// Block name -> its state.
@@ -250,7 +250,7 @@ pub struct ExpressionContext {
     /// name -> value. Only `secrets.NAME` reads it; the store itself is never a value.
     pub secrets: IndexMap<String, String>,
     pub workflow: Option<Value>,
-    /// The `loop` namespace (spec 2026-11-10 §7.2): the current block's pass and the feedback the loop
+    /// The `loop` namespace: the current block's pass and the feedback the loop
     /// edge carried into it. The engine always sets it (`{ pass: 1 }` outside loops).
     pub r#loop: Option<ExpressionLoopContext>,
 }

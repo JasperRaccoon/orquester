@@ -1,6 +1,6 @@
 /**
- * Codex adapter — Codex's own built-in image tool (design
- * `2026-11-10-gpt-image-plugin-design.md` §9.4).
+ * Codex adapter — Codex's
+ * own built-in image tool.
  *
  * The app-server reports a generated image as an `imageGeneration` item whose
  * completion carries the picture whole: `result` (base64), and on newer CLIs

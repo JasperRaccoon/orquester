@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * A scripted mock Grok agent (spec §9 "Runtime-level tests spawn a small mock
- * peer that speaks the provider's transport").
+ * A scripted mock Grok
+ * agent.
  *
  * It is a real child process speaking real ACP NDJSON on stdio, launched
  * through the same `support/spawn.ts` path as the CLI, so the adapter's
@@ -173,7 +173,7 @@ const initializeResult = {
 
 let promptSeq = 0;
 
-// The `goal` scenario's goal (goals §6.3). Every field is a real
+// The `goal` scenario's goal. Every field is a real
 // `goal_updated` row's, in its order (fixtures README observation 57); the
 // text is invented.
 const goalId = "3f6b2c1e-8a4d-4f0b-9c2e-7d5a1b9e0c44";
@@ -352,7 +352,7 @@ function handle(frame) {
     cancelled = true;
     return;
   }
-  // MCP Apps (spec 2026-10-14 §3): the CLI's own MCP client, reached by the
+  // MCP Apps: the CLI's own MCP client, reached by the
   // client→agent extension requests Grok 1.0.46 answers (probed 2026-10-14,
   // `adapters/grok/mcp-apps.ts`): every answer wrapped in `{result: …}`.
   if (method === "_x.ai/mcp/read_resource") {
@@ -728,7 +728,7 @@ async function runPrompt(id, params) {
 
   if (scenario === "background") {
     // A turn that settles while a background shell keeps running — the state
-    // §7.6 keeps the Stop button up for, with no active turn to interrupt.
+    // that keeps the Stop button up, with no active turn to interrupt.
     notify("_x.ai/task_backgrounded", {
       sessionId,
       update: {

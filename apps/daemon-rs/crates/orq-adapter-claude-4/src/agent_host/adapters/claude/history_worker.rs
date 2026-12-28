@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/history-worker.mjs
 //!
-//! Claude adapter: the native-history worker (spec §4.5 "Rollback").
+//! Claude adapter: the native-history worker.
 //!
 //! The SDK's history helpers (`get_session_messages`, `fork_session`) read the process env for `CLAUDE_CONFIG_DIR`. The agent host serves
 //! several accounts at once, so changing its own environment to read one thread's history would move every other thread's too. This is

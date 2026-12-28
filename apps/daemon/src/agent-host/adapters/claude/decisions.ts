@@ -1,5 +1,5 @@
 /**
- * Claude adapter — approval decisions (spec §4.3, Claude's column).
+ * Claude adapter — approval decisions (Claude's column).
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts:312-331`

@@ -335,7 +335,7 @@ interface PriceBook {
   live: boolean;
 }
 
-/** The pay-as-you-go USD price of a part; for tiered parts (A1) the paid tier. */
+/** The pay-as-you-go USD price of a part; for tiered parts the paid tier. */
 function livePartPrice(item: OciPriceItem): number | null {
   const usd = item.currencyCodeLocalizations?.find((entry) => entry.currencyCode === "USD");
   const tiers = (usd?.prices ?? []).filter((price) => price.model === "PAY_AS_YOU_GO" && Number.isFinite(price.value));

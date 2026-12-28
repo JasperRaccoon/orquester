@@ -9,7 +9,7 @@ import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester
 import { createServer } from "../index.js";
 import type { CreateAgentChatRequest } from "./service.ts";
 
-// workflows spec §5.10: `owner` on `POST /api/sessions`. Route-level, with the inject-only harness
+// workflows: `owner` on `POST /api/sessions`. Route-level, with the inject-only harness
 // of project-create-routes.test.ts — nothing listens and no host exists: `agentChat.createSession`
 // is a fake that records what the route handed it.
 

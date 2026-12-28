@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-isolation/opencode-home.ts
 //!
-//! Agent isolation: OpenCode's `$HOME/.opencode` (spec §6.4, §12).
+//! Agent isolation: OpenCode's `$HOME/.opencode`.
 //!
 //! Verified with OpenCode 1.18.34 (its bundled source and the real binary):
 //! - Its config dirs are `$XDG_CONFIG_HOME/opencode`, the project's `.opencode` dirs, `<home>/.opencode` and

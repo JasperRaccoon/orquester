@@ -2,7 +2,7 @@
 // validator (syntax, references, secrets) and by renames (rewriting `nodes.<Name>`), so the two can
 // never disagree about where a reference may hide.
 //
-// A shell script is deliberately NOT a template field: values reach it only through `env` (§4).
+// A shell script is deliberately NOT a template field: values reach it only through `env`.
 // A code block's source is JavaScript, not a template: it reads `nodes` as an argument.
 
 import type { WorkflowNode } from "./types.ts";

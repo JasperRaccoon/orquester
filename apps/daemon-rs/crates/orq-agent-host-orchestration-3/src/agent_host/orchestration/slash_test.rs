@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/slash.test.ts
 //!
-//! The host-parsed `/goal` (goals §5.1): the table every Codex `/goal …` is decided by before anything is committed. Codex's own TUI grammar
+//! The host-parsed `/goal`: the table every Codex `/goal …` is decided by before anything is committed. Codex's own TUI grammar
 //! (`/goal [<objective>|clear|edit|pause|resume]`, subcommands matched on the WHOLE argument, case-insensitively) plus the two host bounds: an
 //! objective of 1 to 4000 characters and no attachments.
 use super::*;

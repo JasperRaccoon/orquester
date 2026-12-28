@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/index/indexer.ts
 //!
-//! Agent host, the thread index's writer: domain events → rows (design 2026-09-23 "thread index and lazy boot", §C "Maintenance").
+//! Agent host, the thread index's writer: domain events → rows.
 //!
 //! Per thread it keeps a tiny TURN fold (`apply_turn_event`, the turn half of the shared fold, so turn rows and their ordinals can never
 //! disagree with what the host's own fold and `/revert` count) plus the byte range each started turn owns in `events.ndjson`. Everything a
@@ -584,7 +584,7 @@ impl ThreadIndexer {
         Ok(())
     }
 
-    /// §5.5 by turn ORDER: the turn fold keeps the first `turn_count` started turns, and every row from the first removed turn's first line
+    /// By turn ORDER: the turn fold keeps the first `turn_count` started turns, and every row from the first removed turn's first line
     /// on goes (its turn rows, its text, its item positions, its markers), and so does every surviving turn's range past that line
     /// (`clip_at_cut`). User messages alone are decided the fold's way instead, by turn and by claim (`drop_reverted_user_messages`):
     /// position is not what the fold goes by, and a prompt can sit before the cut (an idle `/goal` no turn claims, a resumed thread's first
@@ -762,7 +762,7 @@ impl ThreadIndexer {
     /// Every `thread.message-sent` moves the message's span: the first line that names it creates its `message_docs` row, with its author
     /// (`role` and the owning subagent) and its stamp, which no later line changes (the fold's rule: the merged row keeps its first
     /// event's), and every later one advances `seq` and re-states `turn_id`, which the fold takes from the latest line. Text follows the
-    /// fold's rule (§5.1): a `streaming: true` row appends; a `streaming: false` row with text replaces the body, with empty text keeps it.
+    /// fold's rule: a `streaming: true` row appends; a `streaming: false` row with text replaces the body, with empty text keeps it.
     /// A message streaming again after it finished continues from the text already indexed for it, as the fold continues from the item.
     fn index_message(&self, memory: &mut ThreadMemory, event: &DomainEvent, message: &MessageLine<'_>, position: EventPosition) -> Result<()> {
         let message_id = message.message_id;
@@ -1416,7 +1416,7 @@ fn activity_text(activity: &ThreadActivityItem) -> String {
     cap_text(&parts.join("\n")).into_owned()
 }
 
-/// A `goal.updated` row the timeline hides (goals §8.4: a `progress` tick). It reads "Goal progress" every time, so full-text indexing it
+/// A `goal.updated` row the timeline hides (a `progress` tick). It reads "Goal progress" every time, so full-text indexing it
 /// only flooded the palette's search; its position is still indexed, as every row's is. A goal row whose payload does not parse is kept
 /// searchable, like any other row.
 fn is_hidden_goal_row(kind: &str, payload: &Value) -> bool {

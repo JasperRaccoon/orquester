@@ -1,5 +1,5 @@
 /**
- * Re-emitted assistant copies in an old Claude log (spec §7.3): the one rule
+ * Re-emitted assistant copies in an old Claude log: the one rule
  * the GUI's timeline and the Orquester MCP both apply.
  *
  * Hosts before the pre-turn-stream fix flushed a CLI-started Claude turn's

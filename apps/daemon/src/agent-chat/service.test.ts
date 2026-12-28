@@ -38,14 +38,14 @@ import {
 } from "@orquester/api/agent-chat";
 import { HtmlPreviewError, type HtmlPageRenderer } from "../html-preview/index.ts";
 
-// §6.1 thread creation: the tab record first, then the host thread, and the
+// thread creation: the tab record first, then the host thread, and the
 // launch environment a chat thread gets must be EXACTLY what a terminal launch
-// of the same registry entry gets today (§3.1 "Launch environment").
+// of the same registry entry gets today.
 
 interface Fixture {
   service: AgentChatService;
   created: CreateHostThreadRequest[];
-  /** §3.4 account switches that reached the fake host, in order. */
+  /** account switches that reached the fake host, in order. */
   identities: Array<{ threadId: string; body: SetThreadIdentityRequest }>;
   /** Set to make the fake host refuse the thread. */
   refuse: { status: number; body: unknown } | null;
@@ -84,18 +84,18 @@ interface Fixture {
   refreshes: string[];
   /** Merged into the fake host's `/health` answer (`makeFixture`'s `health` option). */
   health: Record<string, unknown>;
-  /** Agent goals §5.7: every `POST /goals/hold` the fake host received. */
+  /** Agent goals: every `POST /goals/hold` the fake host received. */
   holdRequests: Array<{ body: string; headers: IncomingMessage["headers"] }>;
   /** What the fake host answers `POST /goals/hold`. */
   holdAnswer: { status: number; body: unknown };
-  /** Agent goals §5.7 legacy handover: the snapshot the fake host answers per thread (`GET /threads/:id/thread`). */
+  /** legacy handover: the snapshot the fake host answers per thread (`GET /threads/:id/thread`). */
   snapshots: Record<string, { status: number; body: unknown }>;
   /** Every `POST /threads/:id/session/stop` the fake host received. */
   sessionStops: Array<{ threadId: string; body: string }>;
   /** Every `POST /goals/resume-sessions` the fake host received, and its answer. */
   resumeRequests: string[];
   resumeAnswer: { status: number; body: unknown };
-  /** Agent profile §4.8: how many `POST /opencode/recycle-idle` reached the fake host. */
+  /** how many `POST /opencode/recycle-idle` reached the fake host. */
   recycleRequests: number;
   /** Their bodies, parsed. */
   recycleBodies: unknown[];
@@ -156,7 +156,7 @@ async function makeFixture(
     /** Set before boot adoption, which is the first thing to read `/health`. */
     health?: Record<string, unknown>;
     holdAnswer?: { status: number; body: unknown };
-    /** The agent pages' browser (design 2026-10-14 §2.1); none by default. */
+    /** The agent pages' browser; none by default. */
     htmlPreview?: HtmlPageRenderer;
     /** More registry entries beside `entry` (a continuation in another agent). */
     extraEntries?: RegistryEntry[];
@@ -680,7 +680,7 @@ test("a resume id the adapter cannot use is refused at creation, never degraded"
   await f.cleanup();
 });
 
-test("§6.1's fields ride the nested `chat` block the client sends", async () => {
+test("the fields ride the nested `chat` block the client sends", async () => {
   const f = await makeFixture(CLAUDE, {
     env: { CLAUDE_CONFIG_DIR: "/homes/acc-1" },
     accountId: "acc-1"
@@ -728,7 +728,7 @@ test("a bad resume in the nested block is refused just as the flat one is", asyn
   await f.cleanup();
 });
 
-// --- workflows §5.10: the session owner ----------------------------------
+// --- workflows: the session owner ----------------------------------
 
 test("a workflow owner rides create → summary → sessions.json → re-adoption after a restart", async () => {
   const f = await makeFixture(OPENCODE, null);
@@ -738,7 +738,7 @@ test("a workflow owner rides create → summary → sessions.json → re-adoptio
     0
   );
   assert.deepEqual(summary.owner, owner);
-  // A §6.4 field update replaces the derived fields, never the owner.
+  // A field update replaces the derived fields, never the owner.
   const updated = f.service.chat.applyFields(summary.id, {
     hasPendingApprovals: true,
     hasPendingUserInput: false,
@@ -782,7 +782,7 @@ test("the service refuses a malformed owner before the tab or the thread exists"
   await f.cleanup();
 });
 
-// --- §3.4 switching an existing thread's account ---------------------------
+// --- switching an existing thread's account ---------------------------
 
 /** A `claude` chat tab on `acc-1`, plus a second account it can move to. */
 async function switchableFixture(): Promise<Fixture & { sessionId: string }> {
@@ -927,7 +927,7 @@ test("a host refusal leaves the tab record exactly as it was", async () => {
 });
 
 test("an older host with no identity route reads as HOST_UNAVAILABLE, not a refusal", async () => {
-  // A host that survived a deploy runs the code it started from (§8): it 404s
+  // A host that survived a deploy runs the code it started from: it 404s
   // this route until the drain-restart replaces it, and that is a retry.
   const f = await switchableFixture();
   f.refuseIdentity = { status: 404, body: {} };
@@ -957,7 +957,7 @@ test("a switch on an unknown tab is THREAD_NOT_FOUND and a blank commandId is in
   await f.cleanup();
 });
 
-// §3.2 — the daemon is the one process that knows an install just happened.
+// the daemon is the one process that knows an install just happened.
 //
 // The incident: `claude` was updated from Settings → Agents (2.1.278 → 2.1.280,
 // which resolves the `opus` alias to a different model) and a chat opened
@@ -984,7 +984,7 @@ test("a CLI version change asks the host to refresh its provider catalog", async
   assert.deepEqual(f.refreshes, ["claude"]);
 });
 
-// Agent goals §5.7: a deploy's drain blocked by a continuing goal asks the host
+// Agent goals: a deploy's drain blocked by a continuing goal asks the host
 // to hold it between two turns. The supervisor decides WHEN — every blocked
 // evaluation; the service owns the hop: route, body, deadline, and reading
 // another process's answer field-wise.
@@ -996,7 +996,7 @@ const STALE_BUSY_HOST = {
   backgroundWorkThreadIds: []
 };
 
-test("agent goals §5.7: a blocked deploy drain posts the goal hold, with authentication", async (t) => {
+test("agent goals: a blocked deploy drain posts the goal hold, with authentication", async (t) => {
   const f = await makeFixture(CLAUDE, null, { health: STALE_BUSY_HOST });
   t.after(() => f.cleanup());
   if (f.holdRequests.length === 0) await once(f.requests, "/goals/hold");
@@ -1005,7 +1005,7 @@ test("agent goals §5.7: a blocked deploy drain posts the goal hold, with authen
   assert.equal(f.holdRequests[0]!.headers.authorization, "Bearer test-token");
 });
 
-test("agent goals §5.7, a host from before the hold: the snapshot read, the session stop and the hand-over reach the host as sent", async (t) => {
+test("a host from before the hold: the snapshot read, the session stop and the hand-over reach the host as sent", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const f = await makeFixture(CLAUDE, null, {
     health: STALE_BUSY_HOST,
@@ -1056,13 +1056,13 @@ test("agent goals §5.7, a host from before the hold: the snapshot read, the ses
   }
 });
 
-// Agent profile §4.8: after an OpenCode config write the daemon asks the host to
+// after an OpenCode config write the daemon asks the host to
 // recycle OpenCode's idle servers. Fire-and-forget: whatever the host answers —
 // counts, the route-miss 404 of a host from before the route, a refusal, a torn
 // connection — the call settles without throwing, and a daemon with no host
 // sends nothing.
 
-test("agent profile §4.8: the OpenCode recycle reaches the host, and no answer makes it throw", async () => {
+test("server recycling: the OpenCode recycle reaches the host, and no answer makes it throw", async () => {
   const f = await makeFixture(OPENCODE, null);
   try {
     const answers: Array<Fixture["recycleAnswer"]> = [
@@ -1097,7 +1097,7 @@ test("agent profile §4.8: the OpenCode recycle reaches the host, and no answer 
   }
 });
 
-// §6.3 chat attachment uploads. An `'error'` event nobody listens for is thrown
+// chat attachment uploads. An `'error'` event nobody listens for is thrown
 // on the event loop, and in the daemon that ends the process — so "this is not
 // a crash" is asserted by watching for one, never by hoping.
 
@@ -1458,7 +1458,7 @@ test("publishHtmlRender stores the prepared page through the host's upload and a
   );
 });
 
-// --- Thread lineage (spec 2026-10-14 §6) -----------------------------------
+// --- Thread lineage -----------------------------------
 
 test("a fork opens in the parent's project under the parent's account, pinned", async () => {
   const seen: Array<{ accountId?: string }> = [];
@@ -1716,7 +1716,7 @@ test("a delegate or opened chat names a parent in any project; any other relatio
   assert.equal(child.lineage?.parentThreadId, parent.id);
   assert.equal(child.lineage?.relation, "delegate");
   assert.equal(f.created.at(-1)?.lineage?.relation, "delegate", "the host records it too");
-  // Unified MCP design 2026-10-15 §4.1: create_session opens chats in any project.
+  // Unified MCP: create_session opens chats in any project.
   const elsewhere = await f.service.createSession(
     {
       kind: "agent-chat",
@@ -1790,7 +1790,7 @@ test("a delegate's lineage records its delegation depth, a fork carries its pare
   await f.cleanup();
 });
 
-test("opened and delegate links: agentCreated is stamped as given, and only agent-made links deepen delegationDepth (§13 c)", async () => {
+test("opened and delegate links: agentCreated is stamped as given, and only agent-made links deepen delegationDepth", async () => {
   const f = await makeFixture(CLAUDE, null);
   const top = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   const open = (parentId: string, relation: "opened" | "delegate", agentCreated: boolean, order: number) =>
@@ -1837,7 +1837,7 @@ test("a fork records agentCreated only when the (gated) request carries it, and 
   await f.cleanup();
 });
 
-test("workflowOwned is stamped at creation from a workflow-owned creator (or a marked one), through delegate, opened and fork, and survives the creator closing (§5.4)", async () => {
+test("workflowOwned is stamped at creation from a workflow-owned creator (or a marked one), through delegate, opened and fork, and survives the creator closing", async () => {
   const f = await makeFixture(OPENCODE, null);
   const owner = { kind: "workflow" as const, workflowId: "wf-1", runId: "run-1", nodeId: "node-1" };
   const owned = await f.service.createSession({ kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p", owner }, 0);
@@ -2081,7 +2081,7 @@ test("a fork whose answer was lost stays pending, also across a restart, until t
   await f.cleanup();
 });
 
-test("a plain create a daemon restart interrupted stays pending, then is confirmed or taken back (D-T2)", async () => {
+test("a plain create a daemon restart interrupted stays pending, then is confirmed or taken back", async () => {
   const f = await makeFixture(CLAUDE, null);
   const made = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   // While its create is in flight the record says so, persisted; once confirmed it does not.
@@ -2147,7 +2147,7 @@ test("only the host's 'no such thread' takes a stray fork tab back; any other re
   await f.cleanup();
 });
 
-test("a fork the host keeps refusing to confirm is asked with a doubling backoff, then taken back (D-T2)", async () => {
+test("a fork the host keeps refusing to confirm is asked with a doubling backoff, then taken back", async () => {
   let now = 1_000_000;
   const f = await makeFixture(CLAUDE, null, { now: () => now });
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);

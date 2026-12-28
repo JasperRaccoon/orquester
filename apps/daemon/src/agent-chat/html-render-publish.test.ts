@@ -1,5 +1,5 @@
 /**
- * Publishing an agent page (spec 2026-10-14 §2.1, §2.2). Image cases derived
+ * Publishing an agent page. Image cases derived
  * from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.test.ts`.
  */
 

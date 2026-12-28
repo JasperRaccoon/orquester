@@ -1,5 +1,5 @@
 /**
- * Orquester approval cards (unified MCP design 2026-10-15 §7): the answer validator, secret
+ * Orquester approval cards: the answer validator, secret
  * stripping, the text sanitiser, summary sizing, the tolerant summary read and the row reference.
  */
 

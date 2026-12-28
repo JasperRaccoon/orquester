@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use zod::ZodError;
 
-/// Claude Code discards MCP results above ~25k tokens; stay well under (spec §4.5).
+/// Claude Code discards MCP results above ~25k tokens; stay well under.
 pub const MAX_RESULT_BYTES: i64 = 60_000;
 
 /// A prefix of a text, and whether anything was left out.

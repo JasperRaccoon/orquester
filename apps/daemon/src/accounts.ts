@@ -885,7 +885,7 @@ export class AccountsService {
     }
   }
 
-  // boxes: Ephemeral AI VMs (spec 2026-10-19 §7, §11.2). A project box clones IN the box (through
+  // boxes: Ephemeral AI VMs. A project box clones IN the box (through
   // credentials the host answers per request), so it needs the URL a clone would use without the
   // clone; the Blacksmith setup calls GitHub's REST API with the account's token, host-side only.
 

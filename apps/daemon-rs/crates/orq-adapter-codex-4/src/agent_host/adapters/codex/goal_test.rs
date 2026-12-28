@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/goal.test.ts
 //!
-//! The provider's goal, pure logic (goals §3.2, §6, §6.2): mapping a `ThreadGoal` onto the normalised `AgentGoal`, naming each change, the
+//! The provider's goal, pure logic: mapping a `ThreadGoal` onto the normalised `AgentGoal`, naming each change, the
 //! progress throttle, the resume snapshot and its carry, the stale-response guard, and the normaliser arms that feed them.
 use super::super::test_support::{normaliser, notify, payload, type_of};
 use super::*;
@@ -52,7 +52,7 @@ fn update(goal: Option<AgentGoal>, change: AgentGoalChange, previous: Option<Age
     Some(GoalUpdatedPayload { goal, change, previous })
 }
 
-// Mapping a ThreadGoal (goals §6.2.1)
+// Mapping a ThreadGoal
 
 /// "maps every Codex status onto the normalised one"
 #[test]
@@ -87,7 +87,7 @@ fn drops_a_malformed_counter() {
     assert_eq!(json!(mapped), json!({ "objective": "Make the build green", "status": "active" }));
 }
 
-// What each update is (goals §6.2.1)
+// What each update is
 
 /// "a new goal after a finished one is `set`, not `replaced`"
 #[test]
@@ -130,7 +130,7 @@ fn cleared_names_the_goal_as_it_ended() {
     assert_eq!(goals.notified(None), update(None, AgentGoalChange::Cleared, Some(goal(json!({ "tokensUsed": 900 })))));
 }
 
-// Progress is throttled to one per 30 s (goals §6)
+// Progress is throttled to one per 30 s
 
 /// "holds a counters-only update back inside the window, and the next due one carries the latest counters"
 #[test]
@@ -175,7 +175,7 @@ fn a_held_back_update_repeated_reaches_the_thread() {
     assert_eq!(change(goals.notified(Some(goal(json!({ "tokensUsed": 200 }))))), Some(AgentGoalChange::Progress));
 }
 
-// The resume snapshot (goals §6.2.2)
+// The resume snapshot
 
 /// "the same goal with moved counters is progress"
 #[test]
@@ -256,7 +256,7 @@ fn a_fresh_thread_without_a_goal_says_nothing() {
     assert_eq!(goals.take_carry(), None);
 }
 
-// Carrying a goal across an account switch (goals §6.2.2)
+// Carrying a goal across an account switch
 
 /// "re-creates it active only when it was active"
 #[test]
@@ -278,7 +278,7 @@ fn a_carry_keeps_no_budget() {
     assert_eq!(codex_goal_carry(&unknown).token_budget, None);
 }
 
-// A response a notification overtook is discarded (goals §6.2.5)
+// A response a notification overtook is discarded
 
 /// "a response with no notification in between is observed"
 #[test]
@@ -288,7 +288,7 @@ fn a_response_nothing_overtook_is_observed() {
     assert_eq!(change(goals.responded(Some(plain()), sent_at)), Some(AgentGoalChange::Set));
 }
 
-// The notifications become thread.goal.updated (goals §6.2.1)
+// The notifications become thread.goal.updated
 
 fn updated(turn_id: Option<&str>, goal: Value) -> Value {
     json!({ "threadId": "thread-1", "turnId": turn_id, "goal": goal })

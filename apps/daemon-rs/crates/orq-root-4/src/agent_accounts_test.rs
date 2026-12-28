@@ -630,7 +630,7 @@ async fn a_token_the_cli_rotated_is_no_reauth() {
 }
 
 // ---------------------------------------------------------------------------
-// Agent profile §5: the owner's instructions, commands, rules and skills are shared into every managed account home.
+// the owner's instructions, commands, rules and skills are shared into every managed account home.
 // ---------------------------------------------------------------------------
 
 /// One account of `agent`, its home and the daemon user's own agent home.

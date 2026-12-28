@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/mcp/tools/workflows.test.ts
 //!
-//! The workflows family (unified MCP design 2026-10-15 §4 rows 26–37, §4.1, §7, D-22, D-25), run through THE executor as both audiences: the
-//! external tools' behaviour (parity), then the chat side: the project union, complete previews and PREVIEW_TOO_LARGE, the revision and
-//! prompt pins (PREVIEW_STALE), the chat secret flow, reads' scope, and watch/debug. The chat-grant loop over the real approval port is in
-//! the workflow grants' test.
+//! The workflows family, run through THE executor as both audiences: the external tools' behaviour
+//! (parity), then the chat side: the project union, complete previews and PREVIEW_TOO_LARGE, the
+//! revision and prompt pins (PREVIEW_STALE), the chat secret flow, reads' scope, and watch/debug.
+//! The chat-grant loop over the real approval port is in the workflow grants' test.
 use crate::assert_matches_re;
 use crate::support::*;
 use indexmap::IndexSet;
@@ -977,7 +977,7 @@ async fn preview_expression_fits_large_answers() {
 }
 
 // ---------------------------------------------------------------------------
-// The project union (§4.1, D-25)
+// The project union
 // ---------------------------------------------------------------------------
 
 /// workflowUnion: the project, every projectOverride, a temp project's workspace and each sub-workflow's own (recursively); removed members are listed, not refused
@@ -1038,7 +1038,7 @@ async fn a_creates_scope_is_the_union() {
 }
 
 // ---------------------------------------------------------------------------
-// Previews (§7.1) and PREVIEW_TOO_LARGE
+// Previews and PREVIEW_TOO_LARGE
 // ---------------------------------------------------------------------------
 
 /// a create card is complete: triggers, code and shell in full, the whole HTTP request, agent prompts in full incl. a saved prompt's body by title, the union, validation problems
@@ -1222,7 +1222,7 @@ async fn delete_and_run_cards() {
 }
 
 // ---------------------------------------------------------------------------
-// Pins (§7.2): what is approved is what runs
+// Pins: what is approved is what runs
 // ---------------------------------------------------------------------------
 
 /// `id` reads as `workflow`, whatever it is then.
@@ -1282,7 +1282,7 @@ async fn a_changed_saved_prompt_is_stale() {
 }
 
 // ---------------------------------------------------------------------------
-// Workflow secrets for chat callers (D-11)
+// Workflow secrets for chat callers
 // ---------------------------------------------------------------------------
 
 /// set_workflow_secret from a chat: no value argument; the user types it into the card; it reaches the store and nowhere else; never grantable
@@ -1775,7 +1775,7 @@ async fn a_creates_stale_pins_name_the_sub_workflow() {
 }
 
 // ---------------------------------------------------------------------------
-// Typed inputs (spec 2026-11-10 §4, §8)
+// Typed inputs
 // ---------------------------------------------------------------------------
 
 fn typed_inputs() -> Value {
@@ -1864,7 +1864,7 @@ async fn a_refused_input_never_cards() {
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-/// workflowsReferencingPrompt (for Task 12): every workflow whose agent blocks use the saved prompt, with those blocks
+/// workflowsReferencingPrompt (for the saved prompts): every workflow whose agent blocks use the saved prompt, with those blocks
 #[rt::test]
 async fn workflows_referencing_a_prompt() {
     let s = sandbox();

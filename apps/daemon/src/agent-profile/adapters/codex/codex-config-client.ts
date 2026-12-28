@@ -1,6 +1,6 @@
 /**
  * Agent profile — a short-lived `codex app-server` for Codex's own config API
- * (spec §4.1 `codex-config-client.ts`, §4.6 Codex).
+ * (`codex-config-client.ts`).
  *
  * The chat adapter's transport is reused as it is: `spawnProviderChild` (own
  * process group, SIGTERM then SIGKILL), `CodexPeer` (NDJSON, no `jsonrpc`

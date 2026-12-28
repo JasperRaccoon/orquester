@@ -14,7 +14,7 @@ use std::rc::{Rc, Weak};
 pub const CONCEPT_VECTORS_CHUNKER: &str = "concept-1";
 /// `VectorCache` `input`: what [`concept_embedding_text`] builds (bump when it changes).
 pub const CONCEPT_EMBEDDING_INPUT_VERSION: &str = "concept-text-1";
-/// Concept texts per model call (phase 2 spec, "Performance": ≤ 16). The embedder runs one call at a time and is shared with query embedding, so a
+/// Concept texts per model call (≤ 16). The embedder runs one call at a time and is shared with query embedding, so a
 /// search waits behind at most one such call.
 pub const CONCEPT_EMBED_BATCH: usize = 16;
 
@@ -84,7 +84,7 @@ pub struct ConceptVectorsOptions {
     pub pause: Option<ConceptPause>,
 }
 
-/// Concept vectors (phase 2 spec, "Concept vectors"): every concept of the graph embedded with the active embedder, in the background: small batches with
+/// Concept vectors: every concept of the graph embedded with the active embedder, in the background: small batches with
 /// a turn of the event loop between them, never awaited by a load or a search, and cached on disk by text hash, so a graph reload only embeds new or
 /// changed concepts. A newer graph or another model restarts the computation; a set is published ([`Self::current`], [`Self::on_computed`]) only once
 /// every concept has its vector.

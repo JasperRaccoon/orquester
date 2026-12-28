@@ -1,5 +1,5 @@
 /**
- * The `/api/fs/*` routes for paths inside a box project (spec §8.7).
+ * The `/api/fs/*` routes for paths inside a box project.
  *
  * {@link registerBoxFsRouting} installs ONE `preHandler` hook on the daemon's
  * app. For each file route it finds the request's target path, asks the

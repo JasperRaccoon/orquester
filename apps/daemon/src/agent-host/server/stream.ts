@@ -1,5 +1,5 @@
 /**
- * Agent host — the §6.3 thread event stream.
+ * Agent host — the thread event stream.
  *
  * Ported from T3 Code (MIT): `apps/server/src/ws.ts:2150-2300`
  * (`subscribeThread`: attach the live tail **before** reading, snapshot-or-
@@ -33,7 +33,7 @@ import { slimActivityEvent } from "../ingestion/index.ts";
 
 /**
  * The one non-`AgentChatStreamFrame` line the stream may write: the budget
- * overflow of §6.3, immediately before the close.
+ * overflow, immediately before the close.
  */
 const STREAM_OVERFLOW_FRAME = {
   kind: "error" as const,
@@ -141,7 +141,7 @@ export interface ThreadStreamOptions {
   /**
    * Reads the snapshot or the replay. Runs **after** the live tail is attached
    * — attaching afterwards loses every event published while the read is in
-   * flight (§6.3).
+   * flight.
    */
   read(): Promise<AgentChatStreamFrame[]>;
   onClose?: (reason: "client" | "budget" | "host") => void;
@@ -201,7 +201,7 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
   let pendingUpdates: DomainEvent[] = [];
   let windowHandle: ReturnType<typeof setTimeout> | null = null;
   let heartbeatHandle: ReturnType<typeof setTimeout> | null = null;
-  /** Bytes handed to the socket that have not drained yet (§6.3). */
+  /** Bytes handed to the socket that have not drained yet. */
   let chargedBytes = 0;
   /**
    * Bytes written since the last `drain`. One listener is armed for the whole
@@ -292,13 +292,13 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
 
   const emitEvents = (events: readonly DomainEvent[]): void => {
     for (const event of events) {
-      // §5.6: the full payload is persisted, and slimming runs before anything
+      // The full payload is persisted, and slimming runs before anything
       // goes on the wire. It happens HERE, before `writeFrame` measures the
       // line, so the per-stream byte budget is charged the wire size rather
       // than the multi-MB persisted one — otherwise ordinary tool output cuts
       // a client on a slow link with "the live event buffer is full", and
       // `payload.truncated` never reaches the UI so "load full output" can
-      // never appear (R5 #1). `readItem` stays unslimmed: it IS that fetch.
+      // never appear. `readItem` stays unslimmed: it IS that fetch.
       writeFrame({ kind: "event", seq: event.seq, event: slimActivityEvent(event) });
     }
   };
@@ -420,7 +420,7 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
     try {
       frames = await read();
     } catch (error) {
-      // The failure's §6.2 code rides along: THREAD_NOT_FOUND tells a client to stop
+      // The failure's code rides along: THREAD_NOT_FOUND tells a client to stop
       // reconnecting to a thread this host does not hold.
       const code = (error as { code?: unknown } | null)?.code;
       const line: AgentChatStreamErrorLine = {
@@ -463,7 +463,7 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
       0
     );
     // Events at or below what the read already carried are dropped here as
-    // well as on the client, so the overlapping windows of §6.6 are safe.
+    // well as on the client, so the overlapping windows are safe.
     emitEvents(coalesceToolUpdates(buffered.filter((event) => event.seq > highest)));
     writeFrame({
       kind: "synchronized",

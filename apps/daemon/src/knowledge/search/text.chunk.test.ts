@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { type TextSpan, chunkBody, embeddingHeader } from "./text.ts";
 
-// The chunker (retrieval spec P0.3): word windows with overlap, capped by an estimate of
+// The chunker: word windows with overlap, capped by an estimate of
 // multilingual-e5-small tokens so token-dense text is never truncated by the model; spans are
 // body offsets that cover the whole body. (The real tokenizer's counts are checked in
 // embedder.model.test.ts when the model is installed.)

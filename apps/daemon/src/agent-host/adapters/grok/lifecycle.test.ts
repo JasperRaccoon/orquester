@@ -1,6 +1,6 @@
 /**
  * Lifecycle tests: the REAL adapter driven against a scripted mock peer
- * launched through the REAL spawn path (spec §9).
+ * launched through the REAL spawn path.
  *
  * Spawn failure, a bad binary, a version below the gate, a handshake timeout,
  * an exit mid-turn, interrupt ordering with a pending approval,
@@ -84,7 +84,7 @@ async function rig(
     env?: Record<string, string>;
     /** Share another rig's `leftover-work.json`: a later host of the same thread. */
     leftoverWork?: string;
-    /** The host's session-tool service (design 2026-10-14 §1); absent = none registered. */
+    /** The host's session-tool service; absent = none registered. */
     sessionTools?: AdapterContext["sessionTools"];
     /** Every raw frame, as the adapter logs it (already redacted). */
     rawFrames?: unknown[];
@@ -949,10 +949,10 @@ test("a chunk the cancelled prompt sends after the steer stays in ITS bubble, ne
 });
 
 test("Stop with NO active turn is session-scoped: live background work is closed", async () => {
-  // R6 #1 / §6.2. The turn settles while a background shell keeps running, so
-  // §7.6 still shows Stop and the client posts an interrupt with no turnId.
-  // An early return here leaves the work running and the client's `stopping`
-  // flag stuck, because `backgroundLiveness` never drops to null.
+  // The turn settles while a background shell keeps running, so
+  // the client still shows Stop and the client posts an interrupt with no
+  // turnId. An early return here leaves the work running and the client's
+  // `stopping` flag stuck, because `backgroundLiveness` never drops to null.
   const r = await rig({ scenario: "background" });
   await start(r);
   await r.adapter.sendTurn({
@@ -1399,7 +1399,7 @@ test("supervised: a CLI resolving its own interactions is told ONCE, not at ever
   assert.equal(advisories(r.events), 1);
 });
 
-// A-I1: a request answered without a card is still the CLI asking; the
+// a request answered without a card is still the CLI asking; the
 // interaction it opens and resolves around that answer (fixtures 09a, 33) is
 // not the `support_permission` symptom.
 for (const [scenario, runtimeMode] of [
@@ -1933,7 +1933,7 @@ test("a CLI that dies while its session opens takes the helpers it booted with i
 });
 
 test("goals: live goal frames on every private-channel spelling become goal rows, never warnings", async () => {
-  // Goals §6.3 item 1, through the real peer: the mock sends the goal's
+  // through the real peer: the mock sends the goal's
   // frames on `_x.ai/session_notification`, bare `x.ai/session_notification`
   // and — live, not a replay — `_x.ai/session/update`.
   const r = await rig({ scenario: "goal" });
@@ -2105,7 +2105,7 @@ test("an exit with a parked question settles it once, before session.exited", as
 });
 
 // ---------------------------------------------------------------------------
-// Account failures carry a structured reason (workflows §5.4)
+// Account failures carry a structured reason
 // ---------------------------------------------------------------------------
 
 function runtimeErrors(events: readonly RuntimeEvent[]): Array<Extract<RuntimeEvent, { type: "runtime.error" }>> {
@@ -2157,7 +2157,7 @@ for (const [message, reason] of [
 }
 
 // ---------------------------------------------------------------------------
-// Session tools (design 2026-10-14 §1)
+// Session tools
 // ---------------------------------------------------------------------------
 
 test("session tools: the server rides session/new with its credential redacted from the log, and its call needs no card", async () => {
@@ -2214,7 +2214,7 @@ test("session tools × fork: a transcript fork's child opens with its OWN grant;
   const rawFrames: unknown[] = [];
   const r = await rig({ sessionTools: tools, rawFrames });
   await start(r);
-  // Grok has no native fork (spec §6): the child is a fresh session of its own.
+  // Grok has no native fork: the child is a fresh session of its own.
   const before = rawFrames.length;
   await start(r, { threadId: "child" });
   assert.deepEqual(
@@ -2292,7 +2292,7 @@ test("session tools: without a registered toolkit, session/new carries no server
   await r.waitFor((event) => event.type === "turn.completed", "turn.completed");
 });
 
-// Unified MCP §12.1: the thread's denials reach session/new — as same-named inert entries — with
+// Unified MCP: the thread's denials reach session/new — as same-named inert entries — with
 // or without a grant (and without one, a user's `orquester` is shadowed too).
 for (const failGrant of [false, true]) {
   test(`session tools: denied MCP servers are shadowed on session/new${failGrant ? " even when no grant could be issued" : ""}`, async () => {

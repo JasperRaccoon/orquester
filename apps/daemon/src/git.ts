@@ -47,8 +47,8 @@ export class GitError extends Error {
   }
 }
 
-// boxes: where a repository's git runs when its project lives in a box (Ephemeral AI VMs
-// spec §8.7). A route runs git with the same argv, timeouts, buffer caps and error contract
+// boxes: where a repository's git runs when its project lives in a box.
+// A route runs git with the same argv, timeouts, buffer caps and error contract
 // as the host runner. The env it is handed carries only what the service adds — never the
 // host's — and the route supplies the box's own HOME and git auth.
 /** The file reads `diff` needs for an untracked file, on whichever machine holds the repo. */

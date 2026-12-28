@@ -54,7 +54,7 @@ pub struct WorkflowRuntimeDeps {
     pub fs_root: Rc<dyn Fn() -> String>,
     /// `<appdir>/tmp`: the sandbox attempts' TMPDIR.
     pub appdir_tmp: Option<String>,
-    /// Shell/code blocks of box projects run in their box (Ephemeral AI VMs spec §8.8). Absent = host only.
+    /// Shell/code blocks of box projects run in their box. Absent = host only.
     pub box_sandbox: Option<BoxSandboxDeps>,
     /// The daemon's PushService; `None` disables pushes.
     pub push: Option<Rc<dyn WorkflowPushSender>>,

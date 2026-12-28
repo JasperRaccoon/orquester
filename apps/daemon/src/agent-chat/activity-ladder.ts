@@ -1,5 +1,5 @@
 /**
- * The ONE activity ladder of spec §6.4 — "this ladder, and no per-surface
+ * The ONE activity ladder — "this ladder, and no per-surface
  * variant of it".
  *
  * Ported from T3 Code (MIT): `packages/shared/src/agentAwareness.ts:76-113`
@@ -11,7 +11,7 @@
  * so a surface that wants to say "Monitoring" reads `backgroundLiveness` off
  * the summary rather than inventing a fourth state.
  *
- * The `goal-continuing` rung is Orquester's own (goals §4.7) — T3 has no goal
+ * The `goal-continuing` rung is Orquester's own — T3 has no goal
  * surface — and follows the liveness rungs' rule: work that is still going
  * on is never "finished".
  */
@@ -34,7 +34,7 @@ export type ChatActivityRung =
   | "starting"
   | "running"
   /**
-   * Between two turns of a goal the provider drives by itself (goals §4.7):
+   * Between two turns of a goal the provider drives by itself:
    * the latest turn settled, and the next one is the provider's to start.
    */
   | "goal-continuing"
@@ -70,7 +70,7 @@ export function resolveChatActivity(fields: AgentChatSessionSummaryFields): Chat
   // status. A provider that stops its goal says so in a goal update, which
   // ends `continuing`, and this rung then shows the failure. An errored
   // session likewise, while the host still reports the goal continuing: that
-  // is the restart gap of goals §5.5, and the host ends it either way.
+  // is the restart gap, and the host ends it either way.
   if ((session === "error" || turn?.state === "failed") && !goalContinues) {
     return { rung: "error", state: "idle", attention: "finished" };
   }
@@ -121,7 +121,7 @@ export function resolveChatActivity(fields: AgentChatSessionSummaryFields): Chat
 export type ChatPushType = "needs-input" | "finished" | "plan-ready";
 
 /**
- * The push a set of fields produces, with §6.4's hard suppression applied:
+ * The push a set of fields produces, with the hard suppression applied:
  * **never a "finished" push while `backgroundLiveness` is non-null.** The
  * ladder already answers `working`/`idle` on those rungs, but the `error` rung
  * outranks liveness, so without this an errored thread whose watch loop is

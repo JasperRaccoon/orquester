@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/profile-launch.ts
 //!
-//! Grok adapter: what a profile thread launches with (Agent Profiles spec §6.0, §6.3).
+//! Grok adapter: what a profile thread launches with.
 //!
 //! A Grok profile chat runs with `GROK_HOME` = its prepared (version) directory and `GROK_AUTH_PATH` = the account's `auth.json`; both arrive
 //! in the launch env from the daemon's contribution (`session_profiles/contributions/grok.rs`). [`prepare_grok_profile_spawn`] does the rest

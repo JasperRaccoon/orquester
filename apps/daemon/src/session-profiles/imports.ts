@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — filling a profile (spec §4.5). Everything here gathers what an import brings
+ * Agent Profiles — filling a profile. Everything here gathers what an import brings
  * (outside the profile's queue: exports from Global, git clones, uploads), then hands it to ONE
  * store mutation (`store.importItems`, under the profile's queue and revision). Nothing here
  * writes a Global config or an agent's plugin directory.

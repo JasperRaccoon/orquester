@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/workflows/agent/select.ts
 //!
-//! Which agent and account an agent block runs on (spec §5.2).
+//! Which agent and account an agent block runs on.
 //!
 //! Pure: everything it reads is handed in (the in-memory usage snapshot, the managed accounts, the active cooldowns, the clock), so the
-//! editor's "Who would run now?" (`POST /api/workflows/account-preview`), the first selection of a block and every failover hop (§5.4)
+//! editor's "Who would run now?" (`POST /api/workflows/account-preview`), the first selection of a block and every failover hop
 //! decide by the same function.
 //!
-//! The owner's invariant (§5.4): a usage limit never stops a workflow while an eligible account remains. Selection therefore never
+//! The owner's invariant: a usage limit never stops a workflow while an eligible account remains. Selection therefore never
 //! refuses a candidate for NOT KNOWING its usage (unknown usage is tried last unless the policy says `unknownUsage: "exclude"`), and when
 //! nothing is eligible it says when the earliest candidate frees up (`earliest_reset_at`), so `wait-for-reset` can wait exactly that long.
 //!
@@ -15,7 +15,7 @@
 //!   2. Candidates = the family's managed accounts (+ "system" when `include_system`, or when the allow-list names it). An allow-list
 //!      (`accounts`) filters and, for `fixed`, orders them; it matches an account id, else a label.
 //!   3. Dropped: needs re-auth, cooling down, already tried in this block (`exclude`), over a threshold. Usage is joined BY ACCOUNT ID
-//!      (`agents[family].accounts[]`; "system" is `.system`, or the family's head row when it has no managed accounts), every window
+//!      (`agents[family].accounts[]`; "system"is `.system`, or the family's head row when it has no managed accounts), every window
 //!      through `current_window` (an expired window is the quota refilled, never a reading). `percent ≥ 100` is always burnt. A window
 //!      that is absent is not a threshold breach (Grok has no 5h window). No row, `available: false`, or a reading older than 20 minutes
 //!      is unknown usage.
@@ -155,8 +155,8 @@ pub struct BurntWindowInput<'a> {
 }
 
 /// The reset of an account's burnt windows (`percent ≥ 100`) in the usage snapshot: the latest of them, since the account frees only
-/// when every one has reset. `None` when no current window is burnt or a burnt one names no reset. The cooldown's second choice (§5.4
-/// step 1).
+/// when every one has reset. `None` when no current window is burnt
+/// or a burnt one names no reset. The cooldown's second choice.
 pub fn burnt_window_reset_at(input: BurntWindowInput<'_>) -> Option<String> {
     let source = usage_source_for(input.usage, input.family, input.account_id, input.has_managed_accounts)?;
     let now_ms = input.now.get_time() as i64;

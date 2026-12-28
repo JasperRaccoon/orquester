@@ -282,7 +282,7 @@ impl Harness {
         run_tool(tool, args, self.ctx.external())
     }
 
-    /// Spec §11: the six session controls are control_session actions now, called here by the action.
+    /// the six session controls are control_session actions now, called here by the action.
     fn control(&self, action: &str, id: &str) -> Promise<Result<Answer>> {
         run("control_session", json!({ "action": action, "sessionId": id }), &self.ctx)
     }
@@ -412,7 +412,7 @@ async fn create_session_posts_the_guis_body() {
     assert_eq!(resumed["chat"]["resume"], json!({ "home": "account", "conversationId": "conv-1" }));
 }
 
-/// create_session profile (Agent Profiles §5.5): by id or case-insensitive name, sent as profileId on an unattended launch; omitted = Global
+/// create_session profile: by id or case-insensitive name, sent as profileId on an unattended launch; omitted = Global
 #[rt::test]
 async fn create_session_profile_by_id_or_name_omitted_is_global() {
     let h = plain().await;
@@ -713,7 +713,7 @@ async fn a_stale_continuing_summary_loses_to_the_thread_just_read() {
 /// update_session: a goal an Orquester update holds refuses the switch with its own advice before anything is written; mid-turn, a mode change is told to wait
 #[rt::test]
 async fn a_goal_an_update_holds_refuses_the_switch() {
-    // Goals §5.7: the host reports a held goal `paused` and continuing, and refuses the switch itself.
+    // Goals: the host reports a held goal `paused` and continuing, and refuses the switch itself.
     let held = harness(vec![chat(summary_goal("paused", true))], snapshot(thread_goal("paused"))).await;
     on_writes(&held, "Renamed");
     for args in [json!({ "accountId": "acc-1" }), json!({ "title": "Renamed", "accountId": "acc-1" })] {
@@ -1235,7 +1235,7 @@ async fn get_turn_diff_bounds_a_huge_file_list_too() {
     assert!(!r["diff"].as_str().unwrap().is_empty());
 }
 
-/// spec §11: get_session_lineage is get_session's lineage and pending deliveries; the external surface names the unified tools only
+/// get_session_lineage is get_session's lineage and pending deliveries; the external surface names the unified tools only
 #[rt::test]
 async fn get_session_carries_the_lineage_and_the_external_surface_the_unified_tools() {
     let lineage = json!({ "parentThreadId": "p1", "relation": "fork", "createdAt": stamp(0) });

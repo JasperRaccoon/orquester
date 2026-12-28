@@ -1,5 +1,5 @@
 /**
- * SSH failures as {@link MachineProblem}s (tailnet machines spec §4.10): `ssh` exits 255 for its own
+ * SSH failures as {@link MachineProblem}s: `ssh` exits 255 for its own
  * errors, and its stderr names which one. The problem names the machine and the fix; raw stderr is
  * never kept, returned or logged (a banner or a remote line may carry keys or `tskey-` values).
  */

@@ -1,8 +1,8 @@
 /**
- * Chat-manifest denials end to end (unified MCP design 2026-10-15 §12.1, Task 6 x Task 11): a user
- * MCP server carrying this daemon's bearer, in each provider's own user config, is found by Task 11's
- * real detector behind its real route and lands in the deny list of that provider's chat manifest
- * (Task 6's refresher reading the route in-process). Grok also loads the user's Claude servers in
+ * Chat-manifest denials end to end (the refresher and the detector together): a user
+ * MCP server carrying this daemon's bearer, in each provider's own user config, is found by the real
+ * detector behind its real route and lands in the deny list of that provider's chat manifest
+ * (the refresher reading the route in-process). Grok also loads the user's Claude servers in
  * every home, a managed account included.
  */
 
@@ -65,7 +65,7 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
     }
   }));
 
-  // Task 11's real detector and route, read through the daemon's in-process API shape.
+  // The real detector and route, read through the daemon's in-process API shape.
   const detector = new DaemonMcpDetector(
     { verifyBearer: (token) => token === BEARER, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
     {

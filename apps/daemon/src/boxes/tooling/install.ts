@@ -1,6 +1,6 @@
 /**
  * Installing one verified tooling archive inside a box, over its
- * `BoxConnection` only (spec §10): the same stage → verify → extract →
+ * `BoxConnection` only: the same stage → verify → extract →
  * smoke-test → rename steps as the host installer (`plugins/ts-rust/installer.ts`).
  *
  *   tooling/<tool>/.tmp/<version>-<uuid>/archive.tgz   streamed from the host cache (binary)

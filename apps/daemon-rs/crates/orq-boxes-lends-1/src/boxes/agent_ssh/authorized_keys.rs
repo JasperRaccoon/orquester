@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/agent-ssh/authorized-keys.ts
 //!
-//! Agent SSH Phase 1 (spec 2026-11-22 §4.3): the lines Orquester adds to a box work user's `~/.ssh/authorized_keys`, found again by their tag comment
+//! Agent SSH Phase 1: the lines Orquester adds to a box work user's `~/.ssh/authorized_keys`, found again by their tag comment
 //! (`agent_ssh_key_comment`). Pure text functions: every line that is not ours, comments and blank lines included, is kept byte for byte.
 use orq_api_5::api_pkg::{AgentSshKeyTag, parse_agent_ssh_key_comment};
 use rt::date::Date;

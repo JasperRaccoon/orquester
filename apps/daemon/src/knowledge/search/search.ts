@@ -141,8 +141,8 @@ interface SearchCursor {
 }
 
 /**
- * Hybrid search and the read views over the knowledge base (spec "Querying", retrieval spec
- * "Search"):
+ * Hybrid search and the read views over
+ * the knowledge base:
  *
  * 1. embedding similarity over entry chunks (when the runtime is installed), through the
  *    {@link KnowledgeVectorIndex};
@@ -169,7 +169,7 @@ export class KnowledgeSearch {
   private readonly indexing = new Map<string, Promise<void>>();
   /** Similar entries, possible duplicates, near-duplicates on save and the similarity graph. */
   readonly similarity: KnowledgeSimilarity;
-  /** Contradictions, bridges, single-source concepts and link gaps (phase 2 spec, "Insights"). */
+  /** Contradictions, bridges, single-source concepts and link gaps. */
   readonly insights: KnowledgeInsights;
   /** What {@link connectLinking} wired in; `revision` moves whenever the pair checks change. */
   private linkingPorts: {
@@ -216,7 +216,7 @@ export class KnowledgeSearch {
   }
 
   /**
-   * Connects linking's side of the phase 2 cross-graph views (spec "Shared seams"): its LLM pair
+   * Connects linking's side of the phase 2 cross-graph views: its LLM pair
    * checks (contradictions in similar entries, the similarity graph and insights) and whether the
    * re-linker has queued both entries of a link gap (insights' `queued`). Until called, there are
    * no pair checks and no gap is queued. Calling again replaces both; `stop` disconnects.
@@ -279,7 +279,7 @@ export class KnowledgeSearch {
       .filter((id) => this.store.getMeta(id) !== null && statesClaimNumber(`${this.store.getMeta(id)!.title}\n${this.bodies.get(id) ?? ""}`, claim));
   }
 
-  /** The vector index search, similarity and facets share (retrieval spec, "The vector index port"). */
+  /** The vector index search, similarity and facets share. */
   vectorIndex(): KnowledgeVectorIndex {
     return this.vectors;
   }

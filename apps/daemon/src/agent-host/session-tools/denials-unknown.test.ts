@@ -1,5 +1,5 @@
 /**
- * §12.1 at the orchestrator (unified MCP design 2026-10-15; final-review ruling F1): a chat whose
+ *  at the orchestrator (final-review ruling F1): a chat whose
  * MCP denials are unknown — a cold host, and a daemon that cannot answer its manifest — never
  * starts its provider session without them. The turn fails with a retryable row on the thread;
  * the next message, once the daemon answers, starts the session with the denials.

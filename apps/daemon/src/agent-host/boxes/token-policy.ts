@@ -1,6 +1,6 @@
 /**
- * Agent host — when a box CLI's access token needs a fresh one (spec
- * 2026-10-19 §7, Claude Code row; spikes doc (a)).
+ * Agent host — when a box CLI's access token
+ * needs a fresh one (Claude Code row).
  *
  * A CLI in a box holds only an access token — it can never refresh, so it can
  * never race the host's refresher. Claude reads its token from a
@@ -9,8 +9,8 @@
  * under {@link BOX_TOKEN_RESTART_MARGIN_MS} the file is rewritten with a fresh
  * grant — before each turn is sent, when one ends, and by a timer armed for
  * that moment, so a turn running past it gets the new token too (the rewrite
- * is atomic, so a mid-turn re-read sees the old file or the new one, spikes
- * doc (a)) (`BoxLaunch.refreshCredentials`). No restart is needed.
+ * is atomic, so a mid-turn re-read sees the old file or the new one)
+ * (`BoxLaunch.refreshCredentials`). No restart is needed.
  *
  * Its expiry is not the token's only end: renewing an account's login revokes
  * the previous access token at once (observed 2026-10-25: a refresh on this

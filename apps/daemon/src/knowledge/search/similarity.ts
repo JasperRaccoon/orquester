@@ -1,12 +1,12 @@
 /**
- * Entry-to-entry similarity (retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md):
+ * Entry-to-entry similarity:
  *
- * - "Similar entries and possible duplicates (R5)" — {@link KnowledgeSimilarity.forEntry};
- * - "Near-duplicates on save (R6)" — {@link KnowledgeSimilarity.similarForSaved};
- * - "Similarity graph (R7)" — {@link KnowledgeSimilarity.graph}.
+ * - "Similar entries and possible duplicates " — {@link KnowledgeSimilarity.forEntry};
+ * - "Near-duplicates on save " — {@link KnowledgeSimilarity.similarForSaved};
+ * - "Similarity graph " — {@link KnowledgeSimilarity.graph}.
  *
- * Crossed with the concept graph (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md,
- * "Cross-graph derivations"): distinctive shared concepts, contradictions, cluster concepts and novelty.
+ * Crossed with the concept graph: distinctive shared
+ * concepts, contradictions, cluster concepts and novelty.
  *
  * Vectors are read only through the {@link KnowledgeVectorIndex} port (entry vectors are
  * L2-normalized means, so a dot product is the cosine). Every result is scoped: only entries the
@@ -55,7 +55,7 @@ const SHARED_CONCEPTS_NAMED = 3;
 const KNOWLEDGE_SAVE_SIMILAR_MAX = 3;
 /** Neighbours per node the spanning forest chooses from (at least `k`). */
 const TREE_CANDIDATES = 8;
-/** Work between two yields to the event loop while drawing the graph (spec: at most every 50 ms). */
+/** Work between two yields to the event loop while drawing the graph (at most every 50 ms). */
 const YIELD_EVERY_MS = 40;
 /** Similarity graphs kept (per scope, k, limit, index generation, graph revision and node set). */
 const GRAPH_CACHE_SIZE = 8;
@@ -108,7 +108,7 @@ export const NON_TOPIC_CONCEPT_TYPES: ReadonlySet<string> = new Set(["person", "
 export const CLAIM_CONCEPT_TYPES: ReadonlySet<string> = new Set(["tactic", "rule", "guideline", "result", "metric"]);
 /**
  * A concept is distinctive when it is linked to at most max(`DISTINCTIVE_MIN_ENTRIES`,
- * `DISTINCTIVE_SHARE` of the visible entries) of them (phase 2 spec, "Hybrid similarity"): 126
+ * `DISTINCTIVE_SHARE` of the visible entries) of them: 126
  * entries → at most 3, 2,000 → at most 60. Two entries sharing one say more than two sharing "SEO".
  */
 const DISTINCTIVE_SHARE = 0.03;
@@ -418,11 +418,11 @@ export class KnowledgeSimilarity {
   }
 
   // -------------------------------------------------------------------------
-  // R5: similar entries and possible duplicates
+  // Similar entries and possible duplicates
   // -------------------------------------------------------------------------
 
   /**
-   * The entry's `similar` and `possibleDuplicates` (spec R5): the union of its nearest entries by
+   * The entry's `similar` and `possibleDuplicates`: the union of its nearest entries by
    * meaning (cosine ≥ `good`, up to 8), the entries sharing concepts with it, the 2 most recent
    * by the same author or handle, and up to 3 entries that contradict it ({@link findContradictions},
    * always kept among the 8, even below `good`); one close in meaning alone, sharing no concept
@@ -657,7 +657,7 @@ export class KnowledgeSimilarity {
   }
 
   // -------------------------------------------------------------------------
-  // Novelty (phase 2 spec, "Novelty")
+  // Novelty
   // -------------------------------------------------------------------------
 
   /**
@@ -831,7 +831,7 @@ export class KnowledgeSimilarity {
   }
 
   // -------------------------------------------------------------------------
-  // R6: near-duplicates on save
+  // near-duplicates on save
   // -------------------------------------------------------------------------
 
   /**
@@ -875,11 +875,11 @@ export class KnowledgeSimilarity {
   }
 
   // -------------------------------------------------------------------------
-  // R7: the similarity graph
+  // The similarity graph
   // -------------------------------------------------------------------------
 
   /**
-   * The similarity layer (spec R7) over the entries `scope` lets through: the most recent `limit`
+   * The similarity layer over the entries `scope` lets through: the most recent `limit`
    * embedded ones as nodes; each node's top-`k` neighbours (cosine ≥ `minimum`) as edges, plus a
    * maximum spanning forest over each node's top-max(k, 8) neighbours (`tree: true`); clusters =
    * modularity communities ({@link communities}) over each non-survey node's top-4 non-survey

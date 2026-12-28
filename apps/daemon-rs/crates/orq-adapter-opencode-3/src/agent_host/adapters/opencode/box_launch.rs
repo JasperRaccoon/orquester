@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/box-launch.ts
 //!
-//! OpenCode adapter: `opencode serve` in a box (spec 2026-10-19 §7, §8.4, §8.5, §17 item 5).
+//! OpenCode adapter: `opencode serve` in a box.
 //!
 //! - The server runs in the box (`server.rs`, a box entry of the pool): its port is a free one there, its HTTP is forwarded to a loopback
 //!   port here (`BoxConnection::forward_to_host`), and every client, the health check included, talks to the forwarded port.

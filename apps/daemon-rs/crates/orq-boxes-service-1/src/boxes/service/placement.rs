@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/placement.ts
 //!
-//! Where a new box goes: provider, size, region, image and lifetime, checked against the provider's live offers (spec §8.1, §13.1).
+//! Where a new box goes: provider, size, region, image and lifetime, checked against the provider's live offers.
 //! Project boxes name everything; temporary boxes may leave the provider, size and region to the cheapest offer.
 use super::settings::BoxSettings;
 use orq_api_5::api_pkg::{BOX_KIND_LABELS, BoxErrorCode, BoxKind, BoxProviderId, BoxRegionOffer, BoxSizeOffer};

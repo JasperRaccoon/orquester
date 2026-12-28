@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/testing/scenario-world.ts
 //!
-//! The scenario world (unified MCP design 2026-10-15 §14.2.11): the daemon's REAL routes and services wired the way the daemon wires them, on two
+//! The scenario world: the daemon's REAL routes and services wired the way the daemon wires them, on two
 //! in-process Fastify apps (the unix-socket one, `local`: the chat transport, the manifest and reply-subscription routes; and the remote HTTP one,
 //! `remote`: the external `/mcp`, the GUI's routes, socket-trusted fields stripped), over a FAKE agent host: chat tabs, threads, turns and provider
 //! snapshots held in memory and served on the same paths the daemon's chat proxy serves them.
@@ -219,7 +219,7 @@ pub struct FakePush {
     pub deny: Vec<String>,
 }
 
-/// `AgentChatService::create_session`'s Agent Profile check (spec 2026-10-18 §5.5): a create naming a profile the store does not hold is refused
+/// `AgentChatService::create_session`'s Agent Profile check: a create naming a profile the store does not hold is refused
 /// `PROFILE_NOT_FOUND`; `not_ready` names profiles whose preparation fails (`PROFILE_NOT_READY`), with the reason.
 pub struct FakeHostProfiles {
     pub exists: Rc<dyn Fn(&str) -> LocalBoxFuture<'static, bool>>,

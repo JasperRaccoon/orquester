@@ -1,4 +1,4 @@
-// Automated workflows — the git trigger poller (spec §6.2).
+// Automated workflows — the git trigger poller.
 //
 // ONE poller per repo key (`repoKeyOf(url)` + account), shared by every trigger watching that repo.
 // A poller runs up to three channels, each only while a trigger needs it:
@@ -7,7 +7,7 @@
 //             reads the WHOLE advertisement) is asked for only when a `branches: []` push trigger
 //             needs it: while unknown, then every 10th poll.
 //   pulls     REST pull requests every 120 s (Bitbucket Cloud 180 s) ± 10 %, with an ETag.
-//   releases  REST releases (GitHub) on the same cadence, with an ETag.
+//   releases REST releases (GitHub) on the same cadence, with an ETag.
 //
 // Per trigger a cursor (`gitTriggerCursorSchema`, keyed `<workflowId>:<nodeId>`) carries the repo
 // key and event fingerprint it was built for (a change re-baselines), the `seen` state, the fired

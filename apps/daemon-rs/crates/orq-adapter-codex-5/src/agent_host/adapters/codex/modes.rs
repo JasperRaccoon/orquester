@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/modes.ts
 //!
-//! Codex adapter: permission modes and launch configuration (spec §4.4).
+//! Codex adapter: permission modes and launch configuration.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/CodexSessionRuntime.ts:509-666`.
 //!
@@ -9,7 +9,7 @@
 //! caller has to remember which is which.
 //!
 //! `approvalsReviewer` is **always sent explicitly**, including on resume: omitting it keeps the thread's previous reviewer and leaves
-//! `auto_review` sticky after a mode switch (§4.4).
+//! `auto_review` sticky after a mode switch.
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::{ApprovalsReviewer, AskForApproval, SandboxMode, SandboxPolicy};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::{CollaborationMode, ModeKind, Settings};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{InteractionMode, RuntimeMode};
@@ -24,7 +24,7 @@ pub struct CodexThreadModeConfig {
     pub approvals_reviewer: ApprovalsReviewer,
 }
 
-/// §4.4, the Codex column.
+/// The Codex column.
 pub fn runtime_mode_to_thread_config(mode: RuntimeMode) -> CodexThreadModeConfig {
     let (approval_policy, sandbox, approvals_reviewer) = match mode {
         RuntimeMode::ApprovalRequired | RuntimeMode::Other(_) => (AskForApproval::Untrusted, SandboxMode::ReadOnly, ApprovalsReviewer::User),
@@ -35,7 +35,7 @@ pub fn runtime_mode_to_thread_config(mode: RuntimeMode) -> CodexThreadModeConfig
     CodexThreadModeConfig { approval_policy, sandbox, approvals_reviewer }
 }
 
-/// The per-turn sandbox policy, whose spelling differs from the thread one (§4.4).
+/// The per-turn sandbox policy, whose spelling differs from the thread one.
 ///
 /// `networkAccess` is false everywhere but full access, matching what `thread/start` resolves to on this CLI (`sandbox: {type:"readOnly",
 /// networkAccess:false}` in every capture). `writableRoots` stays empty so the server keeps the thread's own runtime workspace roots rather
@@ -53,11 +53,11 @@ pub fn runtime_mode_to_turn_sandbox_policy(mode: RuntimeMode) -> SandboxPolicy {
     }
 }
 
-/// Normalise a skill mention to the `$name` Codex parses natively (§4.6.8).
+/// Normalise a skill mention to the `$name` Codex parses natively.
 ///
 /// Invocation is `$name` on the wire for every provider and the adapter translates. For Codex that is only this: the composer's skill trigger
 /// is `\p{Sc}` (ANY currency symbol), because a `€`, `£` or `¥` key is where `$` sits on a non-US layout, and the CLI understands `$` alone. A
-/// currency AMOUNT (`€50`, `$1.5k`) is left as prose, and an unknown `$foo` stays literal: the CLI decides, not us (§4.6.5 c).
+/// currency AMOUNT (`€50`, `$1.5k`) is left as prose, and an unknown `$foo` stays literal: the CLI decides, not us.
 ///
 /// *Ported from T3 Code (MIT): `CodexSessionRuntime.ts:608-610`.*
 pub fn normalise_skill_mentions(text: &str) -> String {

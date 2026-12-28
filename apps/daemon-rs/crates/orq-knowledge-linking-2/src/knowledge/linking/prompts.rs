@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/linking/prompts.ts
 //!
-//! Knowledge Graph linking: the prompts of a graph other than the root graph (spec
-//! docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Indexing prompts").
+//! Knowledge Graph linking: the prompts of
+//! a graph other than the root graph.
 //!
 //! myKG reads its prompts from its installed package, and the shared runtime carries ONE overlay of them (`install/overlay.rs`,
 //! `../mykg-prompts/<line>/`), written for the root graph's subject: saved posts about SaaS, mobile apps, SEO, AI search and paid ads. A graph about

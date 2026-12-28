@@ -1,6 +1,6 @@
 /**
  * Agent visuals — the page an agent publishes with the `orquester` MCP
- * server's `html_render` tool (spec 2026-10-14 §2), and the bridge between
+ * server's `html_render` tool, and the bridge between
  * that page and the client that frames it.
  *
  * Ported from T3 Code (MIT): `packages/shared/src/htmlRender.ts` (reference,
@@ -190,7 +190,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** The result field the reference travels in, and its slim-kept session-tool reference key (§1.5). */
+/** The result field the reference travels in, and its slim-kept session-tool reference key. */
 const HTML_RENDER_REFERENCE_KEY = "htmlRender";
 
 /**
@@ -409,8 +409,8 @@ function mix(top: Rgb, base: Rgb, amount: number): Rgb {
 }
 
 /**
- * Maps a palette to the variables a page styles against (T3's token names,
- * spec §2.3), as hex. `--background` is the thread surface behind the frame
+ * Maps a palette to the variables a page styles against (T3's token names),
+ * as hex. `--background` is the thread surface behind the frame
  * (`bg-neutral-950`); `--accent` is the first lane hue, since every scheme's
  * neutrals are greys. A palette variable that does not read as a triple
  * falls back to the stock palette's for the same mode, so a page always gets
@@ -730,13 +730,13 @@ export function injectHtmlRenderBootstrap(html: string): string {
 // ---------------------------------------------------------------------------
 
 /**
- * The CSP every served page carries (spec §2.2): an opaque origin, scripts
+ * The CSP every served page carries: an opaque origin, scripts
  * and forms, popups and downloads — no modals, no same-origin, no top
  * navigation. The web's Caddy adds `frame-ancestors 'self'` on its own.
  */
 export const HTML_RENDER_CONTENT_SECURITY_POLICY = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
-/** A signed page URL lives at most this long (spec §2.2). */
+/** A signed page URL lives at most this long. */
 export const HTML_RENDER_URL_MAX_LIFETIME_MS = 15 * 60_000;
 /** A frame mounting with less life than this left on a cached URL mints a new one. */
 export const HTML_RENDER_URL_MIN_REMAINING_MS = 5 * 60_000;

@@ -1,9 +1,9 @@
 /**
- * The facts the gate judges (unified MCP design 2026-10-15 §5.1, §5.2, §5.4), read through
- * `DaemonApi` only: the class of every target project (own / same workspace / other workspace),
- * path classification (inside a project, else denied), own children (lineage parent = caller and
- * `agentCreated`), the workflow-owned trait (owner + lineage walk), and the project union a
- * workflow's scope is (§4.1, D-25).
+ * The facts the gate judges, read through `DaemonApi` only: the class of
+ * every target project (own / same workspace / other workspace), path
+ * classification (inside a project, else denied), own children (lineage
+ * parent = caller and `agentCreated`), the workflow-owned trait (owner +
+ * lineage walk), and the project union a workflow's scope is.
  */
 
 import type { SessionSummary } from "@orquester/api";
@@ -23,7 +23,7 @@ export async function callerProject(api: Paths, caller: Pick<ThreadCaller, "proj
   return caller.projectPath ? canonicalProject(api, caller.projectPath) : null;
 }
 
-/** The caller's own children among `ids`: lineage parent = the caller AND `agentCreated` (§13 c). */
+/** The caller's own children among `ids`: lineage parent = the caller AND `agentCreated`. */
 function ownChildren(callerId: string, sessions: readonly SessionSummary[], ids: readonly string[]): Set<string> {
   const byId = new Map(sessions.map((session) => [session.id, session]));
   return new Set(
@@ -90,7 +90,7 @@ export async function gateFacts(
 const MAX_LINEAGE_WALK = 64;
 
 /**
- * Whether a thread is workflow-owned (§5.4): its tab, or any lineage ancestor's, has
+ * Whether a thread is workflow-owned: its tab, or any lineage ancestor's, has
  * `owner.kind === "workflow"`. The walk follows open tabs' `lineage.parentThreadId`.
  *
  * The inheritable marker comes first: a lineage stamped `workflowOwned: true` at creation (its

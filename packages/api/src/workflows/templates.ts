@@ -1,4 +1,4 @@
-// Automated workflows — starter templates (spec §7.1's empty state): the owner's own examples.
+// Automated workflows — starter templates (empty state): the owner's own examples.
 // `buildTemplate` answers a `CreateWorkflowRequest` the rail POSTs as is; every template is created
 // DISABLED, so nothing runs before the user has read it.
 //

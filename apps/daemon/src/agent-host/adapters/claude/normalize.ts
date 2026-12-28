@@ -1,5 +1,5 @@
 /**
- * Claude adapter — the SDK message demux (spec §4.2, §4.5 Claude).
+ * Claude adapter — the SDK message demux.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts` (`handleSdkMessage`,
@@ -12,8 +12,8 @@
  * the emitted `RuntimeEvent` sequence is asserted. Nothing here touches a
  * process, a socket or the clock beyond the injected {@link Clock}.
  *
- * **An unmapped provider message is surfaced, never dropped by a catch-all**
- * (§10): the top-level switch and the `system` subtype switch each end in
+ * **An unmapped provider message is surfaced, never dropped by a catch-all**:
+ * the top-level switch and the `system` subtype switch each end in
  * `satisfies never`, so a new SDK release fails the typecheck, and the runtime
  * fallback emits `runtime.warning` — which never ends an active turn.
  */
@@ -179,7 +179,7 @@ interface TaskAgentState {
    * `local_bash` (which is already the blocking tool call's own row), or an
    * `ambient`/`skip_transcript` housekeeping task. Distinct from "not surfaced
    * yet": a task first seen on `background_tasks_changed` is neither, so an
-   * orphan notification for it still reaches the roster (§4.5).
+   * orphan notification for it still reaches the roster.
    */
   suppressed?: boolean;
   /** Set while this shell's `command_execution` item is open. */
@@ -252,7 +252,7 @@ interface ClaudeTurnState {
   /**
    * The reset time each rejected window named (ISO), keyed like
    * `rejectedRateLimitTypes`: a failed result's usage-limit error carries the
-   * latest of the windows still rejected (workflows §5.4).
+   * latest of the windows still rejected.
    */
   rejectedRateLimitResets: Map<string, string>;
   latestAssistantRateLimited: boolean;
@@ -270,21 +270,21 @@ export interface NormalizerOptions {
   threadId: string;
   clock: Clock;
   ids: IdGen;
-  /** Called with every raw SDK frame, for `raw.ndjson` (§3.1). */
+  /** Called with every raw SDK frame, for `raw.ndjson`. */
   onRawFrame?: (frame: unknown) => void;
   /**
    * Called when a `rate_limit_event` arrives without a percentage, which on
    * this CLI is every one of them: the snapshot's cached windows are stale and
-   * only a fresh `get_usage` can refresh them (§4.1).
+   * only a fresh `get_usage` can refresh them.
    */
   onUsageLimitsStale?: () => void;
-  /** Called whenever the set of live task ids changes (§3.1 background liveness). */
+  /** Called whenever the set of live task ids changes (background liveness). */
   onLiveTasksChanged?: (liveTaskIds: ReadonlySet<string>) => void;
   /**
    * Called when a background shell starts writing to a file the session should
    * tail, and again when that tail must stop. The normaliser never touches the
    * filesystem: it reads the path out of the CLI's own tool_result text and
-   * hands it over (§4.5 "background shells").
+   * hands it over.
    */
   onBackgroundShell?: (change: BackgroundShellChange) => void;
   /**
@@ -295,24 +295,24 @@ export interface NormalizerOptions {
    */
   onWorkflowAgent?: (change: WorkflowAgentChange) => void;
   /**
-   * The goal the host's fold holds when this session starts (goals §5.3): the
-   * tracker is seeded from it, so a provider repeating it is no news (§6).
+   * The goal the host's fold holds when this session starts: the
+   * tracker is seeded from it, so a provider repeating it is no news.
    */
   knownGoal?: AgentGoal | null;
   /**
    * A goal was set, replaced or restored: rows the transcript already holds
    * belong to an earlier run, so the session moves its read position to the
-   * end (goals §6.1.4, "start at the set point").
+   * end.
    */
   onGoalSetPoint?: () => void;
   /**
    * `active_goal: null` — the goal is gone, and only the transcript says
-   * whether it was met, impossible or cleared (goals §6.1.6). The normaliser
+   * whether it was met, impossible or cleared. The normaliser
    * never touches the filesystem; the session reads it.
    */
   onGoalTranscriptCheck?: () => void;
   /**
-   * A `progress` update was throttled (goals §6): the session flushes it with
+   * A `progress` update was throttled: the session flushes it with
    * {@link ClaudeNormalizer.flushGoalProgress} at `dueAtMs`.
    */
   onGoalProgressDeferred?: (dueAtMs: number) => void;
@@ -537,7 +537,7 @@ export class ClaudeNormalizer {
   /**
    * True once `getContextUsage` has named `rawMaxTokens` — the window the CLI
    * itself measures against. From then on `result.modelUsage`'s nominal
-   * per-model window must not overwrite it (§7.6).
+   * per-model window must not overwrite it.
    */
   private contextWindowIsAuthoritative = false;
 
@@ -550,12 +550,12 @@ export class ClaudeNormalizer {
    * "nothing survived" — a rollback treats it as "no constraint".
    */
   preservedMessageUuids: string[] | undefined;
-  /** Scoped usage-window names the last probe saw (§4.1 stable window ids). */
+  /** Scoped usage-window names the last probe saw (stable window ids). */
   scopedLimitNames: ClaudeScopedLimitNames = {};
 
   private lastInitModel: string | undefined;
   private initSeen = false;
-  /** Completed turns, for `readThread`'s opaque `ThreadSnapshot` (§4.1). */
+  /** Completed turns, for `readThread`'s opaque `ThreadSnapshot`. */
   readonly turns: Array<{ id: string; items: unknown[] }> = [];
   /** One native message uuid per turn start, in order — the rollback anchors. */
   readonly turnStartMessageIds: Array<string | null> = [];
@@ -567,7 +567,7 @@ export class ClaudeNormalizer {
    */
   readonly turnBoundaries: ClaudeTurnBoundary[] = [];
 
-  /** The CLI's `/goal`, as this session has reported it (goals §6.1). */
+  /** The CLI's `/goal`, as this session has reported it. */
   readonly goals: ClaudeGoalTracker;
   /**
    * Bumped whenever a goal is set, replaced or restored. A transcript read is
@@ -760,7 +760,7 @@ export class ClaudeNormalizer {
       payload: {
         requestType: input.requestType,
         // Every native-callback approval blocks the provider until it is
-        // answered or cancelled, so none of them is dismissible (§4.2).
+        // answered or cancelled, so none of them is dismissible.
         dismissible: false,
         ...(input.detail !== undefined ? { detail: input.detail } : {}),
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
@@ -830,7 +830,7 @@ export class ClaudeNormalizer {
       payload: {
         questions: input.questions,
         // The provider's own callback is blocked on the answer, so this is not
-        // a message-mode question and `/dismiss` does not apply (§4.2).
+        // a message-mode question and `/dismiss` does not apply.
         dismissible: false
       }
     };
@@ -861,8 +861,8 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * `ExitPlanMode` — the plan is a client-owned card, never the SDK's gate
-   * (§4.5). Deduped per turn on the plan body plus the tool-use id, because
+   * `ExitPlanMode` — the plan is a client-owned card, never the SDK's gate.
+   * Deduped per turn on the plan body plus the tool-use id, because
    * the same plan arrives twice: once on the assistant snapshot and once
    * through `canUseTool`.
    */
@@ -1038,7 +1038,7 @@ export class ClaudeNormalizer {
 
   /**
    * Settle the in-flight turn. Every open tool item and assistant text block
-   * is closed first, so a running state never outlives its turn (§4.1).
+   * is closed first, so a running state never outlives its turn.
    */
   completeTurn(
     status: RuntimeTurnState,
@@ -1058,7 +1058,7 @@ export class ClaudeNormalizer {
     if (resultContextWindow !== undefined && !this.contextWindowIsAuthoritative) {
       this.lastKnownContextWindow = resultContextWindow;
     }
-    // §7.6's "total processed across the thread" — `modelUsage` is cumulative
+    // the "total processed across the thread" — `modelUsage` is cumulative
     // across turns and counts subagents and compaction, while `result.usage`
     // is the per-turn main-loop rollup. `result.usage` stays only as the
     // fallback for a result that carries no `modelUsage` at all.
@@ -1077,7 +1077,7 @@ export class ClaudeNormalizer {
       // `num_turns: 0`), a late result for a turn already closed locally, or a
       // stream failure with no turn in flight. Keep the usage emission, drop
       // the lifecycle event — an untargeted `turn.completed` carries no turnId
-      // and the projection would flip a turn that never existed (§4.5).
+      // and the projection would flip a turn that never existed.
       // A message still held for a turn that never opened ends with it.
       this.preTurnStream = undefined;
       events.push(...this.wakeDropped());
@@ -1143,7 +1143,7 @@ export class ClaudeNormalizer {
     return events;
   }
 
-  /** Every live task closed `stopped`, for a session that is going away (§3.1). */
+  /** Every live task closed `stopped`, for a session that is going away. */
   closeLiveTasks(): RuntimeEvent[] {
     // Frames of a subagent that was never named have nowhere to go once the
     // turn is over; they must not outlive it. Nor may a parent message still
@@ -1169,7 +1169,7 @@ export class ClaudeNormalizer {
     // its task's row. A background agent's calls outlive the parent's turn,
     // and teardown runs this BEFORE `completeTurn` — with no turn to complete
     // at all between parent turns — so this is the one place sure to settle
-    // them (§3.1). The parent's own calls stay `completeTurn`'s.
+    // them. The parent's own calls stay `completeTurn`'s.
     for (const [index, tool] of [...this.inFlightTools.entries()]) {
       if (tool.agentId === undefined) {
         continue;
@@ -1185,7 +1185,7 @@ export class ClaudeNormalizer {
       this.liveTaskIds.delete(taskId);
       const agent = this.taskAgents.get(taskId);
       if (agent !== undefined) {
-        // A running state never outlives its process (§3.1): the shell's own
+        // A running state never outlives its process: the shell's own
         // item is closed first, exactly as on a real notification.
         events.push(
           ...this.closeBackgroundShellItem(agent, {
@@ -1240,8 +1240,8 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * Whether a user's stop of this task can leave the CLI's `stoppedByUser` mark on a subagent
-   * (spec 2026-11-14 §2): a subagent (`local_agent`), or a task this process never typed. A
+   * Whether a user's stop of this task can leave the CLI's `stoppedByUser` mark on a subagent:
+   * a subagent (`local_agent`), or a task this process never typed. A
    * shell's or monitor's mark means nothing, and a workflow's agents are not resumed one by one.
    */
   stopMayMarkSubagent(taskId: string): boolean {
@@ -1329,7 +1329,7 @@ export class ClaudeNormalizer {
     if (rawType === "active_goal") {
       // Declared by the SDK (`SDKActiveGoalMessage`) but only in its stdout
       // union, never in `SDKMessage`, so it cannot be a switch case — and it
-      // is not bookkeeping to drop: it IS the goal (goals §6.1.6). It reached
+      // is not bookkeeping to drop: it IS the goal. It reached
       // the default arm's `runtime.warning` before.
       events.push(...this.handleActiveGoal(message));
       return events;
@@ -1381,7 +1381,7 @@ export class ClaudeNormalizer {
         events.push(...this.handleRateLimitEvent(message));
         return events;
       // Deliberately consumed: `tool.summary`, `prompt_suggestion` and a
-      // CLI-side conversation-id swap have no surface in the §4.2 union, and
+      // CLI-side conversation-id swap have no surface in the union, and
       // this adapter keeps its own thread identity and resume cursor.
       case "tool_use_summary":
       case "prompt_suggestion":
@@ -1389,7 +1389,7 @@ export class ClaudeNormalizer {
         return events;
       default: {
         // Exhaustiveness guard: a new SDK top-level message type fails the
-        // typecheck here instead of warning only at runtime (§10).
+        // typecheck here instead of warning only at runtime.
         message satisfies never;
         const unknown = message as { type?: unknown };
         events.push(
@@ -1411,7 +1411,7 @@ export class ClaudeNormalizer {
    * whatever it names — a foreground `local_bash` task, say — as an agent.
    * So `task_id` counts only for a surfaced subagent, and only when neither
    * the call nor the frame names an owner. A parent call's heartbeat has no
-   * owner, and ingestion persists only agent-owned ones (by design). It rides
+   * owner, and ingestion persists only agent-owned ones. It rides
    * the call's own turn, as every event of the call does.
    */
   private toolProgressEvent(
@@ -1520,7 +1520,7 @@ export class ClaudeNormalizer {
       return [];
     }
     // `system` messages with a `hook_*` subtype carry no durable session id
-    // and must not move the resume cursor (§4.5 "Traps").
+    // and must not move the resume cursor.
     const subtype = (message as { subtype?: unknown }).subtype;
     if (typeof subtype === "string" && subtype.startsWith("hook_")) {
       return [];
@@ -2050,7 +2050,7 @@ export class ClaudeNormalizer {
       // A `run_in_background` Bash answers with a placeholder naming the file
       // the CLI writes the command's output to. It is the only frame that
       // carries that path while the command is still running, so the tail
-      // starts from here (§4.5). The normaliser never opens the file itself.
+      // starts from here. The normaliser never opens the file itself.
       if (!workflowAgent) {
         this.noteBackgroundShellLaunch(text);
       }
@@ -2362,14 +2362,14 @@ export class ClaudeNormalizer {
       // "Goal set: …" above all), an API error it phrased — never streams and
       // never will, so it is complete the moment it arrives. Parked for the
       // `result` like a snapshot, it stayed invisible until the whole turn
-      // ended: for a `/goal`, until the whole goal run was over (goals §6.1.1).
+      // ended: for a `/goal`, until the whole goal run was over.
       events.push(
         ...this.backfillAssistantTextFromSnapshot(message, {
           complete: message.message?.model === SYNTHETIC_MODEL
         })
       );
       // After its text: the row says what the CLI printed, the goal row what
-      // it means (goals §6.1.2).
+      // it means.
       events.push(...this.goalCommandEvents(message));
     }
 
@@ -2525,7 +2525,7 @@ export class ClaudeNormalizer {
         // ~3 per turn (fixtures README observation 6). Deduped on the derived
         // state, so the bus does not carry one event per frame. Every status
         // maps to session `running` — `waiting` is derived from an unresolved
-        // request and is never emitted (§4.2) — but `compacting` ALSO opens a
+        // request and is never emitted — but `compacting` ALSO opens a
         // thread phase, because a `/compact` turn spends minutes with no
         // assistant output and a generic "Working" is a lie the user cannot
         // read (fixtures README observation 6).
@@ -2578,7 +2578,7 @@ export class ClaudeNormalizer {
         // `preserved_messages.all_uuids` names exactly the messages that
         // survived the compaction, which is what lets a rollback say "that
         // anchor is gone" precisely instead of failing a deep-equal scan later
-        // (§4.5 "or a compaction in between", fixtures README obs. 17).
+        // (fixtures README obs. 17).
         this.preservedMessageUuids = readPreservedUuids(
           (message as { compact_metadata?: unknown }).compact_metadata
         );
@@ -2743,14 +2743,14 @@ export class ClaudeNormalizer {
 
       case "thinking_tokens":
         // Several per second during extended thinking (fixtures README
-        // observation 6). The §4.2 union has no thinking-progress event, and
+        // observation 6). The union has no thinking-progress event, and
         // one runtime event per frame would flood the bus for a shimmer the
         // reasoning deltas already drive. Consumed deliberately.
         return [];
 
-      // Inner protocol/UX detail with no §4.2 surface, consumed deliberately
+      // Inner protocol/UX detail with no surface, consumed deliberately
       // so none of them masquerades as an unknown-subtype warning.
-      // `files_persisted` is in T3's union but excluded from ours (§4.2).
+      // `files_persisted` is in T3's union but excluded from ours.
       case "local_command_output":
       case "plugin_install":
       case "commands_changed":
@@ -2871,7 +2871,7 @@ export class ClaudeNormalizer {
       isBackgroundTaskType(message.task_type);
     const suppressed = housekeeping || foregroundShell;
     // The prompt THIS launch was given, verbatim, for the top of the agent's
-    // drill-in (§7.6): the frame's own (fixture 07, line 38), else its
+    // drill-in: the frame's own (fixture 07, line 38), else its
     // launching call's input — the same text there (line 37) — for a frame
     // that leaves it out. A resume's frame and call are the resume's own, so a
     // relaunch never repeats the first launch's prompt. Never a shell's: its
@@ -3044,7 +3044,7 @@ export class ClaudeNormalizer {
    * One chunk of a background shell's output file, as an ordinary
    * `command_output` delta on the shell's own item. Built here, not in the
    * session, so the base envelope (item id, agent id, turn) stays in one
-   * place (§4.5).
+   * place.
    */
   backgroundShellOutput(taskId: string, delta: string): RuntimeEvent[] {
     if (delta.length === 0) {
@@ -3085,7 +3085,7 @@ export class ClaudeNormalizer {
     // A subagent's `usage.total_tokens` is ITS cumulative spend, and it is
     // roster data only: feeding it into the thread meter made the ring jump to
     // whichever subagent had run longest, alternating with the parent's real
-    // value. Only the main agent's own frames move the meter (§7.6).
+    // value. Only the main agent's own frames move the meter.
     const events: RuntimeEvent[] = [];
     const usage = normalizeTaskUsage(message.usage);
     const snapshot = parseWorkflowProgress(message);
@@ -3130,7 +3130,7 @@ export class ClaudeNormalizer {
   }
 
   // -------------------------------------------------------------------------
-  // Workflows (§4.2 task linkage, §7.6)
+  // Workflows (task linkage)
   // -------------------------------------------------------------------------
 
   /**
@@ -3180,7 +3180,7 @@ export class ClaudeNormalizer {
     return run;
   }
 
-  /** The linkage every row of one member repeats (§4.2). */
+  /** The linkage every row of one member repeats. */
   private workflowMemberLinkage(
     coordinatorTaskId: string,
     entry: WorkflowAgentEntry
@@ -3519,8 +3519,8 @@ export class ClaudeNormalizer {
         : undefined;
     // The provider does NOT repeat the linkage on this row — it carries only
     // `{task_id, patch}` (fixtures README observation 4) — so the adapter
-    // carries the identity forward from its own map, which is what §4.2's
-    // "linkage repeated on every row" actually requires of us.
+    // carries the identity forward from its own map, which is what
+    // actually requires of us.
     const linkage = this.taskLinkageFor(message.task_id);
     events.push({
       ...this.base({
@@ -4094,7 +4094,7 @@ export class ClaudeNormalizer {
     // limit is still THIS account's, and it stops that work as surely as a
     // turn's: the rejected windows are kept between turns (handed to the next
     // turn that opens, `beginTurn`) and the warning goes out with no turn id,
-    // so a workflow's failover sees it (workflows §5.4). Until 2026-09-28 a
+    // so a workflow's failover sees it. Until 2026-09-28 a
     // limit between turns raised nothing at all.
     const state = this.turnState ?? this.betweenTurnsRateLimits;
     const blocked = isRateLimitBlocking(info);
@@ -4139,13 +4139,13 @@ export class ClaudeNormalizer {
   }
 
   // -------------------------------------------------------------------------
-  // Goals (goals §6.1)
+  // Goals
   // -------------------------------------------------------------------------
 
   /**
-   * The `/goal` command's own output (goals §6.1.2): the `<synthetic>` frame
+   * The `/goal` command's own output: the `<synthetic>` frame
    * whose `local_command_run.command` is `goal`. Its text has already been
-   * rendered (§6.1.1); this is what it means for the goal. A refusal, and any
+   * rendered; this is what it means for the goal. A refusal, and any
    * other text, means nothing.
    */
   private goalCommandEvents(message: Extract<SDKMessage, { type: "assistant" }>): RuntimeEvent[] {
@@ -4245,7 +4245,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * The CLI's goal frames among the `user` messages (goals §6.1.3): a
+   * The CLI's goal frames among the `user` messages: a
    * main-thread, `isSynthetic`, plain-string body. `undefined` for anything
    * else — including another hook's Stop-hook feedback — which keeps the
    * ordinary handling. Neither frame is ever a conversation item: the
@@ -4309,7 +4309,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * `active_goal` (goals §6.1.6). Only a remote-mode CLI writes it, but it is
+   * `active_goal`. Only a remote-mode CLI writes it, but it is
    * the goal whenever it comes: a value moves the tracked goal (`checked` when
    * a new round brought a verdict), names a goal this session did not know
    * (`restored`), or — `null` — says the goal is gone, which only the
@@ -4365,7 +4365,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * What the CLI's transcript said after a turn ended (goals §6.1.4): a met,
+   * What the CLI's transcript said after a turn ended: a met,
    * impossible or error-cleared row of the running goal ends it, and — at a
    * turn end — a goal still running is `waiting-background` exactly while
    * background work was live when the turn ended, because the CLI skips the
@@ -4428,7 +4428,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * A resumed session's goal, against the fold's (goals §6.1.5). `--resume`
+   * A resumed session's goal, against the fold's. `--resume`
    * re-arms whatever the transcript's last `goal_status` row left running and
    * says nothing about it, so the comparison is the only news there will be:
    * a goal the CLI re-arms but the fold lacks is `restored`; the fold's goal
@@ -4502,7 +4502,7 @@ export class ClaudeNormalizer {
     }
   }
 
-  /** A throttled `progress`, once it is due (goals §6). */
+  /** A throttled `progress`, once it is due. */
   flushGoalProgress(): RuntimeEvent[] {
     return this.goalDecisionEvents(this.goals.flushProgress(), this.activeTurnId, {
       source: RAW_SDK_MESSAGE,
@@ -4512,7 +4512,7 @@ export class ClaudeNormalizer {
   }
 
   /**
-   * The goal as this session ends (goals §6): the CLI's background work dies
+   * The goal as this session ends: the CLI's background work dies
    * with its process, so a `waiting-background` phase is dropped, and a
    * `progress` the throttle was holding goes out — both NOW, unthrottled,
    * because the flush timer goes with the session. The session's teardown
@@ -4610,7 +4610,7 @@ export class ClaudeNormalizer {
 
   /**
    * Fold an authoritative `Query.getContextUsage({detail:"summary"})` response
-   * into the meter (§7.6).
+   * into the meter.
    *
    * `turnId` is the turn the request was made FOR, captured at call time: the
    * control request is async, and attributing its answer to `activeTurnId`
@@ -4879,7 +4879,7 @@ function mergeDeltaFrames(
 const BACKGROUND_SHELL_TITLE = "Background shell";
 const BACKGROUND_SHELL_STOPPED_DETAIL = "stopped with the session";
 
-/** One line of the command, bounded — the row is fixed-height (§7.6). */
+/** One line of the command, bounded — the row is fixed-height. */
 function backgroundShellDetail(command: string | undefined): string | undefined {
   if (command === undefined) {
     return undefined;
@@ -4949,7 +4949,7 @@ function describeUnknownSdkMessage(kind: string, message: unknown): string {
 /**
  * The CLI reports repeated 529 overload failures as a **success**-subtype
  * result with `api_error_status: 529` and an empty error list; the status code
- * is the only structured failure signal (§4.5 "Traps").
+ * is the only structured failure signal.
  */
 function isOverloadedResult(result: SDKResultMessage): boolean {
   return result.subtype === "success" && result.api_error_status === 529;
@@ -4993,7 +4993,7 @@ function terminalResultError(reason: unknown, failureHint?: string): string | un
 /**
  * The CLI stamps user aborts explicitly. Interrupting mid-stream yields
  * `aborted_streaming` — which is what the interrupt capture actually recorded,
- * NOT the `aborted_tools` §4.5 predicts (fixtures README observation 13), so
+ * NOT the `aborted_tools` first expected (fixtures README observation 13), so
  * both are matched and neither alone is relied on.
  */
 function isInterruptedResult(result: SDKResultMessage): boolean {
@@ -5055,7 +5055,7 @@ function resultOutcome(
       : terminalError;
 
   // CLI diagnostic entries must never become the error banner: the interrupt
-  // result carries `[ede_diagnostic] …` and nothing else (§4.5).
+  // result carries `[ede_diagnostic] …` and nothing else.
   const listedErrors: unknown[] = Array.isArray((result as { errors?: unknown }).errors)
     ? ((result as { errors: unknown[] }).errors)
     : [];
@@ -5083,7 +5083,7 @@ function resultOutcome(
   };
 }
 
-/** The structured failure a warning or error carries (workflows §5.4). */
+/** The structured failure a warning or error carries. */
 interface ClaudeFailure {
   reason: RuntimeFailureReason;
   resetsAt?: string;
@@ -5103,7 +5103,7 @@ function failureFields(failure: ClaudeFailure | undefined): {
 }
 
 /**
- * Why a FAILED result failed, when it is an account's doing (workflows §5.4),
+ * Why a FAILED result failed, when it is an account's doing,
  * read off the same structured signals the failure hint is built from — never
  * off the message text. An auth failure wins: a refused login says nothing
  * about the account's limits. A usage limit is the turn's last assistant
@@ -5143,7 +5143,7 @@ function resultFailure(
   return undefined;
 }
 
-/** `class` decides retry vs surface vs re-auth (§4.2). */
+/** `class` decides retry vs surface vs re-auth. */
 function claudeErrorClass(result: SDKResultMessage): RuntimeErrorClass {
   const status = nonNegativeInt((result as { api_error_status?: unknown }).api_error_status);
   if (status === 401 || status === 403) {

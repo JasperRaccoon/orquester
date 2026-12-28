@@ -1,5 +1,5 @@
 /**
- * The two wire formats the vphone bridge translates between (phase 3 §2.3):
+ * The two wire formats the vphone bridge translates between:
  *
  * - vphone `GET /v1/host/screen` (a WebSocket `vphone-vm` serves on the `--api-listen` proxy): the
  *   client pulls one frame per text request `{"id","codec","box":[w,h],"fps","bitrate","key"}`;

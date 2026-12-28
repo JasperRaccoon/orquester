@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/mcp/tools/messages.test.ts
 //!
-//! The send and read paths of the conversation family's tools, ported from the pre-catalog definitions' tests (spec §11:
-//! `send_message {wait, timeoutMs}` is `{reply, timeoutSeconds}`, `implement_plan` is `send_message {implementPlan: true}`;
-//! `read_transcript` is the sessions family's):
+//! The send and read paths of the conversation family's tools, ported from the pre-catalog definitions' tests
+//! (`send_message {wait, timeoutMs}` is `{reply, timeoutSeconds}`, `implement_plan` is
+//! `send_message {implementPlan: true}`; `read_transcript` is the sessions family's):
 //! - `wait: false` is the external `reply: "none"`, unchanged: a working session is steered;
 //! - `wait: true` on a turn the message steers or starts, waited on itself, is the old semantics an OLD agent host's
-//!   `thread_send {wait}` keeps (spec §14.1, `legacy_alias`): the tests drive it as that alias's call (a chat caller whose provenance
+//!   `thread_send {wait}` keeps (`legacy_alias`): the tests drive it as that alias's call (a chat caller whose provenance
 //!   passes the text through, so the posted input is the message itself); an external `reply: "wait"` queues instead
 //!   (`conversation.chat.test.ts`);
 //! - a `/goal` the host runs (Codex) is the external `reply: "wait"` / `"none"` ([`goal`]).
@@ -198,7 +198,7 @@ impl ToolContext {
         self.call(ToolCaller::External)
     }
 
-    /// An old host's `thread_send {wait: true}` (spec §14.1): a chat caller in Full access, the alias's old semantics.
+    /// An old host's `thread_send {wait: true}`: a chat caller in Full access, the alias's old semantics.
     fn legacy_wait(&self) -> CallContext {
         let caller = ThreadCaller {
             thread_id: "me".into(),
@@ -468,7 +468,7 @@ async fn implement_plan_sends_the_prefixed_plan() {
     assert_eq!(refusal(implement_plan(&none.ctx)).await.code, "INVALID_ARGUMENT");
 }
 
-// --- Beyond the brief: the Task 9 rulings, and the spec points (§7.4, §7.6) its code left out ---
+// --- The less common cases ---
 
 /// implement_plan sends the FULL plan: a plan slimmed on the wire is read back unslimmed, never sent cut
 #[rt::test]
@@ -684,7 +684,7 @@ async fn refusals_upload_nothing() {
     }
 }
 
-// --- Final wave C1: the timed stale re-check, the summary half of "over", a stamped running turn, a lagging list ---
+// --- the timed stale re-check, the summary half of "over", a stamped running turn, a lagging list ---
 
 /// send_message: with no bus event at all, a stale needs-input is rechecked and the completed reply returned
 #[rt::test(paused)]
@@ -833,7 +833,7 @@ async fn plan_mode_on_a_degraded_providers_body() {
     }
 }
 
-// --- Final fix wave F2 ---
+// --- Late fixes ---
 
 /// read_transcript refuses an empty agentId rather than answering the main view
 #[rt::test]
@@ -926,7 +926,7 @@ async fn a_reply_too_wide_is_cut_by_bytes() {
     assert_eq!(alias.get("session"), None, "the alias answers the reply, not the session detail");
 }
 
-// --- Older history (design item 3): read_transcript pages the host's thread index ---
+// --- Older history: read_transcript pages the host's thread index ---
 
 /// A thread of `n` started turns (each an opening message written with the idle session's null turnId and linked back by
 /// `userMessageId`, then a reply) whose retained window holds turns `oldest`..n, with the bounds a current host stamps; and the rows of
@@ -1043,7 +1043,7 @@ async fn a_workflow_members_id_drills_into_its_rows() {
     assert_eq!(refusal(read_transcript(&h.ctx, json!({ "agentId": format!("{WF}:wf:9") }))).await.code, "INVALID_ARGUMENT");
 }
 
-// --- Goals §5.1: a `/goal` the host runs itself (Codex) starts no turn and answers in a row ---
+// --- Goals: a `/goal` the host runs itself (Codex) starts no turn and answers in a row ---
 
 const STATUS_ANSWER: &str = "Goal: Ship the parser (active, 2 rounds)";
 
@@ -1095,7 +1095,7 @@ fn unwaited(text: &str) -> Value {
     json!({ "sessionId": "c1", "text": text, "planMode": false, "wait": false, "timeoutMs": 1_000 })
 }
 
-/// goals §5.1: a Codex /goal status runs on the host — no turn wait, and the status row is the answer
+/// goals: a Codex /goal status runs on the host — no turn wait, and the status row is the answer
 #[rt::test]
 async fn goal_status_runs_on_the_host() {
     let (h, bodies) = goal_harness(snapshot(json!({})), |input| snapshot(json!({ "items": [user(input, json!({})), goal_status_row()] })), json!({})).await;
@@ -1107,7 +1107,7 @@ async fn goal_status_runs_on_the_host() {
     assert_eq!(r.get("reply"), None);
 }
 
-/// goals §5.1: a goal update answers /goal <objective>, with the rest of the same command
+/// goals: a goal update answers /goal <objective>, with the rest of the same command
 #[rt::test]
 async fn a_goal_update_answers_with_its_siblings() {
     let previous = json!({ "objective": "Old goal", "status": "active" });
@@ -1135,7 +1135,7 @@ async fn a_goal_update_answers_with_its_siblings() {
     assert_eq!((&r["outcome"], &r["answer"]), (&json!("goal"), &json!("Goal cleared: Old goal\nGoal set: Ship it")));
 }
 
-/// goals §5.1: a failed goal command is outcome failed, and the answer says why
+/// goals: a failed goal command is outcome failed, and the answer says why
 #[rt::test]
 async fn a_failed_goal_command_says_why() {
     let failed = activity("goal.command.failed", json!({ "detail": "codex: thread/goal/set timed out" }), json!({ "summary": "Goal command failed", "tone": "error" }));
@@ -1144,7 +1144,7 @@ async fn a_failed_goal_command_says_why() {
     assert_eq!((&r["outcome"], &r["answer"]), (&json!("failed"), &json!("Goal command failed: codex: thread/goal/set timed out")));
 }
 
-/// goals §5.1: only rows after the command's own message answer it, and a hidden progress tick never does
+/// goals: only rows after the command's own message answer it, and a hidden progress tick never does
 #[rt::test]
 async fn only_rows_after_the_commands_message_answer_it() {
     // An update that landed between the check and the post answers another command (or none).
@@ -1156,7 +1156,7 @@ async fn only_rows_after_the_commands_message_answer_it() {
     assert_eq!((&r["outcome"], &r["answer"]), (&json!("goal"), &json!(STATUS_ANSWER)));
 }
 
-/// goals §5.1: a command that writes no row comes back without an answer once the wait runs out
+/// goals: a command that writes no row comes back without an answer once the wait runs out
 #[rt::test]
 async fn a_command_with_no_row_has_no_answer() {
     // Pausing a paused goal changes nothing, so nothing is written: the goal as it stands is in session.chat.
@@ -1168,7 +1168,7 @@ async fn a_command_with_no_row_has_no_answer() {
     assert_eq!(bodies.borrow().len(), 1);
 }
 
-/// goals §5.1: wait:false posts a host /goal and returns sent, as for any message
+/// goals: wait:false posts a host /goal and returns sent, as for any message
 #[rt::test]
 async fn an_unwaited_goal_is_sent() {
     let (h, bodies) = goal_harness(snapshot(json!({})), |input| snapshot(json!({ "items": [user(input, json!({})), goal_status_row()] })), json!({})).await;
@@ -1178,7 +1178,7 @@ async fn an_unwaited_goal_is_sent() {
     assert_eq!(bodies.borrow().len(), 1);
 }
 
-/// goals §5.1: an open request holds back every message but a /goal the host runs
+/// goals: an open request holds back every message but a /goal the host runs
 #[rt::test]
 async fn an_open_request_holds_back_all_but_a_host_goal() {
     let asked = snapshot(json!({ "pending": command_approval() }));
@@ -1199,7 +1199,7 @@ async fn an_open_request_holds_back_all_but_a_host_goal() {
     assert_eq!(refusal(goal(&claude.ctx, unwaited("/goal Ship it"))).await.code, "PENDING_REQUEST");
 }
 
-/// goals §5.1: a /goal whose route cannot be told — the capabilities unread — is refused, as plan mode is
+/// goals: a /goal whose route cannot be told — the capabilities unread — is refused, as plan mode is
 #[rt::test]
 async fn a_goal_with_no_known_route_is_refused() {
     // Sent as a prompt, the host might run it as a command while the call waited on a turn that never starts.
@@ -1211,7 +1211,7 @@ async fn a_goal_with_no_known_route_is_refused() {
     assert_eq!(goal(&h.ctx, unwaited("hi")).await.unwrap()["outcome"], "sent");
 }
 
-/// goals §5.1: a host /goal with attachments is refused before anything is uploaded or posted
+/// goals: a host /goal with attachments is refused before anything is uploaded or posted
 #[rt::test]
 async fn a_host_goal_takes_no_attachments() {
     let (h, bodies) = goal_harness(snapshot(json!({})), |_| snapshot(json!({})), json!({})).await;
@@ -1221,7 +1221,7 @@ async fn a_host_goal_takes_no_attachments() {
     assert_eq!(bodies.borrow().len(), 0);
 }
 
-/// goals §5.1: on Claude a /goal is an ordinary prompt, waited on as a turn
+/// goals: on Claude a /goal is an ordinary prompt, waited on as a turn
 #[rt::test]
 async fn on_claude_a_goal_is_an_ordinary_prompt() {
     let h = plain().await;
@@ -1236,7 +1236,7 @@ async fn on_claude_a_goal_is_an_ordinary_prompt() {
     assert_eq!(r.get("answer"), None);
 }
 
-/// goals §5.1: the answer window runs from when the session is up — a cold session's start never eats it
+/// goals: the answer window runs from when the session is up — a cold session's start never eats it
 #[rt::test]
 async fn the_answer_window_runs_from_when_the_session_is_up() {
     // After stop_session the host starts the session before it runs the command: 20 s of that are not the answer's wait.
@@ -1265,7 +1265,7 @@ async fn the_answer_window_runs_from_when_the_session_is_up() {
     assert_eq!((&r["outcome"], &r["answer"]), (&json!("goal"), &json!(STATUS_ANSWER)));
 }
 
-/// goals §5.1: a pause of a paused goal, or a resume of an active one, waits a settle's worth, not the whole window
+/// goals: a pause of a paused goal, or a resume of an active one, waits a settle's worth, not the whole window
 #[rt::test]
 async fn a_command_that_changes_nothing_waits_a_settles_worth() {
     let start = async |text: &str, status: &str| {
@@ -1298,7 +1298,7 @@ async fn a_command_that_changes_nothing_waits_a_settles_worth() {
     assert_eq!(p.await.unwrap()["outcome"], "goal");
 }
 
-/// goals §5.1: an answer is cut by bytes, and says so, so the result keeps its cap
+/// goals: an answer is cut by bytes, and says so, so the result keeps its cap
 #[rt::test]
 async fn an_answer_is_cut_by_bytes() {
     // A status quoting a 4 000-character objective in three-byte characters, and a detail beside it.
@@ -1311,7 +1311,7 @@ async fn an_answer_is_cut_by_bytes() {
     assert!(result_bytes(&r) <= 60_000);
 }
 
-/// goals §5.7: a deploy's hold row is no answer: /goal status settles on its own status row
+/// goals: a deploy's hold row is no answer: /goal status settles on its own status row
 #[rt::test]
 async fn a_deploys_hold_row_is_no_answer() {
     // The host writes one `goal.status` row when it holds a goal for a deploy; it can land between the command and its answer.

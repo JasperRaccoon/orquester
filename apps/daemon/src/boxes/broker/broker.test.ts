@@ -1,5 +1,5 @@
 /**
- * The token broker's rules (spec 2026-10-19 boxes §7): only access tokens leave, box sessions
+ * The token broker's rules: only access tokens leave, box sessions
  * never count as refreshers, concurrent requests share one refresh, a host-local holder's CLI
  * re-reads the file (the daemon refreshes above the floor, or with no usable token left; a Claude
  * CLI holding its refresh lock is waited for), invalid_grant reaches the box.

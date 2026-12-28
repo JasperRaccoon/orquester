@@ -1,14 +1,14 @@
-// Catalog family module `messages` (Conversation: create_session, send_message) — plan Task 8 (unified MCP, Wave 3).
+// Catalog family module `messages` (Conversation: create_session, send_message) (unified MCP).
 //
-// The agent-to-agent conversation (spec §4 rows 10 and 13, §8): `create_session` opens a chat —
-// for a chat caller as its `opened` child or its `delegate` task, `agentCreated` (§13 c) — and
+// The agent-to-agent conversation: `create_session` opens a chat —
+// for a chat caller as its `opened` child or its `delegate` task, `agentCreated` — and
 // `send_message` talks to one, each with a reply mode: `wait` returns the final reply of the turn
 // that accepts the message, `notify` (chat only) delivers it later as a new message, `none` is fire and
-// forget. Reply-requesting messages go through the reply-subscription routes (Task 5's services,
+// forget. Reply-requesting messages go through the reply-subscription routes (daemon services,
 // socket-only): persisted before posting and bound to the turn that accepts them.
 //
 // The steer-and-await path (`dispatchTurn` with `wait`, `awaitTurn`) serves an old agent host's
-// `thread_send {wait}` alias (spec §14.1); `reply: "none"` is `dispatchTurn` without the wait.
+// `thread_send {wait}` alias; `reply: "none"` is `dispatchTurn` without the wait.
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { isAbsolute, relative as relativePath, resolve as resolvePath } from "node:path";
@@ -41,7 +41,7 @@ import { agentLabel, chatThreadRef, sessionCard, sessionClaim, threadCaller } fr
  */
 const STALE_RECHECK_MS = 2_000;
 /**
- * How long send_message waits for the answer to a `/goal` the host runs itself (goals §5.1), counted from when the
+ * How long send_message waits for the answer to a `/goal` the host runs itself, counted from when the
  * session is up — the host starts one first when there is none (after stop_session, a host restart, an account
  * switch) — and never past the call's `timeoutMs`: Codex's own deadline for the command (`CODEX_GOAL_COMMAND_MS`,
  * 10 s) with room to spare. A command that changes nothing — a pause of a paused goal — writes no row.
@@ -59,7 +59,7 @@ const GOAL_ANSWER_BYTES = 8_192;
 const GOAL_NO_ANSWER_HINT = "No answer came: the command changed nothing (the goal was already so), or the host is still on it. session.chat.goal is the goal as it stands; read_transcript shows an answer that lands later.";
 
 /**
- * The send preconditions the GUI applies (spec §7.4), and the snapshot they were checked on. An open request holds back
+ * The send preconditions the GUI applies, and the snapshot they were checked on. An open request holds back
  * every message but a `/goal` the host runs itself (`hostGoal`), as the composer's `pendingRequestBlocksSend` has it:
  * that one starts no turn, so it cannot steer the agent past the request — and pausing or clearing the goal is what a
  * user may want most while an approval waits.
@@ -84,7 +84,7 @@ type SendContext = Pick<CallContext, "api" | "signal" | "now">;
 type SendResult = { seq: number; outcome: TurnOutcome | "sent" | "goal"; turnId?: string; reply?: string; replyTruncated?: boolean; answer?: string; answerTruncated?: true; hint?: string; pending?: SessionDetail["pending"]; session: SessionDetail };
 
 /**
- * Post the turn (§7.4) and, with `wait`, block per §9.1; the result is read from the fresh snapshot. `checked` is the
+ * Post the turn and, with `wait`, block; the result is read from the fresh snapshot. `checked` is the
  * snapshot the send was checked on. The baseline is the summary read right before the POST: the checks, the catalogue
  * read and the uploads take time, and a turn that ended meanwhile must not read as this message's outcome.
  */
@@ -120,7 +120,7 @@ function turnsOverBefore(checked: ThreadSnapshotPayload, summary: SessionSummary
 }
 
 /**
- * §9.1's wait, then the detail the result is built from. A needs-input the snapshot does not confirm is no outcome:
+ * The wait, then the detail the result is built from. A needs-input the snapshot does not confirm is no outcome:
  * the summary trails the host by up to one poll, so right after respond_to_request answers it can still flag the request just
  * settled. The wait then goes on until a real outcome or the timeout — resuming on the session's next bus event (or
  * after STALE_RECHECK_MS), never looping on the stale summary. For the same lag, a verdict on a turn that was already
@@ -179,7 +179,7 @@ async function awaitTurn(ctx: SendContext, sessionId: string, baseline: TurnBase
  * the same reply without the detail.
  */
 function sendResult(seq: number, outcome: SendResult["outcome"], session: SessionDetail, over: ReadonlySet<string>): SendResult {
-  // The message's turn: one not over when it was posted — a new turn, or the running turn it steered (spec §7.4).
+  // The message's turn: one not over when it was posted — a new turn, or the running turn it steered.
   const ours = (turnId: string | null | undefined): turnId is string => typeof turnId === "string" && turnId !== "" && !over.has(turnId);
   const settled = outcome !== "sent" && outcome !== "needs-input" && outcome !== "timeout";
   const replying = settled && session.lastReply !== undefined && ours(session.lastReply.turnId);
@@ -197,7 +197,7 @@ function sendResult(seq: number, outcome: SendResult["outcome"], session: Sessio
 }
 
 /**
- * A `/goal` the host runs itself (goals §5.1, Codex): posted as the composer posts it, as a turn, and the host records
+ * A `/goal` the host runs itself: posted as the composer posts it, as a turn, and the host records
  * the message, starts NO turn and answers in a row — so there is no turn to wait for, and a turn wait would sit out its
  * whole timeout and then call the command a turn still running. With `wait`, the call waits for that answer instead
  * (`awaitGoalAnswer`): `outcome: "failed"` when the command failed, `"goal"` otherwise, with `answer` whenever a row
@@ -225,7 +225,7 @@ async function dispatchGoalCommand(ctx: SendContext, sessionId: string, checked:
 }
 
 /**
- * Whether the goal the send was checked on makes this command one the host answers with no row (goals §5.1): a pause
+ * Whether the goal the send was checked on makes this command one the host answers with no row: a pause
  * of a paused goal, a resume of an active one — the argument read whole, in any case, as the host's parser reads it.
  * Its answer window is then a settle's worth, in case the goal moved meanwhile, rather than GOAL_ANSWER_WAIT_MS.
  */
@@ -239,7 +239,7 @@ interface GoalAnswerRow { text: string; failed: boolean; settles: boolean }
 
 /**
  * The rows a host `/goal` wrote, in log order: those after its own message — the last user message not in `seen` with
- * the command's text, or, when the window no longer shows it, every row not in `seen`. Three kinds answer (goals §5.1):
+ * the command's text, or, when the window no longer shows it, every row not in `seen`. Three kinds answer:
  * the status it asked for (`goal.status`) and why it failed (`goal.command.failed`), which the host appends LAST, once
  * the provider has answered, so either settles the command; and the goal's new state — a `goal.updated` row the GUI
  * shows, never a hidden `progress` tick — which can still have siblings on their way.
@@ -257,7 +257,7 @@ function goalAnswerRows(items: readonly ThreadItem[], input: string, seen: Reado
       const detail = (item.payload as { detail?: unknown } | null)?.detail;
       rows.push({ text: typeof detail === "string" && detail ? `${item.summary}: ${detail}` : item.summary, failed: true, settles: true });
     } else if (item.activityKind === GOAL_STATUS_ACTIVITY_KIND) {
-      // A deploy's hold writes one of these too (goals §5.7, `heldForUpdate`): it answers nobody's `/goal`.
+      // A deploy's hold writes one of these too (`heldForUpdate`): it answers nobody's `/goal`.
       if ((item.payload as { heldForUpdate?: unknown } | null)?.heldForUpdate === true) continue;
       rows.push({ text: item.summary, failed: false, settles: true });
     } else if (item.activityKind === GOAL_ACTIVITY_KIND) {
@@ -350,18 +350,18 @@ async function actionablePlanMarkdown(api: DaemonApi, sessionId: string, snap: T
 }
 
 // ---------------------------------------------------------------------------
-// The catalog tools (unified MCP design 2026-10-15 §4 rows 10 and 13, §8)
+// The catalog tools
 // ---------------------------------------------------------------------------
 
 const MAX_REPLY_WAIT_SECONDS = 600;
 const DEFAULT_REPLY_WAIT_SECONDS = 120;
-/** The most unfinished children a chat's tools may have made (§5.6: every relation, agent-created only, §13 c). */
+/** The most unfinished children a chat's tools may have made (every relation, agent-created only). */
 export const MAX_OPEN_CHILDREN = 6;
-/** Agent depth (§5.6, D-15): agent-created delegate and opened links, a top-level chat's child being 1. */
+/** Agent depth: agent-created delegate and opened links, a top-level chat's child being 1. */
 export const MAX_AGENT_DEPTH = 2;
 /** How long a child with no turn on its summary yet counts as unfinished (its first turn shows within a host poll). */
 const NEW_CHILD_GRACE_MS = 60_000;
-/** A chat caller's text, room left for the provenance header (§8.2). */
+/** A chat caller's text, room left for the provenance header. */
 const CHAT_TEXT_MAX_CHARS = MAX_TURN_INPUT_CHARS - THREAD_MESSAGE_OVERHEAD_CHARS;
 /** A reply's ceiling in a result, in UTF-8 bytes of its JSON. */
 const REPLY_RESULT_MAX_BYTES = 40_000;
@@ -370,16 +370,16 @@ type ReplyMode = "wait" | "notify" | "none";
 
 
 /**
- * The provenance-headed text of a turn a chat causes (§8.2), through the executor's one header
+ * The provenance-headed text of a turn a chat causes, through the executor's one header
  * builder. With `reply: "none"` the header tells the receiver how to answer — truthfully: a receiver
- * narrower than the sender may not message it (never broader, §5.3), so it is told its answer stays
+ * narrower than the sender may not message it (never broader), so it is told its answer stays
  * visible in its own chat instead (`senderReachable`).
  */
 function provenanceFor(ctx: CallContext, caller: ThreadCaller, origin: Exclude<ThreadMessageOrigin, "reply">, text: string, reply: ReplyMode, receiverMode: RuntimeMode): string {
   return ctx.turn.provenance(origin, text, reply, { senderReachable: runtimeModesUpTo(receiverMode).includes(caller.runtimeMode) });
 }
 
-/** Refused for an external caller: the chat-only reply mode (§13: "External client calls a chat-only field"). */
+/** Refused for an external caller: the chat-only reply mode ("External client calls a chat-only field"). */
 function externalReply(reply: ReplyMode | undefined): void {
   if (reply === "notify") throw new ToolError("INVALID_ARGUMENT", 'reply "notify" delivers the answer as a message to the calling chat: it is for in-chat agents. Use "wait" or "none".');
 }
@@ -445,8 +445,8 @@ function waitFailure(failure: { code: string; message: string }): Record<string,
 }
 
 /**
- * Send a chat caller's reply-requesting message (§8.3): the subscription is persisted before the
- * message is posted or queued for delivery (Task 5's socket-only route); with `wait`,
+ * Send a chat caller's reply-requesting message: the subscription is persisted before the
+ * message is posted or queued for delivery (a socket-only route); with `wait`,
  * the caller's waiter attaches until the bound turn's reply, the timeout or a question (then the
  * reply comes as a message: `willNotify`). A cancelled call releases its waiter.
  */
@@ -517,7 +517,7 @@ async function targetPlanMode(api: ScopeContext["api"], refId: string): Promise<
 }
 
 /**
- * External `reply: "wait"` (§11): a working target gets the message as its NEXT turn, never a
+ * External `reply: "wait"`: a working target gets the message as its NEXT turn, never a
  * steer. Posted with the host's `ifIdle` precondition (refused `TURN_NOT_IDLE`, unrecorded) and,
  * while the target works or waits for its user, posted again under the SAME command id once it is
  * idle — then waited on as a turn. Still busy at the timeout: nothing was sent (`sent: false`).
@@ -582,7 +582,7 @@ function attachmentRows(attachments: readonly AttachmentInput[] | undefined): { 
   }));
 }
 
-/** Filesystem paths among the attachments, as the gate classifies them (each must lie inside a project, §5.1) and the upload reads them. */
+/** Filesystem paths among the attachments, as the gate classifies them (each must lie inside a project) and the upload reads them. */
 function attachmentPaths(api: ScopeContext["api"], caller: ThreadCaller, attachments: readonly AttachmentInput[] | undefined): string[] {
   return (attachments ?? []).flatMap((file) => ("path" in file ? [resolvePath(api.fsRoot, callerHostPath(caller, file.path, api.fsRoot))] : []));
 }
@@ -591,7 +591,7 @@ const replyField = z.enum(["wait", "notify", "none"]);
 const timeoutSecondsField = z.number().int().min(1).max(MAX_REPLY_WAIT_SECONDS).optional().describe(`For "wait" (default ${DEFAULT_REPLY_WAIT_SECONDS}).`);
 
 // ---------------------------------------------------------------------------
-// send_message (§4 row 13, §8.1)
+// send_message
 // ---------------------------------------------------------------------------
 
 export const sendMessageTool = defineTool({
@@ -623,7 +623,7 @@ export const sendMessageTool = defineTool({
     if (args.implementPlan === true && caller.planning) {
       throw new ToolError("PERMISSION_DENIED", "You are planning: implementing a plan starts editing work. Propose it in your plan instead.");
     }
-    // A turn-causing Act (plan carries on, §5.3); its reply is read with the Act's own rights (§5.2).
+    // A turn-causing Act (plan carries on); its reply is read with the Act's own rights.
     const claim = await sessionClaim(ctx, args.sessionId, { reads: "none", writes: false, causesTurnIn: [args.sessionId], self: "refuse" });
     const paths = attachmentPaths(ctx.api, caller, args.attachments);
     return paths.length > 0 ? { ...claim, paths } : claim;
@@ -658,7 +658,7 @@ type SendArgs = { sessionId: string; text?: string; attachments?: AttachmentInpu
 
 async function sendExternal(args: SendArgs, ctx: CallContext, summary: SessionSummary, text: string, reply: ReplyMode, timeoutSeconds: number): Promise<Record<string, unknown>> {
   const timeoutMs = timeoutSeconds * 1000;
-  // goals §5.1: where the HOST runs goals (Codex), `/goal …` is a goal command and never a prompt.
+  // Where the HOST runs goals (Codex), `/goal …` is a goal command and never a prompt.
   const goalText = args.implementPlan !== true && isGoalCommandText(text);
   const view = goalText || args.planMode ? await buildViewContext(ctx.api) : null;
   const adapter = view?.adapterByRefId.get(summary.refId);
@@ -666,7 +666,7 @@ async function sendExternal(args: SendArgs, ctx: CallContext, summary: SessionSu
   if (goalText && !caps) throw new ToolError("INVALID_ARGUMENT", `A /goal can't be routed for ${summary.refId} right now: its capabilities could not be read. Retry shortly.`);
   const hostGoal = goalText && parseGoalSupport(caps?.goals)?.command === "host";
   if (hostGoal && args.attachments?.length) throw new ToolError("INVALID_ARGUMENT", "A goal can't include attachments.");
-  // A steer is held back by an open request; a message for the next turn waits behind it (§4.1).
+  // A steer is held back by an open request; a message for the next turn waits behind it.
   const checked = reply === "none" || hostGoal ? await readyToSend(ctx.api, summary, { hostGoal }) : await readThread(ctx.api, summary.id);
   if (args.planMode && !supportsFrom(caps).planMode) {
     throw new ToolError("INVALID_ARGUMENT", caps
@@ -688,7 +688,7 @@ async function sendFromChat(args: SendArgs, ctx: CallContext, caller: ThreadCall
   const sessions = await listSessions(ctx.api);
   const ref = chatThreadRef(caller, sessions, summary);
   const target = { id: summary.id, title: summary.title };
-  // Plan carries on (§5.3): a planning caller's message plans too; an agent with no plan mode is refused.
+  // Plan carries on: a planning caller's message plans too; an agent with no plan mode is refused.
   const interactionMode: "default" | "plan" = ctx.turn.interactionMode === "plan" || args.planMode === true ? "plan" : "default";
   if (interactionMode === "plan") {
     const plan = await targetPlanMode(ctx.api, summary.refId);
@@ -707,7 +707,7 @@ async function sendFromChat(args: SendArgs, ctx: CallContext, caller: ThreadCall
       ? buildPlanImplementationPrompt(await actionablePlanMarkdown(ctx.api, summary.id, checked))
       : provenanceFor(ctx, caller, "sent", text, reply, checked.head.runtimeMode);
   const attachments = args.attachments?.length ? await uploadInlineAttachments(ctx.api, summary.id, args.attachments, { caller }) : [];
-  // Task 6's alias sets `legacyAlias: "thread_send"` exactly for `thread_send {wait: true}` (legacy-aliases.ts).
+  // The alias sets `legacyAlias: "thread_send"` exactly for `thread_send {wait: true}` (legacy-aliases.ts).
   const legacyWait = ctx.legacyAlias === "thread_send" && reply === "wait";
   if (reply === "none" || legacyWait) {
     const pending = chatPendingRefusal(checked, summary.id);
@@ -717,7 +717,7 @@ async function sendFromChat(args: SendArgs, ctx: CallContext, caller: ThreadCall
       const sent = await dispatchTurn(ctx, summary.id, checked, body, false, 0);
       return { sessionId: summary.id, outcome: sent.outcome, seq: sent.seq, ...(interactionMode === "plan" ? { planMode: true } : {}), ...ref };
     }
-    // The legacy `thread_send {wait}` alias (§14.1): the old semantics — a working target is steered
+    // The legacy `thread_send {wait}` alias: the old semantics — a working target is steered
     // and that turn waited on; a timeout just returns (nothing is delivered later).
     const sent = await asWaiter(caller.threadId, summary.id, () => dispatchTurn(ctx, summary.id, checked, body, true, timeoutSeconds * 1000));
     const { session: _detail, reply: words, replyTruncated, ...rest } = sent;
@@ -729,7 +729,7 @@ async function sendFromChat(args: SendArgs, ctx: CallContext, caller: ThreadCall
 }
 
 // ---------------------------------------------------------------------------
-// create_session (§4 row 10, §4.1)
+// create_session
 // ---------------------------------------------------------------------------
 
 export type AccountSource = "requested" | "inherited" | "family-default";
@@ -766,7 +766,7 @@ function agentDepth(sessions: readonly SessionSummary[], threadId: string): numb
 }
 
 /**
- * The model a launch gets (D-23, `resolveLaunchModel`, the one function `list_agents` reports its
+ * The model a launch gets (`resolveLaunchModel`, the one function `list_agents` reports its
  * default with): the named one — legacy accepted and marked —, else the inherited one while the
  * catalogue still lists it, else the catalogue default (never a legacy model).
  */
@@ -783,7 +783,7 @@ export function launchModel(agent: AgentView, requested: string | undefined, inh
   return { slug: pick.slug, isLegacy: pick.isLegacy === true };
 }
 
-/** The account a launch names and where it came from (D-24): requested, this chat's (same agent), or the family default. */
+/** The account a launch names and where it came from: requested, this chat's (same agent), or the family default. */
 export function launchAccount(agent: AgentView, requested: string | undefined, inherited: string | undefined, resume: ResumeRow | undefined): { accountId?: string; source: AccountSource; note?: string } {
   // A transcript in a managed account's home is visible only from there: that account is forced (the GUI's `resumeAccountId`).
   if (resume?.home === "account" && resume.accountId) {
@@ -844,7 +844,7 @@ interface CreateArgs {
 const PROFILE_REFUSALS: ReadonlySet<string> = new Set(["PROFILE_NOT_FOUND", "PROFILE_NOT_READY", "PROFILE_UNSUPPORTED_AGENT"]);
 
 /**
- * `POST /api/sessions` for a tool's create. Every tool launch is unattended (spec 2026-10-18 §5.5):
+ * `POST /api/sessions` for a tool's create. Every tool launch is unattended:
  * `chat.unattended`, and the profile, when one is named, as `profileId` — a profile that is gone or
  * cannot be prepared fails the call, never Global, and its refusal names the profile.
  */
@@ -904,7 +904,7 @@ async function createBoxAccount(args: CreateArgs, api: ScopeContext["api"], call
   return box ? { box, accountId: accountId!, label: agent.accounts.find((account) => account.id === accountId)?.label ?? accountId!, agent: agent.id } : null;
 }
 
-/** The reply mode a create asks for (§4.1): chat `delegate` → notify, else none; `wait`/`notify` need a prompt. */
+/** The reply mode a create asks for: chat `delegate` → notify, else none; `wait`/`notify` need a prompt. */
 function createReply(args: CreateArgs, chat: boolean): ReplyMode {
   const reply = args.reply ?? (chat && args.delegate === true ? "notify" : "none");
   if (reply !== "none" && args.prompt === undefined) throw new ToolError("INVALID_ARGUMENT", `reply "${reply}" answers a prompt: give the first message in \`prompt\`.`);
@@ -961,7 +961,7 @@ export const createSessionTool = defineTool({
       // A resumed conversation's words come into a tab this chat can read.
       reads: args.resume !== undefined ? "content" : "none",
       writes: false,
-      // The first turn is agent-caused (§8.4); the opened chat runs no broader than this one (turn policy a).
+      // The first turn is agent-caused; the opened chat runs no broader than this one (turn policy a).
       causesTurnIn: args.prompt !== undefined ? [NEW_SESSION] : [],
       ...(args.cwd !== undefined ? { paths: [resolvePath(callerHostPath(caller, args.cwd, project.canonical))] } : {}),
       ...((await createBoxAccount(args, ctx.api, caller)) ? { resolved: ACCOUNT_SPEND } : {})
@@ -1065,7 +1065,7 @@ async function createFromChat(args: CreateArgs, ctx: CallContext, caller: Thread
   const sessions = await listSessions(api);
   const tab = sessions.find((s) => s.id === caller.threadId);
   if (!tab) throw new ToolError("THREAD_NOT_FOUND", "This chat thread is no longer open.");
-  // Caps (§5.6): the project's open chats, this chat's unfinished children, agent depth.
+  // Caps: the project's open chats, this chat's unfinished children, agent depth.
   const canonical = await canonicalProject(api, projectPath);
   const roots = new Map<string, string | undefined>();
   let running = 0;
@@ -1112,7 +1112,7 @@ async function createFromChat(args: CreateArgs, ctx: CallContext, caller: Thread
     modelSelection: { model: selection.model, options: selection.options },
     runtimeMode,
     ...(resume ? { resume: { home: resume.home, conversationId: resume.id } } : {}),
-    // The caller's own child (§13 c): honoured because this request's principal is the caller's agent.
+    // The caller's own child: honoured because this request's principal is the caller's agent.
     lineage: { parentThreadId: caller.threadId, relation: delegate ? "delegate" : "opened", agentCreated: true }
   };
   const title = args.title ?? (resume?.title || (delegate && args.prompt !== undefined ? delegateTitle(args.prompt) : agent.name));

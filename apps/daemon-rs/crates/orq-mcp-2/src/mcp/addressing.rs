@@ -55,7 +55,7 @@ pub struct ProjectRef {
     pub path: String,
 }
 
-/// `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls (spec §5).
+/// `<workspacesDir>/<ws>/<name>[/…]` → names; anything else → nulls.
 pub fn project_names_for(project_path: &str, workspaces_dir: &str) -> ProjectRef {
     let none = || ProjectRef { workspace: None, name: None, path: project_path.to_owned() };
     let rel = relative(workspaces_dir, project_path);
@@ -129,7 +129,7 @@ pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str,
         let why = not_a_project(raw, &relative(&api.workspaces_dir(), &path));
         return not_found(format!("{why} Pass \"<workspace>/<project>\" (list_projects names them)."));
     };
-    // A project is exactly `<workspacesDir>/<ws>/<name>` (spec §5): a deeper directory would hand the daemon a project path that no
+    // A project is exactly `<workspacesDir>/<ws>/<name>`: a deeper directory would hand the daemon a project path that no
     // session carries.
     if path != join(&[&api.workspaces_dir(), workspace, name]) {
         return not_found(format!("\"{raw}\" is inside project {workspace}/{name}; pass the project itself."));
@@ -137,7 +137,7 @@ pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str,
     Ok(names)
 }
 
-// Canonical projects, workspaces and path classification (unified MCP design 2026-10-15 §5.1)
+// Canonical projects, workspaces and path classification
 
 /// A project as the gate compares it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,7 +151,7 @@ pub struct CanonicalProject {
 }
 
 rt::string_enum! {
-    /// Where a target lies relative to the caller's own project (§5.2). `mcp/gate/policy.rs` re-exports it.
+    /// Where a target lies relative to the caller's own project. `mcp/gate/policy.rs` re-exports it.
     pub enum TargetClass { Own = "own", SameWorkspace = "same-workspace", OtherWorkspace = "other-workspace" }
 }
 
@@ -169,7 +169,7 @@ impl<'a> From<&'a CanonicalProject> for TargetRef<'a> {
 }
 
 /// Where `target` lies relative to the caller's own project (`None`: the caller has none, every target is "other"): the gate's
-/// target classes (§5.2). Pure, so catalog tools that must show data as the gate would classify it use this one rule too.
+/// target classes. Pure, so catalog tools that must show data as the gate would classify it use this one rule too.
 pub fn classify_target<'a>(own: Option<&CanonicalProject>, target: impl Into<TargetRef<'a>>) -> TargetClass {
     let (Some(own), target) = (own, target.into()) else { return TargetClass::OtherWorkspace };
     if target.canonical == own.canonical {
@@ -197,7 +197,7 @@ async fn canonical_workspaces_dir(api: &(impl AddressingRoots + ?Sized)) -> Stri
 
 /// The project `project_path` is, canonical, or `None` when it is not exactly `<workspacesDir>/<ws>/<project>` (the root, a
 /// workspace, anything deeper or outside) or no longer exists as a directory (a removed project or workspace is
-/// `PROJECT_NOT_FOUND`, §13).
+/// `PROJECT_NOT_FOUND`).
 pub async fn canonical_project(api: &(impl AddressingRoots + ?Sized), project_path: &str) -> Option<CanonicalProject> {
     if project_path.is_empty() {
         return None;
@@ -256,7 +256,7 @@ pub fn caller_host_path(caller: Option<&ThreadCaller>, path: &str, base: &str) -
     Ok(path::normalize(&host))
 }
 
-/// Where a filesystem path a chat caller passes lies (ruling S6): inside a project directory (`<workspacesDir>/<ws>/<project>[/…]`,
+/// Where a filesystem path a chat caller passes lies: inside a project directory (`<workspacesDir>/<ws>/<project>[/…]`,
 /// the project directory itself included) → that project; anything else (outside the sandbox, the workspaces root, a workspace
 /// directory itself, a file directly in the root or in a workspace, a project directory that does not exist) is `Outside`, which
 /// the gate refuses (never "unclassified").

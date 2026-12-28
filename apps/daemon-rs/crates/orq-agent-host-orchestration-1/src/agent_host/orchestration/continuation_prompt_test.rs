@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/orchestration/continuation-prompt.test.ts
 //!
-//! The continue prompts the host sends on its own (spec 2026-11-01 R8), through the builder's export: what each variant tells the agent,
-//! the cap on the stopped list, and the recogniser old logs and new texts both pass (R10).
+//! The continue prompts the host sends on its own, through the builder's export: what each variant tells the agent,
+//! the cap on the stopped list, and the recogniser old logs and new texts both pass.
 use super::*;
 use crate::agent_host::orchestration::pending_wake::{is_host_restart_prompt, wake_prompt};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{PendingWake, PendingWakeTask, USAGE_LIMIT_CONTINUE_MESSAGE};

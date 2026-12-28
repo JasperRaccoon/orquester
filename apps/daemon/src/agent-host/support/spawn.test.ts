@@ -68,7 +68,7 @@ test("kill is idempotent and safe after the child is already gone", async () => 
   assert.deepEqual(a, { kind: "exit", code: 0, signal: null });
 });
 
-test("exitOutcome follows the §3.1 rule", () => {
+test("exitOutcome follows the rule", () => {
   const zero = { kind: "exit", code: 0, signal: null } as const;
   const nonZero = { kind: "exit", code: 2, signal: null } as const;
 

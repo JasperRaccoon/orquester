@@ -1,12 +1,12 @@
 /**
- * Checkpoints — the bounded `git` process runner (spec §5.4).
+ * Checkpoints — the bounded `git` process runner.
  *
  * Every git process runs under a shared permit pool (8 by default) with a 30 s
  * timeout and a 1 MB default output cap; capture commands additionally retry
  * twice, 75 ms apart, on a transient `.lock`/`ENOENT` exit, because a
  * concurrent user-run git command holds the same locks.
  *
- * The env is **explicit**, never a spread of `process.env` (§3.1): the host
+ * The env is **explicit**, never a spread of `process.env`: the host
  * hands one `gitEnv` to the factory and every child sees exactly that, plus the
  * per-call overrides (`GIT_INDEX_FILE` and the fixed identity) a capture needs.
  *
@@ -45,7 +45,7 @@ export interface GitRunInput {
    * it (the `ls-files -v` flag scan does exactly that).
    */
   onStdoutChunk?: (chunk: Buffer) => void;
-  /** Capture-only: retry a transient lock/ENOENT failure (§5.4). */
+  /** Capture-only: retry a transient lock/ENOENT failure. */
   retryTransient?: boolean;
   /** Aborts the wait early — the recovery budget's outer deadline. */
   signal?: AbortSignal;
@@ -192,7 +192,7 @@ export interface GitRunnerFiles {
 }
 
 export interface GitRunnerOptions {
-  /** The complete environment for every git child (§3.1). */
+  /** The complete environment for every git child. */
   gitEnv: Record<string, string>;
   /** boxes: start each git child elsewhere (see {@link GitSpawn}). */
   spawn?: GitSpawn;

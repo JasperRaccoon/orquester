@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/byo.ts
 //!
-//! Bring-your-own machines (Devices phase 3 §2.1): pairing, settings, removal, and lending a machine to a project or a chat. The provider side is
+//! Bring-your-own machines: pairing, settings, removal, and lending a machine to a project or a chat. The provider side is
 //! `providers::byo`; the pairing script is `bootstrap::byo_pairing_script`; connection state and release live in the lifecycle
 //! (`BoxLifecycle::connection_changed`, `BoxLifecycle::release`).
 //!
@@ -292,7 +292,7 @@ impl ByoMachines {
         self.deps.setup_log.append(&id, &format!("Machine \"{name}\" ({kind}) added; waiting for its pairing command.")).detach();
         self.issue_pairing(&id, &route.daemon_url).await
     }
-    /// "Pair over SSH" (tailnet machines spec §4.2): the `pairing` record and its unattended script with a fresh bootstrap token, as if its one-time code
+    /// "Pair over SSH": the `pairing` record and its unattended script with a fresh bootstrap token, as if its one-time code
     /// had just been spent; no code exists. The caller runs the script on the machine over SSH (stdin only) and calls [`Self::remove`] when that failed.
     pub async fn add_for_ssh(&self, request: ByoSshPairingRequest) -> Result<ByoSshPairing> {
         if !(self.deps.enabled)() {

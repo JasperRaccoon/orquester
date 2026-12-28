@@ -1,5 +1,5 @@
 /**
- * Grok adapter — launch configuration (spec §3.2, §4.4, §4.5 Grok, §10).
+ * Grok adapter — launch configuration.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/acp/GrokAcpSupport.ts`.
  *
@@ -62,7 +62,7 @@ export function autoApprovesEdits(mode: RuntimeMode): boolean {
   return mode === "auto-accept-edits" || mode === "auto" || mode === "full-access";
 }
 
-/** True where EVERY approval is answered by the adapter without a card (§4.3). */
+/** True where EVERY approval is answered by the adapter without a card. */
 export function autoApprovesEverything(mode: RuntimeMode): boolean {
   return mode === "full-access";
 }
@@ -85,12 +85,12 @@ export function expectsApprovalCards(mode: RuntimeMode): boolean {
  * - `GROK_OAUTH2_REFERRER` is T3's marker (`GrokAcpSupport.ts:48-63`).
  * - `GROK_ASK_USER_QUESTION=1` turns on the `ask_user_question` tool. It is
  *   off by default and **in every capture without this variable the model
- *   never called the tool** (observation 16), so the §7.5 question card would
+ *   never called the tool** (observation 16), so the question card would
  *   simply never appear on Grok. It is opt-in per spawn, not a user setting.
  * - `GROK_HOME` is NOT set here — `support/env.ts` binds the managed account
  *   home through `ACCOUNT_HOME_ENV_VAR`, and `XAI_API_KEY` is stripped by the
  *   same module's ambient-credential denylist so a thread can never silently
- *   bill an identity the user did not select (§3.1).
+ *   bill an identity the user did not select.
  */
 export const GROK_EXTRA_ENV: Readonly<Record<string, string>> = {
   GROK_OAUTH2_REFERRER: "orquester",
@@ -122,7 +122,7 @@ export function grokAutoCompactRange(contextWindow: number): { maxTokens: number
 }
 
 /**
- * The lowest CLI this adapter will start a session against (§3.2, §10). A CLI
+ * The lowest CLI this adapter will start a session against. A CLI
  * below it is **refused with the required version in the message** rather than
  * started and allowed to fail on the first unrecognised frame.
  *
@@ -155,7 +155,7 @@ function compareVersions(a: string, b: string): number {
 }
 
 export function meetsMinimumGrokVersion(version: string | null): boolean {
-  // §10: "a CLI whose version cannot be read is treated as unsupported
+  // "a CLI whose version cannot be read is treated as unsupported
   // wherever a window exists" — but Grok's version is read from the handshake
   // itself, so a null here means the handshake told us nothing, which is a
   // protocol surprise rather than an old binary. Allowing it keeps a working
@@ -171,8 +171,8 @@ export function versionGateMessage(version: string | null): string {
 }
 
 // ---------------------------------------------------------------------------
-// Model + reasoning effort (§4.5 "Model switching uses the unstable
-// `session/set_model` RPC")
+// Model + reasoning
+// effort
 // ---------------------------------------------------------------------------
 
 /**
@@ -187,7 +187,7 @@ const REASONING_EFFORT_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
 
 /**
  * The descriptor id Grok's model options use. Carried as ACP `_meta`, not as
- * a config option (§4.1 "Grok `reasoningEffort` carried as ACP `_meta`").
+ * a config option.
  */
 export const GROK_EFFORT_OPTION_ID = "reasoningEffort";
 
@@ -274,7 +274,7 @@ function grokReasoningEffort(selection: ModelSelection | undefined): string | nu
  *   surprise in the capture set (observation 5): with the stock configuration
  *   a file write under `--permission-mode default` produces **no
  *   `session/request_permission` at all` — the agent resolves the interaction
- *   itself, 6 ms apart, and the whole approvals surface of §4.3 silently never
+ *   itself, 6 ms apart, and the whole approvals surface silently never
  *   fires while the UI claims the thread is supervised. Neither the spec nor
  *   T3 mentions the setting.
  * - `[cli] auto_update = false`. The stock home ships `auto_update = true` and
@@ -327,7 +327,7 @@ function grokReasoningEffort(selection: ModelSelection | undefined): string | nu
  *
  * so `writeFile` followed it and rewrote the daemon user's **global** Grok
  * configuration for every Grok process on the box, terminal tabs included
- * (R4 #4; the orchestrator restored the file). The host owns its appdir and
+ * (the orchestrator restored the file). The host owns its appdir and
  * nothing else — so the settings now ride `GROK_CONFIG_PATH`, which the CLI
  * applies as an `env_overlay` layer ON TOP of whatever the user's own config
  * says, touching no shared file at all.
@@ -341,7 +341,7 @@ const GROK_MANAGED_CONFIG: ReadonlyArray<{ section: string; key: string; value: 
 export const GROK_CONFIG_PATH_ENV = "GROK_CONFIG_PATH";
 
 /**
- * boxes (spec 2026-10-19 §7): the box's Grok gets its login from `orq-agent token grok`, never a
+ * boxes: the box's Grok gets its login from `orq-agent token grok`, never a
  * credential file. The command is written as `[auth] auth_provider_command` into the overlay,
  * as the spec prescribes — and ALSO set as `GROK_AUTH_PROVIDER_COMMAND`, because grok 1.0.46
  * keeps only `[features]` of a `GROK_CONFIG_PATH` overlay (`grok inspect --json` reports

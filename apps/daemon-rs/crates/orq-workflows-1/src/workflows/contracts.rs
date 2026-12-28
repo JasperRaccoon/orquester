@@ -121,7 +121,7 @@ pub trait WorkflowStore {
     fn on_deleted(&self, listener: Rc<dyn Fn(&str)>) -> Subscription;
 }
 
-// Secrets (secrets.rs, §5.7)
+// Secrets (secrets.rs)
 
 /// `Pick<SecretStore, "resolve">`: all the engine needs of the store.
 pub trait SecretResolver {
@@ -153,7 +153,7 @@ pub fn redact_as<T: Serialize + DeserializeOwned>(redactor: &(impl Redactor + ?S
     json::from_value(redactor.value(json::to_value(value)))
 }
 
-// Runs on disk (run-store.rs, §5.8)
+// Runs on disk (run-store.rs)
 
 rt::string_enum! {
     /// The command an agent wait's id belongs to.
@@ -287,7 +287,7 @@ pub struct GateWaitLoopLimit {
     pub handle: String,
 }
 
-/// A gate's wait (spec 2026-11-10 §6.2): a gate block's, or a loop-limit gate's on a loop edge's source block (§7.2). Persisted
+/// A gate's wait: a gate block's, or a loop-limit gate's on a loop edge's source block. Persisted
 /// BEFORE any notification or decider launch; a wait state (no agent or process slot). The gate's full record is
 /// `PersistedRun.gates[gate_id]`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -326,7 +326,7 @@ pub struct GateWait {
     /// re-post after a restart); `delivered` once the chat took it.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub launcher: Option<GateWaitLauncher>,
-    /// A loop-limit gate (§7.2), engine-owned: the block finished (its output kept) on `handle`, whose loop edge `edge_id` was at
+    /// A loop-limit gate, engine-owned: the block finished (its output kept) on `handle`, whose loop edge `edge_id` was at
     /// its limit. Its gate id is minted and persisted here with the block's finish, BEFORE the record is stored and the person
     /// pushed; a restart re-opens or re-awaits exactly that gate. The block's executor never resumes this wait.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -402,7 +402,7 @@ pub struct PersistedBlockState {
     /// The whole output, when it is bigger than the inline preview (the file under the attempt dir).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub output_file: Option<String>,
-    // Loops (spec 2026-11-10 §7.2; engine-internal, never on the wire)
+    // Loops (engine-internal, never on the wire)
     /// Earlier passes, as persisted (their output files; an interruption still to settle).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub passes: Option<Vec<PersistedBlockPass>>,
@@ -562,7 +562,7 @@ impl From<WorkflowBlockPass> for PersistedBlockPass {
     }
 }
 
-/// What an executor knows of the loop that ran its block again (spec 2026-11-10 §7.3): set on [`NodeExecutionContext`] from a
+/// What an executor knows of the loop that ran its block again: set on [`NodeExecutionContext`] from a
 /// block's second pass on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeLoopContext {
@@ -668,7 +668,7 @@ pub struct PersistedRun {
     /// attempt). Absent on a child recorded by an older build.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub parent_attempt: Option<i64>,
-    /// Gates whose person-phase push went out, by gate id → that phase's start (spec 2026-11-10 §6.4): a restart never pushes the
+    /// Gates whose person-phase push went out, by gate id → that phase's start: a restart never pushes the
     /// same phase twice. Engine bookkeeping, never on the wire.
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub gate_notices: Option<IndexMap<String, String>>,
@@ -893,7 +893,7 @@ rt::string_enum! {
 pub trait WorkflowEngine {
     /// Manual / test / retry runs (routes, MCP). Applies the overlap policy unless `force`.
     async fn run(&self, workflow_id: &str, request: RunWorkflowRequest, caller: RunCaller) -> Result<RunWorkflowResponse>;
-    /// Decide (or, for an agent decider, escalate) a waiting gate (spec 2026-11-10 §6.2, §6.3): the first decision wins and is
+    /// Decide (or, for an agent decider, escalate) a waiting gate: the first decision wins and is
     /// persisted before the run moves on. `principal` is the route's: who decides is the daemon's record, never an argument.
     async fn decide_gate(
         &self,
@@ -919,7 +919,7 @@ pub trait WorkflowEngine {
     /// Whether the block's log may still grow (follow mode ends when false).
     fn is_node_log_live(&self, run_id: &str, node_id: &str) -> bool;
     async fn delete_temp_project(&self, run_id: &str) -> Result<bool>;
-    /// `report_step_result` (spec 2026-11-10 §5.2): record `report` on the running pass of the agent block whose recorded sessions
+    /// `report_step_result`: record `report` on the running pass of the agent block whose recorded sessions
     /// include `session_id` (the calling chat), persisted before it resolves. Fails with `WorkflowEngineError`
     /// NOT_A_WORKFLOW_STEP / INVALID_REPORT. The arguments are the agent's, unchecked: `StepReportArgs::from(&body)`.
     async fn report_step_result(&self, session_id: &str, report: StepReportArgs) -> Result<ReportWorkflowStepResponse>;
@@ -1058,7 +1058,7 @@ pub trait NodeExecutionHost {
     fn live_inputs(&self) -> Vec<LiveInput> {
         Vec::new()
     }
-    /// The current pass's latest valid `report_step_result` (spec 2026-11-10 §5.2), as the run holds it (persisted before the tool
+    /// The current pass's latest valid `report_step_result`, as the run holds it (persisted before the tool
     /// acknowledged it); `None` until the agent reports. The engine always has it; a hand-built test host need not.
     fn step_report(&self) -> Option<WorkflowStepReport> {
         None
@@ -1144,7 +1144,7 @@ pub struct NodeExecutionContext {
     pub secrets: Rc<IndexMap<String, String>>,
     /// Present when resuming after a restart.
     pub resume_from: Option<WaitingOn>,
-    /// Set from a block's second pass on: the loop that ran it again (spec 2026-11-10 §7.3).
+    /// Set from a block's second pass on: the loop that ran it again.
     pub r#loop: Option<NodeLoopContext>,
     /// The node's timeout in ms (per-type default and max applied); infinite for none.
     pub timeout_ms: f64,
@@ -1364,7 +1364,7 @@ pub trait WorkflowNotifier {
     fn gate_waiting(&self, _gate: &WorkflowGateState, _workflow: &Workflow) {}
 }
 
-// Gates (spec 2026-11-10 §6; gates/host.rs implements this for the gate executor)
+// Gates (gates/host.rs implements this for the gate executor)
 
 rt::string_enum! {
     /// What happened to a waiting gate.
@@ -1411,7 +1411,7 @@ pub trait GateServices {
     fn started_by(&self, run_id: &str) -> Option<WorkflowRunStartedBy>;
     /// The top-level run's id (the run itself at depth 0).
     fn root_run_id(&self, run_id: &str) -> String;
-    /// A test run (its gates are answered by the person in the editor only, §7.5).
+    /// A test run (its gates are answered by the person in the editor only).
     fn is_test(&self, run_id: &str) -> bool;
     /// The top-level run's workflow name (a sub-workflow's gate names it to the launcher).
     fn root_workflow_name(&self, run_id: &str) -> Option<String>;

@@ -1,10 +1,10 @@
 /**
- * The scenario world (unified MCP design 2026-10-15 §14.2.11, plan Task 15): the daemon's REAL
- * routes and services wired the way `index.ts` wires them — on two in-process Fastify apps, the
- * unix-socket one (`local`: the chat transport, the manifest and reply-subscription routes) and the
- * remote HTTP one (`remote`: the external `/mcp`, the GUI's routes, socket-trusted fields stripped)
- * — over a FAKE agent host: chat tabs, threads, turns and provider snapshots held in memory and
- * served on the same paths the daemon's chat proxy serves them.
+ * The scenario world: the daemon's REAL routes and services wired the way `index.ts`
+ * wires them — on two in-process Fastify apps, the unix-socket one (`local`: the chat
+ * transport, the manifest and reply-subscription routes) and the remote HTTP one
+ * (`remote`: the external `/mcp`, the GUI's routes, socket-trusted fields stripped) —
+ * over a FAKE agent host: chat tabs, threads, turns and provider snapshots held in
+ * memory and served on the same paths the daemon's chat proxy serves them.
  *
  * Real: the principal hook and nonces; the session-tool call route (`buildThreadCaller`, THE
  * executor, the catalog); the external `/mcp` server; the approval cards, grants and agent-tools
@@ -307,7 +307,7 @@ export class FakeHost {
 
   /** The daemon's session and chat-proxy routes, answered from the host's memory. */
   /**
-   * `AgentChatService.createSession`'s Agent Profile check (spec 2026-10-18 §5.5): a create naming a
+   * `AgentChatService.createSession`'s Agent Profile check: a create naming a
    * profile the store does not hold is refused `PROFILE_NOT_FOUND`; `notReady` names profiles whose
    * preparation fails (`PROFILE_NOT_READY`). Set by the world.
    */
@@ -606,7 +606,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   const secrets = new WorkflowSecretsService({ file: workflowSecretsPath(appdir), logger: quiet });
   await secrets.load();
   let catalogRef: WorkflowDaemon["validationCatalog"] | null = null;
-  // Agent Profiles (spec 2026-10-18): the real store, service and routes; the live ids as index.ts feeds workflow validation.
+  // Agent Profiles: the real store, service and routes; the live ids as index.ts feeds workflow validation.
   const sessionProfiles = new SessionProfileService({ store: new SessionProfileStore({ appdir }) });
   await sessionProfiles.init();
   const sessionProfileNames = new SessionProfileNames();

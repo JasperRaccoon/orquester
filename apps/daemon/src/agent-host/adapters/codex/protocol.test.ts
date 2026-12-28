@@ -1,5 +1,5 @@
 /**
- * Codex adapter — the NDJSON peer (spec §4.5 "Transport", §3.1).
+ * Codex adapter — the NDJSON peer.
  *
  * Driven over in-memory streams: the framing, the two independent id spaces,
  * the 32 in-flight cap and the terminate-once rule are the units under test.
@@ -130,7 +130,7 @@ describe("codex transport — framing", () => {
 
   it("isNoActiveTurnError separates the benign race from a real failure", async () => {
     // Both arrive as `-32600` from the SAME method, so a code-only test would
-    // call a malformed request of ours a successful Stop (V1).
+    // call a malformed request of ours a successful Stop.
     const h = harness();
     const reject = (message: string): Promise<unknown> => {
       const pending = h.peer.request("turn/interrupt", { threadId: "t", turnId: "x" });

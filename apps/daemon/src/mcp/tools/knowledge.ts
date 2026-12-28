@@ -1,11 +1,11 @@
 /**
- * Catalog family `knowledge` (Knowledge Graph plugin spec
- * docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md, "Agent tools", "Citations";
- * retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md, "Agent tools (A1)"):
- * the shared knowledge base for in-chat agents — `knowledge_search`, `knowledge_get`,
- * `knowledge_save`, `knowledge_update`, `knowledge_delete`, `knowledge_merge`, `knowledge_collections`,
- * `knowledge_insights` (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md,
- * "Agent tools") — and the two tools of the plugin's own indexing sessions, `knowledge_worker_next_task` and
+ * Catalog family `knowledge`: the shared knowledge base
+ * for in-chat agents — `knowledge_search`,
+ * `knowledge_get`, `knowledge_save`, `knowledge_update`,
+ * `knowledge_delete`, `knowledge_merge`,
+ * `knowledge_collections`, `knowledge_insights` — and the
+ * two tools of the plugin's own indexing sessions,
+ * `knowledge_worker_next_task` and
  * `knowledge_worker_submit`. Chat-only.
  *
  * - **Gating** is the manifest's (`session-tools/manifest.ts`): the family only while the plugin is
@@ -14,13 +14,13 @@
  *   `KNOWLEDGE_NOT_A_WORKER`), and every refusal they answer comes back here as a clean tool error.
  * - **Visibility** is resolved by the daemon from the calling session: every request names it
  *   (`sessionId` in the body or the query) besides carrying the call's agent principal.
- * - **Graphs** (multiple graphs spec docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md,
- *   "Agent tools"): the tools not addressed by an entry id take `graph` (a name or id), sent as
- *   `?graph=`. Left out, the daemon answers from the one graph the chat can search (else the one
- *   it knows), and refuses in one line naming them when it could mean several. A tool addressed
- *   by entry id needs none: the daemon finds the entry's graph. A graph the chat does not know
- *   answers exactly like one that does not exist.
- * - **Results are compact text** (spec "Light on tokens"): a few short lines per hit — collections by
+ * - **Graphs**: the tools not addressed by an entry id take `graph` (a
+ *   name or id), sent as `?graph=`. Left out, the daemon answers from the
+ *   one graph the chat can search (else the one it knows), and refuses in
+ *   one line naming them when it could mean several. A tool addressed by
+ *   entry id needs none: the daemon finds the entry's graph. A graph the
+ *   chat does not know answers exactly like one that does not exist.
+ * - **Results are compact text**: a few short lines per hit — collections by
  *   name, how strongly and by which signals it matched, a one-line snippet, the entry's ready-made
  *   citation — and a paging footer; full text only through `knowledge_get`, in windows of a body.
  * - **Older daemons** answer without the retrieval fields (match, total, cursor, similar entries) or
@@ -33,7 +33,7 @@
  *   in parts; `knowledge_worker_next_task` with `taskId` and `part` reads a part of the task the
  *   chat holds, which the daemon answers without waiting, leasing or counting anything.
  *
- * Everything goes through `DaemonApi` (D-1): this module imports types and pure contracts only.
+ * Everything goes through `DaemonApi`: this module imports types and pure contracts only.
  */
 
 import { z } from "zod";
@@ -193,7 +193,7 @@ async function call<T>(api: DaemonApi, method: DaemonMethod, path: string, opts:
 /** `?graph=` of a knowledge route: the graph a tool call names; none: the daemon resolves the chat's own. */
 const graphQuery = (graph: string | undefined): Record<string, string> => (graph !== undefined ? { graph } : {});
 
-/** The graphs the calling chat knows (multiple graphs spec, "Who sees what"); none on a failed read. */
+/** The graphs the calling chat knows; none on a failed read. */
 async function knownGraphs(api: DaemonApi): Promise<KnowledgeGraphView[]> {
   try {
     const res = await api.request("GET", knowledgeRoutes.graphs);

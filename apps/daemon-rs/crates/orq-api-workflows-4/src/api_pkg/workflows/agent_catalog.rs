@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/agent-catalog.ts
 //!
-//! Automated workflows, the agent catalogue validation checks chains against (`unknown_agent` / `unknown_model`, spec §7.2),
+//! Automated workflows, the agent catalogue validation checks chains against (`unknown_agent` / `unknown_model`),
 //! built from what the host reports: the registry's chat agents and the provider snapshots' models.
 //!
 //! One rule for every judge of a chain: an agent's models count as LOADED only while its provider is `ready`, probed and the probe

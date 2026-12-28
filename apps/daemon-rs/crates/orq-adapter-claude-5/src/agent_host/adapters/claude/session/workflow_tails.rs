@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 152-157, 1062-1209): workflow agents' transcripts, tailed (§4.5).
+//! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 152-157, 1062-1209): workflow agents' transcripts, tailed.
 use super::ClaudeSession;
 use super::background_shells::{BACKGROUND_SHELL_TAIL_INTERVAL_MS, BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS};
 use super::state::{WorkflowAgentTail, WorkflowRunTails};

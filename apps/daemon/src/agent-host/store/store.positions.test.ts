@@ -1,5 +1,5 @@
 /**
- * Byte positions in `events.ndjson` (thread-index spec, A2 + C): what `append`
+ * Byte positions in `events.ndjson`: what `append`
  * reports for every line it writes, and the ranged reads that trust those
  * positions later — `readEventsFrom` (a fold snapshot's or the index's
  * cursor) and `readEventRange` (a history page).
@@ -764,7 +764,7 @@ test("a log that is nothing but a fragment is cut to empty", async (t) => {
 
 test("a complete line that does not decode is left alone — only a fragment is cut", async (t) => {
   // It ends with its newline, so it is not a write that stopped mid-way: it
-  // stays the §5.1 truncated read, and the file is not touched.
+  // stays the truncated read, and the file is not touched.
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());

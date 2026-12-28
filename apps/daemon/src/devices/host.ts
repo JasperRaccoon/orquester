@@ -1,5 +1,5 @@
 /**
- * The device-host seam (devices spec §6.1): what the device service needs from a machine that runs
+ * The device-host seam: what the device service needs from a machine that runs
  * devices, and how host implementations plug in without editing `service.ts`.
  *
  * - {@link DeviceHost}: one machine — `local` (this host, Android emulators: `hosts/local-android.ts`)
@@ -120,7 +120,7 @@ export interface DeviceActionOutcome {
 }
 
 /**
- * The direct routes of an owner's machine (tailnet machines spec §4.5): its stream gate
+ * The direct routes of an owner's machine: its stream gate
  * (`direct/machine-gate.ts`) in front of the hub, and how to sign tickets for it. The secret
  * stays inside; only tickets leave.
  */

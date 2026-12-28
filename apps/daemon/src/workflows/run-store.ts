@@ -1,4 +1,4 @@
-// Automated workflows — runs on disk (spec §5.8).
+// Automated workflows — runs on disk.
 //
 //   <runsDir>/<runId>/run.json                    the whole run (atomic rewrite, serialized per run)
 //   <runsDir>/<runId>/events.ndjson               the run's progress, appended

@@ -1,5 +1,5 @@
 /**
- * The temporary-box backend (Ephemeral AI VMs spec §13): the ownership rule on every operation,
+ * The temporary-box backend: the ownership rule on every operation,
  * create and destroy over the box service seam, the readiness wait, foreground exec with capped
  * tails, background jobs, streamed file and directory transfers with host-side containment, port
  * forwards closed with their box, and the chat-close cleanup — over `localBoxConnection()` and an

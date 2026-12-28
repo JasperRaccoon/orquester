@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/routes.ts
 //!
-//! Agent profile: the REST surface (spec §8), every path in `agent_profile_routes`. Registered on BOTH transports (the unix socket and the
+//! Agent profile: the REST surface, every path in `agent_profile_routes`. Registered on BOTH transports (the unix socket and the
 //! HTTP app, whose global bearer hook gates `/api/*`).
 //!
 //! Every request is parsed by hand into the exact wire shape before the service sees it: a malformed one is 400 `INVALID_REQUEST` naming the
@@ -90,7 +90,7 @@ pub trait AgentProfileRouteService {
     async fn list_marketplace_plugins(&self, agent: AgentProfileAgentId, marketplace: &str) -> rt::Result<Vec<MarketplacePluginEntry>>;
 }
 
-/// TS's `Partial<Pick<AgentProfileService, …>>`: the approval-card reads (unified MCP design 2026-10-15 §7.1).
+/// TS's `Partial<Pick<AgentProfileService, …>>`: the approval-card reads.
 #[async_trait(?Send)]
 pub trait AgentProfilePreviewReads {
     /// See [`AgentProfileService::item_files`].
@@ -326,7 +326,7 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         }),
     );
 
-    // The approval-card reads (unified MCP design 2026-10-15 §7.1): whole files with hashes.
+    // The approval-card reads: whole files with hashes.
     let previews = &deps.previews;
     let unavailable = || AgentProfileError::new(503, AgentProfileErrorCode::AgentProfileError, "This read is not available.");
     scope.get(
@@ -702,7 +702,7 @@ fn parse_mcp_draft(raw: Option<&Value>, field: &str) -> rt::Result<McpServerDraf
     Ok(draft)
 }
 
-/// `{key, value}` (set or replace) or `{key, keep: true}` (unchanged); an absent key is removed (spec §8). Messages name the key and the
+/// `{key, value}` (set or replace) or `{key, keep: true}` (unchanged); an absent key is removed. Messages name the key and the
 /// index, NEVER the value.
 fn parse_secret_entries(raw: &Value, field: &str) -> rt::Result<Vec<SecretEntryDraft>> {
     let list = raw.as_array().ok_or_else(|| invalid(format!("{field} must be an array of {{key, value}} or {{key, keep: true}}.")))?;

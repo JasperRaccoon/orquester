@@ -26,7 +26,7 @@ type Manifest = z.infer<typeof manifestSchema>;
 
 /**
  * Chunk vectors per cache key (a sha256 hex: `vectorCacheKey` in `vector-index.ts`) under
- * `knowledgeIndexDir` (spec: "a disposable cache"): one append-only `vectors-<generation>.bin` of
+ * `knowledgeIndexDir` ("a disposable cache"): one append-only `vectors-<generation>.bin` of
  * little-endian float32 rows and a `vectors.json` manifest written atomically after appends.
  * Anything unexpected — an unreadable manifest, another model, dimensions, chunker or embedding
  * input version, a row past the end of the file — discards the cache, which is then rebuilt from

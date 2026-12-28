@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/ruleset.test.ts
 //!
-//! The OpenCode column of the §4.3 decision table and the §4.4 permission-mode table: every row, asserted against the rules the adapter
+//! The OpenCode column of the decision table and the permission-mode table: every row, asserted against the rules the adapter
 //! actually sends. `ruleset.rs` itself is in `orq-adapter-opencode-1`; the last two tests need this crate's snapshot.
 use super::snapshot::{BuildSnapshotInput, OpenCodeInventory, UnusableSnapshotInput, build_snapshot, unusable_snapshot};
 use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::{OpenCodePermissionReply, OpenCodePermissionRequest};
@@ -21,9 +21,9 @@ fn names(commands: &[SlashCommand]) -> Vec<&str> {
     commands.iter().map(|command| command.name.as_str()).collect()
 }
 
-// --- §4.3: the decision mapping table, OpenCode column ---
+// --- the decision mapping table, OpenCode column ---
 
-/// §4.3: every decision maps to the reply the OpenCode column names
+/// every decision maps to the reply the OpenCode column names
 #[test]
 fn every_decision_maps_to_the_reply_the_open_code_column_names() {
     let table = [
@@ -38,7 +38,7 @@ fn every_decision_maps_to_the_reply_the_open_code_column_names() {
     }
 }
 
-/// §4.3: the card falls back to the default four when the ask names no patterns
+/// the card falls back to the default four when the ask names no patterns
 #[test]
 fn the_card_falls_back_to_the_default_four_when_the_ask_names_no_patterns() {
     let options = approval_options_for(&OpenCodePermissionRequest {
@@ -57,7 +57,7 @@ fn the_card_falls_back_to_the_default_four_when_the_ask_names_no_patterns() {
     assert!(warning.contains("other OpenCode sessions in this workspace"), "{warning}");
 }
 
-/// §4.3: a permission maps to a canonical request type
+/// a permission maps to a canonical request type
 #[test]
 fn a_permission_maps_to_a_canonical_request_type() {
     assert_eq!(map_permission_to_request_type("read"), CanonicalRequestType::FileReadApproval);
@@ -68,9 +68,9 @@ fn a_permission_maps_to_a_canonical_request_type() {
     assert_eq!(map_permission_to_request_type("external_directory"), CanonicalRequestType::CommandExecutionApproval);
 }
 
-// --- §4.4: the permission-mode table, OpenCode column ---
+// --- the permission-mode table, OpenCode column ---
 
-/// §4.4 full access: `*`→allow plus an explicit external_directory allow
+/// full access: `*`→allow plus an explicit external_directory allow
 #[test]
 fn full_access_allows_everything_plus_an_explicit_external_directory() {
     assert_eq!(
@@ -79,7 +79,7 @@ fn full_access_allows_everything_plus_an_explicit_external_directory() {
     );
 }
 
-/// §4.4 supervised: `*`→ask, reads allow except `.env`
+/// supervised: `*`→ask, reads allow except `.env`
 #[test]
 fn supervised_asks_and_allows_reads_except_env() {
     let rules = build_open_code_permission_rules(RuntimeMode::ApprovalRequired);
@@ -91,7 +91,7 @@ fn supervised_asks_and_allows_reads_except_env() {
     assert_eq!(rule_for(&rules, "edit", "*"), Some(Ask));
 }
 
-/// §4.4 accept edits permits edits while shell and sensitive reads still ask
+/// accept edits permits edits while shell and sensitive reads still ask
 #[test]
 fn accept_edits_permits_edits_while_shell_and_sensitive_reads_still_ask() {
     let rules = build_open_code_permission_rules(RuntimeMode::AutoAcceptEdits);
@@ -101,7 +101,7 @@ fn accept_edits_permits_edits_while_shell_and_sensitive_reads_still_ask() {
     assert_eq!(rule_for(&rules, "read", "*.env.*"), Some(Ask));
 }
 
-/// §4.4 auto keeps supervised approval for edits, shell and sensitive reads
+/// auto keeps supervised approval for edits, shell and sensitive reads
 #[test]
 fn auto_keeps_supervised_approval_for_edits_shell_and_sensitive_reads() {
     let rules = build_open_code_permission_rules(RuntimeMode::Auto);
@@ -112,7 +112,7 @@ fn auto_keeps_supervised_approval_for_edits_shell_and_sensitive_reads() {
     assert_eq!(rule_for(&rules, "read", "*.env.*"), Some(Ask));
 }
 
-/// §4.4: the read-only and always-allowed tools are exactly the documented set
+/// the read-only and always-allowed tools are exactly the documented set
 #[test]
 fn the_read_only_and_always_allowed_tools_are_exactly_the_documented_set() {
     let rules = build_open_code_permission_rules(RuntimeMode::ApprovalRequired);
@@ -124,9 +124,9 @@ fn the_read_only_and_always_allowed_tools_are_exactly_the_documented_set() {
     }
 }
 
-// --- §4.6.3 / §4.6.5(a): what the adapter synthesises ---
+// --- what the adapter synthesises ---
 
-/// §4.6.3: a real command list keeps `/compact` first and drops skill-sourced rows
+/// a real command list keeps `/compact` first and drops skill-sourced rows
 #[test]
 fn a_real_command_list_keeps_compact_first_and_drops_skill_sourced_rows() {
     let inventory = OpenCodeInventory {
@@ -152,7 +152,7 @@ fn a_real_command_list_keeps_compact_first_and_drops_skill_sourced_rows() {
     assert_eq!(commands[1].input.as_ref().map(|input| input.hint.as_str()), Some("arg"));
 }
 
-/// R2-11: a not-installed snapshot advertises no `/effort` either
+/// a not-installed snapshot advertises no `/effort` either
 #[test]
 fn a_not_installed_snapshot_advertises_no_effort_either() {
     // It carries `models: []`, so no reasoning descriptor exists at all.

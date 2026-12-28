@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/history.test.ts
 //!
-//! `projectHistory` (E6), replayed from the real `session/load` capture.
+//! `projectHistory`, replayed from the real `session/load` capture.
 //!
 //! Fixture `06-session-load-replay.ndjson` is a fresh process loading the session `02` created: the agent replays the transcript as
 //! `session/update` frames with `_meta.isReplay: true` plus the xAI-private ones under `_x.ai/session/update`, the method name T3 does not
@@ -178,7 +178,7 @@ fn a_replayed_prompt_loses_the_attached_files_block() {
 /// a replayed goal <system-reminder> projects as the /goal that set it, and the goal rows project nothing
 #[test]
 fn a_replayed_goal_reminder_projects_as_its_goal_command() {
-    // Goals §6.3 items 4–5, shaped on a real goal session (fixtures README observation 57): the goal's `goal_updated` rows arrive BEFORE its user
+    // shaped on a real goal session (fixtures README observation 57): the goal's `goal_updated` rows arrive BEFORE its user
     // message, and that message is a ~6 KB reminder block, never what the user typed. Text invented.
     let objective = "Audit every request handler for cross-clinic data access and fix each hole.";
     let block = format!(

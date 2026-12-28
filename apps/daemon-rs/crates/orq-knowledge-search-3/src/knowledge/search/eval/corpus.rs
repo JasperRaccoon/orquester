@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/eval/corpus.ts
 //!
-//! The retrieval evaluation set (retrieval spec P0.4): short entries in English and Spanish on the overlapping topics of the real knowledge base
+//! The retrieval evaluation set: short entries in English and Spanish on the overlapping topics of the real knowledge base
 //! (SEO, ads, mobile apps, TikTok, paywalls, landing pages), with hard negatives (SaaS annual billing next to paywall annual plans, scaling an ad
 //! budget next to the learning phase) and two near-copies (reposts) for the duplicate threshold; and queries in English, Spanish and across the two,
 //! each with the entries that answer it. Fixed: changing it changes the recorded calibration (`install/pins.rs`).

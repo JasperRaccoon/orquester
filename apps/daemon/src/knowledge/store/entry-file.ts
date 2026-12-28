@@ -4,7 +4,7 @@ import { parseDocument, stringify } from "yaml";
 
 /**
  * `entries/<entryId>.md`: `---`, the YAML frontmatter, `---`, then the verbatim body. The
- * frontmatter is a flat mapping (spec "Storage"); unknown keys are returned in `extra` and written
+ * frontmatter is a flat mapping; unknown keys are returned in `extra` and written
  * back after the known ones.
  */
 export interface ParsedEntryFile {

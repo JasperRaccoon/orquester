@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/watch.ts
 //!
-//! Catalog family module `watch` (Waiting: `wait_for_session`; unified MCP design 2026-10-15 §4 row 14, §8.1, §13 a, §13 d) for both
-//! audiences. Content rights, the scope claim, the chat result frame and the Attention Center order are `session_access.rs`'s.
+//! Catalog family module `watch` (Waiting: `wait_for_session`) for both audiences. Content rights, the scope claim, the chat result
+//! frame and the Attention Center order are `session_access.rs`'s.
 use super::session_access::{
     SessionCardMore, agent_label, by_attention, chat_thread_ref, has_content_rights, session_card, session_claim, thread_caller,
 };
@@ -28,7 +28,7 @@ use serde::Deserialize;
 use std::rc::Rc;
 use zod::{Schema, z};
 
-/// A work report without another chat's words (§13 a): state and turn numbers stay.
+/// A work report without another chat's words: state and turn numbers stay.
 fn report_without_content(report: &WorkReport) -> Map<String, Value> {
     let mut rest = object_of(report);
     for words in ["reply", "replyTruncated", "emptyReply", "hint", "error"] {
@@ -44,7 +44,7 @@ fn omit_content(result: &mut Map<String, Value>) {
     set(result, "hint", CONTENT_OMITTED_HINT);
 }
 
-/// An attention row without the words it may carry (a goal's objective, §13 a).
+/// An attention row without the words it may carry (a goal's objective).
 fn view_without_content(view: &SessionView) -> Map<String, Value> {
     let mut row = object_of(view);
     if let Some(goal) = row.get_mut("chat").and_then(|chat| chat.get_mut("goal")?.as_object_mut()) {
@@ -54,7 +54,7 @@ fn view_without_content(view: &SessionView) -> Map<String, Value> {
     row
 }
 
-// --- wait_for_session (spec §4 row 14, §8.1) ---
+// --- wait_for_session ---
 
 const MAX_WAIT_SECONDS: i64 = 600;
 const MAX_WAIT_SESSIONS: usize = 20;
@@ -98,8 +98,8 @@ fn noticed(words: bool) -> Map<String, Value> {
 }
 
 /// A chat waiting on chats it names, with no `after`: until one of them is not working (at once if one already is), registered in the
-/// wait registry (`WAIT_CYCLE` across projects, §8.6); each row carries its state and final reply, the reply only with content rights
-/// (§13 a, §13 d).
+/// wait registry (`WAIT_CYCLE` across projects); each row carries
+/// its state and final reply, the reply only with content rights.
 async fn settle_wait(caller: &ThreadCaller, ctx: &ScopeContext, targets: &[String], timeout_ms: f64, single: bool) -> Result<Map<String, Value>> {
     let api = &*ctx.api;
     let mut releases = Vec::new(); // released on drop, however this ends
@@ -208,7 +208,7 @@ async fn attention_wait(args: &WaitArgs, ctx: &ScopeContext, after: String, time
     set(&mut result, "cursor", r.cursor);
     set(&mut result, "timedOut", r.timed_out);
     if let Some(session_id) = &args.session_id {
-        // The one session's state and latest reply (content, §13 a).
+        // The one session's state and latest reply (content).
         if let Some(report) = read_work_report(api, session_id, None).await? {
             let ok = match list_sessions(api, None).await?.iter().find(|s| s.id == *session_id) {
                 Some(summary) => rights.readable(summary).await,

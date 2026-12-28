@@ -1,5 +1,5 @@
 /**
- * Thread lineage's persisted shapes (spec 2026-10-14 §6): the tab record's and
+ * Thread lineage's persisted shapes: the tab record's and
  * the head's `lineage`, the fork handoff and the merge outbox — all tolerant.
  */
 
@@ -145,7 +145,7 @@ test("a queued merge keeps its plan mode; an unknown mode is dropped, never the 
 });
 
 // ---------------------------------------------------------------------------
-// Unified MCP (design 2026-10-15): `opened`, `agentCreated`, the delivery queue's kinds, the reply outbox
+// Unified MCP: `opened`, `agentCreated`, the delivery queue's kinds, the reply outbox
 // ---------------------------------------------------------------------------
 
 test("a tab record keeps an `opened` lineage and `agentCreated: true`; any other agentCreated is dropped on its own", () => {

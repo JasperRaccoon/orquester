@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/triggers/git-events.ts
 //!
-//! Automated workflows, git trigger event detection (spec §6.2), pure: one trigger's cursor + one poll's answer in, the cursor's next `seen`
+//! Automated workflows, git trigger event detection, pure: one trigger's cursor + one poll's answer in, the cursor's next `seen`
 //! map and the events to fire out. The poller (`git_poller.rs`) owns timers, persistence and the host; nothing here does I/O.
 //!
 //! `seen` shapes (all in the one string→string map the cursor schema allows):

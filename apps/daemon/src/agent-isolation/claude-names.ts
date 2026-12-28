@@ -1,6 +1,6 @@
 /**
  * Agent isolation — what Claude Code calls the skills, commands, plugins and
- * project MCP servers it finds on disk (spec §6.1). A profile chat passes the
+ * project MCP servers it finds on disk. A profile chat passes the
  * SDK `skills` allow-list, which hides every skill or command NOT on it from
  * the model, so the launcher must name everything a profile chat is meant to
  * keep: the profile's plugins' entries and the project's own `.claude/`

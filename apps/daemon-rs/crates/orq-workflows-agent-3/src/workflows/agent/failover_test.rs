@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/failover.test.ts
 //!
-//! The failover matrix (spec §5.4, §9): a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
+//! The failover matrix: a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
 use super::*;
 use crate::workflows::agent::testing::fake_context::{MemoryCooldowns, account, agent_node, static_accounts, static_usage, test_workflow};
 use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun};
@@ -101,7 +101,7 @@ fn until_of(cooldowns: &MemoryCooldowns, key: &str) -> Option<String> {
     cooldowns.entries.borrow().get(key).map(|cooldown| cooldown.until.clone())
 }
 
-/// The same-family switch of §5.4 step 3: interrupt, idle, `/account`, the continue message; the session kept.
+/// The same-family switch of step 3: interrupt, idle, `/account`, the continue message; the session kept.
 fn assert_switched(sc: &Scenario, out: &AgentBlockOutput, accounts: &[&str]) {
     assert_eq!(sessions(sc), 1, "the session is kept");
     let expected: Vec<_> =

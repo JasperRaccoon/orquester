@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/validate.ts
 //!
-//! Automated workflows, validation (spec §7.2). One function for the daemon (on every write) and the MCP (`validate_workflow`).
+//! Automated workflows, validation. One function for the daemon (on every write) and the MCP (`validate_workflow`).
 //! Errors block ENABLING, not saving, except schema errors, which the daemon cannot store. Warnings (a secret in a prompt,
 //! untrusted trigger text in a prompt) never block. Codes are stable: clients key help text and UI on them.
 //!
@@ -67,7 +67,7 @@ pub struct ValidateWorkflowOptions {
     pub secret_names: Option<Vec<String>>,
     /// Saved prompt ids; an unknown one warns only when given.
     pub saved_prompt_ids: Option<Vec<String>>,
-    /// Agent Profile ids (spec 2026-10-18 §5.5); an agent block naming one not among them warns (`unknown_profile`: its runs would
+    /// Agent Profile ids; an agent block naming one not among them warns (`unknown_profile`: its runs would
     /// fail), only when given.
     pub session_profile_ids: Option<Vec<String>>,
     /// Workflow ids; an unknown sub-workflow warns only when given.
@@ -122,7 +122,7 @@ fn issue_text(issue: &ZodIssue) -> String {
     if issue.path.is_empty() { issue.message.clone() } else { format!("{}: {}", issue.path_join("."), issue.message) }
 }
 
-/// Untrusted parts of a git event (attacker-controlled text, §6.2).
+/// Untrusted parts of a git event (attacker-controlled text).
 const UNTRUSTED_TRIGGER_PATHS: &[&[&str]] = &[&["pr", "title"], &["pr", "body"], &["release", "body"]];
 
 /// Whether one path is a prefix of the other.
@@ -356,7 +356,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
     let edges = read_edges(raw_edges, &all_ids, &by_id, &mut problems);
 
     let graph = GraphView::new(&nodes, &edges);
-    // The forward graph: what every order, readiness and reachability helper reads (§7.1).
+    // The forward graph: what every order, readiness and reachability helper reads.
     let forward = without_loop_edges(&graph);
 
     // Cycles (of the forward graph) and loop edges
@@ -409,7 +409,7 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
                 ),
             )));
         }
-        // A disabled block passes through on its first outcome / choice (§7.5): were that a loop's handle, the loop would only
+        // A disabled block passes through on its first outcome / choice: were that a loop's handle, the loop would only
         // repeat itself, and the engine never takes it.
         if let Some(node) = by_id.get(edge.source.as_str())
             && node.disabled == Some(true)
@@ -940,7 +940,7 @@ fn check_config(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOpti
     }
 }
 
-/// Spec 2026-11-10 §6.1: 2–8 unique choices, a question, a bounded person phase, a valid reviewer agent. Edges leave
+/// 2–8 unique choices, a question, a bounded person phase, a valid reviewer agent. Edges leave
 /// `choice:<id>` / `error` only (`output_handles`, checked with the edges).
 fn check_gate(problems: &mut Vec<WorkflowProblem>, opts: &ValidateWorkflowOptions, node: &WorkflowNode, config: &GateBlockConfig) {
     let name = &node.name;
@@ -1023,7 +1023,7 @@ fn check_pinned(problems: &mut Vec<WorkflowProblem>, all_ids: &HashSet<&str>, by
         problems.push(place(error("pinned_outcome_missing", format!("{name}: {problem}"))));
     }
     if let Some(node) = node.filter(|node| node.node_type() == WorkflowNodeType::Gate) {
-        // A pinned gate takes the choice its pin names (§7.5): one of its own.
+        // A pinned gate takes the choice its pin names: one of its own.
         let choice = value.as_object().and_then(|value| value.get("choice")).and_then(Value::as_str);
         let ids = gate_choice_ids(node);
         if !choice.is_some_and(|choice| ids.iter().any(|id| id == choice)) {
@@ -1041,9 +1041,9 @@ fn check_pinned(problems: &mut Vec<WorkflowProblem>, all_ids: &HashSet<&str>, by
     }
 }
 
-/// An agent block's declared outcomes and outputs (spec 2026-11-10 §5.1): 2–12 outcomes with unique ids, at most `max_outputs`
+/// An agent block's declared outcomes and outputs: 2–12 outcomes with unique ids, at most `max_outputs`
 /// outputs with unique names, enum outputs with 1–50 unique values; a disabled block with outcomes passes through on its first
-/// one (§7.5), which is worth a warning.
+/// one, which is worth a warning.
 fn check_agent_report(problems: &mut Vec<WorkflowProblem>, node: &WorkflowNode, config: &AgentBlockConfig) {
     let name = &node.name;
     let place = |problem: WorkflowProblem, field: &str| problem.node(node.id.as_str()).field(field);
@@ -1121,7 +1121,7 @@ fn check_agent_report(problems: &mut Vec<WorkflowProblem>, node: &WorkflowNode, 
     }
 }
 
-/// A block's own `timeoutMinutes` cap (§5.9).
+/// A block's own `timeoutMinutes` cap.
 fn max_timeout_minutes_for(node: &WorkflowNode) -> i64 {
     match node.node_type() {
         WorkflowNodeType::Agent => WORKFLOW_LIMITS.agent_max_minutes.max,

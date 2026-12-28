@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/context.ts
 //!
-//! Knowledge Graph linking: neighbour context for Pass 2 (phase 2 spec, "Neighbour context").
+//! Knowledge Graph linking: neighbour context for Pass 2.
 //!
 //! myKG extracts each entry on its own (one Pass 2 task per entry, `batch_per_file`), so it never sees what similar entries already said and names
 //! the same thing in slightly different ways. A worker is therefore shown, after myKG's prompt, a block naming up to [`CONTEXT_CONCEPTS_MAX`]

@@ -80,7 +80,7 @@ export function registerBoxRoutes(app: FastifyInstance, service: BoxService): vo
   app.get(boxRoutes.list, read((): BoxesResponse => service.boxesResponse()));
 
   /**
-   * Machines (tailnet machines spec §4.1): an agent's request (any principal but the owner's) is
+   * Machines: an agent's request (any principal but the owner's) is
    * offered only the owner's machines it may run commands on; a Hidden one is as unknown as a
    * machine never paired. Undefined: the owner, who sees every machine.
    */

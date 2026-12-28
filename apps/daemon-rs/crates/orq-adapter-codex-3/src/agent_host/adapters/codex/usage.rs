@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/usage.ts
 //!
-//! Codex adapter: token usage and rate limits (spec §4.2, §4.1).
+//! Codex adapter: token usage and rate limits.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/CodexAdapter.ts:538-617, 1589, 2417-2444`.
 //!
@@ -29,7 +29,7 @@ pub struct CompleteTurnOptions {
 #[derive(Default)]
 pub struct CodexUsageTracker {
     latest_total: RefCell<Option<TokenUsageBreakdown>>,
-    /// The most recent model call: the context meter's numerator (§7.6).
+    /// The most recent model call: the context meter's numerator.
     latest_last: RefCell<Option<TokenUsageBreakdown>>,
     context_window: Cell<Option<i64>>,
     /// `total` as it stood when the current turn started, keyed by turn id.
@@ -55,7 +55,7 @@ impl CodexUsageTracker {
     pub fn observe(&self, notification: &ThreadTokenUsageUpdatedNotification) -> ThreadTokenUsage {
         let usage = &notification.token_usage;
         // Captured BEFORE the overwrite: for a turn we never saw start, the thread total as it stood a moment ago is the only
-        // honest baseline. Zero instead would charge that turn the whole thread (Q1 finding 18).
+        // honest baseline. Zero instead would charge that turn the whole thread.
         let previous_total = self.latest_total.replace(Some(usage.total.clone()));
         self.latest_last.replace(Some(usage.last.clone()));
         self.context_window.set(usage.model_context_window);
@@ -71,7 +71,7 @@ impl CodexUsageTracker {
         self.thread_usage()
     }
 
-    /// The current context-meter snapshot (§7.6).
+    /// The current context-meter snapshot.
     ///
     /// The numerator is the **last model call**, never `total`: `total` is the thread's cumulative spend across every turn. Codex's
     /// own TUI measures `last.total_tokens − last.reasoning_output_tokens` against `model_context_window`: reasoning output is
@@ -89,7 +89,7 @@ impl CodexUsageTracker {
     }
 
     /// Settle a turn's usage: `complete` when the delta is real; `partial` for an interrupted turn, whose counts are valid but not
-    /// the whole story; `unavailable` when the turn produced no observation at all (§4.5).
+    /// the whole story; `unavailable` when the turn produced no observation at all.
     pub fn complete_turn(&self, turn_id: &str, options: CompleteTurnOptions) -> TurnTokenUsage {
         let CompleteTurnOptions { interrupted, has_subagents } = options;
         let baseline = self.turn_baselines.borrow_mut().remove(turn_id);
@@ -122,7 +122,7 @@ impl CodexUsageTracker {
 }
 
 /// `total - last`: the thread's totals as they stood immediately before this model call. The one baseline available for a turn
-/// whose start we never saw and for which no earlier observation exists (Q1 finding 18).
+/// whose start we never saw and for which no earlier observation exists.
 fn subtract_last(usage: &v2::ThreadTokenUsage) -> TokenUsageBreakdown {
     let v2::ThreadTokenUsage { total, last, .. } = usage;
     TokenUsageBreakdown {
@@ -140,9 +140,9 @@ fn minus(a: i64, b: i64) -> i64 {
     a.saturating_sub(b).max(0)
 }
 
-// --- Rate limits (§4.1 usage windows) ---
+// --- Rate limits (usage windows) ---
 
-/// A rate-limit snapshot as usage windows (§4.1). `limitId` is the stable per-window id the sparse merge needs; a snapshot without
+/// A rate-limit snapshot as usage windows. `limitId` is the stable per-window id the sparse merge needs; a snapshot without
 /// one falls back to `"codex"` so a later update still lands on the same row. `windowDurationMins: 10080` is the weekly window
 /// (fixtures README observation 18).
 ///

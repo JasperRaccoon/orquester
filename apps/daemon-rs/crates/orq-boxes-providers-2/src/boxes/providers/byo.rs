@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/providers/byo.ts
 //!
-//! Bring-your-own machines (Devices phase 3 §2.1): the owner's own always-on Mac, Linux or Windows
+//! Bring-your-own machines: the owner's own always-on Mac, Linux or Windows
 //! machine, paired once with a one-line command or over SSH (`service/byo.ts`). Nothing is rented, so this adapter makes
 //! no call anywhere: it costs nothing, has no credentials and no deadline, lists no managed
 //! instances (the reconciler never sweeps or destroys a machine), and `create` refuses — a machine

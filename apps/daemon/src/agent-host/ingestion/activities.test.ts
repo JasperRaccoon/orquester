@@ -1,5 +1,5 @@
 /**
- * One case per §5.1 ingestion rule: which runtime event becomes which activity
+ * One case per ingestion rule: which runtime event becomes which activity
  * row, which becomes none, and what each row carries.
  */
 import assert from "node:assert/strict";
@@ -21,7 +21,7 @@ function payloadOf(activity: { payload: unknown }): Record<string, unknown> {
   return activity.payload as Record<string, unknown>;
 }
 
-describe("requestKindFromCanonicalRequestType (§5.1 requestKind rewrite)", () => {
+describe("requestKindFromCanonicalRequestType (requestKind rewrite)", () => {
   const cases: [string, string | undefined][] = [
     ["command_execution_approval", "command"],
     ["file_read_approval", "file-read"],
@@ -41,7 +41,7 @@ describe("requestKindFromCanonicalRequestType (§5.1 requestKind rewrite)", () =
   }
 });
 
-describe("approvals (§5.1)", () => {
+describe("approvals", () => {
   it("request.opened keeps BOTH the canonical kind and the raw requestType", () => {
     const [row, ...rest] = runtimeEventToActivities(
       runtimeEvent(
@@ -170,7 +170,7 @@ describe("a request the provider withdrew is the host's own cancelled row", () =
 
 });
 
-describe("item lifecycle is gated on isToolLifecycleItemType (§5.1)", () => {
+describe("item lifecycle is gated on isToolLifecycleItemType", () => {
   for (const itemType of ["command_execution", "file_change", "mcp_tool_call", "dynamic_tool_call", "collab_agent_tool_call", "web_search", "image_view"] as const) {
     it(`${itemType} produces tool.started / tool.updated / tool.completed`, () => {
       const kinds = (["item.started", "item.updated", "item.completed"] as const).map(
@@ -233,7 +233,7 @@ describe("item lifecycle is gated on isToolLifecycleItemType (§5.1)", () => {
     assert.equal(row.status, "failed");
   });
 
-  it("an item whose adapter stored only a head of its output says so on the row (`truncated`, §5.6)", () => {
+  it("an item whose adapter stored only a head of its output says so on the row (`truncated`)", () => {
     // Codex keeps a command's output in the completion, bounded: past the
     // bound its data holds a head, and the row must not pass it off as whole.
     const [cut] = runtimeEventToActivities(
@@ -260,7 +260,7 @@ describe("item lifecycle is gated on isToolLifecycleItemType (§5.1)", () => {
   });
 });
 
-describe("token usage and compaction (§5.1)", () => {
+describe("token usage and compaction", () => {
   it("thread.token-usage.updated becomes context-window.updated", () => {
     const [row] = runtimeEventToActivities(
       runtimeEvent("thread.token-usage.updated", {
@@ -349,7 +349,7 @@ describe("token usage and compaction (§5.1)", () => {
   });
 });
 
-describe("task linkage rides every row (§4.2/§5.1)", () => {
+describe("task linkage rides every row", () => {
 
   const linkage = {
     taskType: "subagent",
@@ -380,7 +380,7 @@ describe("task linkage rides every row (§4.2/§5.1)", () => {
 
   it("task.started keeps an agent's launch prompt verbatim — never the 180-character detail cap", () => {
     // Past the preview cap, leading and trailing whitespace included: the drill-in shows
-    // the prompt the agent was given, not a preview of it (§7.6).
+    // the prompt the agent was given, not a preview of it.
     const prompt = `  Read b.txt and report its first word.\n\n${"Context line.\n".repeat(20)}  `;
     assert.ok(prompt.length > 180 && prompt.length < 32_000);
     const [row] = runtimeEventToActivities(
@@ -513,7 +513,7 @@ describe("task linkage rides every row (§4.2/§5.1)", () => {
   });
 });
 
-describe("tool progress, denials and diagnostics (§5.1 catch-all)", () => {
+describe("tool progress, denials and diagnostics (catch-all)", () => {
   it("parent-conversation tool.progress is ephemeral; only agent-owned heartbeats persist", () => {
     assert.deepEqual(
       runtimeEventToActivities(runtimeEvent("tool.progress", { toolUseId: "tu-1" })),
@@ -541,7 +541,7 @@ describe("tool progress, denials and diagnostics (§5.1 catch-all)", () => {
     assert.equal(warning!.summary, "unmapped frame xyz");
   });
 
-  it("an account failure's reason and reset reach the activity payload (workflows §5.4)", () => {
+  it("an account failure's reason and reset reach the activity payload", () => {
     const [error] = runtimeEventToActivities(
       runtimeEvent("runtime.error", {
         message: "Claude usage limit reached. Send the message again once the limit resets.",
@@ -608,7 +608,7 @@ describe("tool progress, denials and diagnostics (§5.1 catch-all)", () => {
   });
 });
 
-describe("goals (goals §4.3)", () => {
+describe("goals", () => {
   const goal: AgentGoal = {
     objective: "Make CI green",
     status: "active",
@@ -648,7 +648,7 @@ describe("goals (goals §4.3)", () => {
   });
 
   it("a goal event replayed out of the provider's history produces nothing", () => {
-    // Adapters must not emit goal events from replayed history (goals §6.3);
+    // Adapters must not emit goal events from replayed history;
     // ingestion refuses one anyway, so a replay can never move the goal.
     assert.deepEqual(
       runtimeEventToActivities(
@@ -663,7 +663,7 @@ describe("goals (goals §4.3)", () => {
   });
 });
 
-describe("session-tool provenance (design 2026-10-14 §1.5)", () => {
+describe("session-tool provenance", () => {
   const registered = new Set(["echo"]);
   const dataOf = (data: Record<string, unknown>, names?: ReadonlySet<string>) =>
     payloadOf(

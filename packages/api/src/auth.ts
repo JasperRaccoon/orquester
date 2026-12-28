@@ -82,7 +82,7 @@ export interface VerifyPasswordResponse {
 // Second factor: authenticator (TOTP) codes + one-time recovery codes
 // ---------------------------------------------------------------------------
 //
-// Design: docs/superpowers/specs/2026-11-22-login-second-factor-design.md.
+// The rules:
 //
 // - With the factor on, a correct password at `login` answers an {@link AuthSecondFactorChallenge}
 //   instead of a token; `secondFactorLogin` trades the challenge plus a `code` for the token.

@@ -1,25 +1,25 @@
 //! Port of apps/daemon/src/session-profiles/preparers/codex.ts
 //!
-//! Agent Profiles, Codex's preparer (spec §6.0, §6.2): one prepared `CODEX_HOME` per (account, profile), built in the staging dir and published
+//! Agent Profiles, Codex's preparer: one prepared `CODEX_HOME` per (account, profile), built in the staging dir and published
 //! as an immutable version (`../lifecycle.rs`).
 //!
 //! Layout of the prepared home (the version dir `ctx.prepared_dir`):
 //!
 //! ```text
 //! auth.json      → SYMLINK to the account home's auth.json (System: the system CODEX_HOME's). Never copied; Codex's own token refresh writes
-//!                  THROUGH it (verified, §6.2).
+//!                  THROUGH it (verified).
 //! sessions       → SYMLINK to the account's sessions/ (which links to the shared one): history, usage scans and resume see every profile's
 //!                  rollouts. Placed only after the state DB was seeded against an EMPTY real sessions/ (seed_codex_home).
-//! config.toml    the Global config.toml minus its item keys (codex_runtime_config, §6.0) plus the recipe: [features] apps = false,
+//! config.toml    the Global config.toml minus its item keys (codex_runtime_config) plus the recipe: [features] apps = false,
 //!                remote_plugin = false (+ plugins = false without a Codex plugin item), [skills.bundled] enabled = false when built-ins are
 //!                hidden, the profile's [mcp_servers], [plugins."<name>@<marketplace>"] enabled = true, and [hooks.state] trust for every hook
 //!                keyed by THIS home's hooks.json (ctx.prepared_dir, the path Codex opens it from). 0600: MCP secrets.
 //! AGENTS.md      the profile's instructions (absent when it has none).
 //! skills/<name>/ the profile's skills, and its commands converted to skills (git/pr → git-pr).
 //! hooks.json     the profile's Codex hooks, then Orquester's managed status hooks (the same groups account homes get).
-//! plugins/cache/<marketplace>/<name>/<version|local>/  each profile Codex plugin, copied whole.
-//! state_5.sqlite (…)  Codex's state DB, seeded by one `codex app-server` initialize.
-//! .personality_migration, .sandbox_migration  copied from the system home when present (as account homes do), so Codex runs no one-time
+//! plugins/cache/<marketplace>/<name>/<version|local>/ each profile Codex plugin, copied whole.
+//! state_5.sqlite (…) Codex's state DB, seeded by one `codex app-server` initialize.
+//! .personality_migration, .sandbox_migration copied from the system home when present (as account homes do), so Codex runs no one-time
 //!                config migration in here.
 //! ```
 //!
@@ -72,7 +72,7 @@ fn is_segment(segment: &str) -> bool {
     rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$").test(segment) && segment != ".."
 }
 
-/// The Global `config.toml` every prepared home carries over from (§6.0); `inputs()` names it.
+/// The Global `config.toml` every prepared home carries over from; `inputs()` names it.
 fn codex_global_config_path(homes: &AgentHomes) -> String {
     join(&[&homes.codex_home, "config.toml"])
 }
@@ -112,7 +112,7 @@ async fn prepare_codex_home(ctx: &SessionProfilePrepareContext) -> rt::Result<Co
         let _ = fs::copy_file(&join(&[&ctx.system_homes.codex_home, marker]), &join(&[home, marker]), 0).await;
     }
 
-    // Seed the state DB against an empty real `sessions/`, then link it (spec §6.2 "Index seeding").
+    // Seed the state DB against an empty real `sessions/`, then link it.
     seed_codex_home(SeedCodexHomeOptions {
         codex_home: home.clone(),
         sessions_target: sessions_target(ctx, account_home).await?,
@@ -157,7 +157,7 @@ fn table(entries: impl IntoIterator<Item = (&'static str, TomlValue)>) -> TomlTa
     entries.into_iter().collect()
 }
 
-/// The runtime settings of Global (§6.0) with the recipe's keys over them: the recipe wins.
+/// The runtime settings of Global with the recipe's keys over them: the recipe wins.
 async fn build_config(
     ctx: &SessionProfilePrepareContext,
     mcp_servers: TomlTable,
@@ -166,8 +166,8 @@ async fn build_config(
 ) -> rt::Result<TomlTable> {
     let mut config = codex_runtime_config(&read_global_config(ctx).await?);
     let mut features = config.get("features").and_then(TomlValue::as_table).cloned().unwrap_or_default();
-    // Without these the account's remote plugins (skills and a 106-tool MCP server) and its ChatGPT apps download into the profile home
-    // (spec §6.2).
+    // Without these the account's remote plugins (skills and a 106-tool
+    // MCP server) and its ChatGPT apps download into the profile home.
     features.insert("apps", false);
     features.insert("remote_plugin", false);
     if plugins.is_empty() {

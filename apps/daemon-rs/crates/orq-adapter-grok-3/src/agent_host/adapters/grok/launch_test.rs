@@ -94,7 +94,7 @@ fn effort_token_validation_matches_the_shape_guard() {
     assert_eq!(effort(&"a".repeat(33)), None);
 }
 
-// The config overlay (R4 #4: it used to write through a symlink)
+// The config overlay (it used to write through a symlink)
 
 /// the overlay is written into a host-owned dir and its path returned
 #[rt::test]

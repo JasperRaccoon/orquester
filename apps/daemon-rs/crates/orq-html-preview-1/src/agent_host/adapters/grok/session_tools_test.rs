@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/session-tools.test.ts
 //!
-//! Grok's `orquester` session-tool wiring, pure parts (design 2026-10-14 §1.2–§1.4): the ACP `mcpServers` entry and `_meta.rules`, the recognition of
+//! Grok's `orquester` session-tool wiring, pure parts: the ACP `mcpServers` entry and `_meta.rules`, the recognition of
 //! a session tool's call, and the raw-frame redaction of its credential.
 use super::fixtures::{agent_frames, read_capture};
 use indexmap::IndexSet;
@@ -52,7 +52,7 @@ fn the_mcp_servers_entry() {
     assert_eq!(json::to_value(&grok_session_mcp_servers(None, None)), json!([]));
 }
 
-/// a denied server is shadowed by a same-named entry on the inert endpoint (§12.1; never our own name)
+/// a denied server is shadowed by a same-named entry on the inert endpoint (never our own name)
 #[test]
 fn a_denied_server_is_shadowed() {
     let launch = GrokSessionToolsLaunch {

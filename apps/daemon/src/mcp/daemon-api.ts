@@ -13,10 +13,10 @@ import { FsTools, type ListFilesResult, type ReadFileWindowResult } from "./fs-t
 import type { BoxRegistry } from "../boxes/contracts.ts";
 import { boxUsesAccount, GONE_STATES, type TokenBrokerSession } from "../boxes/broker/broker.ts";
 import { mintPrincipalToken } from "./principal.ts";
-// boxes: the temporary-box operations (Ephemeral AI VMs spec §13), types only.
+// boxes: the temporary-box operations, types only.
 import type { BoxExecRequest, BoxExecResult, BoxForwardResult, BoxJobOutput, BoxTransferResult } from "../boxes/temporary/contract.ts";
 import type { TemporaryBoxTools } from "../boxes/temporary/tools.ts";
-// Devices: the device tools' operations (devices spec §9), types and the outcome adapter.
+// Devices: the device tools' operations, types and the outcome adapter.
 import {
   runDeviceTool,
   type DeviceCallOptions,
@@ -32,9 +32,9 @@ import {
   type DeviceToolOpenResult,
   type DeviceToolsPort
 } from "../devices/tools-port.ts";
-// Desktops: desktop_action's operation (desktop agents spec 2026-11-10 §2.5) and its refusals.
+// Desktops: desktop_action's operation and its refusals.
 import { DesktopError } from "../desktops/errors.ts";
-// GPT Image: generate_image's operation (GPT Image design 2026-11-10 §6), types and the outcome adapter.
+// GPT Image: generate_image's operation, types and the outcome adapter.
 import { runGptImageTool, type GptImageCallOptions, type GptImageToolInput, type GptImageToolPort, type GptImageToolResult } from "../gpt-image/tool-port.ts";
 
 export type { DeviceCallOptions };
@@ -44,17 +44,17 @@ export type DaemonMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface DaemonResponse { status: number; body: unknown }
 
 /**
- * One request's options. `principal` (unified MCP design 2026-10-15, `@orquester/api`
- * `agent-chat/principal.ts`): who the request acts for — the in-process client mints a single-use
- * nonce for it (`./principal.ts`), sends it in the principal header, and releases it once the
- * request settled; the route reads `request.principal`. Absent: the request is the user's.
+ * One request's options. `principal` (`@orquester/api` `agent-chat/principal.ts`): who the
+ * request acts for — the in-process client mints a single-use nonce for it (`./principal.ts`),
+ * sends it in the principal header, and releases it once the request settled; the route reads
+ * `request.principal`. Absent: the request is the user's.
  */
 export interface DaemonRequestOptions { query?: Record<string, string>; body?: unknown; principal?: CallerPrincipal }
 
 /** An answer or a refusal whose message is written for the agent; never a throw. */
 export type DaemonOutcome<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
-/** `html_render` (design 2026-10-14 §2.1): a page for the calling thread. */
+/** `html_render`: a page for the calling thread. */
 export interface HtmlRenderPublishRequest {
   threadId: string;
   html: string;
@@ -63,7 +63,7 @@ export interface HtmlRenderPublishRequest {
   signal?: AbortSignal;
 }
 
-/** `html_preview` (design 2026-10-14 §2.1). */
+/** `html_preview`. */
 export interface HtmlPreviewRequest {
   threadId: string;
   html: string;
@@ -133,7 +133,7 @@ export interface DaemonChatBox {
 // boxes: end
 
 /**
- * The one seam between the MCP tools and the daemon (spec §4.2). Production
+ * The one seam between the MCP tools and the daemon. Production
  * runs the daemon's own routes in-process with the caller's bearer, so every
  * gate, validation and error code is the GUI's by construction.
  */
@@ -147,7 +147,7 @@ export interface ChatImageRoots {
 
 export interface DaemonApi {
   request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse>;
-  /** Owns `bytes`: reads it or destroys it. InjectDaemonApi never throws here — a failed upload is an answer (§4.5 codes), as over HTTP. */
+  /** Owns `bytes`: reads it or destroys it. InjectDaemonApi never throws here — a failed upload is an answer (codes), as over HTTP. */
   uploadAttachment(sessionId: string, meta: { name: string; type?: string }, bytes: Readable): Promise<{ status: number; value: unknown }>;
   subscribe(listener: (event: EventMessage) => void): () => void;
   /** Publish a visual page into `threadId` (its project's images inlined, heights measured). */
@@ -155,14 +155,14 @@ export interface DaemonApi {
   /** Screenshot a page in headless Chromium, as `threadId`'s reader would see it. */
   previewHtmlRender(request: HtmlPreviewRequest): Promise<DaemonOutcome<HtmlPreview>>;
   /**
-   * A directory listing inside the sandbox (`FsTools.listFiles`, D-19): a relative path is taken from `fsRoot`. Throws
+   * A directory listing inside the sandbox (`FsTools.listFiles`): a relative path is taken from `fsRoot`. Throws
    * `ToolError`s written for the agent. Optional so the many test doubles of this seam need not grow it; `read_file`
    * answers UNAVAILABLE without it.
    */
   listDirectory?(path: string): Promise<ListFilesResult>;
   /** A text file's byte window inside the sandbox (`FsTools.readFileWindow`); a directory throws `FsDirectoryError`. */
   readFileRange?(path: string, opts: { offset?: number; maxBytes?: number }): Promise<ReadFileWindowResult>;
-  // Images in chats (design 2026-11-10 §9.3): what `show_image` may read besides the sandbox. The thread is always the
+  // Images in chats: what `show_image` may read besides the sandbox. The thread is always the
   // CALLER's (`ToolCaller.threadId`), never an argument. Optional so the many test doubles of this seam need not grow
   // them; without them only sandbox paths resolve.
   /**
@@ -173,7 +173,7 @@ export interface DaemonApi {
   /** One stored attachment of `threadId`, as its host path; null when that thread has none by that id. */
   chatAttachmentPath?(threadId: string, attachmentId: string): Promise<string | null>;
   // boxes: begin
-  // The temporary-box operations (Ephemeral AI VMs spec §13): streamed or abortable, so not routes
+  // The temporary-box operations: streamed or abortable, so not routes
   // (the box records are: `temporaryBoxRoutes`). Optional so the many test doubles of this seam
   // need not grow them; the box tools answer BOXES_DISABLED without them.
   /** Until the box is ready (event-driven), it fails, `timeoutMs` passes or the call aborts. */
@@ -193,7 +193,7 @@ export interface DaemonApi {
   /** The boxes a chat's account reaches: its project's box, and any temporary box that chat owns (`threadId`). None on the host. */
   boxesOfChat?(target: { projectPath: string; threadId?: string }): DaemonChatBox[];
   // boxes: end
-  // Devices (devices spec §9): the calling chat's devices, for an agent principal only (the chat is
+  // Devices: the calling chat's devices, for an agent principal only (the chat is
   // the principal's, never an argument). Optional like the box operations; the device tools answer
   // DEVICES_DISABLED without them, and they answer it themselves while the plugin is off.
   /** `list_devices`: hosts, profiles, this chat's leases, other chats' devices as busy. */
@@ -211,18 +211,18 @@ export interface DaemonApi {
   /** List, add or remove a port forward from one of the chat's devices to its project. */
   deviceForward?(input: DeviceToolForwardInput, opts?: DeviceCallOptions): Promise<DaemonOutcome<DeviceToolForwardResult>>;
 
-  // Desktops (desktop agents spec 2026-11-10 §2.5): one desktop_action, answered as its route
-  // (`desktopRoutes.actions`) answers, but abortable: the call going away ends a wait and stops a
-  // long type or drag. Optional so the many test doubles of this seam need not grow it; the tool
-  // posts to the route (not abortable) without it.
+  // Desktops: one desktop_action, answered as its route (`desktopRoutes.actions`)
+  // answers, but abortable: the call going away ends a wait and stops a long type
+  // or drag. Optional so the many test doubles of this seam need not grow it; the
+  // tool posts to the route (not abortable) without it.
   desktopAction?(desktopId: string, request: DesktopActionRequest, opts?: DaemonDesktopCallOptions): Promise<DaemonResponse>;
 
-  // GPT Image (GPT Image design 2026-11-10 §6): one generation for an agent principal's chat.
+  // GPT Image: one generation for an agent principal's chat.
   // Optional like the device operations; generate_image answers GPT_IMAGE_DISABLED without it.
   /** Generate or edit one image with the plugin's ChatGPT account; writes the project copy when asked. */
   generateImage?(input: GptImageToolInput, opts?: GptImageCallOptions): Promise<DaemonOutcome<GptImageToolResult>>;
 
-  // Machines (tailnet machines spec §4.8): `wake_machine`'s wake of an Ask-first machine after the
+  // Machines: `wake_machine`'s wake of an Ask-first machine after the
   // owner approved its card. In-process only (the machines route refuses an agent's wake of an
   // Ask-first machine), for an agent principal's chat. Optional like the device operations;
   // wake_machine answers MACHINES_UNAVAILABLE without it.

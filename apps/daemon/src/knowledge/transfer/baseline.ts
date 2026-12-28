@@ -1,8 +1,8 @@
 /**
- * Knowledge Graph plugin — a copy's baseline (spec
- * docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md, "The baseline"):
- * what an imported graph received from its source the last time, so an update can tell "changed in
- * the file" from "changed here".
+ * Knowledge Graph plugin — a copy's baseline:
+ * what an imported graph received from its
+ * source the last time, so an update can tell
+ * "changed in the file" from "changed here".
  *
  * - **A fingerprint** of an entry ({@link fingerprintKnowledgeEntry}) covers what a person edits:
  *   the body (its content hash), title, kind, author, handle, url, posted date, and its memberships

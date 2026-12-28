@@ -17,7 +17,7 @@ import {
 } from "@orquester/api";
 
 /**
- * Secret files on disk and their contents (spec §2, §3): path safety inside a
+ * Secret files on disk and their contents: path safety inside a
  * clone, the gitignored-candidate scan, reading/writing clone files, and the
  * names-only compare / merge of KEY=VALUE files.
  *

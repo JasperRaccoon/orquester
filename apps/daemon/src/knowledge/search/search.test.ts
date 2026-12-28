@@ -317,7 +317,7 @@ test("a save returns within its bounded embedding wait while a stalled model fin
   assert.ok(search.vectorIndex().entryVector(id), "the background embedding completes after the caller returns");
 });
 
-// Retrieval spec: docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md
+// Retrieval
 
 type Hit = Awaited<ReturnType<KnowledgeSearch["search"]>>["hits"][number];
 type EntryHit = Extract<Hit, { kind: "entry" }>;

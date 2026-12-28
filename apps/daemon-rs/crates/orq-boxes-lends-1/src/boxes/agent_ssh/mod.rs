@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/agent-ssh/index.ts
 //!
-//! Direct SSH for agents (spec 2026-11-22 §4.3): see `service.rs`.
+//! Direct SSH for agents: see `service.rs`.
 pub mod authorized_keys;
 pub mod proxy_server;
 pub mod service;

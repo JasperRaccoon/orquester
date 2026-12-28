@@ -12,7 +12,7 @@ import { FakeDesktopAutomation, fakeScreenshotEncoder } from "./automation-testi
 import type { DesktopAutomationTarget } from "./automation/types.ts";
 import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./manager.ts";
 
-// The automation routes (spec 2026-11-10 §2.4, §3) on the real createServer with a real
+// The automation routes on the real createServer with a real
 // DesktopManager: a scripted tmux brings the host up at once (as manager.test.ts does) and a fake
 // engine stands in for X. Handoff, the log, a kept screenshot's bytes and their auth.
 

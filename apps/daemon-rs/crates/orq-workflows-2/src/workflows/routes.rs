@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/routes.ts
 //!
-//! The REST surface (spec §8.1), every path in `workflow_routes`. Registered on BOTH transports (the unix socket and the HTTP app, whose
+//! The REST surface, every path in `workflow_routes`. Registered on BOTH transports (the unix socket and the HTTP app, whose
 //! global bearer hook gates `/api/*` already). Every refusal is `{error: {code, message, problems?}}` (`WorkflowError`).
 //!
 //! Definitions and secrets are served by their stores. Runs are the engine's while it is attached; before that, and whenever it is absent,
@@ -324,7 +324,7 @@ fn send_error(reply: &Reply, error: &Error) -> Result<Payload> {
     reply.code(500).send(serde_json::json!({ "error": { "code": "INTERNAL", "message": "The workflow request failed; see the daemon log." } }))
 }
 
-/// Who starts a run, from the request's principal (spec 2026-11-10 §6.3): a chat, else the person.
+/// Who starts a run, from the request's principal: a chat, else the person.
 fn started_by_of(principal: Option<CallerPrincipal>) -> WorkflowRunStartedBy {
     match principal {
         Some(CallerPrincipal::Agent(agent)) => WorkflowRunStartedBy::Thread { session_id: agent.thread_id },
@@ -439,10 +439,10 @@ pub fn register_workflow_routes(app: &Fastify, deps: WorkflowRouteDeps) {
     app.post("/api/workflow-runs/:runId/cancel", guarded(deps, cancel_run));
     app.post("/api/workflow-runs/:runId/delete-temp-project", guarded(deps, delete_temp_project));
 
-    // report_step_result (spec 2026-11-10 §5.2)
+    // report_step_result
     app.post(workflow_routes::STEP_REPORT, guarded(deps, step_report));
 
-    // Gates (spec 2026-11-10 §6, §8)
+    // Gates
     app.get(workflow_routes::GATES, guarded(deps, list_gates));
     app.post("/api/workflow-runs/:runId/gates/:gateId/decide", guarded(deps, decide_gate));
 
@@ -739,7 +739,7 @@ async fn run_workflow(deps: Deps, request: Request, _reply: Reply) -> Result<Pay
     let id = request.param("id");
     deps.service.require(id)?;
     let body = object_body(&request)?;
-    // Who started the run is the daemon's word (spec 2026-11-10 §6.3): the request's principal, an in-chat agent's minted in-process, never a
+    // Who started the run is the daemon's word: the request's principal, an in-chat agent's minted in-process, never a
     // field a client can send (one is dropped).
     let caller = RunCaller { started_by: Some(started_by_of(request.get("principal"))) };
     Ok(Payload::json(&engine.run(id, run_request_of(&body)?, caller).await?))
@@ -911,7 +911,7 @@ async fn delete_temp_project(deps: Deps, request: Request, _reply: Reply) -> Res
     Ok(serde_json::json!({ "deleted": engine.delete_temp_project(run_id).await? }).into())
 }
 
-// report_step_result (spec 2026-11-10 §5.2)
+// report_step_result
 
 /// The calling chat is the request's agent principal (minted in-process by the catalog executor for an in-chat tool call), never a body
 /// field: any other caller (the GUI, a REST client, an external MCP client) is not a workflow step and is refused the same way.
@@ -931,7 +931,7 @@ async fn step_report(deps: Deps, request: Request, _reply: Reply) -> Result<Payl
     Ok(Payload::json(&engine.report_step_result(&thread_id, StepReportArgs::from(&body)).await?))
 }
 
-// Gates (spec 2026-11-10 §6, §8)
+// Gates
 
 async fn list_gates(deps: Deps, request: Request, _reply: Reply) -> Result<Payload> {
     let include_decided = flag_query(&request, "includeDecided");

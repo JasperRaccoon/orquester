@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/skill-dispatch.ts
 //!
-//! Claude adapter: `$skill` dispatch (spec §4.6.8).
+//! Claude adapter: `$skill` dispatch.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts`.
 //!

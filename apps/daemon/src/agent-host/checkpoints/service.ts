@@ -1,11 +1,11 @@
 /**
- * Checkpoints — the {@link CheckpointService} implementation (spec §5.4, §5.5).
+ * Checkpoints — the {@link CheckpointService} implementation.
  *
  * What this service does NOT do is as load-bearing as what it does: there is
- * no restore path at all. §5.5 reverts the conversation only, so nothing here
- * ever writes the working tree, the index, HEAD, a branch or the stash. The
- * one write is `update-ref` under `refs/orquester/checkpoints/**`, plus the
- * loose objects a capture's tree needs.
+ * no restore path at all. A rewind reverts the conversation only, so nothing
+ * here ever writes the working tree, the index, HEAD, a branch or the stash.
+ * The one write is `update-ref` under `refs/orquester/checkpoints/**`, plus
+ * the loose objects a capture's tree needs.
  *
  * Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/CheckpointReactor.ts,
  * apps/server/src/checkpointing/CheckpointDiffQuery.ts
@@ -31,7 +31,7 @@ import {
 /** At most this many checkpoint refs per thread; older ones prune oldest-first. */
 const CHECKPOINT_REF_LIMIT = 200;
 
-/** §5.4: diff output is capped at 10 MB. */
+/** Diff output is capped at 10 MB. */
 const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
 
 /** Derived state, dropped freely. Entry bound; the byte bound below is the real one. */
@@ -106,7 +106,7 @@ interface CheckpointServiceOptions extends GitRunnerOptions {
   /**
    * boxes: the git runner for a repository that is not on this machine (a box project's), by the
    * command's `cwd`; null (or absent) runs git here. A box's runner fails the step when the box
-   * cannot be reached, which reports as any capture failure does (§5.4).
+   * cannot be reached, which reports as any capture failure does.
    */
   runnerFor?: (cwd: string) => Promise<GitRunner | null>;
   clock?: Clock;
@@ -121,7 +121,7 @@ const COMPLETED_TURN_MEMORY = 64;
  * The turn count a caller named, when a ref can carry it (`turn/<n>` takes a
  * non-negative safe integer). Anything else counts as not named: the derived
  * counter still produces a checkpoint, because a bad number from a caller must
- * never cost the turn its checkpoint — nor throw into it (§5.4).
+ * never cost the turn its checkpoint — nor throw into it.
  */
 function namedTurnCount(value: number | undefined, minimum: number): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum
@@ -140,7 +140,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
   const localRunner = createGitRunner({
     gitEnv: options.gitEnv
   });
-  // boxes (spec 2026-10-19 §8.5): a box project's git runs in its box, and its refs live in the
+  // boxes: a box project's git runs in its box, and its refs live in the
   // box's repository. Picked per command by its `cwd`, so every step below is unchanged.
   const runnerFor = async (cwd: string): Promise<GitRunner> =>
     (options.runnerFor !== undefined ? await options.runnerFor(cwd).catch(() => null) : null) ?? localRunner;
@@ -258,9 +258,9 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
 
   /**
    * Delete refs and **prove it**. A swallowed failure here is not cosmetic:
-   * §5.5 would report a completed revert while `turn/<target+1…N>` still exist,
-   * and the next `captureTurnEnd` would then derive its turn count — and its
-   * baseline — from the branch the user just discarded.
+   * the rewind would report a completed revert while `turn/<target+1…N>` still
+   * exist, and the next `captureTurnEnd` would then derive its turn count — and
+   * its baseline — from the branch the user just discarded.
    *
    * Ref deletion is also the operation most exposed to `packed-refs.lock`
    * contention with a user's own git, which is exactly what the runner's
@@ -316,10 +316,10 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
   /**
    * The highest turn count the thread has, counting both the refs on disk and
    * the fold's rows (a placeholder has a turn count but no ref yet). Derived,
-   * never stored — a lost `meta.json` cannot desynchronise it (§5.4).
+   * never stored — a lost `meta.json` cannot desynchronise it.
    *
    * Only the fallback now: the host numbers checkpoints by turn ORDER and
-   * says so through `turnCount` (§5.5). This is what a caller that cannot name
+   * says so through `turnCount`. This is what a caller that cannot name
    * the turn gets.
    */
   const resolveCurrentTurnCount = (
@@ -410,7 +410,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
       return null;
     }
     // A turn a revert truncated no longer exists; its late capture would land
-    // a checkpoint above the revert target and undo the rewind (E2E #E8).
+    // a checkpoint above the revert target and undo the rewind.
     if (turnId !== null && truncatedTurns.get(threadId)?.has(turnId) === true) {
       return null;
     }
@@ -453,7 +453,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
         : checkpoints.find(
             (checkpoint) => checkpoint.turnId === turnId && checkpoint.status === "missing"
           );
-    // The turn's own ordinal when the host names it (§5.5): the numbers are
+    // The turn's own ordinal when the host names it: the numbers are
     // the turns', not a counter over whatever happened to be captured. Else a
     // placeholder is reused at its own turn count rather than incremented
     // past, or the turn the user sees would point at a ref nothing captured.
@@ -472,7 +472,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     const baselineCommit = await resolveCheckpointCommit(runner, cwd, fromRef).catch(() => null);
 
     // Stamped when the turn end was OBSERVED, deliberately not when the diff
-    // finished: §5.4 is explicit that a late diff never extends the turn's
+    // finished: the rule is that a late diff never extends the turn's
     // recorded duration. (The turn itself is settled by the fold from session
     // status; this event carries no turn timing at all.)
     const completedAt = clock.nowIso();
@@ -629,7 +629,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
 
   const pruneAbove: CheckpointService["pruneAbove"] = async (input) => {
     // A revert truncates the conversation, and a turn that was in flight when
-    // it happened is now a turn that no longer exists (E2E #E8: its late
+    // it happened is now a turn that no longer exists (its late
     // capture otherwise lands a `thread.turn-diff-completed` above the revert
     // target and visibly undoes the rewind in the head). Remember exactly
     // those ids — ids we positively know were started before the revert — and

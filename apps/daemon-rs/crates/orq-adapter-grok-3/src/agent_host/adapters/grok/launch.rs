@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/launch.ts
 //!
-//! Grok adapter: launch configuration (spec §3.2, §4.4, §4.5 Grok, §10). Ported from T3 Code (MIT):
+//! Grok adapter: launch configuration. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/acp/GrokAcpSupport.ts`.
 //!
 //! Everything that decides *how the child is started*: argv per runtime mode, the extra environment, the minimum-version gate, the model /
@@ -35,7 +35,7 @@ pub fn auto_approves_edits(mode: RuntimeMode) -> bool {
     matches!(mode, RuntimeMode::AutoAcceptEdits | RuntimeMode::Auto | RuntimeMode::FullAccess)
 }
 
-/// True where EVERY approval is answered by the adapter without a card (§4.3).
+/// True where EVERY approval is answered by the adapter without a card.
 pub fn auto_approves_everything(mode: RuntimeMode) -> bool {
     mode == RuntimeMode::FullAccess
 }
@@ -51,9 +51,9 @@ pub fn expects_approval_cards(mode: RuntimeMode) -> bool {
 ///
 /// - `GROK_OAUTH2_REFERRER` is T3's marker.
 /// - `GROK_ASK_USER_QUESTION=1` turns on the `ask_user_question` tool. It is off by default and **in every capture without this variable the
-///   model never called the tool** (observation 16), so the §7.5 question card would never appear on Grok. Opt-in per spawn, not a setting.
+///   model never called the tool** (observation 16), so the question card would never appear on Grok. Opt-in per spawn, not a setting.
 /// - `GROK_HOME` is NOT set here: `support/env.rs` binds the managed account home, and strips `XAI_API_KEY`, so a thread can never silently
-///   bill an identity the user did not select (§3.1).
+///   bill an identity the user did not select.
 pub const GROK_EXTRA_ENV: [(&str, &str); 2] = [("GROK_OAUTH2_REFERRER", "orquester"), ("GROK_ASK_USER_QUESTION", "1")];
 
 /// Where the CLI compacts, as a percentage of the model's window (Settings → Agent chat). Measured on 1.0.77: the variable is honoured, while
@@ -83,7 +83,7 @@ pub fn grok_auto_compact_range(context_window: i64) -> GrokAutoCompactRange {
     GrokAutoCompactRange { max_tokens: share(GROK_MAX_AUTO_COMPACT_PERCENT), default_tokens: share(GROK_DEFAULT_AUTO_COMPACT_PERCENT) }
 }
 
-/// The lowest CLI this adapter will start a session against (§3.2, §10). A CLI below it is **refused with the required version in the
+/// The lowest CLI this adapter will start a session against. A CLI below it is **refused with the required version in the
 /// message** rather than started and allowed to fail on the first unrecognised frame. 1.0.3 is the oldest build seen speaking this protocol.
 const MINIMUM_GROK_VERSION: &str = "1.0.3";
 /// The version the fixtures, and therefore the normaliser, were built against.
@@ -116,13 +116,13 @@ pub fn version_gate_message(version: Option<&str>) -> String {
     )
 }
 
-// Model + reasoning effort (§4.5 "Model switching uses the unstable `session/set_model` RPC")
+// Model + reasoning effort
 
 /// The product slug. It means "keep the session's current model" and is **never sent over the wire**: `13-errors-and-rpcs.ndjson` shows it
 /// coming back as a hard `-32602 "unknown model id"`, exactly like a typo.
 const GROK_PRODUCT_SLUG: &str = "grok-build";
 
-/// The descriptor id Grok's model options use. Carried as ACP `_meta`, not as a config option (§4.1).
+/// The descriptor id Grok's model options use. Carried as ACP `_meta`, not as a config option.
 pub const GROK_EFFORT_OPTION_ID: &str = "reasoningEffort";
 
 /// `session/set_model`'s `_meta`.
@@ -192,11 +192,11 @@ struct ManagedKey {
 }
 
 /// The config the adapter needs the CLI to see, as an **overlay it owns outright**, never a key written into a file somebody else's process
-/// owns (an account home's `config.toml` is a symlink to the user's global one on this host, R4 #4).
+/// owns (an account home's `config.toml` is a symlink to the user's global one on this host).
 ///
 /// - `[features] support_permission = true` (observation 5): with the stock configuration a file write under `--permission-mode default`
-///   produces **no `session/request_permission` at all**; the agent resolves the interaction itself and the approvals surface of §4.3
-///   silently never fires while the UI claims the thread is supervised.
+///   produces **no `session/request_permission` at all**; the agent resolves the interaction itself and the approvals surface silently
+///   never fires while the UI claims the thread is supervised.
 /// - `[cli] auto_update = false`: the stock home ships `true` and the binary replaced itself *mid-capture* (observation 26). `grok inspect
 ///   --json` reports the overlay as `sections: features` only, so the CLI appears to honour `[cli]` at user scope alone. It is emitted
 ///   anyway because it costs nothing; the adapter's real defence is reading `agentVersion` on every handshake.
@@ -213,7 +213,7 @@ const GROK_MANAGED_CONFIG: [ManagedKey; 2] = [
 /// The env var the CLI reads an additional config layer from.
 pub const GROK_CONFIG_PATH_ENV: &str = "GROK_CONFIG_PATH";
 
-/// boxes (spec 2026-10-19 §7): the box's Grok gets its login from `orq-agent token grok`, never a credential file. The command is written as
+/// boxes: the box's Grok gets its login from `orq-agent token grok`, never a credential file. The command is written as
 /// `[auth] auth_provider_command` into the overlay, as the spec prescribes, and ALSO set as this variable, because grok 1.0.46 keeps only
 /// `[features]` of a `GROK_CONFIG_PATH` overlay (measured 2026-10-20); its own config reference documents the variable as the same setting.
 /// The command runs through `sh -c` / `cmd /C`.

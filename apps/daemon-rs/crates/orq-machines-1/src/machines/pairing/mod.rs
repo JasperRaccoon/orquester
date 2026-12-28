@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/pairing/index.ts
 //!
-//! "Pair over SSH" (tailnet machines spec §4.2 items 1–5, §4.9, §4.10): the [`MachinePairingPort`] the machines registry calls from its owner-only
+//! "Pair over SSH": the [`MachinePairingPort`] the machines registry calls from its owner-only
 //! `pair-ssh` route.
 //!
 //! 1. **Where and as whom.** The machine's `~/.ssh/config` alias — the owner's, else the first literal `Host` in the daemon user's `~/.ssh/config` that
@@ -23,7 +23,7 @@
 //!    script goes over stdin to `WINDOWS_PAIRING_COMMAND` instead. It needs an administrator (elevated over SSH without a prompt, which is what
 //!    `sudo.passwordless` means there: `orq-agent` then runs as LocalSystem), installs the OrqAgent service and the desktop-session helper's logon task,
 //!    and probes the Windows Hypervisor Platform and the desktop session ([`probe`]). It prints ASCII only, so the console's code page can't garble what
-//!    is parsed here. No OOM protection on Windows (§4.9.3).
+//!    is parsed here. No OOM protection on Windows.
 //! 4. **Result.** `pairing` once the script succeeded; otherwise the record is removed and the failure classified ([`classify`]). The probe's findings
 //!    stay in [`MachinePairingPort::last_probe`] (in memory: the next pairing probes again).
 //!

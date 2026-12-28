@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/infra/backups.ts
 //!
-//! The write backups (spec §4.1). Before every write or delete the previous file (or the whole directory, for a directory delete) is copied
+//! The write backups. Before every write or delete the previous file (or the whole directory, for a directory delete) is copied
 //! to `<appdir>/daemon/agent-profile/backups/<agent>/<stamp>-<basename>`; each agent keeps a ring of its newest 50 entries. There is no UI
 //! for them: they are the owner's undo by hand, and the verify-failed rollback's source.
 //!
@@ -15,7 +15,7 @@ use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path;
 use std::rc::Rc;
 
-/// The ring size per agent (spec §4.1).
+/// The ring size per agent.
 const PROFILE_BACKUPS_KEEP: usize = 50;
 
 /// What the writers of `fs_write` need of a [`ProfileBackups`]. A trait because session profiles override `save` (TS `class NoBackups

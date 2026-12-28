@@ -1,6 +1,6 @@
 /**
- * Switching a chat's account while it is busy (spec
- * `docs/superpowers/specs/2026-11-14-per-task-stop-and-live-account-switch-design.md` §3–§4).
+ * Switching a chat's account while it is
+ * busy.
  *
  * The composer's account chip stays usable while the chat runs. After the user confirms the
  * warning modal, the client posts the ordinary account route with
@@ -23,7 +23,7 @@ export type ChatBusySwitchStep =
   | "continuing";
 
 /**
- * The goal a busy switch found on the chat (§4):
+ * The goal a busy switch found on the chat:
  * - `continuing`: a goal the provider continues by itself (`goals.continuesAcrossTurns`). Stop
  *   pauses it, and the switch ends with `/goal resume` instead of the continue message.
  * - `held`: a goal paused between turns for an Orquester update. Nothing is stopped, the hold

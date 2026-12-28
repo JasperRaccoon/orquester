@@ -1,7 +1,7 @@
 /**
  * Verified install of one release of a TypeScript 7 engine — tsc-rs
- * (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs) — from the npm registry
- * (spec §4.1–4.2), the removed `cliproxy-install.ts` pattern revived: every
+ * (pingdotgg/ts-rust) or tsrs (oxc-project/tsrs) — from the npm registry,
+ * the removed `cliproxy-install.ts` pattern revived: every
  * network access goes through injected deps so the tests install local
  * fixture tarballs. An {@link TsCheckerEngineSpec} names what differs.
  *

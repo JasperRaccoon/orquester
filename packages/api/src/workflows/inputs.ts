@@ -1,4 +1,4 @@
-// Automated workflows — typed manual-trigger inputs (spec 2026-11-10 §4). One module for the daemon
+// Automated workflows — typed manual-trigger inputs. One module for the daemon
 // (every run's input, a sub-workflow block's input), the editor (the Run now form, the inputs
 // editor) and the MCP (`run_workflow`'s errors): the declaration rules `validateWorkflow` reports,
 // and the check that turns a run's raw input into the validated, defaulted one.
@@ -6,7 +6,7 @@
 // The check applies defaults, refuses a missing required input, a wrong type, an enum value not
 // among its values and an unknown key, and coerces only a plain decimal numeral → its number
 // ("42", "-1.5") and "true"/"false" → booleans — agents often send every value as a string. Every
-// problem is returned at once, each naming the input and the fix. Agent outputs (§5.2) use the
+// problem is returned at once, each naming the input and the fix. Agent outputs use the
 // same coercion (`coerceTypedValue`).
 
 import type { WorkflowEdge, WorkflowInputDecl, WorkflowNode, WorkflowNodeOf } from "@orquester/config";
@@ -14,7 +14,7 @@ import type { WorkflowEdge, WorkflowInputDecl, WorkflowNode, WorkflowNodeOf } fr
 import type { TemplateReference } from "./expressions.ts";
 import { WORKFLOW_LIMITS, type WorkflowInputError, type WorkflowProblem } from "./types.ts";
 
-/** The type and allowed values of a typed value: an input (§4.1) or an agent output (§5.1). */
+/** The type and allowed values of a typed value: an input or an agent output. */
 export interface WorkflowTypedValueSpec {
   type: "string" | "number" | "boolean" | "enum" | "json";
   values?: readonly string[];
@@ -132,7 +132,7 @@ export function workflowRunInputs(
 
 export interface ValidateWorkflowInputOptions {
   /**
-   * False for a test run or "Test one block" (§7.5): defaults still apply, but a required input
+   * False for a test run or "Test one block": defaults still apply, but a required input
    * that is missing is not an error. Default true.
    */
   requireAll?: boolean;
@@ -149,7 +149,7 @@ export interface WorkflowInputCheck {
 const MAX_UNKNOWN_NAMED = 10;
 
 /**
- * A run's input against its trigger's declared inputs (§4.2). Without declarations the input
+ * A run's input against its trigger's declared inputs. Without declarations the input
  * passes through untouched. With them it must be an object (`null` / absent counts as `{}`).
  * `null` for an optional input counts as absent (its default applies); for a required one it is a
  * wrong type, like any other value that does not fit.
@@ -256,7 +256,7 @@ function defaultFits(decl: WorkflowInputDecl): boolean {
 }
 
 /**
- * A manual trigger's `inputs` against the rules the schema does not hold (§4.1): ≤ 30 inputs,
+ * A manual trigger's `inputs` against the rules the schema does not hold: ≤ 30 inputs,
  * unique names, an enum's 1–50 unique non-empty values, a default that fits, a description of at
  * most 300 characters, `multiline` only on text.
  */

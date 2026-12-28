@@ -1,4 +1,4 @@
-// Who controls a desktop's input (spec 2026-11-10 §3.1 R2.1–R2.2): the rules as pure functions.
+// Who controls a desktop's input: the rules as pure functions.
 // The automation service (`automation-service.ts`) holds each desktop's control — runtime only,
 // none after a daemon restart — and the timer that lets an agent's control lapse.
 

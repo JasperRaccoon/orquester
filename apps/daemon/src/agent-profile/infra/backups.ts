@@ -1,5 +1,5 @@
 /**
- * Agent profile — the write backups (spec §4.1). Before every write or delete
+ * Agent profile — the write backups. Before every write or delete
  * the previous file (or the whole directory, for a directory delete) is copied
  * to `<appdir>/daemon/agent-profile/backups/<agent>/<stamp>-<basename>`; each
  * agent keeps a ring of its newest 50 entries. There is no UI for them —
@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { assertSafeSegment } from "./names.ts";
 import { copyEntry, pathKind } from "./tree.ts";
 
-/** The ring size per agent (spec §4.1). */
+/** The ring size per agent. */
 const PROFILE_BACKUPS_KEEP = 50;
 
 interface ProfileBackupsOptions {

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/session-tools/index.ts
 //!
-//! Session tools, the host's half (design `2026-10-14-agent-visuals-and-session-tools-design.md` §1; unified MCP design 2026-10-15
-//! §9.4, §12.1, §14.1).
+//! Session tools, the host's
+//! half.
 //!
 //! One [`SessionToolsHost`] per host process, handed to every adapter as `AdapterContext.session_tools`. It advertises a PER-THREAD
 //! list: at every provider-session start the adapter asks [`SessionToolsHost::prepare`] (or [`issue_session_tools_grant`]), which
@@ -18,12 +18,12 @@
 //! with a FALLBACK keyed by (agent, account home, project): the thread's own last manifest for that key, else that key's last
 //! manifest of another thread, logged and surfaced on the thread as a warning (`on_warning`), never another home's denials (Codex
 //! refuses a thread whose config names a server it does not have). With neither, the denials are UNKNOWN and the session never
-//! launches without them (§12.1): the launch waits, bounded by [`DENIALS_WAIT_MS`] from its start, for a manifest (one the daemon
+//! launches without them: the launch waits, bounded by [`DENIALS_WAIT_MS`] from its start, for a manifest (one the daemon
 //! pushes for the thread through `apply_manifest`, which it sends to a thread it refused once its read succeeds, or one another
 //! launch of the same key reads) and otherwise fails with the retryable [`SessionToolsDenialsUnknownError`] (a "turn start failed"
 //! row; the next message retries).
 //!
-//! Per provider (§1.2):
+//! Per provider:
 //! - Claude: an in-process SDK server bound to the thread at launch (`adapters/claude/session_tools.rs`) → [`SessionToolsHost::call`].
 //! - Codex, Grok, OpenCode: [`SessionToolsHost::issue`] a credential per provider session; the provider reaches the loopback endpoint
 //!   (`endpoint.rs`) with it, and the adapter revokes it when the session ends.
@@ -115,7 +115,7 @@ pub struct PreparedSessionTools {
     pub names: IndexSet<String>,
     /// The "Orquester" instruction block; "" for none.
     pub instructions: String,
-    /// MCP server names to deny in this chat (§12.1), as its CLI's config names them.
+    /// MCP server names to deny in this chat, as its CLI's config names them.
     pub deny: Vec<String>,
     /// Equal for equal lists, instructions and denials: a session restarts only when it moved.
     pub key: String,
@@ -175,7 +175,7 @@ impl SessionToolsGrant {
 pub struct SessionToolsLaunchResult {
     /// Absent when no credential could be issued (the session runs without Orquester's tools).
     pub grant: Option<SessionToolsGrant>,
-    /// The thread's list and denials, present even without a grant (§12.1 never fails open).
+    /// The thread's list and denials, present even without a grant (it never fails open).
     pub prepared: Option<Rc<PreparedSessionTools>>,
     /// The inert endpoint for shadows, when the endpoint is up (Grok falls back to an unreachable one).
     pub denied_url: Option<String>,
@@ -1221,7 +1221,7 @@ pub trait SessionToolsGrantContext {
 
 /// An endpoint provider's way into its session: the context's service issues a grant, and a failure (the endpoint could not bind, the
 /// host is stopping) costs the session its TOOLS, logged, never its start, and never its DENIALS: the thread's list and denials are
-/// still read and handed back (§12.1 does not fail open). Denials that stay unknown ([`SessionToolsDenialsUnknownError`]) are the only
+/// still read and handed back (it does not fail open). Denials that stay unknown ([`SessionToolsDenialsUnknownError`]) are the only
 /// error: the session does not start. `prepared: None` without session tools.
 pub async fn issue_session_tools_grant(
     context: &dyn SessionToolsGrantContext,
@@ -1236,7 +1236,7 @@ pub async fn issue_session_tools_grant(
         }
         Err(error) => error,
     };
-    // Unknown denials refuse the session itself (§12.1), never only its tools.
+    // Unknown denials refuse the session itself, never only its tools.
     if is_session_tools_denials_unknown(&error) {
         return Err(error);
     }

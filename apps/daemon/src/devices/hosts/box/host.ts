@@ -1,5 +1,5 @@
 /**
- * One box device host (devices spec §6.3): a rented Mac (`kind: "box"`, box purpose `device-host`)
+ * One box device host: a rented Mac (`kind: "box"`, box purpose `device-host`)
  * or an owner's own Mac flagged for devices (`kind: "byo"`), running iOS simulators. Everything in
  * the box happens over its `BoxConnection` (exec, files, `forwardToHost`).
  *
@@ -183,7 +183,7 @@ export interface BoxDeviceHostDeps {
   fetch?: typeof fetch;
   /** What the machine's other device host holds now (an Apple Silicon Mac's Android emulators, `shared-load.ts`); absent: nothing else runs there. */
   siblingLoad?(): MachineDeviceLoad;
-  /** An own Mac: the stream gate for the viewer's direct routes (tailnet machines spec §4.5). */
+  /** An own Mac: the stream gate for the viewer's direct routes. */
   directGate?: DirectStreamGate;
 }
 

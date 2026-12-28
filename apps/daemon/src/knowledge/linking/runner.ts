@@ -1,5 +1,5 @@
 /**
- * Knowledge Graph linking — one myKG child (spec "Linking runs"; myKG 0.4.10 `cli.py`
+ * Knowledge Graph linking — one myKG child (myKG 0.4.10 `cli.py`
  * `extract_graph`).
  *
  * Invocations (cwd = the plugin's myKG dir, where `mykg_config.yaml` is found):

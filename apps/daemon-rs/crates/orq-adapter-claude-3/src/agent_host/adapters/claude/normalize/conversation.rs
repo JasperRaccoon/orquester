@@ -86,7 +86,7 @@ impl ClaudeNormalizer {
             let is_error = block.get("is_error") == Some(&Value::Bool(true));
 
             // A `run_in_background` Bash answers with a placeholder naming the file the CLI writes the command's output to. It is the only frame
-            // that carries that path while the command is still running, so the tail starts from here (§4.5).
+            // that carries that path while the command is still running, so the tail starts from here.
             if !workflow_agent {
                 self.note_background_shell_launch(&text);
             }
@@ -241,10 +241,10 @@ impl ClaudeNormalizer {
             }
             // A message the CLI wrote itself (a local command's output, an API error it phrased) never streams and never will, so it is complete
             // the moment it arrives. Parked for the `result` like a snapshot, it stayed invisible until the whole turn ended: for a `/goal`,
-            // until the whole goal run was over (goals §6.1.1).
+            // until the whole goal run was over.
             let complete = json::get_str(message, &["message", "model"]) == Some(SYNTHETIC_MODEL);
             events.extend(self.backfill_assistant_text_from_snapshot(message, complete));
-            // After its text: the row says what the CLI printed, the goal row what it means (goals §6.1.2).
+            // After its text: the row says what the CLI printed, the goal row what it means.
             events.extend(self.goal_command_events(message));
         }
 

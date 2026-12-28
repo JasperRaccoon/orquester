@@ -1,10 +1,10 @@
 /**
  * Claude adapter — where a CLI child keeps its config, sessions and
- * transcripts (spec §4.5 Claude).
+ * transcripts.
  *
  * One answer for every reader: the probe's cache key and the per-cwd skills
- * overlay (`index.ts`), and the goal transcript reader (`goal-transcript.ts`,
- * goals §6.1.4). Two spellings of it drifted once — one fell back to the
+ * overlay (`index.ts`), and the goal transcript reader (`goal-transcript.ts`).
+ * Two spellings of it drifted once — one fell back to the
  * env's `HOME`, the other to the host's — and a reader that disagrees with
  * the CLI about this directory reads nothing at all.
  */

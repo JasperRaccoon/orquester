@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/box/host.ts: one box device host (devices spec §6.3), a rented Mac (`kind: "box"`, box purpose
+//! Port of apps/daemon/src/devices/hosts/box/host.ts: one box device host, a rented Mac (`kind: "box"`, box purpose
 //! `device-host`) or an owner's own Mac flagged for devices (`kind: "byo"`), running iOS simulators. Everything in the box happens over
 //! its `BoxConnection` (exec, files, `forward_to_host`).
 //!
@@ -141,7 +141,7 @@ pub struct BoxDeviceHostDeps {
     /// What the machine's other device host holds now (an Apple Silicon Mac's Android emulators, `shared_load.rs`); absent: nothing
     /// else runs there.
     pub sibling_load: Option<Rc<dyn Fn() -> MachineDeviceLoad>>,
-    /// An own Mac: the stream gate for the viewer's direct routes (tailnet machines spec §4.5).
+    /// An own Mac: the stream gate for the viewer's direct routes.
     pub direct_gate: Option<Rc<DirectStreamGate>>,
 }
 

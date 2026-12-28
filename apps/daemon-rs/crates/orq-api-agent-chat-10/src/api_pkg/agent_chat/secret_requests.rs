@@ -1,7 +1,7 @@
 //! Port of packages/api/src/agent-chat/secret-requests.ts
 //!
-//! Secrets an agent asks the user for (`request_secret`, design `2026-10-14-agent-visuals-and-session-tools-design.md` §5
-//! "Secrets").
+//! Secrets an agent asks the user for
+//! (`request_secret`).
 //!
 //! Where the value goes. The user types it into a private card in the thread (`POST …/secret-requests/:requestId`,
 //! daemon-owned, never proxied to the agent host). The daemon keeps it in memory only, hands it to the ONE waiting

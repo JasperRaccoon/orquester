@@ -14,7 +14,7 @@ const RESPAWN_BACKOFF_MAX_MS: i64 = 60_000;
 /// Consecutive unreachable probes before the supervisor kills and respawns.
 ///
 /// One miss is not evidence of death: the probe has a 5 s timeout, and a host whose event loop is busy with a large cold fold or a
-/// big `readThread` answers nothing. Restarting on that takes down every live turn (§8: "Restarting the host interrupts live work"),
+/// big `readThread` answers nothing. Restarting on that takes down every live turn ("Restarting the host interrupts live work"),
 /// which is precisely what the drain rule exists to avoid. A supervised helper with no in-flight user work could restart on the first
 /// miss; the host cannot.
 const UNREACHABLE_PROBES_BEFORE_RESTART: i64 = 2;
@@ -34,7 +34,7 @@ const STARVED_HOST_PATIENCE_MS: i64 = 10 * 60_000;
 const FOREIGN_SOCKET: &str = "another process owns the agent host socket";
 
 impl AgentHostSupervisor {
-    /// Boot adoption: the five cases of §3.1, in order:
+    /// Boot adoption: the five cases, in order:
     ///   1. probe the socket with the token;
     ///   2. healthy and the same protocol version → adopt;
     ///   3. healthy but a version mismatch → adopt, then drain-restart;
@@ -72,9 +72,9 @@ impl AgentHostSupervisor {
         .detach();
     }
 
-    /// Host updates (spec 2026-11-01 P2.4 R29): a registry names the hosts a previous daemon left running; without one, the
+    /// Host updates: a registry names the hosts a previous daemon left running; without one, the
     /// single-host boot is unchanged. A registry that exists but cannot be read, or names hosts this daemon cannot parse, is completed
-    /// from the live hosts' own `/health` first; while a live host cannot be accounted for, nothing boots (I1) and this is tried again
+    /// from the live hosts' own `/health` first; while a live host cannot be accounted for, nothing boots and this is tried again
     /// on every health tick.
     async fn boot(&self) -> rt::Result<()> {
         let (mut registry, problem) = self.load_registry().await?;
@@ -107,7 +107,7 @@ impl AgentHostSupervisor {
         Ok(())
     }
 
-    /// The five §3.1 cases, for the primary's generation.
+    /// The five cases, for the primary's generation.
     pub(super) async fn boot_primary(&self) {
         let primary = self.primary_generation.get();
         let token = self.read_token(primary).await;
@@ -216,7 +216,7 @@ impl AgentHostSupervisor {
                 let previous = self.health.borrow().as_ref().map(|health| health.host_instance_id.clone());
                 self.adopt(&health);
                 if let Some(previous) = previous.filter(|previous| !previous.is_empty() && *previous != health.host_instance_id) {
-                    // §8: a restarted host is not a reconnect. Subscribers re-read.
+                    // A restarted host is not a reconnect. Subscribers re-read.
                     self.log(&format!("agent host instance changed {previous} -> {}", health.host_instance_id));
                 }
                 if self.is_stale(&health) {
@@ -289,18 +289,18 @@ impl AgentHostSupervisor {
         self.opts.adapters.load_per_cpu.as_ref().map(|load| load()).filter(|load| load.is_finite()).unwrap_or(0.0)
     }
 
-    /// The §6.3 `POST /api/agent-host/stop`: ask the host to write continuation markers and drain, then restart it. The new
+    /// The  `POST /api/agent-host/stop`: ask the host to write continuation markers and drain, then restart it. The new
     /// instance id, or `None` when the replacement never reached readiness. Queued at the call, awaited or not.
     ///
-    /// It never asks for an agent goals §5.7 hold: a manual stop restarts at once, and the host's `/stop` writes the §5.5 resume
+    /// It never asks for a hold: a manual stop restarts at once, and the host's `/stop` writes the resume
     /// marks that carry a continuing goal across it.
     ///
-    /// Host updates (spec 2026-11-01 P2.4 R30): with hosts retiring, it ends each of them at once, as the retirement cap would, and
+    /// Host updates: with hosts retiring, it ends each of them at once, as the retirement cap would, and
     /// restarts the primary only when it is stale or not healthy: first, so the threads it adopts land on the new one.
     pub fn restart_now(&self) -> Promise<rt::Result<Option<String>>> {
         let me = self.rc();
         self.transition(async move {
-            // A host that could not be stopped is tried again first; while one is, nothing restarts (I1).
+            // A host that could not be stopped is tried again first; while one is, nothing restarts.
             if !me.unstoppable.borrow().is_empty() {
                 me.retry_unstoppable(true).await;
             }
@@ -324,17 +324,17 @@ impl AgentHostSupervisor {
         })
     }
 
-    /// §3.3 + §8. Ask the old host to write every continuation marker and drain, then replace it and hold the prepared deadline on the
+    /// Ask the old host to write every continuation marker and drain, then replace it and hold the prepared deadline on the
     /// replacement.
     ///
-    /// *Differs from T3/§8:* T3 starts the replacement, waits for `prepared` and keeps the old version on failure. Both hosts would
+    /// *Differs from T3:* T3 starts the replacement, waits for `prepared` and keeps the old version on failure. Both hosts would
     /// have to bind the same socket path here, so a trial-then-commit handover is not expressible; the restart is instead **deferred
     /// until the host is drained** and a replacement that fails to reach readiness latches `error` and is retried with backoff, rather
     /// than silently half-applied.
     pub(super) async fn drain_and_restart(&self, stop_retired: bool) {
         self.clear_grace_timer();
         if let Some(reason) = self.unstoppable_reason() {
-            // I1: its replacement could not be started (`spawn_and_wait`), so the host is not stopped.
+            // Its replacement could not be started (`spawn_and_wait`), so the host is not stopped.
             self.error(&format!("agent host restart deferred: {reason}"));
             return;
         }
@@ -372,7 +372,7 @@ impl AgentHostSupervisor {
         self.resume_legacy_goal_sessions().await;
     }
 
-    /// Daemon shutdown. Under tmux the host is deliberately LEFT RUNNING (the point of §3.1), so this only stops supervising. The
+    /// Daemon shutdown. Under tmux the host is deliberately LEFT RUNNING (the point), so this only stops supervising. The
     /// no-tmux direct children are killed: they die with the daemon regardless.
     pub fn stop(&self) {
         self.halted.set(true);
@@ -383,7 +383,7 @@ impl AgentHostSupervisor {
             cancel();
         }
         if self.opts.adapters.tmux.is_none() {
-            // Every host is a direct child here (P2.2), retiring ones too.
+            // Every host is a direct child here, retiring ones too.
             for handle in self.direct_handles.take().into_values() {
                 handle.kill(None);
             }

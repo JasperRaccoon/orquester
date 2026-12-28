@@ -1,6 +1,6 @@
 /**
- * Agent host — bounded waits (spec §3.1 "Every step that waits on a child has
- * a deadline").
+ * Agent host — bounded
+ * waits.
  *
  * This is the one place the design deliberately departs from T3: its Codex
  * handshake is an unbounded await, unblocked only by the child exiting, which
@@ -102,8 +102,8 @@ function abortReason(signal: AbortSignal): unknown {
 }
 
 /**
- * The windows §3.1 and §4.5 state. Every adapter reads its deadlines from
- * here so a change is one edit, not four.
+ * The windows of every bounded wait. Every adapter reads its deadlines
+ * from here so a change is one edit, not four.
  */
 export const AGENT_HOST_DEADLINES = {
   /** Spawn to protocol handshake (`initialize`, or the server's ready line). */
@@ -119,14 +119,14 @@ export const AGENT_HOST_DEADLINES = {
   /** The whole fleet interrupt, however many children there are. */
   interruptAllMs: 10_000,
   /**
-   * Pausing a continuing goal before a Stop reaches the provider (goals §5.5,
-   * §6.2.4). Short on purpose: it is a courtesy in front of the interrupt,
+   * Pausing a continuing goal before a Stop reaches the provider.
+   * Short on purpose: it is a courtesy in front of the interrupt,
    * which must never wait on it.
    */
   goalPauseMs: 1_500,
   /**
    * The host's own `goalCommand {kind:"resume"}` of a goal it held for a
-   * deploy (goals §5.7) — when the hold's lease runs out, and after a
+   * deploy — when the hold's lease runs out, and after a
    * handover's session resume. Longer than the pause: right after a session
    * (re)start Codex first waits for its resume snapshot to settle (up to 2 s)
    * and then reads and sets the goal, all inside its own 10 s command window —
@@ -142,7 +142,7 @@ export const AGENT_HOST_DEADLINES = {
   authProbeMs: 10_000,
   /**
    * The ceiling for a provider snapshot that may have to **start a server
-   * before it can read anything** (E9).
+   * before it can read anything**.
    *
    * OpenCode's catalogue lives behind a per-project `opencode serve`, so a
    * first snapshot is two phases — spawn to readiness ({@link handshakeMs} +
@@ -158,12 +158,12 @@ export const AGENT_HOST_DEADLINES = {
 } as const;
 
 /**
- * Turn liveness watchdog windows (§3.1). Stated here and nowhere else. The
+ * Turn liveness watchdog windows. Stated here and nowhere else. The
  * deadline does not start until the protocol has produced observable progress
  * and is **paused entirely while an approval or user-input request is
  * pending** — a turn waiting on a human is not a stalled turn.
  *
- * `goalMs` (goals §5.2) is the window while the thread's goal is `active`: a
+ * `goalMs` is the window while the thread's goal is `active`: a
  * goal run can be silent far longer than one turn — Grok runs the whole goal
  * inside one prompt turn, and its verifier rounds go quiet for 10–20 minutes.
  * It never SHORTENS the other two; the watchdog takes the longer window.
@@ -175,7 +175,7 @@ export const TURN_LIVENESS_WINDOWS = {
 } as const;
 
 /**
- * Agent goals §5.7: how long a `POST /goals/hold` keeps continuing goals held.
+ * How long a `POST /goals/hold` keeps continuing goals held.
  * The daemon renews it on every drain re-evaluation — each settled turn, each
  * 15 s health tick — while a deploy waits, so eight missed ticks mean it has
  * stopped asking (the deploy was withdrawn, or a daemon with this host's own
@@ -184,7 +184,7 @@ export const TURN_LIVENESS_WINDOWS = {
 export const GOAL_HOLD_LEASE_MS = 120_000;
 
 /**
- * Agent goals §5.7: how long a held goal may sit idle — its own turn over,
+ * How long a held goal may sit idle — its own turn over,
  * paused — while OTHER work still keeps the deploy's drain waiting. The
  * daemon renews the lease on every blocked evaluation whatever blocks it, so
  * without this bound a goal held while goals were the last thing in the way
@@ -198,7 +198,7 @@ export const GOAL_HOLD_LEASE_MS = 120_000;
 export const GOAL_HOLD_IDLE_MS = 3 * 60_000;
 
 /**
- * Goals §4.7, §5.5: how long a goal the provider continues by itself (Codex)
+ * How long a goal the provider continues by itself (Codex)
  * still reads as CONTINUING with no turn running — after its last turn
  * settled, or after its session (re)started. Codex starts the next goal turn
  * at once at such an idle point; a continuation that has not started within

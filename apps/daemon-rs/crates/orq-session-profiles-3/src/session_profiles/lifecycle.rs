@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/lifecycle.ts
 //!
-//! Agent Profiles, the preparation lifecycle (spec §6.5): turns a profile into ready-to-launch prepared directories, one per KEY
+//! Agent Profiles, the preparation lifecycle: turns a profile into ready-to-launch prepared directories, one per KEY
 //! `(profile_id, agent, account_key)`, tracks their readiness and keeps them fresh. The per-agent preparers (`preparer.rs`) do the
 //! agent-specific work; this owns everything around them.
 //!
@@ -11,7 +11,7 @@
 //! Layout: a key's dir `session_profile_prepared_key_dir(…)` holds immutable VERSION dirs `session_profile_prepared_dir(…, version)` and the
 //! pointer `current.json` (`{"schema": 1, "version"}`) naming the current one. A version name (`v-<fingerprint>-<time>-<random>`) is never
 //! reused, and nothing modifies a version dir once it is published: for Codex and Grok it IS a running chat's config home, and OpenCode servers
-//! read it. Running chats keep the version they launched with; new launches get the current one (spec §5.6).
+//! read it. Running chats keep the version they launched with; new launches get the current one.
 //!
 //! Invariants:
 //! - **Atomic publish.** read_source, `resolve_for_agent`, a fresh 0700 dir under `session_profile_staging_dir`, `prepare`, `validate`,
@@ -337,7 +337,7 @@ impl SessionProfileLifecycle {
 
     /// The prepared dir of the profile's CURRENT revision for this agent (and account, for a `per_account` agent; `account_id` `None`/""/"system" =
     /// System). Waits for a preparation in flight; prepares now when missing or stale. Fails with a `SessionProfileError`:
-    /// `PROFILE_UNSUPPORTED_AGENT` (no preparer), `PROFILE_NOT_FOUND` (deleted profile: the launch falls back to Global with a notice, spec §5.6),
+    /// `PROFILE_UNSUPPORTED_AGENT` (no preparer), `PROFILE_NOT_FOUND` (deleted profile: the launch falls back to Global with a notice),
     /// `PROFILE_NOT_READY` (preparation failed, the account is gone, or the daemon is stopping; the message is the reason). Never a Global
     /// fallback.
     pub async fn ensure_ready(&self, profile_id: &str, agent: SessionProfileAgentId, account_id: Option<&str>) -> rt::Result<SessionProfileReady> {
@@ -378,7 +378,7 @@ impl SessionProfileLifecycle {
         })
     }
 
-    /// Forces a fresh preparation of one key (e.g. Codex's launcher found the prepared home's state DB missing, spec §6.2) in the background; the
+    /// Forces a fresh preparation of one key (e.g. Codex's launcher found the prepared home's state DB missing) in the background; the
     /// next `ensure_ready` waits for it.
     pub fn mark_stale(&self, profile_id: &str, agent: SessionProfileAgentId, account_id: Option<&str>) {
         let Some(preparer) = self.preparer_of(agent) else { return };

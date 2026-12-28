@@ -1,6 +1,6 @@
 /**
  * Agent isolation — runtime settings carried over from an agent's GLOBAL
- * config into a profile chat (spec §6.0).
+ * config into a profile chat.
  *
  * Each filter takes the agent's parsed global config and answers a deep copy
  * with the "item" sections removed: what reaches the model's context

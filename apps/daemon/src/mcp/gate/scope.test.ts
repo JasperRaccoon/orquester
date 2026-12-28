@@ -1,7 +1,7 @@
 /**
- * The gate's facts (unified MCP design 2026-10-15 §5.1, §5.4, §13 c): target classes, path
- * classification against a real directory tree (symlinks included), own children, the
- * workflow-owned lineage walk.
+ * The gate's facts: target classes, path classification
+ * against a real directory tree (symlinks included),
+ * own children, the workflow-owned lineage walk.
  */
 
 import assert from "node:assert/strict";
@@ -78,7 +78,7 @@ test("paths: a file beside the projects is no project — workspace level, root 
   assert.equal(project.kind === "project" && project.project.canonical, join(ws, "acme/api"));
   const file = await classifyPath(api, "README.md", cwd);
   assert.equal(file.kind === "project" && `${file.project.workspace}/${file.project.name}`, "acme/api");
-  // The gate denies the workspace-level file for a chat caller (S6).
+  // The gate denies the workspace-level file for a chat caller.
   const facts = await gateFacts(api, caller({ projectPath: cwd, workspace: "acme", cwd }), claim({ paths: [join(ws, "acme/notes.txt")] }));
   assert.deepEqual(facts.deniedPaths, [join(ws, "acme/notes.txt")]);
 });

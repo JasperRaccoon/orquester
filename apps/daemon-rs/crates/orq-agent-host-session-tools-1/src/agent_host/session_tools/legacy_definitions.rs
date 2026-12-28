@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/session-tools/legacy-definitions.ts
 //!
-//! The FROZEN legacy definitions of the in-chat `orquester` server (unified MCP design 2026-10-15 §14.1): the 16 session tools
+//! The FROZEN legacy definitions of the in-chat `orquester` server: the 16 session tools
 //! a daemon from before the unified catalog runs handlers for, exactly as that server listed them (`tools/list`: names, titles,
 //! descriptions, JSON input schemas, annotations), and its instruction block. No handlers: a NEW host advertises these when the
 //! daemon has no manifest route (an OLD daemon answers its route-miss 404), so the old daemon's own handlers match every name

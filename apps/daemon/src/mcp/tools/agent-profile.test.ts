@@ -1,9 +1,9 @@
 /**
- * The agent-profile family (unified MCP design 2026-10-15 §4 rows 38–39, §4.1, §7): the ported
- * external tests (now `get_agent_profile` / `edit_agent_profile`, run through the executor as an
- * external caller: full trust, no card) and the chat cases — batch validation before the card,
- * secret values only from the card, flagged values, daemon-pointing warnings, preview completeness
- * per item kind, pins and `PREVIEW_STALE`.
+ * The agent-profile family: the ported external tests (now `get_agent_profile`
+ * / `edit_agent_profile`, run through the executor as an external caller: full
+ * trust, no card) and the chat cases — batch validation before the card,
+ * secret values only from the card, flagged values, daemon-pointing warnings,
+ * preview completeness per item kind, pins and `PREVIEW_STALE`.
  */
 
 import { test } from "node:test";

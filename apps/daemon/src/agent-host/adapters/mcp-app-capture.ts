@@ -1,5 +1,5 @@
 /**
- * MCP Apps — the capture both exposing adapters share (spec 2026-10-14 §3).
+ * MCP Apps — the capture both exposing adapters share.
  *
  * When a provider reports a completed MCP tool call whose tool names a `ui://`
  * resource, the adapter reads the resource through the provider's own MCP

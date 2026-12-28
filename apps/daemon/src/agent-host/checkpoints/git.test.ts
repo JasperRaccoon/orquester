@@ -212,7 +212,7 @@ test("stdin reaches the child byte for byte", async (t) => {
   assert.equal(result.stdout, Buffer.from(payload, "utf8").toString("hex"));
 });
 
-test("R5 #13: a streaming scanner is never replayed by the retry", async (t) => {
+test("a streaming scanner is never replayed by the retry", async (t) => {
   const { dir, script } = await fakeGit(t);
   const runner = runnerFor(script);
   const counter = join(dir, "attempts-scanner");
@@ -234,7 +234,7 @@ test("R5 #13: a streaming scanner is never replayed by the retry", async (t) => 
   assert.equal(chunks.join(""), "record\0", "the scanner receives one real record, never a replay");
 });
 
-test("Q1 #44: an already-aborted signal never spawns a process", async (t) => {
+test("an already-aborted signal never spawns a process", async (t) => {
   const { dir, script } = await fakeGit(t);
   const trace = join(dir, "aborted-trace.log");
   const runner = runnerFor(script);
@@ -253,7 +253,7 @@ test("Q1 #44: an already-aborted signal never spawns a process", async (t) => {
   await assert.rejects(readFile(trace, "utf8"), /ENOENT/, "nothing ever ran");
 });
 
-test("Q1 #44: an abort mid-run kills the child and reports the abort", async (t) => {
+test("an abort mid-run kills the child and reports the abort", async (t) => {
   const { script } = await fakeGit(t);
   const runner = runnerFor(script);
   const controller = new AbortController();

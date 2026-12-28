@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// One read of the transcript's new rows, walked chunk by chunk (goals §6.1.4). What the walk judges by is taken when it is asked for: the turn
+/// One read of the transcript's new rows, walked chunk by chunk. What the walk judges by is taken when it is asked for: the turn
 /// that ended, whether background work was live then, and the goal epoch.
 #[derive(Clone, Debug)]
 pub(super) struct TranscriptWalk {

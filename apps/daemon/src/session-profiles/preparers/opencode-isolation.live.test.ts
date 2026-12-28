@@ -1,6 +1,6 @@
 /**
- * Agent Profiles — OpenCode isolation against the REAL CLI, with no model call and no login
- * (spec 2026-10-18 §6.4, §8). OPT-IN: runs only with `ORQUESTER_OPENCODE_LIVE=1` (it spawns the
+ * Agent Profiles — OpenCode isolation against the REAL CLI, with no model call and no login.
+ * OPT-IN: runs only with `ORQUESTER_OPENCODE_LIVE=1` (it spawns the
  * installed `opencode`; `ORQUESTER_OPENCODE_BIN` overrides the binary, else `opencode` on PATH).
  * Each `opencode debug …` takes a minute or more (OpenCode installs its plugin dependency into
  * every config dir first; the registry is pointed at a closed port so it fails fast and offline).

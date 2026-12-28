@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/http-routes.test.ts
 //!
-//! Route-level coverage for /api/desktops (desktop spec §7.1): the real `create_server` with a stubbed desktops service, so the sandbox,
+//! Route-level coverage for /api/desktops: the real `create_server` with a stubbed desktops service, so the sandbox,
 //! validation and error mapping are the daemon's own.
 use crate::support::{LOCAL, REMOTE, call, q, resolved, send, server};
 use async_trait::async_trait;

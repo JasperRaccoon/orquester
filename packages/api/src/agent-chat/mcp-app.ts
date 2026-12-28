@@ -1,6 +1,6 @@
 /**
  * MCP Apps (https://github.com/modelcontextprotocol/ext-apps, spec
- * 2026-01-26; spec 2026-10-14 §3): an MCP tool can name a `ui://` HTML
+ * 2026-01-26): an MCP tool can name a `ui://` HTML
  * resource that hosts render as an interactive view of its result. The
  * adapter whose provider exposes that resource (Codex, Grok — see the spec's
  * appendix for the evidence) snapshots it when the call completes, stores it
@@ -30,7 +30,7 @@ export const MCP_APP_RESOURCE_SCHEME = "ui://";
 const MCP_APP_MIN_HEIGHT = 80;
 export const MCP_APP_DEFAULT_HEIGHT = 320;
 export const MCP_APP_MAX_HEIGHT = 2000;
-/** Largest app document a thread stores (spec §3: ≤ 5 MiB). */
+/** Largest app document a thread stores (≤ 5 MiB). */
 export const MCP_APP_MAX_HTML_BYTES = 5 * 1024 * 1024;
 /** Largest context one app may keep for the agent's next turn, in UTF-8 bytes. */
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;

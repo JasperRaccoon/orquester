@@ -1,5 +1,5 @@
 /**
- * "Run in box" for the agents' own MCP servers (Agent config, Global; spec 2026-10-19 §8.4):
+ * "Run in box" for the agents' own MCP servers (Agent config, Global):
  * `boxRoutes.mcpRunInBox`. The servers are the ones Agent config lists for Claude, Codex and Grok
  * (their config files stay the only source of truth); the switch lives in `box-mcp.json`
  * (`packages/config` box-mcp.ts), which the agent host reads at every box chat launch. A server

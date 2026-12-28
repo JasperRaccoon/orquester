@@ -1,5 +1,5 @@
 /**
- * Grok's `config.toml` — comment-preserving edits (spec §4.1 `toml-patch.ts`).
+ * Grok's `config.toml` — comment-preserving edits (`toml-patch.ts`).
  *
  * Grok's own CLI rewrites the whole file when it writes (`grok mcp disable`,
  * `grok plugin disable`, … drop every comment and turn inline tables into

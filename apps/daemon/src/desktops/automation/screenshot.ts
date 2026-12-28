@@ -1,5 +1,5 @@
 /**
- * A desktop capture as the image an agent gets (spec 2026-11-10 R1.8): the raw pixels from
+ * A desktop capture as the image an agent gets: the raw pixels from
  * `DesktopAutomation.capture()` are converted to RGB (`./pixels.ts`; their buffer is transferred
  * to the worker, so the capture's `pixels` is empty afterwards), scaled down (area average) so its
  * long edge is at most `maxSize`, then sent as PNG when its base64 fits the MCP image cap

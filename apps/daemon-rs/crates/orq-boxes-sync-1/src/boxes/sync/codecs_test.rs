@@ -215,7 +215,7 @@ fn claude_json_maps_project_keys_to_windows_box_paths() {
     assert_eq!(approved["projects"]["/w/p"], json!({ "hasTrustDialogAccepted": true, "allowedTools": ["Bash"] }));
 }
 
-/// S4: a blanked secret is never restored next to a target the box changed
+/// a blanked secret is never restored next to a target the box changed
 #[test]
 fn a_blanked_secret_is_never_restored_next_to_a_changed_target() {
     let codec = sync_codec(SyncCodecId::McpJson);
@@ -279,7 +279,7 @@ fn changed(codec: SyncCodecId, agent: SyncAgent, rel: &str, host: &Bytes, r#box:
     codec.executable_keys_changed(host_view.as_ref(), Some(&box_view), &executable_config_keys(agent, rel)).unwrap()
 }
 
-/// S6: nested process-starting and credential-routing keys make a change executable
+/// nested process-starting and credential-routing keys make a change executable
 #[test]
 fn nested_process_starting_and_credential_routing_keys_are_executable() {
     use SyncAgent::{Claude, Codex, Grok, Opencode};

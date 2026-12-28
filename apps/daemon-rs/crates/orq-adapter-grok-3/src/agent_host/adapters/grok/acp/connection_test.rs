@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/connection.test.ts
 //!
-//! The ACP handshake's auth-method choice (R4 #2). The rule is a security one: on a home with no `auth.json` the agent advertises ONLY `grok.com`
+//! The ACP handshake's auth-method choice. The rule is a security one: on a home with no `auth.json` the agent advertises ONLY `grok.com`
 //! ("Sign in with Grok") and names no default, so "the first advertised method" was a rule for starting an interactive browser login on a
 //! headless stdio session nobody can see.
 use super::*;

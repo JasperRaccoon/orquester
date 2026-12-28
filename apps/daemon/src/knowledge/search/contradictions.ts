@@ -1,6 +1,6 @@
 /**
- * Entries that disagree (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md,
- * "Contradictions"), read by similar entries, the similarity graph and insights:
+ * Entries that disagree, read by similar entries,
+ * the similarity graph and insights:
  *
  * - `graph`: a concept of A `contradicts` a concept of B in the concept graph (either direction,
  *   after merges), A ≠ B, both visible, the edge itself visible; note = the edge's `context`;

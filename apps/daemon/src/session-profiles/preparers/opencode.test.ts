@@ -269,7 +269,7 @@ describe("OpenCode preparer", () => {
     const config = JSON.parse(await readFile(join(f.preparedDir, "opencode", "opencode.json"), "utf8")) as Record<string, unknown>;
     assert.deepEqual(config, {
       $schema: "https://opencode.ai/config.json",
-      // §6.0: the runtime settings of every Global file, merged as OpenCode merges them…
+      // the runtime settings of every Global file, merged as OpenCode merges them…
       model: "anthropic/claude-sonnet-4",
       provider: { acme: { options: { apiKey: `{file:${join(f.globalDir, "acme.key")}}`, other: "{file:~/k}" } } },
       theme: "dark",

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/devices/hosts/box/win32-remote.ts: what a Windows Android device host runs and decides on its machine
-//! (constants and pure functions; the host is `win32_android_host.rs`, the executor `win32_executor.rs`). Tailnet machines spec
-//! §4.4 item 3: the owner's own Windows machine (a mini PC with a Radeon iGPU) hosts Android emulators accelerated by the Windows
+//! (constants and pure functions; the host is `win32_android_host.rs`, the executor `win32_executor.rs`).
+//! The owner's own Windows machine (a mini PC with a Radeon iGPU) hosts Android emulators accelerated by the Windows
 //! Hypervisor Platform (WHPX).
 //!
 //! - **Toolchain:** pinned Windows archives (official URLs, SHA-256 checked there before use) of Node, a Temurin JRE (no installer,

@@ -1,5 +1,5 @@
 /**
- * Codex adapter — MCP Apps (spec 2026-10-14 §3), against the scripted mock
+ * Codex adapter — MCP Apps, against the scripted mock
  * peer: the extension declared at `initialize`, a completed call's `ui://`
  * resource captured through `mcpServer/resource/read` and written on the
  * call's row, the frames after it held in order, a capture that fails or is
@@ -244,7 +244,7 @@ describe("codex — MCP Apps", () => {
     >;
     const data = completed.payload.data as Record<string, unknown>;
     assert.equal("mcpApp" in data, false);
-    // Task 1's rule stands: the session tool's result carries its reference.
+    // The rule stands: the session tool's result carries its reference.
     assert.deepEqual((data.result as { structuredContent?: unknown }).structuredContent, reference);
   });
 

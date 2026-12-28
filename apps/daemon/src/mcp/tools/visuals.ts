@@ -1,11 +1,11 @@
 /**
- * Catalog family `visuals` (unified MCP design 2026-10-15 §4 rows 42–43): `html_preview` and
- * `html_render`, chat-only, in the `core` group. Ported from the session toolkit
- * `session-tools/html/` (design 2026-10-14 §2.1; itself ported from T3 Code, MIT) with behaviour
- * unchanged and the descriptions trimmed to the §9.5 targets: the page rules are stated once (in
- * `html_render`) and the theme tokens compacted to one line of names. And `show_image` (images in chats, design
- * 2026-11-10 §9.3): image files the agent points at, copied into the chat and shown as an inline image row
- * (`imageRef`), resolved by `../chat-images.ts`.
+ * Catalog family `visuals`: `html_preview` and `html_render`, chat-only, in the
+ * `core` group. Ported from the session toolkit `session-tools/html/` (itself
+ * ported from T3 Code, MIT) with behaviour unchanged and the descriptions
+ * trimmed to the targets: the page rules are stated once (in `html_render`) and
+ * the theme tokens compacted to one line of names. And `show_image` (images in
+ * chats): image files the agent points at, copied into the chat and shown as an
+ * inline image row (`imageRef`), resolved by `../chat-images.ts`.
  *
  * The agent host loads this module statically (the catalog), so it reaches the daemon only through
  * `ctx.api`: the preview browser, the page store and the image inlining all run in the daemon
@@ -41,10 +41,10 @@ import { imageResult } from "../../session-tools/results.ts";
 
 export const HTML_PREVIEW_TOOL_NAME = "html_preview";
 
-/** What `show_image` tells the agent once the images are shown (design 2026-11-10 §9.3). */
+/** What `show_image` tells the agent once the images are shown. */
 const IMAGE_SHOWN_MESSAGE = "Shown to the user above your reply: don't describe what they can now see.";
 
-/** What `html_render` tells the agent once the page is shown (design 2026-10-14 §2.1). */
+/** What `html_render` tells the agent once the page is shown. */
 const HTML_RENDER_SHOWN_MESSAGE =
   "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.";
 
@@ -140,7 +140,7 @@ export const visualsFamily: readonly AnyOrquesterTool[] = [
     audiences: ["chat"],
     toolset: "core",
     tier: "act",
-    // Showing a visual is how a plan is explained, too (§4 row 43).
+    // Showing a visual is how a plan is explained, too.
     planSafe: true,
     scope: async (_args, ctx) => ownThread(ctx.caller, true),
     // Read-only in the MCP sense: it shows a page in the caller's own chat and touches no workspace.

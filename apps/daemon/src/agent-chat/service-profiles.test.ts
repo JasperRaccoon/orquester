@@ -1,9 +1,9 @@
 /**
- * Agent Profiles' launch plumbing on the daemon side (spec 2026-10-18 §5.3, §5.5, §5.6, §6.5,
- * §7): create, fork, its reconcile, the account switch and the profile switch all resolve the
- * profile (a fake lifecycle + contributor), apply the contribution over the account's launch,
- * send `profile` to the host and persist `profileId` on the tab; the refresh the host asks before
- * every session start; the leases read; the capability refusal; the unattended fail-fast.
+ * Agent Profiles' launch plumbing on the daemon side: create, fork, its reconcile, the account
+ * switch and the profile switch all resolve the profile (a fake lifecycle + contributor), apply
+ * the contribution over the account's launch, send `profile` to the host and persist `profileId`
+ * on the tab; the refresh the host asks before every session start; the leases read; the
+ * capability refusal; the unattended fail-fast.
  */
 
 import { strict as assert } from "node:assert";

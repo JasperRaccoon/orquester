@@ -1,5 +1,5 @@
 /**
- * Goals §5.7 — the other half of a legacy handover.
+ * the other half of a legacy handover.
  *
  * A host from before the goal hold cannot pause a goal, so the daemon stopped
  * a Codex goal thread's session at a turn boundary to let the deploy go ahead,
@@ -21,7 +21,7 @@ import { legacyGoalTurnOf } from "../../agent-chat/supervisor.ts";
 import type { GoalCommandResult } from "../adapter.ts";
 import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
 
-/** Codex's capability (goals §4.5). */
+/** Codex's capability. */
 const HOST_GOALS: AdapterGoalSupport = {
   command: "host",
   actions: ["pause", "resume", "clear"],
@@ -73,7 +73,7 @@ const providerCalls = (host: TestHost): string[] =>
     .map((call) => call.kind)
     .filter((kind) => kind === "startSession" || kind === "sendTurn" || kind === "goalCommand");
 
-describe("goals §5.7 — the next host resumes the goal sessions a legacy handover stopped", () => {
+describe("the next host resumes the goal sessions a legacy handover stopped", () => {
   it("resumes each session without a turn, after the gate, and clears the mark", async () => {
     const first = await stoppedGoalThread();
     const next = codexHost({ from: first, openGate: false });
@@ -119,7 +119,7 @@ describe("goals §5.7 — the next host resumes the goal sessions a legacy hando
   });
 });
 
-describe("goals §5.7 — the daemon's reading of a legacy host's snapshot, against a real one", () => {
+describe("the daemon's reading of a legacy host's snapshot, against a real one", () => {
   let eventSeq = 0;
   /** The provider moved the thread's session — a turn started by itself, or one settling. */
   async function sessionSet(host: TestHost, threadId: string, activeTurnId: string | null): Promise<void> {

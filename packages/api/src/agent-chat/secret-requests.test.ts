@@ -1,6 +1,6 @@
 /**
- * `request_secret` results without their value (design 2026-10-14 §5
- * "Secrets"): the structural strip, wherever a provider keeps the result.
+ * `request_secret` results without their value:
+ * the structural strip, wherever a provider keeps the result.
  */
 
 import assert from "node:assert/strict";

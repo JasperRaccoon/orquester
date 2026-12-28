@@ -1,7 +1,7 @@
 /**
- * The Orquester tool contract (unified MCP design 2026-10-15 §3.2): every tool is defined once,
- * declares its audiences, chat tier, toolset (a grouping tag) and scope claim, and is run only by the executor
- * (`../executor.ts`) — for the external `/mcp` server and the in-chat `orquester` server alike.
+ * The Orquester tool contract: every tool is defined once, declares its audiences, chat tier, toolset (a
+ * grouping tag) and scope claim, and is run only by the executor (`../executor.ts`) — for the external `/mcp`
+ * server and the in-chat `orquester` server alike.
  *
  * Types and the identity helper only. This module is reachable from `catalog/index.ts`, which the
  * agent host loads statically: it imports types alone (never a daemon service).
@@ -25,7 +25,7 @@ export type { AdminFamily, ApprovalFamily, ApprovalKind, SpendFamily, ToolsetId 
 /** Who a tool is advertised to: external MCP clients, in-chat agents, or both. */
 export type Audience = "external" | "chat";
 
-/** A tool's chat tier (§6). External callers are full trust. */
+/** A tool's chat tier. External callers are full trust. */
 export type Tier = ToolTier;
 
 // ---------------------------------------------------------------------------
@@ -63,9 +63,9 @@ export type ToolCaller =
       runtimeMode: RuntimeMode;
       /** Its running turn is in plan mode. */
       planning: boolean;
-      /** Its session record, or any lineage ancestor's, is owned by a workflow (§5.4). */
+      /** Its session record, or any lineage ancestor's, is owned by a workflow. */
       workflowOwned: boolean;
-      /** The running turn's `causedBy` (§8.4) as `{id: exchangeId, hop}`, or null for a user-authored turn. */
+      /** The running turn's `causedBy` as `{id: exchangeId, hop}`, or null for a user-authored turn. */
       exchange: { id: string; hop: number } | null;
       /** Resolves true once the call's result reached the host; false when dropped. */
       delivered?: Promise<boolean>;
@@ -74,12 +74,12 @@ export type ToolCaller =
 export type ThreadCaller = Extract<ToolCaller, { kind: "thread" }>;
 
 // ---------------------------------------------------------------------------
-// Scope (§5)
+// Scope
 // ---------------------------------------------------------------------------
 
 /** What a call reads or changes, as the gate judges it. Computed by `tool.scope` from the arguments. */
 export interface ScopeClaim {
-  /** Canonical project paths read or changed (workflows: the whole union, §4.1). */
+  /** Canonical project paths read or changed (workflows: the whole union). */
   projects: string[];
   /** A workflow temp project not created yet, by workspace. */
   pendingProjects?: { workspace: string }[];
@@ -93,7 +93,7 @@ export interface ScopeClaim {
   /**
    * Workspace-level targets: data a workspace owns outside any of its projects (its own todo lists),
    * by workspace name. The gate classifies each against the caller's workspace — its own, or another
-   * (S13: below Full access a card, never a refusal; an Act in another workspace is always a card) —
+   * (below Full access a card, never a refusal; an Act in another workspace is always a card) —
    * and such a target is outside the caller's project, so an Admin call reaching one is never granted.
    *
    * ONLY for user-visible, undoable data — by analogy with the matrix's Global row (in its own
@@ -104,7 +104,7 @@ export interface ScopeClaim {
   workspaces?: string[];
   /** Sessions read or acted on. */
   sessions: string[];
-  /** The read class (§5.2): `metadata` (lists, status, settings, …) or `content` (transcripts, files, diffs, …). */
+  /** The read class: `metadata` (lists, status, settings, …) or `content` (transcripts, files, diffs, …). */
   reads: "none" | "metadata" | "content";
   /** Changes Orquester state (plan mode refuses a data-changing Act). */
   writes: boolean;
@@ -114,7 +114,7 @@ export interface ScopeClaim {
   ownChildrenOnly?: string;
   /** What the call does when it targets the caller itself. */
   self?: "allow" | "refuse" | "title-only";
-  /** Filesystem paths the call reads or uses as cwd: each must lie inside a project (§5.1). */
+  /** Filesystem paths the call reads or uses as cwd: each must lie inside a project. */
   paths?: string[];
   /**
    * What only `scope`'s own lookup can tell about THIS call (a stored record's state — e.g. whether a
@@ -128,7 +128,7 @@ export interface ScopeClaim {
 export type ScopeContext = Pick<CallContext, "api" | "signal" | "now" | "caller">;
 
 // ---------------------------------------------------------------------------
-// Approvals (§7) — the port is implemented in `agent-tools/approval-port.ts`
+// Approvals — the port is implemented in `agent-tools/approval-port.ts`
 // ---------------------------------------------------------------------------
 
 export type GrantQuery = AgentToolGrantQuery;
@@ -145,12 +145,12 @@ export interface ApprovalPreview {
   family?: AdminFamily;
   /** The scope badge text ("Global — every Claude Code chat"). */
   scopeLabel: string;
-  /** The WHOLE preview (§7.1, MUST 5). Over `TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES` → `PREVIEW_TOO_LARGE`. */
+  /** The WHOLE preview. Over `TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES` → `PREVIEW_TOO_LARGE`. */
   sections: ApprovalPreviewSection[];
   /** Masked inputs the card asks for (`{ask: true}` values, workflow secrets). */
   secretFields?: { key: string; label: string }[];
   /**
-   * Everything the preview read, frozen: `name -> revision | sha256 | commit` (§7.2). `run`
+   * Everything the preview read, frozen: `name -> revision | sha256 | commit`. `run`
    * re-verifies each immediately before writing and refuses `PREVIEW_STALE` on any mismatch.
    */
   pins?: Record<string, string>;
@@ -160,7 +160,7 @@ export interface ApprovalPreview {
   workflowReferencedPrompt?: boolean;
   /**
    * `workflows` family: the OTHER workflows the call runs or wires in (sub-workflows, recursively).
-   * A grant covers the call only when the same grant also covers each of them (§7.6: a grant covers
+   * A grant covers the call only when the same grant also covers each of them (a grant covers
    * only workflows created or approved in that chat). A grant the user CHOOSES on such a card
    * (`grantChosen`) is made for the workflow AND these, so the card must name each of them.
    */
@@ -239,7 +239,7 @@ export type ApprovalOutcome =
       grantChosen?: ToolApprovalGrantScope;
       /**
        * With `grantChosen`, from the real port: the grant is NOT recorded yet. The executor calls this
-       * once the post-card gate re-run passed (§13), so a call refused there leaves no grant behind.
+       * once the post-card gate re-run passed, so a call refused there leaves no grant behind.
        * Resolves the recorded grant (its id may differ from `grantId` when an equal grant appeared
        * meanwhile), or null when none could be (the caller left Full access, the store is read-only):
        * the call then proceeds as approved once. Absent: the grant (if any) is already recorded.
@@ -288,21 +288,21 @@ export interface CallContext {
    */
   scope?: ScopeClaim;
   turn: {
-    /** The interaction mode of a turn this call causes (plan carries on, §5.3). */
+    /** The interaction mode of a turn this call causes (plan carries on). */
     interactionMode: InteractionMode;
     /**
-     * The text with its provenance header (v2, §8.2) for a turn this call causes. `senderReachable:
+     * The text with its provenance header (v2) for a turn this call causes. `senderReachable:
      * false` (with `replyMode: "none"`): the receiver may not message the caller back, and is told so.
      */
     provenance(origin: ThreadMessageOrigin, text: string, replyMode: ThreadReplyMode, opts?: { senderReachable?: boolean }): string;
-    /** The `causedBy` of a turn this call causes (§8.4); absent for external callers' turns. */
+    /** The `causedBy` of a turn this call causes; absent for external callers' turns. */
     causedBy?: CausedBy;
   };
   /** `request_secret`'s port; absent where none is wired (tests). */
   secretRequests?: SessionSecretRequests;
   /**
    * Set when an OLD agent host called a legacy chat name that the daemon aliases onto this tool
-   * (`session-tools/legacy-aliases.ts`, spec §14.1) and the alias keeps the old semantics a mapped
+   * (`session-tools/legacy-aliases.ts`) and the alias keeps the old semantics a mapped
    * argument cannot say: `thread_send` with `wait` — `send_message` `reply: "wait"` WITHOUT the
    * queue rule's notify conversion (a timeout returns, nothing is delivered later). The tool's own
    * name is unchanged; only the semantics the legacy caller was promised differ.
@@ -337,7 +337,7 @@ export interface ToolAnnotations {
 export type ToolResultKind = "json" | "text" | "image";
 
 export interface OrquesterTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
-  /** `^[a-z][a-z0-9_]{0,47}$`; external names win (D-8). */
+  /** `^[a-z][a-z0-9_]{0,47}$`; external names win. */
   name: string;
   title: string;
   /** ≤ 1 000 bytes (`html_render` / `html_preview` ≤ 2 000). */
@@ -366,7 +366,7 @@ export interface OrquesterTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   /** Allowed while the caller plans even though it changes something (`html_render`, `request_secret`, …). */
   planSafe?: boolean;
   /**
-   * boxes: every call spends the owner's money (`create_box`, Ephemeral AI VMs spec §13.2): a
+   * boxes: every call spends the owner's money (`create_box`): a
    * `spend` card of this family in EVERY permission mode — workflow-owned and agent-to-agent chats
    * included (nobody may be watching: the card waits, a push goes out, and it expires as
    * `APPROVAL_TIMEOUT`) — never covered or offered a grant, refused while planning. Requires `approval`.

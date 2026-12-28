@@ -205,7 +205,7 @@ async function stopThroughHttp(rig: Rig, markedThreadIds: string[]): Promise<voi
 /**
  * The daemon's half a provider session needs at its start: the session-tool manifest route
  * (`daemonRoutesForHost.sessionToolsManifest`), answering every thread with no tools and no MCP
- * denials. Without a daemon the host knows no denials and refuses to start a session (§12.1).
+ * denials. Without a daemon the host knows no denials and refuses to start a session.
  * Unref'd: it never keeps the file's process alive.
  */
 async function serveDaemonManifests(socketPath: string): Promise<void> {
@@ -417,7 +417,7 @@ test(
 );
 
 // ---------------------------------------------------------------------------
-// §3.3's intentional-stop handover, through two real hosts on one appdir
+// the intentional-stop handover, through two real hosts on one appdir
 // ---------------------------------------------------------------------------
 
 /**
@@ -469,7 +469,7 @@ async function readMeta(appdir: string, threadId: string): Promise<{
 }
 
 /**
- * A deploy's handover: `/stop` marks the running turn (§3.3), the host's
+ * A deploy's handover: `/stop` marks the running turn, the host's
  * teardown writes what it did to it (the turn interrupted, the session
  * stopped), and the next host on the same appdir continues it — for every
  * adapter, now that every adapter's teardown rows reach the log.

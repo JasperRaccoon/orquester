@@ -22,7 +22,7 @@ import {
   type SupervisorTmux
 } from "./supervisor.ts";
 
-// The §3.1 boot-adoption state machine, against a fake host. No process is
+// The boot-adoption state machine, against a fake host. No process is
 // ever spawned: every side effect is injected, because this package may not
 // launch a daemon or a host at all.
 
@@ -53,14 +53,14 @@ interface Harness {
   hostExitsAfterPolls: number | null;
   /** Whether the service session still existed at the moment it was killed. */
   killedSessionWasAlive: boolean | null;
-  /** Agent goals §5.7: `POST /goals/hold` requests that reached the fake host. */
+  /** Agent goals: `POST /goals/hold` requests that reached the fake host. */
   holdRequests: number;
   /**
    * What the fake host answers a hold request; absent = holds nothing. May
    * throw synchronously or reject, as a failed request does.
    */
   holdHook?: () => Promise<readonly string[] | null>;
-  /** Agent goals §5.7 legacy handover: what the fake host's snapshot says of a thread's running turn (absent = unreadable). */
+  /** legacy handover: what the fake host's snapshot says of a thread's running turn (absent = unreadable). */
   legacyTurns: Record<string, LegacyGoalTurn>;
   /** What the daemon's own tab records name as each thread's adapter (absent = unknown). */
   threadAdapters: Record<string, string>;
@@ -706,7 +706,7 @@ test("a saturated box does not shield a host whose process is gone", async () =>
 test("the old host is given a grace window to EXIT before its session is killed — a closed socket is not enough", async () => {
   // `/stop` answers once the continuation markers are written; the teardown
   // that follows closes the SOCKET FIRST and only then stops the provider
-  // children (§3.1: settle the turn, close every live task `stopped`, then
+  // children (settle the turn, close every live task `stopped`, then
   // `session.exited`). Killing the tmux session the moment the socket went
   // quiet cut that teardown short — owner incident 2026-09-23: one "Task
   // stopped" row landed out of five, the other threads got nothing, and the
@@ -744,7 +744,7 @@ test("the grace window is bounded — a host that never exits is killed anyway",
 test("case 3: live BACKGROUND work blocks the drain exactly like an active turn", async () => {
   // A subagent fleet or a background shell keeps running inside the provider
   // process after the turn that launched it settled (the host's liveness
-  // registry, §3.1). The deploy of 2026-09-23 restarted the host the moment
+  // registry). The deploy of 2026-09-23 restarted the host the moment
   // the parent's turn settled and killed five subagents mid-work; the CLI
   // reported every one as "didn't finish before the previous session ended"
   // on the next message, and nothing had warned the user in between.
@@ -774,7 +774,7 @@ test("case 3: live BACKGROUND work blocks the drain exactly like an active turn"
 
 test("an older host that omits the background field is still held by the daemon's own liveness view", async () => {
   // The host a deploy replaces predates `backgroundWorkThreadIds`. The
-  // daemon's §6.4 summary poll already reads each thread's
+  // daemon's summary poll already reads each thread's
   // `backgroundLiveness`, so the very next deploy after this fix must not
   // kill a fleet either.
   let daemonBackground: string[] = ["thread-1"];
@@ -844,13 +844,13 @@ test("a host with only background work gets the same extra patience as a busy on
   await h.cleanup();
 });
 
-// Agent goals §5.7: a continuing Codex goal starts its next turn within
+// Agent goals: a continuing Codex goal starts its next turn within
 // milliseconds of the last, so a deploy's drain used to wait out the whole
 // goal — possibly hours. While the drain is blocked the supervisor asks the
 // host to hold its continuing goals between two turns, and keeps asking: the
 // hold is a lease the host drops once the asking stops.
 
-test("agent goals §5.7: every blocked drain evaluation asks the host to hold its continuing goals", async () => {
+test("agent goals: every blocked drain evaluation asks the host to hold its continuing goals", async () => {
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   let active: string[] = ["thread-G"];
   let background: string[] = ["thread-F"];
@@ -881,7 +881,7 @@ test("agent goals §5.7: every blocked drain evaluation asks the host to hold it
   await h.cleanup();
 });
 
-test("agent goals §5.7: no hold is asked for without a deploy waiting, or on a drained host", async () => {
+test("agent goals: no hold is asked for without a deploy waiting, or on a drained host", async () => {
   // Busy, but nothing is waiting on it.
   const idle = await makeHarness([healthy({ active: ["thread-G"] })], { seedToken: "tok", tmux: true });
   await idle.supervisor.init();
@@ -900,9 +900,9 @@ test("agent goals §5.7: no hold is asked for without a deploy waiting, or on a 
   await drained.cleanup();
 });
 
-test("agent goals §5.7: a manual restart never asks for a hold, even with a deploy's restart pending", async () => {
+test("agent goals: a manual restart never asks for a hold, even with a deploy's restart pending", async () => {
   // `POST /api/agent-host/stop` restarts at once; the host's `/stop` writes the
-  // §5.5 resume marks that carry a continuing goal across it.
+  //  resume marks that carry a continuing goal across it.
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   h.probeHook = mismatchUntilReplaced(h, ["thread-G"]);
   await h.supervisor.init();
@@ -914,7 +914,7 @@ test("agent goals §5.7: a manual restart never asks for a hold, even with a dep
   await h.cleanup();
 });
 
-test("agent goals §5.7: a failing hold request never stops the drain, and never prevents a later restart", async () => {
+test("agent goals: a failing hold request never stops the drain, and never prevents a later restart", async () => {
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   let active: string[] = ["thread-G"];
   h.probeHook = () =>
@@ -945,9 +945,9 @@ test("agent goals §5.7: a failing hold request never stops the drain, and never
   await h.cleanup();
 });
 
-test("agent goals §5.7: a host that predates the route is not asked again, but another instance is", async () => {
-  // The deploy that ships §5.7 finds a host without the route: its route-miss
-  // 404 reads `null`, and that deploy waits as it always did.
+test("agent goals: a host that predates the route is not asked again, but another instance is", async () => {
+  // The deploy that ships the goal hold finds a host without the route: its
+  // route-miss 404 reads `null`, and that deploy waits as it always did.
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   let instance = "host-1";
   h.probeHook = () =>
@@ -967,7 +967,7 @@ test("agent goals §5.7: a host that predates the route is not asked again, but 
   await h.cleanup();
 });
 
-test("agent goals §5.7: boot adoption never waits for the hold — the daemon listens while the host answers", async () => {
+test("agent goals: boot adoption never waits for the hold — the daemon listens while the host answers", async () => {
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   h.probeHook = () => healthy({ version: AGENT_HOST_PROTOCOL_VERSION + 1, active: ["thread-G"] });
   let answer!: (held: readonly string[]) => void;
@@ -990,7 +990,7 @@ test("agent goals §5.7: boot adoption never waits for the hold — the daemon l
   await h.cleanup();
 });
 
-test("agent goals §5.7: a restart may overtake a hold in flight, and stays healthy after its late answer", async () => {
+test("agent goals: a restart may overtake a hold in flight, and stays healthy after its late answer", async () => {
   // The host keeps a hold's mark when a stop overtakes it (orchestrator
   // `holdGoal`), so the restart never waits for the answer.
   for (const late of ["answer", "failure"] as const) {
@@ -1021,11 +1021,11 @@ test("agent goals §5.7: a restart may overtake a hold in flight, and stays heal
 });
 
 // ---------------------------------------------------------------------------
-// Agent goals §5.7 — a host from before the goal hold
+// a host from before the goal hold
 // ---------------------------------------------------------------------------
 
 /**
- * The deploy that ships §5.7 finds a host without the hold route (its 404
+ * The deploy that ships the goal hold finds a host without the hold route (its 404
  * reads `null`) whose drain `threads` block, each running a Codex goal's turn.
  */
 async function legacyGoalHost(threads: string[]): Promise<{ h: Harness; setActive(ids: string[]): void }> {
@@ -1059,7 +1059,7 @@ const goalTurn = (h: Harness, ageMs: number): LegacyGoalTurn => ({
   startedAt: h.now() - ageMs
 });
 
-test("agent goals §5.7, an older host: a Codex goal loop is stopped at its turn boundary, and the next host resumes its session", async () => {
+test("an older host: a Codex goal loop is stopped at its turn boundary, and the next host resumes its session", async () => {
   const { h, setActive } = await legacyGoalHost(["thread-G"]);
   assert.equal(h.sessionStops.length, 0, "boot adoption only learns the host predates the hold");
   // The goal's turn is mid-way: left to finish.
@@ -1092,7 +1092,7 @@ test("agent goals §5.7, an older host: a Codex goal loop is stopped at its turn
   await h.cleanup();
 });
 
-test("agent goals §5.7, an older host: two goal loops are each stopped at their OWN boundary", async () => {
+test("an older host: two goal loops are each stopped at their OWN boundary", async () => {
   const { h, setActive } = await legacyGoalHost(["thread-A", "thread-B"]);
   h.legacyTurns["thread-A"] = goalTurn(h, 1_000);
   h.legacyTurns["thread-B"] = goalTurn(h, 135_000);
@@ -1109,7 +1109,7 @@ test("agent goals §5.7, an older host: two goal loops are each stopped at their
   await h.cleanup();
 });
 
-test("agent goals §5.7, an older host: anything else in the way stops nothing, and the deploy waits as before", async () => {
+test("an older host: anything else in the way stops nothing, and the deploy waits as before", async () => {
   // A user's turn beside the goal: not a goal loop.
   const beside = await legacyGoalHost(["thread-G", "thread-U"]);
   beside.h.legacyTurns["thread-G"] = goalTurn(beside.h, 1_000);
@@ -1158,7 +1158,7 @@ test("agent goals §5.7, an older host: anything else in the way stops nothing, 
   await modern.cleanup();
 });
 
-test("agent goals §5.7, an older host: a stop that fails is tried again and handed over all the same; a hand-over the new host cannot take is asked again", async () => {
+test("an older host: a stop that fails is tried again and handed over all the same; a hand-over the new host cannot take is asked again", async () => {
   const { h, setActive } = await legacyGoalHost(["thread-G", "thread-H"]);
   const g = goalTurn(h, 1_000);
   const hTurn = goalTurn(h, 1_000);
@@ -1189,7 +1189,7 @@ test("agent goals §5.7, an older host: a stop that fails is tried again and han
   await h.cleanup();
 });
 
-test("agent goals §5.7, an older host: a stop whose reply is lost may still have landed — its thread is handed over", async () => {
+test("an older host: a stop whose reply is lost may still have landed — its thread is handed over", async () => {
   const { h, setActive } = await legacyGoalHost(["thread-G"]);
   h.legacyTurns["thread-G"] = goalTurn(h, 1_000);
   // The host committed the stop, then the reply never came.
@@ -1277,7 +1277,7 @@ test("legacyGoalTurnOf: a Codex turn with no user message behind it, started as 
 });
 
 test("the token is regenerated AFTER the old session is killed, never before", async () => {
-  // §3.1: "regenerated only when no host is alive". Rewriting it while the old
+  // "regenerated only when no host is alive". Rewriting it while the old
   // host still answers leaves the daemon unable to authenticate to the host it
   // is waiting on.
   const h = await makeHarness([{ ok: false, reachable: false }, healthy()], {
@@ -1292,7 +1292,7 @@ test("the token is regenerated AFTER the old session is killed, never before", a
 });
 
 test("a moved providersRevision raises agent.providers.changed", async () => {
-  // §4.6.4: the host's OWN session-start / background refresh must broadcast
+  // the host's OWN session-start / background refresh must broadcast
   // too, not just the explicit refresh route.
   const h = await makeHarness([healthy({ providersRevision: 1 })], { seedToken: "tok", tmux: true });
   await h.supervisor.init();
@@ -1376,7 +1376,7 @@ test("the launch environment is built explicitly, never from process.env", (t) =
   assert.equal(optional.ORQUESTER_DAEMON_SOCK, undefined);
 });
 
-// Pending wakes (2026-10-23, thread bbd7145a): a background task that ends
+// Pending wakes (thread bbd7145a): a background task that ends
 // while no turn runs is handed to the agent by the provider, in a turn it
 // starts by itself a second or so later. A restart in that gap lost the
 // result. The host reports the gap (`pendingWakes`); the drain waits on it —
@@ -1508,7 +1508,7 @@ test("restart status: every blocker per thread — a turn, a shell with its comm
   await h.cleanup();
 });
 
-// Spec 2026-11-01 P1.4 R12/R13: a pending update waits for the drain for at most the grace, on a
+// a pending update waits for the drain for at most the grace, on a
 // host whose `/stop` resumes what it cuts — and never forces one that cannot.
 
 /** A stale host (moved code stamp) with a running turn until the replacement is spawned. */

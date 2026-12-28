@@ -1,6 +1,6 @@
 /**
  * Agent profile — converting a copyable item (`PROFILE_COPYABLE_KINDS`) from
- * one agent's shape to another's (spec §6, "Copy from / to another agent").
+ * one agent's shape to another's.
  *
  * - **skill** — all four agents use `<name>/SKILL.md`; the name is checked
  *   against the target's rule and the frontmatter keys are mapped to the
@@ -306,7 +306,7 @@ function positiveNumber(value: unknown): number | null {
 }
 
 /**
- * The target's `advanced` extras from the source's (spec §6):
+ * The target's `advanced` extras from the source's:
  * - `timeout` (ms: Claude, OpenCode) ↔ `tool_timeout_sec` (s: Codex, Grok) —
  *   ms → s rounds UP, s → ms multiplies by 1000; same-unit agents copy 1:1;
  * - every other key is kept when the target has a field of that name

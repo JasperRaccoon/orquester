@@ -1,8 +1,8 @@
 /**
- * Ephemeral AI VMs — temporary boxes for agent chats (spec
- * docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md §13): the HTTP routes between the
- * box MCP tools (`apps/daemon/src/mcp/tools/boxes.ts`, through `DaemonApi`) and the daemon, and the
- * limits both sides share.
+ * Ephemeral AI VMs — temporary boxes for agent chats: the
+ * HTTP routes between the box MCP tools
+ * (`apps/daemon/src/mcp/tools/boxes.ts`, through `DaemonApi`)
+ * and the daemon, and the limits both sides share.
  *
  * A temporary box belongs to the agent chat that created it (`BoxSummary.threadId`). The daemon
  * enforces that on every route: a request carrying an agent principal reaches only its own chat's
@@ -15,7 +15,7 @@
 
 import type { BoxDestroyedReason, BoxKind, BoxLendAgent, BoxLentAccount, BoxProviderId, BoxSummary } from "./boxes.ts";
 
-/** `create_box`'s default time limit (spec §13.1). */
+/** `create_box`'s default time limit. */
 export const TEMPORARY_BOX_DEFAULT_LIFETIME_MINUTES = 120;
 export const TEMPORARY_BOX_MIN_LIFETIME_MINUTES = 10;
 /** The ceiling when the provider states no maximum of its own (one week). */
@@ -63,7 +63,7 @@ export const temporaryBoxRoutes = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// Lending accounts to a box (spec docs/superpowers/specs/2026-11-03-lend-accounts-to-boxes-design.md)
+// Lending accounts to a box
 // ---------------------------------------------------------------------------
 
 function lendsPath(boxId: string): string {

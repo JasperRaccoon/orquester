@@ -1,10 +1,10 @@
 /**
- * The devices HTTP routes (`deviceRoutes`, devices spec §8, §10): state, hosts, leases, the
+ * The devices HTTP routes (`deviceRoutes`): state, hosts, leases, the
  * controller, the action log, kept screenshots, settings and setup jobs, and (phase 2) host
- * drain, cache warms, the pool summary and lease thumbnails, a lease's port forwards (tailnet
- * machines spec §4.6), and the hub proxy, on both transports
- * (the bearer hook gates remote HTTP like every other route; the desktop app reaches the proxy on
- * the unix socket through its loopback relay, `apps/desktop/src/device-relay.ts`).
+ * drain, cache warms, the pool summary and lease thumbnails, a lease's port forwards,
+ * and the hub proxy, on both transports (the bearer hook gates remote HTTP like every other
+ * route; the desktop app reaches the proxy on the unix socket through its loopback relay,
+ * `apps/desktop/src/device-relay.ts`).
  *
  * While the plugin is off there is no service: `GET /api/devices` answers `enabled: false` with
  * the default settings, everything else 409 `DEVICES_DISABLED`.
@@ -137,7 +137,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
     })
   );
 
-  // The viewer's stream routes and a ticket for the direct ones (tailnet machines spec §4.5): a
+  // The viewer's stream routes and a ticket for the direct ones: a
   // person's only (agents and external clients use screenshots and actions through the daemon).
   // The ticket is bound to the asking page's origin, so the machine's gate answers CORS for it alone.
   app.post<Params<"hostId">>(
@@ -334,7 +334,7 @@ export function registerDeviceHttpRoutes(app: FastifyInstance, deps: DeviceHttpR
     })
   );
 
-  // The hub proxy (spec §8): the bearer hook already authenticated a remote request (the
+  // The hub proxy: the bearer hook already authenticated a remote request (the
   // `Authorization` header only: no `?token=` here, `deviceQueryTokenAllowed`); viewing a
   // host's hub needs a live lease on it. Its own scope hands every body through raw, so the proxy
   // can stream it upstream; the proxy owns the allowlists and header rewriting.

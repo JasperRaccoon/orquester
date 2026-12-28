@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-chat/session-index.test.ts
 //!
-//! `sessions.json` is shared by two owners (chat spec §5.2). These pin the three rules that makes safe: the PTY manager is the only WRITER, a
-//! chat record is routed to its contributor instead of being reattached or reaped, and a legacy `kind: "agent"` record is migrated per §5.2.
+//! `sessions.json` is shared by two owners. These pin the three rules that makes safe: the PTY manager is the only WRITER, a
+//! chat record is routed to its contributor instead of being reattached or reaped, and a legacy `kind: "agent"` record is migrated.
 use super::chat_sessions::{ChatSessionManager, ChatSessionManagerOptions};
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -187,7 +187,7 @@ async fn a_chat_record_is_never_reaped_as_an_orphan() {
     h.close().await;
 }
 
-/// §5.2 migration: a legacy `agent` record with a live pane stays a terminal, flagged
+/// migration: a legacy `agent` record with a live pane stays a terminal, flagged
 #[rt::test]
 async fn a_legacy_agent_record_with_a_live_pane_stays_a_flagged_terminal() {
     let h = Harness::new(vec![terminal_record("legacy-1", "agent", 0)], &["legacy-1"]);
@@ -198,7 +198,7 @@ async fn a_legacy_agent_record_with_a_live_pane_stays_a_flagged_terminal() {
     h.close().await;
 }
 
-/// §5.2 migration: a legacy `agent` record with NO live pane is forgotten
+/// migration: a legacy `agent` record with NO live pane is forgotten
 #[rt::test]
 async fn a_legacy_agent_record_with_no_live_pane_is_forgotten() {
     let h = Harness::new(vec![terminal_record("legacy-1", "agent", 0)], &[]);
@@ -249,7 +249,7 @@ async fn concurrent_writes_retain_the_latest_complete_index() {
     h.close().await;
 }
 
-/// an unreadable sessions index fails reattach, so nothing takes a missing tab for a deleted thread (D-M2)
+/// an unreadable sessions index fails reattach, so nothing takes a missing tab for a deleted thread
 #[rt::test]
 async fn an_unreadable_index_fails_the_reattach() {
     // What reaches `console.error` is seen from outside: this test runs itself once more and reads that process's stderr.
@@ -272,7 +272,7 @@ fn local(index_path: &str) -> (Rc<ChatSessionManager>, Rc<LocalSessionManager>) 
     (chat, LocalSessionManager::new(Rc::new(NoEntries), options, Some(index_path.into())))
 }
 
-/// the direct-PTY backend's reattach also fails on an unreadable index, and not on a missing one (D-M2)
+/// the direct-PTY backend's reattach also fails on an unreadable index, and not on a missing one
 #[rt::test]
 async fn the_direct_pty_reattach_fails_on_an_unreadable_index_not_on_a_missing_one() {
     let dir = temp_dir("orq-session-index-local-");

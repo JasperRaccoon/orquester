@@ -1,4 +1,4 @@
-// Desktop audio (spec §8.1): one ffmpeg per desktop captures the desktop's
+// Desktop audio: one ffmpeg per desktop captures the desktop's
 // PulseAudio `orq.monitor`, encodes 10 ms Opus frames into Ogg on stdout, and
 // the hub splits the pages into packets and fans each one out, framed with a
 // per-desktop `seq`, to every subscribed audio socket.
@@ -98,7 +98,7 @@ function frameDesktopAudioPacket(seq: number, opus: Buffer): Buffer {
   return packet;
 }
 
-/** ffmpeg arguments for one desktop's encoder (spec §8.1; measured ~21 ms sink → packet). */
+/** ffmpeg arguments for one desktop's encoder (measured ~21 ms sink → packet). */
 function desktopAudioFfmpegArgs(pulseSocketPath: string): string[] {
   return [
     "-hide_banner",

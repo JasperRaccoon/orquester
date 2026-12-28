@@ -1,6 +1,6 @@
 /**
  * Agent profile — running an agent's own CLI (`claude plugin …`, `grok mcp …`,
- * spec §4.1 `cli-runner.ts`).
+ *  `cli-runner.ts`).
  *
  * - argv only, never a shell: names and URLs in `args` come from the client.
  * - An environment built explicitly, NEVER a spread of the daemon's

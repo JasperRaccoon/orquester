@@ -1,6 +1,6 @@
 /**
- * Agent host — the thread index's schema (design 2026-09-23 "thread index and
- * lazy boot", §C).
+ * Agent host — the thread index's
+ * schema.
  *
  * Every row here is DERIVED from the per-thread `events.ndjson` logs, which
  * stay the only authority (invariant 1). So there is no migration path at

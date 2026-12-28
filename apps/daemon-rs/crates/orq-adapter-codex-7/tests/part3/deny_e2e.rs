@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/session-tools/deny-e2e.test.ts
 //!
-//! Chat-manifest denials end to end (unified MCP design 2026-10-15 §12.1, Task 6 x Task 11): a user MCP server carrying this daemon's bearer, in each
-//! provider's own user config, is found by Task 11's real detector behind its real route and lands in the deny list of that provider's chat manifest
-//! (Task 6's refresher reading the route in-process). Grok also loads the user's Claude servers in every home, a managed account included.
+//! Chat-manifest denials end to end (the refresher and the detector together): a user MCP server carrying this daemon's bearer, in each
+//! provider's own user config, is found by the real detector behind its real route and lands in the deny list of that provider's chat manifest
+//! (the refresher reading the route in-process). Grok also loads the user's Claude servers in every home, a managed account included.
 use crate::profiles::*;
 use crate::support::*;
 use fastify::Fastify;
@@ -103,7 +103,7 @@ async fn a_server_carrying_the_daemon_bearer_is_denied_for_every_provider() {
     } });
     root.write("home/.config/opencode/opencode.json", rt::json::stringify(&opencode));
 
-    // Task 11's real detector and route, read through the daemon's in-process API shape.
+    // The real detector and route, read through the daemon's in-process API shape.
     let managed = Some((AgentProfileAgentId::Grok, vec![("acct-g", grok_account.as_str())]));
     let (app, api) = detector_api(Some(BEARER), sources(&homes, managed, &workspaces)).await;
     let refresher = refresher(api, move |id| {

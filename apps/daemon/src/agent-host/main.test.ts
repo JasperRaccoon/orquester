@@ -3,8 +3,8 @@
  *
  * Only what the wiring itself owns is asserted here — everything reachable
  * through a seam belongs in that seam's own test. The store's sweep is exactly
- * such a case: W2 owns the sweep and its 6 h interval, and the only thing that
- * can prove the HOST asks for one at boot is a real boot.
+ * such a case: the store owns the sweep and its 6 h interval, and the only
+ * thing that can prove the HOST asks for one at boot is a real boot.
  */
 
 import assert from "node:assert/strict";
@@ -28,7 +28,7 @@ const quietLogger = (): AdapterLogger => ({
   error: () => {}
 });
 
-describe("agent host boot — the store's host-wide sweep (S1 #5)", () => {
+describe("agent host boot — the store's host-wide sweep", () => {
   it("sweeps once at boot, so a restart collects what accumulated while it was down", async (t) => {
     const appdir = await mkdtemp(join(tmpdir(), "agent-host-boot-"));
     try {
@@ -80,7 +80,7 @@ describe("agent host boot — the store's host-wide sweep (S1 #5)", () => {
   });
 });
 
-describe("agent host boot — host updates' inputs (spec 2026-11-01 P2.3 R15)", () => {
+describe("agent host boot — host updates' inputs", () => {
   it("refuses to boot on a foreign-threads file it cannot read or parse, or a malformed generation", async () => {
     const appdir = await mkdtemp(join(tmpdir(), "agent-host-boot-"));
     try {

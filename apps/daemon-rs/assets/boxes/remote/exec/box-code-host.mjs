@@ -1,4 +1,4 @@
-// Ephemeral AI VMs — the CODE block host for a workflow run IN A BOX (spec §8.8). The box twin of
+// Ephemeral AI VMs — the CODE block host for a workflow run IN A BOX. The box twin of
 // workflows/sandbox/code-host.mjs, started by the daemon through orq-agent as
 //
 //   node [--max-old-space-size=<memoryMb>] --input-type=module -e <this file's source>

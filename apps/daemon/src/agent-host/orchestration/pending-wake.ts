@@ -1,6 +1,6 @@
 /**
  * Pending wakes — what keeps a background task's result from being lost to an
- * agent-host restart (2026-10-23, thread bbd7145a).
+ * agent-host restart (thread bbd7145a).
  *
  * A background task the parent launched (a subagent, a background shell)
  * that ends while no turn runs is handed to the agent by the PROVIDER, which
@@ -13,7 +13,7 @@
  * (`ThreadHead.pendingWake`, on `meta.json`): the drain waits on it, bounded
  * (`/health` `pendingWakes`), and a host that stops anyway — the bound
  * reached, a crash, a reboot — leaves it for the next host, which hands the
- * agent the results itself under the §3.3 continuation rules.
+ * agent the results itself under the continuation rules.
  *
  * Pure functions only; the orchestrator owns the state and its writes.
  */
@@ -204,7 +204,7 @@ export function wakePrompt(wake: PendingWake, stopped: readonly RuntimeSubagent[
     lines.push("", `${wake.moreTasks} more background task(s) finished as well; check their output.`);
   }
   // What the restart stopped, and what to do about it, in the words of every
-  // other continue prompt (spec 2026-11-01 R8).
+  // other continue prompt.
   lines.push(
     "",
     continuationPrompt({
@@ -226,12 +226,12 @@ const WAKE_PROMPT_OPENINGS = [
 
 /**
  * Whether a prompt is one Orquester sent on its own — the continuation after a
- * restart (§3.3, `continuation-prompt.ts`), a {@link wakePrompt}, or the
+ * restart (`continuation-prompt.ts`), a {@link wakePrompt}, or the
  * daemon's usage-limit continue — never one the user wrote. Live, the host's
  * are no message row; a history projection that finds one in the provider's
  * transcript must not replay it as the user's. This build's texts and the ones
  * older builds sent (all three once ended in, or were, the bare
- * {@link CONTINUATION_PROMPT}), which old transcripts hold (spec 2026-11-01 R10).
+ * {@link CONTINUATION_PROMPT}), which old transcripts hold.
  */
 export function isHostRestartPrompt(text: string): boolean {
   const trimmed = text.trim();

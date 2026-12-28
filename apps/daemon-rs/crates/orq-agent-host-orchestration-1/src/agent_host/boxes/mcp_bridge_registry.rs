@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/mcp-bridge-registry.ts
 //!
-//! Box MCP bridge: the per-box registry of bridged servers (spec 2026-10-19 §8.4), shared by its two halves:
+//! Box MCP bridge: the per-box registry of bridged servers, shared by its two halves:
 //!
 //! - the AGENT HOST writes one entry per bridged server at a box launch: the server's real definition (command, args, cwd, env, or a
 //!   URL and headers) with its secrets resolved ON THIS MACHINE; the box's CLI config names only `orq-agent mcp-bridge <serverId>`;

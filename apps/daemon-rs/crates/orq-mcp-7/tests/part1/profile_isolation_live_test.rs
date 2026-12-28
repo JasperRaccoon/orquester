@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/profile-isolation.live.test.ts
 //!
-//! Agent Profiles: Claude isolation against the REAL CLI, with no model call (spec 2026-10-18 §6.1, §8). OPT-IN: runs only with
+//! Agent Profiles: Claude isolation against the REAL CLI, with no model call. OPT-IN: runs only with
 //! `ORQUESTER_CLAUDE_LIVE=1` (it spawns the installed `claude`; `ORQUESTER_CLAUDE_BIN` overrides the binary, else `claude` on PATH). Nothing
 //! else in the suite runs the real CLI.
 //!

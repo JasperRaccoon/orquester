@@ -432,7 +432,7 @@ export class AgentAccountsService {
       await this.ensureSymlink(join(this.systemGrokHome(), "skills"), join(home, "skills"));
       // Conversation history — every account sees the same resume list.
       await this.ensureSharedDirSymlink(join(this.systemGrokHome(), "sessions"), join(home, "sessions"));
-      // Agent profile §5: the global instruction file, slash commands and rules
+      // The global instruction file, slash commands and rules
       // are the owner's and account-agnostic — one copy, edited once, loaded by
       // every account. (`agents/` is deliberately not shared: out of scope.)
       await this.ensureSharedUserFileSymlink(join(this.systemGrokHome(), "AGENTS.md"), join(home, "AGENTS.md"), accountId);
@@ -452,7 +452,7 @@ export class AgentAccountsService {
       // Conversation history lives in projects/ — share it so every account sees
       // (and appends to) the same "resume session" list.
       await this.ensureSharedDirSymlink(join(this.systemClaudeDir(), "projects"), join(home, "projects"));
-      // Agent profile §5: the global instructions and slash commands.
+      // The global instructions and slash commands.
       await this.ensureSharedUserFileSymlink(join(this.systemClaudeDir(), "CLAUDE.md"), join(home, "CLAUDE.md"), accountId);
       await this.ensureSharedConfigDirSymlink(join(this.systemClaudeDir(), "commands"), join(home, "commands"), accountId);
     } else {
@@ -465,7 +465,7 @@ export class AgentAccountsService {
       for (const marker of [".personality_migration", ".sandbox_migration"]) {
         await this.copyIfMissing(join(this.systemCodexHome(), marker), join(home, marker));
       }
-      // Agent profile §5: user skills. Codex writes its bundled skills into
+      // User skills. Codex writes its bundled skills into
       // `<CODEX_HOME>/skills/.system` at every start, so an account that has
       // run holds a real `skills/` with at least that in it; the merge drops
       // the account's `.system` when the shared dir has one (Codex re-creates
@@ -480,7 +480,7 @@ export class AgentAccountsService {
 
   /**
    * Share a user-authored config DIR (Claude/Grok `commands/`, Grok `rules/`,
-   * Codex `skills/`) — agent profile §5.
+   * Codex `skills/`).
    *
    * - The shared dir is created (0700) when absent, so the link never dangles
    *   and an item the owner adds later is seen by every account at once. It is
@@ -583,8 +583,8 @@ export class AgentAccountsService {
   }
 
   /**
-   * Share a user-authored config FILE (Claude `CLAUDE.md`, Grok `AGENTS.md`) —
-   * agent profile §5. Unlike `ensureSharedFileSymlink` (daemon-written files,
+   * Share a user-authored config FILE (Claude `CLAUDE.md`, Grok `AGENTS.md`).
+   * Unlike `ensureSharedFileSymlink` (daemon-written files,
    * where a stale home copy is simply replaced) this file is the owner's text,
    * so an account's own copy is never deleted unread:
    *
@@ -826,19 +826,19 @@ export class AgentAccountsService {
   }
 
   /**
-   * Refresh one managed account now, for the box token broker (spec 2026-10-19 boxes §7), through
+   * Refresh one managed account now, for the box token broker, through
    * the same single refresher, dedupe and `invalid_grant` → `needsReauth` handling as the hourly
    * loop. `allowHeld` lets the refresh go ahead while a host-local session holds the account; the
    * broker passes it only for a CLI shown to adopt a daemon-refreshed credential file before it
-   * spends its own copy of the refresh token (docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md).
+   * spends its own copy of the refresh token.
    */
   refreshNow(agent: ManagedAgent, id: string, options: { allowHeld?: boolean } = {}): Promise<AccountRefreshOutcome> {
     return this.refreshAccount(agent, id, options);
   }
 
   /**
-   * A managed Codex account's current login, read-only, for a daemon-side call to the ChatGPT backend
-   * (GPT Image, design 2026-11-10 §5): the access token, the ChatGPT account id, the token's expiry
+   * A managed Codex account's current login, read-only, for a daemon-side call to the ChatGPT backend:
+   * the access token, the ChatGPT account id, the token's expiry
    * and the plan its claims name. Built field by field — never the refresh or id token. Null when the
    * account is not a Codex one, its home is not its own, or its `auth.json` has no usable access
    * token. Renewing it is {@link refreshNow}'s alone; the caller never writes the file.

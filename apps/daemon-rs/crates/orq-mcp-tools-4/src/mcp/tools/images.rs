@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/images.ts
 //!
-//! Catalog family `images` (GPT Image design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §6): `generate_image`,
-//! chat-only, advertised while the GPT Image plugin is on and a Codex account can make images (`session_tools/manifest.rs`). Act
+//! Catalog family `images`: `generate_image`, chat-only, advertised while the GPT Image
+//! plugin is on and a Codex account can make images (`session_tools/manifest.rs`). Act
 //! tier, no card: it cannot cost money (the ChatGPT plan's own limits apply).
 //!
 //! One call: the reference images are resolved by the shared chat-images module (paths, `recent:N`, `attachment:<id>`; nothing is

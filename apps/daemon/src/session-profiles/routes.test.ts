@@ -64,7 +64,7 @@ function usingWorkflow(id: string, profileId: string): Workflow {
   } as unknown as Workflow;
 }
 
-describe("session profile delete guard (spec §5.5, the saved-prompt expectWorkflowUses pattern)", () => {
+describe("session profile delete guard (the saved-prompt expectWorkflowUses pattern)", () => {
   async function withProfile(index: WorkflowReferenceIndex | null) {
     const { app } = await harness({ workflowReferences: () => index });
     const created = (await app.inject({ method: "POST", url: sessionProfileRoutes.list, payload: { name: "Ops" } })).json() as SessionProfileDetail;

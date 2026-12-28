@@ -1,6 +1,6 @@
 /**
- * Server-pool tests against the **scripted mock peer** of `testing/peer.ts`
- * (spec §9), launched through the *same* `spawnProviderChild` path the real
+ * Server-pool tests against the **scripted mock peer** of `testing/peer.ts`,
+ * launched through the *same* `spawnProviderChild` path the real
  * `opencode serve` uses. That means the spawn, the stdout scrape, the
  * handshake deadline, the auth header, the version gate and the refcounted
  * lifecycle are all exercised without an account, a network call or the real
@@ -49,7 +49,7 @@ function makePool(
 }
 
 
-test("recycle (agent profile §4.8) stops only an unheld server, and the next start waits for the old child to be gone", async () => {
+test("recycle stops only an unheld server, and the next start waits for the old child to be gone", async () => {
   const peer = makePeer();
   const controller = new AbortController();
   const pool = makePool(peer, { MOCK_MODE: "ok" }, controller);
@@ -333,7 +333,7 @@ test("concurrent acquires for one project collapse onto a single start", async (
 });
 
 test("a dead server is not reported as live by pool.list()", async () => {
-  // R4 #22: `list()` read `entry.started` unconditionally, so between the
+  // `list()` read `entry.started` unconditionally, so between the
   // child's exit and the next `acquire` host diagnostics showed a dead pid.
   const peer = makePeer();
   const controller = new AbortController();

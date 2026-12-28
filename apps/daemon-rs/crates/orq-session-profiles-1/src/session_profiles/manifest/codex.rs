@@ -47,7 +47,7 @@ pub struct CodexPreparedSection {
     #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub hooks: Option<i64>,
     /// Directories Codex reads user skills from outside `CODEX_HOME` (`$HOME/.agents/skills`, `$HOME/.agents/plugins`): the adapter switches
-    /// every skill under them off per thread (`skills.config`, spec §6.2), together with the ones under the child's own `$HOME`.
+    /// every skill under them off per thread (`skills.config`), together with the ones under the child's own `$HOME`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_skill_roots: Option<Vec<String>>,
     /// Keys this build does not know.

@@ -28,7 +28,7 @@ interface RegistryDef {
   versionFlag?: string;
   installCmd?: string;
   updateCmd?: string;
-  /** Chat design spec §5.3 — the adapter this agent opens a chat tab with. */
+  /** The adapter this agent opens a chat tab with. */
   chat?: { adapter: AgentAdapterId };
 }
 
@@ -344,7 +344,7 @@ export class RegistryService {
       installCmd: def.installCmd,
       updateCmd: def.updateCmd,
       installState: "idle",
-      // Chat design spec §5.3: the adapter an agent row opens a chat tab with.
+      // The adapter an agent row opens a chat tab with.
       // Carried verbatim from the static catalog — an agent WITHOUT it cannot
       // open a chat tab, which is how `deepseek` stays detect-only.
       chat: def.chat ? { adapter: def.chat.adapter } : undefined

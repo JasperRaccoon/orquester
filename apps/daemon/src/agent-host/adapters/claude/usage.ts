@@ -1,6 +1,6 @@
 /**
- * Claude adapter — token usage and subscription windows (spec §4.1, §4.2,
- * §4.5 "Token usage").
+ * Claude adapter — token usage
+ * and subscription windows.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts` (the usage normalisers)
@@ -90,7 +90,7 @@ export function claudeTotalProcessedTokens(value: unknown): number | undefined {
 /**
  * The context-meter snapshot, plus `lastUsedTokens` — the before-value a
  * compaction boundary reports. `ThreadTokenUsage` on the wire has no such
- * field (§4.2 puts it on `thread.state.changed {beforeTokens}` instead), so it
+ * field (it is on `thread.state.changed {beforeTokens}` instead), so it
  * stays internal to this module and its caller.
  */
 export interface ClaudeTokenUsageSnapshot extends ThreadTokenUsage {
@@ -178,7 +178,7 @@ export function toThreadTokenUsage(snapshot: ClaudeTokenUsageSnapshot): ThreadTo
 }
 
 /**
- * `result.modelUsage` → §7.6's "total processed across the thread".
+ * `result.modelUsage` → the "total processed across the thread".
  *
  * `result.usage` cannot answer this: the SDK documents it as *"MAIN AGENT LOOP
  * ONLY — excludes Task subagent, sidechain, and auxiliary model calls, and is
@@ -295,7 +295,7 @@ export function maxContextWindowFromModelUsage(modelUsage: unknown): number | un
 }
 
 /**
- * `result.usage` → the turn rollup of §4.2. `complete` only when the turn
+ * `result.usage` → the turn rollup. `complete` only when the turn
  * really ended successfully AND both totals are present; `partial` when every
  * included count is valid but the turn total is not known; `unavailable` when
  * the turn produced none.
@@ -519,7 +519,7 @@ function windowFromLimitsRow(row: UsageLimitRow): ProviderUsageWindow | undefine
         : "";
     if (displayName.length === 0) {
       // Two scoped rows would collapse onto one id without a discriminator, so
-      // an unnamed scope is skipped rather than merged (§4.1 "stable id").
+      // an unnamed scope is skipped rather than merged.
       return undefined;
     }
     return {
@@ -535,7 +535,7 @@ function windowFromLimitsRow(row: UsageLimitRow): ProviderUsageWindow | undefine
 }
 
 /**
- * The `usage_EXPERIMENTAL…` response → §4.1's `usageLimits`. The modern
+ * The `usage_EXPERIMENTAL…` response → the `usageLimits`. The modern
  * `rate_limits.limits[]` array is preferred; the legacy
  * `five_hour`/`seven_day`/`model_scoped` map is the fallback for a CLI that
  * does not ship it. The dozen `null` codename windows beside them are skipped
@@ -765,8 +765,8 @@ const USAGE_LIMIT_MAX_WAIT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * A rejected window parks the turn inside the SDK: no further messages arrive
- * and no result lands, so without this row the thread just spins (§4.5
- * "Traps"). The wait is stated as a duration rather than a wall-clock time
+ * and no result lands, so without this row the thread just spins.
+ * The wait is stated as a duration rather than a wall-clock time
  * because this renders on the host and is read on clients in other timezones.
  */
 export function describeUsageLimit(input: {
@@ -812,7 +812,7 @@ function formatUsageLimitWait(waitMs: number): string {
 /**
  * The ISO time a `rate_limit_info` window resets (`resetsAt` is epoch
  * SECONDS on the wire), for the structured `resetsAt` a usage-limit warning
- * or error carries (workflows §5.4). Undefined when the frame names none.
+ * or error carries. Undefined when the frame names none.
  */
 export function rateLimitResetsAtIso(info: unknown): string | undefined {
   if (info === null || typeof info !== "object") {

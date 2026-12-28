@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/server/http-server.ts
 //!
-//! Agent host: the HTTP-over-unix-socket API the daemon proxies (spec §3.1, §6.1–§6.3, §8).
+//! Agent host: the HTTP-over-unix-socket API the daemon proxies.
 //!
-//! Plain `rt::http`, not Fastify: the §6.3 stream charges its 8 MiB budget on the socket's own `drain`, which means the route needs the raw
+//! Plain `rt::http`, not Fastify: the stream charges its 8 MiB budget on the socket's own `drain`, which means the route needs the raw
 //! `ServerResponse`. Everything else here is a thin translation of an HTTP request into one orchestrator call.
 //!
-//! Auth is the 0600 token file, compared in constant time. `GET /health` is answered **only after the command gate opens** (§3.1), so "the
+//! Auth is the 0600 token file, compared in constant time. `GET /health` is answered **only after the command gate opens**, so "the
 //! socket answers" and "the host can take work" are the same fact: the daemon's probe is the readiness probe.
 use indexmap::{IndexMap, IndexSet};
 use orq_adapters_2::agent_host::adapters::is_agent_adapter_id;
@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Command bodies are small; §4.1 caps `input` at 120 000 characters.
+/// Command bodies are small; the contract caps `input` at 120 000 characters.
 const MAX_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
 
 /// How long `GET /health` waits on the command gate before answering 503. Comfortably inside the daemon's own
@@ -82,7 +82,7 @@ pub type SessionToolsRefresh = Rc<dyn Fn(&str, SessionToolsRefreshRequest) -> Lo
 pub struct AgentHostServerOptions {
     pub orchestrator: Rc<dyn Orchestrator>,
     /// The store, plus the staging dir its implementation exposes beyond the `ThreadStore` seam (`pending_attachments_dir`): a `.part` file
-    /// written there is swept by the §5.1 1 h sweep, one written into `<appdir>/tmp` is swept by nothing.
+    /// written there is swept by the 1 h sweep, one written into `<appdir>/tmp` is swept by nothing.
     pub store: Rc<dyn HostThreadStore>,
     pub logger: Rc<dyn AdapterLogger>,
     pub host_instance_id: String,
@@ -90,11 +90,11 @@ pub struct AgentHostServerOptions {
     pub socket_path: String,
     /// `<appdir>/tmp`: `/tmp` is unavailable under `ProtectSystem=strict`.
     pub tmp_dir: String,
-    /// Collapsed to `~` in any message that leaves the host (§3.1 redaction). Empty: none.
+    /// Collapsed to `~` in any message that leaves the host (redaction). Empty: none.
     pub home_dirs: Vec<String>,
     /// Exact secrets the host injected, masked wherever they surface. Shared with the host, which adds to it as it hands them out. Empty: none.
     pub secret_literals: Rc<RefCell<Vec<String>>>,
-    /// Confines the optional `cwd` of `POST /providers/:id/refresh` (§4.6.4), which otherwise becomes an arbitrary spawn cwd and readdir root.
+    /// Confines the optional `cwd` of `POST /providers/:id/refresh`, which otherwise becomes an arbitrary spawn cwd and readdir root.
     /// `None`: every cwd is taken.
     pub is_allowed_cwd: Option<Rc<dyn Fn(&str) -> bool>>,
     pub started_at: String,
@@ -102,18 +102,18 @@ pub struct AgentHostServerOptions {
     pub pid: Option<i64>,
     /// See `AgentHostHealthResponse::code_stamp`.
     pub code_stamp: Option<String>,
-    /// Called by `POST /stop`: writes the §3.3 markers before the response.
+    /// Called by `POST /stop`: writes the markers before the response.
     pub on_stop: OnHostStop,
     /// Starts teardown only after the 200 response has been flushed.
     pub after_stop_response: Option<Rc<dyn Fn()>>,
-    /// A watcher handle the provider registry's demand gate counts (§3.2). `Subscription::off` releases it; dropping it does not.
+    /// A watcher handle the provider registry's demand gate counts. `Subscription::off` releases it; dropping it does not.
     pub add_provider_watcher: Option<Rc<dyn Fn() -> Subscription>>,
-    /// Unified MCP design 2026-10-15 §9.3: apply a thread's new session-tool manifest (`agent_host_routes::session_tools_refresh`). `None`: the
+    /// Apply a thread's new session-tool manifest (`agent_host_routes::session_tools_refresh`). `None`: the
     /// route is not served (route-miss 404).
     pub session_tools_refresh: Option<SessionToolsRefresh>,
-    /// Host updates (spec 2026-11-01 P2.3 R20): this host's generation on `/health`. `None`: 0.
+    /// Host updates: this host's generation on `/health`. `None`: 0.
     pub generation: Option<i64>,
-    /// Host updates (P2.3 R18, R21): `POST /retire` and `POST /unretire`: the orchestrator's, plus the host's shared caches (the thread index, the
+    /// Host updates: `POST /retire` and `POST /unretire`: the orchestrator's, plus the host's shared caches (the thread index, the
     /// provider-snapshot cache). `None`: the orchestrator's alone.
     pub on_retire: Option<OnHostRetire>,
     pub on_unretire: Option<OnHostRetire>,
@@ -130,7 +130,7 @@ struct OpenStream {
 struct ServerState {
     options: AgentHostServerOptions,
     expected_auth: String,
-    /// The open streams in order of opening, by a number of this server's own, and the thread each follows (host updates P2.3 R19: a release ends
+    /// The open streams in order of opening, by a number of this server's own, and the thread each follows (a release ends
     /// them).
     streams: RefCell<IndexMap<u64, OpenStream>>,
     next_stream: Cell<u64>,
@@ -387,7 +387,7 @@ impl AgentHostServer {
             let _ = fs::unlink(socket_path).await;
         }
     }
-    /// Host updates (P2.3 R19): end every open event stream of a thread this host released: its clients re-read it from the host that adopts it.
+    /// Host updates: end every open event stream of a thread this host released: its clients re-read it from the host that adopts it.
     pub fn end_thread_streams(&self, thread_id: &str) {
         for stream in self.open_streams(Some(thread_id)) {
             stream.close(ThreadStreamCloseReason::Host);
@@ -409,10 +409,10 @@ impl ServerState {
         if let Some(refused) = error.downcast_ref::<AgentChatCommandError>() {
             return send_json(response, status_for_code(refused.code), &refused.to_envelope());
         }
-        // E9: a deadline is a REFUSAL, not an internal fault. Falling through to the 500 below told the client `COMMAND_REJECTED` with a status
-        // that §6.2 gives no retry rule for, so a slow first provider probe looked like a host bug.
+        // A deadline is a REFUSAL, not an internal fault. Falling through to the 500 below told the client `COMMAND_REJECTED` with a status
+        // that gives no retry rule for, so a slow first provider probe looked like a host bug.
         //
-        // Which refusal depends on why we were waiting. Before the command gate opens, the host is still booting: §6.2 says `HOST_UNAVAILABLE`,
+        // Which refusal depends on why we were waiting. Before the command gate opens, the host is still booting: it answers `HOST_UNAVAILABLE`,
         // whose contract is "retry the same `commandId` once the host is back", and whose rejection is deliberately NOT recorded as a receipt.
         // After the gate, the host is up and this one step ran out of time, which is a 409 the client may surface and retry as a new command.
         if error.is::<DeadlineExceededError>() {
@@ -446,7 +446,7 @@ impl ServerState {
             response.set_header("connection", "close")?;
             return Err(too_large());
         }
-        // The staging file lives in a directory the store's own `.part` sweeper walks, so the 1 h TTL of §5.1 is a real backstop rather than dead
+        // The staging file lives in a directory the store's own `.part` sweeper walks, so the 1 h TTL is a real backstop rather than dead
         // configuration: `<appdir>/tmp` is swept by nothing.
         let staging_dir = self.options.store.pending_attachments_dir().unwrap_or_else(|| self.options.tmp_dir.clone());
         fs::mkdir(&staging_dir, MkdirOptions::RECURSIVE).await?;
@@ -473,7 +473,7 @@ impl ServerState {
             let received = receiving.await;
             handle.close().await?;
             received?;
-            // The bounds that matter are checked by the store against the STAT'd file, not against what the client claimed (§6.3).
+            // The bounds that matter are checked by the store against the STAT'd file, not against what the client claimed.
             let attachment = self
                 .options
                 .store
@@ -502,7 +502,7 @@ impl ServerState {
 
         // Readiness
         if path == agent_host_routes::HEALTH && method == "GET" {
-            // Answered only after the command gate opens: a bound socket is not readiness (§8). Bounded, though: the server runs with no request
+            // Answered only after the command gate opens: a bound socket is not readiness. Bounded, though: the server runs with no request
             // timeout so the long-lived stream is never cut, which would otherwise let a host whose gate never opens hang the daemon's readiness
             // probe forever instead of failing it.
             if let Err(error) = with_deadline(orchestrator.ready(), DeadlineOptions::new("agent-host/health", HEALTH_GATE_TIMEOUT_MS)).await {
@@ -522,7 +522,7 @@ impl ServerState {
                 code_stamp: Some(options.code_stamp.clone()),
                 providers_revision: Some(orchestrator.providers_change_count()),
                 capabilities: Some(AGENT_HOST_CAPABILITIES),
-                // Host updates (P2.3 R20).
+                // Host updates.
                 generation: Some(options.generation.unwrap_or(0)),
                 retiring: Some(orchestrator.is_retiring()),
                 owned_thread_ids: orchestrator.owned_thread_ids(),
@@ -532,7 +532,7 @@ impl ServerState {
 
         // Host-level
         if path == agent_host_routes::PROVIDERS && method == "GET" {
-            // The demand gate counts a read as one tick of interest; the background loop stops again once nothing is watching (§3.2).
+            // The demand gate counts a read as one tick of interest; the background loop stops again once nothing is watching.
             if let Some(release) = options.add_provider_watcher.as_ref().map(|add| add()) {
                 set_timeout(60_000, move || release.off()).unref();
             }
@@ -543,7 +543,7 @@ impl ServerState {
             return send_json(response, 200, &body);
         }
 
-        // Full-text search over every indexed thread (design 2026-09-23, C). Never a 503: without a usable index it answers `indexed: false`,
+        // Full-text search over every indexed thread. Never a 503: without a usable index it answers `indexed: false`,
         // which is what the client renders "search is unavailable" from.
         if path == agent_host_routes::SEARCH && method == "GET" {
             // Clamped by code point, so a cut never splits a surrogate pair.
@@ -553,7 +553,7 @@ impl ServerState {
             return send_json(response, 200, &orchestrator.search_threads(ThreadSearchQuery { q, limit: Some(limit), project_path }));
         }
 
-        // Host updates (spec 2026-11-01 P2.3 R18, R21): repeatable, no body.
+        // Host updates: repeatable, no body.
         if path == agent_host_routes::RETIRE && method == "POST" {
             let body = match &options.on_retire {
                 Some(on_retire) => on_retire().await?,
@@ -577,20 +577,20 @@ impl ServerState {
             return send_json(response, 200, &body);
         }
 
-        // Agent goals §5.7: a deploy's drain is waiting. Renews the hold lease and, once continuing goals are all that is left in the way, holds
+        // A deploy's drain is waiting. Renews the hold lease and, once continuing goals are all that is left in the way, holds
         // every one between its turns. No body is read: the request IS the renewal.
         if path == agent_host_routes::HOLD_GOALS && method == "POST" {
             let body = AgentHostHoldGoalsResponse { held_thread_ids: orchestrator.hold_continuing_goals().await? };
             return send_json(response, 200, &body);
         }
 
-        // Agent Profiles (spec 2026-10-18 §6.5): the prepared dirs live sessions launched from, which the daemon's preparation GC must keep. In
+        // Agent Profiles: the prepared dirs live sessions launched from, which the daemon's preparation GC must keep. In
         // memory only; no body.
         if path == agent_host_routes::PROFILE_LEASES && method == "GET" {
             return send_json(response, 200, &AgentHostProfileLeasesResponse { prepared_dirs: orchestrator.profile_leases() });
         }
 
-        // Agent profile §4.8: OpenCode config changed; restart its idle servers so the next turn reads it (busy ones once they go idle). An
+        // OpenCode config changed; restart its idle servers so the next turn reads it (busy ones once they go idle). An
         // optional `poolKey` narrows it to that key's servers; anything else recycles all.
         if path == agent_host_routes::RECYCLE_IDLE_OPEN_CODE && method == "POST" {
             let request_body = read_json_body(request).await?;
@@ -599,7 +599,7 @@ impl ServerState {
             return send_json(response, 200, &AgentHostRecycleOpenCodeResponse { recycled: result.recycled, deferred: result.deferred });
         }
 
-        // Agent goals §5.7: the sessions a legacy handover stopped (on a host from before the goal hold, at a turn boundary) resumed without a
+        // The sessions a legacy handover stopped (on a host from before the goal hold, at a turn boundary) resumed without a
         // turn, so Codex continues each goal by itself. A malformed body is refused whole; an id that is not a safe thread id, or not this
         // host's, is skipped.
         if path == agent_host_routes::RESUME_GOAL_SESSIONS && method == "POST" {
@@ -659,11 +659,11 @@ impl ServerState {
         let options = &self.options;
         let orchestrator = &options.orchestrator;
 
-        // Host updates (P2.3 R17): a foreign thread taken in, answered once it is servable.
+        // Host updates: a foreign thread taken in, answered once it is servable.
         if rest == "/adopt" && method == "POST" {
             return send_json(response, 200, &AdoptThreadResponse { adopted: orchestrator.adopt_thread(thread_id).await? });
         }
-        // Host updates (P2.3 R16, R19): every other thread route answers 409 `THREAD_NOT_OWNED` for a thread another host owns (a release or an
+        // Host updates: every other thread route answers 409 `THREAD_NOT_OWNED` for a thread another host owns (a release or an
         // adoption in flight is waited out first), and a request of an owned one counts in flight until it is answered: a retiring host never
         // releases a thread under it. A fork only READS its parent, which may be another host's.
         // The exit is tied to the response BEFORE the gate is awaited: a client that goes away while the request waits (a release or an adoption
@@ -693,7 +693,7 @@ impl ServerState {
             }
             if method == "PUT" {
                 let body = read_json_body(request).await?;
-                // `seed` = the client's auto-generated first-message title (§7.7), not a rename the user typed. It must stay replaceable by a
+                // `seed` = the client's auto-generated first-message title, not a rename the user typed. It must stay replaceable by a
                 // provider retitle, so it is carried through rather than collapsed into one "the title changed" call.
                 let input = match json::get_str(&body, &["title"]) {
                     Some(title) => UpdateThreadInput { title: Some(title.to_owned()), seed: json::get_bool(&body, &["seed"]) == Some(true) },
@@ -703,7 +703,7 @@ impl ServerState {
             }
         }
 
-        // Thread lineage (spec 2026-10-14 §6): `thread_id` is the PARENT; the body names the child and the fork point.
+        // Thread lineage: `thread_id` is the PARENT; the body names the child and the fork point.
         if rest == "/fork" && method == "POST" {
             let body = read_json_body(request).await?;
             // The child's id becomes a directory name, as the parent's does.
@@ -713,7 +713,7 @@ impl ServerState {
             return send_json(response, 200, &orchestrator.fork_thread(thread_id, request_of::<ForkHostThreadRequest>(body)).await?);
         }
 
-        // §3.4's account switch. Not one of the commands below: the daemon owns the client-facing route and calls this with an identity it has
+        // The account switch. Not one of the commands below: the daemon owns the client-facing route and calls this with an identity it has
         // already resolved, so nothing here re-reads the accounts store.
         if rest == "/identity" && method == "POST" {
             let body = request_of::<SetThreadIdentityRequest>(read_json_body(request).await?);
@@ -741,7 +741,7 @@ impl ServerState {
             return send_json(response, 200, &orchestrator.read_thread_head(thread_id, query).await?);
         }
 
-        // A page of turns older than the retained window (design 2026-09-23, C). `before` is opaque and passed through; the orchestrator decodes
+        // A page of turns older than the retained window. `before` is opaque and passed through; the orchestrator decodes
         // it and treats a malformed one as a first-page request. 503 `INDEX_UNAVAILABLE` without a usable index.
         if rest == "/history" && method == "GET" {
             let query = ThreadHistoryQuery {
@@ -864,7 +864,7 @@ impl ServerState {
             return self.handle_attachment_upload(request, response, thread_id, params).await;
         }
 
-        // One request of an MCP App (spec 2026-10-14 §3): the app is the one the body's `itemId` row carries, its server that row's own, the
+        // One request of an MCP App: the app is the one the body's `itemId` row carries, its server that row's own, the
         // request run through the thread's live provider session (`mcp_apps`). Additive: a host that predates it answers its generic route-miss 404.
         if method == "POST"
             && let Some(app) = rt::re!(r"^\/mcp-apps\/([^/]+)$").exec(rest)
@@ -877,7 +877,7 @@ impl ServerState {
             return send_json(response, 200, &orchestrator.mcp_app_request(thread_id, operation, body).await?);
         }
 
-        // Unified MCP §9.3: the daemon's new manifest for this thread. Applied in-session where the provider re-lists, else at the session's next
+        // The daemon's new manifest for this thread. Applied in-session where the provider re-lists, else at the session's next
         // idle point; never a turn.
         if rest == "/session-tools/refresh"
             && method == "POST"

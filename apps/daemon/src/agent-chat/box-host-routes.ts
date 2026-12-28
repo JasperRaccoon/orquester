@@ -1,6 +1,6 @@
 /**
  * Ephemeral AI VMs — the daemon's socket-only route the agent host calls around a box CLI's life
- * (`daemonRoutesForHost.boxSync`, spec 2026-10-19 §8.3, §8.5): the config sync before every CLI
+ * (`daemonRoutesForHost.boxSync`): the config sync before every CLI
  * start, the transcript push before a resume, the transcript mirror and the config-change set
  * after every turn, and the mark of every turn's start. The implementations are the sync track's (`BoxConfigSync`,
  * `BoxTranscriptSync`); this only carries the agent host's calls to them.

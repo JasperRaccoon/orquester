@@ -1,4 +1,4 @@
-//! §3.3: the continuation markers of an intentional stop, crash-resume counting, pending wakes, background work (orchestrator.ts 7343–7851, 8786–8882,
+//! The continuation markers of an intentional stop, crash-resume counting, pending wakes, background work (orchestrator.ts 7343–7851, 8786–8882,
 //! 10651–10678).
 use super::state::*;
 use super::*;
@@ -50,7 +50,7 @@ impl Core {
         Ok(())
     }
 
-    /// The thread moved on from the turn a `/stop` marked (§3.3): the user ended its session, or a new turn started. Best-effort: a failure is logged.
+    /// The thread moved on from the turn a `/stop` marked: the user ended its session, or a new turn started. Best-effort: a failure is logged.
     pub(crate) async fn drop_continuation_marker(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) {
         if runtime.continue_after_restart.borrow().is_none() {
             return;
@@ -144,7 +144,7 @@ impl Core {
         Some(rt::spawn(async move { core.save_head_now(&runtime).await }))
     }
 
-    /// Host updates (spec 2026-11-01 R3): `meta.json` says whether background work runs in the thread, rewritten only when that changes. `None` when
+    /// Host updates: `meta.json` says whether background work runs in the thread, rewritten only when that changes. `None` when
     /// nothing changed.
     pub(crate) fn sync_background_work_mark(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Option<Promise<()>> {
         if runtime.deleted.get() || runtime.state.borrow().head.is_none() {
@@ -155,7 +155,7 @@ impl Core {
             return None;
         }
         runtime.background_work_live.set(live);
-        // The work a crash-resumed turn left running ended, with no turn running: the next unexpected stop counts from one again (R3).
+        // The work a crash-resumed turn left running ended, with no turn running: the next unexpected stop counts from one again.
         if !live && self.current_session(runtime).active_turn_id.is_none() {
             runtime.crash_resumed_turn.replace(None);
         }
@@ -163,13 +163,13 @@ impl Core {
         Some(rt::spawn(async move { core.save_head_now(&runtime).await }))
     }
 
-    /// What of its adapter's work outlives a stop of the thread's session (Grok's shells): never counted as stopped by a restart or a crash (R2, R3).
+    /// What of its adapter's work outlives a stop of the thread's session (Grok's shells): never counted as stopped by a restart or a crash.
     pub(crate) fn stop_survival_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Option<Rc<AdapterCapabilities>> {
         let adapter_id = runtime.state.borrow().head.as_ref()?.adapter;
         Some(self.adapter(adapter_id)?.capabilities())
     }
 
-    /// What `/stop` is about to kill in the thread, named for the continue prompt (R2).
+    /// What `/stop` is about to kill in the thread, named for the continue prompt.
     pub(crate) fn live_work_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Vec<ContinuationStoppedWork> {
         let live = self.liveness.live_tasks(&runtime.id);
         let survival = self.stop_survival_of(runtime);
@@ -218,7 +218,7 @@ impl Core {
         wakes
     }
 
-    /// The previous host left a pending wake nobody consumed. Under the §3.3 continuation rules the agent is handed the results in a turn of their own, with
+    /// The previous host left a pending wake nobody consumed. Under the continuation rules the agent is handed the results in a turn of their own, with
     /// a visible row saying so; otherwise the row says what finished and that a message continues. Either way the mark goes, so nothing is delivered twice.
     pub(crate) async fn deliver_pending_wake(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: Rc<ThreadHead>, wake: PendingWake) -> Result<()> {
         let thread_id = &runtime.id;
@@ -242,7 +242,7 @@ impl Core {
             self.clear_pending_wake(runtime).await;
             return Ok(());
         }
-        // Not a shell its adapter leaves running (Grok's): a crash's closings read it stopped, but its process runs on (R3).
+        // Not a shell its adapter leaves running (Grok's): a crash's closings read it stopped, but its process runs on.
         let shells_survive = self.stop_survival_of(runtime).is_some_and(|capabilities| capabilities.background_shells_outlive_session == Some(true));
         let mut stopped_work = stopped_background_work(&runtime.state.borrow().roster, &wake);
         stopped_work.retain(|row| !(shells_survive && row.agent_kind == RuntimeSubagentAgentKind::Background));
@@ -286,7 +286,7 @@ impl Core {
             }
             return Ok(());
         }
-        // Durable first, dispatched second, as a continuation's prepare (§3.3).
+        // Durable first, dispatched second, as a continuation's prepare.
         let prepared = async {
             runtime.pending_wake.replace(Some(PendingWake { prepared: Some(true), attempt: Some(attempt), ..wake.clone() }));
             self.save_head_now(runtime).await;
@@ -393,7 +393,7 @@ impl Core {
     pub(crate) fn mark_threads_for_continuation(self: &Rc<Self>) -> Promise<Result<Vec<String>>> {
         let core = self.clone();
         rt::spawn(async move {
-            // The intentional stop begins here: a goal resume that has not reached the provider yet must not start a child now (goals §5.5).
+            // The intentional stop begins here: a goal resume that has not reached the provider yet must not start a child now.
             core.handover_started.set(true);
             let now = core.clock.now_iso();
             core.teardown_started_at.borrow_mut().get_or_insert(now);
@@ -401,13 +401,13 @@ impl Core {
             // `/stop` is the deploy handover's critical path. Most production threads are idle and some have 40-100 MB histories, so only a thread that can
             // be running is loaded: every thread this host serves, every thread with a live provider session, and an unloaded thread only when its
             // `meta.json` (read alone, never the log) says a turn is running, the project opted in, and a cursor exists (the last two repeated after the
-            // load), or when it cannot be read at all. `binding.json` is small too and stays the cursor authority. A continuing goal (goals §5.5) has a live
-            // session, so its thread is a candidate already. A goal a deploy HOLDS (goals §5.7) has its mark on `meta.json` since the pause landed, and every
+            // load), or when it cannot be read at all. `binding.json` is small too and stays the cursor authority. A continuing goal has a live
+            // session, so its thread is a candidate already. A goal a deploy HOLDS has its mark on `meta.json` since the pause landed, and every
             // head rewrite below carries it (`with_head_only_state`).
             let mut candidates: IndexSet<String> = core.runtimes.borrow().keys().cloned().collect();
             let live_sessions = core.live_session_thread_ids();
             for thread_id in core.store.list_threads().await? {
-                // Host updates (P2.3 R16, R22): another host's thread is never marked here.
+                // Host updates: another host's thread is never marked here.
                 if core.ownership.is_foreign(&thread_id) || candidates.contains(&thread_id) {
                     continue;
                 }
@@ -453,19 +453,19 @@ impl Core {
         if runtime.pending_wake.borrow().is_some() {
             self.save_head_now(&runtime).await;
         }
-        // Only threads with a usable cursor (§3.3). The cursor is read from the BINDING: a marker is only ever written for a thread that really can be
+        // Only threads with a usable cursor. The cursor is read from the BINDING: a marker is only ever written for a thread that really can be
         // resumed, and the head's copy is a projection that an event may already have replaced.
         if self.persisted_resume_cursor(&runtime, &head).is_none() {
             return Ok(false);
         }
         // A thread is continued only where the project opted in (a per-project choice over a host-wide default): a marker written for an opted-out thread
         // would make the next boot resume it, as the reconcile trusts a marker on its own.
-        // Goals §5.5: a goal the provider continues by itself is resumed WITHOUT that opt-in: setting the goal was the user's opt-in to autonomous work.
+        // A goal the provider continues by itself is resumed WITHOUT that opt-in: setting the goal was the user's opt-in to autonomous work.
         // Only one that IS continuing, on a live session: a goal whose session the user stopped must not be revived by a deploy. Both marks when both apply
         // (a manual stop mid-turn in an opted-in project): the turn is continued and the goal's session resumed.
         let adapter = self.adapter(head.adapter);
         let resume_goal = self.goal_continues(&runtime, adapter.as_ref()) && self.session_is_live(&runtime, &head, adapter.as_ref());
-        // Host updates R2 (`continuation_policy`): the running turn, or, with none, a revival of the subagents and background commands this stop kills;
+        // Host updates (`continuation_policy`): the running turn, or, with none, a revival of the subagents and background commands this stop kills;
         // never a turn the user's Stop is ending. A goal's own resume (or hold) brings its session back already: no revival turn.
         let mark = if asks(self.options.continuation_enabled.as_ref(), &head.project_path).await? {
             let live = self.live_work_of(&runtime);
@@ -513,14 +513,14 @@ impl Core {
                     core.logger.warn(&format!("agent-host: failed to clear the continuation marker on {thread_id}"), Some((&error).into()));
                 }
             }
-            // Goals §5.7: a deploy's hold is not one of this stop's markers; it has its own lease, which the stop only suspended. This host lives on, so the
+            // A deploy's hold is not one of this stop's markers; it has its own lease, which the stop only suspended. This host lives on, so the
             // lease counts again: re-armed, or released at once if it ran out while the stop was under way.
             core.check_goal_hold_lease();
             Ok(())
         })
     }
 
-    /// R6: a continuation whose start failed for a transient reason is tried again after `delay_ms`, with a row that says so. Its prepared marker and the
+    /// A continuation whose start failed for a transient reason is tried again after `delay_ms`, with a row that says so. Its prepared marker and the
     /// session's `starting` stay as they are meanwhile. The retry is dropped when the thread moved on or this host began to stop.
     pub(crate) async fn retry_continuation_later(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, error: &Error, delay_ms: i64, retry: EffectTask) {
         // `Math.round`.
@@ -552,7 +552,7 @@ impl Core {
         self.continuation_retry_timers.borrow_mut().insert(runtime.id.clone(), timer);
     }
 
-    /// R6, the user's Stop while a continuation waits to retry its start: the retry goes, its prepared marker with it, and the session stops reading
+    /// The user's Stop while a continuation waits to retry its start: the retry goes, its prepared marker with it, and the session stops reading
     /// `starting`. False when no continuation was waiting.
     pub(crate) async fn cancel_waiting_continuation(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<bool> {
         let Some(timer) = self.continuation_retry_timers.borrow_mut().shift_remove(&runtime.id) else { return Ok(false) };

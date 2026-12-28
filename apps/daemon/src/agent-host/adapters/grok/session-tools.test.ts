@@ -1,6 +1,6 @@
 /**
- * Grok's `orquester` session-tool wiring, pure parts (design 2026-10-14
- * §1.2–§1.4): the ACP `mcpServers` entry and `_meta.rules`, the recognition
+ * Grok's `orquester` session-tool wiring, pure parts:
+ * the ACP `mcpServers` entry and `_meta.rules`, the recognition
  * of a session tool's call, and the raw-frame redaction of its credential.
  */
 
@@ -31,7 +31,7 @@ test("the mcpServers entry is ACP http, named orquester, with the bearer as a he
   assert.deepEqual(grokSessionMcpServers(undefined), []);
 });
 
-test("a denied server is shadowed by a same-named entry on the inert endpoint (§12.1; never our own name)", () => {
+test("a denied server is shadowed by a same-named entry on the inert endpoint (never our own name)", () => {
   const servers = grokSessionMcpServers({ ...launch, deny: ["orquester_remote", "orquester", "orquester_remote"], deniedUrl: "http://127.0.0.1:4711/mcp/denied" });
   assert.deepEqual(servers.slice(1), [{ type: "http", name: "orquester_remote", url: "http://127.0.0.1:4711/mcp/denied", headers: [] }]);
   assert.equal(servers[0]!.name, "orquester");

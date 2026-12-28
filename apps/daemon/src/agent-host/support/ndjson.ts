@@ -1,5 +1,5 @@
 /**
- * Agent host — NDJSON line framing (spec §3.1, §4.5 Codex transport, §9).
+ * Agent host — NDJSON line framing (Codex transport).
  *
  * Codex's app-server speaks one JSON object per line with **no `jsonrpc`
  * field**; `events.ndjson` and `raw.ndjson` are the same framing on disk. Both
@@ -12,7 +12,7 @@ const BOM = "﻿";
 /**
  * A single line longer than this is abandoned rather than buffered. A child
  * that writes megabytes with no newline would otherwise grow the buffer
- * without limit (R4 #17); the reader resyncs at the next newline.
+ * without limit; the reader resyncs at the next newline.
  */
 const NDJSON_MAX_LINE_BYTES = 8 * 1024 * 1024;
 
@@ -109,11 +109,11 @@ export interface NdjsonSink {
  * A backpressure-aware NDJSON writer.
  *
  * `write()` never returns a promise the caller has to await — diagnostics must
- * never block a turn (§3.1) — but it does honour `drain`: once the sink says
+ * never block a turn — but it does honour `drain`: once the sink says
  * it is full, later records queue in memory instead of piling into the socket.
  * Past the 4 MiB queued-byte budget, records are **dropped**: an unbounded
- * queue lets a slow consumer exhaust host memory (§6.3 makes the same trade
- * for a slow stream).
+ * queue lets a slow consumer exhaust host memory (a slow stream makes the
+ * same trade).
  */
 export class NdjsonWriter {
   private queue: string[] = [];

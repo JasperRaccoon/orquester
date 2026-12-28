@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/families.ts
 //!
-//! Which managed-account family an agent draws from (spec §5.2). Claude, codex and grok each have managed accounts (the agent-accounts
+//! Which managed-account family an agent draws from. Claude, codex and grok each have managed accounts (the agent-accounts
 //! store). OpenCode has none (one server per project under the daemon's own login), and neither does any other refId: a chain entry
 //! naming an agent this host does not offer is refused by the catalogue before any launch.
 use orq_api_5::api_pkg::AgentAccountAgent;

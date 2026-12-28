@@ -201,7 +201,7 @@ impl<'a> From<&'a VectorEntryText> for EmbeddingHeaderFields<'a> {
     }
 }
 
-/// The context line embedded with every chunk of an entry (retrieval spec, "Contextual chunks"): title, author and handle, kind, so a chunk
+/// The context line embedded with every chunk of an entry: title, author and handle, kind, so a chunk
 /// deep in a long article still carries what the article is. Collections are left out on purpose: relabelling never re-embeds. Capped at
 /// [`HEADER_TOKEN_BUDGET`] estimated tokens: a long byline and kind are cut first to a share of it, then the title to what is left.
 pub fn embedding_header<'a>(meta: impl Into<EmbeddingHeaderFields<'a>>) -> String {

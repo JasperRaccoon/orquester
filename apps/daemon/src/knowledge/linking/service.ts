@@ -1,6 +1,6 @@
 /**
  * Knowledge Graph linking — the coalesced, single-flight run queue (implements
- * `KnowledgeLinkingPort`; spec "Linking runs", "Schema growth").
+ * `KnowledgeLinkingPort`).
  *
  * Queue:
  * - `entriesChanged`: `relabelled` never links (collections are not in the graph). Anything else
@@ -31,7 +31,7 @@
  *   run's `file_manifest.json` (`mykg-files.ts` `guardMykgManifest`), else myKG would never see
  *   that run's edits and deletes again.
  *
- * Schema growth policy (spec: thresholds are the builder's call). myKG's `detect-schema-drift`
+ * Schema growth policy (thresholds are the builder's call). myKG's `detect-schema-drift`
  * only reports schema entries the graph no longer uses (a prune signal), not new topics, so growth
  * is driven by volume: a run uses `--append-with-grow-schema` once the entries changed since the
  * schema was last induced or grown reach `max(GROW_MIN_ENTRIES, GROW_RATIO × entries at that
@@ -43,8 +43,8 @@
  * also, with no retry, a `state.json` a newer Orquester wrote: nothing is linked or written over —
  * `state.ts` — while the graph it built is still loaded).
  *
- * Phase 2 (docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, section L),
- * all through `graphView` (search and the concept graph, injected; absent: none of it):
+ * Phase 2 (section L), all through `graphView` (search
+ * and the concept graph, injected; absent: none of it):
  * - Neighbour context: a run's broker shows Pass 2 tasks with the concepts of the entry's nearest
  *   neighbours (`context.ts`); the entries whose task was shown a block (`contextEntryIds`, persisted
  *   with the run) record `LINK_CONTEXT_VERSION` when the run links them
@@ -313,8 +313,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private newerNotice: { message: string; at: string } | null = null;
   private readonly offs: (() => void)[] = [];
   /**
-   * LLM pair checks of two entries (`KnowledgePairChecksPort`, phase 2 spec "Pair checks"): hand it
-   * to search/insights (W3). Loaded by `start`.
+   * LLM pair checks of two entries (`KnowledgePairChecksPort`): hand it
+   * to search/insights. Loaded by `start`.
    */
   readonly pairChecks: KnowledgePairChecks;
   private readonly pairInboxDir: string;
@@ -578,7 +578,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
   // --- rebuild -----------------------------------------------------------------------------------
 
-  /** Asks for a full re-extraction (spec "Rebuild graph"): now, or after the run in flight. */
+  /** Asks for a full re-extraction: now, or after the run in flight. */
   async rebuild(): Promise<{ queued: boolean; running: boolean }> {
     const state = this.requireState();
     if (this.active?.record.mode === "rebuild") return { queued: false, running: true };
@@ -596,8 +596,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   }
 
   /**
-   * Expected myKG tasks for a rebuild — an APPROXIMATION shown as information only (spec "Schema
-   * growth"); the rebuild induces its schema afresh, so its types, and myKG's batching, may differ:
+   * Expected myKG tasks for a rebuild — an APPROXIMATION shown as information only;
+   * the rebuild induces its schema afresh, so its types, and myKG's batching, may differ:
    * - Pass 1: one call per ~16k-token batch of the corpus (at most 25), plus harmonize and review;
    * - Pass 2: one call per ~16k tokens of each entry (one entry per call, `batch_per_file`);
    * - name normalization: one call per concept type (`batch_token_target: 1`, `mykg-config.ts`)
@@ -682,7 +682,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   }
 
   /**
-   * Entries queued for re-linking by link gaps (phase 2 spec, "Link gaps"), until a run re-links
+   * Entries queued for re-linking by link gaps, until a run re-links
    * them: the insights' `queued` flag of a gap is "both of its entries are in here".
    */
   gapQueued(): ReadonlySet<string> {

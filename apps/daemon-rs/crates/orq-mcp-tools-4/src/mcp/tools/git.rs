@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/git.ts
 //!
-//! Catalog family module `git` (get_git_state) (unified MCP design 2026-10-15 §4 row 21, §4.1, D-18): read-only views
-//! over the daemon's git routes, capped like get_turn_diff. No git write tools.
+//! Catalog family module `git` (get_git_state): read-only views over the
+//! daemon's git routes, capped like get_turn_diff. No git write tools.
 use super::{named_or_own_project, object, set, spread, tool_error};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{GitDiffResponse, GitWorkingDiffResponse, ToolsetId};

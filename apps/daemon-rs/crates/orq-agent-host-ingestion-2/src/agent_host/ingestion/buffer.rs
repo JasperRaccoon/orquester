@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/buffer.ts
 //!
-//! The write-side delta buffer (spec §5.6).
+//! The write-side delta buffer.
 //!
 //! Assistant, reasoning and plan deltas buffer per message and flush every **250 ms or 8 KB, whichever first**, preferring a paragraph or
 //! closed-fence boundary so a flush never splits a code block. Command and file-change output deltas use the same buffer keyed by item id.
@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// §5.6: flush every 250 ms …
+/// Flush every 250 ms …
 const BATCH_INTERVAL_MS: i64 = 250;
 /// … or 8 KB, whichever first. Measured in UTF-16 code units, the cheap bound.
 const BATCH_MAX_CHARS: usize = 8 * 1024;
@@ -148,7 +148,7 @@ impl DeltaBufferSet {
         buffers.last_delivered_at_ms.remove(key);
     }
     /// Every pending timer, cancelled, and every key forgotten, the pacing stamps included, which are otherwise kept for a key that never
-    /// gets a `take`/`discard` (Q1 #51).
+    /// gets a `take`/`discard`.
     pub fn clear(&self) {
         let mut buffers = self.shared.buffers.borrow_mut();
         for (_, entry) in buffers.entries.drain(..) {
@@ -190,8 +190,8 @@ impl Shared {
             BufferFlush { key, text: ready, opened_at }
         } else if split.open_fence || str16::trim(&current.text).is_empty() {
             // "a flush never splits a code block": hold the block one more window. The 8 KB valve in `append` still bounds the buffer, and
-            // the timer is NOT re-armed: a provider that stops mid-fence would otherwise keep a 250 ms timer alive for the life of the host
-            // (Q1 #51). The next `append` re-arms it, which is the only thing that can change the buffer anyway.
+            // the timer is NOT re-armed: a provider that stops mid-fence would otherwise keep a 250 ms timer alive for the life of the host.
+            // The next `append` re-arms it, which is the only thing that can change the buffer anyway.
             return;
         } else {
             let Some(BufferEntry { text, opened_at, .. }) = buffers.dispose(&key) else {

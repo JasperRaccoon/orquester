@@ -1,20 +1,20 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/normalize.ts
 //!
-//! Grok adapter: provider frames → the §4.2 runtime event union.
+//! Grok adapter: provider frames → the runtime event union.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/acp/AcpRuntimeModel.ts` (the `session/update` switch),
 //! `apps/server/src/provider/acp/AcpCoreRuntimeEvents.ts` (normalised → runtime events) and
 //! `apps/server/src/provider/Layers/GrokAdapter.ts` (the notification pump).
 //!
 //! This module is **deliberately transport-free**: it takes decoded frames and returns events, so a replay test can feed it a recorded
-//! `.ndjson` and assert the emitted sequence without a child process (§9). Everything stateful it needs lives on the instance.
+//! `.ndjson` and assert the emitted sequence without a child process. Everything stateful it needs lives on the instance.
 //!
 //! [`GrokNormalizer`] is the class the session and the tests drive, and the frame routing: the ACP `session/update` switch and the
 //! private channel's, a subagent's child session's frames included. What a frame does to the work the normaliser tracks is in the module
 //! for its concern: `segments.rs`, `tool_calls.rs`, `subagents.rs`, `background_tasks.rs`, `loops.rs`. The session's goal is the
-//! thread's goal: `GrokGoalTracker` (`goal.rs`, goals §6.3), which this one holds, as it holds the replayed history.
+//! thread's goal: `GrokGoalTracker` (`goal.rs`), which this one holds, as it holds the replayed history.
 //!
-//! §10's rule: every unrecognised `sessionUpdate`, ACP's or the vendor's, emits `runtime.warning`, which never ends an active turn.
+//! The rule: every unrecognised `sessionUpdate`, ACP's or the vendor's, emits `runtime.warning`, which never ends an active turn.
 use super::background_tasks::{
     self, BackgroundTaskRun, BackgroundTaskType, PARENT_SCOPE, TaskEndSource, TaskScope, end_shell, fold_background_tasks, monitor_event,
     shell_linkage, task_backgrounded, task_completed,
@@ -165,9 +165,9 @@ pub struct GrokNormalizer {
     /// are the session-level readings only this class touches.
     state: GrokNormalizerState,
     /// What `session/load` replayed. Collected rather than emitted (see [`handle_session_update`](Self::handle_session_update)) so a
-    /// thread whose timeline the host has never seen can still be reconstructed through `projectHistory` (E6).
+    /// thread whose timeline the host has never seen can still be reconstructed through `projectHistory`.
     history: RefCell<GrokHistoryCollector>,
-    /// The provider's goal, live and replayed (goals §6.3): the THREAD's goal (`thread.goal.updated`), never a roster row.
+    /// The provider's goal, live and replayed: the THREAD's goal (`thread.goal.updated`), never a roster row.
     goals: GrokGoalTracker,
     /// The open retry episode's last attempt; `None` when none is open.
     retry_attempt: Cell<Option<f64>>,
@@ -191,7 +191,7 @@ pub struct GrokNormalizer {
     /// CLI, so the interactions it resolves after our answer are not self-resolved.
     asked_requests: Cell<i64>,
     /// The CLI fires a `permission_denied` hook when the user declines a tool: the fallback discriminant for README 12's ambiguous
-    /// `stopReason:"cancelled"` when no `prompt_complete` carried a `cancellationCategory` (R4 #9).
+    /// `stopReason:"cancelled"` when no `prompt_complete` carried a `cancellationCategory`.
     permission_denied: Cell<bool>,
 }
 
@@ -580,7 +580,7 @@ impl GrokNormalizer {
             self.history.borrow_mut().observe_xai_update(update);
             self.absorb_replay_usage(name, update);
             if name == "goal_updated" {
-                // Goals §6.3 item 4: a replayed goal is the past. It is remembered as the provider's state and compared ONCE, by
+                // A replayed goal is the past. It is remembered as the provider's state and compared ONCE, by
                 // `reconcile_goal`, when the load has completed, never emitted as it arrives.
                 self.goals.replayed(body);
             }
@@ -689,7 +689,7 @@ impl GrokNormalizer {
             "subagent_finished" => subagent_finished(state, update, &raw()),
             "scheduled_task_created" | "scheduled_task_fired" | "scheduled_task_deleted" => scheduled_task(state, update, &raw()),
             "goal_updated" => {
-                // Goals §6.3: the whole goal, on every change and whenever its counters move. Whatever method carried it (a frame that is
+                // The whole goal, on every change and whenever its counters move. Whatever method carried it (a frame that is
                 // not a replay is live) it becomes at most one goal row, never a warning.
                 let payload = self.goals.live(body);
                 payload.map(|payload| self.event(RuntimeEventBody::ThreadGoalUpdated(payload), None, Some(&raw()))).into_iter().collect()
@@ -747,7 +747,7 @@ impl GrokNormalizer {
         self.warning(format!("grok: unmapped {method} update"), Some(detail), Some(raw))
     }
 
-    /// Goals §6.3 item 4: once the session is up, the provider's goal against the goal the thread shows. At most one
+    /// Once the session is up, the provider's goal against the goal the thread shows. At most one
     /// `thread.goal.updated`, live. A fresh session has no goal; a load that replayed no goal row is no evidence of anything
     /// (`GrokGoalTracker::reconcile`).
     pub fn reconcile_goal(&self, opened: GrokSessionOpened) -> Vec<RuntimeEvent> {
@@ -782,14 +782,14 @@ impl GrokNormalizer {
     }
 
     /// Close every live background task and every live subagent. Called before `session.exited`, on the session's stop and on a
-    /// session-scoped Stop, because a running state must never outlive its process (§3.1), and because a background run's own end shows
+    /// session-scoped Stop, because a running state must never outlive its process, and because a background run's own end shows
     /// only when the CLI reports it. The session closes the open calls FIRST ([`fail_open_tools`](Self::fail_open_tools)): calls before
     /// tasks, as every adapter's teardown orders them.
     ///
     /// These are the adapter's own ends, not the CLI's: a session-scoped Stop's `session/cancel` cancels a background subagent while a
     /// background shell runs on, and on past the CLI's own exit (fixture 21), so a later report that a task still runs counts it live
     /// again. The session's goal is no row of its own: the thread's goal stays as the provider last reported it, and the next session's
-    /// [`reconcile_goal`](Self::reconcile_goal) compares (goals §6.3 item 4).
+    /// [`reconcile_goal`](Self::reconcile_goal) compares.
     pub fn stop_background_tasks(&self, notes: GrokStopNotes) -> Vec<RuntimeEvent> {
         let GrokStopNotes { left_running, ended } = notes;
         // A child whose launch is not decided yet is decided first, by the rule before the wait: its run is ended with its agent, and a later
@@ -907,8 +907,8 @@ impl GrokNormalizer {
 
     // --- requests ---
 
-    /// `session/request_permission` → `request.opened`. Never dismissible: it blocks the agent's JSON-RPC response until it is answered
-    /// (§6.2). `options` is deliberately ABSENT: the UI then shows §4.3's canonical four buttons, and `select_permission_option_id`
+    /// `session/request_permission` → `request.opened`. Never dismissible: it blocks the agent's JSON-RPC response until it is answered.
+    /// `options` is deliberately ABSENT: the UI then shows the canonical four buttons, and `select_permission_option_id`
     /// translates the chosen decision back into Grok's own option id; forwarding the provider's list would expose "always allow" only
     /// when Grok happened to offer it and would defeat the adapter's session-grant emulation.
     pub fn request_opened(&self, input: GrokRequestOpened) -> RuntimeEvent {

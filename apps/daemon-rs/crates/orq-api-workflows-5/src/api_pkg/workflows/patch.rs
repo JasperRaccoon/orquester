@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/patch.ts
 //!
-//! Automated workflows: patch operations (spec §8.2) and the create request's materialisation.
+//! Automated workflows: patch operations and the create request's materialisation.
 //!
 //! [`apply_workflow_patch`] applies ops IN ORDER to a copy and fails with a [`WorkflowPatchError`] naming the first op that cannot
 //! apply; the caller then keeps the original (the batch is atomic). It checks what one op can break (references, handles, schemas of

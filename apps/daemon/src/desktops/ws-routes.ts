@@ -1,4 +1,4 @@
-// Desktop WebSockets (spec §7.2), following the `/ws-devtools` proxy pattern:
+// Desktop WebSockets, following the `/ws-devtools` proxy pattern:
 // a child context under the root @fastify/websocket, `?token=` checked after the
 // upgrade (close 1008), a bounded pre-open queue and high-water-mark backpressure.
 //
@@ -6,7 +6,7 @@
 //   are RFB bytes both ways; client text frames are a control side channel
 //   (`{type:"ping",t}` → `{type:"pong",t}`), never forwarded to the VNC socket.
 // - `/ws-desktop-audio/:id`: the desktop's Opus stream from the audio hub.
-// - `/ws-desktop-voxl/:id` (spec 2026-11-10 §5, R4.4): a `voxl` desktop's voxl `/ws`, frames 1:1
+// - `/ws-desktop-voxl/:id`: a `voxl` desktop's voxl `/ws`, frames 1:1
 //   (type and boundaries kept) both ways. The daemon dials voxl itself on 127.0.0.1 (a VM's through
 //   the box link's `tcp` channel) with its password as a Bearer token, a loopback Host and no Origin;
 //   the browser never sees voxl or its password. A viewer's `sz,w,h` is clamped to the desktop size
@@ -138,7 +138,7 @@ export async function registerDesktopWsRoutes(app: FastifyInstance, deps: Deskto
         if (closed) return;
         if (!isBinary) {
           // Control side channel. The pong is queued behind any RFB bytes already
-          // sent, so its round trip includes the video backlog (spec §11.2).
+          // sent, so its round trip includes the video backlog.
           const message = parseControl(data);
           if (message?.type === "ping" && typeof message.t === "number" && Number.isFinite(message.t)) {
             try { socket.send(JSON.stringify({ type: "pong", t: message.t })); } catch { /* closing */ }

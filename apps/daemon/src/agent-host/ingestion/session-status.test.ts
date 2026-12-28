@@ -7,7 +7,7 @@ import { runtimeEvent } from "./test-harness.ts";
 
 const running: ThreadSessionState = { status: "running", activeTurnId: "turn-1" };
 
-describe("nextSessionState (§5.1 turn model)", () => {
+describe("nextSessionState (turn model)", () => {
 
   it("a failed turn leaves running for error, with the message", () => {
     const next = nextSessionState({

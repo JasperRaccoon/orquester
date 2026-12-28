@@ -1,8 +1,8 @@
 /**
- * Catalog family `tailnet` (tailnet machines spec 2026-11-22 §4.7.4): `share_preview` and
- * `unshare_preview`, chat-only, advertised while Tailscale on the daemon host can serve HTTPS
- * (`session-tools/manifest.ts`). Act tier, no card: a share reaches only tailnet members, and the
- * daemon ends it when the chat closes or the port stops listening.
+ * Catalog family `tailnet`: `share_preview` and `unshare_preview`, chat-only,
+ * advertised while Tailscale on the daemon host can serve HTTPS
+ * (`session-tools/manifest.ts`). Act tier, no card: a share reaches only tailnet
+ * members, and the daemon ends it when the chat closes or the port stops listening.
  *
  * Both go through `DaemonApi.request` to `tailnetRoutes.previews`, whose handler reads the chat
  * and its project from the stamped agent principal (a box project's port is shared through its

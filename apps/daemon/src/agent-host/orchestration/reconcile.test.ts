@@ -1,5 +1,5 @@
 /**
- * §3.3 reconcile, asserted headlessly (spec §9: "tested headlessly, not only by
+ *  reconcile, asserted headlessly ("tested headlessly, not only by
  * restarting a real daemon"). Every restart flavour is driven through a
  * scripted adapter and a temporary in-memory store; the assertions are on the
  * resulting head and on which continuation call the adapter received — and on
@@ -73,7 +73,7 @@ function headOf(store: FakeThreadStore, threadId: string) {
 
 /**
  * Count every read of a thread's LOG the store serves, per thread — the cost
- * the lazy boot (design 2026-09-23, A1) exists to avoid. Installed on the
+ * the lazy boot exists to avoid. Installed on the
  * store the next host is built on, before it is built.
  */
 function countLogReads(store: FakeThreadStore): Map<string, number> {
@@ -388,7 +388,7 @@ function snapshotItems(read: Awaited<ReturnType<TestHost["orchestrator"]["readTh
   return read.kind === "snapshot" ? read.thread.items : [];
 }
 
-describe("reconcile — the lazy boot (design 2026-09-23, A1)", () => {
+describe("reconcile — the lazy boot", () => {
   it("folds an orphaned thread at boot and never reads an idle one", async () => {
     const first = createTestHost();
     const orphan = await first.createThread({ threadId: "orphan" });
@@ -425,7 +425,7 @@ describe("reconcile — the lazy boot (design 2026-09-23, A1)", () => {
     const logLength = first.store.logs.get(threadId)!.length;
 
     const next = createTestHost({ store: first.store });
-    // Well past §3.4's grace window: this send is never going to happen.
+    // Well past the grace window: this send is never going to happen.
     next.clock.advance(10 * 60_000);
     await next.orchestrator.reconcile();
     await next.settle();
@@ -535,7 +535,7 @@ describe("reconcile — the lazy boot (design 2026-09-23, A1)", () => {
   });
 });
 
-describe("reconcile (§3.3)", () => {
+describe("reconcile", () => {
   it("sends a promptless continuation where the adapter declares it (Codex)", async () => {
     const codex = createScriptedAdapter({
       id: "codex",
@@ -675,7 +675,7 @@ describe("reconcile (§3.3)", () => {
   });
 
   it("an intentional stop does NOT mark a project that opted out", async () => {
-    // §3.3: continuation is opt-in per project over a host-wide default that
+    // continuation is opt-in per project over a host-wide default that
     // is off. The reconcile trusts a marker on its own, so writing one for an
     // opted-out thread is what would resume it — and spend tokens on a turn
     // that may have been halfway through something destructive.
@@ -698,7 +698,7 @@ describe("reconcile (§3.3)", () => {
     await first.stop();
 
     const next = createTestHost({ store, continuationEnabled: () => true });
-    // What the world looked like at the instant the provider was asked. §3.3:
+    // What the world looked like at the instant the provider was asked.
     // "the second write is what makes recovery survive a host that dies
     // BETWEEN resuming and sending".
     const snapshot = (label: string) => ({
@@ -799,7 +799,7 @@ describe("reconcile (§3.3)", () => {
   });
 });
 
-describe("reconcile — an intentional stop's marked turn the host's own teardown settled (§3.3)", () => {
+describe("reconcile — an intentional stop's marked turn the host's own teardown settled", () => {
   /**
    * The session-set ingestion writes when a turn ends: `stopped` settles it
    * `interrupted` (a teardown's, a Stop's), `ready` `completed`.

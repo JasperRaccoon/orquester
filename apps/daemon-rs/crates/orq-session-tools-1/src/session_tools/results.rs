@@ -44,7 +44,7 @@ pub fn error_result(code: &str, message: &str) -> SessionToolResult {
     to_safe_tool_error(&ToolError::new(code, message).into()).into()
 }
 
-/// The text a call answers with while the daemon cannot be reached (§1.1): an error result the agent can act on, never a crash or
+/// The text a call answers with while the daemon cannot be reached: an error result the agent can act on, never a crash or
 /// a hang.
 pub const DAEMON_UNAVAILABLE_MESSAGE: &str = "Orquester is restarting; retry in a few seconds.";
 

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/store.ts
 //!
-//! Agent Profiles, the on-disk profile store (spec §4.4). Every profile is one directory under `session_profile_sources_dir(appdir)` laid out
+//! Agent Profiles, the on-disk profile store. Every profile is one directory under `session_profile_sources_dir(appdir)` laid out
 //! as `layout.rs` describes; this is the ONLY writer.
 //!
 //! - Concurrency: one optimistic `revision` per profile (the manifest's counter, a decimal string on the wire). Every mutation names the
@@ -748,7 +748,7 @@ impl SessionProfileStore {
         file.profiles.shift_remove(profile_id).map(|entry| entry.name)
     }
 
-    /// A plugin item's cache slot: where the plugin flow puts its files (spec §4.5). An invalid profile id is 404 `PROFILE_NOT_FOUND`.
+    /// A plugin item's cache slot: where the plugin flow puts its files. An invalid profile id is 404 `PROFILE_NOT_FOUND`.
     pub fn plugin_cache_dir(&self, profile_id: &str, item_id: &str) -> rt::Result<String> {
         Ok(self.layout(profile_id)?.plugin_cache_dir(item_id))
     }
@@ -839,7 +839,7 @@ impl SessionProfileStore {
                 return Err(errors::conflict().into());
             }
             // Its name first (kept for good): a chat of this profile falls back to Global at its next start, maybe after a restart, with a
-            // notice that names the profile (spec §5.6).
+            // notice that names the profile.
             let (store, deleted, name) = (this.clone(), id.clone(), file.manifest.name);
             this.queue.run(DELETED, async move { store.record_deleted(&deleted, name).await }).await?;
             if let Some(precondition) = options.precondition {
@@ -941,7 +941,7 @@ impl SessionProfileStore {
         Ok(profile)
     }
 
-    // Imports, copies, plugins, export (spec §4.5)
+    // Imports, copies, plugins, export
 
     /// Adds `entries` (and the instructions) to the profile in ONE mutation: one revision bump, all or nothing. A name the profile already has
     /// for an overlapping scope follows `options.on_conflict` (`fail` refuses the whole import); every rename, replace or skip is a note. Skill

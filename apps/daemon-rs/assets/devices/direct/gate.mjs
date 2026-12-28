@@ -1,5 +1,5 @@
 /**
- * The stream gate (tailnet machines spec 2026-11-22 §4.5): a small server the daemon runs on the
+ * The stream gate: a small server the daemon runs on the
  * owner's own device machines, in front of the device hub, so the owner's viewer can stream from
  * the machine directly instead of through the daemon. Plain JavaScript on Node's standard library
  * only (types in `gate.d.mts`); the daemon uploads it with `hub-paths.mjs` beside it and starts it

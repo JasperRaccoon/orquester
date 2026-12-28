@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/github/control-repo.ts
 //!
-//! The Blacksmith control repo (spec §11.2), over the GitHub REST API with a Git hosting account's token (a classic PAT with `repo` +
+//! The Blacksmith control repo, over the GitHub REST API with a Git hosting account's token (a classic PAT with `repo` +
 //! `workflow`; the caller reads it from the accounts store: nothing here touches files). The token is sent only to api.github.com
 //! and never appears in errors.
 //!
@@ -211,7 +211,7 @@ pub async fn check_github_token(options: &GithubCallOptions) -> Result<GithubTok
     Ok(GithubTokenCheck { login: text(&user.data, "login"), scopes, missing_scopes, problem })
 }
 
-/// Check the token's scopes and its membership in `org` (spec §11.2 step 1). Fails only on network/server failures.
+/// Check the token's scopes and its membership in `org`. Fails only on network/server failures.
 pub async fn check_github_account(org: &str, options: &GithubCallOptions) -> Result<GithubAccountCheck> {
     let GithubTokenCheck { login, scopes, missing_scopes, problem } = check_github_token(options).await?;
 
@@ -260,7 +260,7 @@ pub struct BlacksmithAppStatus {
     pub install_url: String,
 }
 
-/// Whether the Blacksmith GitHub App is installed on the org (spec §11.2 step 3).
+/// Whether the Blacksmith GitHub App is installed on the org.
 pub async fn detect_blacksmith_app(org: &str, options: &GithubCallOptions) -> Result<BlacksmithAppStatus> {
     let status = |installed| BlacksmithAppStatus { installed, repository_selection: None, suspended: false, install_url: BLACKSMITH_APP_INSTALL_URL.to_owned() };
     let path = format!("/orgs/{}/installations", encode_uri_component(org));

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/knowledge/transfer/baseline.ts
 //!
-//! Knowledge Graph plugin: a copy's baseline (spec docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md, "The
-//! baseline"): what an imported graph received from its source the last time, so an update can tell "changed in the file" from "changed
-//! here".
+//! Knowledge Graph plugin: a copy's baseline: what an imported
+//! graph received from its source the last time, so an update
+//! can tell "changed in the file" from "changed here".
 //!
 //! - **A fingerprint** of an entry ([`fingerprint_knowledge_entry`]) covers what a person edits: the body (its content hash), title, kind,
 //!   author, handle, url, posted date, and its memberships in **the source's** collections, by their source ids. Memberships in collections

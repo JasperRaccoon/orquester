@@ -1,5 +1,5 @@
 /**
- * Agent host — the thread-scoped session-tool credentials (design §1.2).
+ * Agent host — the thread-scoped session-tool credentials.
  *
  * Every provider session that reaches the loopback endpoint (Codex, Grok,
  * OpenCode) is issued a fresh random credential: 32 bytes, base64url. The

@@ -1,8 +1,8 @@
 /**
- * Knowledge Graph plugin — updating a copy from a newer graph file (spec
- * docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md): the plan a preview
- * computes (`update-preview.ts`) and an update applies (`update-build.ts`). Both read the same
- * unpacked file and the same copy, so what the preview says is what the update does.
+ * Knowledge Graph plugin — updating a copy from a newer graph file:
+ * the plan a preview computes (`update-preview.ts`) and an update
+ * applies (`update-build.ts`). Both read the same unpacked file and
+ * the same copy, so what the preview says is what the update does.
  */
 
 import type { KnowledgeGraphBaselineRecord } from "@orquester/config";

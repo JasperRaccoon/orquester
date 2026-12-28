@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/plugins-service.ts
 //!
-//! The built-in plugins behind Settings → Plugins (spec §3.3, §4.3–4.4, §5). Both are turned on once for the whole server (`enabled`). "Better TS
+//! The built-in plugins behind Settings → Plugins. Both are turned on once for the whole server (`enabled`). "Better TS
 //! Typecheck" is one engine (tsrs or tsc-rs, native ports of TypeScript 7) installed and kept up to date under `<appdir>/daemon/plugins/ts-rust/`, and
 //! redirected to from every `tsc` an Orquester session runs inside a workspace while the plugin is on. "Excalidraw Whiteboard" ships with the app: its
 //! state is only `enabled`, which the clients read to offer the whiteboard tab; it has no jobs.
@@ -22,7 +22,7 @@
 //!
 //! `events` emits TS's `"changed"` with the whole [`PluginsResponse`] after every state or job change, in order.
 //!
-//! Boxes (Ephemeral AI VMs spec §10): the box tooling provisioner reads ts-rust's state through `ts_rust_tooling_state` and reports each box's install back
+//! Boxes: the box tooling provisioner reads ts-rust's state through `ts_rust_tooling_state` and reports each box's install back
 //! (`set_box_tooling_status_source`, `box_tooling_changed`) as `PluginInfo::boxes`.
 //!
 //! Every plugin the daemon downloads (`updates: true`) has a [`PluginUpdater`] and its own job lane: checks, installs, rollback and removing downloads run
@@ -542,7 +542,7 @@ impl PluginsService {
         self.get(id).await
     }
 
-    // Boxes (Ephemeral AI VMs spec §10)
+    // Boxes
 
     /// ts-rust's state as the box tooling needs it: on or off, the engine plugins.json names, and the host's current version of each engine. `None` while
     /// plugins.json does not read.

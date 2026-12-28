@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/hosts/box/win32-android-host.ts: an owner's Windows machine running Android emulators (tailnet machines
-//! spec §4.4 item 3), a paired `windows` machine (its orq-agent reports `win32`) with Device simulators on. The shared Android modules
+//! Port of apps/daemon/src/devices/hosts/box/win32-android-host.ts: an owner's Windows machine running Android emulators,
+//! a paired `windows` machine (its orq-agent reports `win32`) with Device simulators on. The shared Android modules
 //! (`devices/android/*`, `create_avd`) run there through the Windows executor (`win32_executor.rs`); what is Windows-specific is in
 //! `win32_remote.rs`.
 //!

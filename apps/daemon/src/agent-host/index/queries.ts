@@ -1,7 +1,7 @@
 /**
  * Agent host — the thread index's reads: turn lookups, history paging and
- * search (design 2026-09-23 "thread index and lazy boot", §C "History page",
- * "Search"), and the thread's own prompts (the right rail's History).
+ * search, and the thread's own
+ * prompts (the right rail's History).
  *
  * Nothing here trusts a row's shape: the file is a cache another build may
  * have written, so every column is checked before it reaches a caller.
@@ -242,7 +242,7 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
    * A rewind to `turn` cuts the conversation just before its opening prompt
    * (`targetTurnCount = ordinal - 1`), so any SETTLED compaction after that
    * prompt lies between the cut and now — the provider no longer holds what
-   * it would roll back to, and refuses (§5.5). The window's rule, exactly:
+   * it would roll back to, and refuses. The window's rule, exactly:
    * "no compacted marker after the message"; an in-flight or failed
    * compaction dropped nothing and withholds nothing. `markers` holds only
    * the conversation's own markers (`schema.ts` `IndexedMarkerKind`), so a

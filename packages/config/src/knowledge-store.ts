@@ -1,5 +1,5 @@
-// The Knowledge Graph plugin's persisted records (spec
-// docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md, "Storage"):
+// The Knowledge Graph plugin's
+// persisted records:
 //
 // - `collections.json` — `{ version: 1, collections: [...] }`, a tolerant store;
 // - `entries/<entryId>.md` — one file per entry, its YAML frontmatter validated by
@@ -164,7 +164,7 @@ export const knowledgeEntryFrontmatterSchema = z
 export type KnowledgeEntryFrontmatterConfig = z.infer<typeof knowledgeEntryFrontmatterSchema>;
 
 /**
- * `linkContext` (phase 2 spec, "Context version"): the linking-context version the entry was last
+ * `linkContext`: the linking-context version the entry was last
  * linked with. Optional, and kept with the entry's other extra keys (written back verbatim on every
  * rewrite); a file without it, or with a value that is not a non-negative integer, reads as null
  * (linked before neighbour context existed).

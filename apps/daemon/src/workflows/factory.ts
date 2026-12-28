@@ -68,7 +68,7 @@ export interface WorkflowRuntimeDeps {
   fsRoot: string | (() => string);
   /** `<appdir>/tmp` — the sandbox attempts' TMPDIR. */
   appdirTmp?: string;
-  // boxes: shell/code blocks of box projects run in their box (Ephemeral AI VMs spec §8.8). Absent = host only.
+  // boxes: shell/code blocks of box projects run in their box. Absent = host only.
   boxSandbox?: BoxSandboxDeps;
   /** The daemon's PushService (`notifyWorkflowRun`); null disables pushes. */
   push: WorkflowPushSender | null;

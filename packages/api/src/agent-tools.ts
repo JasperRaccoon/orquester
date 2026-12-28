@@ -1,9 +1,9 @@
 /**
- * Agent tools — the in-chat Orquester tools' tiers, toolsets and grants (unified MCP design
- * 2026-10-15 §6, §7.6).
+ * Agent tools — the in-chat Orquester
+ * tools' tiers, toolsets and grants.
  *
  * One catalog serves external MCP clients and in-chat agents. Every chat tool is advertised to
- * every chat (a workflow-owned chat gets no always-Admin tool, §5.4); there is no per-agent or
+ * every chat (a workflow-owned chat gets no always-Admin tool); there is no per-agent or
  * per-chat switch. TOOLSETS only GROUP the tools (a label, and the `orquester/toolset` `_meta` tag
  * external clients see). Admin calls and project boundaries raise approval cards; the daemon
  * persists the grants a card makes in `agent-tools.json` (`@orquester/config`'s
@@ -20,7 +20,7 @@ import type { AgentAdapterId, RuntimeMode } from "./agent-chat/adapter-types.ts"
 import type { ApprovalFamily, ToolApprovalGrantScope } from "./agent-chat/tool-approvals.ts";
 
 // ---------------------------------------------------------------------------
-// Tiers and toolsets (§6, §9.1)
+// Tiers and toolsets
 // ---------------------------------------------------------------------------
 
 /**
@@ -41,19 +41,19 @@ export const TOOLSET_IDS = [
   "agent-profile-editing",
   "desktops",
   "secret-files",
-  // boxes: temporary boxes for agent chats (Ephemeral AI VMs spec §13).
+  // boxes: temporary boxes for agent chats.
   "boxes",
-  // Knowledge Graph plugin: the shared knowledge base (its spec, "Agent tools").
+  // Knowledge Graph plugin: the shared knowledge base.
   "knowledge",
-  // Device simulators plugin: iOS simulators and Android emulators (devices spec §9).
+  // Device simulators plugin: iOS simulators and Android emulators.
   "devices",
-  // GPT Image plugin: generate and edit images on a ChatGPT plan (GPT Image design 2026-11-10 §6).
+  // GPT Image plugin: generate and edit images on a ChatGPT plan.
   "images",
-  // The owner's tailnet and paired machines (tailnet machines spec 2026-11-22 §4.1.8).
+  // The owner's tailnet and paired machines.
   "machines",
   // Secrets management: commands run with the owner's saved secrets, which agents never read.
   "secrets",
-  // Tailnet previews: share a dev-server port on the daemon host's tailnet (tailnet machines spec §4.7.4).
+  // Tailnet previews: share a dev-server port on the daemon host's tailnet.
   "tailnet"
 ] as const;
 export type ToolsetId = (typeof TOOLSET_IDS)[number];
@@ -81,7 +81,7 @@ const act = (name: string): ToolsetToolSpec => ({ name, tier: "act" });
 const admin = (name: string): ToolsetToolSpec => ({ name, tier: "admin" });
 
 /**
- * Every toolset, with its tools in catalog order (spec §9.1), advertised to every chat
+ * Every toolset, with its tools in catalog order, advertised to every chat
  * (the `boxes` ones while boxes can be rented, the `knowledge` ones while the Knowledge Graph
  * plugin is on, the `devices` ones while a device platform is on, the `images` one while GPT Image
  * can make images, the `tailnet` ones while Tailscale on the daemon host can serve HTTPS).
@@ -162,7 +162,7 @@ export const TOOLSETS: readonly ToolsetSpec[] = [
   {
     id: "desktops",
     label: "Desktops (opening needs your approval)",
-    // `desktop_action` (desktop agents spec 2026-11-10 §2.5): Read for screenshots, waits and reading the clipboard.
+    // `desktop_action`: Read for screenshots, waits and reading the clipboard.
     tools: [read("get_desktops"), admin("control_desktop"), act("desktop_action")]
   },
   {
@@ -249,7 +249,7 @@ export const TOOLSETS: readonly ToolsetSpec[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// Grants (§7.6)
+// Grants
 // ---------------------------------------------------------------------------
 
 export type GrantScope = ToolApprovalGrantScope;
@@ -258,7 +258,7 @@ export type GrantScope = ToolApprovalGrantScope;
 export type GrantFamily = "workflows" | "desktops" | "saved-prompts" | "cross-project";
 
 /**
- * Per card family, the grant scopes a `full-access` caller may be offered (spec §7.6). The
+ * Per card family, the grant scopes a `full-access` caller may be offered. The
  * per-call rules on top — full-access only, never for workflow-owned callers, never across
  * projects for Admin, never for workflow-referenced prompt edits — are {@link grantOptionsFor}'s
  * (cards) and `findGrant`'s (`@orquester/config`, honouring).
@@ -279,7 +279,7 @@ export interface GrantOptionsInput {
   workflowReferencedPrompt?: boolean;
 }
 
-/** The `grantOptions` a card offers (spec §7.6, MUST 8): empty unless every rule allows one. */
+/** The `grantOptions` a card offers: empty unless every rule allows one. */
 export function grantOptionsFor(input: GrantOptionsInput): GrantScope[] {
   if (input.callerRuntimeMode !== "full-access" || input.workflowOwned) return [];
   if (input.workflowReferencedPrompt === true) return [];
@@ -287,7 +287,7 @@ export function grantOptionsFor(input: GrantOptionsInput): GrantScope[] {
   return [...(GRANT_TABLE[input.family] ?? [])];
 }
 
-/** A grant as the wire shows it (`agent-tools.json`'s record; spec §7.6 "Records"). */
+/** A grant as the wire shows it (`agent-tools.json`'s record). */
 export interface AgentToolGrant {
   id: string;
   /** A {@link GrantFamily}; a newer build's family reads as a plain string and is never honoured here. */
@@ -322,7 +322,7 @@ export interface AgentToolsResponse {
 export interface ThreadAgentToolsResponse {
   threadId: string;
   agent: AgentAdapterId;
-  /** Workflow-owned chats get no Admin tools and no cards (spec §5.4). */
+  /** Workflow-owned chats get no Admin tools and no cards. */
   workflowOwned: boolean;
   /** This chat's grants and its project's project grants. */
   grants: AgentToolGrant[];

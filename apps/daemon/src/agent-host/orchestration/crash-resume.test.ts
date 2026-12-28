@@ -1,5 +1,5 @@
 /**
- * Crash-safe resume (§3.3), headlessly. A "crash" is a host stopped with no
+ * Crash-safe resume, headlessly. A "crash" is a host stopped with no
  * teardown (`TestHost.stop()`: the adapters close, nothing settles the turn) —
  * what an OOM kill, an uncaught error or a killed tmux session leaves: a head
  * that still reads running. The next host resumes such a turn exactly as it
@@ -73,7 +73,7 @@ function headOf(store: FakeThreadStore, threadId: string) {
   return head;
 }
 
-describe("crash-safe resume (§3.3)", () => {
+describe("crash-safe resume", () => {
   it("a crash mid-turn: the next host resumes it once, and says the host stopped unexpectedly", async () => {
     const { store, threadId } = await crashedMidTurn();
     const next = hostFrom(2, { store, continuationEnabled: () => true });

@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — the launch side (spec 2026-10-18 §6, §7 "One seam"): what a chat launch adds
+ * Agent Profiles — the launch side: what a chat launch adds
  * to its account's launch environment once its profile is prepared.
  *
  * - {@link profileLaunchContributors}: ONE contributor per agent, keyed by agent, each turning
@@ -59,7 +59,7 @@ export interface ProfileLaunchContribution {
   /** Removed from the child's env after everything else is layered (and from `env` here). */
   unsetEnv?: string[];
   /**
-   * The thread's `homePath` (the resume identity's home, spec §7). Absent: whatever the agent's
+   * The thread's `homePath` (the resume identity's home). Absent: whatever the agent's
    * home variable names after `env` is applied — so a contributor that points `CODEX_HOME` at the
    * prepared home moves `homePath` with it.
    */
@@ -193,7 +193,7 @@ export function createProfileLaunchResolver(options: ProfileLaunchResolverOption
 /** The lifecycle's lease source (`lifecycle.ts`); `AgentChatService.profileLeases()` implements it. */
 export type { PreparedDirLeases } from "./lifecycle.ts";
 
-/** The user-facing notice of a deleted profile's fallback (spec §5.6). */
+/** The user-facing notice of a deleted profile's fallback. */
 export function deletedProfileNotice(name: string | undefined): string {
   return name
     ? `Agent Profile "${name}" was deleted; this chat now uses Global.`
@@ -202,7 +202,7 @@ export function deletedProfileNotice(name: string | undefined): string {
 
 /**
  * Follows which profiles exist now ({@link liveIds}): what workflow validation checks an agent
- * block's `profileId` against (§5.5), synchronously.
+ * block's `profileId` against, synchronously.
  */
 export class SessionProfileNames {
   /** Created or changed since tracking began (live unless deleted after). */

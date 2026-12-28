@@ -98,7 +98,7 @@ test("assertInsideFsRoot allows in-root paths and rejects escapes", async (t) =>
   await assert.rejects(() => assertInsideFsRoot(root, "/etc"), FsSandboxError);
 });
 
-// --- goals §5.5: the head's `resumeGoalAfterRestart` ------------------------
+// --- goals: the head's `resumeGoalAfterRestart` ------------------------
 
 const persistedHead = {
   id: "t1",
@@ -187,7 +187,7 @@ test("a malformed goal-hold marker is dropped, never the whole head", () => {
   }
 });
 
-// --- §3.3: the continuation marker's stamp (`markedAt`) ---------------------
+// --- the continuation marker's stamp (`markedAt`) ---------------------
 
 test("a stamped continuation marker survives beside both goal marks", () => {
   const marker = { turnId: "turn-7", prepared: true, markedAt: "2026-09-27T08:00:00.000Z" };
@@ -206,7 +206,7 @@ test("a stamped continuation marker survives beside both goal marks", () => {
   assert.equal(parsed.goalHeldForHandover, true);
 });
 
-// --- §3.3: crash-safe resume (`crashAttempt`, `crashResumedTurn`) ----------
+// --- crash-safe resume (`crashAttempt`, `crashResumedTurn`) ----------
 
 test("crash-resume counts survive on the marker and the head", () => {
   const marker = { turnId: "turn-7", prepared: true, markedAt: "2026-10-23T08:00:00.000Z", crashAttempt: 2 };

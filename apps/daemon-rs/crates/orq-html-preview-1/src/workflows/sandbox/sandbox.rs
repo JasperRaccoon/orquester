@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/sandbox/sandbox.ts
 //!
-//! Automated workflows: the sandbox runner the code and shell blocks run through (spec §5.6, §5.8).
+//! Automated workflows: the sandbox runner the code and shell blocks run through.
 //!
 //! `spawn()` lays the attempt out on disk and starts `runner.mjs` DETACHED (a session and process group of its own, stdio on /dev/null), so the attempt
 //! survives a daemon restart and its exit is recorded on disk whether or not the daemon is up:
@@ -49,7 +49,7 @@ pub use orq_workflows_1::workflows::contracts::SandboxRunner as DetailedSandboxR
 
 static SANDBOX_RUNNER_PATH: LazyLock<String> = LazyLock::new(|| rt::assets::path("workflows/sandbox/runner.mjs"));
 
-/// SIGTERM → SIGKILL grace, the runner's and `kill()`'s (spec §5.6).
+/// SIGTERM → SIGKILL grace, the runner's and `kill()`'s.
 const SANDBOX_KILL_GRACE_MS: i64 = 5_000;
 /// How far past the deadline + grace `wait()` steps in for a runner that did not.
 const SANDBOX_DEADLINE_BACKSTOP_MS: i64 = 10_000;

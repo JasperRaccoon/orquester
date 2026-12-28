@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/store/store.positions.test.ts
 //!
-//! Byte positions in `events.ndjson` (thread-index spec, A2 + C): what `append` reports for every line it writes, and the ranged reads that
+//! Byte positions in `events.ndjson`: what `append` reports for every line it writes, and the ranged reads that
 //! trust those positions later: `read_events_from` (a fold snapshot's or the index's cursor) and `read_event_range` (a history page).
 //!
 //! Offsets are BYTES, so the fixtures carry multi-byte UTF-8 text on purpose: an implementation that counts characters must fail here. Expected
@@ -532,7 +532,7 @@ async fn log_of_one_fragment_is_cut_to_empty() {
 /// a complete line that does not decode is left alone — only a fragment is cut
 #[rt::test]
 async fn complete_undecodable_line_is_left_alone() {
-    // It ends with its newline, so it is not a write that stopped mid-way: it stays the §5.1 truncated read, and the file is not touched.
+    // It ends with its newline, so it is not a write that stopped mid-way: it stays the truncated read, and the file is not touched.
     let root = temp_root();
     let store = open(&root);
     append(&store, "t1", vec![created("t1"), say("t1", "m1", "ñ")]).await;

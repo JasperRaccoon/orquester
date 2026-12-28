@@ -38,7 +38,7 @@ const ICON_CACHE_IMMUTABLE: &str = "private, max-age=31536000, immutable";
 /// Any other `?v=` (or none) gets the current bytes, which a later version may replace.
 const ICON_CACHE_NONE: &str = "no-store";
 
-/// `/api/repo-identities` (spec 2026-10-18 §2, contracts in `api_pkg::repo_identities`). Both transports, like saved prompts: the bearer
+/// `/api/repo-identities` (contracts in `api_pkg::repo_identities`). Both transports, like saved prompts: the bearer
 /// hook gates every `/api` route on HTTP, with no `?token=` exemption (the client fetches icons with auth and shows them from a blob
 /// URL). Refusals are `{ code, message }` with the contract's statuses; every mutation answers `{ identity }` (null once the repo has
 /// neither label nor icon).
@@ -167,7 +167,7 @@ fn favicon_target(service: &RepoIdentitiesService, request: &Request) -> Result<
     if trimmed.is_empty() || str16::len(domain) > REPO_FAVICON_DOMAIN_MAX {
         return refuse(RepoIdentityServiceErrorCode::FaviconBadDomain, "Enter a website domain, like example.com.".to_owned());
     }
-    // One fetch per repo (spec §3b "Rate"), held on the service so the socket and HTTP share it.
+    // One fetch per repo, held on the service so the socket and HTTP share it.
     if service.favicon_fetches.borrow().contains(repo_key) {
         return refuse(RepoIdentityServiceErrorCode::FaviconBusy, "This repo's website icon is already being fetched.".to_owned());
     }

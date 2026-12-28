@@ -55,7 +55,7 @@ export interface BoxGuiFacts {
 }
 
 /**
- * voxl's runtime libraries (spec 2026-11-10 §5: the host's voxl binary runs in the VM when they are
+ * voxl's runtime libraries (the host's voxl binary runs in the VM when they are
  * there; its direct `NEEDED` entries beside libc), with their packages. Optional like sound: a VM
  * without them streams with RFB.
  */

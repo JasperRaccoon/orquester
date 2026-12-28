@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/replies.ts
 //!
-//! Reply subscriptions: the agent conversation protocol's reply half (unified MCP design 2026-10-15 §8.3, §8.4, §13 d–e).
+//! Reply subscriptions: the agent conversation protocol's reply half.
 //!
 //! `send_message` / `create_session` with `reply: "wait" | "notify"` reach [`ReplyRouter::subscribe`] through the socket-only route
 //! `agent_chat_routes::reply_subscriptions(target)`. The subscription is written to `agent-reply-outbox.json` BEFORE the message goes
@@ -18,7 +18,7 @@
 //!
 //! A wait that returns on needs-input leaves the subscription `notify`: the reply still comes.
 //!
-//! Restart (§13 e): `waiting` (no waiter survives) and `claimed-by-waiter` (its answer died with the process) load as `notify`; once the
+//! Restart: `waiting` (no waiter survives) and `claimed-by-waiter` (its answer died with the process) load as `notify`; once the
 //! daemon's API is bound and BEFORE a new subscription is accepted, every open subscription is re-read: a bound turn that settled while the
 //! daemon was down is claimed and delivered once; a `claimed-by-router` one is not claimed again, its persisted delivery is resumed
 //! (deliveries post under fixed command ids, so the host's receipts dedupe a re-post). A message never saved to the queue (the request died
@@ -26,7 +26,7 @@
 //!
 //! Closures: a target closed before replying delivers "closed before replying"; one closed after a waiter took its reply still has that reply
 //! re-delivered (kept in memory when it was handed out) should the call go away; a requester closed first drops its subscriptions and pending
-//! deliveries (logged). Notices: an empty final reply (§13 d), a failed or interrupted bound turn, a message discarded from the target's
+//! deliveries (logged). Notices: an empty final reply, a failed or interrupted bound turn, a message discarded from the target's
 //! queue. A delivery past `MAX_EXCHANGE_HOPS` (`hop + 1` of the replying turn) is delivered with the exchange-limit notice and outcome
 //! `exchange-limit`; its turn's hop is past the cap, so no tool call from it can cause another turn.
 //!
@@ -390,7 +390,7 @@ pub struct ReplyRouter {
     unsubscribe: RefCell<Option<Subscription>>,
     recheck: RefCell<Option<Timer>>,
     stopped: Cell<bool>,
-    /// Resolved once the boot reconciliation ran; new subscriptions wait for it (§13 e).
+    /// Resolved once the boot reconciliation ran; new subscriptions wait for it.
     ready: RefCell<Option<Promise<()>>>,
     waiters: RefCell<IndexMap<String, Rc<Waiter>>>,
     /// The looks at a target's thread, per target.
@@ -453,7 +453,7 @@ impl ReplyRouter {
     // Lifecycle
 
     /// Read the outbox (missing: empty; unreadable: empty and read-only for this run; not a version-1 outbox: moved aside, empty), then turn
-    /// every `waiting` and `claimed-by-waiter` subscription into `notify`: no waiter survives a restart (§8.3). Never fails.
+    /// every `waiting` and `claimed-by-waiter` subscription into `notify`: no waiter survives a restart. Never fails.
     pub async fn load(self: &Rc<Self>) {
         self.subs.take();
         self.outbox_deliveries.take();
@@ -650,7 +650,7 @@ impl ReplyRouter {
             Some(Value::Array(chips)) => chips.iter().enumerate().map(|(index, chip)| given_chip(index, chip)).collect::<Result<_, _>>()?,
             Some(_) => return Err(invalid("context must be a list.")),
         };
-        // A wait that would close a cycle is refused before anything is saved or queued (§8.6).
+        // A wait that would close a cycle is refused before anything is saved or queued.
         if waits && waits_on(target_id, from_thread_id) {
             return Err(ReplyError::new(wait_cycle_error(target_id).message, ReplyErrorCode::WaitCycle).into());
         }
@@ -689,7 +689,7 @@ impl ReplyRouter {
             key_order: Default::default(),
         });
         self.subs.borrow_mut().push(sub.clone());
-        // Persisted BEFORE the message goes anywhere (§8.3).
+        // Persisted BEFORE the message goes anywhere.
         if !self.persist().await {
             self.subs.borrow_mut().retain(|other| !Rc::ptr_eq(other, &sub));
             return Err(ReplyError::new("Orquester could not save the reply subscription; try again in a moment.", ReplyErrorCode::HostUnavailable).into());
@@ -1058,7 +1058,7 @@ impl ReplyRouter {
         }
         set(&mut shared.borrow_mut().extra, "released", true);
         if let Some(existing) = self.delivery_of(shared) {
-            // Taken back from the queue for a waiter (D-4): put back, with the tombstone, in one write.
+            // Taken back from the queue for a waiter: put back, with the tombstone, in one write.
             {
                 let mut existing = existing.borrow_mut();
                 if existing.state == ReplyDeliveryState::Dropped {
@@ -1135,7 +1135,7 @@ impl ReplyRouter {
         self.all_subs().into_iter().filter(|sub| owed(sub) && self.delivery_of(sub).is_none()).collect()
     }
 
-    /// D-4: a reply the router queued for a requester whose waiter attached only afterwards. Taken back (CAS on the delivery: a `pending` one
+    /// A reply the router queued for a requester whose waiter attached only afterwards. Taken back (CAS on the delivery: a `pending` one
     /// is marked `dropped` before it is handed; a `queued` one is retracted from the queue in the requester's lane) and returned to the
     /// waiter, or `None` once a post of it may have started, or for a notice.
     async fn take_back(self: &Rc<Self>, sub: &Sub) -> rt::Result<Option<ReplyResult>> {
@@ -1247,7 +1247,7 @@ impl ReplyRouter {
         Ok(())
     }
 
-    /// One notice: the hop after the child's running turn (§8.4; `running` is its exchange), past the cap marked as such.
+    /// One notice: the hop after the child's running turn (`running` is its exchange), past the cap marked as such.
     fn make_notice(
         &self,
         sub: &ReplySubscriptionRecord,
@@ -1426,7 +1426,7 @@ impl ReplyRouter {
 
     // Reconciliation and evaluation
 
-    /// §13 e, once the API is bound: every open subscription and every pending delivery, re-read.
+    /// Once the API is bound: every open subscription and every pending delivery, re-read.
     async fn reconcile(self: &Rc<Self>) -> rt::Result<()> {
         for shared in self.open_subs() {
             let sub = copy(&shared);
@@ -1706,7 +1706,7 @@ impl ReplyRouter {
 
     async fn evaluate_now(self: &Rc<Self>, target_id: &str) -> rt::Result<()> {
         let Some(api) = self.api().filter(|_| !self.stopped.get()) else { return Ok(()) };
-        // Past the maximum age (§12.7): no reply came; the requester hears so and its slot is freed.
+        // Past the maximum age: no reply came; the requester hears so and its slot is freed.
         for sub in self.unclaimed_of(target_id) {
             if self.age_ms(&sub.borrow().created_at) > MAX_SUBSCRIPTION_AGE_MS {
                 // Its message, if still queued, never runs: the requester is told no reply will come.
@@ -1767,7 +1767,7 @@ impl ReplyRouter {
                 let mut moved = false;
                 for (sub, turn_id) in turns {
                     moved |= bind_turn(&sub, turn_id.as_deref());
-                    // The turn this message caused asks the target's user something (§8.1).
+                    // The turn this message caused asks the target's user something.
                     if asking {
                         self.needs_input(&sub);
                     }
@@ -1822,7 +1822,7 @@ impl ReplyRouter {
                 let result = turn_result(&snap.items, snap.last_error.as_deref(), turn, steer_of(&sub));
                 self.claim_and_deliver(shared, &result).await;
             } else if asking {
-                // The turn this message caused asks the target's user something: the waiter returns, the subscription stays `notify` (§8.1).
+                // The turn this message caused asks the target's user something: the waiter returns, the subscription stays `notify`.
                 self.needs_input(shared);
             }
         }
@@ -2066,7 +2066,7 @@ impl ReplyRouter {
             && sub.state == ReplySubscriptionState::Notify
             && matches!(sub.origin, None | Some(ReplySubscriptionOrigin::Sent));
         let mut extra = Map::new();
-        // A notice is never taken back by a late waiter (D-4): it carries no reply.
+        // A notice is never taken back by a late waiter: it carries no reply.
         if !matches!(result, ReplyResult::Turn { .. }) {
             set(&mut extra, "notice", true);
         }
@@ -2423,7 +2423,7 @@ impl ReplyRouter {
 
 #[async_trait(?Send)]
 impl DeliveryListener for ReplyRouter {
-    /// Bound by the delivery queue's own `attach_api`: listen on the bus, then reconcile (§13 e).
+    /// Bound by the delivery queue's own `attach_api`: listen on the bus, then reconcile.
     fn attach_api(&self, api: Rc<dyn DaemonApi>) {
         let Some(this) = self.me.upgrade() else { return };
         self.api.replace(Some(api.clone()));
@@ -3181,7 +3181,7 @@ fn failed_answer(turn_id: Option<String>, error: impl Into<String>) -> ReplyWait
     unanswered(turn_id, ReplyWaitTurnState::Failed, error)
 }
 
-/// What a waiter answers for a result (§13 d: an empty reply is `emptyReply`, no `reply`).
+/// What a waiter answers for a result (an empty reply is `emptyReply`, no `reply`).
 fn wait_response_of(result: &ReplyResult) -> ReplyWaitResponse {
     match result {
         // It replied, then closed: never `closed` (read as "closed before replying"); a failed answer with the reason, which every reader of

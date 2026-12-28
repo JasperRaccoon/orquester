@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/tooling/cache.ts
 //!
-//! The host cache of verified tooling archives for boxes (spec §10): `box_tooling_archive_path(appdir, { tool, version, os, arch, libc })`. Only the
+//! The host cache of verified tooling archives for boxes: `box_tooling_archive_path(appdir, { tool, version, os, arch, libc })`. Only the
 //! daemon downloads; a box receives bytes the daemon checked against the release's sha512 integrity. A cached file is hashed again before every use, so
 //! a truncated or altered file is downloaded afresh rather than sent.
 use indexmap::{IndexMap, IndexSet};

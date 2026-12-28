@@ -81,7 +81,7 @@ const MAX_COMMAND_ID: usize = 160;
 const BOX_ACCOUNT_REFUSAL: &str =
     "This chat has a VM that does not use that account yet, so it did not move there by itself. Switch to it yourself, or wait for the reset.";
 
-/// A refusal the routes map onto the §6.2 envelope.
+/// A refusal the routes map onto the envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageLimitError {
     pub message: String,
@@ -208,7 +208,7 @@ pub fn same_limit(state: &ChatUsageLimitState, notice: &ThreadUsageLimitNotice) 
     state.notice_id == notice.activity_id
 }
 
-/// A workflow run (workflows §5.4) or the Knowledge Graph indexer drives this chat: its engine owns the failover, so the chat's own automatic
+/// A workflow run or the Knowledge Graph indexer drives this chat: its engine owns the failover, so the chat's own automatic
 /// resume and account switch stay out of it.
 fn engine_owned(tab: &SessionSummary) -> bool {
     tab.owner.is_some() || tab.lineage.as_ref().is_some_and(|lineage| lineage.workflow_owned)

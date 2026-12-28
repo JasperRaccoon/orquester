@@ -1,5 +1,5 @@
 /**
- * The principal plumbing (unified MCP design 2026-10-15; `@orquester/api` `principal.ts`): the
+ * The principal plumbing (`@orquester/api` `principal.ts`): the
  * token rules (≥ 128 bits, single use, 30 s, released by the minter), the hook on BOTH apps (no
  * header = user; a bad token = 401, never user; the header never reaches a route), the in-process
  * client minting per request, the external `/mcp` transport's `external {credentialId}`, and the
@@ -191,7 +191,7 @@ test("through createServer's real routes: the remote app strips trusted turn, me
   for (const mode of ["remote", "local"] as const) {
     const forwarded: unknown[] = [];
     const merged: unknown[] = [];
-    // Just enough of the chat service for the §6.2 command routes: the host client records the body it would forward.
+    // Just enough of the chat service for the command routes: the host client records the body it would forward.
     const routeDeps = new Proxy(
       {
         client: { json: async (_method: string, _path: string, body: unknown) => { forwarded.push(body); return { status: 200, body: { seq: 1 } }; } },

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/summary.test.ts
 //!
-//! §6.4: the derived fields, the coarse bus events, and the pushes the protocol now produces instead of bells and hooks.
+//! the derived fields, the coarse bus events, and the pushes the protocol now produces instead of bells and hooks.
 use super::*;
 use orq_agent_chat_2::agent_chat::host_client::{
     AgentHostClient, AgentHostClientOptions, HostJsonResponse, HostOpenInit, HostStream, HostUnavailableError, RoutingHostClient,
@@ -261,7 +261,7 @@ async fn a_re_adopted_thread_also_seeds_silently() {
     h.close().await;
 }
 
-/// a continuing goal never feeds the drain's background-work view (goals §4.7)
+/// a continuing goal never feeds the drain's background-work view
 #[rt::test(paused)]
 async fn a_continuing_goal_never_feeds_the_drains_background_work_view() {
     // A Codex goal survives a drain-restart (the resume continues it), so it must never hold a deploy's handover open the way a subagent fleet
@@ -276,7 +276,7 @@ async fn a_continuing_goal_never_feeds_the_drains_background_work_view() {
 /// an errored thread keeps status 'running' — the TAB is live — and shows the error via activity
 #[rt::test(paused)]
 async fn an_errored_thread_keeps_status_running_and_shows_the_error_via_activity() {
-    // E2E E18: `SessionSummary.status` is the tab's liveness, not the thread's. `exited` would make every client drop a tab the user can still
+    // `SessionSummary.status` is the tab's liveness, not the thread's. `exited` would make every client drop a tab the user can still
     // recover with `/session/stop` or a new turn; the error reaches the tab strip and the Attention Center through `activity` +
     // `chat_session_status`.
     let h = harness().await;
@@ -305,7 +305,7 @@ async fn needs_attention_at_is_stamped_when_attention_rises_and_cleared_when_it_
     h.close().await;
 }
 
-// --- the stamp is the MCP wait's cursor (MCP v2 spec §9.2) ---
+// --- the stamp is the MCP wait's cursor ---
 //
 // `wait_for_session` reports a session only once its `needsAttentionAt` passes the caller's cursor, so the stamp must move whenever something
 // NEW calls for the user, also when the attention VALUE stays the same.
@@ -684,7 +684,7 @@ async fn a_summary_body_is_validated_field_wise_before_it_reaches_typed_code() {
 /// the daemon's own background-liveness view feeds the drain, and its ending reopens the window
 #[rt::test(paused)]
 async fn the_daemons_own_background_liveness_view_feeds_the_drain_and_its_ending_reopens_the_window() {
-    // The §3.1 drain-restart also waits on subagent fleets and watch loops. A host from before `/health` reported them cannot say so itself, so
+    // The drain-restart also waits on subagent fleets and watch loops. A host from before `/health` reported them cannot say so itself, so
     // the supervisor reads the summary poll's `backgroundLiveness` too.
     let reopened = Rc::new(Cell::new(0));
     let count = reopened.clone();
@@ -851,7 +851,7 @@ fn open_flags(h: &Harness) -> Vec<bool> {
     h.events("agentChat.pending").iter().map(|payload| payload["open"].as_bool().unwrap()).collect()
 }
 
-/// a pending request_secret card is a pending question: tab, attention, agentChat.pending, push (design 2026-10-14 §5)
+/// a pending request_secret card is a pending question: tab, attention, agentChat.pending, push
 #[rt::test(paused)]
 async fn a_pending_request_secret_card_is_a_pending_question_tab_attention_agent_chat_pending_push() {
     let h = harness().await;
@@ -897,7 +897,7 @@ async fn approval_harness() -> (Harness, Rc<Cards>) {
 const DEPLOY_CARD: &str = "Claude wants to run the workflow Deploy";
 const DESKTOP_CARD: &str = "Claude wants to open a desktop";
 
-/// a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push (unified MCP §7.5)
+/// a pending Orquester approval card is pending user input: tab, attention, agentChat.pending, one titled push
 #[rt::test(paused)]
 async fn a_pending_approval_card_is_pending_user_input_tab_attention_agent_chat_pending_one_titled_push() {
     let (h, cards) = approval_harness().await;
@@ -1069,7 +1069,7 @@ impl HostDirectory for TwoHosts {
 /// during an update every thread is read from its own host: liveness is the union, and a retiring host's thread fires every listener
 #[rt::test]
 async fn during_an_update_every_thread_is_read_from_its_own_host() {
-    // Host updates (spec 2026-11-01 P2.4 R25). Each fake host answers only the threads it owns.
+    // Host updates. Each fake host answers only the threads it owns.
     let summaries: Rc<RefCell<IndexMap<&'static str, Value>>> = Rc::default();
     let primary_down = Rc::new(Cell::new(false));
     let host = |generation, role, owned, down: Rc<Cell<bool>>| {

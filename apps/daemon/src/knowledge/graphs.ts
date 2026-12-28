@@ -1,7 +1,7 @@
 /**
- * Knowledge Graph plugin — the graphs (spec
- * docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Storage"): several
- * independent knowledge bases side by side.
+ * Knowledge Graph plugin — the graphs:
+ * several independent knowledge bases side
+ * by side.
  *
  * - Every graph directory describes itself: its record is `graph.json` inside it. There is no
  *   central list to lose; the graphs are the directories that hold a record or data.
@@ -28,9 +28,9 @@
  * - A graph is linked with the prompts its record names (`prompts`), else by its place: the root
  *   graph with the original prompts, every other graph with the subject-neutral ones. An imported
  *   graph's record names them, so it keeps the set it was built with.
- * - Lineage (update-from-file spec, "Which graph a file updates"): a graph's `lineageId` is minted
- *   the first time it is exported ({@link KnowledgeGraphRegistry.ensureLineageId}) or imported; a
- *   copy also records its source's (`sourceLineageId`) and that it came from an import.
+ * - Lineage: a graph's `lineageId` is minted the first time it is exported
+ *   ({@link KnowledgeGraphRegistry.ensureLineageId}) or imported; a copy also records its source's
+ *   (`sourceLineageId`) and that it came from an import.
  * - An update of a copy replaces its directory in two renames ({@link
  *   KnowledgeGraphRegistry.replaceGraphDir}): the copy's directory goes aside to
  *   `graphs/.replaced-<graphId>-<ms>`, the new one takes its place, the aside one is removed. A

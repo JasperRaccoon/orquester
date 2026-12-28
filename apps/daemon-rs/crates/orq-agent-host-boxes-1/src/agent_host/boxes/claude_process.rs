@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/claude-process.ts
 //!
-//! Agent host: the Agent SDK's `spawn_claude_code_process` hook for a box (spec 2026-10-19 §8.5).
+//! Agent host: the Agent SDK's `spawn_claude_code_process` hook for a box.
 //!
 //! The SDK still builds the command, flags, cwd and env; this runs them in the box as a detached process ([`spawn_box_child`]) and answers
 //! the `SpawnedProcess` the SDK's transport drives. What that transport relies on, and kept here exactly:
@@ -12,8 +12,8 @@
 //!   after ~2 s, SIGKILL 5 s later while `exit_code` is `None`, which a signal death leaves, so a late SIGKILL must be a harmless `false`).
 //! - `exit` is emitted once with `(code, signal)`; a spawn failure is `error` with a `spawn …` syscall (the SDK reads that as "failed to
 //!   spawn") and no `exit`, as Node's own child does.
-//! - The SDK never reads stderr from a custom spawner, so the box's stderr is handed to the session's own `stderr` callback here: the capture
-//!   and redaction of §3.1 still see every line.
+//! - The SDK never reads stderr from a custom spawner, so the box's stderr is handed to the session's own `stderr` callback here: capture and
+//!   redaction still see every line.
 //! - The forwarded `signal` aborts only after the SDK's graceful window, so an abort is a SIGTERM to the box process, like Node's
 //!   `spawn({signal})`.
 //!

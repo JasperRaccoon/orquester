@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/preview-reads.test.ts
 //!
-//! The approval-card reads (unified MCP design 2026-10-15 §7.1, §7.2): whole trees with hashes and flags (symlinks never followed, caps →
+//! The approval-card reads: whole trees with hashes and flags (symlinks never followed, caps →
 //! incomplete), a checkout's commit read from `.git`, what a plugin directory ships, Claude's plugin source inside its marketplace, an
 //! import scan's detail, and the routes.
 use super::*;

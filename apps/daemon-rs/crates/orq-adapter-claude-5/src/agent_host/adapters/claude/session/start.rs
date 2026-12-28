@@ -75,7 +75,7 @@ impl ClaudeSession {
             let messages = self.read_history_messages(&session_id);
             self.history_prefetch.replace(Some(HistoryPrefetch { session_id, messages }));
         }
-        // The thread's manifest (unified MCP §9.4): its tools, instruction block and MCP denials; a new list the daemon pushes later reaches
+        // The thread's manifest: its tools, instruction block and MCP denials; a new list the daemon pushes later reaches
         // this session in-session (`session_tools.rs`).
         let tools_launch = match options.context.session_tools.clone() {
             Some(session_tools) => {
@@ -170,7 +170,7 @@ impl ClaudeSession {
             }
         }
 
-        // Spec 2026-11-14 §2: a resumed session's subagents lose the `stoppedByUser` mark a per-task Stop left, before the CLI that would read
+        // A resumed session's subagents lose the `stoppedByUser` mark a per-task Stop left, before the CLI that would read
         // it starts. Not in a box (see `wants_restart`).
         let marker_problems = match &built.options.resume {
             Some(resume) if box_.is_none() => self.clear_stop_markers(resume).await,
@@ -228,7 +228,7 @@ impl ClaudeSession {
         self.stream_done.replace(Some(rt::spawn(async move { this.run_stream().await })));
 
         let this = self.clone();
-        // An expired deadline kills the child rather than leaving the thread `starting` forever (§3.1).
+        // An expired deadline kills the child rather than leaving the thread `starting` forever.
         let deadline = DeadlineOptions::new("claude/handshake", AGENT_HOST_DEADLINES.handshake_ms).on_timeout(move || this.close_query());
         match with_deadline(query.initialization_result(), deadline).await {
             // The commands THIS session loaded (its own settings sources, plugins and skills): an Agent Profile chat's composer offers these,
@@ -284,7 +284,7 @@ impl ClaudeSession {
         result.problems
     }
 
-    /// Ask the CLI for its own `/context` accounting and fold the answer into the meter (§7.6), in the background.
+    /// Ask the CLI for its own `/context` accounting and fold the answer into the meter, in the background.
     ///
     /// Deliberately best-effort in every direction: an older CLI rejects the control request, an SDK that predates it has no method at all, and a
     /// busy one may not answer inside the deadline. None of those is a turn failure and none of them earns a `runtime.warning` row: the meter

@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/templates.ts
 //!
-//! Automated workflows: starter templates (spec §7.1's empty state), the owner's own examples. [`build_template`] answers a
+//! Automated workflows: starter templates (empty state), the owner's own examples. [`build_template`] answers a
 //! `CreateWorkflowRequest` the rail POSTs as is; every template is created DISABLED, so nothing runs before the user has read it.
 //!
 //! The chains name models by slug, and validation matches slugs exactly against the host's live catalogue. A static slug can go

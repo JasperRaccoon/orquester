@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/host-status.ts
 //!
-//! Host prerequisites for desktops (desktop spec §4): which tools resolve, whether ffmpeg can capture PulseAudio and encode Opus, GL and
+//! Host prerequisites for desktops: which tools resolve, whether ffmpeg can capture PulseAudio and encode Opus, GL and
 //! system checks, and one apt install hint for whatever is missing.
 use super::voxl::ReadVoxlStatus;
 use async_trait::async_trait;
@@ -358,7 +358,7 @@ impl DesktopHostProbe {
         let DesktopHostEvaluation { status, missing_packages } = self.probe().await;
         let install_hint = build_install_hint(&missing_packages);
         let can_install = install_hint.is_some() && self.apt.available().await?;
-        // voxl is optional (spec 2026-11-10 R4.7): it never makes desktops unavailable.
+        // voxl is optional: it never makes desktops unavailable.
         let voxl = match &self.options.voxl {
             Some(voxl) => Some(voxl().await.unwrap_or_else(|error| voxl_probe_failed(&error))),
             None => None,

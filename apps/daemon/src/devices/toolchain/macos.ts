@@ -1,6 +1,6 @@
 /**
- * What an Apple Silicon Mac's Android host installs for itself beside the SDK (tailnet machines
- * spec §4.4 item 2), pinned and checksummed, under its device dir: no sudo, no Homebrew needed.
+ * What an Apple Silicon Mac's Android host installs for itself beside the SDK,
+ * pinned and checksummed, under its device dir: no sudo, no Homebrew needed.
  *
  * - Java for the SDK tools (sdkmanager, avdmanager need 17 or newer): Eclipse Temurin's 17 JRE for
  *   macOS aarch64, used only when the Mac has no Java 17+ of its own (`/usr/libexec/java_home`).

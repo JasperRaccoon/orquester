@@ -1,7 +1,7 @@
 /**
- * Screenshots for an MCP image block. Devices (devices spec §9): the PNG agent-device saves, kept
+ * Screenshots for an MCP image block. Devices: the PNG agent-device saves, kept
  * as PNG when its base64 fits the cap, else re-encoded as JPEG and halved until it does (as
- * `html-preview`'s `MAX_SCREENSHOT_BASE64_CHARS`). Desktops (desktop agents spec R1.8): a raw RGB
+ * `html-preview`'s `MAX_SCREENSHOT_BASE64_CHARS`). Desktops: a raw RGB
  * capture, scaled (area average) to a long-edge bound, then the same PNG-else-JPEG fit. No image
  * library ships with the daemon, so this holds a small PNG decoder (8-bit, non-interlaced) and
  * encoder, and a baseline JPEG encoder (4:4:4, the standard tables). The daemon runs these in its

@@ -1,5 +1,5 @@
 /**
- * Agent Profiles end to end across the daemon / agent-host seam (spec 2026-10-18 §8), with no
+ * Agent Profiles end to end across the daemon / agent-host seam, with no
  * real CLI: the real profile store and service, the real preparation lifecycle with every real
  * preparer (Codex seeds through the fake `codex app-server`), the real launch resolver and
  * contributions, the real `AgentChatService` talking over its unix socket to a real agent-host
@@ -644,7 +644,7 @@ function assertNoGlobal(found: Effective, label: string): void {
   for (const name of GLOBAL_NAMES) assert.ok(!all.includes(name), `${label}: the Global "${name}" leaked`);
 }
 
-/** The project's own skill and server stay where the agent loads them in Global too (spec §6). */
+/** The project's own skill and server stay where the agent loads them in Global too. */
 const projectExtras = (agent: SessionProfileAgentId): { skills: string[]; mcp: string[] } =>
   agent === "claude" ? { skills: ["repo-skill"], mcp: ["repo-mcp"] } : agent === "codex" ? { skills: ["repo-skill"], mcp: [] } : { skills: [], mcp: [] };
 

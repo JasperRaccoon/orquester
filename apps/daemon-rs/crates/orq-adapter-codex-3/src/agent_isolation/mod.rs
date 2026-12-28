@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-isolation/index.ts
 //!
-//! Agent isolation: per-agent, profile-agnostic primitives for preparing an Agent Profile chat (spec §6). Plain inputs and
+//! Agent isolation: per-agent, profile-agnostic primitives for preparing an Agent Profile chat. Plain inputs and
 //! outputs. `claude-names.ts` is in `orq-agent-isolation-1`.
 pub mod claude_plugin;
 pub mod codex_seed;

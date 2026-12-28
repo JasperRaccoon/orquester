@@ -1,5 +1,5 @@
 /**
- * Agent host — the OpenCode HTTP client (spec §4.5 OpenCode).
+ * Agent host — the OpenCode HTTP client.
  *
  * Plain `fetch`, not `@opencode-ai/sdk`: the SDK in this workspace is 1.18.31
  * while the CLI on this host is **1.18.5**, and the SDK additionally offers
@@ -9,15 +9,15 @@
  * is both smaller and pinned to what the server actually answers.
  *
  * Three rules hold for every call:
- * - **Every call has a deadline** (§3.1). `withDeadline` aborts the underlying
+ * - **Every call has a deadline**. `withDeadline` aborts the underlying
  *   fetch through its signal, so an expired window frees the socket too.
  * - **Auth is `Basic base64("opencode:<password>")`, exactly** — the literal
  *   username is checked and the empty-username form is rejected (fixtures
  *   README observation 20). `/global/health` is behind the same gate, so the
  *   post-start version check already carries the credential.
- * - **The directory travels per request** (§4.5 "there is no cwd on the
- *   process"), as `?directory=` on every method. The header form works too,
- *   but the query is what the captures used on GET and HEAD.
+ * - **The directory travels per request**, as `?directory=` on every
+ *   method. The header form works too, but the query is what the captures
+ *   used on GET and HEAD.
  */
 
 import { withDeadline } from "../../support/deadline.ts";
@@ -68,7 +68,7 @@ function describe(cause: unknown): string {
 }
 
 /**
- * Whether an error **structurally confirms** a missing session (§4.5 Resume).
+ * Whether an error **structurally confirms** a missing session (Resume).
  * Only this may fall through to a fresh session; anything else must propagate,
  * or a transient blip silently resets a live thread to an empty one.
  *

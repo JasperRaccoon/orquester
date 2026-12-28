@@ -1,9 +1,9 @@
 /**
- * Knowledge Graph — what a calling chat sees (spec goal 2, "Collections and profiles"; multiple
- * graphs spec, "Who sees what"): no session and Global chats see everything of an open graph, a
- * profile chat exactly what it selects, a worker nothing, an unknown session or an unreadable
- * profile nothing (fail closed) — read fresh on every call — and the manifest's knowledge view
- * built from it. A private graph does not exist for a chat that selects nothing in it.
+ * Knowledge Graph — what a calling chat sees: no session and Global chats see
+ * everything of an open graph, a profile chat exactly what it selects, a worker
+ * nothing, an unknown session or an unreadable profile nothing (fail closed) —
+ * read fresh on every call — and the manifest's knowledge view built from it. A
+ * private graph does not exist for a chat that selects nothing in it.
  */
 
 import assert from "node:assert/strict";

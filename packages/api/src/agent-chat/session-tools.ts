@@ -1,6 +1,6 @@
 /**
- * Agent chat — session tools as the timeline sees them (design
- * `2026-10-14-agent-visuals-and-session-tools-design.md` §1.1, §1.5).
+ * Agent chat — session tools as
+ * the timeline sees them.
  *
  * Every agent-chat agent gets an MCP server named `orquester` whose tools run
  * in the daemon (`apps/daemon/src/session-tools/`). A call to one is an
@@ -166,22 +166,22 @@ export function sessionToolMarkedData(data: unknown, registered: ReadonlySet<str
 
 /**
  * The structured result fields of a session tool the UI renders from, kept
- * through slimming (§1.5) so a row never fetches its full item to render
+ * through slimming so a row never fetches its full item to render
  * them. A toolkit whose result carries such a field adds its key here;
  * everything else in a result is reduced to the usual one-line summary.
  *
  * - `htmlRender`: the visual-replies toolkit's published page
- *   (`HtmlRenderReference`, `html-render.ts`, design §2.1), read back with
+ *   (`HtmlRenderReference`, `html-render.ts`), read back with
  *   `htmlRenderReferenceOfActivityPayload`.
  * - `secretRequest`: `request_secret`'s record (name, purpose, outcome —
  *   never the value, which `stripSecretRequestValues` removes first).
  * - `threadRef`: the thread a thread or delegation tool created or acted on
- *   (`ThreadToolReference`, `thread-tools.ts`, design §5), read back with
+ *   (`ThreadToolReference`, `thread-tools.ts`), read back with
  *   `threadToolReferenceOfActivityData`.
  * - `toolApproval`: the Orquester approval card a call went through, or the
- *   grant that allowed it (`ToolApprovalReference`, `tool-approvals.ts`,
- *   unified MCP design 2026-10-15 §7.3) — never arguments or card secrets —
- *   read back with `toolApprovalReferenceOfActivityData`.
+ *   grant that allowed it (`ToolApprovalReference`, `tool-approvals.ts`)
+ *   — never arguments or card secrets — read back with
+ *   `toolApprovalReferenceOfActivityData`.
  * - `deviceRef`: the device a devices tool acted on, and a screenshot it kept
  *   (`DeviceToolReference`, `../devices.ts`: `{device, leaseId?, screenshotId?}`),
  *   read back with `deviceToolReferenceOfActivityData`.
@@ -196,7 +196,7 @@ export function sessionToolMarkedData(data: unknown, registered: ReadonlySet<str
 export const SESSION_TOOL_REFERENCE_KEYS: readonly string[] = [
   // Devices: `open_device`, `device_action`, … (`DeviceToolReference`).
   "deviceRef",
-  // Desktops: `desktop_action`, … (`DesktopToolReference`, spec 2026-11-10 §2.5).
+  // Desktops: `desktop_action`, … (`DesktopToolReference`).
   "desktopRef",
   "htmlRender",
   // `show_image` / `generate_image`: the inline image row's images (`ImageToolReference`, `chat-images.ts`).

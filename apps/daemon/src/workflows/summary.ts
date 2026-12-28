@@ -1,4 +1,4 @@
-// Automated workflows — a workflow's rail row (`WorkflowSummary`, spec §7.1, §8.1).
+// Automated workflows — a workflow's rail row (`WorkflowSummary`).
 //
 // ONE derivation for every place a summary is built: the list route, the `workflow.upserted`
 // event, and the engine's `summarize` (which delegates here, adding its live trigger state).
@@ -99,7 +99,7 @@ export function buildWorkflowSummary(workflow: Workflow, deps: WorkflowSummaryDe
     if (state?.nextRunAt !== undefined) trigger.nextRunAt = state.nextRunAt;
     if (state?.lastPollAt !== undefined) trigger.lastPollAt = state.lastPollAt;
     if (state?.lastError !== undefined) trigger.lastError = state.lastError;
-    // What a run must pass (spec 2026-11-10 §8), on the manual trigger a run starts from: the Run
+    // What a run must pass, on the manual trigger a run starts from: the Run
     // now form and `list_workflows` read it here.
     if (node.id === runTrigger?.id) {
       const inputs = workflowRunInputs(workflow, node.id);

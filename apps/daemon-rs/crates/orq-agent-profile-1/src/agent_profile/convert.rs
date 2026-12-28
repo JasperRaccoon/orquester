@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-profile/convert.ts
 //!
-//! Agent profile: converting a copyable item (`PROFILE_COPYABLE_KINDS`) from one agent's shape to another's (spec §6, "Copy from / to
-//! another agent").
+//! Agent profile: converting a copyable item
+//! (`PROFILE_COPYABLE_KINDS`) from one agent's shape to another's.
 //!
 //! - **skill**: all four agents use `<name>/SKILL.md`; the name is checked against the target's rule and the frontmatter keys are mapped to
 //!   the target's fields (`PROFILE_FRONTMATTER_FIELDS[to].skill`: Claude `when_to_use` ↔ Grok `when-to-use`, keys matched with `_` ≡ `-`); a
@@ -295,7 +295,7 @@ fn positive_number(value: &Value) -> Option<f64> {
     rt::json::num(value).filter(|n| n.is_finite() && *n > 0.0)
 }
 
-/// The target's `advanced` extras from the source's (spec §6):
+/// The target's `advanced` extras from the source's:
 /// - `timeout` (ms: Claude, OpenCode) ↔ `tool_timeout_sec` (s: Codex, Grok): ms → s rounds UP, s → ms multiplies by 1000; same-unit agents
 ///   copy 1:1;
 /// - every other key is kept when the target has a field of that name (`startup_timeout_sec`, `bearer_token_env_var`: Codex ↔ Grok) and

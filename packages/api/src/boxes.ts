@@ -1,6 +1,6 @@
 /**
- * Ephemeral AI VMs ("boxes") — the HTTP/UI contracts of the built-in plugin
- * (spec docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md).
+ * Ephemeral AI VMs ("boxes") — the HTTP/UI
+ * contracts of the built-in plugin.
  *
  * A **box** is a machine rented from a provider. A *project box* belongs to one
  * project (it is created with the project and destroyed when the project is
@@ -37,7 +37,7 @@ export type BoxOs = "linux" | "win32" | "darwin";
 export type BoxArch = "x64" | "arm64";
 export type BoxLibc = "glibc" | "musl";
 
-/** Every provider the plugin can rent from (spec §11.1). */
+/** Every provider the plugin can rent from. */
 export type BoxProviderId =
   // Linux (and some Windows) VMs
   | "hetzner"
@@ -112,10 +112,10 @@ export function isBoxPurpose(value: unknown): value is BoxPurpose {
   return typeof value === "string" && (BOX_PURPOSES as readonly string[]).includes(value);
 }
 
-/** The provider id of the owner's own machines (Devices phase 3 §2.1). */
+/** The provider id of the owner's own machines. */
 export const BYO_PROVIDER_ID = "byo" satisfies BoxProviderId;
 /**
- * The kinds a bring-your-own machine can be. `windows` (tailnet machines spec 2026-11-22 §4.2.6)
+ * The kinds a bring-your-own machine can be. `windows`
  * pairs with a PowerShell command in an elevated PowerShell, or over SSH.
  */
 export type ByoMachineKind = "linux" | "macos" | "windows";
@@ -176,9 +176,9 @@ export function boxDestroyedOutsideOrquester(reason: BoxDestroyedReason | undefi
 // ---------------------------------------------------------------------------
 
 /**
- * Setup steps, in order (spec §8.2). A temporary box runs only `create`,
+ * Setup steps, in order. A temporary box runs only `create`,
  * `connect` and `ready`; a device host `create`, `connect`, `devices` (its device tools, hub and
- * agent-device daemon; devices spec §6.3) and `ready`; a project box every other one.
+ * agent-device daemon) and `ready`; a project box every other one.
  */
 export type BoxSetupStepId = "create" | "connect" | "devices" | "paths" | "config" | "tooling" | "clone" | "toolchain" | "agents" | "ready";
 export const BOX_SETUP_STEP_IDS: readonly BoxSetupStepId[] = [
@@ -262,11 +262,11 @@ export interface BoxSummary {
   deviceHost?: boolean;
   /** Bring-your-own machines only (`provider: "byo"`). */
   byo?: BoxByoInfo;
-  /** Accounts lent to this box right now (lending spec 2026-11-03). Absent: none, or an older daemon. */
+  /** Accounts lent to this box right now. Absent: none, or an older daemon. */
   lentAccounts?: BoxLentAccount[];
   /**
-   * The `orq-<name>` SSH alias the caller may use for this box (agent SSH, tailnet machines spec
-   * 2026-11-22 §4.3.5; `list_boxes` and `create_box` return it). Absent: none for this caller.
+   * The `orq-<name>` SSH alias the caller may use for this box (agent SSH; `list_boxes` and
+   * `create_box` return it). Absent: none for this caller.
    */
   sshAlias?: string;
   /**
@@ -436,7 +436,7 @@ export interface BoxProviderInfo {
   accountNote: string | null;
   /** Hard maximum lifetime of one box (macOS: 7200 min). Null = none. */
   maxLifetimeMinutes: number | null;
-  /** Providers whose Windows boxes need a one-time prepared image (spec §11.1). Absent otherwise. */
+  /** Providers whose Windows boxes need a one-time prepared image. Absent otherwise. */
   windowsImage?: { state: BoxWindowsImageState; message: string | null; updatedAt: string | null };
 }
 
@@ -507,7 +507,7 @@ export interface BoxKindsResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Connection (how boxes reach this daemon, spec §6)
+// Connection (how boxes reach this daemon)
 // ---------------------------------------------------------------------------
 
 export type BoxConnectionMode = "public-url" | "tailscale";
@@ -567,8 +567,8 @@ export interface BoxLocalTailscale {
   /** The command that serves Orquester on `servePort` (null when Tailscale is not installed). */
   serveCommand: string | null;
   /**
-   * The daemon's user is Tailscale's operator, so `tailscale serve` changes need no sudo (tailnet
-   * machines spec 2026-11-22 §4.7.2). Absent: not checked (older daemons).
+   * The daemon's user is Tailscale's operator, so `tailscale serve` changes need no sudo.
+   * Absent: not checked (older daemons).
    */
   operatorOk?: boolean;
 }
@@ -591,7 +591,7 @@ export interface SetBoxConnectionRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Blacksmith macOS setup (spec §11.2)
+// Blacksmith macOS setup
 // ---------------------------------------------------------------------------
 
 export type BlacksmithSetupStepId = "account" | "org" | "app" | "repo" | "test";
@@ -621,7 +621,7 @@ export interface SetBlacksmithSetupRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Box → host config changes waiting for approval (spec §8.3)
+// Box → host config changes waiting for approval
 // ---------------------------------------------------------------------------
 
 export interface BoxConfigChangeFile {

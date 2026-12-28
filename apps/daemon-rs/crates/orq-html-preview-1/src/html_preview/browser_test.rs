@@ -674,7 +674,7 @@ async fn names_a_browser_binary_that_cannot_be_started_and_never_takes_it_for_a_
     assert!(!args.contains(&"--no-sandbox"), "{args:?}");
 }
 
-/// the daemon's stop kills a preview in flight, removes its profile, and refuses any after it (D-M4)
+/// the daemon's stop kills a preview in flight, removes its profile, and refuses any after it
 #[rt::test]
 async fn the_daemons_stop_kills_a_preview_in_flight_removes_its_profile_and_refuses_any_after_it() {
     let fake = hanging_chromium().await;
@@ -689,7 +689,7 @@ async fn the_daemons_stop_kills_a_preview_in_flight_removes_its_profile_and_refu
     refused(browser.capture(page(fixed(1), 320)).await, HtmlPreviewErrorCode::Cancelled);
 }
 
-/// at boot, sweeps the stale preview profiles a dead daemon left, never a young one or another name (D-M4)
+/// at boot, sweeps the stale preview profiles a dead daemon left, never a young one or another name
 #[rt::test]
 async fn at_boot_sweeps_the_stale_preview_profiles_a_dead_daemon_left_never_a_young_one_or_another_name() {
     let own = temp_dir("orq-html-preview-sweep-");

@@ -1,5 +1,5 @@
 /**
- * Host updates (spec 2026-11-01 P2.3, P2.7 host tests): a retiring host keeps only the threads
+ * Host updates, the host side: a retiring host keeps only the threads
  * with live work and releases each one at its first idle moment; a host that boots beside it never
  * touches those threads until it adopts them, and adopts each one exactly as a boot takes in a
  * thread from a stopped host. Fake adapters and the in-memory store; every wait is a drain.
@@ -94,7 +94,7 @@ interface Scene {
   adapter: ReturnType<typeof claude>;
   ownership: ThreadOwnership;
   emit: ReturnType<typeof emitter>;
-  /** At each `stopSession`: whether the thread was still owned (I4). */
+  /** At each `stopSession`: whether the thread was still owned. */
   stops: Array<{ threadId: string; ownedThen: boolean; endedByUser: boolean }>;
   released: string[];
   /** A turn the provider is running on the thread. */
@@ -179,7 +179,7 @@ async function scene(options: Omit<TestHostOptions, "adapters"> = {}): Promise<S
   };
 }
 
-describe("POST /retire — the owned set (P2.3 R18)", () => {
+describe("POST /retire — the owned set", () => {
   it("keeps the threads with a turn, background work or a pending wake, and releases the idle one", async () => {
     const s = await scene();
     const { host } = s;
@@ -189,7 +189,7 @@ describe("POST /retire — the owned set (P2.3 R18)", () => {
     assert.deepEqual(await host.orchestrator.retire(), ["busy", "fleet", "waking"], "a second retire answers the same set");
 
     // The idle thread's session was closed as a restart closes it — cursor kept — while it was
-    // still owned, and its session reads stopped before it left (I4).
+    // still owned, and its session reads stopped before it left.
     assert.deepEqual(s.stops, [{ threadId: "idle", ownedThen: true, endedByUser: false }]);
     assert.equal(host.store.heads.get("idle")?.session.status, "stopped");
     assert.deepEqual(host.store.bindings.get("idle")?.resumeCursor, { cursor: "turn-4" }, "the cursor stays for the adopter");
@@ -220,7 +220,7 @@ describe("POST /retire — the owned set (P2.3 R18)", () => {
   });
 });
 
-describe("a retiring host releases each thread at its first idle moment (P2.3 R19)", () => {
+describe("a retiring host releases each thread at its first idle moment", () => {
   it("the turn's end, the subagent's end and the wake's turn each release their thread, session closed first", async () => {
     const s = await scene();
     const { host } = s;
@@ -304,7 +304,7 @@ describe("a retiring host releases each thread at its first idle moment (P2.3 R1
 });
 
 // ---------------------------------------------------------------------------
-// A continuing goal (goals §5.7's hold, reused)
+// A continuing goal (hold, reused)
 // ---------------------------------------------------------------------------
 
 const HOST_GOALS: AdapterGoalSupport = {
@@ -382,7 +382,7 @@ function codexHost(options: Omit<TestHostOptions, "adapters"> & { store?: FakeTh
   return host;
 }
 
-describe("a retiring host hands a continuing goal over held (P2.3 R19, goals §5.7)", () => {
+describe("a retiring host hands a continuing goal over held", () => {
   it("holds the goal at once, releases the thread at the turn's end, and the adopter resumes it", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ threadId: "goal", refId: "codex", homePath: "/homes/acc1" });
@@ -419,7 +419,7 @@ describe("a retiring host hands a continuing goal over held (P2.3 R19, goals §5
 });
 
 // ---------------------------------------------------------------------------
-// The host that boots beside a retiring one (P2.3 R16, R17)
+// The host that boots beside a retiring one
 // ---------------------------------------------------------------------------
 
 /** A thread mid-turn when its host died (no marker): the crash path's input. */
@@ -437,7 +437,7 @@ const continuationSends = (host: TestHost) =>
     (call) => call.kind === "sendTurn" && isContinuationPrompt((call.detail as { input?: string }).input ?? "")
   );
 
-describe("nothing that is still on its way is released (P2.3 R19, I4)", () => {
+describe("nothing that is still on its way is released", () => {
   it("a continuation waiting to retry its start keeps its thread, and its retry runs here", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const store = await crashedMidTurn("retrying");
@@ -568,7 +568,7 @@ describe("nothing that is still on its way is released (P2.3 R19, I4)", () => {
   });
 });
 
-describe("foreign threads are untouchable until adopted (P2.3 R16, R17)", () => {
+describe("foreign threads are untouchable until adopted", () => {
   it("the boot neither reconciles, marks nor starts anything for a foreign thread, and every route refuses it", async () => {
     const store = await crashedMidTurn("theirs");
     const before = JSON.stringify({ log: store.logs.get("theirs"), head: store.heads.get("theirs") });

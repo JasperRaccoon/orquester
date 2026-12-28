@@ -29,7 +29,7 @@ const snapshot = (over: Partial<Snap>): Snap => ({
   ...over
 });
 
-describe("managed-account auth overlay (§7.7)", () => {
+describe("managed-account auth overlay", () => {
   it("a stale system login is covered by one valid managed account", () => {
     const out = overlayManagedAccountAuth(snapshot({}), [account({})]);
     assert.equal(out.auth.status, "authenticated");

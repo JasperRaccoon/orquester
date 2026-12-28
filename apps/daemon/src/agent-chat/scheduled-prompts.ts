@@ -50,7 +50,7 @@ const MAX_CONTEXT_CHIPS = 50;
 const MAX_MODEL_SELECTION_JSON = 8_000;
 const MAX_REFS_JSON = 64_000;
 
-/** A refusal the routes map onto the §6.2 envelope. */
+/** A refusal the routes map onto the envelope. */
 export class ScheduledPromptError extends Error {
   constructor(
     message: string,

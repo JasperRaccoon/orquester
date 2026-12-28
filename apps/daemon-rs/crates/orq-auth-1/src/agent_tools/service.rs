@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-tools/service.ts
 //!
-//! Agent tools: the daemon's `agent-tools.json` (unified MCP design 2026-10-15 §9.6, §7.6): the approval grants. Every chat tool is on in every
+//! Agent tools: the daemon's `agent-tools.json`: the approval grants. Every chat tool is on in every
 //! chat; there are no toolset switches to store (an older build's are kept in the file verbatim and never read).
 //!
 //! The durability model of `saved_prompts.rs`:
@@ -11,7 +11,7 @@
 //!   refused 503) so nothing is written over it;
 //! - whatever the file holds that this build does not know is written back verbatim.
 //!
-//! Grants (§7.6, MUST 8): honoured only for `full-access`, non workflow-owned callers (`find_grant`), stamped `last_used_at` on use; a chat's
+//! Grants: honoured only for `full-access`, non workflow-owned callers (`find_grant`), stamped `last_used_at` on use; a chat's
 //! grants are deleted with its thread; a project grant whose project is missing is dropped only after REPEATED misses over time
 //! ([`PROJECT_GRANT_PRUNE_MISSES`] checks spanning [`PROJECT_GRANT_PRUNE_AFTER_MS`], counted by `find_grant`), never on one transient miss, never
 //! from a read route.
@@ -290,7 +290,7 @@ impl AgentToolsService {
         }
     }
 
-    // --- Grants (§7.6) ---
+    // --- Grants ---
 
     /// The grant covering a gated call, or `None` (config `find_grant`); a hit is stamped `last_used_at`.
     pub fn find_grant(&self, query: &AgentToolGrantQuery) -> Option<AgentToolGrantRecord> {
@@ -365,7 +365,7 @@ impl AgentToolsService {
         })
     }
 
-    /// Add `workflow_id` to the chat's `workflows` grant `grant_id` (§7.6), only when `grant_id` IS that chat's `workflows` chat grant in that
+    /// Add `workflow_id` to the chat's `workflows` grant `grant_id`, only when `grant_id` IS that chat's `workflows` chat grant in that
     /// project. Returns the grant id, or `None` (a no-op): there is no fallback to "the chat's grant" (ruling: approving once never widens a
     /// standing grant). Fails with an [`AgentToolsError`] 503 while the store is read-only.
     pub fn record_workflow_in_grant(&self, input: &WorkflowInGrant) -> Result<Option<String>> {

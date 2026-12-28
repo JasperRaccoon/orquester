@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph plugin — building an updated copy (update-from-file spec, "Keep their own",
- * "Mirror"): the unpacked file, made into the copy's new graph directory, in place. The service then
+ * Knowledge Graph plugin — building an updated copy: the unpacked file,
+ * made into the copy's new graph directory, in place. The service then
  * swaps it with the copy's directory (`graphs.ts`) and writes the record.
  */
 

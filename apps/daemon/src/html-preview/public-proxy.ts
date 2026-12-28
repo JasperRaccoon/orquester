@@ -1,5 +1,5 @@
 /**
- * The preview browser's only way out (design 2026-10-14 §2.1): a SOCKS5
+ * The preview browser's only way out: a SOCKS5
  * proxy on loopback that connects to public addresses only.
  *
  * Ported from T3 Code (MIT): `apps/server/src/htmlRender/publicProxy.ts`,

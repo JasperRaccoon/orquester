@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/summary.ts
 //!
-//! Box records → the [`BoxSummary`]/[`BoxesTotals`] views (spec §8.10). Costs are estimates: uptime (creation to destruction, or now)
+//! Box records → the [`BoxSummary`]/[`BoxesTotals`] views. Costs are estimates: uptime (creation to destruction, or now)
 //! × the hourly price recorded at creation.
 use crate::agent_account_paths::ACCOUNT_ID_PATTERN;
 use orq_api_5::api_pkg::{
@@ -43,8 +43,8 @@ impl std::ops::Index<BoxSetupStepId> for SetupStepLabels {
     }
 }
 
-/// The steps a box runs: create/connect/ready for a temporary one, create/connect/devices/ready for a device host (devices spec
-/// §6.3), none for an idle bring-your-own machine (pairing is its state, not a setup), every other step for a project box.
+/// The steps a box runs: create/connect/ready for a temporary one, create/connect/devices/ready for a device host,
+/// none for an idle bring-your-own machine (pairing is its state, not a setup), every other step for a project box.
 pub fn setup_step_ids(purpose: BoxPurpose) -> Vec<BoxSetupStepId> {
     use BoxSetupStepId::{Connect, Create, Devices, Ready};
     match purpose {

@@ -12,7 +12,7 @@
  * turns whole and drops, of the settled turns before them, exactly the rows a
  * history page serves and nothing the client derives live state from. The
  * fold, `state.json`, the fold snapshot and the log are untouched: this is a
- * read-time projection, like the §5.6 slimming it runs after.
+ * read-time projection, like the slimming it runs after.
  *
  * Two halves, both pure:
  * - {@link wireWindowCut} picks the oldest turn the frame keeps whole: the

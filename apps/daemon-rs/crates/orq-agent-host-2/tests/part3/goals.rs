@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/orchestration/goals.test.ts
 //!
-//! The host's side of provider-native goals (goals spec §4.7, §5):
+//! The host's side of provider-native goals:
 //!
-//! - Codex's `/goal …` is parsed by the host and run as a goal command: the user's message is committed and NO turn is started (§5.1);
-//! - every `start_session` carries the fold's goal, and an account switch carries the goal itself across homes (§5.3);
-//! - the host summary names the unfinished goal and whether the provider keeps starting turns for it (§4.7);
-//! - the turn watchdog waits an hour, not ten minutes, while a goal is active (§5.2).
+//! - Codex's `/goal …` is parsed by the host and run as a goal command: the user's message is committed and NO turn is started;
+//! - every `start_session` carries the fold's goal, and an account switch carries the goal itself across homes;
+//! - the host summary names the unfinished goal and whether the provider keeps starting turns for it;
+//! - the turn watchdog waits an hour, not ten minutes, while a goal is active.
 //!
 //! Fake adapters only: the Codex adapter's own `goal_command` is exercised against its mock app-server beside that adapter.
 use crate::common::*;
@@ -52,7 +52,7 @@ fn starts(host: &TestHost) -> usize {
     calls(host, ScriptedCallKind::StartSession).len()
 }
 
-// §5.1: Codex's `/goal` is a host command
+// Codex's `/goal` is a host command
 
 /// "never answers a pending message-mode question: the /goal passes the card, which stays pending"
 ///
@@ -112,7 +112,7 @@ async fn ensures_the_provider_session_first_exactly_as_a_turn_does() {
     let order = call_order(&host.adapter, &[ScriptedCallKind::StartSession, ScriptedCallKind::GoalCommand]);
     assert_eq!(order, ["startSession", "goalCommand:pause"], "a thread with no live session gets one before the command");
 
-    // The child dies: the next goal command recovers it from the cursor, like lazy recovery on a turn (§4.1).
+    // The child dies: the next goal command recovers it from the cursor, like lazy recovery on a turn.
     say(&host, THREAD, "go").await;
     host.adapter.stop_session(THREAD, StopSessionOptions::default()).await.unwrap();
     say(&host, THREAD, "/goal resume").await;
@@ -194,7 +194,7 @@ async fn a_session_that_cannot_start_fails_the_goal_command_as_a_row_too() {
     host.stop().await.unwrap();
 }
 
-/// "a malformed goal command is refused BEFORE anything is committed (R2-7)"
+/// "a malformed goal command is refused BEFORE anything is committed "
 #[rt::test(paused)]
 async fn a_malformed_goal_command_is_refused_before_anything_is_committed() {
     let host = codex_host();
@@ -221,7 +221,7 @@ async fn a_malformed_goal_command_is_refused_before_anything_is_committed() {
 
 /// "a provider-command adapter, or one with no goals, gets /goal as an ordinary turn"
 ///
-/// Claude and Grok parse `/goal` in their own CLI; OpenCode has no goal surface at all (goals §2). None of them is the host's to parse, not even text
+/// Claude and Grok parse `/goal` in their own CLI; OpenCode has no goal surface at all. None of them is the host's to parse, not even text
 /// the host parser would refuse.
 #[rt::test(paused)]
 async fn a_provider_command_adapter_or_one_with_no_goals_gets_goal_as_an_ordinary_turn() {
@@ -248,7 +248,7 @@ async fn an_adapter_that_advertises_host_goals_without_goal_command_fails_as_a_r
     host.stop().await.unwrap();
 }
 
-// §5.3: every session start carries the fold's goal
+// every session start carries the fold's goal
 
 /// "knownGoal is the fold's goal without its row stamp, on every start"
 #[rt::test(paused)]
@@ -263,7 +263,7 @@ async fn known_goal_is_the_folds_goal_without_its_row_stamp_on_every_start() {
     push_goal(&host, THREAD, json!({ "goal": goal, "change": "checked" })).await;
     // A permission-mode change is refused while the turn runs: end it first.
     complete_turn(&host, THREAD).await;
-    // A restart for another reason (§3.4): the goal is known, not carried.
+    // A restart for another reason: the goal is known, not carried.
     run(&host, THREAD, "mode", json!({ "runtimeMode": "full-access" })).await;
     assert_eq!(starts(&host), 2);
     assert_eq!(known_goal(&host), goal);
@@ -283,7 +283,7 @@ async fn a_finished_goal_is_still_handed_over_as_known() {
     host.stop().await.unwrap();
 }
 
-/// A Codex thread with an unfinished goal and an idle session. Paused: an ACTIVE goal continues by itself and blocks the switch (§5.5); a paused,
+/// A Codex thread with an unfinished goal and an idle session. Paused: an ACTIVE goal continues by itself and blocks the switch; a paused,
 /// blocked or limited one is exactly what a switch carries across.
 async fn idle_codex_thread_with_a_goal() -> TestHost {
     let host = codex_host();
@@ -303,7 +303,7 @@ async fn switch(host: &TestHost) {
 
 /// "an account-switch restart carries the goal into the new home"
 ///
-/// Codex keeps goals in the thread's CODEX_HOME, which a managed account home does not share: without the carry the goal is lost (goals §3.2).
+/// Codex keeps goals in the thread's CODEX_HOME, which a managed account home does not share: without the carry the goal is lost.
 #[rt::test(paused)]
 async fn an_account_switch_restart_carries_the_goal_into_the_new_home() {
     let host = idle_codex_thread_with_a_goal().await;
@@ -341,7 +341,7 @@ async fn a_lazy_restart_in_the_same_home_carries_nothing() {
     host.stop().await.unwrap();
 }
 
-// §4.7: the summary names the unfinished goal
+// the summary names the unfinished goal
 
 /// `summary.goal === null`: said, not left out.
 #[track_caller]
@@ -393,7 +393,7 @@ async fn without_a_live_session_it_is_not_continuing() {
     host.stop().await.unwrap();
 }
 
-/// "a continuing goal is never background work and never an active turn (§4.7)"
+/// "a continuing goal is never background work and never an active turn "
 ///
 /// A Codex goal survives a drain-restart (the resume continues it), so it must not hold a deploy's handover open.
 #[rt::test(paused)]
@@ -641,7 +641,7 @@ async fn no_pause_for_a_goal_that_is_not_continuing_or_an_adapter_without_goal_c
     other.stop().await.unwrap();
 }
 
-// §5.5: a continuing goal survives host restarts and account switches
+// a continuing goal survives host restarts and account switches
 
 /// A Codex thread between two of its goal turns: live session, cursor, active goal.
 async fn continuing_goal_thread(options: TestHostOptions) -> TestHost {

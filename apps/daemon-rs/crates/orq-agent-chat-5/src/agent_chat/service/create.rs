@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/service.ts
 //!
-//! The create body and a plain chat's creation (§6.1).
+//! The create body and a plain chat's creation.
 use super::launch::{available, host_home_kind, lay_launch, resolve_home_kind};
 use super::lineage::{CreatedChildLink, created_child_lineage};
 use super::{AgentChatService, ChatSessionError, CreateAgentChatRequest, CreateBodyFields, as_chat_error};
@@ -31,7 +31,7 @@ pub(super) fn requested_profile_id(value: Option<&Value>, allow_null: bool) -> R
     }
 }
 
-/// §6.1: an id the adapter cannot use is refused at creation, never degraded. A conversation id may only ever be a real history-file name: the shape
+/// An id the adapter cannot use is refused at creation, never degraded. A conversation id may only ever be a real history-file name: the shape
 /// `resume_launch_args` enforces for a terminal launch, whose leading character excludes `-` so an id can never arrive at a provider as a flag.
 fn is_usable_conversation_id(value: Option<&Value>) -> bool {
     let id = str16::trim(value.and_then(Value::as_str).unwrap_or_default());
@@ -112,13 +112,13 @@ impl AgentChatService {
         let Some(entry) = available((self.opts.registry_entry)(&req.ref_id)) else {
             return Err(ChatSessionError::new(format!("Registry entry \"{}\" is not available.", req.ref_id)).into());
         };
-        // §5.3: an agent row without `chat` cannot open a chat tab.
+        // An agent row without `chat` cannot open a chat tab.
         let Some(adapter) = super::adapter_of(&entry) else {
             return Err(ChatSessionError::new(format!("\"{}\" has no chat adapter.", entry.name)).into());
         };
-        // workflows §5.10: the route already refused a bad owner; this keeps a direct caller honest.
+        // The route already refused a bad owner; this keeps a direct caller honest.
         let owner = parse_session_owner(fields.owner.as_ref()).map_err(|refusal| ChatSessionError::with_code(refusal.message, refusal.code))?;
-        // Spec 2026-10-14 §6, unified MCP design 2026-10-15 §4.1: a `delegate` (a task) or an `opened` chat names its parent, a chat tab of any
+        // A `delegate` (a task) or an `opened` chat names its parent, a chat tab of any
         // project. A fork carries the parent's conversation and is created by `fork_session`, never here.
         let mut lineage = None;
         if let Some(asked) = &fields.lineage {
@@ -154,7 +154,7 @@ impl AgentChatService {
             return Err(self.host_unavailable());
         }
 
-        // Agent Profiles (spec 2026-10-18 §5.5): carried at the top level like `accountId`; `chat.profileId` is the host-side spelling. Omitted =
+        // Agent Profiles: carried at the top level like `accountId`; `chat.profileId` is the host-side spelling. Omitted =
         // Global.
         let profile_id = requested_profile_id(fields.profile_id.as_ref(), false)?.flatten();
         let unattended = fields.unattended == Some(Value::Bool(true));

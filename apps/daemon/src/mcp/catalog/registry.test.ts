@@ -127,19 +127,19 @@ test("tools/list and instructions preserve audience names, MCP annotations and c
   const deviceRows = chat.filter((tool) => groups.get(tool.name) === "devices");
   // GPT Image: advertised only while the plugin can make images, so outside the base budget.
   const imageRows = chat.filter((tool) => groups.get(tool.name) === "images");
-  // Machines and tailnet previews (tailnet machines spec 2026-11-22 §4.1, §4.7.4): advertised only
-  // while a machine is visible to agents / Tailscale on the daemon host can serve HTTPS, so outside
-  // the base budget, each on its own allowance.
+  // Machines and tailnet previews: advertised only while a machine
+  // is visible to agents / Tailscale on the daemon host can serve
+  // HTTPS, so outside the base budget, each on its own allowance.
   const machineRows = chat.filter((tool) => groups.get(tool.name) === "machines");
   const tailnetRows = chat.filter((tool) => groups.get(tool.name) === "tailnet");
   // Secrets management: advertised only while the plugin is on, on its own allowance.
   const secretRows = chat.filter((tool) => groups.get(tool.name) === "secrets");
-  // report_step_result (workflow outcomes, spec 2026-11-10 §5.2): every chat gets it, on its own allowance.
+  // report_step_result (workflow outcomes): every chat gets it, on its own allowance.
   const reportRows = chat.filter((tool) => tool.name === "report_step_result");
   const baseRows = chat.filter((tool) => !boxRows.includes(tool) && !knowledgeRows.includes(tool) && !deviceRows.includes(tool) && !imageRows.includes(tool) && !machineRows.includes(tool) && !tailnetRows.includes(tool) && !secretRows.includes(tool) && !reportRows.includes(tool));
   const added = (rows: readonly Tool[]) => rows.reduce((sum, row) => sum + total([row]) - 1, 0);
-  // 56 KiB, plus 4 KiB for the workflow gate and step-report tools (spec 2026-11-10 §8) and 3 KiB for
-  // desktop_action (desktop agents spec 2026-11-10 §2.5), which every chat sees.
+  // 56 KiB, plus 4 KiB for the workflow gate and step-report tools and 3 KiB for
+  // desktop_action, which every chat sees.
   assert.ok(total(baseRows) <= 64_512, `chat tools/list: ${total(baseRows)} bytes`);
   assert.ok(added(boxRows) <= 7_937, `box tools: ${added(boxRows)} bytes`);
   assert.ok(total(workerRows) <= 1_280, `worker tools/list: ${total(workerRows)} bytes`);

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/registry.ts
 //!
-//! The machines registry (tailnet machines spec §4.1): one list of the daemon host's tailnet peers and the paired bring-your-own boxes, with the owner's
+//! The machines registry: one list of the daemon host's tailnet peers and the paired bring-your-own boxes, with the owner's
 //! policy for each.
 //!
 //! - **Sources.** Peers come from the Tailscale LocalAPI ([`TailnetRead`], polled every [`MACHINES_POLL_MS`] and on demand); paired machines from the box

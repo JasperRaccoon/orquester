@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/deps.ts
 //!
-//! Claude adapter: the injectable seam (spec §9 "runtime-level tests").
+//! Claude adapter: the injectable seam.
 //!
 //! The Claude transport is the Agent SDK's `query()`, so the analogue of the other adapters' scripted mock peer is an injected `query`.
 //! Production wires the real SDK; the lifecycle tests wire a scripted fake that speaks the same `Query` surface: the real adapter, the real
@@ -33,7 +33,7 @@ pub struct ClaudeAdapterDeps {
 
 /// A `/compact` turn is an ordinary turn that can legitimately take minutes on a long thread (the capture measured 10.3 s on a small one), so
 /// it gets its own window rather than the cancel one. It is still bounded, because an unbounded wait latches the host's `compacting` flag and
-/// silently queues every later message (§3.1 "every step that waits on a child has a deadline").
+/// silently queues every later message.
 pub const CLAUDE_COMPACT_DEADLINE_MS: i64 = 10 * 60_000;
 
 /// `get_context_usage(Some("summary"))` is answered from the last response's usage and local estimates, with no token-count API call, and

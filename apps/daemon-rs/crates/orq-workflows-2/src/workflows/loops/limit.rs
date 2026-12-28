@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/loops/limit.ts
 //!
-//! A loop edge taken at its limit (spec 2026-11-10 §7.2): the loop-limit gate. The source block's pass has finished on the loop's handle
+//! A loop edge taken at its limit: the loop-limit gate. The source block's pass has finished on the loop's handle
 //! (its output kept), but its loop edge has been taken `limit` times. Instead of failing, the engine asks the person with a gate on the
 //! source block (source "loop_limit"):
 //!
@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 pub const LOOP_LIMIT_ALLOW: &str = "allow";
 pub const LOOP_LIMIT_STOP: &str = "stop";
 
-/// The loop-limit gate's choices (§7.2).
+/// The loop-limit gate's choices.
 pub static LOOP_LIMIT_CHOICES: LazyLock<Vec<WorkflowGateChoiceView>> = LazyLock::new(|| {
     let choice = |id: &str, label: &str, color| WorkflowGateChoiceView {
         id: id.into(),

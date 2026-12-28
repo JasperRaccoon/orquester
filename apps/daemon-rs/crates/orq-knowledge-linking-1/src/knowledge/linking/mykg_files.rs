@@ -147,7 +147,7 @@ pub async fn commit_mykg_manifest(paths: &MykgSessionPaths) -> Result<()> {
     fs::rm(&path::join(&[&paths.root, COMMITTED_MANIFEST_FILE]), RmOptions::FORCE).await
 }
 
-/// Drops entries from myKG's manifest AND the daemon's committed copy (phase 2 spec, "Automatic re-linking"): myKG's next `--update` then sees them as new
+/// Drops entries from myKG's manifest AND the daemon's committed copy: myKG's next `--update` then sees them as new
 /// files, evicts their shards (per-file and `pass2_raw_batches`) and extracts them again. Both, because [`guard_mykg_manifest`] puts the committed copy back
 /// before every update after a run that did not succeed. Run after it and before the child is spawned; idempotent. Answers how many keys went.
 pub async fn drop_manifest_entries(paths: &MykgSessionPaths, entry_ids: &[String]) -> Result<i64> {

@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/knowledge/search/concept-merges.ts
 //!
-//! Automatic concept merges (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "C — Concept merges"): myKG often
-//! extracts one thing under several names. Concepts of the same type whose vectors ([`ConceptVectors`]) are close AND whose names pass the guards below are
-//! merged into one; the merges live in `concept-merges.json`, an overlay the graph re-applies at every load (`KnowledgeGraph::set_concept_merges`), since
-//! myKG rewrites its output on every run.
+//! Automatic concept merges: myKG often extracts one thing under several names. Concepts of the
+//! same type whose vectors ([`ConceptVectors`]) are close AND whose names pass the guards below are
+//! merged into one; the merges live in `concept-merges.json`, an overlay the graph re-applies at
+//! every load (`KnowledgeGraph::set_concept_merges`), since myKG rewrites its output on every run.
 //!
 //! - the rule: [`concept_merge_refusal`] (type, similarity, lexical guard, numbers, negation, lists, Person) and [`plan_concept_merges`] (transitive per
 //!   type, the kept concept), plus the deterministic Person rule ([`person_rule_groups`]: the same handle, or a handle written out as another Person's name;
@@ -174,7 +174,7 @@ impl<'a> From<&'a GraphConcept> for ConceptLabel<'a> {
     }
 }
 
-/// Why two concepts must not be merged automatically, or `None` when they may (phase 2 spec, "Auto-merge rule"): same type; cosine ≥ `merge`; the lexical
+/// Why two concepts must not be merged automatically, or `None` when they may: same type; cosine ≥ `merge`; the lexical
 /// guard; the same numbers; the same negations; both or neither a list; never two Persons unless their names are equal after normalization.
 pub fn concept_merge_refusal<'a, 'b>(
     a: impl Into<ConceptLabel<'a>>,

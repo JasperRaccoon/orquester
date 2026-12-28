@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/server/index.ts
 //!
-//! Agent host: the server package (spec §6). [`http_server`] is the unix-socket HTTP API the daemon proxies; [`stream`] is the §6.3 long-lived
+//! Agent host: the server package. [`http_server`] is the unix-socket HTTP API the daemon proxies; [`stream`] is the long-lived
 //! NDJSON response; [`extra_routes`] holds the two host↔daemon internals the shared route table does not carry.
 pub mod http_server;
 

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-isolation/runtime-settings.ts
 //!
-//! Agent isolation: runtime settings carried over from an agent's GLOBAL config into a profile chat (spec §6.0).
+//! Agent isolation: runtime settings carried over from an agent's GLOBAL config into a profile chat.
 //!
 //! Each filter takes the agent's parsed global config and answers a deep copy with the "item" sections removed: what reaches the
 //! model's context (instructions, skills, MCP servers, plugins, hooks, commands, agents, memory) or decides which of the user's
@@ -104,7 +104,7 @@ const CODEX_DROPPED: [&str; 11] = [
     "developer_instructions",         // instructions
     "model_instructions_file",        // instructions
     "experimental_instructions_file", // instructions
-    "sqlite_home",                    // would point the profile home at the account's state DBs (spec §6.2: never)
+    "sqlite_home",                    // would point the profile home at the account's state DBs (never)
 ];
 
 fn codex_layer(config: &TomlTable) -> TomlTable {

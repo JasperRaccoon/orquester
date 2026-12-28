@@ -1,10 +1,10 @@
 /**
- * `html_render` and `html_preview` through every provider (design 2026-10-14
- * §1.5, §2.1, §2.5; ported from `session-tools/html/providers.test.ts` to the
- * unified catalog, design 2026-10-15 §4): the catalog tool's REAL result, as
- * THE executor answers a chat caller, carried in each provider's
- * own recorded frame shape, through the adapter's normaliser and the host's
- * ingestion (with the chat catalog's names, as the host passes its tool
+ * `html_render` and `html_preview` through every provider (ported
+ * from `session-tools/html/providers.test.ts` to the unified
+ * catalog): the catalog tool's REAL result, as THE executor answers
+ * a chat caller, carried in each provider's own recorded frame
+ * shape, through the adapter's normaliser and the host's ingestion
+ * (with the chat catalog's names, as the host passes its tool
  * names) to the rows `events.ndjson` persists and the wire carries.
  *
  * An `html_render` row is a `visual` row exactly when

@@ -126,7 +126,7 @@ async fn a_file_beside_the_projects_is_no_project() {
     }
     assert_eq!(t.project_at(&cwd).await.canonical, cwd);
     assert_eq!(named(&t.project_at("README.md").await), "acme/api");
-    // The gate denies the workspace-level file for a chat caller (S6).
+    // The gate denies the workspace-level file for a chat caller.
     let me = ThreadCaller { project_path: cwd.clone(), workspace: "acme".into(), cwd, ..caller() };
     let claim = ScopeClaim { paths: Some(vec![notes.clone()]), ..Default::default() };
     assert_eq!(gate_facts(&*t.api, &me, &claim).await.unwrap().denied_paths, [notes]);

@@ -1,4 +1,4 @@
-// Automated workflows — the Code block: the user's JavaScript module in the sandbox (spec §4, §5.6).
+// Automated workflows — the Code block: the user's JavaScript module in the sandbox.
 // input.json = the expression context + the resolved secrets; `stop()` ends the run as stopped; a
 // throw fails the block with its message and stack.
 

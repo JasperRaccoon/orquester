@@ -6,7 +6,7 @@
 //!   route. Over the unix socket all of them work without a token, and there is no "current" session.
 //! - `login` and `verify_password` bcrypt-check a password. Each wrong guess counts against the per-IP password throttle (no burst collapse), and one
 //!   IP runs at most one check at a time, so parallel guesses cannot outrun the count.
-//! - Second factor (design 2026-11-22-login-second-factor): while it is on, a correct password at `login` (remote transport) answers a challenge, and
+//! - Second factor: while it is on, a correct password at `login` (remote transport) answers a challenge, and
 //!   `second_factor_login` trades the challenge plus a code for the token. Wrong codes have their own counters, which a correct password never clears:
 //!   per IP (5 → 15 min doubling to 24 h), across every IP ([`GLOBAL_CODE_MAX_FAILS`]), and per challenge ([`CHALLENGE_MAX_ATTEMPTS`]). Every lockout
 //!   guards only the public sign-in steps: bearer requests, streams, WebSockets and `/mcp` never consult them, and the bearer-gated management routes

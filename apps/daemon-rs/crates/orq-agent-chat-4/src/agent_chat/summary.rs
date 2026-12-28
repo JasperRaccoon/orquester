@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/summary.ts
 //!
-//! The daemon's coarse view of every chat thread (spec §6.4).
+//! The daemon's coarse view of every chat thread.
 //!
 //! It reads `GET /threads/:id/summary` on the agent-host socket, the host's own projection of the seven derived fields, and from that one
 //! read produces everything the daemon owes the rest of the app:
@@ -9,9 +9,9 @@
 //!    palette, push gate) keeps working with no thread subscription;
 //! 2. `session.activity`, resolved by the ONE ladder of `activity_ladder.rs` (never re-derived per surface), plus the coarse bus events;
 //! 3. the "needs your input" / "finished" pushes, produced from protocol state instead of bells and hooks, behind the existing 30 s
-//!    per-session per-type debounce and §6.4's liveness suppression.
+//!    per-session per-type debounce and the liveness suppression.
 //!
-//! **Why a poll rather than a subscription.** `backgroundLiveness` lives in an in-memory registry inside the host (§3.1: "deliberately not
+//! **Why a poll rather than a subscription.** `backgroundLiveness` lives in an in-memory registry inside the host ("deliberately not
 //! persisted"), so no fold over `events.ndjson` can produce it and the host's per-thread event stream does not carry it: `…/summary` is its
 //! only source. The poll is scoped to threads that have an open tab, runs only while at least one exists, and is skipped entirely while the
 //! host is not healthy, so an idle daemon costs nothing. Nothing higher-rate than this ever rides the bus.
@@ -60,7 +60,7 @@ pub trait SummaryPush {
     fn has_notify_approval_needed(&self) -> bool {
         false
     }
-    /// An Orquester approval card opened (unified MCP design 2026-10-15 §7.5): a push titled "Approval needed: <title>" deep-linking to the
+    /// An Orquester approval card opened: a push titled "Approval needed: <title>" deep-linking to the
     /// session, with NO action button (approval happens only on the card) and no value. Called only when
     /// [`Self::has_notify_approval_needed`]; an error is logged by its name.
     async fn notify_approval_needed(&self, _session: &SessionSummary, _card_title: &str) -> rt::Result<()> {
@@ -92,7 +92,7 @@ impl SummaryPush for PushService {
 #[derive(Clone)]
 pub struct AgentChatSummaryOptions {
     /// The routing client (`RoutingHostClient`) in the daemon: each thread's summary is read from the host that owns it, so a thread on a
-    /// retiring host (spec 2026-11-01 P2.4 R25) is folded, and fires every listener below, exactly like one on the primary.
+    /// retiring host is folded, and fires every listener below, exactly like one on the primary.
     pub client: Rc<dyn HostClient>,
     pub chat: Rc<ChatSessionManager>,
     pub broadcaster: Rc<dyn SummaryBroadcaster>,
@@ -104,10 +104,10 @@ pub struct AgentChatSummaryOptions {
     pub directory: Option<Rc<dyn HostDirectory>>,
     /// Only `warn` is used; silent when `None`.
     pub logger: Option<Rc<dyn Logger>>,
-    /// A turn of this thread reached a settled state. The supervisor's version drain-restart (§3.1 case 3) waits on "no thread has an active
+    /// A turn of this thread reached a settled state. The supervisor's version drain-restart waits on "no thread has an active
     /// turn", and this is what lets a deploy hand over the moment the host goes quiet instead of on the next 15 s health tick.
     pub on_turn_settled: Option<Rc<dyn Fn(&str)>>,
-    /// This thread's background liveness went from live to none. The same drain window as `on_turn_settled`: the §3.1 restart also waits on
+    /// This thread's background liveness went from live to none. The same drain window as `on_turn_settled`: the restart also waits on
     /// subagent fleets and watch loops, which have no turn to settle.
     pub on_background_work_ended: Option<Rc<dyn Fn(&str)>>,
     /// A thread reported a NEW live account-usage reading (its `usageLimits` moved since the last poll). The daemon's usage service takes it
@@ -170,7 +170,7 @@ struct ThreadState {
     host: HostReading,
     activity: SessionActivity,
     /// The open requests as of the last poll, keyed by request id. Diffed against the next poll so `agentChat.pending` fires once per open
-    /// and once per close, never once per tick (§6.4: nothing higher-rate rides the bus).
+    /// and once per close, never once per tick (nothing higher-rate rides the bus).
     pending: IndexMap<String, AgentHostPendingRequest>,
     /// The instant of the last poll folded in (the `now` behind its stamp). A settled turn whose `completed_at` is later settled since we last
     /// looked.
@@ -184,7 +184,7 @@ pub struct SummarySecretRequest {
     pub name: String,
 }
 
-/// The daemon's own pending cards, which the host does not know: `request_secret` cards and (unified MCP design 2026-10-15 §7.5) Orquester
+/// The daemon's own pending cards, which the host does not know: `request_secret` cards and Orquester
 /// approval cards. Used as `Rc<dyn SummarySecretRequests>`.
 pub trait SummarySecretRequests {
     /// The thread's pending secret cards, oldest first.
@@ -290,7 +290,7 @@ impl AgentChatSummaryService {
         self.limit_notice_keys.borrow_mut().shift_remove(thread_id);
     }
 
-    /// Threads whose last summary reported live background work (a subagent fleet, a watch loop): the daemon's own view for the §3.1
+    /// Threads whose last summary reported live background work (a subagent fleet, a watch loop): the daemon's own view for the
     /// drain-restart (`SupervisorAdapters::background_work_thread_ids`), which a host from before `GET /health` carried the field cannot
     /// report itself. During an update it is the union over every host, each thread as its owner reported it.
     pub fn threads_with_background_liveness(&self) -> Vec<String> {
@@ -298,7 +298,7 @@ impl AgentChatSummaryService {
         threads.iter().filter(|(_, state)| has_background_liveness(&state.fields)).map(|(thread_id, _)| thread_id.clone()).collect()
     }
 
-    /// The coarse `agent.providers.changed` of §6.4; the client re-reads §6.3. The default payload names no adapter.
+    /// The coarse `agent.providers.changed`; the client re-reads. The default payload names no adapter.
     pub fn publish_providers_changed(&self, payload: AgentProvidersChangedPayload) {
         self.opts.broadcaster.publish("registry", "agent.providers.changed", json::to_value(&payload));
     }
@@ -334,7 +334,7 @@ impl AgentChatSummaryService {
         .await;
     }
 
-    /// A retiring host is serving its threads, whatever the primary's state (P2.4 R25).
+    /// A retiring host is serving its threads, whatever the primary's state.
     fn retiring_host_live(&self) -> bool {
         self.opts.directory.as_ref().is_some_and(|directory| directory.hosts().iter().any(|host| host.role == HostRole::Retiring))
     }
@@ -345,9 +345,9 @@ impl AgentChatSummaryService {
         self.polled_once.get()
     }
 
-    /// Fold the daemon's `request_secret` cards into each thread's attention (design 2026-10-14 §5): a pending card is a pending question, so
+    /// Fold the daemon's `request_secret` cards into each thread's attention: a pending card is a pending question, so
     /// the `has_pending_user_input` field, the needs-input rung and its push, and an `agentChat.pending` "question" whose title names the
-    /// secret, never its prompt or a value. The source's approvals (Orquester approval cards, unified MCP §7.5) fold in the same way, titled
+    /// secret, never its prompt or a value. The source's approvals (Orquester approval cards) fold in the same way, titled
     /// "Approval needed: <title>".
     pub fn set_secret_requests(&self, source: Rc<dyn SummarySecretRequests>) {
         *self.secret_requests.borrow_mut() = Some(source);
@@ -461,7 +461,7 @@ impl AgentChatSummaryService {
         let previous = self.threads.borrow().get(thread_id).cloned();
         let source = self.secret_requests.borrow().clone();
         let secrets = source.as_ref().map(|source| source.list(thread_id)).unwrap_or_default();
-        // An approval card is pending user input exactly as a secret card is (unified MCP §7.5): the field, the needs-input rung, an
+        // An approval card is pending user input exactly as a secret card is: the field, the needs-input rung, an
         // `agentChat.pending` row and a push, never its preview.
         let approvals = source.as_ref().map(|source| source.approvals(thread_id)).unwrap_or_default();
         let mut fields = host.fields.clone();
@@ -497,7 +497,7 @@ impl AgentChatSummaryService {
         }
         let previous_turn = previous.as_ref().and_then(|state| state.fields.latest_turn.clone().flatten());
         let latest_turn = fields.latest_turn.clone().flatten();
-        // `needs_attention_at` is the Attention Center's `flaggedAt` and the MCP `wait_for_session` cursor (MCP spec §9.2): it must move
+        // `needs_attention_at` is the Attention Center's `flaggedAt` and the MCP `wait_for_session` cursor: it must move
         // whenever something NEW calls for the user, not only when the attention VALUE changes. Two things happen inside one poll with the
         // value unchanged (approval A answered and approval B raised, `needs-input` throughout; a turn that starts and settles, `finished`
         // throughout), and a stamp that did not move hid both from a waiter looping on its cursor. A request that stays open, or a turn that
@@ -518,7 +518,7 @@ impl AgentChatSummaryService {
         let state =
             ThreadState { fields: fields.clone(), host, activity: activity.clone(), pending, polled_at: read_at.unwrap_or(now_ms) };
         self.threads.borrow_mut().insert(thread_id.to_owned(), state);
-        // Background work ending reopens the §3.1 drain window exactly as a turn settling does: a deploy's handover otherwise waits for the
+        // Background work ending reopens the drain window exactly as a turn settling does: a deploy's handover otherwise waits for the
         // next 15 s health tick.
         if previous.as_ref().is_some_and(|state| has_background_liveness(&state.fields))
             && !has_background_liveness(&fields)
@@ -596,7 +596,7 @@ impl AgentChatSummaryService {
         true
     }
 
-    /// `agentChat.pending`: one event per request appearing and one per it disappearing (§6.4), deduped by request id across polls.
+    /// `agentChat.pending`: one event per request appearing and one per it disappearing, deduped by request id across polls.
     ///
     /// The diff is against the previous poll's list rather than against the booleans: a thread can close one approval and open another between
     /// two ticks, and `has_pending_approvals` would stay `true` through both; the client would then never learn the first one was answered.
@@ -762,7 +762,7 @@ fn read_idle_compaction_candidate(row: &Map<String, Value>) -> Option<IdleCompac
     })
 }
 
-/// Keep only the seven §6.4 fields (goals §4.7 added `goal`), each only when it has the right shape.
+/// Keep only the seven fields (added `goal`), each only when it has the right shape.
 ///
 /// This is another process's JSON reaching typed code, so it goes through field-wise validation with a fallback exactly as AGENTS.md requires
 /// of every persisted/adapter load: a field written by a newer host with an unexpected type is dropped rather than trusted, because the ladder
@@ -787,7 +787,7 @@ fn sanitize_fields(value: &Value) -> AgentChatSessionSummaryFields {
             Some(LatestTurnSummary {
                 turn_id: text(turn, "turnId").map(str::to_owned),
                 // MEMBERSHIP, not just type: a bogus `state` read as *not settled* would keep `on_turn_settled` from ever firing, and the
-                // §3.1 version drain-restart would stall a deploy's handover with no diagnostic at all.
+                //  version drain-restart would stall a deploy's handover with no diagnostic at all.
                 state: TurnState::from_name(text(turn, "state")?)?,
                 started_at: text(turn, "startedAt").map(str::to_owned),
                 completed_at: text(turn, "completedAt").map(str::to_owned),
@@ -801,7 +801,7 @@ fn sanitize_fields(value: &Value) -> AgentChatSessionSummaryFields {
     }
 }
 
-/// The goal of goals §4.7, or `None` when the host sent none that the ladder can trust: the objective must be a non-empty string and the
+/// The goal, or `None` when the host sent none that the ladder can trust: the objective must be a non-empty string and the
 /// status one of `AGENT_GOAL_STATUSES`. `continuing` falls back to `false`, the pre-goal behaviour: a "finished" that turns out early is
 /// recoverable, a tab that reads as working forever is not.
 fn sanitize_goal(value: &Value) -> Option<AgentChatGoalSummary> {

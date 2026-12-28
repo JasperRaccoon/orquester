@@ -1,4 +1,4 @@
-// Automated workflows — secret redaction (spec §5.7).
+// Automated workflows — secret redaction.
 //
 // Every VALUE of every secret (≥ 4 characters — shorter ones are noise the UI warns about) is
 // replaced by `«secret:NAME»` in everything persisted or broadcast: block outputs, errors, logs and
@@ -9,7 +9,7 @@
 
 import type { Redactor } from "../contracts.ts";
 
-/** Values shorter than this are never redacted (spec §5.7). */
+/** Values shorter than this are never redacted. */
 export const MIN_REDACTED_SECRET_LENGTH = 4;
 
 export interface SecretMatch {

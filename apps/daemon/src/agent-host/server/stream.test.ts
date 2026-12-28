@@ -153,7 +153,7 @@ const snapshot = (seq: number): ThreadSnapshotPayload =>
     seq
   }) as unknown as ThreadSnapshotPayload;
 
-describe("thread stream — the live tail is attached before the read (§6.3)", () => {
+describe("thread stream — the live tail is attached before the read", () => {
   it("loses no event published while the read is in flight, and duplicates none", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const fake = fakeResponse();

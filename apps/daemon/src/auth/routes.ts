@@ -7,7 +7,7 @@
  * - `login` and `verifyPassword` bcrypt-check a password. Each wrong guess counts against the
  *   per-IP password throttle (no burst collapse), and one IP runs at most one check at a time, so
  *   parallel guesses cannot outrun the count.
- * - Second factor (design 2026-11-22-login-second-factor): while it is on, a correct password at
+ * - Second factor: while it is on, a correct password at
  *   `login` (remote transport) answers a challenge, and `secondFactorLogin` trades the challenge
  *   plus a code for the token. Wrong codes have their own counters, which a correct password never
  *   clears: per IP (5 → 15 min doubling to 24 h), across every IP ({@link GLOBAL_CODE_MAX_FAILS}),

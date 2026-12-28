@@ -1,11 +1,11 @@
 /**
- * The knowledge tools (Knowledge Graph plugin spec, "Agent tools", "Citations"), through the
- * executor: inputs mirror the contract's limits, every request names the calling session, results
- * are compact text with collections by name and each entry's citation, and the daemon's refusals
- * (plugin off, not a worker, an invalid worker answer) come back as clean tool errors. The retrieval
- * spec's additions (filters, examples, paging, match explanations, body windows, similar entries and
- * duplicates) render when the daemon sends them and are left out when an older one does not; so do
- * the phase 2 ones (insights, disagreements, novelty, clusters, merged and similar concepts).
+ * The knowledge tools, through the executor: inputs mirror the contract's limits, every request
+ * names the calling session, results are compact text with collections by name and each entry's
+ * citation, and the daemon's refusals (plugin off, not a worker, an invalid worker answer) come back
+ * as clean tool errors. The hybrid retrieval additions (filters, examples, paging, match
+ * explanations, body windows, similar entries and duplicates) render when the daemon sends them and
+ * are left out when an older one does not; so do the phase 2 ones (insights, disagreements, novelty,
+ * clusters, merged and similar concepts).
  */
 
 import assert from "node:assert/strict";
@@ -727,7 +727,7 @@ test("knowledge_get: a concept's text fields are bounded — a text result is no
 });
 
 // ---------------------------------------------------------------------------
-// Retrieval (spec 2026-10-27-knowledge-retrieval-phase0-1-design.md, "Agent tools (A1)")
+// Retrieval
 // ---------------------------------------------------------------------------
 
 const emptySearch: KnowledgeSearchResponse = { hits: [], searched: ["kc_seo0000000"], total: 0, nextCursor: null };
@@ -1022,7 +1022,7 @@ test("knowledge_save: a saved entry close in meaning to one already there gets a
 });
 
 // ---------------------------------------------------------------------------
-// Phase 2 (docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "Agent tools")
+// Phase 2
 // ---------------------------------------------------------------------------
 
 const concept = (id: string, name: string, type = "Tactic"): KnowledgeConceptRef => ({ id, name, type });

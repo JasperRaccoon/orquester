@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/catalog.ts
 //!
-//! Catalog family module `catalog` (Discovery: list_projects, list_agents, list_conversations) (unified MCP design
-//! 2026-10-15 §4 rows 1–3, §4.1, §5.5).
+//! Catalog family module `catalog` (Discovery:
+//! list_projects, list_agents, list_conversations).
 use super::{named_or_own_project, object, object_of, set, spread, tolerate_rows, tool_error, with_query};
 use futures::future::join_all;
 use orq_api_5::api_pkg::{
@@ -55,7 +55,7 @@ async fn read_workspace(api: &dyn DaemonApi, workspace: &str) -> std::result::Re
     })
 }
 
-/// The workspace's git identity as a list may show it (§5.5): label, login, provider, never a key, key path or token. The daemon row's
+/// The workspace's git identity as a list may show it: label, login, provider, never a key, key path or token. The daemon row's
 /// own `git_account` wins when it carries one; else `git_account_id` is joined with `/api/accounts`. `None`: no binding, or an
 /// account that no longer exists.
 pub fn workspace_git_account(ws: &WorkspaceSummary, accounts: &[AccountSummary]) -> Option<WorkspaceGitAccount> {
@@ -77,7 +77,7 @@ fn is_own_workspace(caller: &ThreadCaller, workspace: &str) -> bool {
     !caller.project_path.is_empty() && workspace == caller.workspace
 }
 
-/// Which workspaces a caller sees whole (coordinator ruling on §5.2 S13): an external or Full-access caller every one; a chat below
+/// Which workspaces a caller sees whole: an external or Full-access caller every one; a chat below
 /// Full access only its own workspace (another one only when it names it, `workspace`, carded by its scope) and the rest as
 /// `excludedWorkspaces` counts.
 fn sees_workspace(caller: &ToolCaller, workspace: &str, named: Option<&str>) -> bool {
@@ -98,8 +98,8 @@ struct ProjectsArgs {
     include_archived: bool,
 }
 
-/// A discovery list is global metadata (§5.2), except that a chat below Full access naming ANOTHER workspace reads that workspace's
-/// projects: their paths are the targets, so the gate raises the cross-workspace metadata card (S13).
+/// A discovery list is global metadata, except that a chat below Full access naming ANOTHER workspace reads that workspace's
+/// projects: their paths are the targets, so the gate raises the cross-workspace metadata card.
 async fn projects_scope(args: ProjectsArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
     let none = ScopeClaim { reads: ScopeReads::Metadata, ..Default::default() };
     let (Some(caller), Some(workspace)) = (ctx.caller.thread(), &args.workspace) else { return Ok(none) };
@@ -379,7 +379,7 @@ fn list_agents_tool() -> AnyOrquesterTool {
 /// The most Agent Profiles list_agents lists; `profilesOmitted` counts the rest.
 const MAX_LISTED_PROFILES: usize = 50;
 
-/// list_agents' `profiles` (spec 2026-10-18 §5.5): every Agent Profile with each agent's readiness, sized before the agents (the
+/// list_agents' `profiles`: every Agent Profile with each agent's readiness, sized before the agents (the
 /// catalogue fits what is left), and narrowed to the one agent `{agent}` asks about (never larger, so the budget holds). `None` when
 /// the daemon cannot list them.
 struct ProfilesFrame(Option<Vec<ProfileRow>>);

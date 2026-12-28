@@ -1,5 +1,5 @@
 /**
- * The box tools (Ephemeral AI VMs spec §13) through the executor: chat-only schemas and their
+ * The box tools through the executor: chat-only schemas and their
  * validation; `create_box`'s spend card (every permission mode, workflow-owned chats included, never
  * a grant, refused while planning) with the plan it shows pinned into the create; approve, deny,
  * timeout and abort with the real approval-card registry; readiness failures and cancellation
@@ -656,7 +656,7 @@ test("create_box with provider byo when none of the owner's machines is free: a 
 });
 
 // ---------------------------------------------------------------------------
-// Lending accounts (spec 2026-11-03-lend-accounts-to-boxes-design.md §8, §9)
+// Lending accounts
 // ---------------------------------------------------------------------------
 
 const lendArgs = { claude: ["ada"], codex: ["bob"], purpose: "run the paid eval" };

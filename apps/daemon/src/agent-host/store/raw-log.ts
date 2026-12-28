@@ -1,10 +1,10 @@
 /**
- * `raw.ndjson` — the untranslated provider-frame log (spec §3.1).
+ * `raw.ndjson` — the untranslated provider-frame log.
  *
  * Ported in spirit from T3 Code (MIT):
  * `apps/server/src/provider/Layers/EventNdjsonLogger.ts`.
  *
- * Four properties this writer owes, all of them from §3.1:
+ * Four properties this writer owes, all of them:
  * - **one writer per thread.** Two writers rotating the same file race, so the
  *   store hands out exactly one and never a second.
  * - **best-effort, never blocking.** `write()` is synchronous bookkeeping into
@@ -14,8 +14,8 @@
  *   per-record caps on string length, field count and nesting depth. The
  *   total-bytes ceiling across the whole directory is host-wide and therefore
  *   lives in {@link pruneRawLogDirectory}, not in one thread's writer.
- * - **redacted.** `raw.ndjson` is as sensitive as the repository it watched
- *   (§10), and Grok's `_x.ai/mcp/servers_updated` carries the host's real MCP
+ * - **redacted.** `raw.ndjson` is as sensitive as the repository it watched,
+ *   and Grok's `_x.ai/mcp/servers_updated` carries the host's real MCP
  *   server credentials in an `env` map — so every record is scrubbed
  *   structurally (env-shaped maps) and then textually (`redactStderr`) before
  *   a byte reaches the file.
@@ -26,7 +26,7 @@ import * as path from "node:path";
 
 import { redactStderr } from "../support/stderr.ts";
 
-/** 10 MiB per file (§3.1). */
+/** 10 MiB per file. */
 const RAW_LOG_MAX_FILE_BYTES = 10 * 1024 * 1024;
 /** 10 files kept. */
 const RAW_LOG_MAX_FILES = 10;
@@ -39,7 +39,7 @@ const RAW_LOG_BATCH_MS = 1_000;
 /** …or earlier, on either of these. */
 const RAW_LOG_FLUSH_BYTES = 1024 * 1024;
 const RAW_LOG_FLUSH_RECORDS = 512;
-/** Per-record caps (§3.1). */
+/** Per-record caps. */
 const RAW_LOG_MAX_STRING_CHARS = 64 * 1024;
 const RAW_LOG_MAX_FIELDS = 1024;
 const RAW_LOG_MAX_DEPTH = 16;
@@ -47,12 +47,12 @@ const RAW_LOG_MAX_DEPTH = 16;
 /**
  * High-rate delta frames are DROPPED rather than written: the decoded frame
  * that follows carries the same information without a second copy of every
- * token (§3.1). Both the canonical runtime names and the per-provider raw
+ * token. Both the canonical runtime names and the per-provider raw
  * spellings the fixtures observed are listed, because an adapter logs the
  * provider's frame, not ours.
  */
 const RAW_LOG_DROPPED_FRAME_TYPES: ReadonlySet<string> = new Set([
-  // Canonical (§4.2 `TRANSIENT_RUNTIME_EVENT_TYPES`).
+  // Canonical (`TRANSIENT_RUNTIME_EVENT_TYPES`).
   "content.delta",
   "item.updated",
   "tool.progress",
@@ -285,7 +285,7 @@ export class RawFrameLog {
       fs.mkdirSync(path.dirname(this.options.filePath), { recursive: true });
       fs.appendFileSync(this.options.filePath, payload, { mode: 0o600 });
     } catch {
-      // Degrade to a no-op: diagnostics never block a turn (§3.1).
+      // Degrade to a no-op: diagnostics never block a turn.
       this.disabled = true;
     }
   }
@@ -361,7 +361,7 @@ export class RawFrameLog {
 }
 
 /**
- * §3.1's **total-bytes ceiling across the directory**, on top of the per-file
+ * The **total-bytes ceiling across the directory**, on top of the per-file
  * rotation. Rotation bounds one thread at ~100 MiB; without this a hundred
  * threads are 10 GiB in the one writable appdir.
  *
@@ -380,7 +380,7 @@ export function pruneRawLogDirectory(input: {
   /** Threads with an open writer: their LIVE file is never unlinked. */
   readonly liveThreadIds?: ReadonlySet<string>;
   /**
-   * Host updates (spec 2026-11-01 P2.3 R16): threads another host serves — not counted, never
+   * Host updates: threads another host serves — not counted, never
    * pruned (that host may be appending to them).
    */
   readonly skip?: (threadId: string) => boolean;

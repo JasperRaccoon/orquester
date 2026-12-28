@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/html-render-publish.ts
 //!
-//! Publishing an agent's HTML page into its thread (spec 2026-10-14 §2.1, §2.2): what the `orquester` server's `html_render`
+//! Publishing an agent's HTML page into its thread: what the `orquester` server's `html_render`
 //! handler calls.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.ts` (`prepare`, `publish`, local image inlining), adapted to
@@ -25,9 +25,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 const MIB: i64 = 1024 * 1024;
-/// One inlined image (spec §2.1).
+/// One inlined image.
 const HTML_RENDER_MAX_IMAGE_BYTES: i64 = 10 * MIB;
-/// The whole stored page, images inlined (spec §2.1).
+/// The whole stored page, images inlined.
 const HTML_RENDER_MAX_PAGE_BYTES: i64 = 25 * MIB;
 
 fn format_mib(bytes: i64) -> String {
@@ -95,7 +95,7 @@ pub struct LocalImageStat {
     pub size: i64,
 }
 
-/// boxes: local images read from somewhere other than this host's disk (a box project's files, spec §8.9). Paths in and out are
+/// boxes: local images read from somewhere other than this host's disk (a box project's files). Paths in and out are
 /// host paths; every answer carries the same guarantees as the host code below. An `Err` fails the whole publish.
 #[async_trait(?Send)]
 pub trait LocalImageReader {

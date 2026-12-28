@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/routes.ts
 //!
-//! The machines routes (`machine_routes`, tailnet machines spec §4.1, §4.2, §4.8), on both transports (the bearer hook gates remote HTTP like every
+//! The machines routes (`machine_routes`), on both transports (the bearer hook gates remote HTTP like every
 //! other route).
 //!
 //! Who asks is the request's server-stamped principal: `user` is the owner and sees every machine; any other principal (an agent chat's tools, an
@@ -320,7 +320,7 @@ impl MachineRoutesDeps {
             return Err(MachineRouteError::new(409, MachineErrorCode::MachineAlreadyPaired, format!("{name} is paired already.")).into());
         }
         let pair_request = parse_pair_request(request.body_value().as_ref())?;
-        // The overrides given replace the saved ones (spec §4.2.1), whatever the outcome: a field left blank means this server's SSH setup, so a
+        // The overrides given replace the saved ones, whatever the outcome: a field left blank means this server's SSH setup, so a
         // value saved by an earlier attempt is cleared.
         let overrides = MachineSshOverrides {
             user: Some(pair_request.user.clone()),

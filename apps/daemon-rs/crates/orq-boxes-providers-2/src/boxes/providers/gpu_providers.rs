@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/providers/gpu-providers.ts
 //!
-//! GPU marketplaces and GPU clouds (spec §11.1, "Linux + GPU" and TensorDock). `providers/mod.rs` merges these with the VM providers
+//! GPU marketplaces and GPU clouds ("Linux + GPU" and TensorDock). `providers/mod.rs` merges these with the VM providers
 //! and Blacksmith into the registry. Per adapter:
 //!
 //! | Adapter | Machine | Bootstrap delivery | Marker | Prices |

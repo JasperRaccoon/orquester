@@ -1,4 +1,4 @@
-// Typed outcomes in the engine (spec 2026-11-10 §5, §7.5): `reportStepResult` finds the reporting
+// Typed outcomes in the engine: `reportStepResult` finds the reporting
 // pass from the calling chat and the pass's recorded sessions (never the session's owner),
 // validates, persists before answering and lets a later call replace an earlier one; the outcome
 // handle routes the walk and the other outcomes' edges die; a disabled agent with outcomes passes
@@ -48,7 +48,7 @@ async function rejects(promise: Promise<unknown>, code: string, message?: RegExp
   });
 }
 
-describe("engine: report_step_result (spec 2026-11-10 §5.2)", () => {
+describe("engine: report_step_result", () => {
   test("records on the running pass, refuses others, validates precisely, replaces until settle; the outcome routes the walk", async () => {
     const agents = controlledExecutor("agent");
     const code = scripted("code");
@@ -171,7 +171,7 @@ describe("engine: report_step_result (spec 2026-11-10 §5.2)", () => {
   });
 });
 
-describe("engine: disabled and pinned agent blocks with outcomes (spec 2026-11-10 §7.5)", () => {
+describe("engine: disabled and pinned agent blocks with outcomes", () => {
   test("a disabled agent with outcomes passes its input through on its first outcome", async () => {
     const code = scripted("code");
     const h = createHarness({ workflows: [reviewGraph({ outcomes: OUTCOMES }, { disabled: true })], executors: { agent: scripted("agent"), code } });

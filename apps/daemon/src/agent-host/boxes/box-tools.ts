@@ -1,5 +1,5 @@
 /**
- * Agent host — short commands in a box (spec 2026-10-19 §8.5): the box's login
+ * Agent host — short commands in a box: the box's login
  * PATH, resolving an agent CLI there (`command -v` / `where.exe`, never the
  * host's PATH), installing it on first use with the registry's own install
  * command, and the `--version` probe.

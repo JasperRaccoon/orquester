@@ -222,7 +222,7 @@ test("collections: list with counts and profiles, create, rename, delete (relabe
   assert.equal(list.totalEntries, 3);
 
   h.state.visibilities.set("seo-chat", { kind: "collections", ids: [seo.id] });
-  // A profile chat still lists EVERY collection (spec "Agent tools": knowledge_collections is for
+  // A profile chat still lists EVERY collection (knowledge_collections is for
   // choosing where to save, and goal 3: it may save into collections it cannot see); only the
   // entries it can see are counted as its total.
   for (const asks of [{ url: `${knowledgeRoutes.collections}?sessionId=seo-chat` }, { url: knowledgeRoutes.collections, headers: { "x-test-agent": "seo-chat" } }]) {

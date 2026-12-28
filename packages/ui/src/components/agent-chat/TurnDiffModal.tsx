@@ -7,8 +7,8 @@ import { DiffFilesView } from "../git/DiffFilesView";
 import { Modal, ModalCloseButton } from "../ui";
 
 /**
- * One turn's diff — `GET …/turns/:n/diff` (§6.3) — read on demand and shown
- * read-only in the diff view. A §6.3 read with no store slice behind it: the
+ * One turn's diff — `GET …/turns/:n/diff` — read on demand and shown
+ * read-only in the diff view. A read with no store slice behind it: the
  * answer is something the user asked to look at once, not thread state every
  * later render pays for.
  *

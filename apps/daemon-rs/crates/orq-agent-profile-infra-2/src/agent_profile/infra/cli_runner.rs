@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/infra/cli-runner.ts
 //!
-//! Running an agent's own CLI (`claude plugin …`, `grok mcp …`, spec §4.1).
+//! Running an agent's own CLI (`claude plugin …`, `grok mcp …`).
 //!
 //! - argv only, never a shell: names and URLs in `args` come from the client.
 //! - An environment built explicitly, NEVER a spread of the daemon's own (it holds `ORQUESTER_*` secrets). The child gets

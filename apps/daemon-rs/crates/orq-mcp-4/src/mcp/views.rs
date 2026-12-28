@@ -34,7 +34,7 @@ const VIEW_TEXT_CAP: usize = 16_384;
 /// `applied`, …, well under 1 KB). send_message and implement_plan, which add `pending`, fit the detail again in what their own
 /// fields leave (`fit_detail`, tools/messages).
 const SESSION_DETAIL_BYTES: i64 = MAX_RESULT_BYTES - 1_000;
-/// §4.3's default four with the GUI's labels (`banner-model.ts` `DEFAULT_APPROVAL_OPTIONS`), listed approve-first as spec §6.2 does.
+/// The default four with the GUI's labels (`banner-model.ts` `DEFAULT_APPROVAL_OPTIONS`), listed approve-first.
 const DEFAULT_APPROVAL_DECISIONS: [(ApprovalDecision, &str); 4] = [
     (ApprovalDecision::Accept, "Approve"),
     (ApprovalDecision::AcceptForSession, "Always allow this session"),
@@ -94,8 +94,8 @@ impl From<ChatActivityRung> for SessionReason {
 }
 
 /// The provider's goal, where `reason` alone cannot tell "finished" from a goal that stopped short: every settled turn reads
-/// "completed", whether the goal is paused, blocked or limited. `continuing` is the host's word (goals §4.7): the provider starts the
-/// next turn by itself (a Codex goal), and `reason` reads "goal-continuing" between its turns. `held_for_update` (goals §5.7; true or
+/// "completed", whether the goal is paused, blocked or limited. `continuing` is the host's word: the provider starts the
+/// next turn by itself (a Codex goal), and `reason` reads "goal-continuing" between its turns. `held_for_update` (true or
 /// absent): an Orquester update paused the goal between two of its turns, and the agent host sets it going again by itself once it has
 /// restarted: `paused` and still continuing, the GUI's "paused for update".
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,7 +159,7 @@ pub struct PendingFlags {
 pub struct SessionChatView {
     pub session_status: ThreadSessionStatus,
     pub account_id: String,
-    /// The chat's Agent Profile (spec 2026-10-18), `None` = Global; its `name` absent once the profile is gone.
+    /// The chat's Agent Profile, `None` = Global; its `name` absent once the profile is gone.
     pub profile: Option<ProfileRef>,
     pub latest_turn: Option<LatestTurnSummary>,
     pub pending: PendingFlags,
@@ -197,7 +197,7 @@ pub struct SessionView {
     pub attention: Option<SessionAttention>,
     pub needs_attention_at: Option<String>,
     pub reason: Option<SessionReason>,
-    /// The chat session this one was forked from, delegated by or opened by (spec 2026-10-14 §6); get_session lists children.
+    /// The chat session this one was forked from, delegated by or opened by; get_session lists children.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lineage: Option<SessionLineageView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -510,9 +510,9 @@ fn summary_goal(s: &SessionSummary) -> Option<&AgentChatGoalSummary> {
     s.chat.goal.as_ref()?.as_ref()
 }
 
-/// The summary's goal, read as the GUI's tab marker reads it (`goalSummaryMarker`): the host reports only an unfinished one (goals
-/// §4.7), and one without a usable objective, or a finished one, is none. A `paused` goal the host reports continuing is one an
-/// Orquester update holds (goals §5.7, the GUI's `isGoalHeldForUpdate`): the host's own predicate needs an `active` goal otherwise.
+/// The summary's goal, read as the GUI's tab marker reads it (`goalSummaryMarker`): the host reports only an unfinished one,
+/// and one without a usable objective, or a finished one, is none. A `paused` goal the host reports continuing is one an
+/// Orquester update holds (the GUI's `isGoalHeldForUpdate`): the host's own predicate needs an `active` goal otherwise.
 fn goal_view(s: &SessionSummary) -> Option<GoalView> {
     let g = summary_goal(s).filter(|g| !g.objective.is_empty())?;
     if !is_unfinished_goal(Some(&AgentGoal::new(g.objective.as_str(), g.status))) {
@@ -532,7 +532,7 @@ fn goal_view(s: &SessionSummary) -> Option<GoalView> {
 fn goal_detail_view(snap: &ThreadSnapshotPayload, summary_goal: Option<&AgentChatGoalSummary>) -> Option<GoalDetailView> {
     let g = parse_thread_goal(&to_value(snap.goal.as_ref()?.as_ref()?))?;
     // The summary trails the snapshot by a host poll (right after a `/goal pause` it can still say continuing) and the host's own
-    // predicate needs an `active` goal, unless an Orquester update holds it (goals §5.7): then the host's reading is `paused` and
+    // predicate needs an `active` goal, unless an Orquester update holds it: then the host's reading is `paused` and
     // continuing, the summary's status `paused` too, as the GUI's `isGoalHeldForUpdate` asks.
     let said = summary_goal.is_some_and(|goal| goal.continuing);
     let held = said && g.status == AgentGoalStatus::Paused && summary_goal.is_some_and(|goal| goal.status == AgentGoalStatus::Paused);
@@ -695,7 +695,7 @@ fn plan_view(snap: &ThreadSnapshotPayload) -> Option<PlanView> {
     Some(PlanView {
         plan_id: get_str(p, &["planId"]).unwrap_or(&plan.item.id).to_owned(),
         markdown: md.text.to_owned(),
-        // The snapshot is slimmed on the wire (§5.6): a plan over 16 KiB of UTF-8 arrives already cut, `truncated` on its payload.
+        // The snapshot is slimmed on the wire: a plan over 16 KiB of UTF-8 arrives already cut, `truncated` on its payload.
         truncated: md.truncated || get_bool(p, &["truncated"]) == Some(true),
         actionable: plan.actionable,
     })
@@ -878,7 +878,7 @@ pub fn session_detail(s: &SessionSummary, snap: &ThreadSnapshotPayload, ctx: &Vi
     fit_detail(detail, SESSION_DETAIL_BYTES)
 }
 
-// Content omitted (unified MCP design 2026-10-15 §13 a)
+// Content omitted
 
 /// Where the content a metadata read left out can be asked for.
 pub const CONTENT_OMITTED_HINT: &str = "read_transcript asks for content access";
@@ -900,7 +900,7 @@ fn goal_without_text(chat: Option<&mut Value>) {
     }
 }
 
-/// A list row as a chat caller without content rights for its project reads it (§13 a): the goal's objective, words a user or an agent
+/// A list row as a chat caller without content rights for its project reads it: the goal's objective, words a user or an agent
 /// wrote, is left out; everything else on a row is metadata.
 pub fn row_without_content(view: &SessionView) -> Map<String, Value> {
     let mut row = object_of(view);
@@ -909,7 +909,7 @@ pub fn row_without_content(view: &SessionView) -> Map<String, Value> {
     row
 }
 
-/// A chat's detail as a metadata read returns it to a caller without content rights for its project (§13 a): status, settings, the
+/// A chat's detail as a metadata read returns it to a caller without content rights for its project: status, settings, the
 /// pending-request counts, plan presence, the subagent roster and the context meter stay; the last reply, the plan's text, the requests'
 /// texts, the subagents' texts and the goal's texts go.
 pub fn detail_without_content(detail: &SessionDetail) -> Map<String, Value> {

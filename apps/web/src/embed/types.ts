@@ -1,8 +1,8 @@
 /**
  * The embed's public types: the loaders a host sets on `el.loaders` and the
- * `detail` of every event the element fires (design
- * `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md` §5.4,
- * §5.5). Type-only: nothing here runs.
+ * `detail` of every event the
+ * element fires. Type-only:
+ * nothing here runs.
  */
 
 import type {
@@ -18,7 +18,7 @@ import type {
 /**
  * Everything beyond the frames, read through the host. Each answers what the
  * daemon's own route answers; every one is optional, and a missing one hides
- * its affordance (§5.5).
+ * its affordance.
  */
 export interface EmbedLoaders {
   /** An image the thread shows: `GET /api/sessions/:id/attachments/:attachmentId`. */

@@ -1,6 +1,6 @@
 /**
  * `ProjectFs`: the file operations every file feature needs, against the place a
- * project's files live (spec §8.7). {@link HostProjectFs} is node:fs on this
+ * project's files live. {@link HostProjectFs} is node:fs on this
  * machine; {@link BoxProjectFs} is the same operations over a `BoxConnection`
  * (`fs.*` requests and the file-read / file-write channels). {@link locateProjectFs}
  * picks one per path through `BoxRegistry.locate`.

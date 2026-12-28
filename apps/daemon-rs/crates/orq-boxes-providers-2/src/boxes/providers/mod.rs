@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/providers/index.ts
 //!
-//! The provider registry: every [`BoxProviderAdapter`] by id (spec §11). The adapters live in `vm_providers.rs`
+//! The provider registry: every [`BoxProviderAdapter`] by id. The adapters live in `vm_providers.rs`
 //! ([`vm_provider_adapters`]), `gpu_providers.rs` ([`gpu_provider_adapters`]), `blacksmith.rs` ([`blacksmith_adapter`]) and `byo.rs`
 //! (the owner's own machines); [`box_providers`] is the daemon's registry of all of them. The other modules of
 //! `src/boxes/providers/` are in `orq-boxes-providers-1`.

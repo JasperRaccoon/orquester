@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/infra/hash.ts
 //!
-//! Content hashes and item ids (spec §4.3).
+//! Content hashes and item ids.
 //!
 //! Ids are derived from content, never from positions: `<kind>:<name>` for named items and `hook:<event>:<16 hex>` for hooks, whose only
 //! identity is what they run. Revisions are content hashes too, of an item's own content and on/off state, so a stale edit is caught
@@ -99,7 +99,7 @@ pub fn item_id(kind: ProfileItemKind, name: &str) -> String {
 }
 
 /// A hook's id: `hook:<event>:<16 hex of sha256(stable_stringify({matcher, handler}))>` where `handler` is every field of `hook` but
-/// `matcher` (spec §4.3). An absent, null or empty matcher hashes as `null`: "" and no matcher mean the same to every CLI. Leave unset
+/// `matcher`. An absent, null or empty matcher hashes as `null`: "" and no matcher mean the same to every CLI. Leave unset
 /// optional fields out. Pass the same normalized shape for a given agent every time: the id is a hash of it.
 pub fn hook_item_id(event: &str, hook: &Map<String, Value>) -> String {
     let matcher = hook.get("matcher").filter(|matcher| matcher.as_str().is_some_and(|text| !text.is_empty())).cloned().unwrap_or(Value::Null);

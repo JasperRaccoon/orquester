@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/child-routing.test.ts
 //!
-//! Collab-child notification routing (R3 finding 2).
+//! Collab-child notification routing.
 //!
 //! No capture spawns a child, so these drive the normaliser directly with synthetic child frames. The property under test is the one the
 //! spec's "Trap" states: a child must never touch the parent's turn, usage baseline or thread state, and an UNKNOWN child method is passed to
@@ -90,7 +90,7 @@ fn a_childs_compaction_is_dropped() {
     assert!(notify(&parent_normaliser(), "thread/compacted", &json!({ "threadId": CHILD })).is_empty(), "not folded onto the parent");
 }
 
-/// "a child's own goal never becomes the parent's (goals §6.2)"
+/// "a child's own goal never becomes the parent's "
 #[test]
 fn a_childs_goal_never_becomes_the_parents() {
     // Collab children get the goal tools too (only review subagents do not), and a tool-set goal is announced on the CHILD's thread id.

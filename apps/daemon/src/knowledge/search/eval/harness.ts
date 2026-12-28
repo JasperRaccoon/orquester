@@ -1,5 +1,5 @@
 /**
- * The retrieval evaluation harness (retrieval spec P0.4): the evaluation set in an in-memory
+ * The retrieval evaluation harness: the evaluation set in an in-memory
  * store behind a real `KnowledgeSearch`, recall@k and MRR over its queries, and the calibration
  * data the model's similarity thresholds are chosen from (`install/pins.ts`). Test support: it
  * runs under `node --test` (eval.test.ts), never in the daemon.
@@ -146,8 +146,8 @@ function meanNormalized(vectors: readonly Float32Array[]): Float32Array {
 }
 
 /**
- * The cosines the thresholds are calibrated from, embedding exactly as search does once the
- * retrieval spec is wired in: queries as `embed(…, "query")`, every chunk as
+ * The cosines the thresholds are calibrated from, embedding exactly as search does once it
+ * is wired in: queries as `embed(…, "query")`, every chunk as
  * `embed(embeddingPassage(embeddingHeader(meta), chunk), "passage")`.
  */
 export async function calibrationData(embedder: KnowledgeEmbedder, entries: readonly EvalEntry[], queries: readonly EvalQuery[]): Promise<CalibrationReport> {

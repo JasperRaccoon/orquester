@@ -130,8 +130,8 @@ export async function commitMykgManifest(paths: MykgSessionPaths): Promise<void>
 }
 
 /**
- * Drops entries from myKG's manifest AND the daemon's committed copy (phase 2 spec, "Automatic
- * re-linking"): myKG's next `--update` then sees them as new files, evicts their shards (per-file and
+ * Drops entries from myKG's manifest AND the daemon's committed copy:
+ * myKG's next `--update` then sees them as new files, evicts their shards (per-file and
  * `pass2_raw_batches`) and extracts them again. Both, because `guardMykgManifest` puts the committed
  * copy back before every update after a run that did not succeed. Run after `guardMykgManifest` and
  * before the child is spawned; idempotent. Answers how many keys went.

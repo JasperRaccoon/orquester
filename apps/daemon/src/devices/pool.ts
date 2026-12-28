@@ -1,5 +1,5 @@
 /**
- * Where a new lease goes (devices spec §6; phase 2 §2.3–2.4 extends it into the pool scheduler).
+ * Where a new lease goes (extends it into the pool scheduler).
  * Pure: the service passes the hosts as they are now and acts on the answer.
  *
  * Phase 1 rules, in order:
@@ -104,7 +104,7 @@ export function choosePlacement(input: PlacementInput): Placement {
 }
 
 // ===========================================================================
-// Phase 2: the pool scheduler (phase 2 spec goals 3, 4, 5, 8, 10; §4)
+// Phase 2: the pool scheduler
 // ===========================================================================
 //
 // `decidePool` is pure: the pool actor (`pool-actor.ts`) hands it every queued request, every host
@@ -133,13 +133,13 @@ export function choosePlacement(input: PlacementInput): Placement {
 //   ready rented host idle for `idleTeardownMinutes` goes unless it is one of the platform's
 //   `minWarmHosts`; one that is not ready (unreachable, needs setup) and has no lease goes after
 //   the same time (it bills either way). Failed hosts are their factory's to clean up.
-// Android hosts never run more than {@link ANDROID_HOST_HARD_CAP} devices (spike §3).
+// Android hosts never run more than {@link ANDROID_HOST_HARD_CAP} devices.
 
-/** No host runs more Android emulators than this (the 17th aborts and may take others down; spike §3). */
+/** No host runs more Android emulators than this (the 17th aborts and may take others down). */
 const ANDROID_HOST_HARD_CAP = 16;
-/** Devices a new Android pool host is planned with before one was measured (16 vCPU Blacksmith Linux: 8; spike §3). */
+/** Devices a new Android pool host is planned with before one was measured (16 vCPU Blacksmith Linux: 8). */
 const DEFAULT_ANDROID_POOL_CAPACITY = 8;
-/** Seconds from renting a host to its first device (spike §3: ~30–40 s Linux with caches; a Mac takes minutes). */
+/** Seconds from renting a host to its first device (~30–40 s Linux with caches; a Mac takes minutes). */
 const HOST_START_SECONDS: Readonly<Record<DevicePlatform, number>> = { android: 40, ios: 300 };
 /** How long a request may wait on a starting host before it fails. */
 const DEFAULT_HOST_WAIT_SECONDS = 600;

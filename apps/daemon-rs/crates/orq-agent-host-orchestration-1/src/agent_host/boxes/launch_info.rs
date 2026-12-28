@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/launch-info.ts
 //!
-//! The box a thread's CLI runs in (spec 2026-10-19 §8.5): the field-wise validation of [`HostThreadBox`] as it arrives on a create,
+//! The box a thread's CLI runs in: the field-wise validation of [`HostThreadBox`] as it arrives on a create,
 //! fork or identity request and as `launch.json` keeps it, plus the path mapping every box launch goes through.
 //!
 //! Pure: the orchestrator's launch-config store and the daemon's tests use it without anything that talks to a box.

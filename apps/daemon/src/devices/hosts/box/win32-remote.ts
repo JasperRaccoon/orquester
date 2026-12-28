@@ -1,7 +1,7 @@
 /**
  * What a Windows Android device host runs and decides on its machine (constants and pure functions;
- * the host is `win32-android-host.ts`, the executor `win32-executor.ts`). Tailnet machines spec
- * §4.4 item 3: the owner's own Windows machine (a mini PC with a Radeon iGPU) hosts Android
+ * the host is `win32-android-host.ts`, the executor `win32-executor.ts`).
+ * The owner's own Windows machine (a mini PC with a Radeon iGPU) hosts Android
  * emulators accelerated by the Windows Hypervisor Platform (WHPX).
  *
  * - **Toolchain:** pinned Windows archives (official URLs, SHA-256 checked there before use) of

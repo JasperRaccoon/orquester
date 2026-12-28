@@ -1,7 +1,7 @@
 /**
  * Agent host — keeping session-tool secrets out of everything the host
- * persists (design `2026-10-14-agent-visuals-and-session-tools-design.md` §5
- * "Secrets"; where the value goes: `@orquester/api` `secret-requests.ts`).
+ * persists (where the value goes:
+ * `@orquester/api` `secret-requests.ts`).
  *
  * A tool whose definition names `secretResultKeys` (`request_secret`) hands
  * the agent a value it must use and the thread must never keep. The value
@@ -43,7 +43,7 @@
  * ({@link SessionSecretRedactor.maskText}) and its proxied requests' answers
  * ({@link SessionSecretRedactor.maskValue}) are masked too.
  *
- * Thread lineage (spec §6): a fork's child is LINKED to its parent
+ * Thread lineage: a fork's child is LINKED to its parent
  * ({@link SessionSecretRedactor.link}): it never holds the parent's values
  * itself, but its rows are masked with the parent's while the host holds
  * them, so the conversation it carries over (a native fork replays the

@@ -1,7 +1,7 @@
 /**
- * Agent chat — the history page cursor (design
- * `docs/superpowers/specs/2026-09-23-thread-index-and-lazy-boot-design.md`,
- * "History page").
+ * Agent chat — the
+ * history page
+ * cursor.
  *
  * A cursor names the turn a page of older history ends BELOW: the
  * `requestedAt` of that turn and its turn id (the tie-break between two turns

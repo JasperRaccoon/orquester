@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/insights.ts
 //!
-//! Insights (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "Cross-graph derivations and insights"): what
-//! crossing the concept graph with the similarity graph shows that neither shows alone, over the entries a scope lets through.
+//! Insights: what crossing the concept graph with the similarity graph
+//! shows that neither shows alone, over the entries a scope lets through.
 //! - Contradictions: [`find_contradictions`] over every visible pair, strongest first: checked ones; then a note that is not vague
 //!   ([`note_strength`]: figures that meet, "a few days"); saved posts by different authors before a note's side ([`sides_tier`]); concrete
 //!   opposing claims (figures apart, "only Gmail", "not to use NordVPN") before the rest; then by closeness in meaning plus [`CENTRALITY_WEIGHT`]

@@ -335,7 +335,7 @@ describe("computeReadiness", () => {
   });
 });
 
-describe("outcome and choice handles (spec 2026-11-10 §5.1, §6.1)", () => {
+describe("outcome and choice handles", () => {
   it("an agent block without outcomes keeps success and error", () => {
     assert.deepEqual(outputHandles({ id: "a", type: "agent", config: {} }), ["success", "error"]);
     assert.deepEqual(outputHandles({ id: "a", type: "agent", config: { outcomes: [] } }), ["success", "error"]);
@@ -378,7 +378,7 @@ describe("outcome and choice handles (spec 2026-11-10 §5.1, §6.1)", () => {
   });
 });
 
-describe("loop edges (spec 2026-11-10 §7.1)", () => {
+describe("loop edges", () => {
   const g = {
     nodes: [
       { id: "t", type: "trigger.manual" as const, config: {} },

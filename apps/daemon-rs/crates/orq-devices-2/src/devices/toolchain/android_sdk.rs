@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/toolchain/android-sdk.ts: the Android SDK under `androidSdkDir` (devices spec §5). Google's
+//! Port of apps/daemon/src/devices/toolchain/android-sdk.ts: the Android SDK under `androidSdkDir`. Google's
 //! cmdline-tools archive (pinned URL and SHA-256), the licences (`sdkmanager --licenses`, answered yes: the owner's Install click is
 //! the acceptance), then `platform-tools`, `emulator` and the API 35 system image; and one AVD per profile under `androidAvdDir`
 //! (`avdmanager create avd`, then the tuned `config.ini`). Files and programs go through a [`DeviceExecutor`] (`None`: this

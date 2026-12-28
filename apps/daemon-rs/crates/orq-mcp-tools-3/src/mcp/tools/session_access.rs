@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/mcp/tools/session-access.ts
 //!
-//! The session-addressed families' shared helpers (unified MCP design 2026-10-15 §4.3, §5.1, §5.2, §7.1, §13 a): the scope claim of
-//! a call naming one session, content rights, the chat result frame (`notice`, `threadRef`), the boundary cards of a session- or
-//! project-addressed call, and the Attention Center order. A module of its own, below every family that uses it (`sessions.rs`,
-//! `output.rs`, `requests.rs`, `search.rs`, `messages.rs`, `lineage.rs`, `watch.rs`), so none of them imports another for these.
+//! The session-addressed families' shared helpers: the scope claim of a call naming one session, content rights, the chat result
+//! frame (`notice`, `threadRef`), the boundary cards of a session- or project-addressed call, and the Attention Center order. A
+//! module of its own, below every family that uses it (`sessions.rs`, `output.rs`, `requests.rs`, `search.rs`, `messages.rs`,
+//! `lineage.rs`, `watch.rs`), so none of them imports another for these.
 use super::{row, set};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ApprovalPreviewSection, SessionSummary};
@@ -42,14 +42,14 @@ pub fn agent_label(caller: &ToolCaller) -> String {
     .to_owned()
 }
 
-// --- Content rights and the scope claim (§5.1, §5.2, §13 a) ---
+// --- Content rights and the scope claim ---
 
 /// A permission mode's breadth; an unknown one is the narrowest (fail closed).
 fn breadth(mode: RuntimeMode) -> Option<usize> {
     RUNTIME_MODES.iter().position(|known| *known == mode)
 }
 
-/// Whether a chat caller may read the CONTENT of a target project without a card (§5.2, §13 a): its own project always; another
+/// Whether a chat caller may read the CONTENT of a target project without a card: its own project always; another
 /// project of its workspace from `auto`; any other project (and every project when the caller has none) only in `full-access`. A
 /// target in no project never is. The caller itself (`is_self`, false by default in TS) always is.
 pub fn has_content_rights(caller: &ThreadCaller, project: Option<&CanonicalProject>, is_self: bool) -> bool {
@@ -93,7 +93,7 @@ pub async fn session_among_tabs(api: &dyn DaemonApi, session_id: &str) -> Result
     }
 }
 
-/// The scope claim of a call naming one session (§5.1): the session and, for a chat caller, its canonical project, which the gate
+/// The scope claim of a call naming one session: the session and, for a chat caller, its canonical project, which the gate
 /// classifies (the caller itself is its own project: no project claimed). A session in no project is refused to chat callers (it
 /// lies in no project they could be allowed into). External callers claim the session only: they are full trust, and the tool
 /// validates the address itself. `claim` is the rest of the claim (`ScopeClaim { reads, writes, …, ..Default::default() }`): its
@@ -111,7 +111,7 @@ pub async fn session_claim(ctx: &ScopeContext, session_id: &str, claim: ScopeCla
     Ok(ScopeClaim { projects: vec![project.canonical], ..base })
 }
 
-// --- The chat result frame (§4.3) ---
+// --- The chat result frame ---
 
 /// `{ notice }`: a chat caller reading another chat's words is told they are data, first thing in the result. Empty when there is
 /// nothing to say. An object to spread into a result, as TS does.
@@ -170,7 +170,7 @@ pub fn chat_frame(caller: &ToolCaller, sessions: &[SessionSummary], target: &Ses
     ChatFrame { before, after, bytes }
 }
 
-// --- Boundary cards (§7.1): composed from structured arguments, never the raw arguments ---
+// --- Boundary cards: composed from structured arguments, never the raw arguments ---
 
 /// `workspace/project`, or a phrase when the path is no project.
 async fn project_label(api: &dyn DaemonApi, project_path: &str) -> String {

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/cooldowns.ts
 //!
-//! Account cooldowns (spec §5.4 step 1). An account that hit a usage limit (or failed to sign in) is cooled down in
+//! Account cooldowns. An account that hit a usage limit (or failed to sign in) is cooled down in
 //! `workflow-state.json`, keyed `<family>:<accountId>` (`cooldown_key`), and every workflow's selection skips it until then: the same
 //! account is not burnt again by the next block or the next run. `list()` serves only the active ones; expired ones are pruned on every
 //! write.

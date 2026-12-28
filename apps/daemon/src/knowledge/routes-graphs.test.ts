@@ -1,5 +1,5 @@
 /**
- * The graph file routes (export/import spec): they are the user's, the upload is a raw body the
+ * The graph file routes: they are the user's, the upload is a raw body the
  * route streams to the scratch path it was given and removes, and an export's scratch file is gone
  * once it is sent. The files themselves are `transfer/graph-file.test.ts`'s; the whole trip between
  * two servers is `e2e-tools.test.ts`'s.

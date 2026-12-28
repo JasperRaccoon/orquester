@@ -1,4 +1,4 @@
-// Automated workflows — IF / Switch rule evaluation (spec §4).
+// Automated workflows — IF / Switch rule evaluation.
 //
 // A rule's `left` is a template rendered to its raw VALUE (`{{ nodes.Fetch.output.count }}` stays a
 // number); its `right` is a template rendered to text. Comparisons are deliberately forgiving about

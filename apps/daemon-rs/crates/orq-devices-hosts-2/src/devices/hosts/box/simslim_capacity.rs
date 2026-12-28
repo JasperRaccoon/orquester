@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/devices/hosts/box/simslim-capacity.ts: how many simulators a Mac device host may run at once (devices phase
-//! 2 §2 goal 7): memory decides it. Every booted simulator costs its launchd tree (simslim `measure`/`top`: phys_footprint, what
+//! 2 goal 7): memory decides it. Every booted simulator costs its launchd tree (simslim `measure`/`top`: phys_footprint, what
 //! decides swapping) plus what runs outside that tree for it (CoreSimulator's per-device services, serve-sim's capture, agent-device's
 //! `xcodebuild` runner host process) and the app under test.
 //!

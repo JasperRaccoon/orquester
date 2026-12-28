@@ -1,4 +1,4 @@
-//! `normalize.ts` 3132–3478: the `Workflow` tool's runs (§4.2 task linkage, §7.6).
+//! `normalize.ts` 3132–3478: the `Workflow` tool's runs (task linkage).
 use super::events::EventExtra;
 use super::state::{FoundWorkflowMember, SharedWorkflowMember, TaskAgentState, WorkflowMemberState, WorkflowRunState};
 use super::{ClaudeNormalizer, WorkflowAgentChange};
@@ -53,7 +53,7 @@ impl ClaudeNormalizer {
         self.workflow_runs.borrow_mut().entry(coordinator_task_id.to_owned()).or_default().clone()
     }
 
-    /// The linkage every row of one member repeats (§4.2). No `workflowName`: the client reads that as "this row IS a workflow".
+    /// The linkage every row of one member repeats. No `workflowName`: the client reads that as "this row IS a workflow".
     fn workflow_member_linkage(&self, coordinator_task_id: &str, entry: &WorkflowAgentEntry) -> TaskAgentLinkage {
         TaskAgentLinkage {
             task_type: Some(WORKFLOW_MEMBER_TASK_TYPE.to_owned()),

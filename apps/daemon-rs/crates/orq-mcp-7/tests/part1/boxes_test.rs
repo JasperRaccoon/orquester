@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/boxes.test.ts
 //!
-//! The box tools (Ephemeral AI VMs spec §13) through the executor: chat-only schemas and their validation; `create_box`'s spend card (every
+//! The box tools through the executor: chat-only schemas and their validation; `create_box`'s spend card (every
 //! permission mode, workflow-owned chats included, never a grant, refused while planning) with the plan it shows pinned into the create;
 //! approve, deny, timeout and abort with the real approval-card registry; readiness failures and cancellation destroying the box; the "set
 //! up a provider" refusal; and the operation tools' mapping over `DaemonApi` with the caller's principal forced.
@@ -818,7 +818,7 @@ async fn create_box_with_no_free_machine() {
     denied(outcome, "BOX_NOT_READY");
 }
 
-// Lending accounts (spec 2026-11-03-lend-accounts-to-boxes-design.md §8, §9)
+// Lending accounts
 
 const LEND: &str = "box_lend_accounts";
 fn lend_args() -> Value {

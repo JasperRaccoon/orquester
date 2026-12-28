@@ -54,7 +54,7 @@ export function savedPromptIdsOf(workflow: { nodes?: readonly { type: string; co
 }
 
 /**
- * THE rule for "a workflow uses an Agent Profile" (spec 2026-10-18 §5.5; one source for the
+ * THE rule for "a workflow uses an Agent Profile" (one source for the
  * reference index and the profile delete guard): an agent block — a disabled one too — whose
  * `config.profileId` names one. The id, or null for any other block.
  */

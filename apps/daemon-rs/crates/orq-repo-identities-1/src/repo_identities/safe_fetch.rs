@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/repo-identities/safe-fetch.ts
 //!
-//! An SSRF guard for fetching from user-named websites (spec 2026-10-18 §3b).
+//! An SSRF guard for fetching from user-named websites.
 //!
 //! Every request hop resolves its host once, refuses it when ANY answer is a non-public address, and pins the TCP connection to the
 //! vetted answers (an undici `Agent` whose connect `lookup` returns them), so a second DNS answer can't swap in a private address. TLS

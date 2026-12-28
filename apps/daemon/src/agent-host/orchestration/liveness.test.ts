@@ -16,7 +16,7 @@ const task = (
   payload: Record<string, unknown>
 ): RuntimeEvent => ({ ...base, type, payload }) as unknown as RuntimeEvent;
 
-describe("background liveness registry (§3.1)", () => {
+describe("background liveness registry", () => {
   it("a status-free progress row never resurrects a finished task", () => {
     const registry = createLivenessRegistry();
     registry.observe(task("task.started", { taskId: "a1", taskType: "subagent" }));

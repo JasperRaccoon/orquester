@@ -121,7 +121,7 @@ export interface DesktopManagerOptions {
   boxes?: DesktopBoxes;
   logger?: Pick<Console, "warn" | "error">;
   now?: () => Date;
-  // Automation (spec 2026-11-10 §2–§3; automation-service.ts). index.ts passes the engine
+  // Automation (automation-service.ts). index.ts passes the engine
   // (`automation/engine.ts`) and the image workers' encoder; without them every action is refused
   // (503 DESKTOP_AUTOMATION_UNAVAILABLE).
   /** Opens a desktop's automation engine (tests: a fake). */
@@ -130,7 +130,7 @@ export interface DesktopManagerOptions {
   encodeScreenshot?: DesktopScreenshotEncoder;
   /** How long an unused automation stays open (default 5 min). */
   automationIdleMs?: number;
-  // voxl (spec 2026-11-10 §5; voxl-streams.ts)
+  // voxl (voxl-streams.ts)
   /** This host's voxl (absent: none). A VM desktop gets this binary copied into its VM. */
   voxlStatus?: () => Promise<DesktopVoxlStatus>;
   /** How long voxl keeps running after its last viewer left (default 30 s). */
@@ -219,7 +219,7 @@ const MAX_STATUS_DETAIL = 300;
 const BOX_UNREACHABLE = "The VM is not connected right now; try again once it is back.";
 
 /**
- * The daemon's desktops (desktop spec §5): one tmux service session per
+ * The daemon's desktops: one tmux service session per
  * desktop (`orqsvc-desktop-<id>`) whose `host` window runs desktop-host.sh and
  * whose `app-<appId>` windows run app-run.sh. Everything the scripts report
  * arrives through files in the desktop dir (`ready`, `host.exit`,
@@ -448,7 +448,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   // ---------------------------------------------------------------------------
 
   /**
-   * Create a desktop and start its host (§5.4); resolves once it is running or
+   * Create a desktop and start its host; resolves once it is running or
    * has failed (status `error`, with the tail of host.log). `created` goes out
    * first, while it is still `starting`, so every client opens the tab at once.
    *
@@ -770,7 +770,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   }
 
   // ---------------------------------------------------------------------------
-  // Automation, control and the action log (spec 2026-11-10 §2–§3; automation-service.ts)
+  // Automation, control and the action log (automation-service.ts)
   // ---------------------------------------------------------------------------
 
   /**
@@ -823,7 +823,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   // ---------------------------------------------------------------------------
 
   /**
-   * Boot reconciliation (§5.6): a desktop whose session is live with `ready`
+   * Boot reconciliation: a desktop whose session is live with `ready`
    * and without `host.exit` is running again (watchers and window tracker
    * reconnected); every other one is stopped. A live `orqsvc-desktop-*`
    * session no record claims is killed — but only when the index loaded
@@ -842,7 +842,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   }
 
   /**
-   * Reconcile `runtimes` against their machine's tmux and files (§5.6), and
+   * Reconcile `runtimes` against their machine's tmux and files, and
    * reap that machine's unclaimed desktop sessions. On this machine (boot) the
    * outcome is applied at once. In a box (when it connects) a read that fails —
    * the link dropped again — changes nothing (the next connect retries), and
@@ -1079,7 +1079,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   // Host
   // ---------------------------------------------------------------------------
 
-  /** Prepare the dir, open the service session, wait for `ready` (§5.4 steps 3–6). Never throws. */
+  /** Prepare the dir, open the service session, wait for `ready`. Never throws. */
   private async startHost(rt: Runtime): Promise<void> {
     rt.generation += 1;
     const generation = rt.generation;
@@ -1189,7 +1189,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   }
 
   /**
-   * Take a desktop down (§5.4 "Stop desktop"): watchers and tracker off, every
+   * Take a desktop down: watchers and tracker off, every
    * live app's group SIGKILLed and its exit awaited (app-run.sh records it once
    * it has reaped the app), then the host, the audio encoder and the directory.
    * Apps end `exited`. A VM desktop whose VM cannot be reached (or is gone)
@@ -1255,7 +1255,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   }
 
   /**
-   * The host exited on its own (Xvnc crash, host killed): §5.4 "Host exit".
+   * The host exited on its own (Xvnc crash, host killed): "Host exit".
    * boxes: not while the VM's reconnect reconcile is due — a box watch checks
    * again as soon as the link is back, and a `host.exit` its trap wrote while
    * the VM shut down is that reconcile's to report (the VM restarted).

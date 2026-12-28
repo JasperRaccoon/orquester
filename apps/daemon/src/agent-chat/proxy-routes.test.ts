@@ -26,7 +26,7 @@ import { registerAgentChatRoutes, type AgentChatRouteDeps } from "./proxy-routes
 import { busySwitchCommandId, busySwitchCommandRefusal, type SwitchState } from "./busy-switch.ts";
 import { createVisualUrlSigner } from "./visual-urls.ts";
 
-// §6.2/§6.3 route coverage. A fake host on a real unix socket stands in for
+// route coverage. A fake host on a real unix socket stands in for
 // `agent-host.sock`, so the proxy hop — auth header, body passthrough, error
 // envelope passthrough, streaming and client-disconnect cancellation — is
 // exercised end to end without an agent host ever being started.
@@ -83,7 +83,7 @@ interface Harness {
   seqs: Array<[string, number]>;
   providerBroadcasts: string[];
   restartResult: { hostInstanceId: string | null; markedThreadIds: string[] };
-  /** `[sessionId, accountId]` per §3.4 account switch reaching the service. */
+  /** `[sessionId, accountId]` per account switch reaching the service. */
   accountSwitches: Array<[string, string]>;
   close(): Promise<void>;
 }
@@ -367,7 +367,7 @@ test("a malformed turn count is rejected before the hop", async () => {
   await h.close();
 });
 
-test("a thread read records the sequence it served (§5.2 lastSeq)", async () => {
+test("a thread read records the sequence it served (lastSeq)", async () => {
   const h = await makeHarness({ t1: tab("t1") });
   h.host.handler = (_req, res) =>
     res
@@ -477,7 +477,7 @@ test("the host-status route answers the supervisor's pending-restart view, and 4
   await bare.close();
 });
 
-// --- the long-lived §6.3 stream --------------------------------------------
+// --- the long-lived stream --------------------------------------------
 
 test("the stream is piped through, and the client disconnect cancels the upstream", async () => {
   const h = await makeHarness({ t1: tab("t1") });
@@ -602,7 +602,7 @@ test("a stream refusal answers the host's envelope rather than an empty stream",
   await h.close();
 });
 
-// --- §3.4 the account switch ----------------------------------------------
+// --- the account switch ----------------------------------------------
 
 test("the account route is daemon-owned: it never hits the host socket itself", async () => {
   const h = await makeHarness({ t1: tab("t1") });
@@ -701,7 +701,7 @@ test("the account route is 404 for an unknown tab and 503 while the host is down
   await h.close();
 });
 
-test("a daemon-side refusal answers the §6.2 status of its code, INDEX_UNAVAILABLE included", async () => {
+test("a daemon-side refusal answers the status of its code, INDEX_UNAVAILABLE included", async () => {
   // The account route is the one place the daemon maps a code onto a status
   // itself; a code must never fall through to a 409 it was not documented as.
   const h = await makeHarness({ t1: tab("t1") });
@@ -769,7 +769,7 @@ test("the profile route is daemon-owned like the account's: 404, 503, the receip
   await h.close();
 });
 
-// --- indexed history and search (design 2026-09-23) ------------------------
+// --- indexed history and search ------------------------
 
 const historyPage = {
   threadId: "t1",
@@ -806,7 +806,7 @@ test("a history read forwards before/turns verbatim and passes the page through"
   assert.equal(h.host.requests[0].url, "/threads/t1/history?before=eyJ0IjoidDEifQ&turns=500&windowCut=eyJ0IjoidDIifQ");
   assert.equal(h.host.requests[0].auth, "Bearer tok");
   // The page names the thread's CURRENT seq but delivers only old turns:
-  // noting it would move the tab's §6.3 reconnect cursor past live events the
+  // noting it would move the reconnect cursor past live events the
   // client was never sent.
   assert.deepEqual(h.seqs, []);
   await h.close();
@@ -1080,7 +1080,7 @@ test("the host's `indexed:false` page and its INDEX_UNAVAILABLE 503 pass through
 });
 
 // ---------------------------------------------------------------------------
-// Agent pages (spec 2026-10-14 §2.2)
+// Agent pages
 // ---------------------------------------------------------------------------
 
 const PAGE_ID = "t1-0f8fad5b-d9cb-469f-a165-70867728950e-html";

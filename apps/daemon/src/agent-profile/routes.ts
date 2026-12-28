@@ -1,5 +1,5 @@
 /**
- * Agent profile — the REST surface (spec §8), every path in
+ * Agent profile — the REST surface, every path in
  * `agentProfileRoutes`. Registered on BOTH transports (the unix socket and the
  * HTTP app, whose global bearer hook gates `/api/*`).
  *
@@ -264,7 +264,7 @@ export function registerAgentProfileRoutes(app: FastifyInstance, deps: AgentProf
       })
     );
 
-    // The approval-card reads (unified MCP design 2026-10-15 §7.1): whole files with hashes.
+    // The approval-card reads: whole files with hashes.
     const unavailable = () => new AgentProfileError(503, "AGENT_PROFILE_ERROR", "This read is not available.");
     scope.get<{ Params: ItemParams }>(P.itemFiles, async (request, reply) =>
       run(request, reply, () => {
@@ -616,7 +616,7 @@ function parseMcpDraft(raw: unknown, field: string): McpServerDraft {
 
 /**
  * `{key, value}` (set or replace) or `{key, keep: true}` (unchanged); an
- * absent key is removed (spec §8). Messages name the key and the index,
+ * absent key is removed. Messages name the key and the index,
  * NEVER the value.
  */
 function parseSecretEntries(raw: unknown, field: string): SecretEntryDraft[] {

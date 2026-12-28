@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/retire.test.ts
 //!
-//! Host updates (spec 2026-11-01 P2.3, P2.7 host tests): a retiring host keeps only the threads with live work and releases each one at its first idle
+//! Host updates, the host side: a retiring host keeps only the threads with live work and releases each one at its first idle
 //! moment; a host that boots beside it never touches those threads until it adopts them, and adopts each one exactly as a boot takes in a thread from a
 //! stopped host. Fake adapters and the in-memory store; every wait is a drain.
 use crate::kit::{always, assert_code, calls, command, continuation_sends, host_event, immediate, log_of, only, runtime, sink, turn};
@@ -76,7 +76,7 @@ fn translate(host: &TestHost) {
     }));
 }
 
-/// One `stopSession`: whether the thread was still owned then (I4).
+/// One `stopSession`: whether the thread was still owned then.
 #[derive(Clone, Debug, PartialEq)]
 struct Stop {
     thread_id: String,
@@ -216,7 +216,7 @@ async fn send(host: &TestHost, thread_id: &str, input: &str) -> rt::Result<()> {
     command(host, thread_id, AgentChatCommandName::Turn, json!({ "input": input })).await
 }
 
-// POST /retire: the owned set (P2.3 R18)
+// POST /retire: the owned set
 
 /// "keeps the threads with a turn, background work or a pending wake, and releases the idle one"
 #[rt::test]
@@ -228,8 +228,8 @@ async fn keeps_the_threads_with_work_and_releases_the_idle_one() {
     assert_eq!(s.owned().unwrap(), ["busy", "fleet", "waking"]);
     assert_eq!(host.orchestrator.retire().await.unwrap(), ["busy", "fleet", "waking"], "a second retire answers the same set");
 
-    // The idle thread's session was closed as a restart closes it (cursor kept) while it was still owned, and its session reads stopped before it left
-    // (I4).
+    // The idle thread's session was closed as a restart closes it (cursor kept)
+    // while it was still owned, and its session reads stopped before it left.
     assert_eq!(*s.stops.borrow(), [Stop { thread_id: "idle".to_owned(), owned_then: true, ended_by_user: false }]);
     assert_eq!(session_status(host, "idle"), Some(ThreadSessionStatus::Stopped));
     assert_eq!(host.store.bindings.borrow()["idle"].resume_cursor, json!({ "cursor": "turn-4" }), "the cursor stays for the adopter");
@@ -262,7 +262,7 @@ async fn keeps_a_thread_a_request_is_in_flight_for() {
     s.finish().await;
 }
 
-// a retiring host releases each thread at its first idle moment (P2.3 R19)
+// a retiring host releases each thread at its first idle moment
 
 /// "the turn's end, the subagent's end and the wake's turn each release their thread, session closed first"
 #[rt::test]
@@ -341,7 +341,7 @@ async fn an_unretire_takes_every_released_thread_back() {
     s.finish().await;
 }
 
-// A continuing goal (goals §5.7's hold, reused)
+// A continuing goal (hold, reused)
 
 type HostSlot = Rc<RefCell<Option<Weak<dyn Orchestrator>>>>;
 
@@ -423,7 +423,7 @@ async fn goal_thread(host: &TestHost, thread_id: &str) -> String {
     thread_id
 }
 
-// a retiring host hands a continuing goal over held (P2.3 R19, goals §5.7)
+// a retiring host hands a continuing goal over held
 
 /// "holds the goal at once, releases the thread at the turn's end, and the adopter resumes it"
 #[rt::test]
@@ -456,7 +456,7 @@ async fn holds_the_goal_and_the_adopter_resumes_it() {
     next.stop().await.unwrap();
 }
 
-// The host that boots beside a retiring one (P2.3 R16, R17)
+// The host that boots beside a retiring one
 
 /// A thread mid-turn when its host died (no marker): the crash path's input.
 async fn crashed_mid_turn(thread_id: &str) -> Rc<FakeThreadStore> {
@@ -483,7 +483,7 @@ fn fork_request(thread_id: &str) -> ForkHostThreadRequest {
     }
 }
 
-// nothing that is still on its way is released (P2.3 R19, I4)
+// nothing that is still on its way is released
 
 /// "a continuation waiting to retry its start keeps its thread, and its retry runs here"
 #[rt::test(paused)]
@@ -596,7 +596,7 @@ async fn a_thread_being_forked_while_the_host_retires_stays() {
     host.stop().await.unwrap();
 }
 
-// foreign threads are untouchable until adopted (P2.3 R16, R17)
+// foreign threads are untouchable until adopted
 
 /// Everything the store holds of a thread, as the bytes it would be.
 fn stored(store: &FakeThreadStore, thread_id: &str) -> String {

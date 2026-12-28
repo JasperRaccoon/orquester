@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/normalize.ts
 //!
-//! Claude adapter: the SDK message demux (spec §4.2, §4.5 Claude).
+//! Claude adapter: the SDK message demux.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts` (`handleSdkMessage`, `handleStreamEvent`,
 //! `handleUserMessage`, `handleAssistantMessage`, `handleResultMessage`, `handleSystemMessage`, `handleSdkTelemetryMessage`,
@@ -9,7 +9,7 @@
 //! This module is the whole replay surface: every committed fixture is fed through [`ClaudeNormalizer::handle_message`] and the emitted
 //! `RuntimeEvent` sequence is asserted. Nothing here touches a process, a socket or the clock beyond the injected [`Clock`].
 //!
-//! **An unmapped provider message is surfaced, never dropped** (§10): the top-level match and the `system` subtype match each end in a
+//! **An unmapped provider message is surfaced, never dropped**: the top-level match and the `system` subtype match each end in a
 //! `runtime.warning`, which never ends an active turn.
 //!
 //! The class is one struct with its methods split by concern (TS line ranges in each file's header): `events` (the envelope and the rows
@@ -62,30 +62,30 @@ pub struct NormalizerOptions {
     pub thread_id: String,
     pub clock: Rc<dyn Clock>,
     pub ids: Rc<dyn IdGen>,
-    /// Called with every raw SDK frame, for `raw.ndjson` (§3.1).
+    /// Called with every raw SDK frame, for `raw.ndjson`.
     pub on_raw_frame: Option<Rc<dyn Fn(&Value)>>,
     /// Called when a `rate_limit_event` arrives without a percentage, which on this CLI is every one of them: the snapshot's cached windows
-    /// are stale and only a fresh `get_usage` can refresh them (§4.1).
+    /// are stale and only a fresh `get_usage` can refresh them.
     pub on_usage_limits_stale: Option<Rc<dyn Fn()>>,
-    /// Called whenever the set of live task ids changes (§3.1 background liveness), with a copy of it.
+    /// Called whenever the set of live task ids changes (background liveness), with a copy of it.
     pub on_live_tasks_changed: Option<Rc<dyn Fn(&IndexSet<String>)>>,
     /// Called when a background shell starts writing to a file the session should tail, and again when that tail must stop. The normaliser
-    /// never touches the filesystem: it reads the path out of the CLI's own tool_result text and hands it over (§4.5 "background shells").
+    /// never touches the filesystem: it reads the path out of the CLI's own tool_result text and hands it over.
     pub on_background_shell: Option<Rc<dyn Fn(BackgroundShellChange)>>,
     /// Called when a workflow agent's transcript file becomes known, so the session can tail it into
     /// [`ClaudeNormalizer::workflow_agent_records`], and when a run is over. The CLI never forwards a workflow agent's conversation on
     /// stdout; the file is the only place it is (fixture 17).
     pub on_workflow_agent: Option<Rc<dyn Fn(WorkflowAgentChange)>>,
-    /// The goal the host's fold holds when this session starts (goals §5.3): the tracker is seeded from it, so a provider repeating it is
-    /// no news (§6).
+    /// The goal the host's fold holds when this session starts: the tracker is seeded from it, so a provider repeating it is
+    /// no news.
     pub known_goal: Option<AgentGoal>,
     /// A goal was set, replaced or restored: rows the transcript already holds belong to an earlier run, so the session moves its read
-    /// position to the end (goals §6.1.4, "start at the set point").
+    /// position to the end.
     pub on_goal_set_point: Option<Rc<dyn Fn()>>,
-    /// `active_goal: null`: the goal is gone, and only the transcript says whether it was met, impossible or cleared (goals §6.1.6). The
+    /// `active_goal: null`: the goal is gone, and only the transcript says whether it was met, impossible or cleared. The
     /// normaliser never touches the filesystem; the session reads it.
     pub on_goal_transcript_check: Option<Rc<dyn Fn()>>,
-    /// A `progress` update was throttled (goals §6): the session flushes it with [`ClaudeNormalizer::flush_goal_progress`] at the given
+    /// A `progress` update was throttled: the session flushes it with [`ClaudeNormalizer::flush_goal_progress`] at the given
     /// time (epoch ms).
     pub on_goal_progress_deferred: Option<Rc<dyn Fn(i64)>>,
 }
@@ -229,7 +229,7 @@ pub struct ClaudeNormalizer {
     /// compaction, which leaves the conversation on a prefix no earlier request cached.
     prompt_cache_request: RefCell<Option<PromptCacheRequest>>,
     /// True once `getContextUsage` has named `rawMaxTokens`, the window the CLI itself measures against. From then on `result.modelUsage`'s
-    /// nominal per-model window must not overwrite it (§7.6).
+    /// nominal per-model window must not overwrite it.
     context_window_is_authoritative: Cell<bool>,
 
     expected_model: RefCell<Option<String>>,
@@ -238,7 +238,7 @@ pub struct ClaudeNormalizer {
 
     last_init_model: RefCell<Option<String>>,
     init_seen: Cell<bool>,
-    /// Completed turns, for `read_thread`'s opaque `ThreadSnapshot` (§4.1). The session seeds it after a rollback. Borrow briefly: every
+    /// Completed turns, for `read_thread`'s opaque `ThreadSnapshot`. The session seeds it after a rollback. Borrow briefly: every
     /// completed turn pushes here.
     pub turns: RefCell<Vec<ProviderThreadTurnSnapshot>>,
     /// One native message uuid per turn start, in order: the rollback anchors. The session seeds it from the resume cursor. Borrow briefly.
@@ -247,7 +247,7 @@ pub struct ClaudeNormalizer {
     /// by turn id (`RollbackTarget`), and after a fork the uuid no longer equals the turn id, so only the pair can resolve it. Borrow briefly.
     pub turn_boundaries: RefCell<Vec<ClaudeTurnBoundary>>,
 
-    /// The CLI's `/goal`, as this session has reported it (goals §6.1).
+    /// The CLI's `/goal`, as this session has reported it.
     pub goals: ClaudeGoalTracker,
     /// Bumped whenever a goal is set, replaced or restored. A transcript read is applied only if no goal (re)started since it was asked for:
     /// a met row of a goal's PREVIOUS run must never end the run that just began.
@@ -374,7 +374,7 @@ impl ClaudeNormalizer {
         self.preserved_message_uuids.borrow().clone()
     }
 
-    /// Scoped usage-window names the last probe saw (§4.1 stable window ids).
+    /// Scoped usage-window names the last probe saw (stable window ids).
     pub fn scoped_limit_names(&self) -> ClaudeScopedLimitNames {
         self.scoped_limit_names.borrow().clone()
     }

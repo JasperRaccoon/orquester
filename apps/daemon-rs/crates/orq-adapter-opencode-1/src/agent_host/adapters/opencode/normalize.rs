@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/normalize.ts
 //!
-//! Agent host: the OpenCode frame normaliser (spec §4.2, §4.5 OpenCode).
+//! Agent host: the OpenCode frame normaliser.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/OpenCodeAdapter.ts:2215-2660` (the child routing filter and the SSE
 //! switch), as a pure function over [`OpenCodeSessionState`].
@@ -9,14 +9,14 @@
 //! the replay tests fold a real captured `*.ndjson` through it, and it keeps the three completion machines (which *do* need HTTP) in
 //! `session.rs` where their deadlines live.
 //!
-//! There are **two** demuxes, both exhaustive (§10): `demux` for the thread's own session and `demux_child` for its subagents. An unknown
+//! There are **two** demuxes, both exhaustive: `demux` for the thread's own session and `demux_child` for its subagents. An unknown
 //! frame is surfaced as `runtime.warning`, never swallowed by a catch-all, never ending an active turn. `server.heartbeat` and the
 //! dormant `session.next.*` / `*.v2.*` members are allow-listed as "known, ignored" rather than warned about every ten seconds (fixtures
 //! README observation 18).
 //!
 //! *differs from T3:* it keeps only a child's permission and question frames and drops the other 38 (fixture 12), which is why its
-//! OpenCode roster is thin. Here a child session becomes a `task.*` row set and its own work is stamped with `agentId`, so §7.6's roster
-//! shows what the provider actually reports while §7.2's re-homing keeps it out of the parent timeline.
+//! OpenCode roster is thin. Here a child session becomes a `task.*` row set and its own work is stamped with `agentId`, so the roster
+//! shows what the provider actually reports while the re-homing keeps it out of the parent timeline.
 //!
 //! The caller lends the state for one call and gets everything back in the result: nothing here calls out while the state is borrowed,
 //! except the two functions of [`NormalizeContext`], which must not touch it.
@@ -65,7 +65,7 @@ pub enum NormalizerSignal {
     SessionIdle { raw: Value },
     /// The client-minted user message came back: prompt admission is confirmed.
     UserMessageObserved { message_id: String },
-    /// Full access: answer this ask `once`, never `always` (§4.3).
+    /// Full access: answer this ask `once`, never `always`.
     AutoReplyPermission { request: OpenCodePermissionRequest, raw: Value },
     /// The turn failed on a `session.error`; requests need a recovery sweep.
     TurnFailed { message: String },
@@ -141,7 +141,7 @@ pub struct NormalizeContext {
 
 /// The row a tool call becomes, by the tool's name. *T3: `OpenCodeAdapter.ts:506-539`.*
 pub fn to_tool_lifecycle_item_type(tool_name: &str) -> ToolLifecycleItemType {
-    // A session tool (`orquester-<key>_<tool>`, design 2026-10-14 §1.5) is an MCP call whatever words its name holds: `task_status` is
+    // A session tool (`orquester-<key>_<tool>`) is an MCP call whatever words its name holds: `task_status` is
     // no subagent.
     if parse_session_tool_name(tool_name).is_some() {
         return ToolLifecycleItemType::McpToolCall;
@@ -210,7 +210,7 @@ fn session_error_message(error: Option<&Value>) -> String {
     if str16::len(head) > 600 { format!("{}…", str16::slice(head, 0, 600)) } else { head.to_owned() }
 }
 
-/// The account failure a `session.error` names (workflows §5.4), read off the SDK's typed error, never its message:
+/// The account failure a `session.error` names, read off the SDK's typed error, never its message:
 /// `ProviderAuthError`, or an `APIError` whose `statusCode` is 401/403, is a refused login; an `APIError` with 429 is a usage limit, and
 /// its reset is the provider's `Retry-After` (`retry-after-ms` first), relative to `now_iso`. OpenCode retries a retryable 429 itself
 /// (`session.status {type:"retry"}`, which names no status code), so only the error it finally gives up with reaches here.
@@ -300,7 +300,7 @@ pub struct NormalizerEventBase<'a> {
     pub turn_id: Option<&'a str>,
     pub item_id: Option<&'a str>,
     pub request_id: Option<&'a str>,
-    /// The owning subagent. Set on EVERY event decoded from a child session, so §7.2's re-homing rule keeps the child's own work out of
+    /// The owning subagent. Set on EVERY event decoded from a child session, so the re-homing rule keeps the child's own work out of
     /// the parent timeline and in the roster's drill-in instead.
     pub agent_id: Option<&'a str>,
     /// The context's clock by default.
@@ -539,7 +539,7 @@ pub fn end_interruption_if_new_run(state: &mut OpenCodeSessionState) {
     }
 }
 
-/// §10: known-ignored vs unknown. An unknown frame is **surfaced** as a `runtime.warning`, which never ends an active turn, and never
+/// known-ignored vs unknown. An unknown frame is **surfaced** as a `runtime.warning`, which never ends an active turn, and never
 /// dropped by a catch-all. Shared by the parent and the child paths so a child cannot silently swallow a frame the parent would have
 /// warned about.
 fn triage(state: &OpenCodeSessionState, raw: &OpenCodeRawEvent, frame: &Value, out: &mut NormalizerEmitter) -> Option<OpenCodeHandledEvent> {
@@ -662,7 +662,7 @@ fn demux(state: &mut OpenCodeSessionState, event: OpenCodeHandledEvent, raw: &Va
                 emit_command_output(state, tool, turn_id, raw, out, None);
                 emit_tool_item(tool, turn_id, raw, out, None);
                 if tool.tool == "task" {
-                    // The parent's own row stays on the timeline; the child it names additionally becomes a roster task (§7.6).
+                    // The parent's own row stays on the timeline; the child it names additionally becomes a roster task.
                     link_child_from_task_part(state, tool, raw, out);
                 }
             }
@@ -812,8 +812,8 @@ pub enum CloseChildAgentsScope {
     Foreground,
 }
 
-/// §3.1: "a dead child never leaves a running turn": closes every live task with `task.completed {status: "stopped"}`, which the roster
-/// folds to `interrupted` (§7.6). Called by `session.rs` before `session.exited`, and when a turn is interrupted or fails.
+/// "a dead child never leaves a running turn": closes every live task with `task.completed {status: "stopped"}`, which the roster
+/// folds to `interrupted`. Called by `session.rs` before `session.exited`, and when a turn is interrupted or fails.
 ///
 /// `Foreground` is a turn that FAILED on its own (a `session.error`, a rate limit): only the runs that fail with it close. A run in the
 /// background outlives it (`outlives_failed_turn`): 1.18.32 cancels a background job only through `SessionRunState.cancel` (the abort a
@@ -846,7 +846,7 @@ fn child_agent_title(title: &str) -> String {
     if bare.is_empty() { title.to_owned() } else { bare }
 }
 
-/// The linkage block. §4.2 requires it on **every** task row, not just `task.started`, so a client fold can rebuild an agent whose start
+/// The linkage block. It is required on **every** task row, not just `task.started`, so a client fold can rebuild an agent whose start
 /// row aged out of activity retention.
 ///
 /// `agent_kind` is deliberately absent: the host stamps it at ingestion and does not trust it from the provider. `task_type: "subagent"`
@@ -1245,7 +1245,7 @@ fn outlives_failed_turn(state: &OpenCodeSessionState, agent: &Rc<RefCell<OpenCod
     false
 }
 
-/// Are any subagents still live? Feeds §6.4's `backgroundLiveness`.
+/// Are any subagents still live? Feeds the `backgroundLiveness`.
 pub fn has_live_child_agents(state: &OpenCodeSessionState) -> bool {
     state.child_agents.values().any(|agent| !agent.borrow().completed)
 }
@@ -1878,7 +1878,7 @@ fn accumulate_step_part(state: &mut OpenCodeSessionState, part: &OpenCodeStepFin
     vec![]
 }
 
-/// The context meter (§7.6). Each owned `step-finish` states the size of the context that model call carried, so the LAST one is the
+/// The context meter. Each owned `step-finish` states the size of the context that model call carried, so the LAST one is the
 /// window's occupancy; the running sum across the thread is "total processed".
 ///
 /// A child session's steps never reach here (they are a different session's spend, fixtures README observation 19), and `maxTokens` is
@@ -2140,7 +2140,7 @@ fn open_permission(
         return;
     }
     if state.runtime_mode == RuntimeMode::FullAccess && !options.card_only {
-        // §4.3: auto-answer `once`, NEVER `always`. An `always` grant is stored per directory and would silently widen every supervised
+        // auto-answer `once`, NEVER `always`. An `always` grant is stored per directory and would silently widen every supervised
         // thread sharing this server (fixtures README observation 10 proves it across sessions).
         state.resolved_request_ids.insert(request.id.clone());
         state.auto_replied_request_ids.insert(request.id.clone());
@@ -2171,7 +2171,7 @@ fn open_permission(
             detail: Some(permission_detail(request)),
             options: Some(approval_options_for(request)),
             args: Some(args.into()),
-            // The provider is blocked waiting on a reply: it must be answered or cancelled, never dismissed (§4.2).
+            // The provider is blocked waiting on a reply: it must be answered or cancelled, never dismissed.
             ..RequestOpenedPayload::new(map_permission_to_request_type(&request.permission), false)
         }),
     );

@@ -10,7 +10,7 @@ import { createServer } from "../index.js";
 import { type CreateDesktopInput, DesktopError, type LaunchAppInput } from "./manager.ts";
 import { testAuthSessions } from "../auth/testing.ts";
 
-// Route-level coverage for /api/desktops (desktop spec §7.1), the
+// Route-level coverage for /api/desktops, the
 // devtools-routes.test.ts way: the real createServer with a stubbed
 // services.desktops, so the sandbox, validation and error mapping are the
 // daemon's own.

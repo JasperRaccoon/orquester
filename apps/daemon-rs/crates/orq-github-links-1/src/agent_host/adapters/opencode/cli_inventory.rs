@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/cli-inventory.ts
 //!
-//! The OpenCode **CLI fallback inventory** (spec §4.5 OpenCode, "Catalogue fallbacks"). Ported from T3 Code (MIT):
+//! The OpenCode **CLI fallback inventory**. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/opencodeRuntime.ts`.
 //!
 //! The HTTP path needs a project directory, because that is what a server is started for. The host's background snapshot loop has none,
@@ -187,8 +187,8 @@ fn parse_models_cli_output(stdout: &str) -> ProviderListResponse {
     }
     flush_model(&mut providers, current);
 
-    // A provider only appears in this output when it is usable, so the CLI's catalogue IS the connected list, which is what §4.5
-    // infers login from.
+    // A provider only appears in this output when it is usable, so the CLI's catalogue IS the connected list, which is what login
+    // is inferred from.
     let connected = providers.keys().cloned().collect();
     ProviderListResponse { all: providers.into_values().collect(), connected, default: None }
 }
@@ -355,7 +355,7 @@ async fn probe_inventory(spawn: OpenCodeCliSpawn, logger: Option<Rc<dyn AdapterL
     let run_agents = || run(["agent", "list"], AGENTS_MAX_OUTPUT_BYTES);
     let run_skills = || run(["debug", "skill"], SKILLS_MAX_OUTPUT_BYTES);
 
-    // One at a time: concurrent runs hit the same SQLite file (§4.5).
+    // One at a time: concurrent runs hit the same SQLite file.
     let mut models = run_models().await;
     let mut agents = run_agents().await;
     let mut skills = run_skills().await;

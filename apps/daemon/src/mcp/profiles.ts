@@ -1,4 +1,4 @@
-// Agent Profiles as the catalog tools see them (spec 2026-10-18 §5.5): `create_session` and
+// Agent Profiles as the catalog tools see them: `create_session` and
 // `fork_session` name one by id or name, `list_agents` lists them, and the session views report a
 // chat's. Everything through the daemon's own `sessionProfileRoutes.list` (DaemonApi), field-wise:
 // an older daemon without the route, or a body that does not read, is "no profiles known".
@@ -61,7 +61,7 @@ async function requireProfiles(api: DaemonApi): Promise<ProfileRow[]> {
 /**
  * The profile a launch names: by id, else by name (case-insensitive — names are unique), else, for
  * `"global"`, Global (`null`). Unknown: PROFILE_NOT_FOUND naming the ones that exist — a launch
- * never falls back to Global (§5.5).
+ * never falls back to Global.
  */
 export async function resolveProfileArg(api: DaemonApi, ref: string): Promise<{ id: string; name: string } | null> {
   const profiles = await requireProfiles(api);

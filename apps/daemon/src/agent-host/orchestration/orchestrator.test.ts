@@ -138,7 +138,7 @@ describe("orchestrator — commands", () => {
     await host.stop();
   });
 
-  it("never rewrites the turn text of a slash invocation (§4.6.9)", async () => {
+  it("never rewrites the turn text of a slash invocation", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", {
@@ -216,7 +216,7 @@ describe("orchestrator — commands", () => {
 
   it("a steer records its own interaction mode on its message: a default turn steered into plan plans", async () => {
     const host = createTestHost();
-    // A real adapter answers a steer with the turn it steers (§4.1); the scripted one mints a new id.
+    // A real adapter answers a steer with the turn it steers; the scripted one mints a new id.
     const send = host.adapter.sendTurn.bind(host.adapter);
     let steered: string | undefined;
     host.adapter.sendTurn = async (input) => {
@@ -306,7 +306,7 @@ describe("orchestrator — commands", () => {
   });
 });
 
-describe("orchestrator — receipts (§6.2)", () => {
+describe("orchestrator — receipts", () => {
   it("replays the recorded sequence for a repeated commandId", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -635,7 +635,7 @@ function consumed(host: TestHost, threadId: string) {
   return { emit, caughtUp, handledAll, loop };
 }
 
-describe("orchestrator — a card waiting on the user is never a stall (§3.1)", () => {
+describe("orchestrator — a card waiting on the user is never a stall", () => {
   beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
   afterEach(() => mock.timers.reset());
   const cancelRows = (host: TestHost): ThreadActivityItem[] =>
@@ -697,7 +697,7 @@ describe("orchestrator — a card waiting on the user is never a stall (§3.1)",
   });
 });
 
-describe("orchestrator — a quiet shell is live until its work ends, never swept by a turn (§3.1)", () => {
+describe("orchestrator — a quiet shell is live until its work ends, never swept by a turn", () => {
   const liveness = (host: TestHost, threadId: string) =>
     host.orchestrator.summary(threadId)?.backgroundLiveness ?? null;
   const shell = { payload: { taskId: "sh-1", taskType: "shell", description: "npm run dev" } };
@@ -759,7 +759,7 @@ describe("orchestrator — a quiet shell is live until its work ends, never swep
   });
 });
 
-describe("orchestrator — interrupt (§4.1, §6.2)", () => {
+describe("orchestrator — interrupt", () => {
   it("ends the thread's session-tool calls before the adapter is interrupted", async () => {
     const order: string[] = [];
     const host = createTestHost({ onTurnInterrupt: (threadId) => order.push(`tools:${threadId}`) });
@@ -898,7 +898,7 @@ describe("orchestrator — interrupt (§4.1, §6.2)", () => {
   });
 });
 
-describe("orchestrator — compaction (§3.4)", () => {
+describe("orchestrator — compaction", () => {
   it("refuses compaction while a turn is running", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -1055,7 +1055,7 @@ describe("orchestrator — compaction (§3.4)", () => {
   });
 });
 
-describe("orchestrator — session restart policy (§3.4)", () => {
+describe("orchestrator — session restart policy", () => {
   it("a runtime-mode change at an idle point restarts the session carrying the cursor", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -1326,7 +1326,7 @@ function sinkEvent<TType extends AppendableDomainEvent["type"]>(
 }
 
 /**
- * One turn, seeded the way a real thread gets it (§5.1): the user's message
+ * One turn, seeded the way a real thread gets it: the user's message
  * and the `/turn` command's pending row, the provider's id adopted by a
  * `running` session, the turn settled by `ready` — each through the sink, in
  * that order. `settle: false` leaves it running; `checkpointTurnCount` adds
@@ -1411,7 +1411,7 @@ async function headTurnCount(host: TestHost, threadId = "thread-1"): Promise<num
 /**
  * Yield to the event loop until `done()` holds: `consume` runs on the
  * adapter's stream, so there is no receipt to wait on. Bounded, and never a
- * timed sleep (§9).
+ * timed sleep.
  */
 async function until(done: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 100 && !done(); attempt += 1) {
@@ -1436,7 +1436,7 @@ function turnBoundary(
   } as unknown as RuntimeEvent;
 }
 
-describe("orchestrator — revert (§5.5)", () => {
+describe("orchestrator — revert", () => {
   it("resumes a stopped conversation from its binding before the first rewind after a restart", async () => {
     const first = createTestHost({ adapters: { codex: createScriptedAdapter({ id: "codex" }) } });
     const threadId = await first.createThread();
@@ -1725,7 +1725,7 @@ describe("orchestrator — revert (§5.5)", () => {
   });
 });
 
-describe("orchestrator — error state and session stop (§6.2)", () => {
+describe("orchestrator — error state and session stop", () => {
   const errorSession = (host: ReturnType<typeof createTestHost>, threadId: string) =>
     host.orchestrator.ingestionSink(threadId, [
       {
@@ -1904,7 +1904,7 @@ describe("orchestrator — error state and session stop (§6.2)", () => {
   });
 });
 
-describe("orchestrator — readiness gate (§3.1)", () => {
+describe("orchestrator — readiness gate", () => {
   it("queues commands until the gate opens and runs them in arrival order", async () => {
     const host = createTestHost({ openGate: false });
     const order: string[] = [];
@@ -1948,7 +1948,7 @@ describe("orchestrator — readiness gate (§3.1)", () => {
   });
 });
 
-describe("orchestrator — reads (§6.3)", () => {
+describe("orchestrator — reads", () => {
   it("forces a snapshot when the range contains the thread's creation", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -2011,7 +2011,7 @@ describe("orchestrator — reads (§6.3)", () => {
   });
 });
 
-describe("orchestrator — queue while the session is down (§3.4)", () => {
+describe("orchestrator — queue while the session is down", () => {
   it("persists the user message before any provider work, even when the start fails", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -2201,7 +2201,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
   });
 });
 
-describe("orchestrator — answering a question (§6.2)", () => {
+describe("orchestrator — answering a question", () => {
   it("answers a message-mode (Codex async) question as a steered message, never over RPC", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -2312,7 +2312,7 @@ describe("orchestrator — answering a question (§6.2)", () => {
 
     const call = host.adapter.calls.find((entry) => entry.kind === "respondToUserInput");
     const answers = (call?.detail as { answers: Record<string, string> }).answers;
-    // The same `Attached file: <name> (<absolute path>)` line a message-mode echo prints (§6.2).
+    // The same `Attached file: <name> (<absolute path>)` line a message-mode echo prints.
     assert.match(answers["Which branch?"] ?? "", /^main\n\nAttached file: notes\.md \(\/tmp\/notes\.md\)$/);
 
     // The question text is persisted so an answered card renders without the
@@ -2360,7 +2360,7 @@ describe("orchestrator — answering a question (§6.2)", () => {
   });
 });
 
-describe("orchestrator — the §6.4 summary fields", () => {
+describe("orchestrator — the summary fields", () => {
   it("reports pending approvals, questions and the latest turn", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -2384,7 +2384,7 @@ describe("orchestrator — the §6.4 summary fields", () => {
     const summary = host.orchestrator.summary(threadId);
     assert.equal(summary?.hasPendingApprovals, true);
     assert.equal(summary?.hasPendingUserInput, true);
-    // The ids and labels `agentChat.pending` needs (§6.4): a boolean says that
+    // The ids and labels `agentChat.pending` needs: a boolean says that
     // something is pending, not which.
     assert.deepEqual(summary?.pendingRequests.map(({ requestId, kind }) => ({ requestId, kind })), [
       { requestId: "req-1", kind: "approval" },
@@ -2412,12 +2412,12 @@ async function ingestDiff(host: TestHost, turnId: string): Promise<void> {
   await ingestion.drain();
 }
 
-describe("orchestrator — the ingestion hooks (§5.1, §5.4)", () => {
+describe("orchestrator — the ingestion hooks", () => {
   it("the client's first-message seed writes the title without marking it manual", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
 
-    // §7.7: the client seeds every thread's title from its first message
+    // the client seeds every thread's title from its first message
     // through this same route. Treating that as a rename marked EVERY real
     // thread manually-renamed, so a provider's generated name could never land.
     await host.orchestrator.updateThread(threadId, { title: "fix the login bug", seed: true });
@@ -2504,7 +2504,7 @@ describe("orchestrator — the ingestion hooks (§5.1, §5.4)", () => {
   });
 });
 
-describe("orchestrator — the §6.1 launch config (§3.1)", () => {
+describe("orchestrator — the launch config", () => {
   it("persists the launcher env at create and hands it back for the child's env", async () => {
     const host = createTestHost();
     const threadId = await host.createThread({
@@ -2542,7 +2542,7 @@ describe("orchestrator — the §6.1 launch config (§3.1)", () => {
       launchEnv: { OPENCODE_CONFIG_CONTENT: '{"provider":{}}' }
     });
 
-    // The server is per PROJECT and belongs to no single thread (§3.2).
+    // The server is per PROJECT and belongs to no single thread.
     assert.deepEqual(host.orchestrator.launchConfigForCwd("/work/project")?.launchEnv, {
       OPENCODE_CONFIG_CONTENT: '{"provider":{}}'
     });
@@ -2690,10 +2690,10 @@ describe("orchestrator — runtime events", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Thread index and lazy boot (design 2026-09-23)
+// Thread index and lazy boot
 // ---------------------------------------------------------------------------
 
-describe("fold-ops — the chunked fold (design 2026-09-23, invariant 7)", () => {
+describe("fold-ops — the chunked fold", () => {
 
   it("a long cold fold yields to the event loop and retains the final activity", async () => {
     const host = createTestHost();
@@ -2776,7 +2776,7 @@ async function threadWithHistory(): Promise<TestHost> {
   return host;
 }
 
-describe("orchestrator — the fold snapshot (design 2026-09-23, A2)", () => {
+describe("orchestrator — the fold snapshot", () => {
   it("restores events appended after a valid snapshot", async () => {
     const first = await threadWithHistory();
     await first.stop();
@@ -2905,8 +2905,8 @@ async function walkHistory(
  * appended, no activity on two pages, and no message on two pages. A page may
  * repeat only the window's OLDEST activities, only at the newest page's newest
  * end, and at most a slack's worth: under batch retention the window holds up
- * to `ACTIVITY_RETENTION_SLACK` rows past its positional boundary between trims
- * (design 2026-09-23 fold performance), and the client renders such a row once.
+ * to `ACTIVITY_RETENTION_SLACK` rows past its positional boundary between trims,
+ * and the client renders such a row once.
  */
 function assertLossless(
   host: TestHost,
@@ -2945,7 +2945,7 @@ function assertLossless(
  * Every page names the row it ends at: the first page the window's first row
  * (the newest `ACTIVITY_RETENTION_LIMIT` parent rows' oldest), every older
  * page the first row of the page above it — what the client needs to keep the
- * timeline in log order (design 2026-09-23 fold performance, "Client").
+ * timeline in log order.
  */
 function assertPageEnds(window: readonly ThreadItem[], pages: readonly ThreadHistoryPage[]): void {
   const parentRows = window.filter((item) => item.kind === "activity" && item.agentId === undefined);
@@ -2974,7 +2974,7 @@ async function indexedHost(t: TestContext) {
   return { host, index };
 }
 
-describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
+describe("orchestrator — the thread index", () => {
 
   it("an index that throws never fails the command whose events landed", async (t) => {
     const { index, host } = await indexedHost(t);
@@ -3004,9 +3004,9 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
     const { index, host } = await indexedHost(t);
     const threadId = await host.createThread();
     await seedTurn(host, "f-1");
-    // Batch retention (design 2026-09-23 fold performance) lets the window grow
-    // past its limit before the first trim. As long as every row is still
-    // there, there is nothing older to offer, however many rows it holds.
+    // Batch retention lets the window grow past its limit before the first
+    // trim. As long as every row is still there, there is nothing older to
+    // offer, however many rows it holds.
     const nothingOlder = {
       indexed: true,
       hasOlder: false,
@@ -3516,10 +3516,10 @@ describe("orchestrator — the thread index (design 2026-09-23, C)", () => {
     await host.stop();
   });});
 
-describe("orchestrator — attachment delivery (§4.1, §6.3)", () => {
+describe("orchestrator — attachment delivery", () => {
   /**
    * Real files, because the turn effect stats every attachment before it
-   * sends (§6.3). The fake store maps an id straight to its `sourcePath`, so
+   * sends. The fake store maps an id straight to its `sourcePath`, so
    * `<dir>/<name>` is also the path `resolveAttachment` answers (and a
    * message-mode echo names).
    */
@@ -3715,7 +3715,7 @@ describe("orchestrator — attachment delivery (§4.1, §6.3)", () => {
   });
 });
 
-describe("orchestrator — the box turn-start hook (boxes spec 2026-10-19 §8.3)", () => {
+describe("orchestrator — the box turn-start hook", () => {
   it("is told of every live turn start with the thread's launch, never of a replayed one", async () => {
     const started: Array<{ threadId: string; launch: unknown }> = [];
     const host = createTestHost({ onTurnStarted: (input) => void started.push(input) });
@@ -4228,7 +4228,7 @@ describe("orchestrator — on-demand agent rows", () => {
     await host.orchestrator.ingestionSink(threadId, [
       row("a-launch", "task.started", { taskId: "a", agentKind: "agent" }),
       row("b-launch", "task.started", { taskId: "b", agentKind: "agent" }),
-      // Persisted whole, slimmed on the way to the wire (§5.6).
+      // Persisted whole, slimmed on the way to the wire.
       row("a1-done", "tool.completed", { toolUseId: "a1", output: "x".repeat(200_000) }, "a"),
       row("b1-start", "tool.started", { toolUseId: "b1" }, "b"),
       row("a-end", "task.completed", { taskId: "a", agentKind: "agent", status: "completed" })

@@ -93,7 +93,7 @@ fn item(item_type: &str, detail: &str, item_id: &str) -> Rc<RuntimeEvent> {
     historical("item.completed", json!({ "itemType": item_type, "status": "completed", "detail": detail }), Some("turn-1"), Some(item_id))
 }
 
-// E6: a replayed row never looks live
+// a replayed row never looks live
 
 /// "a historical turn settles WITHOUT touching session status"
 #[rt::test]
@@ -234,7 +234,7 @@ async fn replaying_the_same_transcript_twice_rewrites_the_rows() {
     assert_eq!(messages(&[first, second].concat()).len(), 1);
 }
 
-// E6: a LIVE user_message is never a row
+// a LIVE user_message is never a row
 
 /// "the provider echoing the prompt does not duplicate what /turn appended"
 #[rt::test]

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/auth-status.test.ts
 //!
-//! One rule, four adapters: **`unknown` is not `unauthenticated`** (spec §7.7).
+//! One rule, four adapters: **`unknown` is not `unauthenticated`**.
 //!
 //! T3's Claude driver emits `auth: {status:"unknown"}` on every failure and ambiguity path (disabled, version probe failed, timed out,
 //! capabilities missing, no credentials found, pending) and `"authenticated"` only when the initialization result positively yields

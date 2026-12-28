@@ -1,5 +1,5 @@
 /**
- * The plugin's settings (spec §6, §11.2, §11.3): provider credentials and their offers, the
+ * The plugin's settings: provider credentials and their offers, the
  * "Runs on" kinds, the connection route boxes dial, and the Blacksmith
  * macOS setup. Secret values go into box-secrets.json and never come back out: responses carry a
  * `keyHint` (last four characters) at most.
@@ -390,7 +390,7 @@ export class BoxSettings implements BoxConnectivity {
   /**
    * A provider's offers for a kind, cached {@link OFFERS_TTL_MS} (a failed fetch is not cached).
    * `machineAllowed` (an agent's request): only the owner's machines it may use are offered
-   * (tailnet machines spec §4.1: a Hidden machine, or one with Commands and SSH off, is unknown to it).
+   * (a Hidden machine, or one with Commands and SSH off, is unknown to it).
    */
   async offers(id: string, kind: unknown, machineAllowed?: (boxId: string) => boolean): Promise<BoxOffersResponse> {
     const adapter = this.adapter(id);
@@ -766,7 +766,7 @@ export class BoxSettings implements BoxConnectivity {
   // ---- Blacksmith ---------------------------------------------------------------------------------
 
   /**
-   * Start the Blacksmith device-cache workflow (Devices phase 2 §2 goal 6): builds and saves the
+   * Start the Blacksmith device-cache workflow: builds and saves the
    * device caches of `request.os` that are missing. Resolves the run id for {@link deviceCacheWarmStatus}.
    */
   async dispatchDeviceCacheWarm(request: DeviceCacheWarmRequest): Promise<DeviceCacheWarmRun> {

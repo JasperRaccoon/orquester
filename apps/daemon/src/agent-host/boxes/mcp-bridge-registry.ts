@@ -1,6 +1,6 @@
 /**
- * Box MCP bridge — the per-box registry of bridged servers (spec 2026-10-19
- * §8.4), shared by its two halves:
+ * Box MCP bridge — the per-box registry of bridged servers,
+ * shared by its two halves:
  *
  * - the AGENT HOST writes one entry per bridged server at a box launch: the
  *   server's real definition — command, args, cwd, env, or a URL and headers —

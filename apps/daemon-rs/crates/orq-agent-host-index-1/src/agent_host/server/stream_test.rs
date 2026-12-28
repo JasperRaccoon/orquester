@@ -229,7 +229,7 @@ fn snapshot_frame(thread: ThreadSnapshotPayload) -> AgentChatStreamFrame {
     AgentChatStreamFrame::Snapshot { thread: Rc::new(thread) }
 }
 
-// thread stream — the live tail is attached before the read (§6.3)
+// thread stream — the live tail is attached before the read
 
 /// loses no event published while the read is in flight, and duplicates none
 #[rt::test(paused)]
@@ -257,7 +257,7 @@ async fn loses_no_event_published_while_the_read_is_in_flight_and_duplicates_non
     // seq 4 is already inside the snapshot (seq 5) and is dropped; seq 6 is not.
     let [_, between @ .., last] = frames.as_slice() else { panic!("no frames") };
     assert_eq!(between.iter().map(seq_of).collect::<Vec<_>>(), [6]);
-    // A restarted host is not a reconnect (§8).
+    // A restarted host is not a reconnect.
     assert_eq!(*last, AgentChatStreamFrame::Synchronized { host_instance_id: "host-1".into(), stream_id: None });
     rig.close();
 }

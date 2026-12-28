@@ -11,7 +11,7 @@ export interface TranscriptEntry { turn: number | null; turnId: string | null; k
   attachments?: { name: string; type: string }[]; tool?: { type: string; title: string; status: string; command?: string; detail?: string; changedFiles?: string[] };
   /**
    * On a tool row only: where more of the call's output is read, by read_tool_output as `itemId`. The id of the latest
-   * of the call's rows whose payload the read cut (`payload.truncated`, §5.6) and the host stores whole — its completion
+   * of the call's rows whose payload the read cut (`payload.truncated`) and the host stores whole — its completion
    * or a denial, the row the GUI's "Load full output" reads; else, for a command that streamed output (`tool.output`
    * rows of `command_output`, which only the host can join whole), its latest command row, or — for an entry built from
    * its chunks alone, in a drill-in — its latest chunk. Absent when the snapshot shows neither.
@@ -87,17 +87,17 @@ const TOOL_KINDS = new Set(["tool.started", "tool.updated", "tool.completed", "t
 const SKIPPED_ACTIVITY = new Set(["tool.progress", "turn.proposed.delta", "turn.plan.updated", "hook.started", "hook.progress", "context-window.updated", "checkpoint.captured", "background.requested", "task-stop.requested", "task.progress", "task.updated"]);
 /**
  * A line of its own in the GUI's timeline, read as its summary: an `info` entry. An account or profile switch, a model reroute —
- * and every goal row the GUI shows (goals §8.4; `isHiddenGoalRow` is the one it does not): the provider's goal updates,
+ * and every goal row the GUI shows (`isHiddenGoalRow` is the one it does not): the provider's goal updates,
  * set to cleared, and a host `/goal`'s answer. One with the error tone — a goal that can't be met, a `/goal` command
  * that failed — is an error row first, as the GUI draws it.
  */
 const INFO_ACTIVITY = new Set(["session.identity-changed", "session.profile-changed", "model.rerouted", GOAL_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND]);
 
 /**
- * The goal row the GUI never shows, whatever else it shows (goals §8.4): a `progress` tick, the goal's heartbeat —
+ * The goal row the GUI never shows, whatever else it shows: a `progress` tick, the goal's heartbeat —
  * written under one stable id per thread (`goal-progress:<threadId>`) and replaced in place, it is the goal's latest
  * state, not the conversation. Hidden only when its payload parses, as in the GUI: a goal row it cannot read is its
- * generic row there, summary and all (goals §9), and an `info` entry here.
+ * generic row there, summary and all, and an `info` entry here.
  */
 function isHiddenGoalRow(a: ThreadActivityItem): boolean {
   if (a.activityKind !== GOAL_ACTIVITY_KIND) return false;
@@ -619,11 +619,11 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
         const detail = p.itemType !== "command_execution" ? str(p.detail) : a.activityKind === "tool.started" ? undefined : commandDisplayDetail(p);
         if (detail) t.detail = detail;
         if (Array.isArray(p.changedFiles)) t.changedFiles = p.changedFiles.filter((f): f is string => typeof f === "string");
-        // Where the whole of what the read cut lives (`truncated`, the slimmer's promise, §5.6): the latest cut row of
+        // Where the whole of what the read cut lives (`truncated`, the slimmer's promise): the latest cut row of
         // those the host stores whole — the completion or a denial, the row the GUI's "Load full output" reads. Never
         // the start, where the read cut the call's input and no output, nor an update: ingestion stores a `tool.updated`
         // already cut, so its item holds nothing its row does not (the GUI's item read on a running call that streamed
-        // nothing reads that same preview back; one that streamed reads the call's join, GUI spec §6.3). The denial
+        // nothing reads that same preview back; one that streamed reads the call's join). The denial
         // half is forward-compatible: a denial carries no `data` today and is never cut on the wire, so it names no id
         // until one carries more than the read can show.
         if (p.truncated === true && (a.activityKind === "tool.completed" || a.activityKind === "tool.denied")) e.outputItemId = a.id;
@@ -722,7 +722,7 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
     // The roster folds these same rows (a resume reopens, "stopped" is "interrupted", a dead session
     // interrupts) and is what the GUI resolves a spawn row from, so it wins whenever it has the task.
     for (const [id, e] of tasks) { const row = roster.get(id); if (row) e.subagent = rosterView(row, grouped.progress); }
-    // Per-turn file changes from the checkpoints (§7.6 "changes").
+    // Per-turn file changes from the checkpoints.
     if (!opts.agentId) {
       for (const cp of snap.checkpoints) {
         if (!cp.turnId || !selected.has(cp.turnId) || !cp.files.length) continue;
@@ -760,7 +760,7 @@ export function transcriptEntries(snap: ThreadSnapshotPayload, opts: TranscriptO
   const agentBytes = contentBytes(sizedAgents.reduce((sum, a) => sum + a.bytes, 0), sizedAgents.length);
   const wholeHint = unavailable ? HINT_FIELD_BYTES + said : 0;
   if (frame(coveredOf(entries), start - 1, false, false) + entryBytes + agentBytes + wholeHint <= opts.maxChars) return result(entries, agents, false, false);
-  // Over it (§7.6 and its fix-round rulings), in the widest frame — `coveredTurns` and `olderTurns` at their most digits,
+  // Over it (the full-preview cap), in the widest frame — `coveredTurns` and `olderTurns` at their most digits,
   // as neither is known before the shed: the subagent list takes what the entries do not need and never less than
   // ROSTER_SHARE of the room when it needs it; the entries get exactly what it leaves.
   const widest: [number, number] | null = turnCount > 0 ? [turnCount, turnCount] : null;

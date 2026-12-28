@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/agent-tools/executor-port.test.ts: the production wiring of approvals (unified MCP design 2026-10-15 §3.3, §7, §9.3), end
+//! Port of apps/daemon/src/agent-tools/executor-port.test.ts: the production wiring of approvals, end
 //! to end. The catalog executor reaches the REAL `AgentToolsApprovalPort` through `connect_executor` (what the daemon calls), the card opens in the
 //! real registry, a person answers it there, and the call runs, is refused, or is covered by the grant the answer made. Event-driven (the registry's
 //! `opened` publish), no sleeps.
@@ -27,7 +27,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use zod::{ZodRawShape, z};
 
-/// What the caller is after the card (§13's re-gate).
+/// What the caller is after the card (re-gate).
 type Refresh = fn(ThreadCaller) -> ThreadCaller;
 
 struct Rig {
@@ -274,7 +274,7 @@ fn structured(result: &CallToolResult) -> Value {
 fn error_code(result: &CallToolResult) -> Value {
     structured(result)["code"].clone()
 }
-/// The tool row's `toolApproval` reference the executor attaches (spec §7.3).
+/// The tool row's `toolApproval` reference the executor attaches.
 fn reference(result: &CallToolResult) -> Value {
     structured(result)["toolApproval"].clone()
 }
@@ -302,7 +302,7 @@ async fn an_admin_call_opens_a_card() {
     let result = pending.await;
     assert_ok(&result);
     assert_eq!(payload(&result), json!({ "opened": true }));
-    // The row's reference: the card, its outcome; no arguments (spec §7.3).
+    // The row's reference: the card, its outcome; no arguments.
     let expected = json!({ "approvalId": id, "kind": "admin", "family": "desktops", "title": card.title, "outcome": "approved" });
     assert_eq!(reference(&result), expected);
     let last = json::stringify(result.content.last().unwrap());

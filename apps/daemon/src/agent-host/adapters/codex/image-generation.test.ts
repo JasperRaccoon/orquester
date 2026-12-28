@@ -1,5 +1,5 @@
 /**
- * Codex adapter — Codex's own image tool (design 2026-11-10 §9.4), against
+ * Codex adapter — Codex's own image tool, against
  * the scripted mock peer: a completed `imageGeneration` item's picture is
  * stored as a thread attachment and its row carries only the reference; a
  * failed item is a failed row that says why.

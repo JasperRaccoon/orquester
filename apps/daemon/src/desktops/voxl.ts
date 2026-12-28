@@ -16,7 +16,7 @@ import {
 import { sessionPath } from "../tmux.ts";
 import { resolveTool } from "./host-status.ts";
 
-// voxl as a desktop's optional H.264 video backend (spec 2026-11-10 §5): the pure builders for its
+// voxl as a desktop's optional H.264 video backend: the pure builders for its
 // command line, its environment file and its log, the relay's filter for what a viewer sends it,
 // and how the daemon finds the binary and talks to it (port, /healthz). The process lifecycle is
 // `voxl-streams.ts`.
@@ -259,7 +259,7 @@ export function voxlVersionOf(bin: string, timeoutMs = VERSION_TIMEOUT_MS): Prom
 }
 
 /**
- * This host's voxl (R4.7): resolved on every call (installing it lights it up without a restart),
+ * This host's voxl: resolved on every call (installing it lights it up without a restart),
  * `--version` run once per path and modification time. Optional: it never makes desktops unavailable.
  */
 export class VoxlProbe {

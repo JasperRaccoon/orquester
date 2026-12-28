@@ -1,5 +1,5 @@
 /**
- * Agent SSH Phase 1 (spec 2026-11-22 §4.3): the lines Orquester adds to a box work user's
+ * Agent SSH Phase 1: the lines Orquester adds to a box work user's
  * `~/.ssh/authorized_keys`, found again by their tag comment (`agentSshKeyComment`). Pure text
  * functions: every line that is not ours, comments and blank lines included, is kept byte for byte.
  */

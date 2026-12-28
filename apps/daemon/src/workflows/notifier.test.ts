@@ -1,4 +1,4 @@
-// The gate push (spec 2026-11-10 §6.4): one per person phase, deep-linking to the run and gate;
+// The gate push: one per person phase, deep-linking to the run and gate;
 // none for a test run's gate.
 
 import assert from "node:assert/strict";

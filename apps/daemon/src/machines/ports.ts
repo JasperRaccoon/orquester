@@ -1,8 +1,8 @@
 /**
- * The seams between the machines registry and the features that act on machines (spec
- * 2026-11-22-tailnet-machines-and-agent-ssh-design.md). The registry (`machines/`) owns policy and
- * summaries; pairing, agent SSH and Wake-on-LAN implement these ports and are wired in at startup,
- * and boxes and devices read {@link MachineAccessPort} to enforce visibility and capabilities.
+ * The seams between the machines registry and the features that act on machines.
+ * The registry (`machines/`) owns policy and summaries; pairing, agent SSH and Wake-on-LAN
+ * implement these ports and are wired in at startup, and boxes and devices read
+ * {@link MachineAccessPort} to enforce visibility and capabilities.
  */
 import type {
   MachineCapabilities,

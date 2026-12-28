@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/state.ts
 //!
-//! Agent host: the per-thread OpenCode session state and its pure helpers (spec §4.5 OpenCode).
+//! Agent host: the per-thread OpenCode session state and its pure helpers.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/OpenCodeAdapter.ts` (`OpenCodeSessionContext`,
 //! `mergeOpenCodeAssistantText`, `accumulateOpenCodeStepUsage`, `takeOpenCodeTurnTokenUsage`).
@@ -292,7 +292,7 @@ fn add(sum: &mut i64, count: i64) {
     *sum = sum.saturating_add(count);
 }
 
-/// `input + cache.read + cache.write` into input, `output + reasoning` into output (§4.5). `false` when this part was counted
+/// `input + cache.read + cache.write` into input, `output + reasoning` into output. `false` when this part was counted
 /// already.
 pub fn accumulate_step_usage(accumulator: &mut OpenCodeTurnTokenUsageAccumulator, part: &OpenCodeStepUsage, cost_usd: Option<f64>) -> bool {
     if !accumulator.part_ids.insert(part.id.clone()) {
@@ -310,7 +310,7 @@ pub fn accumulate_step_usage(accumulator: &mut OpenCodeTurnTokenUsageAccumulator
     true
 }
 
-/// One step's own total: the size of the context that model call carried, and therefore the context meter's numerator (§7.6).
+/// One step's own total: the size of the context that model call carried, and therefore the context meter's numerator.
 ///
 /// `tokens.total` is present on every step in 1.18.5 (fixtures README observation 23) and equals the parts summed; the sum is the
 /// guard for a future step that omits it.
@@ -322,7 +322,7 @@ pub fn step_total_tokens(tokens: &OpenCodeTokens) -> i64 {
 }
 
 /// Takes the turn's accumulator out of the state. Settles `complete` only when the turn completed *and* every step resolved;
-/// otherwise `partial`, or `unavailable` when no part carried tokens (§4.5).
+/// otherwise `partial`, or `unavailable` when no part carried tokens.
 pub fn take_turn_token_usage(state: &mut OpenCodeSessionState, complete: bool) -> TurnTokenUsage {
     let usage = state.turn_token_usage.take();
     let Some(usage) = usage.as_ref().filter(|usage| !usage.part_ids.is_empty()) else {
@@ -342,7 +342,7 @@ pub fn take_turn_token_usage(state: &mut OpenCodeSessionState, complete: bool) -
     turn
 }
 
-// --- Completion machines (§4.5 "Turn completion is three machines, not a flag") ---
+// --- Completion machines ---
 
 /// An idle seen around a prompt's admission.
 #[derive(Clone, Debug, PartialEq)]
@@ -385,7 +385,7 @@ pub struct OpenCodeIdleReconciliation {
     pub cancelled: bool,
 }
 
-// --- Subagents (§7.6 roster) ---
+// --- Subagents (roster) ---
 
 /// [`OpenCodeChildAgent::survival_check`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,7 +422,7 @@ pub struct OpenCodeChildAgent {
     /// Set when this child was itself launched from another child.
     pub parent_agent_id: Option<String>,
     /// What the launching `task` part asked the CURRENT run to do (its `input.prompt`, verbatim, on its `running` frame and later),
-    /// held until the run's start carries it, once (`emitTaskStarted`): the top of the agent's drill-in (§7.6). A run that started
+    /// held until the run's start carries it, once (`emitTaskStarted`): the top of the agent's drill-in. A run that started
     /// before any part named it (`opencode-child:<session id>`) carries none, since a start row is never rewritten. Cleared by a
     /// relaunch, whose own part gives its own.
     pub prompt: Option<String>,
@@ -601,9 +601,9 @@ pub struct OpenCodeSessionState {
     pub turn_token_usage: Option<OpenCodeTurnTokenUsageAccumulator>,
 
     /// The thread model's `limit.context` from the server's provider catalogue. `None` for a model the catalogue does not describe,
-    /// in which case the meter degrades to a bare count rather than inventing a denominator (§7.6).
+    /// in which case the meter degrades to a bare count rather than inventing a denominator.
     pub context_max_tokens: Option<i64>,
-    /// Every owned `step-finish` total, summed across the thread: §7.6's "total processed". Deliberately NOT reset with the per-turn
+    /// Every owned `step-finish` total, summed across the thread: "total processed". Deliberately NOT reset with the per-turn
     /// accumulator, and never fed by a child session's steps: those are a different session's spend.
     pub processed_tokens: i64,
 

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/leftover-work.ts
 //!
-//! Agent host: what a dead process left running, and the rows that close it (spec §3.1 "a running state never outlives its process", §3.3).
+//! Agent host: what a dead process left running, and the rows that close it.
 //!
 //! An adapter settles its own work when its session ends cleanly. A host that is killed (a crash, an OOM, a deploy's hard stop) runs none
 //! of that, and the log keeps the requests, calls and tasks that process owned open for good. So the orchestrator appends, on a thread's
@@ -230,7 +230,7 @@ fn is_truncated(payload: &Value) -> bool {
 }
 
 /// The data a call's closer carries, and whether it is marked cut: the latest lifecycle row's, else the opening row's. Ingestion stores a
-/// `tool.updated` already slimmed (§5.6, `truncated`), and what that cut means depends on what the data holds. An identity only (Claude's
+/// `tool.updated` already slimmed (`truncated`), and what that cut means depends on what the data holds. An identity only (Claude's
 /// `{command, toolName}`) holds nothing more anywhere: it rides unmarked. An OUTPUT cut to its preview must not pass for the whole output, so
 /// the opening row's whole data rides instead, unmarked, and only when no row holds whole data does the cut copy ride, with its `truncated`.
 fn closer_data<'a>(latest: &'a Value, opening: &'a Value) -> (Option<&'a Value>, bool) {

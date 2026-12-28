@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/fork.ts
 //!
-//! OpenCode adapter: forking a conversation into ANOTHER thread (thread lineage, spec 2026-10-14 §6).
+//! OpenCode adapter: forking a conversation into ANOTHER thread.
 //!
 //! Native: `POST /session/:id/fork {messageID?, directory}` copies the source session's messages BEFORE `messageID` (all of them without one)
 //! into a new session, re-minting every message id (fixtures README observation 17): the call a rewind already makes (`session.rs`

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/flow.ts
 //!
-//! The flow blocks: IF, Switch, Merge, Stop, and the triggers (spec §3.2, §4). They read the run context and choose a handle; a
+//! The flow blocks: IF, Switch, Merge, Stop, and the triggers. They read the run context and choose a handle; a
 //! `matches` rule runs in a worker (`regex_worker.rs`).
 use async_trait::async_trait;
 use super::regex_worker::shared_regex_matcher;
@@ -20,7 +20,7 @@ fn written(template: &Option<String>) -> Option<&str> {
     template.as_deref().filter(|text| !str16::trim(text).is_empty())
 }
 
-/// `createTriggerExecutors`'s objects: a trigger's output is the event that fired the run (§6).
+/// `createTriggerExecutors`'s objects: a trigger's output is the event that fired the run.
 struct TriggerExecutor(WorkflowNodeType);
 
 #[async_trait(?Send)]

@@ -548,7 +548,7 @@ async fn a_revived_shell_counts_on_its_own_once_the_subagent_ends() {
     assert_eq!(s.agent(SHELL)["status"], "interrupted", "the roster keeps the end the adapter wrote, never reopened");
 }
 
-// A resumed conversation's history through ingestion and the fold (E6)
+// A resumed conversation's history through ingestion and the fold
 
 /// "a session/load replay projects to the conversation: its messages, and one completed row per call"
 #[rt::test(paused)]

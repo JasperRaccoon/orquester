@@ -1,5 +1,5 @@
 /**
- * `git diff --numstat -z` → the turn's changed-file list (spec §5.4).
+ * `git diff --numstat -z` → the turn's changed-file list.
  *
  * Ported from T3 Code (MIT): apps/server/src/checkpointing/Diffs.ts
  */

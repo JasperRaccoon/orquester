@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/knowledge.test.ts
 //!
-//! The knowledge tools (Knowledge Graph plugin spec, "Agent tools", "Citations"), through the executor: inputs mirror the contract's limits, every request
+//! The knowledge tools, through the executor: inputs mirror the contract's limits, every request
 //! names the calling session, results are compact text with collections by name and each entry's citation, and the daemon's refusals (plugin off, not a
-//! worker, an invalid worker answer) come back as clean tool errors. The retrieval spec's additions (filters, examples, paging, match explanations, body
+//! worker, an invalid worker answer) come back as clean tool errors. The hybrid retrieval additions (filters, examples, paging, match explanations, body
 //! windows, similar entries and duplicates) render when the daemon sends them and are left out when an older one does not; so do the phase 2 ones
 //! (insights, disagreements, novelty, clusters, merged and similar concepts).
 use crate::knowledge::linking::inbox_pages_test::text_of;
@@ -991,7 +991,7 @@ async fn get_bounds_a_concepts_text_fields() {
     has_all(&out, ["tactic-x", "word word", "alias 0", "…"]);
 }
 
-// Retrieval (spec 2026-10-27-knowledge-retrieval-phase0-1-design.md, "Agent tools (A1)")
+// Retrieval
 
 fn empty_search() -> Value {
     json!({ "hits": [], "searched": ["kc_seo0000000"], "total": 0, "nextCursor": null })
@@ -1287,7 +1287,7 @@ async fn save_names_possible_duplicates() {
     assert_eq!(out.matches("possible duplicate").count(), 2, "only where the daemon named one");
 }
 
-// Phase 2 (docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md, "Agent tools")
+// Phase 2
 
 const G: &str = "ke_gggggggggggg";
 const H: &str = "ke_hhhhhhhhhhhh";

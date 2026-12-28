@@ -1,5 +1,5 @@
 /**
- * Claude adapter — the resume cursor (spec §4.1).
+ * Claude adapter — the resume cursor.
  *
  * `resumeCursor` is `unknown` by contract: this adapter owns its shape and it
  * is the only thing persisted for resume. **A cursor that fails its own shape
@@ -24,7 +24,7 @@
  */
 
 /**
- * The same shape rule the host's §6.1 create-time resume
+ * The same shape rule the host's create-time resume
  * (`orchestration/resume.ts`) and the terminal launch path (`resumeLaunchArgs`
  * in `apps/daemon/src/sessions.ts`) apply: the leading character excludes `-`,
  * so an id can never arrive as a flag, and no `..` segment survives.
@@ -32,7 +32,7 @@
  * It is deliberately **not** a uuid check. Claude's own session ids are uuids
  * today, but the cursor also arrives in the minimal `{threadId, resume}` form
  * the resume picker builds, and a uuid-only rule would silently degrade a
- * perfectly good resume into a fresh session — the one outcome §6.1 exists to
+ * perfectly good resume into a fresh session — the one outcome a resume must
  * prevent.
  */
 const RESUME_ID_PATTERN = /^[\w.][\w.\-/]*$/;
@@ -85,7 +85,7 @@ export interface ClaudeResumeCursor {
  * `undefined`, which the caller reads as "start a fresh session".
  *
  * Both the **full** cursor this adapter writes and the **minimal**
- * `{threadId, resume}` form the host builds for a create-time resume (§6.1,
+ * `{threadId, resume}` form the host builds for a create-time resume (by
  * `orchestration/resumeCursorFor`) are accepted: every field beyond `resume`
  * is optional and the adapter refreshes them itself on the first turn.
  */
@@ -94,7 +94,7 @@ export function readClaudeResumeCursor(
   /**
    * The thread this cursor is about to be used for. A cursor that names a
    * DIFFERENT thread is rejected: "one live session per thread, a resume cursor
-   * must never be advanced by two processes" (§3.1) depends on it, and the
+   * must never be advanced by two processes"depends on it, and the
    * field's whole purpose is to catch a cursor copied onto the wrong thread.
    * Optional so a caller that is only validating a shape need not have one.
    */

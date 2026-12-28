@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/session-tools/forwarder.ts
 //!
 //! The forwarder: one session-tool call, sent to the daemon's socket-only route (`daemon_routes_for_host::SESSION_TOOL_CALL`) and
-//! answered with the `CallToolResult` the daemon's handler built (design §1.1).
+//! answered with the `CallToolResult` the daemon's handler built.
 //!
 //! It never fails and never hangs on a dead daemon: a socket that refuses or vanishes (a deploy restarting the daemon) is the
 //! agent-facing error result "Orquester is restarting; retry in a few seconds.". Cancelling the call (`signal`) drops the
@@ -182,7 +182,7 @@ pub fn create_daemon_forwarder(options: DaemonForwarderOptions) -> ForwardSessio
     Rc::new(move |call, signal| Box::pin(forward(&options, &call, signal)))
 }
 
-// --- The manifest (unified MCP design 2026-10-15 §9.4) ---
+// --- The manifest ---
 
 /// What the daemon said about a thread's manifest.
 #[derive(Clone, Debug, PartialEq)]

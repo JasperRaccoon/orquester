@@ -1,4 +1,4 @@
-// Automated workflows — the Web Push for a finished run (spec §5.11), per `settings.notify`: on
+// Automated workflows — the Web Push for a finished run, per `settings.notify`: on
 // failure by default, on success when asked. Debounced per workflow and kind, so a schedule failing
 // every minute pushes once a window. The toast and the Attention Center entry are client-side,
 // driven by `workflowRun.finished`.
@@ -17,7 +17,7 @@ export interface WorkflowPushPayload {
 }
 
 /**
- * A gate waiting for the person (spec 2026-11-10 §6.4): the push deep-links to the run with the gate
+ * A gate waiting for the person: the push deep-links to the run with the gate
  * selected. `workflowId`/`runId` are the gate's own run (a sub-workflow's child run for a gate inside
  * one); `rootRunId` names the top-level run then.
  */

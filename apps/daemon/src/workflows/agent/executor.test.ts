@@ -294,7 +294,7 @@ test("a stored chain naming an agent this host does not offer (a removed launche
   assert.ok(fc.live().selection!.skipped.some((s) => s.agent === "claudex" && s.why === "catalog"));
 });
 
-test("Agent Profiles §5.5: a block's profileId rides the create as an unattended launch", async () => {
+test("a block's profileId rides the create as an unattended launch", async () => {
   const sc = new Scenario({ accounts: CLAUDE });
   const out = outputOf((await sc.run(testWorkflow([agentNode("n1", { profileId: "prof-1" })]), "n1")).result);
   assert.equal(out.text, "Done.");
@@ -303,7 +303,7 @@ test("Agent Profiles §5.5: a block's profileId rides the create as an unattende
   assert.equal(body.chat.unattended, true);
 });
 
-test("Agent Profiles §5.5: a missing profile fails the run at once with a clear error — no other account or agent is tried, never Global", async () => {
+test("a missing profile fails the run at once with a clear error — no other account or agent is tried, never Global", async () => {
   const sc = new Scenario({ accounts: CLAUDE });
   sc.host.profileRefusal = () => ({ code: "PROFILE_NOT_FOUND", message: 'No Agent Profile "prof-gone".' });
   const { result } = await sc.run(testWorkflow([agentNode("n1", { profileId: "prof-gone" })]), "n1");
@@ -317,7 +317,7 @@ test("Agent Profiles §5.5: a missing profile fails the run at once with a clear
   assert.equal(sc.host.sessions.size, 0);
 });
 
-test("Agent Profiles §5.5: a profile that failed to prepare fails the run with the preparation's reason", async () => {
+test("a profile that failed to prepare fails the run with the preparation's reason", async () => {
   const sc = new Scenario({ accounts: CLAUDE });
   sc.host.profileRefusal = () => ({ code: "PROFILE_NOT_READY", message: "The MCP server \"slack\" has no command." });
   const { result } = await sc.run(testWorkflow([agentNode("n1", { profileId: "prof-1" })]), "n1");

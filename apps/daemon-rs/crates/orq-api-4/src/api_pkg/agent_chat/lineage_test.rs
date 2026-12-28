@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/lineage.test.ts
 //!
-//! Thread lineage (spec 2026-10-14 §6): the tolerant read, the fold's head, the snapshot round trip (old logs without lineage still
+//! Thread lineage: the tolerant read, the fold's head, the snapshot round trip (old logs without lineage still
 //! load), and the merge-back message both ways. Here and not beside `lineage.rs`: the round trip needs this crate's snapshot.
 use super::fold_snapshot::{deserialize_fold_state, serialize_fold_state};
 use orq_api_agent_chat_4::api_pkg::agent_chat::lineage::{
@@ -165,7 +165,7 @@ fn titles_a_fork_after_its_parent_once() {
     assert_eq!(fork_title("  "), "Chat (fork)");
 }
 
-// opened chats and agent-created children (unified MCP design 2026-10-15 §4.1, §13 c)
+// opened chats and agent-created children
 
 /// reads `opened` and `agentCreated: true`; any other agentCreated value is dropped on its own
 #[test]

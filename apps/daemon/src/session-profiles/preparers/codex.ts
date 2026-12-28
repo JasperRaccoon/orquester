@@ -1,15 +1,15 @@
 /**
- * Agent Profiles — Codex's preparer (spec §6.0, §6.2): one prepared `CODEX_HOME` per (account,
+ * Agent Profiles — Codex's preparer: one prepared `CODEX_HOME` per (account,
  * profile), built in the staging dir and published as an immutable version (`../lifecycle.ts`).
  *
  * Layout of the prepared home (the version dir `ctx.preparedDir`):
  *
  *   auth.json      → SYMLINK to the account home's `auth.json` (System: the system `CODEX_HOME`'s).
- *                    Never copied; Codex's own token refresh writes THROUGH it (verified, §6.2).
+ *                    Never copied; Codex's own token refresh writes THROUGH it (verified).
  *   sessions       → SYMLINK to the account's `sessions/` (which links to the shared one): history,
  *                    usage scans and resume see every profile's rollouts. Placed only after the
  *                    state DB was seeded against an EMPTY real `sessions/` (`seedCodexHome`).
- *   config.toml    the Global `config.toml` minus its item keys (`codexRuntimeConfig`, §6.0: model,
+ *   config.toml    the Global `config.toml` minus its item keys (`codexRuntimeConfig`: model,
  *                  approvals, sandbox, `projects.*` trust, `notify`, … carry over) plus the recipe:
  *                  `[features] apps = false, remote_plugin = false` (+ `plugins = false` without a
  *                  Codex plugin item), `[skills.bundled] enabled = false` when built-ins are hidden,
@@ -21,9 +21,9 @@
  *                  `agent-profile/convert.ts`'s `commandToSkillDocument`).
  *   hooks.json     the profile's Codex hooks, then Orquester's managed status hooks (`agent-hooks.ts`,
  *                  the same groups account homes get).
- *   plugins/cache/<marketplace>/<name>/<version|local>/  each profile Codex plugin, copied whole.
- *   state_5.sqlite (…)  Codex's state DB, seeded by one `codex app-server` `initialize`.
- *   .personality_migration, .sandbox_migration  copied from the system home when present (as account
+ *   plugins/cache/<marketplace>/<name>/<version|local>/ each profile Codex plugin, copied whole.
+ *   state_5.sqlite (…) Codex's state DB, seeded by one `codex app-server` `initialize`.
+ *   .personality_migration, .sandbox_migration copied from the system home when present (as account
  *                  homes do), so Codex runs no one-time config migration in here.
  *
  * Seeding runs in the staging dir: the state DB it creates records no path of its home (checked on
@@ -65,7 +65,7 @@ const SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 type Doc = Record<string, unknown>;
 type CodexPrepareContext = SessionProfilePrepareContext<"codex">;
 
-/** The Global `config.toml` every prepared home carries over from (§6.0); `inputs()` names it. */
+/** The Global `config.toml` every prepared home carries over from; `inputs()` names it. */
 function codexGlobalConfigPath(ctx: Pick<CodexPrepareContext, "systemHomes">): string {
   return join(ctx.systemHomes.codexHome, "config.toml");
 }
@@ -109,7 +109,7 @@ async function prepareCodexHome(ctx: CodexPrepareContext): Promise<CodexPrepared
     await copyFile(join(ctx.systemHomes.codexHome, marker), join(home, marker)).catch(() => undefined);
   }
 
-  // Seed the state DB against an empty real `sessions/`, then link it (spec §6.2 "Index seeding").
+  // Seed the state DB against an empty real `sessions/`, then link it.
   await seedCodexHome({
     codexHome: home,
     sessionsTarget: await sessionsTarget(ctx),
@@ -133,7 +133,7 @@ async function prepareCodexHome(ctx: CodexPrepareContext): Promise<CodexPrepared
   };
 }
 
-/** The finished staging dir is a seeded, linked home (the lifecycle's `validate` step, §6.5). */
+/** The finished staging dir is a seeded, linked home (the lifecycle's `validate` step). */
 async function validateCodexHome(ctx: CodexPrepareContext): Promise<void> {
   const home = ctx.stagingDir;
   if (!(await codexStateDbPresent(home))) {
@@ -171,7 +171,7 @@ function isTable(value: unknown): value is Doc {
   return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
 }
 
-/** The runtime settings of Global (§6.0) with the recipe's keys over them — the recipe wins. */
+/** The runtime settings of Global with the recipe's keys over them — the recipe wins. */
 async function buildConfig(
   ctx: CodexPrepareContext,
   parts: { mcpServers: Record<string, Doc>; plugins: string[]; hookState: Record<string, Doc> }
@@ -179,7 +179,7 @@ async function buildConfig(
   const config = codexRuntimeConfig(await readGlobalConfig(ctx));
   const features: Doc = isTable(config.features) ? { ...config.features } : {};
   // Without these the account's remote plugins (skills and a 106-tool MCP server) and its ChatGPT
-  // apps download into the profile home (spec §6.2).
+  // apps download into the profile home.
   features.apps = false;
   features.remote_plugin = false;
   if (parts.plugins.length === 0) features.plugins = false;

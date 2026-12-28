@@ -43,7 +43,7 @@ pub(crate) struct ForeignThread {
 
 impl Core {
     /// TS's `whenReady`. Once the gate is open `task` runs at once; before, tasks queue and run in arrival order, one at a time, once it opens; a gate
-    /// that failed answers each with its error rather than hanging (§3.1).
+    /// that failed answers each with its error rather than hanging.
     pub(crate) fn when_ready<T, F>(self: &Rc<Self>, task: impl FnOnce() -> F + 'static) -> Promise<Result<T>>
     where
         T: Clone + 'static,
@@ -52,7 +52,7 @@ impl Core {
             return rt::spawn(task());
         }
         // Commands that arrive before the gate opens are queued and run in arrival order once it resolves; if startup fails, every queued and
-        // subsequent command answers with that error rather than hanging (§3.1). One at a time, like T3's single command worker.
+        // subsequent command answers with that error rather than hanging. One at a time, like T3's single command worker.
         let gate = self.gate.promise();
         self.gate_queue.run(move || async move {
             gate.await?;
@@ -60,13 +60,13 @@ impl Core {
         })
     }
 
-    /// Opens the gate, then starts the goal resumes the reconcile collected (goals §5.5): after readiness, never on it.
+    /// Opens the gate, then starts the goal resumes the reconcile collected: after readiness, never on it.
     pub(crate) fn open_gate(self: &Rc<Self>) {
         if self.gate_open.replace(true) {
             return;
         }
         self.gate.resolve(Ok(()));
-        // Goals §5.5: what the reconcile collected, after readiness, never on it.
+        // What the reconcile collected, after readiness, never on it.
         self.start_goal_resumes();
     }
 
@@ -79,7 +79,7 @@ impl Core {
     /// first one's subscribers and let two `commit`s interleave. A foreign thread fails with `THREAD_NOT_OWNED`. The boot-time settle a thread was
     /// spared runs before the runtime is published, and a thread deleted while it loaded is not published at all.
     pub(crate) fn load_runtime(self: &Rc<Self>, thread_id: &str) -> Promise<Result<Rc<ThreadRuntime>>> {
-        // Host updates (P2.3 R16): another host's thread is never folded here.
+        // Host updates: another host's thread is never folded here.
         if self.ownership.is_foreign(thread_id) {
             return Promise::resolved(Err(thread_not_owned(thread_id).into()));
         }
@@ -114,7 +114,7 @@ impl Core {
         if !self.loading_runtimes.borrow().get(thread_id).is_some_and(|current| current.ptr_eq(load)) {
             return Ok(runtime);
         }
-        // A1: the boot-time settle this thread was spared, run BEFORE the runtime is published. Every concurrent caller awaits this same
+        // The boot-time settle this thread was spared, run BEFORE the runtime is published. Every concurrent caller awaits this same
         // load, so the first thing anyone can see of the thread is already settled.
         let settle = self.boot_settle_pending.borrow_mut().shift_remove(thread_id);
         if settle {
@@ -124,8 +124,8 @@ impl Core {
         Ok(runtime)
     }
 
-    /// One thread's fold state, off disk: `state.json` plus the log's tail when the snapshot still matches the log, the whole log otherwise (design
-    /// 2026-09-23, A2). The log is the only authority. Either way the fold yields to the event loop every 500 events.
+    /// One thread's fold state, off disk: `state.json` plus the log's tail when the snapshot still matches the log, the whole log otherwise.
+    /// The log is the only authority. Either way the fold yields to the event loop every 500 events.
     pub(crate) async fn fold_from_disk(self: &Rc<Self>, thread_id: &str) -> Result<FoldedThread> {
         if let Some(snapshot) = self.load_usable_snapshot(thread_id).await {
             let from = EventCursor { byte_offset: snapshot.log_bytes, after_seq: snapshot.seq };
@@ -224,7 +224,7 @@ impl Core {
         .detach();
     }
 
-    /// Host updates (spec 2026-11-01 P2.3 R16): another host's thread, read in place through the store's write-free read. For a read that creates a
+    /// Host updates: another host's thread, read in place through the store's write-free read. For a read that creates a
     /// thread here (a fork of a parent a retiring host still serves); the view is never published and never written.
     pub(crate) async fn read_foreign_thread(self: &Rc<Self>, thread_id: &str) -> Result<ForeignThread> {
         let read = self.store.read_thread_read_only(thread_id).await?.filter(|read| read.head.is_some());
@@ -293,7 +293,7 @@ impl Core {
             history_pending: Cell::new(history_pending),
             history_buffer: RefCell::default(),
             history_import: Cell::new(None),
-            // Both as the log leaves them (§5.1, §5.5): a restart re-derives them.
+            // Both as the log leaves them: a restart re-derives them.
             reverted_to: Cell::new(derived.reverted_to),
             title_manual: Cell::new(derived.title_manual),
             checkpoints_unavailable: Cell::new(false),

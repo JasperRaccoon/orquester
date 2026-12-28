@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/fork.ts
 //!
-//! Thread lineage's fork, the parts that need no runtime (spec 2026-10-14 §6): which turns a fork keeps, the transcript a provider
+//! Thread lineage's fork, the parts that need no runtime: which turns a fork keeps, the transcript a provider
 //! without a native fork is handed, and where that transcript waits for the child's first message.
 //!
 //! Providers fork at turn boundaries, so a message names a TURN: an assistant message keeps every turn through its own; a user message
@@ -291,8 +291,8 @@ pub fn continuation_detail(strategy: ThreadForkStrategy, handoff: Option<&ForkHa
     format!("{carried} of {total} messages ({size}) — {which}{cut} — are {when}; the rest stays readable in the original chat.")
 }
 
-/// The child's first real message, with the pending transcript in front of it. A `/command` is never prefixed (it must still dispatch,
-/// §4.6.9), so `None`: the transcript waits for the next ordinary message.
+/// The child's first real message, with the pending transcript in front of it. A `/command` is never prefixed (it must still dispatch),
+/// so `None`: the transcript waits for the next ordinary message.
 pub fn with_fork_handoff(input: &str, transcript: &str) -> Option<String> {
     if rt::str16::trim_start(input).starts_with('/') { None } else { Some(format!("{transcript}\n\n{input}")) }
 }

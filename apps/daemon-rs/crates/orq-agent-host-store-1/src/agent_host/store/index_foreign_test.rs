@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/store/index.foreign.test.ts
 //!
-//! Host updates (spec 2026-11-01 P2.3 R16, R18): the store beside another host. Its sweeps never touch a thread that host serves, a retiring
+//! Host updates: the store beside another host. Its sweeps never touch a thread that host serves, a retiring
 //! host sweeps nothing, and a thread of another host is read without a write (no torn tail cut, no cache entry) for a fork that reads its
 //! parent.
 use super::store_testing::{append, created, default_options, events_path_of, head_of, read, read_json, seqs};

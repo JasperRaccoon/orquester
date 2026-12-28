@@ -1,5 +1,5 @@
 /**
- * A vphone research host (phase 3 §2.3): an owner's own Mac (a `byo` box with "Use for device
+ * A vphone research host: an owner's own Mac (a `byo` box with "Use for device
  * simulators" and "Virtual iPhones (research)" on) running real iOS in vphone-cli VMs. Reached only
  * through its `BoxConnection`.
  *

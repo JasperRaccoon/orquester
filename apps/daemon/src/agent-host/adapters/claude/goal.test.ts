@@ -1,11 +1,11 @@
 /**
- * The Claude `/goal` mirror's pure half (goals §3.1, §6.1): every text the
+ * The Claude `/goal` mirror's pure half: every text the
  * CLI prints for `/goal`, the Stop-hook feedback and check-in frames,
  * `active_goal`, the transcript's `goal_status` rows with the CLI's own
- * restore rule, and the tracker that decides what is worth an update (§6).
+ * restore rule, and the tracker that decides what is worth an update.
  *
  * The texts are the CLI's own (Claude Code 2.1.280, read out of the installed
- * binary for the goals spec); the conditions are invented.
+ * binary); the conditions are invented.
  */
 
 import assert from "node:assert/strict";
@@ -46,7 +46,7 @@ function goalStatusRow(attachment: Record<string, unknown>): Record<string, unkn
   };
 }
 
-describe("claude goal — the /goal command's own output (goals §6.1.2)", () => {
+describe("claude goal — the /goal command's own output", () => {
   it("reads a set", () => {
     assert.deepEqual(parseGoalCommandOutput("Goal set: ship the release with green tests"), {
       kind: "set",
@@ -147,7 +147,7 @@ describe("claude goal — the /goal command's own output (goals §6.1.2)", () =>
   });
 });
 
-describe("claude goal — Stop-hook feedback and the check-in (goals §6.1.3)", () => {
+describe("claude goal — Stop-hook feedback and the check-in", () => {
   it("matches the tracked goal's feedback and reads the evaluator's reason", () => {
     assert.deepEqual(
       matchGoalStopHookFeedback(
@@ -237,7 +237,7 @@ describe("claude goal — Stop-hook feedback and the check-in (goals §6.1.3)", 
   });
 });
 
-describe("claude goal — active_goal (goals §6.1.6)", () => {
+describe("claude goal — active_goal", () => {
   it("reads a value field-wise", () => {
     assert.deepEqual(
       parseActiveGoalValue({
@@ -286,7 +286,7 @@ describe("claude goal — active_goal (goals §6.1.6)", () => {
   });
 });
 
-describe("claude goal — goal_status rows and the restore rule (goals §3.1, §6.1.4-5)", () => {
+describe("claude goal — goal_status rows and the restore rule", () => {
   it("reads the set sentinel, a check, a met, an impossible and a clear", () => {
     assert.deepEqual(
       parseGoalStatusRow(goalStatusRow({ met: false, sentinel: true, condition: "ship it" })),
@@ -362,7 +362,7 @@ describe("claude goal — goal_status rows and the restore rule (goals §3.1, §
   });
 });
 
-describe("claude goal — the tracker (goals §6 preamble)", () => {
+describe("claude goal — the tracker (preamble)", () => {
   const active = (extra: Partial<AgentGoal> = {}): AgentGoal => ({
     objective: "ship it",
     status: "active",

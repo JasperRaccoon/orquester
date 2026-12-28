@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/remote/fs/project-fs.ts
 //!
-//! [`ProjectFs`]: the file operations every file feature needs, against the place a project's files live (spec §8.7).
+//! [`ProjectFs`]: the file operations every file feature needs, against the place a project's files live.
 //! [`HostProjectFs`] is `rt::fs` on this machine; [`BoxProjectFs`] is the same operations over a [`BoxConnection`] (`fs.*` requests
 //! and the file-read / file-write channels). [`locate_project_fs`] picks one per path through [`BoxRegistry::locate`].
 //!

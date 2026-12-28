@@ -1,7 +1,7 @@
 /**
  * Runtime-level tests: the real adapter, the real normaliser and the real
  * supervision, driven against a **scripted peer** that speaks the Agent SDK's
- * `Query` surface (§9). Nothing here waits on a timer: every deadline is
+ * `Query` surface. Nothing here waits on a timer: every deadline is
  * advanced with native mocked timers, and every I/O wait follows file completion.
  *
  * Covered: spawn failure, a missing binary, a CLI below the version gate, a
@@ -340,7 +340,7 @@ interface Harness {
   initialized(): Promise<void>;
   waitFor: <T extends RuntimeEvent["type"]>(type: T, after?: number) => Promise<EventOf<T>>;
   drain: () => Promise<void>;
-  /** Moves the injected clock, so a window expires without a real wait (§9). */
+  /** Moves the injected clock, so a window expires without a real wait. */
   advance: (ms: number) => void;
   /** Every `logger.debug` message, in order. */
   debugLines: string[];
@@ -359,14 +359,14 @@ interface HarnessOptions {
    * `forkSession` cuts.
    */
   historyStdout?: (method: string, args: readonly string[]) => string;
-  /** How the scripted peer answers `getContextUsage` (§7.6). */
+  /** How the scripted peer answers `getContextUsage`. */
   contextUsage?: ContextUsageBehaviour;
   /** The session handshake's `commands`. */
   initCommands?: unknown[];
   signal?: AbortSignal;
   /** Where an attachment id lives, for a test that needs the bytes read for real. */
   resolveAttachmentPath?: AdapterContext["resolveAttachmentPath"];
-  /** The host's session-tool service (design 2026-10-14 §1); absent = none registered. */
+  /** The host's session-tool service; absent = none registered. */
   sessionTools?: AdapterContext["sessionTools"];
   /** `<appdir>/tmp` (a profile chat writes its launch files there); default `/tmp`. */
   tmpDir?: string;
@@ -594,7 +594,7 @@ function assistantRow(uuid: string): Record<string, unknown> {
 
 /**
  * Runs `body` against a project dir holding one real `review` skill, so a
- * `$review` turn takes the dispatch branch (§4.6.8). The harness's own cwd
+ * `$review` turn takes the dispatch branch. The harness's own cwd
  * does not exist, so without it every turn here takes the plain branch.
  */
 async function withReviewSkill(body: (cwd: string) => Promise<void>): Promise<void> {
@@ -654,7 +654,7 @@ describe("claude adapter — start failures", () => {
   });
 });
 
-describe("claude adapter — Agent Profile threads (spec 2026-10-18 §6.1)", () => {
+describe("claude adapter — Agent Profile threads", () => {
   async function prepared(): Promise<{ root: string; profile: { profileId: string; revision: string; preparedDir: string } }> {
     const root = await mkdtemp(nodePath.join(tmpdir(), "orq-claude-profile-start-"));
     profileRoots.push(root);
@@ -774,7 +774,7 @@ describe("claude adapter — turns", () => {
     await peer.nextTurn();
 
     // The turn id is stamped on the SDKUserMessage, so the native transcript
-    // id equals our turn id (§4.5) — the whole basis of rollback.
+    // id equals our turn id — the whole basis of rollback.
     assert.equal(peer.received[0]?.uuid, turn.turnId);
     // The final content block is text, so a typed `/command` still expands.
     const content = peer.received[0]?.message.content as Array<{ type: string }>;
@@ -852,7 +852,7 @@ describe("claude adapter — turns", () => {
     }
   });
 
-  it("under a skill dispatch, a path typed after the `$skill` mention is not repeated (§4.6.8)", async () => {
+  it("under a skill dispatch, a path typed after the `$skill` mention is not repeated", async () => {
     await withReviewSkill(async (cwd) => {
       const harness = await makeHarness();
       await harness.adapter.startSession({ ...START, cwd });
@@ -876,7 +876,7 @@ describe("claude adapter — turns", () => {
     });
   });
 
-  it("under a skill dispatch, the block rides the LEADING text and the command block stays last and untouched (§4.5)", async () => {
+  it("under a skill dispatch, the block rides the LEADING text and the command block stays last and untouched", async () => {
     await withReviewSkill(async (cwd) => {
       const harness = await makeHarness();
       await harness.adapter.startSession({ ...START, cwd });
@@ -1013,7 +1013,7 @@ describe("claude adapter — turns", () => {
   });
 });
 
-describe("claude adapter — attachment delivery (§4.1)", () => {
+describe("claude adapter — attachment delivery", () => {
   const png = { type: "image" as const, id: "img-1", name: "shot.png", mimeType: "image/png", sizeBytes: 4 };
   const pdf = { type: "file" as const, id: "doc-1", name: "report.pdf", mimeType: "application/pdf", sizeBytes: 4 };
   const bmp = { type: "image" as const, id: "img-2", name: "diagram.bmp", mimeType: "image/bmp", sizeBytes: 4 };
@@ -1405,7 +1405,7 @@ describe("claude adapter — stopping one task", () => {
   });
 });
 
-describe("claude adapter — stopped subagents stay resumable (spec 2026-11-14 §2)", () => {
+describe("claude adapter — stopped subagents stay resumable", () => {
   const SESSION = "0a8aa749-8f08-45c1-bdc3-61483e589092";
   const META = {
     agentType: "general-purpose",
@@ -1762,7 +1762,7 @@ describe("claude adapter — death and recovery", () => {
     await harness.waitFor("session.exited");
     assert.equal(harness.adapter.hasSession(START.threadId), false);
 
-    // A crashed session is indistinguishable from a fresh one (§4.1).
+    // A crashed session is indistinguishable from a fresh one.
     const optionsBefore = harness.queryOptions.length;
     await harness.adapter.sendTurn({
       threadId: START.threadId,
@@ -1776,7 +1776,7 @@ describe("claude adapter — death and recovery", () => {
     assert.equal(resumed.sessionId, undefined);
   });
 
-  it("the §6.1 create-time cursor resumes, and its first turn refreshes it", async () => {
+  it("the create-time cursor resumes, and its first turn refreshes it", async () => {
     // The minimal `{threadId, resume}` the host builds from the resume picker.
     // Accepting only the adapter's own full cursor would silently degrade a
     // real resume into a fresh session.
@@ -1791,7 +1791,7 @@ describe("claude adapter — death and recovery", () => {
     assert.equal(options.sessionId, undefined);
 
     // The turn runs, and the cursor it returns is the full shape — the fields
-    // the minimal form omits are the adapter's to fill in (§4.1).
+    // the minimal form omits are the adapter's to fill in.
     const peer = harness.peers[0]!;
     const turn = await harness.adapter.sendTurn({
       threadId: START.threadId,
@@ -1836,7 +1836,7 @@ describe("claude adapter — death and recovery", () => {
     await peer.nextTurn();
 
     // A pending approval pauses the watchdog: a turn waiting on a human is not
-    // a stalled turn (§3.1).
+    // a stalled turn.
     const abort = new AbortController();
     void peer.canUseTool!("Bash", { command: "ls" }, {
       signal: abort.signal,
@@ -2328,7 +2328,7 @@ describe("claude adapter — rollback", () => {
 });
 
 describe("claude adapter — snapshot", () => {
-  it("probes without authenticating and publishes the §4.1 shape", async () => {
+  it("probes without authenticating and publishes the shape", async () => {
     const harness = await makeHarness();
     const snapshot = await harness.adapter.refreshSnapshot({ cwd: "/work/project" });
     assert.equal(snapshot.id, "claude");
@@ -2340,7 +2340,7 @@ describe("claude adapter — snapshot", () => {
     assert.equal(snapshot.auth.email, "user@example.invalid");
     assert.equal(snapshot.auth.label, "Claude Max");
     assert.ok(snapshot.models.some((model) => model.slug === "sonnet"));
-    // `/compact` is synthesised for every provider that can serve it (§4.6.3).
+    // `/compact` is synthesised for every provider that can serve it.
     assert.ok(snapshot.slashCommands.some((command) => command.name === "compact"));
     assert.ok(snapshot.slashCommands.some((command) => command.name === "review"));
     const overlay = snapshot.workspaceSnapshots?.find((entry) => entry.cwd === "/work/project");
@@ -2383,7 +2383,7 @@ describe("claude adapter — snapshot", () => {
 // ---------------------------------------------------------------------------
 
 describe("claude adapter — fix-wave regressions", () => {
-  it("R6 #1: a session-scoped Stop with no running turn stops the background work", async () => {
+  it("a session-scoped Stop with no running turn stops the background work", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
@@ -2409,7 +2409,7 @@ describe("claude adapter — fix-wave regressions", () => {
     await harness.waitFor("turn.completed");
     assert.equal(harness.adapter.hasSession(START.threadId), true);
 
-    // §6.2: `/interrupt` is addressed to the SESSION and is valid with no turn
+    // `/interrupt` is addressed to the SESSION and is valid with no turn
     // running — it is the only way to stop background work.
     const before = harness.events.length;
     await harness.adapter.interruptTurn(START.threadId);
@@ -2425,7 +2425,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(harness.adapter.hasSession(START.threadId), false);
   });
 
-  it("R6 #1: naming a turn that is not running is still a no-op", async () => {
+  it("naming a turn that is not running is still a no-op", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
@@ -2434,7 +2434,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(harness.adapter.hasSession(START.threadId), true);
   });
 
-  it("Q1 #12: an already-aborted host signal still stops everything", async () => {
+  it("an already-aborted host signal still stops everything", async () => {
     const aborted = new AbortController();
     aborted.abort();
     const harness = await makeHarness({ signal: aborted.signal });
@@ -2452,7 +2452,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(closed, true, "the event stream must end when the host is already stopping");
   });
 
-  it("Q1 #13: a compaction that never settles is bounded, not a permanent wedge", async () => {
+  it("a compaction that never settles is bounded, not a permanent wedge", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
@@ -2470,7 +2470,7 @@ describe("claude adapter — fix-wave regressions", () => {
     );
   });
 
-  it("Q1 #14: a rewind during a live turn keeps the right number of turns", async () => {
+  it("a rewind during a live turn keeps the right number of turns", async () => {
     const sessionId = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
     // Three human turns, each followed by an assistant reply. The uuids of the
     // three user rows are patched to the turn ids the adapter actually mints.
@@ -2542,7 +2542,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(snapshot.turns.length, 2);
   });
 
-  it("Q1 #15 / R3 #5: a rewind across a compaction refuses BEFORE forking", async () => {
+  it("a rewind across a compaction refuses BEFORE forking", async () => {
     const sessionId = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
     const boundaries: string[] = [];
     let forkCalls = 0;
@@ -2612,7 +2612,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(harness.adapter.hasSession(START.threadId), true);
   });
 
-  it("Q1 #37: a redelivered question does not open a second card", async () => {
+  it("a redelivered question does not open a second card", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
@@ -2647,7 +2647,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(((await second) as { behavior: string }).behavior, "allow");
   });
 
-  it("R3 #8: an undeclared dialog kind is not answered at all", async () => {
+  it("an undeclared dialog kind is not answered at all", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
     const onUserDialog = harness.queryOptions.at(-1)!.onUserDialog!;
@@ -2690,7 +2690,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.deepEqual(await pending, { behavior: "cancelled" });
   });
 
-  it("R3 #13: the probe runs under the account home when one is named", async () => {
+  it("the probe runs under the account home when one is named", async () => {
     const harness = await makeHarness();
     await harness.adapter.refreshSnapshot({
       cwd: "/work/project",
@@ -2700,7 +2700,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.equal(probeOptions.env?.CLAUDE_CONFIG_DIR, "/homes/acc-1/home");
   });
 
-  it("Q1 #35: two probes with different keys do not share one in-flight result", async () => {
+  it("two probes with different keys do not share one in-flight result", async () => {
     const harness = await makeHarness();
     const [wide, scoped] = await Promise.all([
       harness.adapter.refreshSnapshot(),
@@ -2710,7 +2710,7 @@ describe("claude adapter — fix-wave regressions", () => {
     assert.ok(scoped.workspaceSnapshots?.some((entry) => entry.cwd === "/work/project"));
   });
 
-  it("Q1 #38: a cursor naming another thread is rejected", async () => {
+  it("a cursor naming another thread is rejected", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession({
       ...START,
@@ -2740,7 +2740,7 @@ describe("claude adapter — fix-wave regressions", () => {
   });
 });
 
-describe("claude adapter — a resumed thread has a timeline (E6)", () => {
+describe("claude adapter — a resumed thread has a timeline", () => {
   const conversationId = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
   const transcript = [
     userRow("turn-a", "what is the capital of France?"),
@@ -3217,7 +3217,7 @@ describe("claude adapter — the context meter asks the CLI for its own /context
   });
 });
 
-describe("claude adapter — goals (goals §6.1)", () => {
+describe("claude adapter — goals", () => {
   /** The CLI session every goal test's frames name, so its transcript is `<id>.jsonl`. */
   const SESSION = "5e0c7a1d-2b3f-4c5d-8e9f-0a1b2c3d4e5f";
   const SHIP = { objective: "ship the release", status: "active" as const, rounds: 0 };
@@ -3264,7 +3264,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     return transcriptRow({ type: "user", message: { role: "user", content: text } });
   }
 
-  /** The `/goal` command's own output frame (goals §3.1). */
+  /** The `/goal` command's own output frame. */
   function goalOutput(text: string): SDKMessage {
     return {
       type: "assistant",
@@ -3324,7 +3324,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     return { peer, turn };
   }
 
-  it("declares the provider-command goal surface (goals §4.5)", async () => {
+  it("declares the provider-command goal surface", async () => {
     const harness = await makeHarness();
     assert.deepEqual(harness.adapter.capabilities.goals, {
       command: "provider",
@@ -3757,7 +3757,7 @@ describe("claude adapter — goals (goals §6.1)", () => {
     assert.equal(ended.payload.goal?.status, "active", "the goal itself goes on, in the transcript");
   });
 
-  describe("on resume, the transcript's goal against the thread's (goals §6.1.5)", () => {
+  describe("on resume, the transcript's goal against the thread's", () => {
     const resumed = { threadId: START.threadId, resume: SESSION };
 
     it("a slow scan never resurrects a goal the user cleared meanwhile", async () => {
@@ -4064,7 +4064,7 @@ describe("claude adapter — workflow agents' transcripts", () => {
   });
 });
 
-describe("Claude adapter — session tools (design 2026-10-14 §1)", () => {
+describe("Claude adapter — session tools", () => {
   it("a session tool is pre-approved in Supervised mode: no card, no event", async () => {
     const harness = await makeHarness({ sessionTools: recordingSessionTools() });
     await harness.adapter.startSession(START);
@@ -4117,7 +4117,7 @@ describe("Claude adapter — session tools (design 2026-10-14 §1)", () => {
     assert.deepEqual(options.mcpServers, {});
   });
 
-  it("a fork's child runs its own in-process server, bound to the child — never the parent's (spec §6)", async () => {
+  it("a fork's child runs its own in-process server, bound to the child — never the parent's", async () => {
     const tools = recordingSessionTools();
     const SOURCE = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
     const FORKED = "d908c283-1c9a-45ee-9506-3ca4a69c8579";

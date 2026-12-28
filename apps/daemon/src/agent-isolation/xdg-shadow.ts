@@ -1,6 +1,6 @@
 /**
- * Agent isolation — an `XDG_CONFIG_HOME` shadow for a profile OpenCode server
- * (spec §6.4).
+ * Agent isolation — an `XDG_CONFIG_HOME`
+ * shadow for a profile OpenCode server.
  *
  * `OPENCODE_CONFIG_DIR` is ADDITIVE: OpenCode still reads
  * `$XDG_CONFIG_HOME/opencode`. A profile server therefore runs with

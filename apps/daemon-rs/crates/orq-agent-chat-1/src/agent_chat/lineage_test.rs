@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/lineage.test.ts
 //!
-//! Thread lineage, the daemon side (spec 2026-10-14 §6): the lineage read, and the merge back: sent at once to an idle parent,
+//! Thread lineage, the daemon side: the lineage read, and the merge back: sent at once to an idle parent,
 //! queued (and persisted) for a busy one, delivered on the parent's next idle point, idempotent by its id, surviving a restart.
 use super::*;
 use async_trait::async_trait;
@@ -376,7 +376,7 @@ async fn a_merge_from_a_planning_turn_reaches_the_parent_in_plan_mode() {
     busy.cleanup().await;
 }
 
-/// a merge keeps a planning parent in plan mode — sent at once or delivered later (D-I1)
+/// a merge keeps a planning parent in plan mode — sent at once or delivered later
 #[rt::test]
 async fn a_merge_keeps_a_planning_parent_in_plan_mode() {
     let now = idle().await;
@@ -399,7 +399,7 @@ async fn a_merge_keeps_a_planning_parent_in_plan_mode() {
     later.cleanup().await;
 }
 
-/// never answers queued for a merge it could not save: refused, nothing left queued (D-M1)
+/// never answers queued for a merge it could not save: refused, nothing left queued
 #[rt::test]
 async fn never_answers_queued_for_a_merge_it_could_not_save() {
     let s = busy().await;
@@ -411,7 +411,7 @@ async fn never_answers_queued_for_a_merge_it_could_not_save() {
     s.cleanup().await;
 }
 
-/// a corrupt outbox, or another version, is moved aside and never overwritten (D-I2)
+/// a corrupt outbox, or another version, is moved aside and never overwritten
 #[rt::test]
 async fn a_corrupt_outbox_or_another_version_is_moved_aside_and_never_overwritten() {
     for body in ["{not json", r#"{"version":2,"entries":[{"future":true}]}"#] {
@@ -425,7 +425,7 @@ async fn a_corrupt_outbox_or_another_version_is_moved_aside_and_never_overwritte
     }
 }
 
-/// an unreadable outbox makes merges that would queue refused for the run, the file left alone (D-I2)
+/// an unreadable outbox makes merges that would queue refused for the run, the file left alone
 #[rt::test]
 async fn an_unreadable_outbox_makes_merges_that_would_queue_refused_for_the_run() {
     let s = setup(SetupOptions { parent_busy: true, outbox_is_directory: true, ..Default::default() }).await;
@@ -434,7 +434,7 @@ async fn an_unreadable_outbox_makes_merges_that_would_queue_refused_for_the_run(
     s.cleanup().await;
 }
 
-/// unknown top-level keys and entries of a newer build survive a rewrite (D-I2)
+/// unknown top-level keys and entries of a newer build survive a rewrite
 #[rt::test]
 async fn unknown_top_level_keys_and_entries_of_a_newer_build_survive_a_rewrite() {
     let outbox = json!({ "version": 1, "entries": [{ "fromTheFuture": 1 }], "newerBuild": { "keep": true } }).to_string();
@@ -447,7 +447,7 @@ async fn unknown_top_level_keys_and_entries_of_a_newer_build_survive_a_rewrite()
     s.cleanup().await;
 }
 
-/// drops a merge once its parent and its fork are both closed — never while either is open (D-T2)
+/// drops a merge once its parent and its fork are both closed — never while either is open
 #[rt::test]
 async fn drops_a_merge_once_its_parent_and_its_fork_are_both_closed() {
     let s = busy().await;

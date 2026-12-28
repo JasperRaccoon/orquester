@@ -1,7 +1,7 @@
 //! Port of packages/api/src/agent-ssh.ts
 //!
-//! Direct SSH for agents (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.3): `ssh orq-<name>` from
-//! an agent's bash reaches a box or machine through the daemon's connection to `orq-agent`: Phase 1 tunnels to the machine's own sshd
+//! Direct SSH for agents: `ssh orq-<name>` from an agent's bash reaches a box or machine through
+//! the daemon's connection to `orq-agent`: Phase 1 tunnels to the machine's own sshd
 //! (`openTcp(22)`), Phase 2 to `orq-agent`'s built-in server (the `ssh` channel, `box_protocol`).
 //!
 //! The alias scheme, the `authorized_keys` tag and the ProxyCommand helper's socket protocol are shared here. Paths (per-chat keys,

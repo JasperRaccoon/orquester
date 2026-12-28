@@ -10,11 +10,11 @@ import { argumentProblems, clipText, MAX_ECHO_CHARS } from "./result.ts";
 
 export { argumentProblems };
 
-/** 16 MiB: room for inline base64 attachments (spec §8.2). */
+/** 16 MiB: room for inline base64 attachments. */
 const MCP_BODY_LIMIT = 16 * 1024 * 1024;
 
 export interface McpDeps {
-  /** Built per request with the caller's own `Authorization` header, so every daemon call is authorised as the caller (spec §4.2). */
+  /** Built per request with the caller's own `Authorization` header, so every daemon call is authorised as the caller. */
   createApi: (authorization: string | undefined) => DaemonApi;
   /**
    * The external principal's `credentialId` for an authenticated request (`./principal.ts`
@@ -24,7 +24,7 @@ export interface McpDeps {
   credentialId?: (authorization: string | undefined) => string | undefined;
 }
 
-/** 3.0.0: the unified catalog (design 2026-10-15 §11) — 41 tools, renamed and merged from the 72-tool 2.x surface. */
+/** 3.0.0: the unified catalog — 41 tools, renamed and merged from the 72-tool 2.x surface. */
 export const SERVER_VERSION = "3.0.0";
 
 /**
@@ -38,7 +38,7 @@ Read only: read_file, get_git_state, get_usage (percentages are % used). Notes: 
 Workflows: list_workflow_block_types first, then create_workflow (dryRun validates); edit with update_workflow ops (revision from get_workflow); preview_expression checks a {{ }} template; run_workflow takes the revision; get_workflow_runs shows runs. Agent profiles (each CLI's MCP servers, skills, plugins, hooks, commands, instructions): get_agent_profile, then edit_agent_profile; secret values are write-only. Desktops: get_desktops, control_desktop.
 Errors carry a code (SESSION_BUSY, PENDING_REQUEST, INVALID_ARGUMENT…) and a message naming the fix.`;
 
-/** Every external tool, in tools/list order: the catalog's `external` audience (unified MCP design 2026-10-15 §3.1). */
+/** Every external tool, in tools/list order: the catalog's `external` audience. */
 function externalTools(): readonly AnyOrquesterTool[] {
   return catalogFor("external");
 }
@@ -51,7 +51,7 @@ function metaTier(tool: AnyOrquesterTool): string {
 /**
  * A per-request McpServer with every tool bound to the caller's DaemonApi. The registrations are what `tools/list`
  * serves; `tools/call` is our own handler, installed over the SDK's through its public `server.setRequestHandler`: the
- * SDK answers an argument the schema refuses with its own text, outside spec §4.5's envelope. Ours parses the
+ * SDK answers an argument the schema refuses with its own text, outside the envelope. Ours parses the
  * arguments once (defaults applied; an unknown key refused; no `arguments` at all is `{}`),
  * answers a refusal as INVALID_ARGUMENT naming the fields, and turns anything `run` throws into a coded isError result.
  * An unknown tool is deliberately the JSON-RPC InvalidParams error (−32602), as the MCP spec has it: SDK 1.29's own

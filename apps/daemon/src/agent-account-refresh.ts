@@ -10,8 +10,8 @@ export const REFRESH_MARGIN_MS = 15 * 60_000;
  * spends its own copy of the refresh token. Only then may the daemon refresh an account a
  * host-local session holds.
  *
- * - Claude (2.1.285, docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-spikes.md): re-reads the
- *   file, the second time under its refresh lock ({@link claudeRefreshLockPaths}).
+ * - Claude (2.1.285): re-reads the file, the second time under its refresh lock
+ *   ({@link claudeRefreshLockPaths}).
  * - Codex (0.163 `codex-rs/login/src/auth/manager.rs`): `refresh_token()` (its proactive refresh)
  *   and `UnauthorizedRecovery` (after a 401) both reload `auth.json` first and use a changed file
  *   instead of refreshing; the reload keeps the account id, as `mergeCodexRefreshedTokens` does.

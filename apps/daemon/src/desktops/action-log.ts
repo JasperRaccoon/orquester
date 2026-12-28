@@ -1,4 +1,4 @@
-// Each desktop's action log (spec 2026-11-10 §3.3): the last DESKTOP_ACTION_LOG_LIMIT automation
+// Each desktop's action log: the last DESKTOP_ACTION_LOG_LIMIT automation
 // actions, reads included, in memory only (a restart starts it empty; it goes when the desktop
 // closes), oldest first. The automation service appends a row for every action and sends it out
 // as `desktop.action`; the tab's overlay and Activity list draw from it. Typed text is kept cut to

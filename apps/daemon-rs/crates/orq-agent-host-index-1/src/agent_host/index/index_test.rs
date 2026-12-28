@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/index/index.test.ts
 //!
-//! The index as the host drives it (design 2026-09-23 §C "Catch-up", "Unavailable index"): catch-up from nothing, from a cursor and after
+//! The index as the host drives it: catch-up from nothing, from a cursor and after
 //! the log was rewritten; chunking with loop yields; ordering against live observes; deletion; a driver failure that must not poison later
 //! writes, nor lose a turn not started yet; the host's stop; and the driver-less mode.
 use super::testing::{AppendedBatch, Draft, LiveTurnInput, TestLog, checkpoint, created, done, live_turn, session, test_logger, turn_start, user_message};

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/gates/host.ts
 //!
-//! Gates (spec 2026-11-10 §6): the engine's gate records. One host per engine; the engine hands it a narrow view of each active run
+//! Gates: the engine's gate records. One host per engine; the engine hands it a narrow view of each active run
 //! ([`GateRunAccess`]). Every change to a gate goes through here: it is made on the run's record, PERSISTED (the run's save), published,
 //! and only then are the waiters (the gate executor, a loop-limit wait) woken and the person pushed: a decision is on disk before the
 //! engine moves on, and a restart re-arms exactly what was recorded.
@@ -70,7 +70,7 @@ pub trait GateHostDeps {
     fn stopped(&self) -> bool;
 }
 
-/// A person-only gate opened by the engine itself (a loop edge at its limit, §7.2).
+/// A person-only gate opened by the engine itself (a loop edge at its limit).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OpenPersonGateSpec {
     /// The gate's id, when the caller minted and persisted it first (a loop-limit wait records it on its block before the gate exists, so
@@ -464,7 +464,7 @@ impl GateHost {
         first_waiting(&*self.deps.access(run_id)?, &mut HashSet::new())
     }
 
-    /// Engine-internal (loop limits, §7.2): open a person-decided gate on a block: persisted, then the person is pushed. Its deadline is
+    /// Engine-internal (loop limits): open a person-decided gate on a block: persisted, then the person is pushed. Its deadline is
     /// the 7-day maximum (then it expires).
     pub async fn open_person_gate(&self, run_id: &str, spec: OpenPersonGateSpec) -> Result<WorkflowGateState> {
         let Some(a) = self.deps.access(run_id).filter(|a| a.alive()) else { return Err(run_not_active()) };

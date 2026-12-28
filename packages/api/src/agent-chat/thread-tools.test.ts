@@ -1,5 +1,5 @@
 /**
- * The thread and delegation tools' link to the thread they acted on (design 2026-10-14 §5): kept
+ * The thread and delegation tools' link to the thread they acted on: kept
  * through slimming on every provider's row, read only off a marked session-tool row.
  */
 
@@ -121,7 +121,7 @@ test("only a marked message is another chat's; recalled prompts lose Orquester's
 });
 
 // ---------------------------------------------------------------------------
-// Header v2 (unified MCP design 2026-10-15 §8.2)
+// Header v2
 // ---------------------------------------------------------------------------
 
 test("a v2 message round-trips who, which session, which project, and the text alone — every origin and reply mode", () => {
@@ -208,7 +208,7 @@ test("a reply delivery reads as another chat's by its chip; an older build's con
   assert.equal(stripThreadProvenance(reply), "LGTM");
 });
 
-test("reply notices: the empty reply reads exactly as §13 d says", () => {
+test("reply notices: the empty reply reads exactly as agreed", () => {
   assert.equal(
     replyNoticeText("empty", { title: "Codex review", sessionId: "9b1c" }),
     '"Codex review" finished its turn without a written reply. Read what it did with read_transcript {sessionId: "9b1c"}.'

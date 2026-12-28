@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/index.ts
 //!
-//! Builds the agent profile's adapters (spec §4.1): one [`ProfileAdapter`] per agent CLI, each constructed with its own
+//! Builds the agent profile's adapters: one [`ProfileAdapter`] per agent CLI, each constructed with its own
 //! [`ProfileAdapterContext`] and the shared backups ring and stash. An agent with no adapter here reads as "not installed" in the
 //! service.
 pub mod grok;

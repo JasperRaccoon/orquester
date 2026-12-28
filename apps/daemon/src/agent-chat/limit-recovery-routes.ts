@@ -1,7 +1,7 @@
 /**
  * Usage-limit recovery's routes (`agentChatRoutes.usageLimit`, `limit-recovery.ts`): arm or
  * cancel the automatic resume, resume now, switch account and continue, dismiss the switch notice.
- * Daemon-owned — never proxied to the host — and answered in the §6.2 error envelope, so the
+ * Daemon-owned — never proxied to the host — and answered in the error envelope, so the
  * client's command error handling reads them as every chat route. Registered on BOTH transports,
  * inheriting their auth unchanged (bearer on HTTP, none on the unix socket).
  */

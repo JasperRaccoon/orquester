@@ -1,5 +1,5 @@
 /**
- * The todo tools' access to the shared todo lists (unified MCP design 2026-10-15 D-19): every read
+ * The todo tools' access to the shared todo lists: every read
  * and write goes through the daemon's own `/api/todos` routes over `DaemonApi`, so the lists an
  * agent changes are the GUI's by construction (the `todos` bus channel included). Pure: no daemon
  * service is imported (the agent host loads the catalog statically).

@@ -1,5 +1,5 @@
 /**
- * A profile's golden snapshot (spikes §2): one writable cold boot of its AVD, wait for
+ * A profile's golden snapshot: one writable cold boot of its AVD, wait for
  * `sys.boot_completed`, wait for the first-boot work to settle (a fresh AVD burns 200–400 % CPU
  * for ~3.5 min), apply the guest settings every lease wants (animations off, screen never off,
  * error dialogs hidden), pre-install agent-device's helper APKs, then `adb emu kill`, which saves

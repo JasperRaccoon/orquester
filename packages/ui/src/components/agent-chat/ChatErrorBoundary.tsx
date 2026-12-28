@@ -5,7 +5,7 @@ import { EmptyState } from "../main/EmptyState";
 import { Button } from "../ui";
 
 /**
- * One error boundary **per thread** (spec §7.1).
+ * One error boundary **per thread**.
  *
  * A chat row renders provider-authored content — markdown, diffs, tool payloads
  * from four different CLIs — so a malformed payload can throw inside render.

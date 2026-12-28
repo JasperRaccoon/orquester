@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/transfer/zip-writer.ts
 //!
-//! Knowledge Graph plugin: the graph file's zip writer (spec docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md,
-//! "Constraints").
+//! Knowledge Graph plugin: the graph file's zip
+//! writer.
 //!
 //! A graph is tens of files per entry, so its file passes what the Agent Profile export's in-memory writer (`build_zip`) can hold: this one
 //! appends each file to the zip on disk as it is added (one file in memory at a time) and writes the zip64 end records when there are more

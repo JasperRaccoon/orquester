@@ -17,7 +17,7 @@ pub struct SecretFilesRoutesDeps {
     pub logger: Option<Rc<dyn SecretFilesLogger>>,
 }
 
-/// `/api/secret-files/*` (spec 2026-10-19 §9; paths from `secret_files_routes`). Both transports, behind the same bearer hook as
+/// `/api/secret-files/*` (paths from `secret_files_routes`). Both transports, behind the same bearer hook as
 /// every `/api` route: no `?token=` exemption. Every refusal is `{ code, message }` with a `SecretFilesError` code and status; a
 /// message never quotes file content, and an unexpected error answers a fixed message (its own is only logged, by name).
 ///

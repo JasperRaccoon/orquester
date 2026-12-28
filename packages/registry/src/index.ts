@@ -27,8 +27,8 @@ export interface RegistryEntryDef {
   installCmdWin32?: string;
   updateCmd?: string;
   /**
-   * The chat adapter that drives this entry in an agent-chat tab (agent chat
-   * design spec §5.3). Present on every agent row that has an adapter.
+   * The chat adapter that drives this entry in an agent-chat tab.
+   * Present on every agent row that has an adapter.
    * Absent means the entry can only be launched as a legacy terminal — the
    * catalog is deliberately allowed to list a detect-only agent (`deepseek`)
    * that no adapter serves.

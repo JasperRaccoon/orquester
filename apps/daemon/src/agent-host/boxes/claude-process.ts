@@ -1,6 +1,6 @@
 /**
  * Agent host — the Agent SDK's `spawnClaudeCodeProcess` hook for a box
- * (spec 2026-10-19 §8.5; `@anthropic-ai/claude-agent-sdk` 0.3.278,
+ * (`@anthropic-ai/claude-agent-sdk` 0.3.278,
  * `sdk.d.ts:2343`, `SpawnedProcess` / `SpawnOptions`).
  *
  * The SDK still builds the command, flags, cwd and env; this runs them in the
@@ -22,7 +22,7 @@
  *   `exit`, as Node's own child does.
  * - The SDK never reads stderr from a custom spawner, so the box's stderr is
  *   handed to the session's own `stderr` callback here — the capture and
- *   redaction of §3.1 still see every line.
+ *   redaction still see every line.
  * - The forwarded `signal` aborts only after the SDK's graceful window, so an
  *   abort is a SIGTERM to the box process, like Node's `spawn({signal})`.
  */

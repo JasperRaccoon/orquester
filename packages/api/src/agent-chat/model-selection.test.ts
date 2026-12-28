@@ -1,5 +1,5 @@
 /**
- * The picker's model/default contracts (unified MCP design 2026-10-15 §4.1, D-20, D-23).
+ * The picker's model/default contracts.
  */
 
 import assert from "node:assert/strict";
@@ -70,7 +70,7 @@ test("the fixture's picker view, exactly", () => {
   });
 });
 
-test("a legacy model is never the default, but one named explicitly is honoured (D-23)", () => {
+test("a legacy model is never the default, but one named explicitly is honoured", () => {
   assert.equal(resolveSelectedModel([OLD, HAIKU], null)?.slug, "claude-haiku-5");
   assert.equal(resolveSelectedModel([{ ...OLD, isDefault: true }, HAIKU], null)?.slug, "claude-haiku-5");
   assert.equal(resolveSelectedModel([OLD, HAIKU], { model: "claude-3" })?.slug, "claude-3");

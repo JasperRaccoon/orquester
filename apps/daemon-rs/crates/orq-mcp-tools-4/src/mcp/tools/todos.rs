@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/mcp/tools/todos.ts
 //!
-//! Catalog family module `todos` (Notes: list_todos, update_todos) — unified MCP design 2026-10-15 §4 rows 22–23.
-//! Both audiences; Read / Act in the `notes` toolset. Every read and write goes through `/api/todos` (`../todo_tools.rs`, D-19).
+//! Catalog family module `todos` (Notes: list_todos, update_todos). Both audiences; Read / Act in the `notes` toolset. Every
+//! read and write goes through `/api/todos` (`../todo_tools.rs`).
 //!
-//! Scope: a project's lists claim that project (the gate's matrix, §5.2). A workspace's own lists belong to no project: they claim
-//! that workspace (`ScopeClaim::workspaces`). In the caller's own workspace they are the caller's; in another workspace the S13 rule
+//! Scope: a project's lists claim that project (the gate's matrix). A workspace's own lists belong to no project: they claim
+//! that workspace (`ScopeClaim::workspaces`). In the caller's own workspace they are the caller's; in another workspace the same rule
 //! applies as for a project there — a read below Full access is a card, a write always a card — and never a grant.
 use super::{object, object_of, set, tool_error};
 use orq_api_5::api_pkg::{TodoItemRef, ToolsetId, UpdateTodoRequest};
@@ -51,7 +51,7 @@ struct ScopeArgs {
 }
 
 /// Exactly one of `workspace` / `project`, the project resolved like every other tool's. A chat caller naming neither means its own
-/// project (§5.1).
+/// project.
 async fn selector_of(args: &ScopeArgs, ctx: &ScopeContext) -> Result<TodoSelector> {
     let own = ctx.caller.thread().filter(|caller| !caller.project_path.is_empty() && !caller.workspace.is_empty());
     let project = match (&args.workspace, &args.project, own) {
@@ -77,7 +77,7 @@ async fn claim_for(sel: &TodoSelector, ctx: &ScopeContext, access: Tier) -> Resu
     let claim = ScopeClaim { reads: if read { ScopeReads::Metadata } else { ScopeReads::None }, writes: !read, ..Default::default() };
     Ok(match &sel.project {
         Some(project) => ScopeClaim { projects: vec![join(&[&ctx.api.workspaces_dir(), &sel.workspace, project])], ..claim },
-        // A workspace's own lists: the gate classifies the workspace against the caller's (S13).
+        // A workspace's own lists: the gate classifies the workspace against the caller's.
         None => ScopeClaim { workspaces: Some(vec![sel.workspace.clone()]), ..claim },
     })
 }

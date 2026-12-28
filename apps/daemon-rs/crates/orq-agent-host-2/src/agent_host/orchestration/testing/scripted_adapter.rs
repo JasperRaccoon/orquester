@@ -1,13 +1,13 @@
 //! Port of apps/daemon/src/agent-host/orchestration/testing/scripted-adapter.ts
 //!
-//! Agent host: a scripted in-process adapter (spec §9).
+//! Agent host: a scripted in-process adapter.
 //!
 //! Ported in spirit from T3 Code (MIT): `apps/server/integration/TestProviderAdapter.integration.ts`, a fake `ProviderAdapterShape` with scripted
 //! per-turn events and an optional resume failure.
 //!
-//! It emits canned [`RuntimeEvent`]s and records every call, so the §3.3 reconcile, the §3.4 restart policy and every §6.2 command can be asserted
+//! It emits canned [`RuntimeEvent`]s and records every call, so the reconcile, the restart policy and every command can be asserted
 //! without a provider, an account or a network. **Nothing here waits on a timer**: a test drives it by pushing events and awaiting the
-//! orchestrator's drain (§9).
+//! orchestrator's drain.
 use super::fakes::Override;
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -82,7 +82,7 @@ pub type ScriptedForkConversation = Rc<dyn Fn(ForkConversationInput) -> LocalBox
 pub struct ScriptedAdapterOptions {
     /// `None`: `claude`.
     pub id: Option<AgentAdapterId>,
-    /// The `read_thread` result a resume replays (E6). `None`: no turns.
+    /// The `read_thread` result a resume replays. `None`: no turns.
     pub history: Option<ThreadSnapshot>,
     /// `None` models an adapter with no `project_history` at all.
     pub project_history: Option<ScriptedProjectHistory>,
@@ -95,10 +95,10 @@ pub struct ScriptedAdapterOptions {
     pub fail_stop_task: Option<Error>,
     /// `None`: `9.9.9`.
     pub version: Option<String>,
-    /// A host-parsed `/goal …` (goals §4.6). `None` models an adapter with no `goal_command` at all: every provider but Codex. Every call is
+    /// A host-parsed `/goal …`. `None` models an adapter with no `goal_command` at all: every provider but Codex. Every call is
     /// recorded, as `goalCommand` with the command as its detail, before this runs.
     pub goal_command: Option<ScriptedGoalCommand>,
-    /// Thread lineage's native fork (spec 2026-10-14 §6). `None` models an adapter with no fork of its own (Grok). Every call is recorded, as
+    /// Thread lineage's native fork. `None` models an adapter with no fork of its own (Grok). Every call is recorded, as
     /// `forkConversation` with the input as its detail, before this runs.
     pub fork_conversation: Option<ScriptedForkConversation>,
 }
@@ -395,7 +395,7 @@ impl AgentAdapter for ScriptedAdapter {
         if let Some(rollback_thread) = self.overrides.rollback_thread.get() {
             return rollback_thread(thread_id, num_turns, target);
         }
-        // `target` is the cut by turn id (§5.5): recorded whole, because naming the right turns is the whole point of it.
+        // `target` is the cut by turn id: recorded whole, because naming the right turns is the whole point of it.
         let mut detail = json!({ "numTurns": num_turns });
         if let Some(target) = target {
             detail["target"] = json::to_value(&target);
@@ -475,7 +475,7 @@ impl AgentAdapter for ScriptedAdapter {
             ..self.snapshot(EPOCH_ISO)
         }))
     }
-    /// §3.2 layer one: the synchronous, never-`error` pending seed.
+    /// Layer one: the synchronous, never-`error` pending seed.
     fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
         self.snapshot(checked_at)
     }

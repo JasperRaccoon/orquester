@@ -1,7 +1,7 @@
 /**
- * The ChatGPT image endpoint Codex itself calls (design
- * `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §4; captures and findings in
- * `./fixtures/README.md`): building a request, classifying an answer, and one call with retries.
+ * The ChatGPT image endpoint Codex itself calls (captures and findings in
+ * `./fixtures/README.md`): building a request,
+ * classifying an answer, and one call with retries.
  *
  * - `POST https://chatgpt.com/backend-api/codex/images/generations` without reference images,
  *   `…/images/edits` with 1–5 (`images: [{image_url: "data:…;base64,…"}]`).

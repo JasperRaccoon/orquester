@@ -6,7 +6,7 @@ import { FakeEmbedder } from "../test-fakes.ts";
 import { EVAL_ENTRIES, EVAL_QUERIES } from "./corpus.ts";
 import { calibrationData, describeReport, describeSpread, evaluate, openEvalSearch } from "./harness.ts";
 
-// The retrieval evaluation (retrieval spec P0.4). The real-model test runs only with the pinned
+// The retrieval evaluation. The real-model test runs only with the pinned
 // model's files: ORQUESTER_KG_MODEL_DIR is a transformers.js `localModelPath` holding
 // Xenova/multilingual-e5-small (as for embedder.model.test.ts; an installed runtime's
 // `versions/<mykg>/models` is one). It also prints the calibration data the thresholds in

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { OggOpusSplitter } from "./ogg-opus.ts";
 
 // Fixture: a 200 ms 440 Hz tone through the audio pipeline's encoder and muxer
-// flags (spec §8.1), with `-fflags +bitexact` so the stream serial and vendor
+// flags, with `-fflags +bitexact` so the stream serial and vendor
 // tags are reproducible. Generated with ffmpeg 6.1.1 (6.1.1-3ubuntu5):
 //
 //   ffmpeg -hide_banner -loglevel error \

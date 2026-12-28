@@ -48,7 +48,7 @@ const MAX_CONTEXT_CHIPS: usize = 50;
 const MAX_MODEL_SELECTION_JSON: usize = 8_000;
 const MAX_REFS_JSON: usize = 64_000;
 
-/// A refusal the routes map onto the §6.2 envelope.
+/// A refusal the routes map onto the envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduledPromptError {
     pub message: String,

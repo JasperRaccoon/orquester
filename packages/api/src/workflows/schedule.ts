@@ -1,4 +1,4 @@
-// Automated workflows — schedules (spec §4, §6.1).
+// Automated workflows — schedules.
 //
 // The cron is the authority; the preset only lets the editor reopen as the user built it. `croner`
 // (MIT, zero-dependency, no eval) computes fire times in an IANA time zone; nothing here arms a

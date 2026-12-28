@@ -1,8 +1,8 @@
 /**
- * list_todos / update_todos (unified MCP design 2026-10-15 §4 rows 22–23): the ported external
- * behaviour (scopes, results that always fit, whole writes) and the chat rules (own project by
- * default, the gate's matrix, plan mode, no toolset to turn on) — through the executor, the
- * in-process client and the daemon's real `/api/todos` routes over a real store.
+ * list_todos / update_todos: the ported external behaviour (scopes, results that always fit,
+ * whole writes) and the chat rules (own project by default, the gate's matrix, plan mode, no
+ * toolset to turn on) — through the executor, the in-process client and the daemon's real
+ * `/api/todos` routes over a real store.
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -205,7 +205,7 @@ test("a name too long for any result is the one thing cut, never the id", async 
   assert.equal(h.manager.get(todo.id)!.name, name, "stored whole");
 });
 
-// --- Chat callers (§5.2) -------------------------------------------------------------------------
+// --- Chat callers -------------------------------------------------------------------------
 
 test("chat: without workspace or project a call is on this chat's project; its own lists are Act with no card", async (t) => {
   const h = await harness(t);
@@ -233,7 +233,7 @@ test("chat: another project of the workspace reads freely and acts behind a card
   assert.equal(h.manager.get(id)!.name, "Web 3");
 });
 
-test("chat: another workspace's own lists (S13 workspace target) — a read below Full access is a card, a write always cards; never grantable", async (t) => {
+test("chat: another workspace's own lists (workspace target) — a read below Full access is a card, a write always cards; never grantable", async (t) => {
   const h = await harness(t);
   const id = await h.create({ workspace: "beta" }, "Beta");
   await h.value("update_todos", { action: "update", workspace: "beta", id, body: "- [ ] review" });

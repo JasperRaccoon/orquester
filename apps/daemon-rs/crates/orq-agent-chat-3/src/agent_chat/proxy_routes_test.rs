@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/proxy-routes.test.ts
 //!
-//! §6.2/§6.3 route coverage. A fake host on a real unix socket stands in for `agent-host.sock`, so the proxy hop (auth header, body
+//!  route coverage. A fake host on a real unix socket stands in for `agent-host.sock`, so the proxy hop (auth header, body
 //! passthrough, error envelope passthrough, streaming and client-disconnect cancellation) is exercised end to end without an agent host ever
 //! being started.
 use super::super::busy_switch::{SwitchPart, SwitchState, busy_switch_command_id, busy_switch_command_refusal};
@@ -119,7 +119,7 @@ struct Harness {
     seqs: Rc<RefCell<Vec<(String, i64)>>>,
     provider_broadcasts: Rc<RefCell<Vec<String>>>,
     restart_result: Rc<RefCell<RestartHostResult>>,
-    /// Per §3.4 account switch reaching the service.
+    /// Per account switch reaching the service.
     account_switches: Rc<RefCell<Vec<(String, AccountCommandBody)>>>,
 }
 impl Harness {
@@ -465,7 +465,7 @@ async fn a_malformed_turn_count_is_rejected_before_the_hop() {
     h.close().await;
 }
 
-/// a thread read records the sequence it served (§5.2 lastSeq)
+/// a thread read records the sequence it served (lastSeq)
 #[rt::test]
 async fn a_thread_read_records_the_sequence_it_served() {
     let h = Harness::new().await;
@@ -577,7 +577,7 @@ async fn the_host_status_route_answers_the_pending_restart_and_404_without_one()
     bare.close().await;
 }
 
-// --- the long-lived §6.3 stream ---
+// --- the long-lived stream ---
 
 fn synchronized() -> Value {
     json!({ "kind": "synchronized", "hostInstanceId": "host-1" })
@@ -720,7 +720,7 @@ async fn a_stream_refusal_answers_the_hosts_envelope() {
     h.close().await;
 }
 
-// --- §3.4 the account switch ---
+// --- the account switch ---
 
 /// the account route is daemon-owned: it never hits the host socket itself
 #[rt::test]
@@ -808,7 +808,7 @@ async fn the_account_route_is_404_for_an_unknown_tab_and_503_while_the_host_is_d
     h.close().await;
 }
 
-/// a daemon-side refusal answers the §6.2 status of its code, INDEX_UNAVAILABLE included
+/// a daemon-side refusal answers the status of its code, INDEX_UNAVAILABLE included
 #[rt::test]
 async fn a_daemon_side_refusal_answers_the_status_of_its_code() {
     // The account route is the one place the daemon maps a code onto a status itself; a code must never fall through to a 409 it was not
@@ -878,7 +878,7 @@ async fn the_profile_route_is_daemon_owned_like_the_accounts() {
     h.close().await;
 }
 
-// --- indexed history and search (design 2026-09-23) ---
+// --- indexed history and search ---
 
 fn history_page() -> Value {
     json!({
@@ -911,7 +911,7 @@ async fn a_history_read_forwards_its_query_verbatim_and_passes_the_page_through(
     assert_eq!(body(&response), history_page());
     assert_eq!(h.host.count(), 1);
     h.host.assert_seen(0, "GET", &format!("/threads/t1/history{query}"));
-    // The page names the thread's CURRENT seq but delivers only old turns: noting it would move the tab's §6.3 reconnect cursor past live
+    // The page names the thread's CURRENT seq but delivers only old turns: noting it would move the reconnect cursor past live
     // events the client was never sent.
     assert!(h.seqs().is_empty());
     h.close().await;
@@ -1135,7 +1135,7 @@ async fn an_unindexed_page_and_index_unavailable_pass_through_verbatim() {
     h.close().await;
 }
 
-// --- Agent pages (spec 2026-10-14 §2.2) ---
+// --- Agent pages ---
 
 const PAGE_ID: &str = "t1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
 const PAGE_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-downloads";

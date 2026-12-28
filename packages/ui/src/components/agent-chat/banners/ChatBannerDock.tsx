@@ -67,14 +67,14 @@ export interface ChatBannerDockExtraProps {
   /**
    * `true` while a turn is working. The liveness banner is **hidden** then,
    * because the composer already carries a Stop; it is the only stop
-   * affordance once the turn settles (§7.6).
+   * affordance once the turn settles.
    *
    * The shared contract expects the caller to have nulled `backgroundLiveness`
    * in that case; passing this instead — or as well — makes the rule hold here
    * rather than depending on every caller remembering it.
    */
   isTurnWorking?: boolean;
-  /** Enables per-question attachments (§7.5). Without it the card has none. */
+  /** Enables per-question attachments. Without it the card has none. */
   uploadAttachment?: AgentChatActions["uploadAttachment"];
   /** The general notice stack. Sorted activity-first, then by severity. */
   notices?: readonly DockNotice[];
@@ -82,25 +82,25 @@ export interface ChatBannerDockExtraProps {
   active?: boolean;
   /**
    * The thread's items, so a file-change approval carrying no `detail` can be
-   * joined to the tool call it gates and show its paths and diff (E2E E7).
+   * joined to the tool call it gates and show its paths and diff.
    */
   entries?: readonly ThreadItem[];
   /**
    * The pending proposal's own title, for the "Plan ready" card's description
    * slot. Without it the banner names a plan the user cannot identify.
    *
-   * *Added by W15; the boolean `actionableProposedPlan` still gates the card.*
+   * *The boolean `actionableProposedPlan` still gates the card.*
    */
   planTitle?: string | null;
   /**
-   * The thread's pending `request_secret` cards, oldest first (design
-   * 2026-10-14 §5); the first is shown, after approvals and questions.
+   * The thread's pending `request_secret` cards, oldest first;
+   * the first is shown, after approvals and questions.
    */
   secretRequests?: readonly SecretRequestSummary[];
   /** Answers one; resolves once the daemon took it, rejects with the HTTP status (or null). */
   onAnswerSecret?: (requestId: string, answer: SecretRequestAnswer) => Promise<void>;
   /**
-   * The chat's pending Orquester approval cards (unified MCP §7), oldest first. Absent: the dock
+   * The chat's pending Orquester approval cards, oldest first. Absent: the dock
    * reads them itself (`useToolApprovals`) — the chat view passes nothing; a render check passes
    * fixtures.
    */
@@ -165,7 +165,7 @@ export function ChatBannerDock({
   projectPath,
   onOpenFile
 }: ChatBannerDockProps & ChatBannerDockExtraProps): React.ReactElement | null {
-  // One breakpoint governs every mobile rule in the chat surface (§7.8).
+  // One breakpoint governs every mobile rule in the chat surface.
   const isMobile = !useMediaQuery("(min-width: 640px)");
   const [stackExpanded, setStackExpanded] = React.useState(false);
   const [exitingNoticeId, setExitingNoticeId] = React.useState<string | null>(null);
@@ -177,7 +177,7 @@ export function ChatBannerDock({
   const approval = approvals[0] ?? null;
   const userInput = userInputs[0] ?? null;
 
-  // Orquester approval cards (unified MCP §7): daemon-owned and memory-only, like the secret
+  // Orquester approval cards: daemon-owned and memory-only, like the secret
   // cards; answered on their own route only. Secrets typed on one go from the card to that
   // route's body and nowhere else on this side.
   const storedToolApprovals = useToolApprovals(sessionId, toolApprovalsProp === undefined);
@@ -215,7 +215,7 @@ export function ChatBannerDock({
   );
   const secretRequest = onAnswerSecret ? (secretRequests[0] ?? null) : null;
 
-  // MCP Apps (spec 2026-10-14 §3): this dock is where an app of this thread
+  // MCP Apps: this dock is where an app of this thread
   // asks for consent. While it is mounted the thread can be asked; an app
   // asking with no dock mounted is told nobody could be (`mcp-app-consent.ts`).
   React.useEffect(() => mcpAppConsents.attachDock(sessionId), [sessionId]);
@@ -268,7 +268,7 @@ export function ChatBannerDock({
     hasAppConsent: appConsent !== null
   });
   /*
-   * R8-m1: answering an approval or a question used to make the card vanish in
+   * Answering an approval or a question used to make the card vanish in
    * one frame — only the ambient notices got the drop. Hold the resolved
    * card for the exit's duration so the user sees where it went. The held card
    * is `pointer-events: none` via `ac-banner-exit`, so a click cannot land on
@@ -363,7 +363,7 @@ export function ChatBannerDock({
     toolApprovalNotice
   ]);
 
-  // R8-m6: expand the stack, let the notices resolve, and the next one would
+  // Expand the stack, let the notices resolve, and the next one would
   // otherwise arrive already open. T3 resets on exactly this condition.
   const stackCount = stackItems.length;
   React.useEffect(() => {

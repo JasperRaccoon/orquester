@@ -1,11 +1,11 @@
 package agent
 
-// NIC report for Wake-on-LAN (spec 2026-11-22-tailnet-machines-and-agent-ssh-design.md
-// §4.8 item 1): each physical NIC's MAC, IPv4 subnet and broadcast, whether it
-// is wired, and whether wake-on-magic-packet is on. Hello carries the list at
-// connect; `sys.nics` follows whenever it changes. Enumerating interfaces is
-// instant; the wake-on probes (ethtool, pmset, PowerShell) are slow, so they run
-// in the background and are cached, and hello never waits for them.
+// NIC report for Wake-on-LAN: each physical NIC's MAC, IPv4 subnet and
+// broadcast, whether it is wired, and whether wake-on-magic-packet is
+// on. Hello carries the list at connect; `sys.nics` follows whenever
+// it changes. Enumerating interfaces is instant; the wake-on probes
+// (ethtool, pmset, PowerShell) are slow, so they run in the background
+// and are cached, and hello never waits for them.
 
 import (
 	"bufio"

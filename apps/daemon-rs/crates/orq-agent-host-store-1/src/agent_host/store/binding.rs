@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/store/binding.ts
 //!
-//! The provider-session binding, `threads/<id>/binding.json` (spec §3.3, §4.1).
+//! The provider-session binding, `threads/<id>/binding.json`.
 //!
 //! The binding keeps resume identity outside the head's event-sourced session projection. [`merge_session_binding`] merges fields
 //! individually, so a status change that omits the cursor cannot erase the provider conversation.
 //!
-//! Rollback boundary (§8): a missing or undecodable `binding.json` means "use the head's cursor". An older host that never writes one still
+//! Rollback boundary: a missing or undecodable `binding.json` means "use the head's cursor". An older host that never writes one still
 //! reads a head written by a newer one, and a newer host reads a thread that has no binding.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, ProviderSessionBinding, ProviderSessionBindingPatch, ProviderSessionStatus};
 use serde_json::Value;

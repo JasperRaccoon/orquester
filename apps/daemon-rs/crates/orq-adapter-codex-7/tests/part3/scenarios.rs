@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/mcp/scenarios.test.ts
 //!
-//! Scenario tests over the integrated unified MCP (design 2026-10-15 §14.2.11; plan Task 15): every call goes through a REAL transport (the
+//! Scenario tests over the integrated unified MCP: every call goes through a REAL transport (the
 //! socket-only session-tool route as the agent host makes it (chat audience), or the remote `/mcp` (external audience)) into THE executor, the gate,
 //! the real approval port and card routes, and the daemon's real routes and stores, over a fake agent host (`mcp::testing::scenario_world`). A
 //! person answers each card on its card route as the GUI does, and each scenario asserts what was persisted.
 //!
-//! Expected outcomes come from the spec: §5.2 (the gate matrix, S13), §5.3 (turn policy), §5.4 (workflow-owned), §6 (tiers), §7 (cards, grants),
-//! §8 (conversation), §9.4 (every chat tool in every chat), §12.1 (daemon-pointing servers), and the ledger's rulings.
+//! Expected outcomes: the gate matrix, turn policy, workflow-owned chats, tiers, cards
+//! and grants, conversation, every chat tool in every chat, and daemon-pointing servers.
 use crate::assert_match;
 use crate::support::*;
 use indexmap::IndexSet;
@@ -158,7 +158,7 @@ fn scope(card: &Value, fields: [&str; 2]) -> Value {
     rows(&card["scope"]["projects"]).iter().map(|project| json!([project[fields[0]], project[fields[1]]])).collect()
 }
 
-// (a) Cross-project and cross-workspace sessions (§5.2, ruling S13, §5.3, §5.4)
+// (a) Cross-project and cross-workspace sessions
 
 /// "same workspace: Full access opens it at once; below Full access the user approves or denies a boundary card with no grant"
 #[rt::test]
@@ -201,7 +201,7 @@ async fn a_same_workspace_project_opens_at_once_only_at_full_access() {
         assert_eq!(created["toolApproval"]["outcome"], "approved");
         assert_eq!(tab(&w, &created["sessionId"])["projectPath"], orq3);
         assert_eq!(mode_of(&w, &created["sessionId"]), mode, "{mode}: the opened chat runs no broader than its opener");
-        // A broader mode for the new chat is refused before any card (never broader, §5.3), in every mode below Full access.
+        // A broader mode for the new chat is refused before any card (never broader), in every mode below Full access.
         let ask = json!({ "prompt": "x", "runtimeMode": "full-access", "reply": "none" });
         let broader = refused(&uncarded(&w, id, "create_session", ask).await, "PERMISSION_DENIED");
         assert_match!(broader["message"], "full-access");
@@ -292,18 +292,18 @@ async fn a_another_workspace_below_full_access_planning_and_workflow_owned() {
         assert_eq!(card["grantOptions"], json!([]));
         assert_eq!(mode_of(&w, &ok(&result)["sessionId"]), mode);
     }
-    // Planning (§5.2, §5.3): the turn-causing Act is allowed (here through the card) and its first turn plans too.
+    // Planning: the turn-causing Act is allowed (here through the card) and its first turn plans too.
     add_chat(&w, "planner", &site, "Planner", "full-access");
     w.host.user_plan_turn("planner", "Plan the port.");
     let planned = carded(&w, "planner", "create_session", ask("Plan it there."), approve()).await;
     let planned_id = string(&ok(&planned.result)["sessionId"]);
     assert_eq!(w.host.posts_to(&planned_id)[0]["interactionMode"], "plan", "plan carries on");
-    // Codex has no plan mode: refused before any tab opens (§5.3).
+    // Codex has no plan mode: refused before any tab opens.
     let before = tabs(&w);
     let codex = json!({ "agent": "codex", "prompt": "Plan it.", "reply": "none" });
     refused(&uncarded(&w, "planner", "create_session", codex).await, "PERMISSION_DENIED");
     assert_eq!(tabs(&w), before);
-    // A workflow-owned chat never acts in another project, in any mode, and never sees a card (§5.4).
+    // A workflow-owned chat never acts in another project, in any mode, and never sees a card.
     add_chat_with(&w, "wf-owned", &site, "Nightly", "full-access", owned("run-1", "agent"));
     w.host.user_turn("wf-owned", "go");
     let refusal = refused(&uncarded(&w, "wf-owned", "create_session", ask("x")).await, "PERMISSION_DENIED");
@@ -326,7 +326,7 @@ async fn a_external_callers_get_address_validation_only() {
     assert_eq!(tab(&w, id).get("lineage"), None, "an external session is nobody's child");
     ok(&external(&w, "create_session", json!({ "project": "acme/site", "agent": "claude", "prompt": "Survey.", "reply": "none" })).await);
     assert_eq!(w.cards.opened().len(), before, "no card for an external caller");
-    // An external turn carries no exchange (a fresh one, §13).
+    // An external turn carries no exchange (a fresh one).
     assert_eq!(w.host.posts_to(&string(id))[0].get("causedBy"), None);
     for (args, code) in [
         (json!({ "project": "acme/site", "agent": "claude", "prompt": "x", "delegate": true }), "INVALID_ARGUMENT"),
@@ -339,7 +339,7 @@ async fn a_external_callers_get_address_validation_only() {
     w.close().await.unwrap();
 }
 
-// §14.2.11: reads across projects and workspaces (§5.2 read classes, ruling S13, §13 a/b)
+// reads across projects and workspaces (read classes)
 
 /// "other-workspace metadata cards below Full access; same-workspace metadata is free and content needs Auto; list_projects only counts other
 /// workspaces"
@@ -357,7 +357,7 @@ async fn reads_across_projects_and_workspaces() {
     add_chat(&w, "auto", &orq, "Auto", "auto");
     add_chat(&w, "full", &orq, "Full", "full-access");
 
-    // Other workspace, metadata: a card below Full access (S13), free at Full access.
+    // Other workspace, metadata: a card below Full access, free at Full access.
     let meta = carded(&w, "auto", "list_sessions", json!({ "project": "acme/site" }), deny()).await;
     assert_eq!(meta.card["family"], "cross-workspace-read");
     assert_eq!(meta.card["kind"], "boundary");
@@ -395,7 +395,7 @@ async fn reads_across_projects_and_workspaces() {
     let all = ok(&uncarded(&w, "full", "list_projects", json!({})).await);
     assert_eq!(rows(&all["projects"]).len(), 4);
     assert_eq!(all.get("excludedWorkspaces"), None);
-    // search_sessions project:"all" below Full access narrows instead of carding (§13 b).
+    // search_sessions project:"all" below Full access narrows instead of carding.
     let search = async |chat: &str, query: &str| ok(&uncarded(&w, chat, "search_sessions", json!({ "query": query, "project": "all" })).await);
     let hits = |found: &Value| -> Vec<String> { rows(&found["hits"]).iter().map(|hit| string(&hit["sessionId"])).collect() };
     let found = search("auto", "reply").await;
@@ -409,7 +409,7 @@ async fn reads_across_projects_and_workspaces() {
     w.close().await.unwrap();
 }
 
-// (b) A skill through the agent profile (§6 Admin, §7.1, §7.6 never grantable)
+// (b) A skill through the agent profile (Admin, never grantable)
 
 /// "advertised to a fresh chat → Admin card (no grant even at Full access) → SKILL.md equals the card; Supervised cards too; planning and
 /// workflow-owned refused; external writes without a card"
@@ -453,7 +453,7 @@ async fn b_edit_agent_profile_is_an_admin_card_and_writes_what_it_showed() {
     assert!(in_profile("skill:release-notes").await);
     assert_eq!(grants(&w).len(), 0);
 
-    // A Supervised chat gets the same Admin card (ruling S1: no mode gate); denying writes nothing.
+    // A Supervised chat gets the same Admin card (no mode gate); denying writes nothing.
     add_chat(&w, "sup", &orq, "Supervised", "approval-required");
     w.host.user_turn("sup", "Add another skill.");
     let other = || {
@@ -482,7 +482,7 @@ async fn b_edit_agent_profile_is_an_admin_card_and_writes_what_it_showed() {
     w.close().await.unwrap();
 }
 
-// (c) Saved prompts (§4.1 "Saved prompts", D-16, §7.6)
+// (c) Saved prompts
 
 /// "create global + project prompts (no card, stamped as the agent's, unpinnable); edit the agent's (no card) vs the user's (card, grantable at Full
 /// access); a workflow-referenced one cards as workflows, never grantable"
@@ -655,7 +655,7 @@ async fn a_repository_prompt_whose_checkout_was_deleted_is_shown_in_full() {
     w.close().await.unwrap();
 }
 
-// (d) Workflows under one chat grant (§4.1 "Workflows", §7.2 revisions, §7.6 grants, rulings)
+// (d) Workflows under one chat grant (revisions, grants, rulings)
 
 /// "the grant made on the create card covers every later call in that chat; a user-made sub-workflow it does not cover forces a card"
 #[rt::test]
@@ -793,7 +793,7 @@ async fn d_one_chat_grant_covers_the_workflows_whole_life() {
     w.close().await.unwrap();
 }
 
-// §12.5 / §7.6 secrets and workspaces
+// secrets and workspaces
 
 /// "set_workflow_secret: an Admin card in a chat holding a workflows grant, no grant option, the value only in the store — never in results, events,
 /// cards or files"
@@ -869,7 +869,7 @@ async fn a_workflow_reaching_another_workspace_is_never_granted() {
     w.close().await.unwrap();
 }
 
-// (e) Usage per session and per week (§4.1 get_usage, ruling S9)
+// (e) Usage per session and per week (get_usage)
 
 fn settled_with(w: &World, id: &str, token_usage: Value, total_cost_usd: Option<f64>) {
     w.host.settle(id, "done", SettleOptions { token_usage: Some(from_value(token_usage).unwrap()), total_cost_usd, ..Default::default() });
@@ -1016,7 +1016,7 @@ async fn e_usage_per_session_and_per_week() {
     let outside = ok(&external(&w, "get_usage", json!({})).await);
     assert_eq!(outside["agents"][0]["accounts"][0]["email"], "me@example.com");
 
-    // Another workspace's session usage is metadata there: a card below Full access (S13).
+    // Another workspace's session usage is metadata there: a card below Full access.
     add_chat_with(&w, "site", &w.project("acme/site"), "Site", "auto", agent("codex"));
     add_chat(&w, "auto", &orq, "Auto", "auto");
     let away = carded(&w, "auto", "get_usage", json!({ "sessionId": "site" }), deny()).await;
@@ -1026,7 +1026,7 @@ async fn e_usage_per_session_and_per_week() {
     w.close().await.unwrap();
 }
 
-// (f) The review conversation (§8, §8.7, §5.3 never broader, ruling)
+// (f) The review conversation (never broader)
 
 /// "two notify round trips and a wait, Codex's own send refused, WAIT_CYCLE once raised, EXCHANGE_LIMIT at hop 8, a user turn starts a fresh exchange"
 #[rt::test]
@@ -1131,7 +1131,7 @@ async fn f_a_review_between_two_agents_keeps_its_limits() {
     w.close().await.unwrap();
 }
 
-// (h) Workflow-owned and planning chats (§5.4, §5.2 plan rule, §6)
+// (h) Workflow-owned and planning chats (plan rule)
 
 /// "workflow-owned: no Admin tool or request_toolset advertised; Admin calls ADMIN_NOT_AVAILABLE, every card a denial — inherited by the chats it
 /// opens, even after it closes"
@@ -1218,7 +1218,7 @@ async fn h_a_planning_chat_causes_no_edits_elsewhere() {
     w.close().await.unwrap();
 }
 
-// (i) A user MCP server pointing at this daemon is denied inside chats (§12.1, MUST 1)
+// (i) A user MCP server pointing at this daemon is denied inside chats
 
 /// "detected in each CLI's user config and a project's config, denied in the chat manifest, and applied by each provider's launch: Claude
 /// disallowedTools, Codex enabled=false, Grok shadowed, OpenCode deny rules"
@@ -1274,7 +1274,7 @@ async fn i_a_server_reaching_this_daemon_is_denied_in_every_providers_chats() {
     let [claude, codex, grok, opencode] = denied.try_into().unwrap();
     assert_eq!(claude, ["claude_by_bearer", "claude_by_url", "project_orq"]);
     assert_eq!(codex, ["codex_by_bearer", "codex_by_url"]);
-    // Grok also loads the user's Claude servers, in every home (Task 6's probe).
+    // Grok also loads the user's Claude servers, in every home (probed).
     assert_eq!(grok, ["claude_by_bearer", "claude_by_url", "grok_by_bearer", "grok_by_url"]);
     assert_eq!(opencode, ["oc_by_bearer", "oc_by_url"]);
 
@@ -1326,7 +1326,7 @@ async fn i_a_server_reaching_this_daemon_is_denied_in_every_providers_chats() {
     w.close().await.unwrap();
 }
 
-// External vs chat: who answers a card (§12.1, §7.3, §13)
+// External vs chat: who answers a card
 
 /// "respond_to_request cannot reach it, the card route refuses agent and external principals, two answers race to one winner"
 #[rt::test]
@@ -1370,7 +1370,7 @@ async fn a_card_is_answered_only_by_a_person_on_its_card_route() {
     w.close().await.unwrap();
 }
 
-// Agent Profiles (spec 2026-10-18 §5.5): the MCP tools and workflows over the real profile store
+// Agent Profiles: the MCP tools and workflows over the real profile store
 
 /// "an external and an in-chat create launch with a profile named by name (unattended), the reads report it, an unknown or unprepared one fails —
 /// never Global"

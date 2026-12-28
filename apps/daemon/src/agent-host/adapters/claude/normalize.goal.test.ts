@@ -1,10 +1,10 @@
 /**
- * The Claude normaliser's goal surface (goals §6.1): never-streamed synthetic
+ * The Claude normaliser's goal surface: never-streamed synthetic
  * text renders at once (item 1), the `/goal` command's output (2), Stop-hook
  * feedback and the check-in (3), what the transcript said after a turn and on
  * resume (4, 5), and `active_goal` (6).
  *
- * The frames are shaped like the CLI's own (Claude Code 2.1.280, goals §3.1);
+ * The frames are shaped like the CLI's own (Claude Code 2.1.280);
  * the conditions are invented.
  */
 
@@ -137,7 +137,7 @@ function row(attachment: Record<string, unknown>): ClaudeGoalStatusRow {
 
 const SHIP: AgentGoal = { objective: "ship the release", status: "active", rounds: 0 };
 
-describe("claude normaliser — never-streamed synthetic text renders at once (goals §6.1.1)", () => {
+describe("claude normaliser — never-streamed synthetic text renders at once", () => {
   it("completes a <synthetic> frame's text at the frame, not at the result", () => {
     const { normalizer, feed } = make();
     normalizer.beginTurn({ turnId: "turn-1" });
@@ -187,7 +187,7 @@ describe("claude normaliser — never-streamed synthetic text renders at once (g
   });
 });
 
-describe("claude normaliser — the /goal command's output (goals §6.1.2)", () => {
+describe("claude normaliser — the /goal command's output", () => {
   it("a set emits `set` after the text, with the whole goal and the set time", () => {
     const setPoints: number[] = [];
     const { normalizer, feed } = make({ onGoalSetPoint: () => setPoints.push(1) });
@@ -296,7 +296,7 @@ describe("claude normaliser — the /goal command's output (goals §6.1.2)", () 
   });
 });
 
-describe("claude normaliser — Stop-hook feedback and the check-in (goals §6.1.3)", () => {
+describe("claude normaliser — Stop-hook feedback and the check-in", () => {
   it("the tracked goal's feedback is `checked`, one round more, and never a user message", () => {
     const { normalizer, feed } = make({
       knownGoal: { ...SHIP, rounds: 1, phase: "waiting-background" }
@@ -369,7 +369,7 @@ describe("claude normaliser — Stop-hook feedback and the check-in (goals §6.1
   });
 });
 
-describe("claude normaliser — active_goal (goals §6.1.6)", () => {
+describe("claude normaliser — active_goal", () => {
   function activeGoal(value: unknown): Record<string, unknown> {
     return { type: "active_goal", value, uuid: "ag-1", session_id: "s" };
   }
@@ -432,7 +432,7 @@ describe("claude normaliser — active_goal (goals §6.1.6)", () => {
   });
 });
 
-describe("claude normaliser — what the transcript said after a turn (goals §6.1.4)", () => {
+describe("claude normaliser — what the transcript said after a turn", () => {
   it("a met row is `achieved`, with the CLI's own totals on the goal that ended", () => {
     const { normalizer } = make({ knownGoal: { ...SHIP, rounds: 2, lastCheck: "not yet" } });
     const events = normalizer.applyGoalTranscriptRows(
@@ -570,7 +570,7 @@ describe("claude normaliser — what the transcript said after a turn (goals §6
   });
 });
 
-describe("claude normaliser — the restore rule on resume (goals §6.1.5)", () => {
+describe("claude normaliser — the restore rule on resume", () => {
   const last = (attachment: Record<string, unknown> | undefined) =>
     transcriptGoalFromLastRow(attachment === undefined ? undefined : row(attachment));
 

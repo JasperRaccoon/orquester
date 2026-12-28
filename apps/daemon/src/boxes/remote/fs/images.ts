@@ -1,6 +1,6 @@
 /**
  * Local image inlining for `html_render` / `html_preview` when the thread's
- * project lives in a box (spec §8.9): the agent's page names images by the
+ * project lives in a box: the agent's page names images by the
  * paths it sees in the box, so they are realpath'd, checked and read there,
  * with the guarantees of the host reader (`html-render-publish.ts`): only a
  * regular file whose realpath is inside the project, at most limit + 1 bytes,

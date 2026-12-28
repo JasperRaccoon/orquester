@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/github/blacksmith-setup.ts
 //!
-//! The GitHub side of the Blacksmith macOS setup (spec §11.2): the [`BlacksmithSetupDriver`] the box settings run step by step, over
+//! The GitHub side of the Blacksmith macOS setup: the [`BlacksmithSetupDriver`] the box settings run step by step, over
 //! the control repo client. The token is the Git hosting account's and is only ever sent to the GitHub API.
 //!
 //! Refusals carry the fix and the page to make it on. Two cases pass with a note instead of blocking, because the token cannot see the

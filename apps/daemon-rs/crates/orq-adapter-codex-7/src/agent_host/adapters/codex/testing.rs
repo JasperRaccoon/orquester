@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/testing.ts
 //!
-//! Codex adapter, test support (spec §9): a deterministic [`AdapterContext`], so an event stream is byte-stable, and a **scripted mock peer**, a
+//! Codex adapter, test support: a deterministic [`AdapterContext`], so an event stream is byte-stable, and a **scripted mock peer**, a
 //! real child process launched through the same `support/spawn` path as the real CLI, speaking the same NDJSON framing. Lifecycle tests drive that,
 //! never a stubbed method on the session object, so the transport is under test too.
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail, RuntimeEventStream};
@@ -257,7 +257,7 @@ pub struct MockAsyncQuestionsTurn {
 #[serde(rename_all = "camelCase")]
 pub struct MockSpawnChildTurn {
     pub child_thread_id: String,
-    /// Leave the PARENT turn running too, so a turn-scoped Stop has both a live child and a live parent (the R3 finding 4 shape).
+    /// Leave the PARENT turn running too, so a turn-scoped Stop has both a live child and a live parent (both must be stopped).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keep_parent_running: Option<bool>,
 }
@@ -326,8 +326,8 @@ pub enum MockTurnScript {
     Elicitation(MockElicitationTurn),
     McpForm(MockMcpFormTurn),
     AsyncQuestions(MockAsyncQuestionsTurn),
-    /// Spawn a collab child that keeps running after the parent turn settles: §3.1's "background work outlives the turn". The child is a separate
-    /// thread on the SAME connection, which is what R3 finding 2 and R6 are about.
+    /// Spawn a collab child that keeps running after the parent turn settles: "background work outlives the turn". The child is a separate
+    /// thread on the SAME connection, which is what the routing tests need.
     SpawnChild(MockSpawnChildTurn),
     /// A collab child asks the user about one of ITS items: the launch, the child's own turn and `item/started`, an approval request naming the
     /// child's thread, then the item's end as the answer decides it, and the child's turn. The child's item carries the raw id the parent's own item
@@ -501,7 +501,7 @@ pub struct MockConfig {
     /// still carries the goal as it was when the request was read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal_moves_during_get: Option<String>,
-    /// MCP Apps (spec 2026-10-14 §3): what `mcpServer/resource/read` answers as its `contents`, and the tools `mcpServerStatus/list` lists for the
+    /// MCP Apps: what `mcpServer/resource/read` answers as its `contents`, and the tools `mcpServerStatus/list` lists for the
     /// server `apps`. `mcpServer/tool/call` echoes the tool and its arguments.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_apps: Option<MockMcpApps>,
@@ -578,7 +578,7 @@ pub struct MockReceived {
     pub error: Option<Value>,
 }
 
-// Waiting on events, never on sleeps (§9)
+// Waiting on events, never on sleeps
 
 #[derive(Clone)]
 struct EventWaiter {

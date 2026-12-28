@@ -1,4 +1,4 @@
-// Automated workflows — bounded loop edges: the run-state side (spec 2026-11-10 §7.2, §7.5).
+// Automated workflows — bounded loop edges: the run-state side.
 //
 // Pure functions over a run and its frozen definition; the engine calls them from a few hooks
 // (engine.ts, search "Loops:"). Taking a loop edge is ONE synchronous mutation of the run — the
@@ -65,7 +65,7 @@ function clipFeedback(text: string): string | undefined {
 }
 
 /**
- * The feedback a loop edge carries into its target's next pass (§7.2): an agent's report `summary`
+ * The feedback a loop edge carries into its target's next pass: an agent's report `summary`
  * (the pass's `report`, else its output's `summary`), a gate decision's choice label and comment
  * (its output `{ choice, comment }`), nothing for If / Switch or any other block.
  */
@@ -121,7 +121,7 @@ export interface LoopReset {
 }
 
 /**
- * Take a loop edge whose count is under its limit (§7.2): count it, give every block of its reset
+ * Take a loop edge whose count is under its limit: count it, give every block of its reset
  * set a new pass (archiving the one it had), reset the counters of loops nested inside the set,
  * and hand the target its feedback. Mutates `run`; the caller saves and then stops `interrupt`.
  */

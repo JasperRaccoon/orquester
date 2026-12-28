@@ -1,5 +1,5 @@
 //! Port of packages/api/src/agent-chat/chat-images.test.ts: the reference reader on a tool row (slimmed or not), Codex's
-//! `image_generation` item, and the image sources an agent names (spec 2026-11-10 §9).
+//! `image_generation` item, and the image sources an agent names.
 use super::*;
 use indexmap::IndexSet;
 use orq_api_1::api_pkg::agent_chat::session_tools::{bound_session_tool_data, session_tool_marked_data};

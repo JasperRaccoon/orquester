@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/replay.test.ts
 //!
-//! Replay tests against the REAL recorded traffic (spec §9): every fixture in `apps/daemon/test/fixtures/codex/` is fed through the normaliser
+//! Replay tests against the REAL recorded traffic: every fixture in `apps/daemon/test/fixtures/codex/` is fed through the normaliser
 //! exactly as the transport would deliver it, and the emitted `RuntimeEvent` sequence is asserted. These are the tests that catch a protocol
 //! drift the type system cannot: a field that moved, a notification that stopped firing, a shape that only the live CLI produces.
 use super::super::test_support::{find, fixture_names, normaliser, notifications, notify, payload, read_fixture, type_of, types};
@@ -24,7 +24,7 @@ fn item_id(draft: &RuntimeEventDraft) -> String {
     draft.item_id.clone().expect("an item id")
 }
 
-// No item is left dangling inProgress (R3 finding 1)
+// No item is left dangling inProgress
 
 /// Pair `item.started` / `item.completed` by `itemId`: what stays open.
 fn dangling_items(name: &str) -> Vec<String> {
@@ -234,7 +234,7 @@ fn a_model_metadata_warning_is_a_warning() {
     assert!(failed, "a bad model fails at the TURN, not at the request");
 }
 
-// Account failures carry a structured reason (workflows §5.4)
+// Account failures carry a structured reason
 //
 // No capture holds a limit or a refused login; the frames below follow the recorded envelope of 13-error-envelopes exactly, only the
 // `codexErrorInfo` differs (and the rate-limit body follows 01's).
@@ -428,7 +428,7 @@ fn mcp_calls_carry_their_arguments() {
 
 // Hooks are a Codex notification too
 
-/// "emits hook.started/hook.completed, which §4.2 marks Claude-only"
+/// "emits hook.started/hook.completed, first seen as Claude-only"
 #[test]
 fn emits_hook_events() {
     let events = replay(TEXT_TURN);

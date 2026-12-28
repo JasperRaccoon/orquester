@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/workflows/agent/create.ts
 //!
-//! Automated workflows, the catalogue check and the session create of an agent block (spec §5.1).
+//! Automated workflows, the catalogue check and the session create of an agent block.
 //!
 //! The create is the MCP's `create_session`, spelled for an unattended run: `kind: "agent-chat"`, the registry refId, the project as
 //! `projectPath` and `cwd`, a title, `accountId` ALWAYS explicit ("system" included: an omitted one would silently become the family default),
 //! `chat: {accountId, modelSelection, runtimeMode: "full-access", unattended: true}` and the `owner` that ties the tab to the run. A block's
-//! Agent Profile rides as `profileId` (spec 2026-10-18 §5.5): the launch is unattended, so a missing or failed profile fails it, never Global.
+//! Agent Profile rides as `profileId`: the launch is unattended, so a missing or failed profile fails it, never Global.
 //! The model is validated against the provider catalogue first (the host only shape-checks), and the account's family is re-checked here: the
 //! daemon's create silently degrades a wrong-family id to the system login.
 //!
@@ -229,7 +229,7 @@ pub struct CreateBodyInput<'a> {
     pub profile_id: Option<&'a str>,
 }
 
-/// The `POST /api/sessions` body (§5.1 step 2).
+/// The `POST /api/sessions` body.
 pub fn build_create_body(input: CreateBodyInput<'_>) -> CreateSessionRequest {
     let CreateBodyInput { candidate, project_path, title, owner, profile_id } = input;
     let option = |option: &AgentModelOption| ProviderOptionSelection { id: option.id.clone(), value: selection_value(&option.value), origin: rt::Origin::new() };
@@ -263,7 +263,7 @@ pub fn build_create_body(input: CreateBodyInput<'_>) -> CreateSessionRequest {
 const PROFILE_REFUSALS: &[&str] = &["PROFILE_NOT_FOUND", "PROFILE_NOT_READY", "PROFILE_UNSUPPORTED_AGENT"];
 
 /// A create refused over the block's Agent Profile: the run's error message, or `None` for any other refusal. Not a candidate's problem:
-/// another account or agent would launch without the profile the block names, or hit the same refusal, so the block fails at once (§5.5: never
+/// another account or agent would launch without the profile the block names, or hit the same refusal, so the block fails at once (never
 /// Global).
 pub fn profile_refusal_message(code: &str, message: &str, profile_id: Option<&str>) -> Option<String> {
     let profile_id = profile_id.filter(|_| PROFILE_REFUSALS.contains(&code))?;

@@ -1,4 +1,4 @@
-//! Port of packages/api/src/agent-chat/fold.test.ts: the shared thread fold (§5.1, §5.5), from T3 Code (MIT):
+//! Port of packages/api/src/agent-chat/fold.test.ts: the shared thread fold, from T3 Code (MIT):
 //! `apps/server/src/orchestration/projector.ts`.
 use super::super::test_helpers::*;
 use super::*;
@@ -15,7 +15,7 @@ use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::{
 use serde_json::json;
 
 /// Enough unrelated parent rows, after two early rows, for batch retention to trim once and take both: the window trims only when
-/// more than `500 + 50` droppable parent rows pile up (design `2026-09-23-fold-performance-design.md`, B), and then cuts back to
+/// more than `500 + 50` droppable parent rows pile up, and then cuts back to
 /// the limit. The approved design's numbers, independent of the production constants.
 const PAST_THE_PARENT_TRIM: usize = 500 + 50 + 10;
 
@@ -445,7 +445,7 @@ fn an_aged_out_user_input_resolution_keeps_its_question_closed() {
     assert_eq!(state.pending.user_inputs, []);
 }
 
-/// a RECYCLED request id opens a fresh card even across retention (R2-1)
+/// a RECYCLED request id opens a fresh card even across retention
 #[test]
 fn a_recycled_request_id_opens_a_fresh_card() {
     // The other side of the same rule: a provider that reuses an id for a genuinely new request must not have it swallowed by the
@@ -516,14 +516,14 @@ fn the_roster_rederives_and_a_dead_session_interrupts_it() {
     assert_eq!(state.roster[0].status, RuntimeSubagentStatus::Interrupted, "a dead session orphans live agents");
 }
 
-// --- revert (§5.5) ---
+// --- revert ---
 
 struct LiveTurnOptions {
     /// The count this turn's checkpoint is captured at; `None` captures none.
     checkpoint: Option<i64>,
     /// Whether `turn-start-requested` names the prompt.
     link_prompt: bool,
-    /// A second user message sent while the turn runs (§4.1 steering).
+    /// A second user message sent while the turn runs (steering).
     steer: bool,
 }
 
@@ -676,7 +676,7 @@ fn assert_two_turns_and_no_checkpoint(state: &ThreadFoldState) {
 #[test]
 fn a_revert_with_no_checkpoints_keeps_the_first_turns() {
     reset();
-    // A non-git project captures nothing (§5.4).
+    // A non-git project captures nothing.
     let events = thread_with_turns(4, |n| LiveTurnOptions { checkpoint: None, ..plain(n) });
     assert_two_turns_and_no_checkpoint(&fold_with(events, [reverted(2)]));
 }
@@ -803,7 +803,7 @@ fn the_legacy_fallback_truncates_by_checkpoint_count() {
 
 // --- snapshot ---
 
-/// toThreadSnapshot projects the §6.3 read shape
+/// toThreadSnapshot projects the read shape
 #[test]
 fn to_thread_snapshot_projects_the_read_shape() {
     reset();

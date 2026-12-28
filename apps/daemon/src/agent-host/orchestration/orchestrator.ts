@@ -1,5 +1,5 @@
 /**
- * Agent host — orchestration (spec §3.1, §3.3, §3.4, §4.1 rules, §5.5, §6.2, §6.3).
+ * Agent host — orchestration.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/orchestration/Layers/OrchestrationEngine.ts` (the serial
@@ -13,11 +13,11 @@
  *
  * Two differences from T3, both deliberate:
  * - the command queue is **per thread**, not one global worker fiber: one slow
- *   provider must not stall every other tab (§3.1);
+ *   provider must not stall every other tab;
  * - a command's provider side effect runs on a second per-thread queue after
- *   the receipt has landed, because §6.2 requires `/turn` to answer as soon as
- *   the command is recorded and a provider-side failure to surface as a
- *   timeline row rather than an HTTP error.
+ *   the receipt has landed, because the contract requires `/turn` to answer as
+ *   soon as the command is recorded and a provider-side failure to surface as
+ *   a timeline row rather than an HTTP error.
  */
 
 import {
@@ -335,9 +335,9 @@ import { createRetirement, RETIRE_RELEASE_BACKSTOP_MS, type RetireLiveWork } fro
 
 /** The snapshot registry, plus the change flag `agent.providers.changed` needs. */
 type HostProviderSnapshotRegistry = ProviderSnapshotRegistry & {
-  /** §7.7: an `auth.status {error}` from a turn must reach the snapshot. */
+  /** An `auth.status {error}` from a turn must reach the snapshot. */
   applyAuthStatus?(adapterId: AgentAdapterId, event: RuntimeEvent): void;
-  /** Monotonic; lets the daemon notice a host-triggered change (§6.4). */
+  /** Monotonic; lets the daemon notice a host-triggered change. */
   changeCount?(): number;
   refreshDetailed?(
     adapterId: AgentAdapterId,
@@ -346,12 +346,12 @@ type HostProviderSnapshotRegistry = ProviderSnapshotRegistry & {
 };
 
 /**
- * The store plus the four optional members W2's implementation adds beyond the
- * `ThreadStore` seam: the parse message for a thread that could not be read,
- * the item read that serves a `GET …/items/:id` for a row the fold's retention
- * window already dropped, and the join of a tool call's streamed output that
- * serves `GET …/items/:id/output` — whole, or one window of it. Without the
- * last three the orchestrator reads `readAll` itself.
+ * The store plus the four optional members the store's implementation adds
+ * beyond the `ThreadStore` seam: the parse message for a thread that could not
+ * be read, the item read that serves a `GET …/items/:id` for a row the fold's
+ * retention window already dropped, and the join of a tool call's streamed
+ * output that serves `GET …/items/:id/output` — whole, or one window of it.
+ * Without the last three the orchestrator reads `readAll` itself.
  */
 export type HostThreadStore = ThreadStore & {
   threadError?(threadId: string): string | null;
@@ -365,11 +365,11 @@ export type HostThreadStore = ThreadStore & {
     window: ThreadItemOutputWindowQuery
   ): Promise<ThreadItemOutputWindowResponse | null>;
   /**
-   * Host updates (spec 2026-11-01 P2.3 R16): another host's thread off disk without a write or a
+   * Host updates: another host's thread off disk without a write or a
    * cache of it (`store/index.ts`); null when it does not exist. Absent: such a read is refused.
    */
   readThreadReadOnly?(threadId: string): Promise<ForeignThreadRead | null>;
-  /** Host updates (P2.3 R17): the receipts another host wrote, taken in (`store/index.ts`). */
+  /** Host updates: the receipts another host wrote, taken in (`store/index.ts`). */
   refreshReceipts?(): Promise<void>;
 };
 
@@ -388,15 +388,15 @@ export interface OrchestratorOptions {
   checkpoints: CheckpointService;
   liveness: LivenessRegistry;
   snapshots: HostProviderSnapshotRegistry;
-  /** Acquired before the command gate opens (§3.1) — never lazily imported (§8). */
+  /** Acquired before the command gate opens — never lazily imported. */
   adapters: ReadonlyMap<AgentAdapterId, AgentAdapter>;
   logger: AdapterLogger;
   hostInstanceId: string;
   /** Registry id (`claude`, `codex`, …) → adapter id, from the catalog. */
   adapterForRefId(refId: string): AgentAdapterId | null;
-  /** Absolute home dir for a thread's account (§3.1). Host-side only. */
+  /** Absolute home dir for a thread's account. Host-side only. */
   resolveHome(input: {
-    /** So the resolver can consult that thread's §6.1 `homePath`. */
+    /** So the resolver can consult that thread's  `homePath`. */
     threadId: string;
     adapter: AgentAdapterId;
     refId: string;
@@ -404,28 +404,28 @@ export interface OrchestratorOptions {
     home: "system" | "account";
   }): Promise<AccountHome>;
   /**
-   * §3.3: whether the project continues its chats after a restart — per
-   * project over a host-wide default that is **on** (spec 2026-11-01 R1).
+   * Whether the project continues its chats after a restart — per
+   * project over a host-wide default that is **on**.
    */
   continuationEnabled?(projectPath: string): boolean | Promise<boolean>;
-  /** A tab the user closed: settled on the next boot, never continued (§3.3). */
+  /** A tab the user closed: settled on the next boot, never continued. */
   isThreadClosed?(threadId: string): boolean | Promise<boolean>;
   /**
-   * Where the §6.1 `launchEnv`/`unsetEnv`/`homePath` are kept. The
+   * Where the  `launchEnv`/`unsetEnv`/`homePath` are kept. The
    * daemon sends them once, at create; a session may be started much later by
    * lazy recovery or by the reconcile, so they must survive a host restart.
    */
   launchConfigs: LaunchConfigStore;
   /**
    * Where a transcript-handoff fork's conversation waits for the child's
-   * first message (`fork-handoff.json`, spec 2026-10-14 §6). In memory when
+   * first message (`fork-handoff.json`). In memory when
    * absent (tests).
    */
   forkHandoffs?: ForkHandoffStore;
   clock?: Clock;
   ids?: IdGen;
   /**
-   * The host-wide thread index (design 2026-09-23, C): a disposable cache of
+   * The host-wide thread index: a disposable cache of
    * turn boundaries and full text, fed from `commit` strictly after the log.
    * Absent or `available: false`, history answers 503 `INDEX_UNAVAILABLE`,
    * search answers `indexed: false`, and nothing else changes.
@@ -434,12 +434,12 @@ export interface OrchestratorOptions {
   /**
    * Told whenever the host interrupts a thread's turn — the user's Stop or
    * the stall watchdog — just before the adapter is: the session tools'
-   * calls that turn was waiting on are aborted with it (design 2026-10-14
-   * §1.1). Optional; must not throw.
+   * calls that turn was waiting on are aborted with it.
+   * Optional; must not throw.
    */
   onTurnInterrupt?: (threadId: string) => void;
   /**
-   * Unified MCP design 2026-10-15 §9.3: true when the thread's live provider session advertises
+   * True when the thread's live provider session advertises
    * another session-tool list than the daemon last pushed for the thread, and its provider cannot take
    * it in-session (`session-tools/index.ts` `needsRestart`). The ensure step then restarts it with
    * resume — only when no turn is running (a steer never restarts), so the change lands at the
@@ -452,7 +452,7 @@ export interface OrchestratorOptions {
    */
   autoCompactLimits?: (adapter: AgentAdapterId) => Promise<Readonly<Record<string, number>>>;
   /**
-   * boxes (spec 2026-10-19 §8.3, §8.5): a live (not replayed) turn of a thread ended. A box
+   * boxes: a live (not replayed) turn of a thread ended. A box
    * thread mirrors its provider transcript back and closes the turn's config-change set. Called
    * after the turn-end capture is queued; fire-and-forget, must not throw.
    */
@@ -464,7 +464,7 @@ export interface OrchestratorOptions {
     resumeCursor: unknown;
   }) => void;
   /**
-   * boxes (spec 2026-10-19 §8.3): a live (not replayed) turn of a thread started — one the host
+   * boxes: a live (not replayed) turn of a thread started — one the host
    * dispatched or the provider's own. A box thread marks it in the daemon's config sync, so the
    * box changes the turn makes wait for its `onTurnEnded`. Fire-and-forget, must not throw.
    */
@@ -472,14 +472,14 @@ export interface OrchestratorOptions {
   /** A thread was deleted (after everything of it is freed): per-thread state elsewhere goes too. Must not throw. */
   onThreadDeleted?: (threadId: string) => void;
   /**
-   * Agent Profiles (spec 2026-10-18 §5.6, §6.5): the daemon's current launch for a profile
+   * Agent Profiles: the daemon's current launch for a profile
    * thread, asked before every provider-session start (`launch-profile.ts`). Never throws.
    * Absent (tests, a host built without it): every start reads as "daemon unavailable" and
    * launches from the persisted profile only if its manifest still validates.
    */
   launchProfile?: FetchLaunchProfile;
   /**
-   * Session-tool secrets (design 2026-10-14 §5, `session-tools/secret-redaction.ts`)
+   * Session-tool secrets (`session-tools/secret-redaction.ts`)
    * beyond ingestion's: `link` — a fork's child is masked with its parent's
    * values (called before the child's history replay); `maskValue` — an MCP
    * App's proxied answer, masked before it leaves for the client. Optional.
@@ -489,14 +489,14 @@ export interface OrchestratorOptions {
     maskValue(threadId: string, value: unknown): unknown;
   };
   /**
-   * Host updates (spec 2026-11-01 P2.3, `ownership.ts`): which threads this host owns — the
+   * Host updates (`ownership.ts`): which threads this host owns — the
    * boot's foreign threads, and while retiring its owned set. Absent: it owns every thread.
    */
   ownership?: ThreadOwnership;
-  /** Host updates (P2.3 R19): a thread was released to the next host; its open streams end. Must not throw. */
+  /** Host updates: a thread was released to the next host; its open streams end. Must not throw. */
   onThreadReleased?: (threadId: string) => void;
   /**
-   * Host updates (P2.3 R17, P2.5 I4): stop the provider processes another host may have left for
+   * Host updates: stop the provider processes another host may have left for
    * a thread this host is adopting (`stopThreadProviderGroups`), before anything resumes it.
    * Never rejects. Absent: nothing is looked for (tests).
    */
@@ -527,13 +527,13 @@ interface QueuedTurn {
 
 interface ThreadRuntime {
   id: string;
-  /** Decide + append + receipt, one at a time (§6.2 "Ordering"). */
+  /** Decide + append + receipt, one at a time. */
   commands: SerialQueue;
-  /** Provider work, one at a time (§3.1 "one command at a time"). */
+  /** Provider work, one at a time. */
   effects: SerialQueue;
   /**
    * Checkpoint capture, on its own queue: git work must never sit in front of
-   * an interrupt, and a capture or diff failure never fails the turn (§5.4).
+   * an interrupt, and a capture or diff failure never fails the turn.
    */
   captures: SerialQueue;
   state: ThreadFoldState;
@@ -543,7 +543,7 @@ interface ThreadRuntime {
    */
   continueAfterRestart: ThreadHead["continueAfterRestart"];
   /**
-   * Crash-safe resume (§3.3), head-only like {@link continueAfterRestart}: the
+   * Crash-safe resume, head-only like {@link continueAfterRestart}: the
    * running continuation this host started after the previous host stopped
    * unexpectedly, and how many such resumes in a row it is — so a turn that
    * keeps taking the host down is resumed a bounded number of times.
@@ -556,27 +556,27 @@ interface ThreadRuntime {
    */
   pendingWake: ThreadHead["pendingWake"];
   /**
-   * Host updates (spec 2026-11-01 R3), head-only like {@link continueAfterRestart}: the liveness
+   * Host updates, head-only like {@link continueAfterRestart}: the liveness
    * registry holds a subagent or background command of this thread — on `meta.json`, so a host
    * that dies with it running leaves the next boot a reason to fold the thread and revive it.
    */
   backgroundWorkLive: true | undefined;
-  /** Host updates (R4), head-only: the automatic continues in a row (`continuation-policy.ts`). */
+  /** Host updates, head-only: the automatic continues in a row (`continuation-policy.ts`). */
   autoContinues: ThreadHead["autoContinues"];
   /**
-   * Host updates (R4), in memory: the turn the user's Stop asked to interrupt. A `/stop` that
+   * Host updates, in memory: the turn the user's Stop asked to interrupt. A `/stop` that
    * finds that turn still running does not mark it: the user's Stop is not undone by a restart.
    */
   userInterruptedTurnId: string | null;
   /**
-   * Goals §5.5, head-only like {@link continueAfterRestart}: the handover
+   * head-only like {@link continueAfterRestart}: the handover
    * found this thread's goal continuing, so this host resumes its provider
    * session after the gate opens — and the summary keeps the goal
    * `continuing` until then.
    */
   resumeGoalAfterRestart: true | undefined;
   /**
-   * Goals §5.7, head-only like {@link resumeGoalAfterRestart}: this thread's
+   * head-only like {@link resumeGoalAfterRestart}: this thread's
    * continuing goal is HELD for a deploy — paused between two of its turns —
    * and owed a resume. Set by this host's hold BEFORE its pause is sent, and
    * cleared again when the pause does not land (the thread joins `goalsHeld`
@@ -594,10 +594,10 @@ interface ThreadRuntime {
    */
   sessionStartedAt: number | null;
   /**
-   * Goals §5.7: when this host last set a paused goal going again (epoch ms)
+   * When this host last set a paused goal going again (epoch ms)
    * — a HELD goal it released or handed over, or the user's own `/goal
    * resume` — or null. A set that leaves a goal active is an idle point the
-   * provider continues from (Codex, §3.2), exactly as a session start is, so
+   * provider continues from (Codex), exactly as a session start is, so
    * it opens the same grace — and through that grace the goal reads
    * continuing even while the fold still says `paused`, the provider's own
    * update being on its way ({@link goalJustResumed}); a Stop in that moment
@@ -605,15 +605,15 @@ interface ThreadRuntime {
    */
   goalResumedAt: number | null;
   /**
-   * `binding.json` — the durable provider-session binding (§3.3, §4.1) and the
+   * `binding.json` — the durable provider-session binding and the
    * AUTHORITY for the resume cursor. `null` until the thread has one; the head's
-   * cursor is the fallback for a thread written before bindings existed (§8).
+   * cursor is the fallback for a thread written before bindings existed.
    */
   binding: ProviderSessionBinding | null;
   eventsSinceHeadSave: number;
   /**
    * Events committed since the last fold snapshot (`state.json`) was written
-   * (design 2026-09-23, A2) — or folded at load on top of the one read back.
+   * — or folded at load on top of the one read back.
    */
   eventsSinceSnapshot: number;
   /** When this runtime last wrote `state.json` (epoch ms); 0 until it has. */
@@ -633,7 +633,7 @@ interface ThreadRuntime {
   compacting: boolean;
   queuedTurns: QueuedTurn[];
   /**
-   * The interaction mode of the last `/turn` (§6.2: client-local, re-sent
+   * The interaction mode of the last `/turn` (client-local, re-sent
    * with every turn). A message-mode answer starts or steers a turn without a
    * body of its own, so it inherits this rather than inventing a mode.
    */
@@ -642,20 +642,20 @@ interface ThreadRuntime {
   watchdog: TurnWatchdog | null;
   subscribers: Set<ThreadSubscription>;
   /**
-   * §5.1: a thread directory that fails to parse marks **that thread** `error`
+   * A thread directory that fails to parse marks **that thread** `error`
    * with the parse message; it never affects another thread or host startup.
    */
   parseError: string | null;
   /**
-   * §5.1: a manual rename is NEVER overwritten by a provider retitle. A client
+   * A manual rename is NEVER overwritten by a provider retitle. A client
    * `PUT` carries a `commandId`; a provider retitle is appended by ingestion
    * with `commandId: null`, which is the discriminator.
    */
   titleManual: boolean;
-  /** The §6.1 launcher env, loaded once with the thread. */
+  /** The launcher env, loaded once with the thread. */
   launch: ThreadLaunchConfig | null;
   /**
-   * E6: this thread resumes a conversation and has nothing of its own yet, so
+   * This thread resumes a conversation and has nothing of its own yet, so
    * the provider's history is still owed.
    *
    * Decided when the thread is loaded or created — NOT at session start: by
@@ -685,7 +685,7 @@ interface ThreadRuntime {
    * highest surviving checkpoint are equal again.
    *
    * The guard compares COUNTS, so it must end where the next genuine turn
-   * begins: that turn is numbered `target + 1` (§5.5, turns count by order)
+   * begins: that turn is numbered `target + 1` (turns count by order)
    * and would otherwise be dropped — and with it every turn after it, for the
    * life of the thread. A `turn.started` clears it (`consume`), and a host
    * restart re-derives it the same way (`advanceLogDerived`).
@@ -693,7 +693,7 @@ interface ThreadRuntime {
   revertedTo: number | null;
   /**
    * Set once `captureBaseline` answers `null` — a non-git project skips
-   * checkpoints silently (§5.4), and no placeholder may be written for it.
+   * checkpoints silently, and no placeholder may be written for it.
    */
   checkpointsUnavailable: boolean;
   deleted: boolean;
@@ -707,7 +707,7 @@ interface ThreadRuntime {
    */
   hostClosedRequests: Set<string>;
   /**
-   * A transcript-handoff fork's conversation (spec 2026-10-14 §6), as
+   * A transcript-handoff fork's conversation, as
    * `fork-handoff.json` holds it: `undefined` until read for this runtime,
    * `null` when there is none. Delivered once `deliveredTurnId` is set.
    */
@@ -742,7 +742,7 @@ const HISTORY_IMPORT_PROGRESS_STEP = 100;
 /**
  * Inside a long turn a fold snapshot is written once at least this many
  * events AND {@link FOLD_SNAPSHOT_MIN_INTERVAL_MS} have passed since the last
- * one (design 2026-09-23, A2); every session transition writes one anyway.
+ * one; every session transition writes one anyway.
  */
 const FOLD_SNAPSHOT_EVENT_INTERVAL = 200;
 
@@ -763,7 +763,7 @@ interface LogDerived {
 const EMPTY_LOG_DERIVED: LogDerived = { revertedTo: null, titleManual: false };
 
 /**
- * §3.4's "bounded grace window" on a queued turn start. A `pending` turn older
+ *  "bounded grace window" on a queued turn start. A `pending` turn older
  * than this on a host that is only now starting belongs to a send that never
  * happened; anything shorter would settle a turn that is merely slow to reach
  * the provider.
@@ -771,7 +771,7 @@ const EMPTY_LOG_DERIVED: LogDerived = { revertedTo: null, titleManual: false };
 const PENDING_TURN_GRACE_MS = 5 * 60_000;
 
 /**
- * Crash-safe resume (§3.3): how many automatic resumes in a row one piece of
+ * Crash-safe resume: how many automatic resumes in a row one piece of
  * work gets after unexpected host stops. A host that dies again while it
  * resumes — or during the resumed turn — counts on; past this the turn is
  * settled instead, so a turn that keeps taking the host down never loops.
@@ -788,7 +788,7 @@ const LIVENESS_EVENT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Goals §5.7: the row a goal held for a deploy leaves on its timeline, the one
+ * The row a goal held for a deploy leaves on its timeline, the one
  * word the user gets for why a working goal stopped between two turns. It is a
  * `goal.status` row, like a `/goal status` answer, so it carries the payload
  * flag {@link GOAL_HELD_FOR_UPDATE_KEY} for a reader to tell the two apart by.
@@ -797,7 +797,7 @@ const GOAL_HELD_FOR_UPDATE_SUMMARY =
   "Goal paused for an Orquester update. It resumes by itself once the agent host has restarted.";
 
 /**
- * Goals §5.7: the payload key every `goal.status` row a deploy's hold writes
+ * The payload key every `goal.status` row a deploy's hold writes
  * sets to `true` — {@link GOAL_HELD_FOR_UPDATE_SUMMARY} and
  * {@link GOAL_RESUME_FAILED_SUMMARY} alike, and the provider's own words when
  * it refuses the hold's resume. None of them answers a `/goal` the user sent,
@@ -806,7 +806,7 @@ const GOAL_HELD_FOR_UPDATE_SUMMARY =
 const GOAL_HELD_FOR_UPDATE_KEY = "heldForUpdate";
 
 /**
- * Goals §5.7: the row that takes back the hold's promise when the resume it
+ * The row that takes back the hold's promise when the resume it
  * promised did not happen — the provider failed or ran out of time, or the
  * held session could not be started again — and the goal stays paused.
  */
@@ -830,28 +830,28 @@ const HEAD_WRITING_EVENTS: ReadonlySet<string> = new Set([
 // ---------------------------------------------------------------------------
 
 export interface Orchestrator {
-  /** Resolves when the gate opens; rejects with the startup error (§3.1). */
+  /** Resolves when the gate opens; rejects with the startup error. */
   readonly ready: Promise<void>;
   openGate(): void;
   failGate(error: unknown): void;
-  /** Queue until the gate opens, then run in arrival order (§3.1). */
+  /** Queue until the gate opens, then run in arrival order. */
   whenReady<T>(task: () => Promise<T>): Promise<T>;
 
   createThread(request: CreateHostThreadRequest): Promise<ThreadHead>;
-  /** Thread lineage (spec 2026-10-14 §6): `POST /threads/:parentId/fork`. */
+  /** Thread lineage: `POST /threads/:parentId/fork`. */
   forkThread(parentThreadId: string, request: ForkHostThreadRequest): Promise<ForkHostThreadResponse>;
   /**
-   * `input.seed` marks a client auto-seeded title (§7.7): it is written like
+   * `input.seed` marks a client auto-seeded title: it is written like
    * any other, but leaves `titleManual` false so a provider retitle may still
-   * replace it (§5.1). Only a title the USER typed is manual.
+   * replace it. Only a title the USER typed is manual.
    */
   updateThread(threadId: string, input: { title?: string; seed?: boolean }): Promise<{ seq: number }>;
   /**
-   * §3.4's account switch — and the Agent Profile switch (spec 2026-10-18
-   * §5.3) — applied on the thread's next message.
+   * The account switch — and the Agent Profile switch
+   * — applied on the thread's next message.
    *
    * Serialised on the thread's own command queue and receipt-tracked by
-   * `commandId`, exactly like a §6.2 command, but it starts **no** session: the
+   * `commandId`, exactly like a command, but it starts **no** session: the
    * `ensureSession` step on the next `/turn` sees the changed `accountKey`
    * (reason `"account"`) or `profileKey` (reason `"profile"`), restarts and
    * carries the resume cursor.
@@ -872,7 +872,7 @@ export interface Orchestrator {
   ): Promise<{ seq: number }>;
 
   /**
-   * The §6.3 read. With `window: "recent"` — asked for by a client on the stream or on
+   * The read. With `window: "recent"` — asked for by a client on the stream or on
    * `GET …/thread` (`ThreadReadWindow`) — a snapshot keeps only the latest turns whole and leaves the settled turns before
    * them to `readHistory` (`recentSnapshotOf`); with `agentRows: "on-demand"` (`?agentRows=on-demand`) it then
    * leaves out the settled agents' on-demand rows (`omitOnDemandAgentRows`, `@orquester/api`'s `agent-rows.ts`).
@@ -893,7 +893,7 @@ export interface Orchestrator {
    */
   readThreadHead(threadId: string, query: ThreadHeadQuery): Promise<ThreadHeadResponse>;
   /**
-   * A page of turns OLDER than the retained window (design 2026-09-23, C):
+   * A page of turns OLDER than the retained window:
    * their turn rows from the index, their items folded from exactly the log
    * bytes they span. Throws `INDEX_UNAVAILABLE` (503) without a usable index.
    */
@@ -929,7 +929,7 @@ export interface Orchestrator {
   readPromptText(threadId: string, messageId: string): Promise<ThreadPromptTextResponse | null>;
   readItem(threadId: string, itemId: string): Promise<ThreadItem | null>;
   /**
-   * `POST …/mcp-apps/:operation` (spec 2026-10-14 §3): one request of the MCP
+   * `POST …/mcp-apps/:operation`: one request of the MCP
    * App a completed tool row of this thread carries, through the thread's
    * live provider session (`mcp-apps.ts`). Throws `AgentChatCommandError`s.
    */
@@ -971,7 +971,7 @@ export interface Orchestrator {
   ): Promise<{ provider: ProviderSnapshot; changed: boolean }>;
 
   /**
-   * `GET /health` — the drain-restart of §3.1 waits on `activeTurnThreadIds`
+   * `GET /health` — the drain-restart waits on `activeTurnThreadIds`
    * AND `backgroundWorkThreadIds`: a subagent fleet or a background shell that
    * outlives its turn is work a host restart would kill.
    */
@@ -994,7 +994,7 @@ export interface Orchestrator {
   beginTeardown(): void;
 
   /**
-   * Goals §5.7, `POST /goals/hold`: a deploy's drain is waiting. Renews the
+   * `POST /goals/hold`: a deploy's drain is waiting. Renews the
    * hold lease to `GOAL_HOLD_LEASE_MS` from now and — once continuing goals
    * are all that is left in the drain's way — pauses every continuing goal
    * between its turns, marked so the next host resumes it (or this one, when
@@ -1005,11 +1005,11 @@ export interface Orchestrator {
   holdContinuingGoals(): Promise<string[]>;
 
   /**
-   * Goals §5.7, `POST /goals/resume-sessions`: the other half of a legacy
+   * `POST /goals/resume-sessions`: the other half of a legacy
    * handover. The daemon stopped these Codex threads' sessions at a turn
    * boundary on a host from before the goal hold — which cannot pause a goal —
    * so a deploy could go ahead, their goals still active in Codex's own
-   * store. Each is marked as a §5.5 handover marks a continuing goal
+   * store. Each is marked as a handover marks a continuing goal
    * (`resumeGoalAfterRestart`) and its session resumed after the gate
    * WITHOUT a turn: Codex continues the goal by itself. Answers the threads
    * it took — a thread this host does not know, or one deleted, is skipped.
@@ -1017,59 +1017,59 @@ export interface Orchestrator {
   resumeGoalSessionsAfterHandover(threadIds: readonly string[]): Promise<string[]>;
 
   /**
-   * Agent profile §4.8, `POST /opencode/recycle-idle`: the OpenCode adapter's
+   * `POST /opencode/recycle-idle`: the OpenCode adapter's
    * `recycleIdleServers`, or nothing recycled when no adapter serves it.
    */
   recycleIdleOpenCodeServers(input?: { poolKey?: string }): Promise<{ recycled: number; deferred: number }>;
   /**
-   * Unified MCP §12.1: a thread's provider session started with its MCP denials degraded (the
+   * A thread's provider session started with its MCP denials degraded (the
    * daemon could not be asked and nothing is known for its launch): one `runtime.warning` row, so
    * it is never silent. Fire and forget; a thread not loaded is skipped. Never throws.
    */
   noteSessionToolsWarning(threadId: string, detail: string): void;
 
   /**
-   * Host updates (spec 2026-11-01 P2.3 R18, `retire.ts`): `POST /retire` — keep the threads with
+   * Host updates (`retire.ts`): `POST /retire` — keep the threads with
    * live work, release every other one, refuse new threads. Answers the owned set; repeatable.
    */
   retire(): Promise<string[]>;
-  /** P2.3 R21, `POST /unretire`: every released thread is served here again. Answers the threads taken back and kept. */
+  /** `POST /unretire`: every released thread is served here again. Answers the threads taken back and kept. */
   unretire(): Promise<string[]>;
   /**
-   * P2.3 R17, `POST /threads/:id/adopt`: a foreign thread brought in exactly as the boot brings in
+   * `POST /threads/:id/adopt`: a foreign thread brought in exactly as the boot brings in
    * a thread from a stopped host (`reconcileThread`), then its index caught up. False when it was
    * not foreign. Idempotent; a repeat waits for the adoption in flight.
    */
   adoptThread(threadId: string): Promise<boolean>;
-  /** P2.3 R20: while retiring, the threads still owned; else null. */
+  /** While retiring, the threads still owned; else null. */
   ownedThreadIds(): string[] | null;
   /** True between `/retire` and `/unretire`. */
   isRetiring(): boolean;
   /**
-   * P2.3 R16, R19: the gate of one thread-scoped request (`ThreadOwnership.enter`): 409
+   * The gate of one thread-scoped request (`ThreadOwnership.enter`): 409
    * `THREAD_NOT_OWNED` for a thread this host does not own; else counted in flight until the
    * returned exit runs.
    */
   enterThread(threadId: string, options?: { readsForeign?: boolean }): Promise<() => void>;
 
-  /** §3.3 step 1, for an intentional stop. Returns the threads it marked. */
+  /** For an intentional stop. Returns the threads it marked. */
   markThreadsForContinuation(): Promise<string[]>;
   clearContinuationMarkers(threadIds: readonly string[]): Promise<void>;
 
-  /** §3.3, run before the gate opens. Never throws. */
+  /** Run before the gate opens. Never throws. */
   reconcile(): Promise<void>;
   /** Consume one adapter's event stream. Forked once per adapter at startup. */
   consume(adapter: AgentAdapter): Promise<void>;
-  /** Flush every queue — the drain seam tests wait on instead of sleeping (§9). */
+  /** Flush every queue — the drain seam tests wait on instead of sleeping. */
   drain(): Promise<void>;
   stop(): Promise<void>;
   /**
-   * `IngestionOptions.threadContext` (§5.1 title rule, §3.3 restart): the
+   * `IngestionOptions.threadContext` (title rule, restart): the
    * head's session state, plus whether the user renamed the thread.
    */
   threadContext(threadId: string): { session?: ThreadSessionState; titleManual?: boolean } | null;
   /**
-   * `IngestionOptions.placeholderCheckpoint` (§5.4): the turn count a
+   * `IngestionOptions.placeholderCheckpoint`: the turn count a
    * `turn.diff.updated` placeholder would take, or `null` when there is no git
    * repo, a real checkpoint already covers the turn, or the turn is not the
    * running one.
@@ -1079,7 +1079,7 @@ export interface Orchestrator {
     turnId: string;
   }): { turnCount: number } | null;
   /**
-   * `IngestionOptions.onAccountEvent` (§5.1): `auth.status` and
+   * `IngestionOptions.onAccountEvent`: `auth.status` and
    * `account.rate-limits.updated` are not thread facts — they update the
    * provider snapshot. The adapter is resolved from the thread's head.
    */
@@ -1087,27 +1087,27 @@ export interface Orchestrator {
   /** The adapter serving a thread, or null when it is not loaded. */
   adapterForThread(threadId: string): AgentAdapterId | null;
   /**
-   * The §6.1 launcher env for a loaded thread. `main.ts` reads it when it
-   * builds a provider child's environment (§3.1).
+   * The launcher env for a loaded thread. `main.ts` reads it when it
+   * builds a provider child's environment.
    */
   launchConfig(threadId: string): ThreadLaunchConfig | null;
   /**
    * Agent Profiles, `GET /profiles/leases`: the prepared directories of every live provider
-   * session and every session start in flight (spec 2026-10-18 §6.5) — what the daemon's GC
+   * session and every session start in flight — what the daemon's GC
    * must never delete. Deduplicated.
    */
   profileLeases(): string[];
   /**
    * The launcher env of a loaded thread in this project or working directory.
    *
-   * OpenCode runs **one server per project**, shared by its threads (§3.2), so
+   * OpenCode runs **one server per project**, shared by its threads, so
    * the child that needs the env belongs to no single thread. Every thread of
    * one project launches from the same registry entry, so any of their configs
    * is the right one; the newest is used so a re-created tab wins.
    */
   launchConfigForCwd(cwd: string): ThreadLaunchConfig | null;
   /**
-   * Where `createIngestion({sink})` delivers translated domain events (§5.1).
+   * Where `createIngestion({sink})` delivers translated domain events.
    * They are appended through the store, in order, on the thread's own command
    * queue, so an ingestion append can never interleave with a command's.
    */
@@ -1119,14 +1119,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const ids = options.ids ?? systemIdGen;
   const buildEvent: BuildEvent = createEventBuilder({ clock, ids });
   const { ingestion, checkpoints, liveness, snapshots, logger } = options;
-  // Host updates (P2.3, P2.5 I1): no write of a thread this host does not own reaches the disk.
+  // Host updates: no write of a thread this host does not own reaches the disk.
   const ownership = options.ownership ?? createThreadOwnership();
   const store = guardThreadWrites(options.store, ownership);
   const launchConfigs = guardThreadWrites(options.launchConfigs, ownership);
   const forkHandoffs = guardThreadWrites(options.forkHandoffs ?? createMemoryForkHandoffStore(), ownership);
 
   const runtimes = new Map<string, ThreadRuntime>();
-  // §3.1: a background task is live until its work ends — and only the
+  // A background task is live until its work ends — and only the
   // adapter that runs it can tell (`AgentAdapter.backgroundTaskLive`).
   liveness.setProbe((threadId, taskId) => {
     const adapterId = runtimes.get(threadId)?.state.head?.adapter;
@@ -1134,10 +1134,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return adapter?.backgroundTaskLive?.(threadId, taskId);
   });
   /**
-   * §6.1 / E5: which thread owns a provider conversation.
+   * Which thread owns a provider conversation.
    *
    * Two tabs resuming one provider thread would advance one cursor from two
-   * processes — the invariant §3.1 spends a whole paragraph on. The provider's
+   * processes — an invariant to keep. The provider's
    * own id is only knowable once a session announces it (`thread.started`), so
    * the map is fed from there and cleared when the thread stops or is deleted.
    * In memory only: after a host restart nothing is live, which is correct.
@@ -1146,7 +1146,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   /** In-flight `loadRuntime` calls, memoised so two never build two runtimes. */
   const loadingRuntimes = new Map<string, Promise<ThreadRuntime>>();
   /**
-   * The lazy boot (design 2026-09-23, A1): threads the §3.3 reconcile judged
+   * The lazy boot: threads the reconcile judged
    * NOT orphaned from `meta.json` alone, and therefore did not fold. The
    * stale-pending-turn settle the reconcile used to run on every one of them
    * at boot runs instead on the thread's first load, before anyone can see
@@ -1159,7 +1159,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   let stopped = false;
 
   // -------------------------------------------------------------------------
-  // The readiness gate (§3.1 "Readiness is a gate, not a race")
+  // The readiness gate
   // -------------------------------------------------------------------------
 
   const whenReady = <T>(task: () => Promise<T>): Promise<T> => {
@@ -1169,7 +1169,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // Commands that arrive before the gate opens are queued and run in arrival
     // order once it resolves; if startup fails, the gate is failed with that
     // error and every queued and subsequent command answers with it rather
-    // than hanging (§3.1). One at a time, like T3's single command worker.
+    // than hanging. One at a time, like T3's single command worker.
     return gateQueue.run(async () => {
       await gate.promise;
       return task();
@@ -1180,7 +1180,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (gateOpen) return;
     gateOpen = true;
     gate.resolve();
-    // Goals §5.5: what the reconcile collected, after readiness — never on it.
+    // What the reconcile collected, after readiness — never on it.
     startGoalResumes();
   };
 
@@ -1218,7 +1218,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * must not poison the thread for the life of the host.
    */
   const loadRuntime = (threadId: string): Promise<ThreadRuntime> => {
-    // Host updates (P2.3 R16): another host's thread is never folded here.
+    // Host updates: another host's thread is never folded here.
     if (ownership.isForeign(threadId)) return Promise.reject(threadNotOwned(threadId));
     const existing = runtimes.get(threadId);
     if (existing) {
@@ -1233,7 +1233,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // `deleteThread` evicts the in-flight entry as its last act, so an
         // entry that is no longer ours means the thread was deleted while this
         // read was in flight. Caching it now would resurrect a runtime whose
-        // store directory is gone — the class V1 §10 #5 names. The caller still
+        // store directory is gone — the class of bug to avoid. The caller still
         // gets its object; it is simply not published.
         //
         // Defensive, deliberately: `deleteThread` holds the runtime in
@@ -1245,7 +1245,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         if (loadingRuntimes.get(threadId) !== load) {
           return runtime;
         }
-        // A1: the boot-time settle this thread was spared, run BEFORE the
+        // The boot-time settle this thread was spared, run BEFORE the
         // runtime is published. Every concurrent caller awaits this same
         // promise, so the first thing anyone can see of the thread — a read,
         // a stream's snapshot, a command's decide — is already settled.
@@ -1264,8 +1264,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   /**
    * One thread's fold state, off disk: `state.json` plus the log's tail when
-   * the snapshot still matches the log, the whole log otherwise (design
-   * 2026-09-23, A2). The log is the only authority — a snapshot that is
+   * the snapshot still matches the log, the whole log otherwise.
+   * The log is the only authority — a snapshot that is
    * missing, corrupt, another version, another thread's, or no longer a
    * prefix of the log is discarded and the log is folded from the top. Either
    * way the fold yields to the event loop every 500 events (invariant 7).
@@ -1403,7 +1403,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Host updates (spec 2026-11-01 P2.3 R16): another host's thread, read in place — its whole log
+   * Host updates: another host's thread, read in place — its whole log
    * folded from the file (a trailing line still being written ignored), its head and binding read
    * off disk — through the store's write-free read (`readThreadReadOnly`), which touches none of
    * its caches, cuts no torn tail and writes nothing. For a read that creates a thread here (a fork
@@ -1476,7 +1476,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         (bindingResumeCursor(binding) ?? state.head?.session.resumeCursor) !== undefined,
       historyBuffer: null,
       historyImport: null,
-      // Both as the log leaves them (§5.1, §5.5): a restart re-derives them.
+      // Both as the log leaves them: a restart re-derives them.
       revertedTo: loaded.derived.revertedTo,
       titleManual: loaded.derived.titleManual,
       checkpointsUnavailable: false,
@@ -1505,8 +1505,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * The head-only state, merged onto a projected head (§3.3, goals §5.5,
-   * §5.7, a fork's strategy) — so every head rewrite, whoever triggers it,
+   * The head-only state, merged onto a projected head (a fork's strategy)
+   * — so every head rewrite, whoever triggers it,
    * carries it.
    */
   const withHeadOnlyState = (runtime: ThreadRuntime, head: ThreadHead): ThreadHead =>
@@ -1538,7 +1538,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (!head || runtime.deleted) {
       if (runtime.parseError !== null && !runtime.deleted) {
         // The thread exists but its log could not be read: that thread alone
-        // is in error, and the message says why (§5.1).
+        // is in error, and the message says why.
         throw commandRejected(`This thread could not be read: ${runtime.parseError}`);
       }
       throw threadNotFound(runtime.id);
@@ -1628,14 +1628,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     runtime.eventsSinceSnapshot += result.events.length;
     observeIndex(runtime, result);
     publish(runtime, result.events);
-    // Host updates (P2.3 R19): a write may end a retiring host's last live work on the thread.
+    // Host updates: a write may end a retiring host's last live work on the thread.
     retirement.poke(runtime.id);
-    // Rewritten every 50 events and on every head-shaped change (§5.1). A
-    // session transition always writes: the §3.3 reconcile reads `meta.json`
+    // Rewritten every 50 events and on every head-shaped change. A
+    // session transition always writes: the reconcile reads `meta.json`
     // alone, so a head that lagged behind the log would make a live turn look
     // settled on the next boot.
     const headChanged = result.events.some((event) => HEAD_WRITING_EVENTS.has(event.type));
-    // A2: `state.json` on every session transition — the same head-shaped
+    // `state.json` on every session transition — the same head-shaped
     // changes, a turn settling above all — so a restart right after a long
     // turn folds almost nothing; inside a long turn only once both 200 events
     // and 30 s have passed, because serializing a big state stalls the loop.
@@ -1722,7 +1722,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * §5.1: between a `/turn` command and the provider's first `turn.started` the
+   * Between a `/turn` command and the provider's first `turn.started` the
    * turn exists as a **pending row**, and that row is *adopted* when the id
    * arrives — never settled. A `ready` session state published in that window
    * settles it (`settledTurnStateForSessionStatus("ready") === "completed"`),
@@ -1789,7 +1789,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     runtime.state.head?.session ?? { status: "idle", activeTurnId: null };
 
   /**
-   * Goals §5.5: the thread's goal is CONTINUING — `active` in the fold, on an
+   * The thread's goal is CONTINUING — `active` in the fold, on an
    * adapter whose provider starts its next turn by itself
    * (`goals.continuesAcrossTurns`, Codex) — so the gaps between its turns are
    * not idle. Whether a provider process is there to start that turn is each
@@ -1815,7 +1815,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     head.session.status !== "error";
 
   /**
-   * Goals §5.7: the thread's goal is HELD for a deploy — paused by this host
+   * The thread's goal is HELD for a deploy — paused by this host
    * between two of its turns, or by the host before it with the resume still
    * owed ({@link ThreadRuntime.goalHeldForHandover}) — on an adapter whose
    * provider continues goals by itself. The fold reads `paused` once the
@@ -1831,7 +1831,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Goals §5.7: a held goal's fold status still owes it a resume — `paused`
+   * A held goal's fold status still owes it a resume — `paused`
    * once the provider's update of the hold's pause has landed, or `active`
    * while that update trails the pause's reply (or never came: the host
    * stopped first). Any other status is the goal having ended, blocked or hit
@@ -1845,7 +1845,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Goals §5.7: a paused goal this host has just set going again — a held
+   * A paused goal this host has just set going again — a held
    * goal it released or handed over, or the user's own `/goal resume`. A
    * held goal's marks go the moment the provider answers the resume, but the
    * fold reads `paused` until the provider's own update lands — neither
@@ -1868,7 +1868,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     clock.now().getTime() - runtime.goalResumedAt < GOAL_CONTINUATION_GRACE_MS;
 
   /**
-   * Goals §4.7, §5.5, §5.7: the goal is CONTINUING right now — the summary's
+   * The goal is CONTINUING right now — the summary's
    * `continuing`, and the one expression the account-switch gate and the
    * `/compact` advice read too, so none of them can disagree with what the
    * tab shows. Either the goal is held for a deploy ({@link goalHeld}) —
@@ -1907,7 +1907,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   /**
    * The latest idle point a provider continues a goal from, or null (epoch
    * ms): its last turn settling, its session (re)starting, or this host
-   * setting a held goal going again (goals §5.7).
+   * setting a held goal going again.
    */
   const lastContinuationPoint = (runtime: ThreadRuntime): number | null => {
     const points = [
@@ -1926,7 +1926,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   // -------------------------------------------------------------------------
-  // The provider session binding (§3.3, §4.1) — the cursor's real home
+  // The provider session binding — the cursor's real home
   // -------------------------------------------------------------------------
 
   /**
@@ -1961,7 +1961,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   /**
    * The cursor to resume from: the binding's, else the head's.
    *
-   * The fallback is the §8 rollback boundary in one expression — a thread
+   * The fallback is the rollback boundary in one expression — a thread
    * written before `binding.json` existed, or one whose binding could not be
    * read, still resumes from what `meta.json` recorded. It is also why nothing
    * here ever writes `resumeCursor: null`: a binding that says "no cursor" and
@@ -1974,7 +1974,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     bindingResumeCursor(runtime.binding) ?? head.session.resumeCursor;
 
   // -------------------------------------------------------------------------
-  // Session lifecycle (§3.4 + §4.1 lazy recovery)
+  // Session lifecycle (lazy recovery)
   // -------------------------------------------------------------------------
 
   const desiredShapeFor = (
@@ -2037,7 +2037,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * §3.4: "the check runs on the send path, not beside it". Either returns the
+   * "the check runs on the send path, not beside it". Either returns the
    * live session or restarts it and rebinds, and only then does the caller
    * send. Nothing else starts sessions.
    */
@@ -2075,7 +2075,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         bound,
         capabilities: adapter.capabilities
       });
-      // Unified MCP §9.3: a session-tool list the session cannot take in-session, carrying the
+      // A session-tool list the session cannot take in-session, carrying the
       // cursor.
       if (!decision.restart && options.sessionToolsStale?.(runtime.id) === true) {
         decision.restart = true;
@@ -2115,7 +2115,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         ? (bound.session.resumeCursor ?? persistedResumeCursor(runtime, head))
         : undefined;
       return startSession(runtime, head, desired, cursor, pendingTurnStart, {
-        // goals §5.3: the goal may live in the OLD account's home (Codex's
+        // The goal may live in the OLD account's home (Codex's
         // `goals_1.sqlite`), which the new session cannot see.
         carryGoal: decision.reasons.includes("account"),
         rewind: opts.rewind,
@@ -2124,9 +2124,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     await stopStaleSessions(runtime, head.adapter);
-    // Lazy recovery (§4.1): a crashed, OOM-killed or restarted session is
+    // Lazy recovery: a crashed, OOM-killed or restarted session is
     // indistinguishable from a fresh one — start from the persisted cursor,
-    // which comes off the BINDING (§3.3): the head's copy is a projection an
+    // which comes off the BINDING: the head's copy is a projection an
     // event can replace, the binding's is only ever merged field-wise.
     return startSession(
       runtime,
@@ -2139,8 +2139,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * goals §5.3, for a start with no live session to compare against: the
-   * account switch of §3.4 is applied on the next message, and the session it
+   * For a start with no live session to compare against: the
+   * account switch is applied on the next message, and the session it
    * restarts may already be gone by then — stopped, crashed, or a host
    * restarted in between. The binding still names the identity the last
    * session ran under (`providerInstanceId`, written by every start), so a
@@ -2156,7 +2156,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * goals §5.3: the goal the fold holds, as an adapter compares it — without
+   * The goal the fold holds, as an adapter compares it — without
    * the row stamp, which is the host's and not the provider's. `null` when the
    * thread has none, so an adapter can tell "no goal" from "not told".
    */
@@ -2172,7 +2172,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * The Agent Profile a session start launches with: `launch.json`'s. A thread
    * whose log names a profile (`head.profileId`) but whose launch config has
    * none — the file lost or unreadable — is REFUSED rather than started as
-   * Global (spec 2026-10-18 §2 anti-goals); switching its profile rewrites the
+   * Global (anti-goals); switching its profile rewrites the
    * file and lets it start again.
    */
   const launchProfileOf = (runtime: ThreadRuntime, head: ThreadHead): HostThreadProfile | undefined => {
@@ -2205,7 +2205,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     pendingTurnStart: boolean,
     recovery: SessionRecovery
   ): Promise<ProviderSession> => {
-    // Host updates (P2.5 I4): never a provider start for a runtime this host let go of.
+    // Host updates: never a provider start for a runtime this host let go of.
     if (!servesRuntime(runtime)) throw threadNotOwned(runtime.id);
     // A resumed thread with no timeline yet: its streams show a loading
     // screen from now — the agent's start-up is part of the wait — until the
@@ -2247,7 +2247,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Agent Profiles (spec 2026-10-18 §5.6, §6.5): before a profile thread's session starts, ask the
+   * Agent Profiles: before a profile thread's session starts, ask the
    * daemon for the profile's current prepared version and launch fields and rewrite
    * `launch.json` with them, so an edited profile applies now and a removed version never fails
    * the start. A deleted profile's fallback (interactive chats only — the daemon decides) is
@@ -2354,7 +2354,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     recovery: SessionRecovery
   ): Promise<ProviderSession> => {
     adapterFor(head.adapter);
-    // §3.2: an out-of-range CLI is refused with the required version in the
+    // An out-of-range CLI is refused with the required version in the
     // message rather than started and allowed to fail on the first frame.
     // boxes: a box thread's CLI is the box's, gated by the adapter against the box's own version.
     const gateResult = runtime.launch?.box !== undefined ? { ok: true as const, message: undefined } : checkMinimumVersion({
@@ -2403,8 +2403,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     });
     const input: StartSessionInput = {
       threadId: runtime.id,
-      // R4-6: the PROJECT ROOT, not the thread's `cwd`. OpenCode pools one
-      // `opencode serve` per project (§3.2) and keys that pool on this field;
+      // The PROJECT ROOT, not the thread's `cwd`. OpenCode pools one
+      // `opencode serve` per project and keys that pool on this field;
       // it is optional on the seam, so omitting it silently keys the pool on
       // `cwd` and a thread opened on a subdirectory spawns a second server for
       // the same checkout. `tsc` cannot catch the omission — the test does.
@@ -2418,14 +2418,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // The Agent Profile, also from `launch.json`: on every start — create,
       // resume, a crash restart, a host restart's rehydrate, a switch.
       ...(profile !== undefined ? { profile } : {}),
-      // boxes: the box the CLI runs in, from `launch.json` (spec 2026-10-19 §8.5).
+      // boxes: the box the CLI runs in, from `launch.json`.
       ...(runtime.launch?.box !== undefined ? { box: runtime.launch.box } : {}),
       title: head.title,
       modelSelection: head.modelSelection,
       runtimeMode: head.runtimeMode,
       ...(Object.keys(recovery.autoCompactLimits).length > 0 ? { autoCompactLimits: recovery.autoCompactLimits } : {}),
       ...(resumeCursor !== undefined ? { resumeCursor } : {}),
-      // goals §5.3: on EVERY start, so an adapter emits only real changes — a
+      // On EVERY start, so an adapter emits only real changes — a
       // resumed provider repeating the goal the thread already shows is not one.
       knownGoal: knownGoalOf(runtime),
       ...(recovery.carryGoal ? { carryGoal: true } : {}),
@@ -2442,7 +2442,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // The binding is written BEFORE the session is announced and before any
     // history replay: a host that dies between the provider handing back a
     // cursor and `thread.session-set` landing must still find that cursor on
-    // the next boot (§3.3).
+    // the next boot.
     await upsertBinding(runtime, {
       adapter: head.adapter,
       adapterKey: head.refId,
@@ -2455,7 +2455,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           ? { resumeCursor }
           : {})
     });
-    // E6: a resumed thread whose log is empty must show the conversation it is
+    // A resumed thread whose log is empty must show the conversation it is
     // resuming. Before the session is announced, not after — otherwise the
     // first live frames interleave with history and the timeline is scrambled.
     if (resumeCursor !== undefined) {
@@ -2471,14 +2471,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           : {}),
       ...(session.lastError !== undefined ? { lastError: session.lastError } : {})
     });
-    // Forked off the session start so it never delays a turn (§4.6.4).
+    // Forked off the session start so it never delays a turn.
     snapshots.ensureWorkspaceSnapshot(head.adapter, head.cwd);
     return session;
   };
 
   /**
    * Replay the provider's own history into the thread, once, for a thread that
-   * resumes from a cursor and has nothing of its own (§4.1 `readThread`).
+   * resumes from a cursor and has nothing of its own (`readThread`).
    *
    * Everything it produces is stamped {@link HISTORICAL_RAW_SOURCE}, so it is
    * persisted and rendered but ignored by anything that reacts to new work.
@@ -2643,13 +2643,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * §4.1: every pending approval and user-input request is resolved with
+   * Every pending approval and user-input request is resolved with
    * `cancel` and emitted as `request.resolved` / `user-input.resolved`
    * **before** `interruptTurn` or `stopSession` reaches the provider.
    *
    * Not a UI nicety: a transport that answers server requests inline on its
    * read loop is blocked by an open prompt, so cancelling after the interrupt
-   * RPC deadlocks Stop exactly when a card is open (§3.1).
+   * RPC deadlocks Stop exactly when a card is open.
    */
   const settlePendingRequests = async (runtime: ThreadRuntime): Promise<void> => {
     const pending = runtime.state.pending;
@@ -2701,7 +2701,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * §6.2: **a terminal turn cannot accept native-callback answers.**
+   * **a terminal turn cannot accept native-callback answers.**
    *
    * When a turn ends with a protocol-callback question still open, nothing
    * will ever answer it: the provider's request died with the turn, but the
@@ -2763,7 +2763,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const adapter = options.adapters.get(head.adapter);
     runtime.watchdog?.stop();
     runtime.watchdog = null;
-    // The user ended the session: nothing of it is to be continued (§3.3),
+    // The user ended the session: nothing of it is to be continued,
     // and no finished background work is handed over later either.
     await dropContinuationMarker(runtime);
     await dropCrashResume(runtime);
@@ -2807,7 +2807,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     releaseProviderThreads(runtime.id);
     liveness.clear(runtime.id);
     await syncBackgroundWorkMark(runtime);
-    // Goals §5.5, §5.7: a session the user stopped — or a thread they deleted,
+    // A session the user stopped — or a thread they deleted,
     // which comes through here — is not a goal to resume. The stop wins over a
     // handover's mark the boot has not acted on yet, and over a deploy's hold,
     // which is taken back with nothing resumed.
@@ -2840,7 +2840,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           (pending?.userInputs ?? []).some((question) => question.responseMode !== "message")
         );
       },
-      // goals §5.2, for every adapter: an active goal can be silent far past a
+      // For every adapter: an active goal can be silent far past a
       // turn's idle window (Grok's verifiers), so the window is the goal's.
       isGoalActive: () => runtime.state.goal?.status === "active",
       onStalled: ({ threadId, turnId, elapsedMs, windowMs }) => {
@@ -2877,7 +2877,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   const runEffect = (runtime: ThreadRuntime, task: () => Promise<void>): Promise<void> =>
-    // Counted in flight (host updates P2.3 R19): a retiring host never releases a thread under it.
+    // Counted in flight (host updates): a retiring host never releases a thread under it.
     ownership.track(
       runtime.id,
       runtime.effects
@@ -2896,7 +2896,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     );
 
   /**
-   * Host updates (P2.5 I1, I4): this runtime is the one this host serves the thread with — still
+   * Host updates: this runtime is the one this host serves the thread with — still
    * published, the thread owned. Every provider start checks it (`startSession`), so no stale
    * runtime can ever start a CLI beside the one another host resumed.
    */
@@ -2962,9 +2962,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (!head) return;
     // Every path that sends — a direct turn, a steer, a turn queued behind a
     // compaction, a message-mode answer — lands here, so this is where each
-    // attachment is resolved and held to §6.3's bounds against the file the
-    // host STAT'd. A refusal is a timeline row, and nothing is captured,
-    // started or sent for it.
+    // attachment is resolved and held to its bounds, checked against the
+    // file the host STAT'd. A refusal is a timeline row, and nothing is
+    // captured, started or sent for it.
     let attachments: AttachmentRef[];
     try {
       attachments = await resolveTurnAttachments(runtime.id, turn.attachments);
@@ -2978,7 +2978,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return;
     }
     // The pre-turn baseline, BEFORE the session is ensured and before the
-    // provider is asked (§5.4; T3 captures it from the domain turn-start for
+    // provider is asked (T3 captures it from the domain turn-start for
     // the same reason). Waiting on `turn.started` would fold everything the
     // agent writes in the meantime — and anything a provider writes on session
     // start — into the baseline, and the turn's numstat would under-report it.
@@ -2986,7 +2986,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // A new turn — not a steer into a running one — means the thread moved on
     // from any turn a `/stop` marked: the marker goes before the session is
     // ensured, so a crash while it starts can never continue the old turn in
-    // this one's place (§3.3).
+    // this one's place.
     if (currentSession(runtime).activeTurnId === null) {
       await dropContinuationMarker(runtime);
       await dropCrashResume(runtime);
@@ -3011,7 +3011,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     const adapter = adapterFor(head.adapter);
-    // Spec 2026-10-14 §6: a transcript-handoff fork hands the provider the
+    // A transcript-handoff fork hands the provider the
     // parent's conversation with its first ordinary message — on the wire
     // only: the timeline's message is what the user typed.
     const handoff = await pendingForkHandoff(runtime, head);
@@ -3021,7 +3021,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         threadId: runtime.id,
         input: input ?? turn.input,
         // Each carries the STAT'd size; the adapter names in an
-        // `Attached files:` block whatever it does not ingest natively (§4.1).
+        // `Attached files:` block whatever it does not ingest natively.
         attachments,
         ...(turn.modelSelection !== undefined ? { modelSelection: turn.modelSelection } : {}),
         interactionMode: turn.interactionMode
@@ -3042,7 +3042,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           }
         };
       }
-      // §4.1 "Cursor per turn": persisted every time, not only when it changed
+      // Persisted every time, not only when it changed
       // — into the binding first, because that is the copy a restart reads.
       await upsertBinding(runtime, {
         status: "running",
@@ -3119,13 +3119,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         requestId: messageId
       });
       // A queued message is never silently dropped and never sent into a
-      // conversation that was not compacted (§3.4).
+      // conversation that was not compacted.
       await cancelQueuedTurns(runtime, COMPACTION_FAILED_MESSAGE);
     }
   };
 
   /**
-   * goals §5.1: run a host-parsed `/goal …` against the provider. The session
+   * Run a host-parsed `/goal …` against the provider. The session
    * is ensured first, exactly as a turn ensures it — after a host restart or a
    * crash the thread has no live provider until something starts one.
    *
@@ -3142,7 +3142,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   ): Promise<void> => {
     const head = headOf(runtime);
     if (!head) return;
-    // Goals §5.7, the user wins: their own goal command takes a deploy's hold
+    // The user wins: their own goal command takes a deploy's hold
     // back, resuming nothing — the command below then does exactly what it
     // says (a `/goal resume` sets the goal going again, and the drain waits
     // for it as it did before holds existed). Except `status`, which acts on
@@ -3159,7 +3159,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       const result = await adapter.goalCommand(runtime.id, command, goalOptions);
       const worded = typeof result.summary === "string" && result.summary.length > 0;
       if (command.kind === "resume" && !worded) {
-        // Goals §5.7: the provider's own `active` update trails this answer,
+        // The provider's own `active` update trails this answer,
         // and until it lands the fold still reads `paused` — the same moment
         // a host resume leaves ({@link goalJustResumed}): no "finished", and a
         // Stop then still pauses the goal.
@@ -3183,7 +3183,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Goals §5.5, §6.2.4: a Stop on a thread whose goal continues pauses the goal
+   * A Stop on a thread whose goal continues pauses the goal
    * FIRST — before any open card is cancelled. On Codex a `cancel` ends the
    * turn by itself, and a goal still active starts the next turn at once,
    * before the adapter's own pause-then-interrupt inside `interruptTurn` gets
@@ -3196,7 +3196,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * logged and the Stop goes on. No row either way — the user asked to stop,
    * and the goal's own update tells the timeline it is paused.
    *
-   * `resumeInFlight` (goals §5.7): the goal was set going again a moment ago
+   * `resumeInFlight`: the goal was set going again a moment ago
    * ({@link goalJustResumed}) and the fold, still reading `paused`, has not
    * heard of it yet — it is paused all the same, or the provider starts its
    * next turn as soon as its own update lands.
@@ -3225,7 +3225,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
   };
 
-  /** A continuing goal the provider can be asked to pause (goals §5.5). */
+  /** A continuing goal the provider can be asked to pause. */
   const goalPauseApplies = (runtime: ThreadRuntime, adapter: AgentAdapter): boolean =>
     adapter.goalCommand !== undefined && goalContinues(runtime, adapter);
 
@@ -3239,7 +3239,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return turn !== undefined && turn.userMessageId === undefined;
   };
 
-  /** Cards first, then the provider (§4.1); a refusal is a row, never an HTTP error. */
+  /** Cards first, then the provider; a refusal is a row, never an HTTP error. */
   const interruptTurnNow = async (
     runtime: ThreadRuntime,
     adapter: AgentAdapter,
@@ -3261,9 +3261,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Goals §5.5: a Stop on a thread whose goal CONTINUES — or was set going
-   * again a moment ago, its update still on its way (§5.7,
-   * `resumeInFlight`). The goal is paused first, then the turn to stop is
+   * A Stop on a thread whose goal CONTINUES — or was set going
+   * again a moment ago, its update still on its way (`resumeInFlight`).
+   * The goal is paused first, then the turn to stop is
    * read AGAIN — the provider may have ended
    * the Stop's turn and started its next goal turn before the Stop, or while
    * the pause was being asked:
@@ -3298,7 +3298,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     turnId: string | undefined,
     housekeeping = false
   ): Promise<void> => {
-    // Goals §5.7: a goal set going again a moment ago — a held goal this host
+    // A goal set going again a moment ago — a held goal this host
     // released, or the user's own `/goal resume` — reads `paused` until the
     // provider's own update lands, and a Stop in that moment must pause it
     // all the same. Read before the release below forgets the resume.
@@ -3306,7 +3306,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const resumeInFlight =
       stoppedHead !== null &&
       goalJustResumed(runtime, stoppedHead, options.adapters.get(stoppedHead.adapter));
-    // Goals §5.7, the user wins: a Stop takes a deploy's hold back and resumes
+    // The user wins: a Stop takes a deploy's hold back and resumes
     // nothing. The held goal is paused already — `goalPauseApplies` reads
     // false below — so what follows is an ordinary interrupt of whatever runs.
     if (releaseGoalHoldForUser(runtime)) {
@@ -3316,7 +3316,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       runtime,
       "Context compaction was interrupted. Send this message again to continue."
     );
-    // Host updates R6: a continuation waiting to retry its start runs nothing
+    // Host updates: a continuation waiting to retry its start runs nothing
     // to interrupt — the Stop takes it back instead.
     if (await cancelWaitingContinuation(runtime)) return;
     const head = headOf(runtime);
@@ -3328,7 +3328,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       await stopContinuingGoal(runtime, adapter, turnId, resumeInFlight);
       return;
     }
-    // Interrupt is turn-scoped (§4.1): a Stop the client aimed at a turn that
+    // Interrupt is turn-scoped: a Stop the client aimed at a turn that
     // is no longer the active one must not kill the next turn. Enforced here so
     // no adapter can forget it.
     if (
@@ -3349,7 +3349,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // session: its job is done, not failed.
       if (housekeeping) return;
       // Against a thread with no bound session, or one already stopped, the
-      // host appends an activity rather than answering an HTTP error (§6.2).
+      // host appends an activity rather than answering an HTTP error.
       await appendActivity(runtime, {
         kind: "provider.turn.interrupt.failed",
         summary: "Provider turn interrupt failed",
@@ -3409,7 +3409,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    *
    * The line names the absolute host path (`pathById`), where T3's printed the
    * id, which means nothing to an agent: the steer carries the same refs, and
-   * the adapters' `Attached files:` block (§4.5) then finds every path already
+   * the adapters' `Attached files:` block then finds every path already
    * named and appends nothing — so the echo says both which question a file
    * belongs to and where it is. An image gets the same line: Claude, Codex and
    * OpenCode ingest it natively as well; Grok ingests nothing and reads the
@@ -3458,7 +3458,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       });
       return;
     }
-    // §6.2: attachments are folded into the answer by the host, so the adapter
+    // Attachments are folded into the answer by the host, so the adapter
     // interface stays free of a second attachment channel — as the
     // `Attached file: <name> (<absolute path>)` lines a message-mode echo
     // prints, after the answer. `decide` refused any file that did not
@@ -3502,7 +3502,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * §6.3: "the bounds are checked against the file the host stat'd, not against
+   * "the bounds are checked against the file the host stat'd, not against
    * what the client claimed". The upload hop checks the stat against the
    * *declared* mime and the command hop checks the *declared* size, so neither
    * alone closes the gap — this is the one place both are known.
@@ -3543,7 +3543,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   /**
    * The highest checkpoint count the fold holds. NOT the thread's turn count:
-   * turns count by ORDER (§5.5, `startedTurns`), and the checkpoint list is
+   * turns count by ORDER (`startedTurns`), and the checkpoint list is
    * sparse wherever git was absent, a capture failed or history was resumed.
    * Only the diff route's range check and the placeholder's no-ordinal
    * fallback still read it.
@@ -3576,7 +3576,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * §5.5, cut by turn ORDER. `targetTurnCount` is the number of started turns
+   * Cut by turn ORDER. `targetTurnCount` is the number of started turns
    * kept; the rest are named to the adapter by id (`RollbackTarget`), and
    * their checkpoints are pruned by their own counts as well as by `> target`
    * — a thread checkpointed before the counts followed the turns can hold a
@@ -3586,7 +3586,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const head = headOf(runtime);
     if (!head) return;
     try {
-      // §5.5 step 2, before anything on disk, in the ref store or in the
+      // Before anything on disk, in the ref store or in the
       // provider is touched.
       checkpoints.assertRollbackSupported(head.adapter);
       const started = startedTurns(runtime.state.turns ?? []);
@@ -3624,7 +3624,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       await store.pruneAttachments({ threadId: runtime.id }).catch(() => undefined);
     } catch (error) {
       // Any failure is appended as an activity with tone `error`, not raised as
-      // a modal (§5.5 step 6).
+      // a modal.
       await appendActivity(runtime, {
         kind: "checkpoint.revert.failed",
         summary: "Rewind failed",
@@ -3635,7 +3635,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   // -------------------------------------------------------------------------
-  // Commands (§6.2)
+  // Commands
   // -------------------------------------------------------------------------
 
   interface Decision {
@@ -3644,7 +3644,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     effect?: () => Promise<void>;
     /**
      * Runs **synchronously** right after the commit, still inside the command
-     * queue. The compaction queue of §3.4 needs this: whether a `/turn` is
+     * queue. The compaction queue needs this: whether a `/turn` is
      * queued or dispatched is decided at command time, while the compaction is
      * genuinely in flight, not later when the effect queue reaches it.
      */
@@ -3766,9 +3766,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       );
     }
     if (session.status === "starting" || session.status === "running" || turnIsActive(runtime)) {
-      // Goals §5.5: under a continuing goal, waiting for the turn to finish is
+      // Under a continuing goal, waiting for the turn to finish is
       // useless advice — the provider starts the next one by itself. Except a
-      // goal held for an Orquester update (§5.7): it is paused already and
+      // goal held for an Orquester update: it is paused already and
       // starts no next turn, so this turn ending is exactly what to wait for.
       const head = headOf(runtime);
       const adapter = head === null ? undefined : options.adapters.get(head.adapter);
@@ -3788,7 +3788,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           {
             messageId,
             role: "user",
-            // Persisted verbatim and rendered as a compaction marker (§4.6.5(b)).
+            // Persisted verbatim and rendered as a compaction marker.
             text,
             streaming: false,
             turnId: null,
@@ -3807,7 +3807,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * goals §5.1: a `/goal …` the host parsed is a goal command, not a turn.
+   * A `/goal …` the host parsed is a goal command, not a turn.
    *
    * The user's text is committed as their message — on the running turn when
    * there is one, exactly like a steer's — and **no
@@ -3890,7 +3890,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   /**
    * Async for one branch only: a message-mode `answer` resolves its attachment
    * paths before its events are built, because the text naming them commits
-   * together with the resolved activity (§6.2). Safe because `command` calls
+   * together with the resolved activity. Safe because `command` calls
    * this inside the thread's command queue — the queue every `commit` and
    * `append` takes — so nothing can move `runtime.state` across the await.
    * That guarantee stops at the command queue: the fields the effect queue
@@ -3931,7 +3931,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         const context = parseComposerContext(body.context);
         const interactionMode = parseInteractionMode(body.interactionMode);
         // The agent exchange another chat's tool (or Orquester delivering a reply or merge) caused
-        // this turn in (unified MCP design 2026-10-15 §8.4). The daemon alone sets it — the remote
+        // this turn in. The daemon alone sets it — the remote
         // transport strips it — so a value that does not parse is dropped, never a refusal.
         const causedBy = parseCausedBy(body.causedBy);
         // A redirect over pending approvals (`TurnCommandBody.declineApprovals`); parsed up
@@ -3951,7 +3951,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         if (input.length === 0 && attachments.length === 0) {
           throw invalidCommand("A turn needs input or at least one attachment.");
         }
-        // R2-7: refuse BEFORE anything is committed. The adapter throws for the
+        // Refuse BEFORE anything is committed. The adapter throws for the
         // same text, but that happens in the turn effect — after the user's
         // message is on disk and rendered, which is the bug.
         const blocked = blockedProviderCommandMessage(head.adapter, input);
@@ -3962,14 +3962,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         if (declineApprovals !== undefined && isHostNativeCompact({ text: input, attachments })) {
           throw commandRejected(REDIRECT_COMPACT_REASON);
         }
-        // §4.6.5(b): the same host path as the `/compact` command, including
+        // The same host path as the `/compact` command, including
         // its refusal and queueing rules.
         if (isHostNativeCompact({ text: input, attachments })) {
           return decideCompaction(runtime, commandId, input);
         }
-        // goals §5.1: where goals are the HOST's to parse (Codex), `/goal …` is
+        // Where goals are the HOST's to parse (Codex), `/goal …` is
         // a goal command and never reaches the model as text (T3 #13252). A
-        // malformed one is refused here, before anything is committed (R2-7).
+        // malformed one is refused here, before anything is committed.
         if (options.adapters.get(head.adapter)?.capabilities.goals?.command === "host") {
           const goalCommand = parseHostGoalCommand(input, attachments);
           if (goalCommand !== null) {
@@ -4048,7 +4048,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         );
         // Steering: `sendTurn` while a turn is active reuses the active turn id
         // and injects into the running loop. It is neither an error nor a
-        // second turn (§4.1), so no pending turn row is opened for it. A
+        // second turn, so no pending turn row is opened for it. A
         // subagent's answer is recorded as the user's message and starts nothing.
         if (session.activeTurnId === null && !feedbackOnly) {
           events.push(
@@ -4071,7 +4071,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // The upload cap keyed on the mime the CLIENT declared at upload time,
         // and the command bounds key on the size it declares here — so a
         // 40 MiB file uploaded as `application/octet-stream` could be sent as a
-        // 1 KB "image". §6.3's rule is that the bounds hold against the file
+        // 1 KB "image". The rule is that the bounds hold against the file
         // the host STAT'd: `sendTurnEffect` re-checks it on EVERY path that
         // sends, including a turn queued behind a compaction and a message-mode
         // answer, which a check here would miss.
@@ -4105,7 +4105,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             // A `/turn` that arrives during a compaction is queued per thread
             // and replayed in order afterwards, each awaited before the next is
             // dispatched and the original message id reused so the user sees
-            // one bubble, not two (§3.4).
+            // one bubble, not two.
             if (runtime.compacting || runtime.queuedTurns.length > 0) {
               runtime.queuedTurns.push(queuedTurn);
               return;
@@ -4122,7 +4122,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // A cause that does not parse is dropped, never a refusal.
         const cause = parseInterruptCause(body.cause);
         const occurredAt = clock.nowIso();
-        // Host updates R4: a restart that lands while this Stop is under way does not undo it.
+        // Host updates: a restart that lands while this Stop is under way does not undo it.
         runtime.userInterruptedTurnId = turnId ?? currentSession(runtime).activeTurnId;
         const events: AppendableDomainEvent[] = [
           buildEvent(
@@ -4204,7 +4204,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // Every attachment must still resolve. An answer naming a file the host
         // no longer has is refused HERE, before anything is committed, so the
         // card stays open instead of closing on an answer that can never reach
-        // the agent intact (§6.3). The paths name each file in a message-mode
+        // the agent intact. The paths name each file in a message-mode
         // echo.
         const pathById: Record<string, string> = {};
         for (const attachment of Object.values(attachmentsByQuestionId ?? {}).flat()) {
@@ -4224,7 +4224,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           },
           { commandId, metadata: { requestId } }
         );
-        // §4.5's second question path (Codex `delivery: "async"`, T3
+        // The second question path (Codex `delivery: "async"`, T3
         // `decider.ts:1629-1702`): the provider parked NO request, so there is
         // nothing to reply to over RPC — the answer IS an ordinary message,
         // steered into the running turn (or starting one), and the card
@@ -4349,7 +4349,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
               "thread.activity-appended",
               {
                 activity: makeActivity({
-                  // The deterministic id of §6.2.
+                  // The deterministic id.
                   id: `async-dismiss:${requestId}`,
                   tone: "info",
                   activityKind: "user-input.resolved",
@@ -4368,7 +4368,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
       case "revert": {
         const targetTurnCount = parseTargetTurnCount(body.targetTurnCount);
-        // Turns count by ORDER (§5.5) — never by the checkpoint list, which a
+        // Turns count by ORDER — never by the checkpoint list, which a
         // non-git project, a failed capture or a resumed history leaves sparse.
         const current = startedTurns(runtime.state.turns ?? []).length;
         if (targetTurnCount > current) {
@@ -4401,7 +4401,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
 
       case "background": {
-        // The user's Ctrl+B (§4.5). Refused, not ignored, where the provider
+        // The user's Ctrl+B. Refused, not ignored, where the provider
         // cannot do it — the button is gated on the same capability, so a
         // refusal here means a stale client, and it should hear so.
         const adapter = options.adapters.get(head.adapter);
@@ -4617,7 +4617,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         return {
           events,
           effect: async () => {
-            // §3.4: the ensure step is the only thing that restarts a session,
+            // The ensure step is the only thing that restarts a session,
             // and it is a no-op when nothing changed. A thread with no live
             // session is left alone — the next `/turn` starts it with the new
             // mode rather than spending a provider child on a setting change.
@@ -4731,7 +4731,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           status: "accepted"
         });
         // Strictly after the receipt: `/turn` answers as soon as the command is
-        // recorded, and a provider refusal becomes a timeline row (§6.2).
+        // recorded, and a provider refusal becomes a timeline row.
         if (decision.schedule) {
           decision.schedule();
         } else if (decision.effect) {
@@ -4743,7 +4743,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     });
 
   // -------------------------------------------------------------------------
-  // Thread lifecycle (§6.1)
+  // Thread lifecycle
   // -------------------------------------------------------------------------
 
   const createThread = async (request: CreateHostThreadRequest): Promise<ThreadHead> =>
@@ -4752,7 +4752,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       if (typeof threadId !== "string" || threadId.length === 0) {
         throw invalidCommand("threadId is required.");
       }
-      // Host updates (P2.3 R18): a retiring host takes no new thread (a repeat for one it still owns
+      // Host updates: a retiring host takes no new thread (a repeat for one it still owns
       // answers its head, as on any host).
       if (ownership.retiring && ownership.isForeign(threadId)) throw hostRetiring();
       // Counted in flight for the whole creation, in the same step as the check above: a retire
@@ -4779,7 +4779,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
       let resumeCursor: unknown;
       if (request.resume !== undefined) {
-        // E5: the conversation may already be open in another tab. Resuming it
+        // The conversation may already be open in another tab. Resuming it
         // there too would advance one provider cursor from two processes, and
         // what the user actually saw was a silent FRESH thread that remembered
         // nothing. Refuse by name unless the adapter can fork it.
@@ -4802,7 +4802,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             ownerThreadId: owner
           });
         }
-        // §6.1: refused at creation rather than opening a fresh thread the user
+        // Refused at creation rather than opening a fresh thread the user
         // believes is their old one. The only route that answers this code.
         if (!isUsableConversationId(request.resume.conversationId)) {
           throw new AgentChatCommandError(
@@ -4820,7 +4820,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         runtimeMode,
         home,
         resumeCursor,
-        // A delegate's parent, as the daemon checked it (spec 2026-10-14 §6).
+        // A delegate's parent, as the daemon checked it.
         lineage: parseThreadLineage(request.lineage),
         profile
       });
@@ -4876,7 +4876,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * The create itself, once everything that can refuse has run (§6.1): the
+   * The create itself, once everything that can refuse has run: the
    * `thread.created` (+ a resume's `session-set`), the launch config, the
    * binding a resume seeds, and a resume's eager session start with its
    * history replay. Shared by {@link createThread} and {@link forkThread} —
@@ -4947,7 +4947,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     await saveHeadNow(runtime);
     await input.afterCreate?.();
     if (resumeCursor !== undefined) {
-      // §6.1 create-time resume: the binding is seeded here, not at the first
+      // create-time resume: the binding is seeded here, not at the first
       // session start, so a host that dies before the eager start still has
       // the cursor the tab was opened with.
       await upsertBinding(runtime, {
@@ -4960,7 +4960,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       });
     }
     if (resumeCursor !== undefined) {
-      // E2E R2-2: open the session NOW rather than on the first turn. History
+      // Open the session NOW rather than on the first turn. History
       // can only be read through a live provider session, so a lazy start
       // left a resumed tab blank until the user typed — and then replayed the
       // old conversation UNDER the new prompt, because the `/turn` had
@@ -4970,7 +4970,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // The tab's loading screen starts now, before this answers, so the
       // client's first stream already shows it rather than an empty thread.
       reportHistoryImport(runtime, { phase: "reading", done: 0, total: null });
-      // Counted in flight like every effect (host updates P2.3 R19); `startSession` refuses a
+      // Counted in flight like every effect (host updates); `startSession` refuses a
       // runtime this host has let go of meanwhile.
       void ownership.track(runtime.id, runtime.effects
         .run(() => ensureSession(runtime))
@@ -5002,13 +5002,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Thread lineage (spec 2026-10-14 §6): create `request.threadId` as a fork
+   * Thread lineage: create `request.threadId` as a fork
    * of `parentThreadId`, its conversation the parent's up to the fork point
    * (`resolveForkCut`). The parent is only read — its session, cursor and log
    * stay as they are.
    *
    * - The adapter's native fork (`forkConversation`) answers a cursor the
-   *   child resumes exactly as a §6.1 create-time resume, so the eager start
+   *   child resumes exactly as a create-time resume, so the eager start
    *   replays the inherited history into the child's timeline.
    * - Without one (Grok), or when it refuses (a cut a compaction made
    *   unreachable, an id the provider cannot place), the child starts fresh
@@ -5025,7 +5025,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       if (typeof threadId !== "string" || threadId.length === 0 || threadId === parentThreadId) {
         throw invalidCommand("threadId is required and must name a new thread.");
       }
-      // Host updates (P2.3 R18): a fork creates a thread, which a retiring host does not; the child
+      // Host updates: a fork creates a thread, which a retiring host does not; the child
       // counts in flight for the whole fork (its runtime is headless while the provider forks).
       if (ownership.retiring && ownership.isForeign(threadId)) throw hostRetiring();
       return ownership.track(threadId, forkThreadCounted(parentThreadId, request, threadId));
@@ -5077,7 +5077,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (!adapterId) {
       throw invalidCommand(`Registry entry '${request.refId}' has no chat adapter.`);
     }
-    // Host updates (P2.3 R16): a parent a retiring host still serves is read in place — never
+    // Host updates: a parent a retiring host still serves is read in place — never
     // folded into this host, never written — and the child is this host's own thread.
     const parent = ownership.isForeign(parentThreadId)
       ? await buildRuntime(parentThreadId, true)
@@ -5098,7 +5098,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Host updates (P2.3 R16): the foreign parents a fork is reading right now, so the parent's
+   * Host updates: the foreign parents a fork is reading right now, so the parent's
    * launch config (its account home, its box) answers {@link launchConfig} as a loaded one does.
    */
   const foreignParents = new Map<string, ThreadRuntime>();
@@ -5405,7 +5405,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
     }
     try {
-      // An image row's image (design 2026-11-10 §9) when a retained turn's row
+      // An image row's image when a retained turn's row
       // shows it, or — no fold row naming it — when the parent's log names it
       // as an image reference: a row the window dropped, so one of the oldest,
       // which a fork keeps (as a page no row names). An image the log names
@@ -5456,9 +5456,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           throw invalidCommand("title is too long.");
         }
         // A client-minted `rename:` id marks the user's OWN rename, which a
-        // provider retitle may never overwrite (§5.1). The client's auto-seed
-        // from the first message travels this same route but is not a rename
-        // (§7.7): it carries no such id and leaves `titleManual` alone, so the
+        // provider retitle may never overwrite. The client's auto-seed
+        // from the first message travels this same route but is not a rename:
+        // it carries no such id and leaves `titleManual` alone, so the
         // provider's generated name can still land. Without this split every
         // real thread — they all get seeded — froze at the seed forever.
         const seeded = input.seed === true;
@@ -5479,7 +5479,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     });
 
   /**
-   * §3.4's "account changed", for a thread that already exists.
+   * "account changed", for a thread that already exists.
    *
    * **`launch.json` is rewritten before the head is.** `main.ts`'s `buildEnv`
    * and `resolveHome` both prefer the launch config over the head's account —
@@ -5494,7 +5494,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * resume cursor. A thread with no live session simply starts under the new
    * identity — the same rule `/mode` follows.
    *
-   * The same request switches the Agent Profile (spec 2026-10-18 §5.3):
+   * The same request switches the Agent Profile:
    * `profile` absent keeps the thread's, `null` is Global, a profile is that
    * one. A profile-only switch is NOT an account switch: the head's account and
    * the binding's `providerInstanceId` stay, so the restart (reason
@@ -5522,7 +5522,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const requested = requestedProfile(request, { allowGlobal: true });
     const accountChanged = accountId !== head.accountId || home !== head.home;
     // One live session per thread, and OpenCode's is shared by every thread of
-    // the project and runs under the server's own identity (§3.2) — there is
+    // the project and runs under the server's own identity — there is
     // no per-thread account to move. Its profile can move: that is a server key.
     if (head.adapter === "antigravity" && accountChanged) {
       throw invalidCommand("Antigravity uses the CLI login on this host.");
@@ -5557,19 +5557,19 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       queuedTurnCount: runtime.queuedTurns.length,
       compacting: runtime.compacting,
       backgroundLive: liveness.liveness(runtime.id) !== null,
-      // Goals §5.5, in the summary's sense: only a goal continuing NOW blocks
+      // In the summary's sense: only a goal continuing NOW blocks
       // the switch. A stopped or errored session may switch — pausing a
       // stopped Codex session would itself resume it and start a goal turn —
       // and `carryGoal` re-creates the goal on the new account; except one
       // whose resume mark is still pending (after a handover it may read
       // `stopped` or `error`), which reads as continuing and is refused.
       goalContinuing: goalContinuingNow(runtime, head, adapter),
-      // Goals §5.7: a held goal continues too, but it is paused already —
+      // A held goal continues too, but it is paused already —
       // the refusal names the hold, and the user's own `/goal pause` that
       // takes it back. One the host has just set going again
       // ({@link goalJustResumed}) is not held: it gets the pause advice.
       goalHeldForUpdate: goalHeld(runtime, adapter),
-      // Spec 2026-11-14 §3–§4: the daemon's busy switch stopped the work (pausing a continuing
+      // The daemon's busy switch stopped the work (pausing a continuing
       // goal) or found a held goal, whose marks this switch leaves on the head.
       busySwitch: request.busySwitch === true,
       goalRunning: runtime.state.goal?.status === "active" || goalJustResumed(runtime, head, adapter)
@@ -5784,7 +5784,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       const head = headOf(runtime);
       // The host settles pending requests, stops the provider child, prunes
       // every checkpoint ref under the thread's prefix and removes the
-      // directory. A closed tab whose record is gone is gone (§6.1).
+      // directory. A closed tab whose record is gone is gone.
       await runtime.effects.run(() => stopSessionInternal(runtime));
       if (head) {
         // One last frame for anything still watching this thread, before the
@@ -5833,7 +5833,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     });
 
   // -------------------------------------------------------------------------
-  // Reads (§6.3)
+  // Reads
   // -------------------------------------------------------------------------
 
   /**
@@ -5846,10 +5846,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   const snapshotOf = (runtime: ThreadRuntime): ThreadSnapshotPayload => {
     const payload = toThreadSnapshot(runtime.state);
-    // §5.6's two snapshot-time drops are not applied on the write path, so the
+    // The two snapshot-time drops are not applied on the write path, so the
     // read applies them: a superseded `tool.updated` and a stale
     // `context-window.updated` never reach a client that loads the thread cold.
-    // §5.6: the full payload is persisted and slimmed on the way to the wire.
+    // The full payload is persisted and slimmed on the way to the wire.
     // This is the snapshot half of the choke point (`stream.ts` is the live
     // half); `GET …/items/:itemId` stays unslimmed and is what "load full
     // output" reads.
@@ -6020,13 +6020,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     );
 
   /**
-   * One block of history (design 2026-09-23, C, "History page"): the
-   * `HISTORY_PAGE_ACTIVITIES` activities below the cursor — or below the
-   * retained window, for a request without a usable one — with everything the
-   * log holds between them, folded. Pages are blocks of the LOG, not of turns:
-   * a subagent fleet's single turn runs to thousands of events, and is walked
-   * in blocks like any other stretch. `turns` in the answer is information
-   * about the block; a turn can span two blocks.
+   * One block of history: the `HISTORY_PAGE_ACTIVITIES` activities
+   * below the cursor — or below the retained window, for a request
+   * without a usable one — with everything the log holds between
+   * them, folded. Pages are blocks of the LOG, not of turns: a
+   * subagent fleet's single turn runs to thousands of events, and is
+   * walked in blocks like any other stretch. `turns` in the answer
+   * is information about the block; a turn can span two blocks.
    *
    * A block that holds a revert's gap folds out of it exactly the rows the
    * fold keeps (`historyBlockEvents`) — a kept turn's late rows, turnless
@@ -6303,7 +6303,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       rewindable = index.rewindable(threadId, turn);
     } catch (error) {
       // Withheld, never offered: a rewind across a compaction is one the
-      // provider cannot honour (§5.5).
+      // provider cannot honour.
       logger.warn(`agent-host: the thread index could not judge a rewind on ${threadId}`, error);
     }
     return {
@@ -6521,7 +6521,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         },
         query
       );
-      // The live facts a busy account switch decides by (spec 2026-11-14 §3–§4), which no
+      // The live facts a busy account switch decides by, which no
       // snapshot holds: a running compaction refuses it up front, and on an adapter that
       // continues goals by itself the Stop pauses an active goal the switch must resume.
       const compacting = runtime.compacting || runtime.queuedTurns.length > 0;
@@ -6561,7 +6561,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const agentRowsFrame = (threadId: string, agentIds: readonly string[]): AgentRowsFrame | null => {
     const runtime = runtimes.get(threadId);
     if (runtime === undefined || runtime.deleted || runtime.state.head === null) return null;
-    // The snapshot's own projection of the window (§5.6), so the rows are exactly the ones a
+    // The snapshot's own projection of the window, so the rows are exactly the ones a
     // full snapshot at this sequence carries.
     return agentRowsFrameOf({
       items: slimItemsForRead(runtime.state.items ?? []),
@@ -6574,7 +6574,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Snapshot-or-replay is the SERVER's decision (§6.3). Events after `after`
+   * Snapshot-or-replay is the SERVER's decision. Events after `after`
    * are replayed only when the range — measured over this thread's rows alone —
    * is within BOTH budgets; past either, a snapshot. A range containing the
    * thread's own creation, a revert truncation below `after`, or an `after`
@@ -6613,7 +6613,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // A recreated thread, or a revert truncation below `after`.
         return null;
       }
-      // R5-1: a replay is a READ, so §5.6 slimming applies to it exactly as it
+      // A replay is a READ, so slimming applies to it exactly as it
       // does to the snapshot and the live stream — this is the third arm of
       // the same choke point. Without it a reconnect ships the full persisted
       // payload (a 32 KiB `tool.completed` went out at ~33 KB) and, worse,
@@ -6659,7 +6659,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // A message the resident fold still holds is answered from it: the fold
       // merges a message's deltas exactly as the store's whole-log fold does
       // (the snapshot's own invariant: snapshot + tail folds to the whole log),
-      // and it slims nothing — only a read's activities are slimmed (§5.6).
+      // and it slims nothing — only a read's activities are slimmed.
       // The store would scan the log to learn the id is a message, then read
       // and fold the whole log for its body.
       if (inFold?.kind === "message") {
@@ -6668,7 +6668,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // Retention drops the oldest 500 activities from the fold, and a
       // `tool.updated` row is persisted already slimmed while its
       // `tool.completed` carries the full payload — so the LOG, read
-      // backwards, is the authoritative answer, not the projection (§5.6).
+      // backwards, is the authoritative answer, not the projection.
       // So is it for a message retention dropped from the fold.
       if (store.readItem) {
         return store.readItem(threadId, itemId);
@@ -6694,7 +6694,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       const runtime = await loadRuntime(threadId);
       requireHead(runtime);
       // The LOG, as for `readItem`: a call's streamed chunks are the rows the
-      // per-agent windows evict first, and the wire caps each one (§5.6).
+      // per-agent windows evict first, and the wire caps each one.
       if (store.readToolOutput) {
         return store.readToolOutput(threadId, itemId);
       }
@@ -6728,7 +6728,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       const head = requireHead(runtime);
       const highest = maxCheckpointTurnCount(runtime);
       // A turn above the thread's highest checkpoint is a 404 rather than an
-      // empty result (§5.4).
+      // empty result.
       if (turnCount > highest || turnCount < 0) {
         return null;
       }
@@ -6744,7 +6744,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         return { fromTurnCount, toTurnCount: turnCount, diff };
       } catch (error) {
         // A range the checkpoints cannot serve is a 404, not a 500: the ref may
-        // have been pruned by a revert between the read and the request (§5.4).
+        // have been pruned by a revert between the read and the request.
         if (
           error instanceof CheckpointTurnRangeError ||
           error instanceof CheckpointRefUnavailableError
@@ -6765,7 +6765,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return {
       hasPendingApprovals: pending.approvals.length > 0,
       hasPendingUserInput: pending.userInputs.length > 0,
-      // The ids and labels the daemon's `agentChat.pending` needs (§6.4): the
+      // The ids and labels the daemon's `agentChat.pending` needs: the
       // booleans say that something is pending, not which.
       pendingRequests: [
         ...pending.approvals.map((approval) => ({
@@ -6787,7 +6787,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             state: latest.state,
             startedAt: latest.startedAt,
             completedAt: latest.completedAt,
-            // Forwarded so the daemon can carry it on `agentChat.turn` (§6.4)
+            // Forwarded so the daemon can carry it on `agentChat.turn`
             // without a second read; absent until the fold stamps it.
             ...(latest.tokenUsage !== undefined ? { tokenUsage: latest.tokenUsage } : {})
           }
@@ -6813,7 +6813,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * goals §4.7, §5.5: the thread's unfinished goal for every ambient surface,
+   * The thread's unfinished goal for every ambient surface,
    * or `null`. `continuing` ({@link goalContinuingNow}) says the provider will
    * start the next turn by itself, which is what keeps a settled turn, and the
    * gap across a deploy, from reading as "finished" between two of those
@@ -6859,10 +6859,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       (checkpoint) => checkpoint.turnId === input.turnId
     );
     if (existing) {
-      // A real checkpoint already covers this turn; §5.4 reuses its own count.
+      // A real checkpoint already covers this turn; its own count is reused.
       return null;
     }
-    // The running turn's own ordinal (§5.5) — the count its completion
+    // The running turn's own ordinal — the count its completion
     // checkpoint will take. The checkpoint-derived rule survives only for a
     // turn the fold cannot place.
     return {
@@ -6934,7 +6934,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const onSystemLogin = recordLiveUsageLimits(event);
     // Two different facts arrive on this hook: a rate-limit window and an auth
     // failure. `applyUsageLimits` ignores everything but the former, so the
-    // latter needs its own sink or it is dropped on the floor and §7.7's toast
+    // latter needs its own sink or it is dropped on the floor and the toast
     // never fires.
     if (onSystemLogin) snapshots.applyUsageLimits(adapterId, event);
     snapshots.applyAuthStatus?.(adapterId, event);
@@ -6945,7 +6945,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     subscription: ThreadSubscription
   ): Promise<() => void> =>
     // Through the gate like every other entry point: a stream that loaded a
-    // runtime before the gate opened would race the §3.3 reconcile for it.
+    // runtime before the gate opened would race the reconcile for it.
     whenReady(async () => {
       const runtime = await loadRuntime(threadId);
       runtime.subscribers.add(subscription);
@@ -6958,13 +6958,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     });
 
   // -------------------------------------------------------------------------
-  // Checkpoints (§5.4) — driven off the runtime turn boundary
+  // Checkpoints — driven off the runtime turn boundary
   // -------------------------------------------------------------------------
 
   /**
    * One activity per capture: `checkpoint.captured` when the ref landed clean,
    * `checkpoint.capture.failed` when the capture failed **or** only the diff
-   * summary was unavailable. Never fails the turn (§5.4).
+   * summary was unavailable. Never fails the turn.
    */
   const appendCaptureOutcome = async (
     runtime: ThreadRuntime,
@@ -6982,12 +6982,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     });
   };
 
-  /** A turn's 1-based position among the thread's started turns (§5.5), or null. */
+  /** A turn's 1-based position among the thread's started turns, or null. */
   const turnOrdinalOf = (runtime: ThreadRuntime, turnId: string | null): number | null =>
     turnId === null ? null : turnOrdinal(runtime.state.turns ?? [], turnId);
 
   /**
-   * The dispatch-time baseline's count (§5.4, §5.5): the ordinal of the turn
+   * The dispatch-time baseline's count: the ordinal of the turn
    * about to start, minus one — i.e. how many turns have started so far.
    *
    * A steer is the exception. It joins the RUNNING turn rather than starting
@@ -7000,14 +7000,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Awaitable on purpose (§5.4, R5 #6): the baseline must be "the tree as it
+   * Awaitable on purpose: the baseline must be "the tree as it
    * was before the turn", so the `/turn` dispatch path waits for it. The
    * `turn.started` call site stays fire-and-forget — by then it is only the
    * idempotent backstop, and `checkpoints.captureBaseline` answers `ready`
    * without touching the tree once the ref exists.
    *
    * `turnCount` is the baseline's own count — the ordinal of the turn it
-   * precedes, minus one (§5.5); omitted, the service derives it from the
+   * precedes, minus one; omitted, the service derives it from the
    * checkpoints as it always did.
    */
   const captureBaseline = (
@@ -7027,7 +7027,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           ...(typeof turnCount === "number" ? { turnCount } : {})
         });
         // A non-git project skips silently — and stops the ingestion
-        // placeholder of §5.4 being written for it at all.
+        // placeholder being written for it at all.
         if (!result) {
           runtime.checkpointsUnavailable = true;
           return;
@@ -7043,7 +7043,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * `turnCount` is the completing turn's ordinal (§5.5), read when the turn
+   * `turnCount` is the completing turn's ordinal, read when the turn
    * ended — not when the capture queue gets to it, by which time a revert may
    * have truncated the row. Omitted, the service falls back to a placeholder's
    * count and then to its own derivation.
@@ -7118,9 +7118,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           if (wakeWrite !== null) await wakeWrite;
           if (runtime && LIVENESS_EVENT_TYPES.has(event.type)) await syncBackgroundWorkMark(runtime);
           if (runtime) {
-            // §3.1 for EVERY live turn. A turn the provider starts by itself —
+            // For EVERY live turn. A turn the provider starts by itself —
             // a goal's continuation, the turn Codex starts for a host `/goal`,
-            // one after a create-time or a goals §5.5 boot resume — never went
+            // one after a create-time or a boot resume — never went
             // through `sendTurnEffect`, so nothing armed a watchdog for it: its
             // first `turn.started` does. The explicit arms stay. A replayed
             // turn is the past and is never watched.
@@ -7144,22 +7144,22 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           }
           // `auth.status` and `account.rate-limits.updated` are not thread
           // facts: ingestion hands them to `onAccountEvent`, which routes them
-          // to the snapshot registry (§5.1). One path, not two.
+          // to the snapshot registry. One path, not two.
           await ingestion.ingest(event);
           if (runtime) {
             // After ingestion, so the fold already holds the turn row the
             // capture reads its `assistantMessageId` from — and the row
             // carries the provider's id, which is what places the turn in the
-            // thread's ORDER (§5.5): its ordinal is the checkpoint's count.
+            // thread's ORDER: its ordinal is the checkpoint's count.
             const turnId = event.turnId ?? null;
             if (event.type === "turn.started") {
               // A new turn after a rewind legitimately advances the count past
-              // the target, so the late-capture guard ends here (§5.5).
+              // the target, so the late-capture guard ends here.
               if (!isHistoricalRuntimeEvent(event)) {
                 runtime.revertedTo = null;
                 // Any other turn starting — the provider's own, a
-                // continuation's — means the marked turn is behind the thread
-                // (§3.3).
+                // continuation's — means the marked
+                // turn is behind the thread.
                 if (
                   runtime.continueAfterRestart !== undefined &&
                   runtime.continueAfterRestart.turnId !== turnId
@@ -7181,7 +7181,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
               // Backstop for turns the host did not dispatch itself (a
               // continuation, an adapter-initiated turn). The turn id is
               // recorded with it, so a stale abort for another turn cannot
-              // mint a checkpoint later (§5.4).
+              // mint a checkpoint later.
               const ordinal = turnOrdinalOf(runtime, turnId);
               void captureBaseline(runtime, {
                 turnId,
@@ -7190,7 +7190,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             } else if (event.type === "turn.completed" || event.type === "turn.aborted") {
               persistCursorAtTurnEnd(runtime);
               // The crash-resumed turn ended: the next unexpected stop counts from one —
-              // unless the work it started runs on (host updates R3): a host that dies
+              // unless the work it started runs on (host updates): a host that dies
               // under those subagents again counts on, so their revivals are bounded
               // too. The count goes when that work ends (`syncBackgroundWorkMark`).
               if (
@@ -7224,7 +7224,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
                 await settleStrandedQuestions(runtime, turnId);
               }
             }
-            // Host updates (P2.3 R19): every event may end a retiring host's last live work.
+            // Host updates: every event may end a retiring host's last live work.
             retirement.poke(runtime.id);
           }
         } catch (error) {
@@ -7308,7 +7308,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     events: AppendableDomainEvent[]
   ): Promise<void> => {
     if (events.length === 0) return;
-    // Host updates (P2.3 R19): a released thread's late rows (its closed session's last words)
+    // Host updates: a released thread's late rows (its closed session's last words)
     // belong to no one here; the next host writes the thread from its own session.
     if (ownership.isForeign(threadId)) {
       logger.info("agent-host: dropping rows of a thread another host owns", { threadId, events: events.length });
@@ -7341,7 +7341,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   // -------------------------------------------------------------------------
-  // §3.3 continuation markers and reconcile
+  //  Continuation markers and reconcile
   // -------------------------------------------------------------------------
 
   const writeMarker = async (
@@ -7353,11 +7353,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * The thread moved on from the turn a `/stop` marked (§3.3): the user ended
+   * The thread moved on from the turn a `/stop` marked: the user ended
    * its session, or a new turn started. The marker goes, so no later
    * reconcile can continue the old turn — a stale one used to survive every
-   * path but a continuation, a settle and a failed stop (final review A r1,
-   * I1). Best-effort: a failure is logged, and the reconcile's own checks
+   * path but a continuation, a settle and a failed stop.
+   * Best-effort: a failure is logged, and the reconcile's own checks
    * still refuse a marker whose turn is not the latest.
    */
   const dropContinuationMarker = async (runtime: ThreadRuntime): Promise<void> => {
@@ -7370,7 +7370,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Crash-safe resume (§3.3): the crash-resumed turn is over — it ended, a
+   * Crash-safe resume: the crash-resumed turn is over — it ended, a
    * new turn started, the user ended the session — so the next unexpected
    * stop counts from one again. Best-effort like the marker's drop: the
    * reconcile only counts on while that very turn is still the running one.
@@ -7462,7 +7462,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Host updates (spec 2026-11-01 R3): `meta.json` says whether background work runs in the
+   * Host updates: `meta.json` says whether background work runs in the
    * thread — rewritten only when that changes, so a host that dies with work running leaves
    * the mark the next boot revives the thread by. Null when nothing changed.
    */
@@ -7472,7 +7472,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (live === runtime.backgroundWorkLive) return null;
     runtime.backgroundWorkLive = live;
     // The work a crash-resumed turn left running ended, with no turn running:
-    // the next unexpected stop counts from one again (R3).
+    // the next unexpected stop counts from one again.
     if (live === undefined && currentSession(runtime).activeTurnId === null) {
       runtime.crashResumedTurn = undefined;
     }
@@ -7481,14 +7481,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   /**
    * What of its adapter's work outlives a stop of the thread's session (Grok's
-   * shells): never counted as stopped by a restart or a crash (R2, R3).
+   * shells): never counted as stopped by a restart or a crash.
    */
   const stopSurvivalOf = (runtime: ThreadRuntime) => {
     const adapterId = runtime.state.head?.adapter;
     return adapterId === undefined ? undefined : options.adapters.get(adapterId)?.capabilities;
   };
 
-  /** What `/stop` is about to kill in the thread, named for the continue prompt (R2). */
+  /** What `/stop` is about to kill in the thread, named for the continue prompt. */
   const liveWorkOf = (runtime: ThreadRuntime) =>
     namedLiveWork(
       liveness.liveTasks(runtime.id),
@@ -7544,7 +7544,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * The previous host left a pending wake nobody consumed — it stopped (a
    * deploy that waited out the drain's cap, a crash, a reboot) between a
    * background task's end and the turn the provider would have started for
-   * it. Under the §3.3 continuation rules — an open tab, the project's opt-in,
+   * it. Under the continuation rules — an open tab, the project's opt-in,
    * a resume cursor, bounded attempts — the agent is handed the results in a
    * turn of their own, with a visible row saying so; otherwise the row says
    * what finished and that a message continues. Either way the mark goes, so
@@ -7582,7 +7582,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return;
     }
     // Not a shell its adapter leaves running (Grok's): a crash's closings
-    // read it stopped, but its process runs on (R3).
+    // read it stopped, but its process runs on.
     const shellsSurvive = stopSurvivalOf(runtime)?.backgroundShellsOutliveSession === true;
     const stoppedWork = stoppedBackgroundWork(runtime.state.roster, wake).filter(
       (row) => !(shellsSurvive && row.agentKind === "background")
@@ -7618,7 +7618,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
       return;
     }
-    // Durable first, dispatched second, as a continuation's prepare (§3.3).
+    // Durable first, dispatched second, as a continuation's prepare.
     try {
       runtime.pendingWake = { ...wake, prepared: true, attempt };
       await saveHeadNow(runtime);
@@ -7702,14 +7702,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   const markThreadsForContinuation = async (): Promise<string[]> => {
     // The intentional stop begins here: a goal resume that has not reached
-    // the provider yet must not start a child now (goals §5.5).
+    // the provider yet must not start a child now.
     handoverStarted = true;
     teardownStartedAt ??= clock.nowIso();
     const marked: string[] = [];
     // `/stop` is the deploy handover's critical path. Most production threads
     // are idle and some have 40-100 MB histories, so loading all of them here
     // folded every log on disk before the host could acknowledge its stop —
-    // the cost the lazy boot (A1) took out of startup, moved to shutdown,
+    // the cost the lazy boot took out of startup, moved to shutdown,
     // where a deploy's drain-restart waits on it. Only a thread that can be
     // running is loaded: every thread this host serves, every thread with a
     // live provider session, and an unloaded thread only when its `meta.json`
@@ -7718,9 +7718,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // load — or when it cannot be read at all, the same rule the reconcile
     // applies. `binding.json` is small too and stays the cursor authority, so
     // a head written by an older version still works. A continuing goal
-    // (goals §5.5) needs no rule of its own here: it has a live session, so
-    // its thread is a candidate already. Nor does a goal a deploy HOLDS (goals
-    // §5.7): its `goalHeldForHandover` is on `meta.json` since the pause
+    // needs no rule of its own here: it has a live session, so
+    // its thread is a candidate already. Nor does a goal a deploy HOLDS:
+    // its `goalHeldForHandover` is on `meta.json` since the pause
     // landed, it IS the resume mark the next host acts on, and it is left as
     // it is — every head rewrite below carries it (`withHeadOnlyState`).
     const candidates = new Set<string>(runtimes.keys());
@@ -7731,7 +7731,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
     }
     for (const threadId of await store.listThreads()) {
-      // Host updates (P2.3 R16, R22): another host's thread is never marked here.
+      // Host updates: another host's thread is never marked here.
       if (ownership.isForeign(threadId)) continue;
       if (candidates.has(threadId)) continue;
       if (liveSessions.has(threadId)) {
@@ -7769,7 +7769,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // written again here so the next host finds it whatever came between.
         if (runtime.pendingWake !== undefined) await saveHeadNow(runtime);
         const { activeTurnId, status } = head.session;
-        // Only threads with a usable cursor (§3.3). The cursor is read from
+        // Only threads with a usable cursor. The cursor is read from
         // the BINDING: a marker is only ever written for a thread that really
         // can be resumed, and the head's copy is a projection that an event may
         // already have replaced.
@@ -7779,7 +7779,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // an opted-out thread would make the next boot resume it — the
         // reconcile trusts a marker on its own, exactly because the stop path
         // is supposed to be the place that filter is applied.
-        // Goals §5.5: a goal the provider continues by itself is resumed
+        // A goal the provider continues by itself is resumed
         // WITHOUT that opt-in — setting the goal was the user's opt-in to
         // autonomous work. Only one that IS continuing, on a live session: a
         // goal whose session the user stopped must not be revived by a deploy.
@@ -7787,7 +7787,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // project): the turn is continued and the goal's session resumed.
         const adapter = options.adapters.get(head.adapter);
         const resumeGoal = goalContinues(runtime, adapter) && sessionIsLive(runtime, head, adapter);
-        // Host updates R2 (`continuation-policy.ts`): the running turn — or,
+        // Host updates (`continuation-policy.ts`): the running turn — or,
         // with none, a revival of the subagents and background commands this
         // stop kills; never a turn the user's Stop is ending. A goal's own
         // resume (or hold) brings its session back already: no revival turn.
@@ -7843,7 +7843,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         logger.warn(`agent-host: failed to clear the continuation marker on ${threadId}`, error);
       }
     }
-    // Goals §5.7: a deploy's hold is not one of this stop's markers — it has
+    // A deploy's hold is not one of this stop's markers — it has
     // its own lease, which the stop only suspended. This host lives on, so
     // the lease counts again: re-armed, or released at once if it ran out
     // while the stop was under way.
@@ -7855,7 +7855,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * event, which the fold stamps on the head (`updatedAt`) for every event, so
    * nothing is read for it. The clock's time for a head with no usable stamp.
    *
-   * The time a turn whose process died is settled at (§3.3). That process
+   * The time a turn whose process died is settled at. That process
    * wrote nothing after this line, so its turn was over by then; the host
    * notices only at its next start, and a settle stamped with that restart —
    * the fold settles a turn at its settling `thread.session-set`'s
@@ -7966,7 +7966,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // The notice rides the turn the head says is running, as it always did:
     // read before the settle clears it.
     const runningTurnId = currentSession(runtime).activeTurnId;
-    // Settling is by session status (§5.1): `stopped` folds the pending turn
+    // Settling is by session status: `stopped` folds the pending turn
     // to `interrupted` without claiming the session itself failed.
     await persistSession(
       runtime,
@@ -7996,7 +7996,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * §3.1 "a running state never outlives its process", for a process that
+   * "a running state never outlives its process", for a process that
    * never got to say so. A host killed under a turn, a background shell or a
    * subagent fleet leaves its parked requests, calls and tasks open in the log
    * for good — the adapters' own teardown (Claude's `cancelPendingRequests`
@@ -8125,13 +8125,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   ): Promise<void> => {
     await closeLeftoverWork(runtime, runningTurnId);
     await recordLegacyLaunches(runtime);
-    // Host updates R3: the work the mark said ran is closed now (or a live
+    // Host updates: the work the mark said ran is closed now (or a live
     // session of this host owns it): the mark has done its job.
     await syncBackgroundWorkMark(runtime);
   };
 
   /**
-   * A1: the settle a thread the reconcile did not fold is owed, on its first
+   * The settle a thread the reconcile did not fold is owed, on its first
    * load — and what its last process left, repaired. Best-effort, exactly as
    * it was at boot — a failure is logged and the thread still loads, rather
    * than a transient write error making it unreadable.
@@ -8156,7 +8156,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     //
     // Never blocks or fails startup on one bad thread: every candidate is
     // handled and settled individually, and a failure of the whole pass is
-    // logged (§3.3).
+    // logged.
     try {
       const live = new Set<string>();
       for (const adapter of options.adapters.values()) {
@@ -8166,7 +8166,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
       const threadIds = await store.listThreads();
       for (const threadId of threadIds) {
-        // Host updates (P2.3 R16): another host's thread waits for its adoption (`adoptThread`).
+        // Host updates: another host's thread waits for its adoption (`adoptThread`).
         if (ownership.isForeign(threadId)) continue;
         try {
           await reconcileThread(threadId, live);
@@ -8177,19 +8177,19 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     } catch (error) {
       logger.warn("agent-host: thread reconciliation failed", error);
     }
-    // Goals §5.5: a no-op before the gate — `openGate` starts them then.
+    // A no-op before the gate — `openGate` starts them then.
     startGoalResumes();
   };
 
   /**
-   * Goals §5.5, §5.7: threads whose persisted head asks for their goal's
+   * Threads whose persisted head asks for their goal's
    * provider session back — a handover's `resumeGoalAfterRestart`, or a
    * deploy's hold (`goalHeldForHandover`), which also owes the goal its
    * resume — as the reconcile found them from `meta.json` alone. Resumed only
    * once the gate is open — never on the readiness path.
    */
   const goalResumePending = new Set<string>();
-  /** The resume pass in flight; `drain` waits on it (§9). */
+  /** The resume pass in flight; `drain` waits on it. */
   let goalResumes: Promise<void> = Promise.resolve();
 
   /**
@@ -8230,11 +8230,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Goals §5.5, §5.7: bring back the provider session of a thread whose goal
+   * Bring back the provider session of a thread whose goal
    * was continuing when the previous host stopped — through the same
    * ensure-session path a turn uses, and WITHOUT sending a turn: the provider
-   * continues an active goal by itself once its session is back (Codex,
-   * §3.2). A goal a deploy HELD is paused, and a paused goal does not continue
+   * continues an active goal by itself once its session is back (Codex).
+   * A goal a deploy HELD is paused, and a paused goal does not continue
    * by itself, so it is then resumed too ({@link resumeHeldGoal}) — only while
    * it still reads `paused`. Both marks are then cleared, success or not; a
    * failure is logged and never retried.
@@ -8246,7 +8246,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * stop it.
    */
   const resumeGoalSession = async (threadId: string): Promise<void> => {
-    // Another host's thread (host updates P2.3 R16) keeps its mark for the host that adopts it.
+    // Another host's thread (host updates) keeps its mark for the host that adopts it.
     if (hostStopping() || ownership.isForeign(threadId)) return;
     let runtime: ThreadRuntime;
     try {
@@ -8268,7 +8268,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       try {
         const head = headOf(runtime);
         if (!head || runtime.deleted) return;
-        // A closed tab's thread is settled, never continued (§3.3).
+        // A closed tab's thread is settled, never continued.
         if ((await options.isThreadClosed?.(threadId)) === true) {
           logger.info("agent-host: not resuming the goal of a closed tab", { threadId });
           return;
@@ -8328,7 +8328,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Goals §5.7: resume a goal a deploy held — after the handover's session
+   * Resume a goal a deploy held — after the handover's session
    * resume, or when this host lets go of it — but ONLY a goal the provider
    * still holds `paused`: a goal achieved, cleared, blocked or limited during
    * its final turn is not set going again (a plain `resume` would re-activate
@@ -8393,7 +8393,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * One `goal.status` row of a deploy's hold (goals §5.7): tone `info`, and the
+   * One `goal.status` row of a deploy's hold: tone `info`, and the
    * {@link GOAL_HELD_FOR_UPDATE_KEY} flag that tells it from a `/goal status`
    * answer. A row that cannot be written is logged, never thrown: the hold
    * and its resumes stand without it.
@@ -8408,7 +8408,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       logger.warn(`agent-host: could not write a goal hold row on ${runtime.id}`, error);
     });
 
-  /** The hold's promise taken back: the goal stays paused (goals §5.7). */
+  /** The hold's promise taken back: the goal stays paused. */
   const appendGoalResumeFailed = (runtime: ThreadRuntime): Promise<void> =>
     appendGoalHoldRow(runtime, GOAL_RESUME_FAILED_SUMMARY);
 
@@ -8434,7 +8434,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   /**
    * The marks of a thread this host cannot even load: the resume failed, so
-   * both go, once (goals §5.5, §5.7). Off `meta.json` itself — the read the
+   * both go, once. Off `meta.json` itself — the read the
    * reconcile found them with — since there is no runtime to clear them on.
    */
   const clearGoalResumeMarkOnDisk = async (threadId: string): Promise<void> => {
@@ -8463,7 +8463,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // Anything the host can see running is excluded first, so an adopted host
     // is not reconciled against itself.
     if (live.has(threadId)) return;
-    // A1 (design 2026-09-23): orphaned-or-not is decided from `meta.json`
+    // orphaned-or-not is decided from `meta.json`
     // alone — `commit` rewrites it on every session transition for exactly
     // this reader — and only an orphan is folded here. An idle thread is left
     // on disk; the settle it is owed runs on its first load. A thread already
@@ -8479,11 +8479,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         persistedHead !== null &&
         !isOrphanedHead(persistedHead) &&
         persistedHead.pendingWake === undefined &&
-        // Host updates R3: work a dead process ran may be the agent's to revive.
+        // Host updates: work a dead process ran may be the agent's to revive.
         persistedHead.backgroundWorkLive !== true
       ) {
         bootSettlePending.add(threadId);
-        // Goals §5.5, §5.7, decided off the same `meta.json` read: the
+        // Decided off the same `meta.json` read: the
         // handover marked this thread's continuing goal for a resume after the
         // gate, or a deploy held it (a crash while holding leaves the same).
         if (
@@ -8499,10 +8499,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const head = headOf(runtime);
     if (!head) {
       // A thread directory that fails to parse marks that thread `error`; it
-      // never affects other threads or host startup (§5.1).
+      // never affects other threads or host startup.
       return;
     }
-    // Goals §5.5, §5.7 on the full path too: an orphan the handover also
+    // The goal hold on the full path too: an orphan the handover also
     // marked (a manual stop mid-turn, a crash during a held goal's final
     // turn), or a thread already in memory.
     if (head.resumeGoalAfterRestart === true || head.goalHeldForHandover === true) {
@@ -8523,7 +8523,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
     }
     const marker = head.continueAfterRestart;
-    // Host updates R3 (`continuation-policy.ts`): a crash that killed
+    // Host updates (`continuation-policy.ts`): a crash that killed
     // subagents — or fresh background commands — in a thread with no turn
     // running revives it as a `/stop`'s revival marker would, decided off the
     // roster the dead process left.
@@ -8547,7 +8547,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         await writeMarker(runtime, undefined);
       }
       // Threads without an active turn are not resumed eagerly; the first
-      // `sendTurn` re-adopts them (lazy recovery, §4.1). One folded here all
+      // `sendTurn` re-adopts them (lazy recovery). One folded here all
       // the same — its head could not be read, or it was already in memory —
       // is owed what `settleOnFirstLoad` does: no live session serves it
       // (`live`, above), so nothing can own what its log still shows running.
@@ -8563,7 +8563,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // died between preparing and sending) or names the turn the teardown
     // settled: an unprepared marker that names neither is a stale one, and a
     // crash while a NEW turn's session was starting must not continue the
-    // old turn in its place (final review A r1, I1).
+    // old turn in its place.
     const markerMatches =
       marker !== undefined &&
       (session.activeTurnId === null
@@ -8598,19 +8598,19 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         (optIn && session.status === "running" && session.activeTurnId !== null) ||
         (optIn && crashRevival !== null));
     const exhausted = eligible && crashAttempt !== null && crashAttempt > MAX_CRASH_RESUME_ATTEMPTS;
-    // Host updates R4: a thread the hosts keep continuing — restart after
+    // Host updates: a thread the hosts keep continuing — restart after
     // restart, nobody writing in between — is not continued again.
     const chain = autoContinueChain(head.autoContinues, runtime.state.turns, clock.now().getTime());
     const looping = eligible && !exhausted && loopCapReached(chain);
     const continuable = eligible && !exhausted && !looping;
     // What the restart stopped, read before any repair below closes it: the
     // marker's record of a `/stop`, and what the roster still shows running
-    // (a crash, or a teardown whose rows never reached the log) (R2, R3, R5).
+    // (a crash, or a teardown whose rows never reached the log).
     const stopped = mergeStoppedWork(marker?.stoppedWork ?? [], activeTopLevelWork(runtime.state.roster, stopSurvivalOf(runtime)));
     const revival = marker?.revival === true || crashRevival !== null;
     const requestCancelled = marker?.requestCancelled === true || requestPending(runtime.state.pending);
 
-    // §3.4's bounded grace window. A `/turn` commits its message and its
+    // The bounded grace window. A `/turn` commits its message and its
     // pending turn row BEFORE the effect runs, so a host that dies in that
     // window leaves a `pending` turn with an idle head: not "orphaned" by the
     // filter above, but the latest-turn summary reports it forever and the status
@@ -8631,7 +8631,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
     if (!continuable || typeof turnId !== "string") {
       // Archived and deleted threads, threads whose project opted out, and
-      // threads with no cursor are settled, never continued (§3.3) — at the
+      // threads with no cursor are settled, never continued — at the
       // time the dead process last wrote (`crashSettleAt`: that line, or the
       // turn's start when a line flushed out of order reads before it), not
       // at this restart. That is honest: the turn ended when its process
@@ -8640,7 +8640,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // of the work the process left open — carries the clock's time. The
       // settle comes first, so the log's times never go back. A turn whose
       // automatic resumes after unexpected stops ran out says so instead.
-      // So does one the loop cap stopped (R4) — even when the teardown had
+      // So does one the loop cap stopped — even when the teardown had
       // settled its turn already: the user is told why nothing goes on.
       if (exhausted) {
         logger.warn(`agent-host: not resuming ${threadId} again: the agent host stopped unexpectedly ${crashAttempt! - 1} time(s) in a row while it ran`);
@@ -8713,7 +8713,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       });
     }
 
-    // R8: what was cut and what was stopped, named, so the agent relaunches
+    // What was cut and what was stopped, named, so the agent relaunches
     // what it still needs (`continuation-prompt.ts`).
     const prompt = continuationPrompt({
       cause: crashAttempt !== null ? "crash" : "restart",
@@ -8729,14 +8729,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       ...(requestCancelled ? { requestCancelled: true as const } : {})
     });
 
-    // 3. Forked: the loop only prepares the continuation (§3.3). A start that
-    // fails for a transient reason is tried again later (R6).
+    // 3. Forked: the loop only prepares the continuation. A start that
+    // fails for a transient reason is tried again later.
     const sendContinuation = async (retriesDone: number): Promise<void> => {
       try {
         await ensureSession(runtime, { pendingTurnStart: true });
         const adapter = adapterFor(head.adapter);
         // Promptless where the adapter declares it (Codex) and nothing but the
-        // turn was cut (R7); otherwise the prompt that says what was.
+        // turn was cut; otherwise the prompt that says what was.
         const promptless = adapter.capabilities.promptlessTurnContinuation === true && promptlessOk;
         const result = await adapter.sendTurn({
           threadId,
@@ -8757,14 +8757,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         });
         // The continuation is the one send that bypasses `sendTurnEffect`, and
         // a turn resumed from a cursor is the case most likely to wedge — arm
-        // the §3.1 watchdog for it too, or it has no liveness bound at all.
+        // the watchdog for it too, or it has no liveness bound at all.
         watchdogFor(runtime);
         // 4. Clear the marker on success — in the same head write, the
         // crash resume's count moves onto the turn it started, so a host that
         // dies during it counts on (`priorCrashAttempts`).
         runtime.crashResumedTurn =
           crashAttempt !== null ? { turnId: result.turnId, attempt: crashAttempt } : undefined;
-        // R4: and the loop cap's count onto it, in the same write.
+        // And the loop cap's count onto it, in the same write.
         runtime.autoContinues = withAutoContinue(chain, { turnId: result.turnId, at: clock.nowIso() });
         await writeMarker(runtime, undefined);
       } catch (error) {
@@ -8776,18 +8776,18 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         }
         logger.warn(`agent-host: failed to continue ${threadId} after a restart`, error);
         // A continuation that was ATTEMPTED and failed says so; the orphan
-        // message above is for a thread that was never eligible (§3.3 step 4).
+        // message above is for a thread that was never eligible.
         await settleAsError(runtime, CONTINUATION_SEND_FAILED_MESSAGE);
       }
     };
     void runEffect(runtime, () => sendContinuation(0));
   };
 
-  /** R6: continuations waiting to try their start again, by thread; cleared at the stop. */
+  /** Continuations waiting to try their start again, by thread; cleared at the stop. */
   const continuationRetryTimers = new Map<string, NodeJS.Timeout>();
 
   /**
-   * R6: a continuation whose start failed for a transient reason is tried
+   * A continuation whose start failed for a transient reason is tried
    * again after `delayMs`, with a row that says so. Its prepared marker and
    * the session's `starting` stay as they are meanwhile, so a host that stops
    * before the retry leaves the next one the same continuation. The retry is
@@ -8822,7 +8822,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * R6, the user's Stop while a continuation waits to retry its start: the
+   * The user's Stop while a continuation waits to retry its start: the
    * retry goes, and its prepared marker with it (no later host continues it
    * either), and the session stops reading `starting` — nothing runs, and a
    * message continues the chat. False when no continuation was waiting.
@@ -8848,7 +8848,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   // -------------------------------------------------------------------------
-  // The drain's view (`GET /health`), and goals §5.7 — a deploy holds a
+  // The drain's view (`GET /health`), and goals — a deploy holds a
   // continuing goal between its turns
   // -------------------------------------------------------------------------
   //
@@ -8863,7 +8863,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   // behind other work (GOAL_HOLD_IDLE_MS), and the user's own action on a
   // goal always takes it back.
 
-  /** Threads with a turn running: the drain-restart waits on these (§3.1). */
+  /** Threads with a turn running: the drain-restart waits on these. */
   const activeTurnThreadIds = (): string[] =>
     [...runtimes.values()]
       .filter((runtime) => currentSession(runtime).activeTurnId !== null)
@@ -9039,12 +9039,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * fails, or that the provider answers in words (no goal left to pause, one
    * already at its budget), clears the mark again and holds nothing: logged,
    * and the next renewal tries again. One that lands is held
-   * ({@link completeHold}). The pause stops only the NEXT continuation (goals
-   * §3.2): a turn running finishes as it would have.
+   * ({@link completeHold}). The pause stops only the NEXT continuation:
+   * a turn running finishes as it would have.
    */
   const holdGoal = (runtime: ThreadRuntime, adapter: AgentAdapter): Promise<void> =>
     runEffect(runtime, async () => {
-      // A retiring host holds without a lease (host updates P2.3 R19): the adopting host resumes it.
+      // A retiring host holds without a lease (host updates): the adopting host resumes it.
       if ((goalHoldUntil === null && !ownership.retiring) || hostStopping() || holdableGoalAdapter(runtime) === null) {
         return;
       }
@@ -9124,7 +9124,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * it again), the user acted on its goal during the lease, or it is gone.
    */
   const adoptLatePause = (runtime: ThreadRuntime, pausing: Promise<GoalCommandResult>): void => {
-    // Host updates (P2.3 R19): a retiring host keeps the thread while the pause may land yet.
+    // Host updates: a retiring host keeps the thread while the pause may land yet.
     latePauses.add(runtime.id);
     void pausing.then(
       (late) => {
@@ -9174,7 +9174,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * checks again (`clearContinuationMarkers`).
    */
   const checkGoalHoldLease = (): void => {
-    // Retiring (host updates P2.3 R19): a held goal goes to the adopting host with its mark.
+    // Retiring (host updates): a held goal goes to the adopting host with its mark.
     if (hostStopping() || ownership.retiring) return;
     if (goalHoldUntil !== null) {
       const remaining = goalHoldUntil - clock.now().getTime();
@@ -9302,7 +9302,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Goals §5.7, the user wins: the user's own action on a thread's goal — a
+   * The user wins: the user's own action on a thread's goal — a
    * host `/goal` command, a Stop, a session stop, deleting the thread — takes
    * a hold back, and NOTHING is resumed: the action then runs exactly as it
    * would have. While a lease runs, the thread is not held again before it
@@ -9332,13 +9332,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   // -------------------------------------------------------------------------
-  // Host updates (spec 2026-11-01 P2.3): retire, release, adopt — `ownership.ts`, `retire.ts`
+  // Host updates: retire, release, adopt — `ownership.ts`, `retire.ts`
   // -------------------------------------------------------------------------
 
-  /** What keeps a thread on a retiring host (R18): see `RetireLiveWork`. */
+  /** What keeps a thread on a retiring host: see `RetireLiveWork`. */
   const retireLiveWork = (threadId: string): RetireLiveWork | null => {
     if (loadingRuntimes.has(threadId) || ownership.inFlight(threadId) > 0) return "busy";
-    // A continuation waiting to try its start again (R6) is a turn on its way.
+    // A continuation waiting to try its start again is a turn on its way.
     if (continuationRetryTimers.has(threadId)) return "turn";
     // A goal pause that outlived its deadline may land yet: its mark must be written here.
     if (latePauses.has(threadId)) return "goal";
@@ -9353,7 +9353,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       runtime.compacting ||
       runtime.queuedTurns.length > 0 ||
       runtime.historyBuffer !== null ||
-      // An approval or a question waits for the user (`continuation-policy.ts`, R5).
+      // An approval or a question waits for the user (`continuation-policy.ts`).
       requestPending(runtime.state.pending)
     ) {
       return "turn";
@@ -9362,7 +9362,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (liveness.liveTasks(threadId).length > 0) return "background";
     if (runtime.pendingWake !== undefined) return "wake";
     // A goal held for the handover (its mark on the head) goes with the thread: the adopting
-    // host's reconcile resumes it (goals §5.7). One still continuing is held first.
+    // host's reconcile resumes it. One still continuing is held first.
     if (runtime.goalHeldForHandover !== true && goalContinuingNow(runtime, head, options.adapters.get(head.adapter))) {
       return "goal";
     }
@@ -9384,7 +9384,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * R19's release of one owned thread, on its effect queue behind everything it owes the provider:
+   * The release of one owned thread, on its effect queue behind everything it owes the provider:
    * its live work checked once more, then its provider session closed as a restart closes it
    * (cursor kept, its agent's work untouched — there is none), its session written `stopped`, its
    * head (with any handover mark) and every queued write flushed — all while the thread is still
@@ -9408,7 +9408,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         try {
           await adapter!.stopSession(threadId);
         } catch (error) {
-          // I4: a session that may still run is never handed over — the thread stays, and is
+          // A session that may still run is never handed over — the thread stays, and is
           // looked at again at its next event or the backstop.
           logger.warn(`agent-host: could not close ${threadId}'s provider session; it stays on this host`, error);
           return false;
@@ -9472,7 +9472,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return live;
   };
 
-  /** R17's last step, never awaited: the index brought up to the adopted thread's log from its cursor. */
+  /** The adoption's last step, never awaited: the index brought up to the adopted thread's log from its cursor. */
   const catchUpAdoptedIndex = async (threadId: string): Promise<void> => {
     const index = options.index;
     if (index === undefined) return;
@@ -9573,7 +9573,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         }
       }
       startGoalResumes();
-      // Holds a retirement made with no lease behind them are let go of here (goals §5.7).
+      // Holds a retirement made with no lease behind them are let go of here.
       checkGoalHoldLease();
       return [...new Set([...kept, ...taken])].sort();
     });
@@ -9599,7 +9599,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       await runtime.captures.drain();
       await runtime.commands.drain();
     }
-    // Host updates (P2.3 R19): what settled just now may owe a release (never at the teardown).
+    // Host updates: what settled just now may owe a release (never at the teardown).
     if (!final) await retirement.settle();
   };
 
@@ -9614,7 +9614,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const runStop = async (): Promise<void> => {
     stopped = true;
     retirement.stop();
-    // Goals §5.7: a held goal is the next host's to resume — its mark is on
+    // A held goal is the next host's to resume — its mark is on
     // the head, which the saves below rewrite with it — never this host's.
     if (goalHoldTimer !== null) {
       clearTimeout(goalHoldTimer);
@@ -9627,7 +9627,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // host's expiry clocks go.
     for (const timer of pendingWakeTimers.values()) clearTimeout(timer);
     pendingWakeTimers.clear();
-    // Likewise a continuation waiting to retry (R6): its prepared marker is the next host's.
+    // Likewise a continuation waiting to retry: its prepared marker is the next host's.
     for (const timer of continuationRetryTimers.values()) clearTimeout(timer);
     continuationRetryTimers.clear();
     await drain(true);
@@ -9733,10 +9733,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 }
 
 /**
- * §3.3's orphan predicate: a turn was in flight, or a continuation was
+ * The orphan predicate: a turn was in flight, or a continuation was
  * prepared and never sent — or an intentional stop marked a running turn that
  * the host's own teardown then settled ({@link continuesSettledTurn}). One
- * expression for both of its readers — the boot decision off `meta.json` (A1)
+ * expression for both of its readers — the boot decision off `meta.json`
  * and the full path off the folded state — so the two never disagree in the
  * direction that drops a turn: the boot decision cannot see the turns, so it
  * folds every head a marker could make an orphan, and the full path decides.
@@ -9746,7 +9746,7 @@ function isOrphanedHead(head: ThreadHead, turns?: readonly Turn[]): boolean {
 }
 
 /**
- * Crash-safe resume (§3.3): how many automatic resumes after unexpected stops
+ * Crash-safe resume: how many automatic resumes after unexpected stops
  * this orphan's work has had in a row — the prepared marker's `crashAttempt`
  * when a host died while it resumed, `crashResumedTurn` when it died during
  * the resumed turn (only while that turn is still the running one). Zero for
@@ -9757,7 +9757,7 @@ function priorCrashAttempts(head: ThreadHead, turns: readonly Turn[] | undefined
   const marker = head.continueAfterRestart;
   const fromMarker = marker?.prepared === true ? (marker.crashAttempt ?? 0) : 0;
   const resumed = head.crashResumedTurn;
-  // Host updates R3: with no turn running, the resumed turn counts on while it
+  // Host updates: with no turn running, the resumed turn counts on while it
   // is still the latest — it ended with the subagents it started still at work
   // (the record outlives such a turn), and the host died under them again.
   const counted =
@@ -9794,11 +9794,11 @@ function isLiveOrphan(head: ThreadHead): boolean {
 
 /**
  * The intentional stop's handover, after the host's teardown wrote what it
- * did (§3.3): `/stop` marked a running turn (`{turnId}`, not yet prepared),
+ * did: `/stop` marked a running turn (`{turnId}`, not yet prepared),
  * and the teardown — which waits for every adapter's rows since the Grok fix
  * wave — settled that turn `interrupted` and the session `stopped`. The head
  * then reads settled, and without this the next host left the turn
- * interrupted and the marker on the head for good (final review A r1, I1).
+ * interrupted and the marker on the head for good.
  * The marked turn must still be the thread's LATEST turn (positional, as
  * the latest-turn summary reads it — a newer turn, even one only requested, means
  * the user moved on) and settled `interrupted`: a turn that ended on its own
@@ -9808,7 +9808,7 @@ function isLiveOrphan(head: ThreadHead): boolean {
  * teardown rows always reached its log, and its reconcile never folded such a
  * head — where it stuck, however old. An unstamped marker keeps the rule it
  * was written under (continued only while the head reads running) and is
- * cleared here, never continued (final review A r2, M1). `turns` undefined is
+ * cleared here, never continued. `turns` undefined is
  * the boot decision's read of `meta.json` alone, which cannot tell: every
  * unprepared marker on a settled head is a candidate, folded once and then
  * continued or cleared.
@@ -9846,7 +9846,7 @@ function continuesSettledTurn(head: ThreadHead, turns: readonly Turn[] | undefin
  * all.
  *
  * `titleManual` is set by a `thread.meta-updated` that carries a title AND a
- * `commandId` — the user's own rename (§5.1); a provider retitle is appended
+ * `commandId` — the user's own rename; a provider retitle is appended
  * with `commandId: null`.
  */
 function advanceLogDerived(from: LogDerived, events: readonly DomainEvent[]): LogDerived {
@@ -9899,7 +9899,7 @@ function parseLogDerived(extras: unknown): LogDerived | null {
 }
 
 /**
- * §5.6's read-time projection of a timeline, shared by the snapshot and a
+ * The read-time projection of a timeline, shared by the snapshot and a
  * history page: a superseded `tool.updated` and a stale
  * `context-window.updated` are dropped, and every activity payload is slimmed
  * on its way to the wire. `GET …/items/:itemId` stays unslimmed.
@@ -9920,8 +9920,8 @@ function slimItemsForRead(items: readonly ThreadItem[]): ThreadItem[] {
 }
 
 /**
- * Activities per history block (design 2026-09-23, C, "History page") — below
- * the fold's 500-row window, so folding a block never evicts one of its rows.
+ * Activities per history block — below the fold's 500-row window, so folding
+ * a block never evicts one of its rows.
  */
 const HISTORY_PAGE_ACTIVITIES = 400;
 
@@ -9974,15 +9974,15 @@ interface HistoryBlock {
  * evicted lies below it.
  *
  * Only once the fold has evicted an activity at all (`state.evicted`). Under
- * batch retention (design 2026-09-23 fold performance) a class grows to its
- * limit + slack before a trim, so "at least `limit` rows" no longer means
- * "lost rows": a thread holding 501–550 parent rows that never trimmed would
- * report older history and serve a first page the window already shows.
- * After a trim the positional windows stay right, just conservative: a class
- * holding up to its slack past its limit puts its boundary at or after the
- * true cut, so the first page may repeat that many of the window's oldest
- * rows, which the client renders once. With nothing evicted, the oldest
- * activity the index knows is the boundary.
+ * batch retention a class grows to its limit + slack before a trim,
+ * so "at least `limit` rows" no longer means "lost rows": a thread
+ * holding 501–550 parent rows that never trimmed would report older
+ * history and serve a first page the window already shows. After a
+ * trim the positional windows stay right, just conservative: a class
+ * holding up to its slack past its limit puts its boundary at or
+ * after the true cut, so the first page may repeat that many of the
+ * window's oldest rows, which the client renders once. With nothing
+ * evicted, the oldest activity the index knows is the boundary.
  *
  * A rewind breaks both rules, so once a thread has been rewound and retention
  * has dropped an activity, the boundary never lies before the first line past
@@ -10519,11 +10519,11 @@ function clampHistoryTurns(turns: number | undefined): number {
 }
 
 /**
- * §6.4 / §7.3: `hasActionableProposedPlan` is `implementedAt === null` for the
+ * `hasActionableProposedPlan` is `implementedAt === null` for the
  * **latest** proposed plan — not "a plan was ever proposed". Without the
  * second half the flag is sticky-true for as long as that one row survives
  * retention, so every surface reading it shows a permanent "Plan Ready" and
- * §6.4's ranking puts it above Monitoring forever.
+ * the ranking puts it above Monitoring forever.
  */
 function hasActionableProposedPlan(runtime: ThreadRuntime): boolean {
   const items = runtime.state.items ?? [];
@@ -10568,7 +10568,7 @@ function questionTitle(question: PendingUserInput): string {
 
 /**
  * Give every projected history row a time that sorts BEFORE the thread's own
- * first row (E2E R2-2).
+ * first row.
  *
  * An adapter that reads a real timestamp out of its transcript keeps it — that
  * is the honest answer and the only one that survives a sort. An adapter that

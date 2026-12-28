@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/mcp/tools/conversation.chat.test.ts: the conversation family (unified MCP design 2026-10-15 §4 rows 10, 13–16, §8,
-//! §13 a–d) through THE executor with the approval-port double, for chat and external callers. Reply modes (wait / notify / none) over the
+//! Port of apps/daemon/src/mcp/tools/conversation.chat.test.ts: the conversation family
+//! through THE executor with the approval-port double, for chat and external callers. Reply modes (wait / notify / none) over the
 //! reply-subscription routes, provenance header v2, the exchange (`causedBy`, hop cap), queue-not-steer for external waits, the release of a
 //! cancelled wait, `create_session`'s defaults, caps, lineage (`opened` / `delegate`, `agentCreated`) and account source, forks marked
 //! `agentCreated`, merge-back for forks only, and `wait_for_session`'s settle wait (content rights, empty replies, `WAIT_CYCLE`).
@@ -431,7 +431,7 @@ async fn send_message_wait() {
     assert_eq!(out["turnId"], "t9");
 }
 
-/// send_message wait: a question or the timeout goes on as notify; an empty reply says so (§13 d); a closed target too
+/// send_message wait: a question or the timeout goes on as notify; an empty reply says so; a closed target too
 #[rt::test]
 async fn send_message_wait_outcomes() {
     let world = World::new().await;
@@ -629,7 +629,7 @@ async fn send_message_across_projects() {
     refused(&r.call_as("send_message", args, |caller| caller.workflow_owned = true).await, "PERMISSION_DENIED");
 }
 
-/// an old host's thread_send {wait} (Task 6's real alias onto send_message): no subscription — the old steer-and-wait, a registered wait (WAIT_CYCLE)
+/// an old host's thread_send {wait} (the real alias onto send_message): no subscription — the old steer-and-wait, a registered wait (WAIT_CYCLE)
 #[rt::test]
 async fn an_old_hosts_waiting_thread_send_registers_its_wait() {
     let r = World::new().await.rig();
@@ -750,7 +750,7 @@ async fn create_session_from_a_chat() {
     assert!(!json::stringify(&out).contains("me@example.com"), "no account email in a chat result");
 }
 
-/// create_session from a chat with an Agent Profile (§5.5): named by name, sent by id as an unattended launch; the result and the card name it; an
+/// create_session from a chat with an Agent Profile: named by name, sent by id as an unattended launch; the result and the card name it; an
 /// unknown one is refused before any create
 #[rt::test]
 async fn create_session_with_an_agent_profile() {
@@ -1013,7 +1013,7 @@ async fn merge_back_session_is_for_forks() {
     refused(&r.call("merge_back_session", json!({ "mergeId": "m1" })).await, "INVALID_ARGUMENT");
 }
 
-/// plan carries on (§5.3) for create_session: a planning caller's first turn plans; an agent with no plan mode is refused before any tab opens
+/// plan carries on for create_session: a planning caller's first turn plans; an agent with no plan mode is refused before any tab opens
 #[rt::test]
 async fn create_session_carries_plan_mode_on() {
     let world = World::new().await;
@@ -1034,7 +1034,7 @@ async fn create_session_carries_plan_mode_on() {
     assert_eq!(fresh.posts(), 0, "nothing posted");
 }
 
-/// plan carries on (§5.3) for merge_back_session: a planning fork's merge plans; a parent with no plan mode is refused; the parent's turn is under the
+/// plan carries on for merge_back_session: a planning fork's merge plans; a parent with no plan mode is refused; the parent's turn is under the
 /// turn policy
 #[rt::test]
 async fn merge_back_session_carries_plan_mode_on() {
@@ -1074,7 +1074,7 @@ async fn merge_back_session_carries_plan_mode_on() {
 // wait_for_session
 // ---------------------------------------------------------------------------
 
-/// wait_for_session from a chat: an idle session returns at once with its reply; another project's below its rights has none (§13 a)
+/// wait_for_session from a chat: an idle session returns at once with its reply; another project's below its rights has none
 #[rt::test]
 async fn wait_for_session_on_an_idle_session() {
     let r = World::new().await.rig();
@@ -1223,7 +1223,7 @@ async fn external_send_message_parity() {
     refused(&fine.external("send_message", both).await, "INVALID_ARGUMENT");
 }
 
-/// external fork_session and merge_back_session parity (§11): throughTurn, the host's refusal, the old result; resolve_merge_back as mergeId + action
+/// external fork_session and merge_back_session parity: throughTurn, the host's refusal, the old result; resolve_merge_back as mergeId + action
 #[rt::test]
 async fn external_fork_and_merge_back_parity() {
     let world = World::new().await;
@@ -1372,7 +1372,7 @@ async fn a_failed_wait_is_worded_by_why() {
 }
 
 // ---------------------------------------------------------------------------
-// A chat that would give a box an account it does not use yet (lend spec §3 G3, §8)
+// A chat that would give a box an account it does not use yet (G3)
 // ---------------------------------------------------------------------------
 
 /// The own project is a project box; a chat on it has token.get for what a session there uses, as `boxUsesAccount` says.

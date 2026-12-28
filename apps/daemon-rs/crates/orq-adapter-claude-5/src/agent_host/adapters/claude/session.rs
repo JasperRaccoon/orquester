@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session.ts
 //!
-//! Claude adapter: one live session per thread (spec §3.1, §4.1, §4.5).
+//! Claude adapter: one live session per thread.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/ClaudeAdapter.ts` (`startSession`, `sendTurn`, `interruptTurn`,
 //! `stopSessionInternal`, `handleStreamExit`, `canUseTool`, `handleAskUserQuestion`, `handleResumeDialog`), without Effect.
@@ -86,17 +86,17 @@ pub struct ClaudeSessionOptions {
     pub emit: Rc<dyn Fn(Vec<RuntimeEvent>)>,
     /// The session is over (`session.exited` is out). Handed the session, for the adapter to tell it from a later one of the thread.
     pub on_closed: Rc<dyn Fn(&Rc<ClaudeSession>)>,
-    /// Marks the cached provider snapshot stale (§4.1).
+    /// Marks the cached provider snapshot stale.
     pub on_usage_limits_stale: Option<Rc<dyn Fn()>>,
     /// `StartSessionInput::auto_compact_limits`: every model's, since a chat can switch models in-session.
     pub auto_compact_limits: Option<IndexMap<String, i64>>,
-    /// The fold's goal (goals §5.3); the session reports only what changes from it.
+    /// The fold's goal; the session reports only what changes from it.
     pub known_goal: Option<AgentGoal>,
     /// Begin the resumed transcript's read during `start` (`StartSessionInput::prefetch_history`).
     pub prefetch_history: bool,
     /// An Agent Profile thread's launch (`profile_launch.rs`); absent = Global.
     pub profile_launch: Option<ClaudeProfileLaunch>,
-    /// boxes (spec 2026-10-19 §8.5, `box_launch.rs`): the CLI runs in this box. `cwd`, `env` and `executable_path` above stay the HOST's (the
+    /// boxes (`box_launch.rs`): the CLI runs in this box. `cwd`, `env` and `executable_path` above stay the HOST's (the
     /// history and goal readers read the host's mirror); the query gets the box's, and its profile launch replaces `profile_launch`.
     pub box_: Option<ClaudeBoxSession>,
 }
@@ -120,7 +120,7 @@ pub struct ClaudeSession {
     init_commands: RefCell<Option<Vec<SlashCommand>>>,
     record: RefCell<ProviderSession>,
     closed: Cell<bool>,
-    /// The session's life, for its session-tool calls: a teardown aborts every call still in flight (design 2026-10-14 §1.1).
+    /// The session's life, for its session-tool calls: a teardown aborts every call still in flight.
     session_tools_life: AbortController,
     /// The bare names of the session tools this session advertises now (none without the server).
     session_tool_names: RefCell<Rc<dyn Fn() -> Rc<IndexSet<String>>>>,
@@ -151,12 +151,12 @@ pub struct ClaudeSession {
     /// The resumed transcript, read while the CLI starts when the host asked for it (`prefetch_history`). Taken by the first `read_thread` for
     /// the same session id; anything else reads afresh.
     history_prefetch: RefCell<Option<HistoryPrefetch>>,
-    /// The CLI's own transcript, read for what stdout never says about a goal: met, impossible, cleared by an error (goals §6.1.4), and what
-    /// `--resume` re-arms (§6.1.5).
+    /// The CLI's own transcript, read for what stdout never says about a goal: met, impossible, cleared by an error, and what
+    /// `--resume` re-arms.
     goal_transcript: Rc<ClaudeGoalTranscript>,
     /// Goal transcript work, one item at a time, never on the message loop. A new link is a new promise (`ptr_eq`).
     goal_work: RefCell<Promise<()>>,
-    /// A throttled goal `progress`, flushed when its window ends (goals §6).
+    /// A throttled goal `progress`, flushed when its window ends.
     goal_flush_timer: RefCell<Option<Timer>>,
     /// False once `session.exited` is out: nothing may follow it.
     goal_output_open: Cell<bool>,
@@ -170,7 +170,7 @@ pub struct ClaudeSession {
     /// The pending verdict re-read, if any (`GOAL_VERDICT_REREAD_DELAYS_MS`).
     verdict_reread_timer: RefCell<Option<Timer>>,
     /// A per-task Stop (`stop_task`) reached a subagent in THIS CLI process, so the CLI holds its `stoppedByUser` mark in memory and would refuse
-    /// to resume it until it restarts ([`ClaudeSession::wants_restart`]; spec 2026-11-14 §2). A new session starts without it.
+    /// to resume it until it restarts ([`ClaudeSession::wants_restart`]). A new session starts without it.
     subagent_stopped: Cell<bool>,
 }
 
@@ -294,13 +294,13 @@ impl ClaudeSession {
         self.normalizer.turn_state().map(|turn| turn.turn_id.clone())
     }
 
-    /// The goal this session last reported: what the host's fold now holds, and so the `known_goal` a restart of this thread must compare against
-    /// (goals §6).
+    /// The goal this session last reported: what the host's fold now holds,
+    /// and so the `known_goal` a restart of this thread must compare against.
     pub fn tracked_goal(&self) -> Option<AgentGoal> {
         self.normalizer.goals.last_emitted()
     }
 
-    /// Whether this session asks the host to restart its CLI, resuming the same conversation, at the next send (spec 2026-11-14 §2): a per-task
+    /// Whether this session asks the host to restart its CLI, resuming the same conversation, at the next send: a per-task
     /// Stop reached a subagent, and nothing of this process runs any more (no turn, no live task), so a restart kills nothing. The restart clears
     /// the meta files' marks before the new CLI starts (`clear_stop_markers`). Never in a box: its CLI's meta files are the box's, which that
     /// clear does not reach, so a restart would not help.

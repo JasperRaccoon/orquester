@@ -1,5 +1,5 @@
 /**
- * `KnowledgeService` wiring of concept merges (phase 2 spec, "Concept merges"): the overlay file is
+ * `KnowledgeService` wiring of concept merges: the overlay file is
  * applied before linking loads the graph, the status counts the merges in effect, and undoing one
  * through the routes announces the graph change once. Linking gets the LLM quality sources.
  */

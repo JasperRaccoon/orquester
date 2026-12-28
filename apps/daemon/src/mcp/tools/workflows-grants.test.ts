@@ -1,8 +1,8 @@
 /**
- * The `workflows` chat grant end to end (unified MCP design 2026-10-15 §7.6, §14.2.11, rulings):
- * the REAL catalog tools, the executor and the REAL approval port, registry and `agent-tools.json`
- * store (`connectExecutor`, as `index.ts` wires them), over a fake workflow backend. A person
- * answers each card on the registry.
+ * The `workflows` chat grant end to end (rulings): the REAL catalog tools,
+ * the executor and the REAL approval port, registry and `agent-tools.json`
+ * store (`connectExecutor`, as `index.ts` wires them), over a fake
+ * workflow backend. A person answers each card on the registry.
  *
  * - create → run → fix → run → delete under one chat grant (the create approved with "Allow in this
  *   chat" makes the grant and joins it);
@@ -207,7 +207,7 @@ test("create → run → fix → run → delete under ONE chat grant: the approv
   assert.equal(fixed.revision, 1);
   ok(await r.uncarded("run_workflow", { workflowId: id, revision: 1 }));
   ok(await r.uncarded("update_workflow", { workflowId: id, revision: 1, ops: [{ op: "set_enabled", enabled: true }] }));
-  // The result carries the row's toolApproval reference (Task 6): allowed by the chat grant.
+  // The result carries the row's toolApproval reference: allowed by the chat grant.
   const { toolApproval: deleteRef, ...deleted } = ok(await r.uncarded("delete_workflow", { workflowId: id, confirm: true }));
   assert.deepEqual(deleted, { deleted: true, workflowId: id });
   assert.deepEqual(

@@ -1,5 +1,5 @@
 /**
- * Box records → the `BoxSummary`/`BoxesTotals` views (spec §8.10). Costs are estimates: uptime
+ * Box records → the `BoxSummary`/`BoxesTotals` views. Costs are estimates: uptime
  * (creation to destruction, or now) × the hourly price recorded at creation.
  */
 
@@ -56,7 +56,7 @@ export const SETUP_STEP_LABELS: Readonly<Record<BoxSetupStepId, string>> = {
 
 /**
  * The steps a box runs: create/connect/ready for a temporary one, create/connect/devices/ready for a
- * device host (devices spec §6.3), none for an idle bring-your-own machine (pairing is its state,
+ * device host, none for an idle bring-your-own machine (pairing is its state,
  * not a setup), every other step for a project box.
  */
 export function setupStepIds(purpose: BoxPurpose): BoxSetupStepId[] {

@@ -1,5 +1,5 @@
 // repo-identities.json — a user-chosen label and icon per git repository (`RepoIdentity` in
-// @orquester/api `repo-identities.ts`, spec 2026-10-18 §2), owned by the daemon so every client
+// @orquester/api `repo-identities.ts`), owned by the daemon so every client
 // shares one identity per repo. Image icons are files in `repoIconsDir` (index.ts), named by
 // the record's `file`.
 //

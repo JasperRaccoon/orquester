@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session-tools.test.ts
 //!
-//! Claude's `orquester` session-tool server (design 2026-10-14 §1.2-§1.4): the in-process SDK server advertises the registered tools and calls
+//! Claude's `orquester` session-tool server: the in-process SDK server advertises the registered tools and calls
 //! them as the thread it was bound to; the launch options carry it, its pre-approval and its instruction block, and nothing secret.
 use crate::support::connect_in_process;
 use claude_sdk::{McpServerConfig, Options, PermissionResult, SystemPrompt, can_use_tool};
@@ -216,13 +216,13 @@ async fn options_attach_the_server_its_pre_approval_and_its_instructions() {
     // Nothing that reaches argv carries a credential: the SDK serialises an `sdk` server as its type and name only, and there is no token at
     // all.
     assert_eq!(json::to_value(server), json!({ "type": "sdk", "name": "orquester" }));
-    // A user-config server named `orquester` never connects (it would race ours, Task 6 probe); nothing else is denied without a manifest
+    // A user-config server named `orquester` never connects (it would race ours, probed); nothing else is denied without a manifest
     // denial.
     assert_eq!(denied(&options), json!([{ "serverName": "orquester" }]));
     assert_eq!(options.disallowed_tools, None);
 }
 
-/// "deny every daemon-pointing server twice: the server-level rule and deniedMcpServers (§12.1)"
+/// "deny every daemon-pointing server twice: the server-level rule and deniedMcpServers "
 #[rt::test(paused)]
 async fn options_deny_every_daemon_pointing_server_twice() {
     let deny = ["orquester_remote", "my.remote", "orquester"].map(str::to_owned).to_vec();

@@ -1,5 +1,5 @@
 /**
- * Refresh scheduling with the real pieces (spec 2026-10-19 boxes §7): the session router's
+ * Refresh scheduling with the real pieces: the session router's
  * host-local account set, `AgentAccountsService`'s single refresher (fetch mocked), and the broker
  * over real files.
  */

@@ -11,7 +11,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{AttachmentRef, InteractionMode,
 use rt::{Deferred, Error, Promise, Result};
 use std::rc::Rc;
 
-/// The literal turn a `/compact` compaction sends (§4.1 `compaction`).
+/// The literal turn a `/compact` compaction sends (`compaction`).
 const COMPACT_COMMAND: &str = "/compact";
 
 /// [`ClaudeSession::send_turn`]'s argument.
@@ -33,14 +33,14 @@ pub struct ClaudeSentTurn {
 
 impl ClaudeSession {
     /// Start a turn. While a real one runs the message is a steer: it is queued into the live agent loop and the work continues as the SAME turn.
-    /// A stale SYNTHETIC turn (background output between prompts) is closed first instead (§4.5). Fails on a closed session, and when an attachment
+    /// A stale SYNTHETIC turn (background output between prompts) is closed first instead. Fails on a closed session, and when an attachment
     /// cannot be read.
     pub fn send_turn(self: &Rc<Self>, input: ClaudeSendTurnInput) -> Promise<Result<ClaudeSentTurn>> {
         let this = self.clone();
         rt::spawn(async move { this.run_send_turn(input).await })
     }
 
-    /// `/compact` as an ordinary turn, awaited to a terminal turn state (§4.1), within `CLAUDE_COMPACT_DEADLINE_MS`.
+    /// `/compact` as an ordinary turn, awaited to a terminal turn state, within `CLAUDE_COMPACT_DEADLINE_MS`.
     pub fn compact(self: &Rc<Self>) -> Promise<Result<()>> {
         let this = self.clone();
         rt::spawn(async move {
@@ -55,7 +55,7 @@ impl ClaudeSession {
             // than before.
             let settled = this.turn_settled.borrow().clone();
             let Some(settled) = settled else { return Ok(()) };
-            // Bounded like every other wait on a child (§3.1). A `/compact` whose CLI keeps streaming status frames but never emits a terminal
+            // Bounded like every other wait on a child. A `/compact` whose CLI keeps streaming status frames but never emits a terminal
             // `result` would otherwise leave the host's `compacting` latch set forever, and every message the user sent afterwards would queue
             // silently with no error and no recovery short of restarting the host.
             let deadline = DeadlineOptions::new("claude/compact", CLAUDE_COMPACT_DEADLINE_MS).on_timeout(move || {
@@ -93,8 +93,8 @@ impl ClaudeSession {
             let Some(query) = this.live_query() else {
                 return Err(Error::new("No live Claude session to stop a task in."));
             };
-            // Before the control goes out: a stop that times out may still have landed, and the mark it left is what a later resume trips on (spec
-            // 2026-11-14 §2).
+            // Before the control goes out: a stop that times out may still have
+            // landed, and the mark it left is what a later resume trips on.
             if this.normalizer.stop_may_mark_subagent(&task_id) {
                 this.subagent_stopped.set(true);
             }
@@ -105,10 +105,10 @@ impl ClaudeSession {
 
     /// Interrupt has **two** scopes. Never fails.
     ///
-    /// §4.1, turn-scoped: an interrupt that NAMES a turn is a no-op when that turn is no longer the active one, so a Stop that races a settling
+    /// turn-scoped: an interrupt that NAMES a turn is a no-op when that turn is no longer the active one, so a Stop that races a settling
     /// turn cannot kill the next one.
     ///
-    /// §6.2, session-scoped: *"`/interrupt` is also the only way to stop background work, and it stops all of it. It is addressed to the session,
+    /// session-scoped: *"`/interrupt` is also the only way to stop background work, and it stops all of it. It is addressed to the session,
     /// not to a turn, so it is **valid with no turn running**"*. The client omits `turnId` whenever the session is not `running`, and this must
     /// then kill every live subagent, background shell and watch loop. Returning early here left the fleet running and the client's "Stopping…"
     /// latch set forever, because `backgroundLiveness` never dropped to `null`.
@@ -136,7 +136,7 @@ impl ClaudeSession {
         self.apply_model_selection(input.model_selection.as_ref()).await;
         self.apply_interaction_mode(input.interaction_mode).await;
 
-        // Skills are re-scanned on EVERY send: they are added and switched off mid-session and the scan is a few directory reads (§4.6.4).
+        // Skills are re-scanned on EVERY send: they are added and switched off mid-session and the scan is a few directory reads.
         let skills = self.discover_skills().await;
         let message = self.build_user_message(&input.text, &input.attachments, &skills).await?;
 
@@ -190,7 +190,7 @@ impl ClaudeSession {
             return Some("Stop: background work stopped.");
         }
 
-        // Settle before the interrupt reaches the provider (§4.1): a transport that answers server requests inline is blocked by an open prompt.
+        // Settle before the interrupt reaches the provider: a transport that answers server requests inline is blocked by an open prompt.
         self.emit(self.cancel_pending_requests());
 
         let settled = self.turn_settled.borrow_mut().get_or_insert_with(create_deferred).clone();
@@ -205,7 +205,7 @@ impl ClaudeSession {
         let Some(receipt) = receipt else { return Some("Stop: the Claude CLI did not acknowledge the interrupt.") };
 
         // `still_queued` is the `interrupt_receipt_v1` contract: uuids of async user messages that WILL still run unless cancelled first (fixtures
-        // README observation 14). Stop means stop, so anything left queued escalates to closing the query, which is §4.5's "interrupt is a process
+        // README observation 14). Stop means stop, so anything left queued escalates to closing the query, which is "interrupt is a process
         // kill", now reached only when it is actually needed.
         if receipt.is_some_and(|receipt| !receipt.still_queued.is_empty()) {
             return Some("Stop: queued work remained after the interrupt.");

@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/store.ts: the device service's tolerant stores (devices spec §11), on the desktop store's
+//! Port of apps/daemon/src/devices/store.ts: the device service's tolerant stores, on the desktop store's
 //! model:
 //!
 //! - a missing file is an empty store that loaded cleanly;

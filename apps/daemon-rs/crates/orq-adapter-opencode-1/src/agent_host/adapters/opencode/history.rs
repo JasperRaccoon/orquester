@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/history.ts
 //!
-//! Agent host: replaying an OpenCode conversation that this host never saw (E6, `AgentAdapter.projectHistory`).
+//! Agent host: replaying an OpenCode conversation that this host never saw (`AgentAdapter.projectHistory`).
 //!
 //! A thread adopted from a `ses_…` the daemon did not drive has no `events.ndjson` behind it: the transcript lives only in OpenCode's
 //! own store. `GET /session/:id/message` is that store, and `readThread` already reads it, so this turns that snapshot into the same
@@ -39,7 +39,7 @@ pub struct ProjectHistoryContext {
 }
 
 /// The `raw.source` every replayed event carries, so a consumer can tell a reconstructed row from one this host actually observed. The
-/// shared [`RuntimeEventRawSource::Historical`] (§4.2): the host tests that literal to decide what must not raise attention, fire a push
+/// shared [`RuntimeEventRawSource::Historical`]: the host tests that literal to decide what must not raise attention, fire a push
 /// or move a live turn, so a second spelling would silently make every replayed row look live.
 const OPENCODE_HISTORY_SOURCE: RuntimeEventRawSource = RuntimeEventRawSource::Historical;
 
@@ -73,7 +73,7 @@ fn part_time(part: &Value) -> Option<String> {
 
 /// [`ThreadSnapshot`] → the events a live turn would have produced.
 ///
-/// `items` is opaque by contract (§4.1), so this is the only place that knows the snapshot's OpenCode shape: `[userInfo?, assistantInfo,
+/// `items` is opaque by contract, so this is the only place that knows the snapshot's OpenCode shape: `[userInfo?, assistantInfo,
 /// ...parts]`, which is what `readThread` packs.
 pub fn project_open_code_history(snapshot: &ThreadSnapshot, ctx: &ProjectHistoryContext) -> Vec<RuntimeEvent> {
     let mut events = vec![];
@@ -195,7 +195,7 @@ fn project_part<'a>(part: &'a Value, role: Option<&str>) -> Option<(Option<&'a s
             let mut data = Map::new();
             let mut set = |key: &str, value: Option<Value>| data.extend(value.map(|value| (key.to_owned(), value)));
             set("tool", Some(tool.into()));
-            // The stable handle across a call's lifecycle (§5.1).
+            // The stable handle across a call's lifecycle.
             set("toolUseId", call_id.map(Value::from));
             set("state", state.cloned());
             set("command", command.cloned());

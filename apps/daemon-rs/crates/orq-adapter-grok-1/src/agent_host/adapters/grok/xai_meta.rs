@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/xai-meta.ts
 //!
-//! Grok adapter: reading the `_meta` blocks (spec §4.5 Grok, fixtures observations 14, 15, 31).
+//! Grok adapter: reading the `_meta` blocks (fixtures observations 14, 15, 31).
 //!
 //! Every ACP frame Grok sends carries a vendor `_meta`, and it is where most of the information the UI needs actually lives. None of
 //! it is typed by the ACP schema, so every read is a hand-rolled shape check with a `None` fallback: an unexpected shape must

@@ -1,5 +1,5 @@
 /**
- * Config and transcript sync for boxes (spec §8.3, §8.5). Module map:
+ * Config and transcript sync for boxes. Module map:
  *
  * | File | Role |
  * |---|---|

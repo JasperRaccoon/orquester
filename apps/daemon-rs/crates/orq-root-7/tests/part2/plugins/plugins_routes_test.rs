@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/plugins/plugins-routes.test.ts
 //!
-//! Route-level coverage for /api/plugins (spec §5.3) through the daemon's own router: the real `create_server` and a real `PluginsService`
+//! Route-level coverage for /api/plugins through the daemon's own router: the real `create_server` and a real `PluginsService`
 //! over a temp appdir, in-memory registries of both engines (tsrs is the default on the linux-x64 glibc host it fakes) and a stub preload
 //! writer: validation (404/400/409), enabling triggering the first install, the broadcast payload, and auth on the remote transport.
 //! Nothing listens.

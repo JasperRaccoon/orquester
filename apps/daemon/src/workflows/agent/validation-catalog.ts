@@ -1,5 +1,5 @@
 // Automated workflows — the agent catalogue validation checks chains against (`unknown_agent` /
-// `unknown_model`, spec §7.2).
+// `unknown_model`).
 //
 // Validation is synchronous (the store validates on every write and every summary), the catalogue
 // is not: it is the registry's chat agents plus the provider snapshots' models, read through the

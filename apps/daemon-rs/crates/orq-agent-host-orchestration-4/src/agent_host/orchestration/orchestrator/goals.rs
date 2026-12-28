@@ -1,4 +1,4 @@
-//! Goals across a deploy (goals §5.5, §5.7): the resumes a handover owes after the gate, and the hold a deploy's drain asks for
+//! Goals across a deploy: the resumes a handover owes after the gate, and the hold a deploy's drain asks for
 //! (orchestrator.ts 8184–8460, 8884–9332).
 use super::state::*;
 use super::*;
@@ -56,12 +56,12 @@ impl Core {
         self.goal_resumes.replace(resumes);
     }
 
-    /// Goals §5.5, §5.7: bring back the provider session of a thread whose goal was continuing when the previous host stopped, WITHOUT sending a turn: the
-    /// provider continues an active goal by itself once its session is back (Codex, §3.2). A goal a deploy HELD is paused, so it is then resumed too
+    /// Bring back the provider session of a thread whose goal was continuing when the previous host stopped, WITHOUT sending a turn: the
+    /// provider continues an active goal by itself once its session is back (Codex). A goal a deploy HELD is paused, so it is then resumed too
     /// ([`Self::resume_held_goal`]). Both marks are then cleared, success or not; a failure is logged and never retried. Except when a stop cut the resume short
     /// ([`Self::host_stopping`]): both marks are KEPT for the next host, and a session the resume did start is stopped again.
     pub(crate) async fn resume_goal_session(self: &Rc<Self>, thread_id: &str) -> Result<()> {
-        // Another host's thread (host updates P2.3 R16) keeps its mark for the host that adopts it.
+        // Another host's thread (host updates) keeps its mark for the host that adopts it.
         if self.host_stopping() || self.ownership.is_foreign(thread_id) {
             return Ok(());
         }
@@ -117,7 +117,7 @@ impl Core {
     async fn resume_owed_goal(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, held_goal: bool) -> Result<bool> {
         let thread_id = &runtime.id;
         let Some(head) = self.head_of(runtime).filter(|_| !runtime.deleted.get()) else { return Ok(false) };
-        // A closed tab's thread is settled, never continued (§3.3).
+        // A closed tab's thread is settled, never continued.
         if asks(self.options.is_thread_closed.as_ref(), thread_id).await? {
             self.logger.info("agent-host: not resuming the goal of a closed tab", Some(json!({ "threadId": thread_id }).into()));
             return Ok(false);
@@ -155,7 +155,7 @@ impl Core {
         Ok(false)
     }
 
-    /// Goals §5.7: resume a goal a deploy held, but ONLY a goal the provider still holds `paused`. The fold cannot say which (it trails the provider), so a fold
+    /// Resume a goal a deploy held, but ONLY a goal the provider still holds `paused`. The fold cannot say which (it trails the provider), so a fold
     /// reading `paused` or `active` hands the question to the provider (`only_if_paused`), and any other status is the answer already. The hold's row promised
     /// the goal would go on by itself, so a resume that does not happen says so on the timeline (a refusal in the provider's own words), except while the host is
     /// stopping: the next host then owes the resume. Never fails.
@@ -367,7 +367,7 @@ impl Core {
         let (core, thread, adapter) = (self.clone(), runtime.clone(), adapter.clone());
         let hold = effect(move || async move {
             let thread_id = &thread.id;
-            // A retiring host holds without a lease (host updates P2.3 R19): the adopting host resumes it.
+            // A retiring host holds without a lease (host updates): the adopting host resumes it.
             let asked = core.goal_hold_until.get().is_some() || core.ownership.retiring();
             if !asked || core.host_stopping() || core.holdable_goal_adapter(&thread).is_none() {
                 return Ok(());
@@ -439,7 +439,7 @@ impl Core {
     /// A pause the hold stopped waiting for (its deadline expired) that lands after all is adopted as a hold, on the thread's effect queue, unless the
     /// thread is held already, the user acted on its goal during the lease, or it is gone.
     pub(crate) fn adopt_late_pause(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, pausing: Promise<Result<GoalCommandResult>>) {
-        // Host updates (P2.3 R19): a retiring host keeps the thread while the pause may land yet.
+        // Host updates: a retiring host keeps the thread while the pause may land yet.
         self.late_pauses.borrow_mut().insert(runtime.id.clone());
         let (core, runtime) = (self.clone(), runtime.clone());
         rt::spawn(async move {
@@ -487,7 +487,7 @@ impl Core {
     /// are forgotten) and every held goal is released. Nothing at all while a stop is under way: the handover carries every mark, and a resume sent now would
     /// start a turn the teardown kills; a stop that is aborted checks again (`clear_continuation_markers`).
     pub(crate) fn check_goal_hold_lease(self: &Rc<Self>) {
-        // Retiring (host updates P2.3 R19): a held goal goes to the adopting host with its mark.
+        // Retiring (host updates): a held goal goes to the adopting host with its mark.
         if self.host_stopping() || self.ownership.retiring() {
             return;
         }
@@ -617,7 +617,7 @@ impl Core {
         })
     }
 
-    /// Goals §5.7, the user wins: the user's own action on a thread's goal (a host `/goal` command, a Stop, a session stop, deleting the thread) takes a hold back,
+    /// The user wins: the user's own action on a thread's goal (a host `/goal` command, a Stop, a session stop, deleting the thread) takes a hold back,
     /// and NOTHING is resumed. While a lease runs, the thread is not held again before it runs out, held at the time or not: a hold queued behind the action
     /// decided on a fold that has not heard of it yet. A pending mark a previous host handed over goes the same way. Called from that action's own effect, on the
     /// thread's effect queue. Answers whether a mark was cleared; the caller writes the head, once.

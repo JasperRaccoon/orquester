@@ -1,7 +1,7 @@
 import type { DesktopRecord } from "@orquester/config";
 import { DESKTOP_HOST_WINDOW, appWindowName, desktopSessionName } from "./host-env.ts";
 
-// Boot reconciliation (desktop spec §5.6), pure: records × live tmux sessions
+// Boot reconciliation, pure: records × live tmux sessions
 // and windows × the ready/exit files → statuses, plus the sessions to kill.
 // Status is never trusted from disk; the stored app status and pgid are hints.
 

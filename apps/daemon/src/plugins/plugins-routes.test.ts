@@ -29,7 +29,7 @@ import { combinedRegistryDeps, fakeRegistry, publish, tempRoot } from "./testing
 import { TSC_RS_ENGINE, TSRS_ENGINE } from "./ts-rust/installer.ts";
 import { testAuthSessions } from "../auth/testing.ts";
 
-// Route-level coverage for /api/plugins (spec §5.3) through the daemon's own
+// Route-level coverage for /api/plugins through the daemon's own
 // router — the real createServer and a real PluginsService over a temp appdir,
 // in-memory registries of both engines (tsrs is the default on the linux-x64
 // glibc host it fakes) and a stub preload writer: validation (404/400/409),

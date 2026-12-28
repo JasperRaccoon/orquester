@@ -1,15 +1,15 @@
 //! Port of apps/daemon/src/agent-chat/lineage-routes.ts
 //!
-//! Thread lineage's routes (spec 2026-10-14 §6): fork, merge back, and the lineage read. Daemon-owned (none is a proxied §6.2 command) and
-//! answered in the §6.2 error envelope, so the client's command error handling and the MCP's `daemon_error` read them as they read every
+//! Thread lineage's routes: fork, merge back, and the lineage read. Daemon-owned (none is a proxied command) and
+//! answered in the error envelope, so the client's command error handling and the MCP's `daemon_error` read them as they read every
 //! chat route.
 //!
 //! Registered on BOTH transports, inheriting their auth unchanged (bearer on HTTP, none on the unix socket), exactly as the chat routes are;
 //! the session tools reach them through `DaemonApi`.
 //!
-//! Unified MCP design 2026-10-15: the principal-gated lineage hints (`principal.rs`) are honoured here: `ForkSessionRequest.agentCreated`
+//! The principal-gated lineage hints (`principal.rs`) are honoured here: `ForkSessionRequest.agentCreated`
 //! and, through a hook on `POST /api/sessions`, `lineage.agentCreated` reach the service only from the matching agent principal; and an agent
-//! may act on merges only as itself. The reply-subscription routes (§8.3) are SOCKET-ONLY: [`register_reply_subscription_routes`] is called
+//! may act on merges only as itself. The reply-subscription routes are SOCKET-ONLY: [`register_reply_subscription_routes`] is called
 //! for the unix app alone.
 use super::replies::{ReplyError, ReplyRouter, ReplyWaitOptions};
 use async_trait::async_trait;
@@ -66,7 +66,7 @@ pub struct LineageRouteDeps {
 fn answer(reply: &Reply, code: AgentChatErrorCode, message: &str) -> rt::Result<Payload> {
     reply.code(chat_error_status(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
 }
-/// A refusal whose code is not on the closed §6.2 list.
+/// A refusal whose code is not on the closed list.
 fn answer_raw(reply: &Reply, status: i64, code: &str, message: &str) -> rt::Result<Payload> {
     reply.code(status).send_json(&json!({ "error": { "code": code, "message": message } }))
 }
@@ -80,7 +80,7 @@ fn not_as_another(reply: &Reply) -> rt::Result<Payload> {
     answer_raw(reply, 403, "PERMISSION_DENIED", "A chat may act on merges only as itself.")
 }
 
-/// A daemon-side refusal's code on the closed §6.2 list; anything else is a 409 rejection.
+/// A daemon-side refusal's code on the closed list; anything else is a 409 rejection.
 fn code_of(error: &rt::Error) -> AgentChatErrorCode {
     error.code().and_then(AgentChatErrorCode::from_name).unwrap_or(AgentChatErrorCode::CommandRejected)
 }
@@ -284,7 +284,7 @@ pub struct ReplySubscriptionRouteDeps {
     pub is_chat_session: Rc<dyn Fn(&str) -> bool>,
 }
 
-/// The reply-subscription routes (unified MCP design 2026-10-15 §8.3). SOCKET-ONLY: register them on the unix app alone, never on the remote
+/// The reply-subscription routes. SOCKET-ONLY: register them on the unix app alone, never on the remote
 /// transport. Every field is socket-trusted; an agent principal must be the requester (`fromThreadId`, or the subscription's).
 pub fn register_reply_subscription_routes(app: &Fastify, deps: ReplySubscriptionRouteDeps) {
     app.post(

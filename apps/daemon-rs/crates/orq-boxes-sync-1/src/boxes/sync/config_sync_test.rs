@@ -708,7 +708,7 @@ async fn unreadable_host_is_no_deletion() {
     sync.close().await.unwrap();
 }
 
-/// S5: a large box file is applied only with the exact bytes its card was made of
+/// a large box file is applied only with the exact bytes its card was made of
 #[rt::test]
 async fn large_file_exact_bytes() {
     let f = fixture();
@@ -749,7 +749,7 @@ async fn large_file_exact_bytes() {
     sync.close().await.unwrap();
 }
 
-/// S6: a nested permission or env change in settings.json is executable on the card
+/// a nested permission or env change in settings.json is executable on the card
 #[rt::test]
 async fn permission_change_is_executable() {
     let f = fixture();

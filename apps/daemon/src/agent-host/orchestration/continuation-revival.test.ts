@@ -1,6 +1,6 @@
 /**
- * Host updates Phase 1 (spec 2026-11-01 P1.2, P1.5), headlessly: which chats a
- * restart continues and what the next host tells them. A "deploy" is `/stop`'s
+ * Host updates Phase 1, headlessly: which chats a
+ * restart continues and what the next host tells them. A "deploy"is `/stop`'s
  * marking pass, then the teardown's rows (every live task stopped), then the
  * host's stop; a "crash" is the host stopped with no teardown at all. The
  * continue turn is the next host's `sendTurn`.
@@ -172,7 +172,7 @@ const activities = (store: FakeThreadStore) =>
 const SUBAGENT = { taskId: "agent-1", taskType: "local_agent", title: "S34: shrink shipped player size" };
 const SHELL = { taskId: "shell-1", taskType: "local_bash", title: "Wait for F check completion" };
 
-describe("a restart continues every chat that had live work (spec 2026-11-01 R2)", () => {
+describe("a restart continues every chat that had live work", () => {
   it("a running turn: continued, and told which subagents the restart stopped", async () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
@@ -234,7 +234,7 @@ describe("a restart continues every chat that had live work (spec 2026-11-01 R2)
     assert.deepEqual(await deploy(first), []);
   });
 
-  it("the user's Stop under way when the restart begins is not undone (R4)", async () => {
+  it("the user's Stop under way when the restart begins is not undone", async () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
     await first.host.orchestrator.command(THREAD, "interrupt", { commandId: cmd(), turnId: first.turnId() });
@@ -243,14 +243,14 @@ describe("a restart continues every chat that had live work (spec 2026-11-01 R2)
     assert.deepEqual(await deploy(first), []);
   });
 
-  it("a turn the user stopped is not revived for the subagents it left running (R4)", async () => {
+  it("a turn the user stopped is not revived for the subagents it left running", async () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
     await turnEnds(first, "interrupted");
     assert.deepEqual(await deploy(first), []);
   });
 
-  it("a turn cut while it waited on an approval is continued, and told the request was cancelled (R5)", async () => {
+  it("a turn cut while it waited on an approval is continued, and told the request was cancelled", async () => {
     const first = await serve(claude());
     await workingTurn(first);
     await first.host.orchestrator.ingestionSink(THREAD, [
@@ -328,7 +328,7 @@ describe("work that outlives the stop is never counted as stopped (Grok's shells
   });
 });
 
-describe("Codex's promptless continuation only when nothing else was stopped (R7)", () => {
+describe("Codex's promptless continuation only when nothing else was stopped", () => {
   const codex = (firstTurn = 1) => claude(firstTurn, { promptlessTurnContinuation: true }, "codex");
 
   it("a bare cut turn: promptless", async () => {
@@ -356,7 +356,7 @@ describe("Codex's promptless continuation only when nothing else was stopped (R7
   });
 });
 
-describe("a crash revives what it stopped too (R3)", () => {
+describe("a crash revives what it stopped too", () => {
   it("an idle chat whose subagent the crash killed is continued, and the chat says the host stopped unexpectedly", async () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
@@ -411,7 +411,7 @@ describe("a crash revives what it stopped too (R3)", () => {
   });
 });
 
-describe("the loop cap (R4)", () => {
+describe("the loop cap", () => {
   it("turns the agent started on its own in between are no message of the user's: still a chain", async () => {
     let scene = await serve(claude());
     await workingTurn(scene);
@@ -471,7 +471,7 @@ describe("the loop cap (R4)", () => {
   });
 });
 
-describe("a continuation whose start fails (R6)", () => {
+describe("a continuation whose start fails", () => {
   it("the user's Stop while it waits to retry cancels it: nothing is started later", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const first = await serve(claude());

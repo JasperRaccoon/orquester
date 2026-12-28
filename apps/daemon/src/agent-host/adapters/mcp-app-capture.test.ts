@@ -1,5 +1,5 @@
 /**
- * MCP Apps' shared capture (spec 2026-10-14 §3): the frame hold that keeps a
+ * MCP Apps' shared capture: the frame hold that keeps a
  * captured call's row in its place, and the read → prepare → store step.
  */
 

@@ -1,4 +1,4 @@
-// Automated workflows — which managed-account family an agent draws from (spec §5.2).
+// Automated workflows — which managed-account family an agent draws from.
 //
 // An agent's accounts are its own family's: claude, codex and grok each have managed accounts
 // (the agent-accounts store). OpenCode has no managed accounts at all (one server per project under

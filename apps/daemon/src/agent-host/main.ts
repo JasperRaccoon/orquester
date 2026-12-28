@@ -1,5 +1,5 @@
 /**
- * Agent host — the process entry and composition root (spec §3.1, §3.3, §8).
+ * Agent host — the process entry and composition root.
  *
  * A separate long-lived Node process, run with tsx like the daemon, in a tmux
  * service session (`orqsvc-agent-host`) so `KillMode=process` cannot take it
@@ -7,13 +7,13 @@
  * owns the per-thread event logs, and serves the unix-socket HTTP API the
  * daemon proxies.
  *
- * **Readiness is a gate, not a race** (§3.1, §8). The socket may be bound, but
+ * **Readiness is a gate, not a race**. The socket may be bound, but
  * `GET /health` is answered only once the store is open, the adapters are
- * acquired and the §3.3 reconcile has been scheduled. Every fallible startup
+ * acquired and the reconcile has been scheduled. Every fallible startup
  * step sits before that boundary; a failure fails the gate, and every queued
  * and subsequent command answers with that error rather than hanging.
  *
- * **No lazy dynamic `import()`** anywhere under this directory (§8): a host
+ * **No lazy dynamic `import()`** anywhere under this directory: a host
  * that survives a deploy runs old code until the drain-restart, and loading
  * changed source into it is a correctness bug.
  */
@@ -136,7 +136,7 @@ function isExecutable(path: string): boolean {
 /**
  * Resolve a registry `bin` to an **absolute** executable against the session
  * PATH. Must be a real executable, not a shim or a bare name: the Claude SDK
- * spawns the path directly, without a shell and without PATH resolution (§10).
+ * spawns the path directly, without a shell and without PATH resolution.
  */
 function resolveBinOnPath(bin: string, path: string): string | null {
   if (isAbsolute(bin)) {
@@ -154,7 +154,7 @@ function resolveBinOnPath(bin: string, path: string): string | null {
 
 /**
  * The PATH a provider child runs with — deliberately wider than the daemon's
- * own, which under systemd omits the per-user bin dirs sessions get (§3.1).
+ * own, which under systemd omits the per-user bin dirs sessions get.
  * Mirrors `sessionPath()` in `apps/daemon/src/tmux.ts`; duplicated rather than
  * imported so the host process never loads the daemon's module graph.
  */
@@ -190,7 +190,7 @@ function consoleLogger(): AdapterLogger {
 }
 
 /**
- * The registry `refId → adapter` map, from the catalog's `chat` block (§5.3).
+ * The registry `refId → adapter` map, from the catalog's `chat` block.
  *
  * Deliberately WITHOUT the row's `args`: those are the terminal launcher's
  * flags (`--dangerously-skip-permissions`, `--effort …`, `--yolo`) and a chat
@@ -215,7 +215,7 @@ function accountFamilyFor(adapter: AgentAdapterId): "claude" | "codex" | "grok" 
 }
 
 /**
- * Host updates (spec 2026-11-01 P2.3 R15): what the daemon told this host instance to be — its
+ * Host updates: what the daemon told this host instance to be — its
  * generation, socket, token file and the threads other live hosts own. Without the variables it
  * is generation 0 on the legacy names with no foreign threads, as every host before generations.
  * A malformed generation, or a foreign-threads file that is named but cannot be read or parsed,
@@ -291,7 +291,7 @@ interface StartAgentHostOptions {
    */
   onStopped?: () => void;
   /**
-   * boxes (spec 2026-10-19 §8.5): opens a box's local relay socket — `connectBoxRelay` from
+   * boxes: opens a box's local relay socket — `connectBoxRelay` from
    * `../boxes/client/` in production. Absent: a box thread's start fails with a message saying
    * this host cannot reach boxes (never runs its CLI here instead).
    */
@@ -323,14 +323,14 @@ export async function startAgentHost(
   await mkdir(stateDir, { recursive: true });
   await mkdir(tmpDir, { recursive: true });
 
-  // Host updates (P2.3 R15): first, before anything is bound or read — a bad input fails the boot.
+  // Host updates: first, before anything is bound or read — a bad input fails the boot.
   const boot = await readHostBootInputs(env, appdir);
   const token = await readOrCreateToken(boot.tokenPath);
   const socketPath = boot.socketPath;
-  // Which threads this host owns (P2.3 R16–R21): every guard below reads it.
+  // Which threads this host owns: every guard below reads it.
   const ownership = createThreadOwnership({ foreignThreadIds: boot.foreignThreadIds });
 
-  // ---- session tools (design 2026-10-14 §1; unified MCP design 2026-10-15 §9.4) --
+  // ---- session tools --
   // The static chat catalog, advertised per thread: each provider session's list, instruction
   // block and MCP denials come from the DAEMON's manifest (the frozen legacy definitions from a
   // daemon that predates it). Calls and manifests go to the daemon's socket — the path the daemon
@@ -339,18 +339,18 @@ export async function startAgentHost(
     env.ORQUESTER_DAEMON_SOCK ??
     defaultSocketPath(appdir, process.platform === "win32" ? "win32" : "linux");
   // Secrets a session tool hands a thread (`request_secret`) are masked in
-  // everything of that thread the host persists (design 2026-10-14 §5).
+  // everything of that thread the host persists.
   const secretRedactor = new SessionSecretRedactor();
   const sessionTools: SessionToolsHost = createSessionToolsHost({
     forward: createDaemonForwarder({ socketPath: () => daemonSocketPath, token }),
     manifest: createDaemonManifestClient({ socketPath: () => daemonSocketPath, token }),
     logger,
-    // A degraded denial (§12.1) is a row on the thread, never silent.
+    // A degraded denial is a row on the thread, never silent.
     onWarning: (threadId, message) => orchestrator?.noteSessionToolsWarning(threadId, message),
     onSecretValues: (threadId, values) => secretRedactor.remember(threadId, values)
   });
 
-  // ---- boxes (spec 2026-10-19 §7, §8.4, §8.5) ----------------------------
+  // ---- boxes ----------------------------
   // Agent CLIs of box projects run in their box: the relay connector, the token broker and the
   // sync seams (both on the daemon's socket, with this host's bearer).
   const boxes: AgentHostBoxes = createAgentHostBoxes({
@@ -368,7 +368,7 @@ export async function startAgentHost(
     agentChatThreadForkHandoffPath(appdir, threadId)
   );
   // Exactly ONE checkpoint service for the host: its git permit pool is per
-  // instance, so a second one would double the concurrency §5.4 bounds.
+  // instance, so a second one would double the concurrency limit.
   const checkpoints = createCheckpointService({
     clock,
     gitEnv: {
@@ -387,11 +387,11 @@ export async function startAgentHost(
 
   // `rootDir` is `<appdir>/daemon/agent`, NOT the appdir. The delete hook runs
   // before the directory is removed and a throw there aborts the delete, so a
-  // thread can never be deleted and leave its checkpoint refs behind (§5.4).
+  // thread can never be deleted and leave its checkpoint refs behind.
   //
-  // Host updates (P2.5 I1): wrapped so no write of another host's thread reaches its files, from
+  // Host updates: wrapped so no write of another host's thread reaches its files, from
   // the orchestrator, a route or an adapter; and its sweeps never touch such a thread, nor run at
-  // all while this host retires (P2.3 R16, R18).
+  // all while this host retires.
   const store = guardThreadWrites(
     createThreadStore({
       rootDir: stateDir,
@@ -408,7 +408,7 @@ export async function startAgentHost(
 
   /**
    * OpenCode's shared per-project server is built with a synthetic
-   * `project:<dir>` session id, because it belongs to no single thread (§3.2).
+   * `project:<dir>` session id, because it belongs to no single thread.
    * Resolve the project's launcher env for it; anything else, or an unknown
    * project, degrades to no launcher env.
    */
@@ -434,7 +434,7 @@ export async function startAgentHost(
   };
 
   /**
-   * §4.6.4's optional refresh `cwd` becomes a spawn cwd and a
+   * The optional refresh `cwd` becomes a spawn cwd and a
    * `<cwd>/.claude/skills` readdir, so it is confined to the workspaces root
    * the way every other path-taking route on this daemon is.
    */
@@ -451,7 +451,7 @@ export async function startAgentHost(
 
   const shutdown = new AbortController();
 
-  // ---- adapters (acquired BEFORE the gate opens, §3.1) -------------------
+  // ---- adapters (acquired BEFORE the gate opens) -------------------
   const adapters = new Map<AgentAdapterId, AgentAdapter>();
 
   const autoCompactLimits = autoCompactLimitsReader(appdir, logger);
@@ -463,7 +463,7 @@ export async function startAgentHost(
     resolveAttachmentPath: (threadId, attachmentId) =>
       store.resolveAttachment(threadId, attachmentId),
     attachmentsDir: (threadId) => agentChatThreadAttachmentsDir(appdir, threadId),
-    // An adapter's own bytes (an MCP App's snapshot, spec 2026-10-14 §3),
+    // An adapter's own bytes (an MCP App's snapshot),
     // claimed exactly as an upload is: staged where the store's `.part` sweep
     // reaches, copied in by `putAttachment` (which checks the bounds), staged
     // copy removed whatever happens.
@@ -472,7 +472,7 @@ export async function startAgentHost(
       await mkdir(stagingDir, { recursive: true });
       const staged = join(stagingDir, `adapter-${randomUUID()}.part`);
       try {
-        // An MCP App's snapshot: a remembered secret is masked here too (§5).
+        // An MCP App's snapshot: a remembered secret is masked here too.
         // A generated image's bytes are binary, written as they decode.
         if (input.encoding === "base64") {
           await writeFile(staged, Buffer.from(input.bytes, "base64"), { mode: 0o600 });
@@ -495,12 +495,12 @@ export async function startAgentHost(
     autoCompactLimits: () => autoCompactLimits(adapter),
     logRawFrame: (threadId, frame) => store.logRawFrame(threadId, secretRedactor.redactFrame(threadId, frame)),
     buildEnv: ({ threadId, home, projectPath, extraEnv }) => {
-      // The §6.1 launcher env the daemon composed for this thread: the registry
+      // The launcher env the daemon composed for this thread: the registry
       // entry's own env (which already carries `<appdir>/daemon/env/<id>.env`)
       // under every `resolveExtraEnv` contributor. It layers OVER the adapter's
       // own extras, exactly as the terminal wrapper's `export` wins over
       // `tmux -e`.
-      // A child shared by a project (OpenCode's server, §3.2) names the project
+      // A child shared by a project (OpenCode's server) names the project
       // rather than a thread, so it resolves the project's launcher env.
       const launch =
         orchestrator?.launchConfig(threadId) ??
@@ -527,7 +527,7 @@ export async function startAgentHost(
         // Checked per spawn: the plugin can be turned on while the host runs.
         nodePreloadPath: providerNodePreload(appdir)
       });
-      // The `unset` half of §3.1: the daemon names the ambient vars this launch
+      // The `unset` half: the daemon names the ambient vars this launch
       // must not carry, and they are removed after everything else is layered.
       for (const name of launch?.unsetEnv ?? []) {
         delete env[name];
@@ -559,7 +559,7 @@ export async function startAgentHost(
 
   // ---- provider snapshots ------------------------------------------------
   /**
-   * The CLI a provider's cached snapshot was probed against (§3.2 layer two).
+   * The CLI a provider's cached snapshot was probed against (layer two).
    * Resolved against the SESSION path, exactly as a launch resolves it, so a
    * cache written before an `npm install -g` moved the binary is discarded
    * rather than rendered. A plain PATH walk — cheap enough to run at boot and
@@ -579,15 +579,15 @@ export async function startAgentHost(
   const snapshots: ManagedProviderSnapshotRegistry = createProviderSnapshotRegistry({
     probes: ADAPTER_IDS.map((id) => ({
       id,
-      // E9: an adapter whose catalogue lives behind a server it must start
+      // An adapter whose catalogue lives behind a server it must start
       // first needs a window covering the start too. Data, per adapter — every
       // other probe keeps the tight auth window.
       ...(SNAPSHOT_TIMEOUTS_MS[id] !== undefined ? { timeoutMs: SNAPSHOT_TIMEOUTS_MS[id] } : {}),
-      // §3.2 layer one: the synchronous seed the registry holds from
+      // Layer one: the synchronous seed the registry holds from
       // construction, so `GET /providers` is never `[]`. Read from the module
       // rather than from `adapters.get(id)` — no adapter exists yet here.
       pending: ADAPTER_PENDING_SNAPSHOTS[id],
-      // §3.2 layer two: what the on-disk cache is correlated against.
+      // Layer two: what the on-disk cache is correlated against.
       identity: () => ({ binPath: probeBinPath(id) }),
       refresh: async (input?: { cwd?: string; background?: ProviderSnapshot }): Promise<ProviderSnapshot> => {
         const adapter = adapters.get(id);
@@ -605,7 +605,7 @@ export async function startAgentHost(
     clock
   });
 
-  // ---- thread index (design 2026-09-23, C) --------------------------------
+  // ---- thread index --------------------------------
   // A disposable cache of turn boundaries and full text, derived from the
   // logs. The orchestrator is built with a stand-in the real file is plugged
   // into only AFTER the gate (`openThreadIndex`): opening it runs SQLite's
@@ -628,7 +628,7 @@ export async function startAgentHost(
     idGen: ids,
     // Without these three the behaviour is silently off: no seeded session
     // state after a restart, a provider retitle overwriting a manual rename,
-    // no §5.4 placeholder, and nothing routing `account.rate-limits.updated`
+    // no placeholder, and nothing routing `account.rate-limits.updated`
     // onto the provider snapshot.
     threadContext: (threadId) => orchestrator?.threadContext(threadId) ?? null,
     placeholderCheckpoint: (input) =>
@@ -638,7 +638,7 @@ export async function startAgentHost(
       }) ?? null,
     onAccountEvent: (event) => orchestrator?.onAccountEvent(event),
     logger: { warn: (message, detail) => logger.warn(message, detail) },
-    // The provenance of a session-tool row (design 2026-10-14 §1.5).
+    // The provenance of a session-tool row.
     sessionToolNames: sessionTools.knownNames,
     secrets: secretRedactor
   });
@@ -690,7 +690,7 @@ export async function startAgentHost(
     index: threadIndex,
     // An interrupted turn ends the session-tool calls it was waiting on.
     onTurnInterrupt: (threadId: string) => sessionTools.abortThreadCalls(threadId),
-    // A pushed manifest the live session could not take in-session (unified MCP §9.3): restart it
+    // A pushed manifest the live session could not take in-session: restart it
     // with resume at its next idle point.
     sessionToolsStale: (threadId: string) => sessionTools.needsRestart(threadId),
     autoCompactLimits,
@@ -717,7 +717,7 @@ export async function startAgentHost(
     onThreadDeleted: (threadId: string) => sessionTools.forgetThread(threadId),
     // Agent Profiles: the daemon's current launch for a profile thread, before each session start.
     launchProfile: createDaemonLaunchProfileClient({ socketPath: () => daemonSocketPath, token }),
-    // A fork's child masked with its parent's secrets; an MCP App's answers masked (§5).
+    // A fork's child masked with its parent's secrets; an MCP App's answers masked.
     secrets: {
       link: (threadId, parentThreadId) => secretRedactor.link(threadId, parentThreadId),
       maskValue: (threadId, value) => secretRedactor.maskValue(threadId, value)
@@ -731,7 +731,7 @@ export async function startAgentHost(
   const server = createAgentHostServer({
     orchestrator: host,
     store,
-    // Unified MCP §9.3: the daemon's new manifest for a thread.
+    // The daemon's new manifest for a thread.
     sessionToolsRefresh: async (threadId, body) => ({ applied: await sessionTools.applyManifest(threadId, body.manifest) }),
     logger,
     hostInstanceId,
@@ -740,7 +740,7 @@ export async function startAgentHost(
     tmpDir,
     startedAt,
     generation: boot.generation,
-    // Host updates (P2.3 R18): the owned set kept and the rest released first — their last rows
+    // Host updates: the owned set kept and the rest released first — their last rows
     // still reach the index — then the shared caches this host stops writing: the thread index
     // (flushed and closed) and the provider-snapshot file. Store sweeps stop by themselves
     // (`sweepScope`). Repeatable.
@@ -753,7 +753,7 @@ export async function startAgentHost(
       });
       return { ownedThreadIds };
     },
-    // P2.3 R21: the caches back — the index reopened and caught up over every thread this host
+    // The caches back — the index reopened and caught up over every thread this host
     // owns (it wrote them while the file was closed), the snapshot file written again.
     onUnretire: async (): Promise<RetireHostResponse> => {
       const ownedThreadIds = await host.unretire();
@@ -765,14 +765,14 @@ export async function startAgentHost(
     // the whole point — after a deploy the checkout moves and this does not.
     codeStamp: readCodeStamp(),
     // Everything that leaves the host as a message goes through the same
-    // redaction the stderr path uses (§3.1).
+    // redaction the stderr path uses.
     homeDirs: [homeDir],
     secretLiterals: hostInjectedSecrets,
     isAllowedCwd,
     onStop: async (): Promise<AgentHostStopResponse> => {
-      // The intentional stop of §3.3: write every continuation marker for a
+      // The intentional stop: write every continuation marker for a
       // running thread with a usable cursor — where its project opted in — and,
-      // goals §5.5, the goal resume mark (`resumeGoalAfterRestart`) for every
+      // the goal resume mark (`resumeGoalAfterRestart`) for every
       // thread whose goal is continuing on a live session with a usable cursor,
       // no opt-in needed, so the next host resumes its session after the gate —
       // all before acknowledging the request. Marking also tells the host it is
@@ -804,7 +804,7 @@ export async function startAgentHost(
   endThreadStreams = (threadId) => server.endThreadStreams(threadId);
 
   // The socket is bound first so the daemon's connect succeeds; the health
-  // request itself waits on the gate (§8: a bound socket is not readiness).
+  // request itself waits on the gate (a bound socket is not readiness).
   await server.listen();
 
   const consumers: Array<Promise<void>> = [];
@@ -861,7 +861,7 @@ export async function startAgentHost(
       }
       for (const threadId of threadIds) {
         if (stopping) return;
-        // Host updates (P2.3 R16): another host's thread is caught up when it is adopted.
+        // Host updates: another host's thread is caught up when it is adopted.
         if (ownership.isForeign(threadId)) continue;
         try {
           const head = await store.loadHead(threadId);
@@ -942,8 +942,8 @@ export async function startAgentHost(
     // The consumers are not awaited again: each ended within the bounded read
     // above — every adapter ends its stream after its teardown — or its stream
     // never ends, and then the orchestrator's stop drops whatever it would
-    // still deliver. Waiting on it here held `stop()` for good (final review
-    // A r1, m3).
+    // still deliver. Waiting on it
+    // here held `stop()` for good.
   };
 
   const ready = (async (): Promise<void> => {
@@ -953,7 +953,7 @@ export async function startAgentHost(
         const adapter = await (options.adapterFactories?.[id] ?? adapterFactory(id))(adapterContext(id));
         adapters.set(id, adapter);
         // One consumer per adapter: the host's ingestion is the only reader of
-        // an adapter's canonical event stream (§4.1).
+        // an adapter's canonical event stream.
         consumers.push(host.consume(adapter));
       } catch (error) {
         // An adapter that cannot be acquired must not keep the host from
@@ -961,7 +961,7 @@ export async function startAgentHost(
         logger.warn(`agent-host: adapter '${id}' is unavailable`, error);
       }
     }
-    // §3.3 runs before the gate opens, and never blocks or fails startup.
+    // The reconcile runs before the gate opens, and never blocks or fails startup.
     await host.reconcile();
     // Boot cleanup must never fold conversation histories. Production threads
     // can hold 40-100 MB event logs; the former deep sweep reread every one
@@ -1002,7 +1002,7 @@ export async function startAgentHost(
 }
 
 /**
- * The index handle the orchestrator is built with (design 2026-09-23, C):
+ * The index handle the orchestrator is built with:
  * unavailable until the real index is `open`ed into it after the gate, then a
  * pass-through. Before that an `observe` is dropped — the boot catch-up reads
  * whatever it missed from the log, the index's only authority — while a
@@ -1013,7 +1013,7 @@ function deferredThreadIndex(): ThreadIndex & { open(index: ThreadIndex): void; 
   let target: ThreadIndex = createUnavailableThreadIndex();
   let opened = false;
   let closed = false;
-  /** Host updates (P2.3 R18): closed for a retirement; an unretire opens it again. */
+  /** Host updates: closed for a retirement; an unretire opens it again. */
   let suspended = false;
   const deletedBeforeOpen = new Set<string>();
   return {
@@ -1037,7 +1037,7 @@ function deferredThreadIndex(): ThreadIndex & { open(index: ThreadIndex): void; 
     drain: () => target.drain(),
     catchUp: (input) => target.catchUp(input),
     /**
-     * Host updates (P2.3 R18): a retiring host stops writing the shared file — what is queued is
+     * Host updates: a retiring host stops writing the shared file — what is queued is
      * applied, then it closes — and the handle answers as one not open yet ("unavailable"
      * coverage) until an `open` after an unretire. A delete meanwhile is replayed then.
      */
@@ -1099,7 +1099,7 @@ function deferredThreadIndex(): ThreadIndex & { open(index: ThreadIndex): void; 
 }
 
 /**
- * §3.3: "archived and deleted threads are settled, never continued".
+ * "archived and deleted threads are settled, never continued".
  *
  * The daemon's `deleteThread` is fire-and-forget over the socket, so a tab
  * closed while the host is **down** never gets a `thread.deleted` event — the
@@ -1150,8 +1150,8 @@ async function resolveWorkspacesRoot(
 }
 
 /**
- * §3.3: continuation is decided **per project** over a host-wide default that is
- * **on** (spec 2026-11-01 R1): a chat a restart left silently stopped — its
+ * Continuation is decided **per project** over a host-wide default that is
+ * **on**: a chat a restart left silently stopped — its
  * subagents killed, nothing waking it — is worse than one the continue prompt
  * tells to check before repeating anything that changes state.
  *

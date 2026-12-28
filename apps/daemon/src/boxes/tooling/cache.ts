@@ -1,5 +1,5 @@
 /**
- * The host cache of verified tooling archives for boxes (spec §10):
+ * The host cache of verified tooling archives for boxes:
  * `boxToolingArchivePath(appdir, { tool, version, os, arch, libc })`. Only the
  * daemon downloads; a box receives bytes the daemon checked against the
  * release's sha512 integrity. A cached file is hashed again before every use,

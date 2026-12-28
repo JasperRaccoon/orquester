@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/import.ts
 //!
-//! Agent profile: importing skills and commands from a Git URL or an upload (spec §6). A scan fetches the source into its own directory
+//! Agent profile: importing skills and commands from a Git URL or an upload. A scan fetches the source into its own directory
 //! under `agent_profile_imports_dir(appdir)` (`<dir>/<import_id>/`), lists what it found, and keeps the tree until the owner's picks are
 //! taken, or until it expires ([`IMPORT_TTL_MS`], swept lazily on every call).
 //!
@@ -153,7 +153,7 @@ impl fmt::Display for ImportTarget {
     }
 }
 
-/// The seam the service calls (spec §6), as an `Rc<dyn ProfileImports>`.
+/// The seam the service calls, as an `Rc<dyn ProfileImports>`.
 #[async_trait(?Send)]
 pub trait ProfileImports {
     /// Clones `url` and lists what it holds for `agent`.
@@ -491,7 +491,7 @@ impl ProfileImportStore {
                     (ProfileDocumentKind::Skill, command_skill_name(&found.name))
                 }
                 (ProfileDocumentKind::Command, ImportTarget::Agent(agent)) => (found.kind, command_name_for(&found.name, agent)),
-                // For `portable`, kept as found: the profile stores commands as commands (spec §4.1).
+                // For `portable`, kept as found: the profile stores commands as commands.
                 _ => (found.kind, found.name.clone()),
             };
             candidates.insert(found.r#ref.clone(), StoredCandidate { kind, name, description: found.description.clone(), found });

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/profiles.ts
 //!
-//! Agent Profiles as the catalog tools see them (spec 2026-10-18 §5.5): `create_session` and `fork_session` name one by id or
+//! Agent Profiles as the catalog tools see them: `create_session` and `fork_session` name one by id or
 //! name, `list_agents` lists them, and the session views report a chat's. Everything through the daemon's own
 //! `session_profile_routes::LIST` (DaemonApi), field-wise: an older daemon without the route, or a body that does not read, is "no
 //! profiles known".
@@ -101,7 +101,7 @@ async fn require_profiles(api: &dyn DaemonApi) -> Result<Vec<ProfileRow>> {
 }
 
 /// The profile a launch names: by id, else by name (case-insensitive: names are unique), else, for `"global"`, Global (`None`).
-/// Unknown: a PROFILE_NOT_FOUND `ToolError` naming the ones that exist, since a launch never falls back to Global (§5.5).
+/// Unknown: a PROFILE_NOT_FOUND `ToolError` naming the ones that exist, since a launch never falls back to Global.
 pub async fn resolve_profile_arg(api: &dyn DaemonApi, r#ref: &str) -> Result<Option<ResolvedProfile>> {
     let profiles = require_profiles(api).await?;
     let wanted = str16::trim(r#ref);

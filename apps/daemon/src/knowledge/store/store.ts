@@ -125,7 +125,7 @@ function sha(text: string): string {
 }
 
 /**
- * The knowledge base's durable record (spec "Storage"): `entries/<id>.md` (frontmatter + verbatim
+ * The knowledge base's durable record: `entries/<id>.md` (frontmatter + verbatim
  * body), `collections.json`, and the generated myKG input mirror `mykg/input/<id>.md`.
  *
  * - Every mutation runs on one serialized chain and validates everything before writing anything.
@@ -239,7 +239,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   }
 
   /**
-   * The frontmatter's `linkContext` (phase 2 spec, "Context version"), kept with the entry's extra
+   * The frontmatter's `linkContext`, kept with the entry's extra
    * keys so every later rewrite carries it. No change event: nothing needs re-linking or re-indexing.
    */
   async setLinkContext(ids: readonly string[], version: number): Promise<void> {

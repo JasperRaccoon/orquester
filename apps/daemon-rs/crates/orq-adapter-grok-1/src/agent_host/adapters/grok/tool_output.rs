@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/tool-output.ts
 //!
-//! Grok adapter: tool-call bounding, coalescing and kind normalisation (spec §4.5 Grok "Tool output must be bounded and coalesced
+//! Grok adapter: tool-call bounding, coalescing and kind normalisation (Grok "Tool output must be bounded and coalesced
 //! or it floods the bus"). Ported from T3 Code (MIT): `apps/server/src/provider/acp/AcpRuntimeModel.ts`.
 //!
 //! Grok resends the **whole accumulated output** on every `tool_call_update` (`03b-bash-output-accumulation.ndjson`): in
@@ -177,8 +177,8 @@ pub struct ToolEmissionInput<'a> {
     pub skipped_since_emit: i64,
 }
 
-/// Always on completed/failed or a title/status change, otherwise only when progress moved ≥ 256 chars or 10 updates were skipped
-/// (§4.5). A *shrinking* bounded tail window is also meaningful movement. An **unchanged** update does not count as a skip.
+/// Always on completed/failed or a title/status change, otherwise only when progress moved ≥ 256 chars or 10 updates were skipped.
+/// A *shrinking* bounded tail window is also meaningful movement. An **unchanged** update does not count as a skip.
 pub fn decide_tool_emission(input: ToolEmissionInput<'_>) -> CoalesceDecision {
     let ToolEmissionInput { previous, next, last_emitted_progress_length, skipped_since_emit } = input;
     const EMIT: CoalesceDecision = CoalesceDecision { emit: true, skipped: 0 };
@@ -211,7 +211,7 @@ pub fn item_type_from_tool_kind(kind: Option<&str>) -> ToolLifecycleItemType {
     }
 }
 
-/// ACP `ToolKind` → the canonical request type of an approval (§4.3).
+/// ACP `ToolKind` → the canonical request type of an approval.
 pub fn request_type_from_tool_kind(kind: Option<&str>) -> CanonicalRequestType {
     match kind {
         Some("execute") => CanonicalRequestType::ExecCommandApproval,

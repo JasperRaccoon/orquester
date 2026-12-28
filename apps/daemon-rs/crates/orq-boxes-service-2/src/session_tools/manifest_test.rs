@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-tools/manifest.test.ts
 //!
-//! The per-thread manifest (unified MCP design 2026-10-15 §9.4, §12.1, spec §14.2.5): every chat tool (none always-Admin for a workflow-owned
+//! The per-thread manifest: every chat tool (none always-Admin for a workflow-owned
 //! chat), the instruction block, and the deny list per thread (agent, account home, project).
 use super::*;
 use orq_api_5::api_pkg::{AdminFamily, AgentProfileAgentId, DaemonPointingReason};

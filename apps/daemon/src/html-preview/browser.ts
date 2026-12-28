@@ -1,6 +1,6 @@
 /**
- * Headless Chromium for agent pages (design 2026-10-14 §2.1, §2.2): the
- * `html_preview` screenshot and the heights `html_render` publishes with.
+ * Headless Chromium for agent pages: the `html_preview` screenshot and
+ * the heights `html_render` publishes with.
  *
  * Ported from T3 Code (MIT): `apps/server/src/htmlRender/headlessChrome.ts`,
  * on puppeteer-core and the Chromium the daemon's browser tabs already use
@@ -396,7 +396,7 @@ export class HtmlPreviewBrowser {
   constructor(private readonly opts: HtmlPreviewBrowserOptions) {}
 
   /**
-   * The daemon is stopping (D-M4): every preview or measurement in flight is cancelled — its
+   * The daemon is stopping: every preview or measurement in flight is cancelled — its
    * Chromium process group killed, its profile and proxy removed — and none starts after this.
    */
   async stop(): Promise<void> {
@@ -408,7 +408,7 @@ export class HtmlPreviewBrowser {
   }
 
   /**
-   * At boot (D-M4): remove the temporary profiles a daemon that died mid-preview left behind —
+   * At boot: remove the temporary profiles a daemon that died mid-preview left behind —
    * this process's own `PREVIEW_PROFILE_PREFIX` directories older than `STALE_PROFILE_AGE_MS`
    * (younger ones may be another daemon's running preview sharing the temp dir). Never throws.
    */

@@ -1,4 +1,4 @@
-// Automated workflows — the agent block (spec §5.1–§5.5, §5.8).
+// Automated workflows — the agent block.
 //
 // One block = one resumable state machine. Every phase that has a side effect persists its
 // `WaitingOn {kind:"agent", …}` FIRST — the command id minted and written before its POST — so a
@@ -6,14 +6,14 @@
 // dedupe a re-posted command) and the same baseline.
 //
 // Phases (`WaitingOn.phase`, `AgentPhase`):
-//   selecting     choose the first candidate (§5.2) and render the prompt; no side effect yet
+//   selecting     choose the first candidate and render the prompt; no side effect yet
 //   creating      POST /api/sessions for `next` (idempotent through the session's `owner`)
 //   sending       POST …/turn {commandId, input, interactionMode:"default"} (baseline persisted with it)
-//   watching      the unattended watcher (§5.5) from the persisted baseline
+//   watching      the unattended watcher from the persisted baseline
 //   answering     POST …/answer | …/approval for an open request, then back to watching
-//   interrupting  POST …/interrupt {commandId} (no turnId), for a failover or a timeout
-//   waiting-idle  until the session is idle (no turn, request, queued turn or background work)
-//   failing-over  pick the next candidate (§5.4): same entry → switching; else handing-off
+//   interrupting POST …/interrupt {commandId} (no turnId), for a failover or a timeout
+//   waiting-idle until the session is idle (no turn, request, queued turn or background work)
+//   failing-over pick the next candidate: same entry → switching; else handing-off
 //   switching     POST …/account {commandId, accountId}, then the continue message
 //   handing-off   build the handoff prompt (last messages + git status), then creating
 //   waiting-reset every candidate is burnt and `whenAllBurnt` waits: until the earliest reset
@@ -22,7 +22,7 @@
 //                 none, ONE reminder turn goes back through `sending` (`reminderSent` persisted with
 //                 it), and a second report-less settle fails the block `no_report`
 //
-// The invariant (§5.4): a usage limit or an auth failure never fails the block while an eligible
+// The invariant: a usage limit or an auth failure never fails the block while an eligible
 // candidate remains in its chain.
 
 import { randomBytes } from "node:crypto";
@@ -105,7 +105,7 @@ import { autonomousAnswers, autonomousDecision, observe, waitForIdle, watchAgent
 // Public surface
 // ---------------------------------------------------------------------------
 
-/** The agent block's output (spec §3.2). */
+/** The agent block's output. */
 export interface AgentBlockOutput {
   /** The parent's final assistant text of the latest settled turn, ≤ `WORKFLOW_LIMITS.maxAgentTextBytes`. */
   text: string;
@@ -117,7 +117,7 @@ export interface AgentBlockOutput {
   hops: AgentHop[];
   /** Set only when `text` was cut at the cap. */
   textTruncated?: true;
-  /** The reported outcome id (a block with `outcomes`, spec 2026-11-10 §5.4). */
+  /** The reported outcome id (a block with `outcomes`). */
   outcome?: string;
   /** The report's summary (a block with `outcomes` / `outputs`). */
   summary?: string;
@@ -162,7 +162,7 @@ export interface AgentExecutorDeps {
   logger: WorkflowLogger;
 }
 
-/** Everything the block persists in `WaitingOn.state` (§5.8). */
+/** Everything the block persists in `WaitingOn.state`. */
 export interface AgentBlockState {
   v: 1;
   phase: AgentPhase;
@@ -172,7 +172,7 @@ export interface AgentBlockState {
   /**
    * The prompt after `{{…}}` (before `{variables}`). Like `prompt`, `pendingInput` and
    * `commandBody.input`, it never holds a secret's value: each is kept with the secret's marker
-   * (`protectSecrets`) and revealed only in the body POSTed (§5.7 — this state lands in `run.json`).
+   * (`protectSecrets`) and revealed only in the body POSTed (this state lands in `run.json`).
    */
   template?: string;
   /** The original rendered prompt, without the autonomy note (secrets as markers). */
@@ -207,10 +207,10 @@ export interface AgentBlockState {
   firstWaitAt?: string;
   waitStartedAt?: string;
   waitUntil?: string;
-  /** The one reminder to call `report_step_result` was sent (spec 2026-11-10 §5.3). Absent = false. */
+  /** The one reminder to call `report_step_result` was sent. Absent = false. */
   reminderSent?: boolean;
   /**
-   * A later loop pass (spec 2026-11-10 §7.3, `ctx.loop`): how it talks to its agent, chosen once
+   * A later loop pass (`ctx.loop`): how it talks to its agent, chosen once
    * before anything is sent — `continue` in its previous chat, or `new`.
    */
   loopMode?: LoopTurnMode;
@@ -451,7 +451,7 @@ class AgentBlockRun {
   }
 
   /**
-   * A later loop pass with `session: "continue"` (§7.3): a follow-up turn in its previous pass's
+   * A later loop pass with `session: "continue"`: a follow-up turn in its previous pass's
    * chat — or "new" (recording why, when it could not continue) for a new chat.
    */
   private async startLoopContinue(): Promise<NodeResult | null | "new"> {
@@ -685,7 +685,7 @@ class AgentBlockRun {
     return null;
   }
 
-  /** §5.4 step 1: cool the account down, close its hop, and stop its work (persisted first). */
+  /** Cool the account down, close its hop, and stop its work (persisted first). */
   private async onAccountFailure(failure: ActivityFailureReason): Promise<NodeResult | null> {
     const current = this.st.current!;
     await coolDown(this.failoverDeps, this.st.memory, current, {
@@ -876,7 +876,7 @@ class AgentBlockRun {
     }
     const originalPrompt = this.st.prompt ?? "";
     this.st.pendingInput = this.protect(buildHandoffPrompt({
-      // A new session: it learns the reporting protocol again (spec 2026-11-10 §5.3).
+      // A new session: it learns the reporting protocol again.
       originalPrompt: withStepProtocol(originalPrompt, this.config),
       previousAgent: previous.agent,
       previousReason: this.lastHopReason(),
@@ -912,7 +912,7 @@ class AgentBlockRun {
     const reports = blockReports(this.config);
     const report = reports ? this.ctx.stepReport?.() : undefined;
     if (reports && !report) {
-      // §5.3: one reminder turn in the same session (persisted with `sending`, before the post).
+      // One reminder turn in the same session (persisted with `sending`, before the post).
       if (!this.st.reminderSent) {
         this.st.reminderSent = true;
         this.ctx.update({ activity: "No report yet — reminding the agent" });
@@ -966,7 +966,7 @@ class AgentBlockRun {
     return null;
   }
 
-  /** Every candidate is burnt (§5.4 step 5). */
+  /** Every candidate is burnt. */
   private async exhausted(decision: AccountSelectionDecision): Promise<NodeResult | null> {
     const detail = { hops: this.hopsCopy(), skipped: decision.skipped, reason: decision.reason };
     const skips = describeSkips(decision.skipped);
@@ -1137,7 +1137,7 @@ class AgentBlockRun {
 // ---------------------------------------------------------------------------
 
 /**
- * §5.1 step 5: the parent's final assistant text of the latest settled turn — re-emitted Claude
+ * The parent's final assistant text of the latest settled turn — re-emitted Claude
  * copies dropped (the MCP's rule), commentary only when it is all there is — uncapped by the MCP's
  * view cap and cut at `maxAgentTextBytes`. A settled turn with no text (a woken turn that only ran
  * tools) falls back to the newest earlier one this block owns; never to a turn from before the block.

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/saved-prompts.test.ts
 //!
-//! list_saved_prompts / update_saved_prompts (unified MCP design 2026-10-15 §4 rows 24 to 25, §4.1 D-16): through the executor, the in-process
+//! list_saved_prompts / update_saved_prompts (rows 24 to 25): through the executor, the in-process
 //! client with the caller's principal, and the daemon's real `/api/saved-prompts` routes over a real library, so `createdBy` is what the
 //! daemon stamps from the principal. Tiers: Act on an agent-created prompt no workflow uses, Admin `saved-prompts` on the user's, Admin
 //! `workflows` (never grantable, the card naming the workflows) on a referenced one; no pinning from chats.
@@ -459,7 +459,7 @@ async fn list_saved_prompts_answers_the_chats_project_and_the_global_prompts() {
     h.close().await;
 }
 
-/// ruling S13: workflows of another workspace reach a chat below Full access only as a count; the user's card still names them
+/// workflows of another workspace reach a chat below Full access only as a count; the user's card still names them
 #[rt::test]
 async fn workflows_of_another_workspace_reach_a_chat_below_full_access_only_as_a_count() {
     let h = Harness::new().await;

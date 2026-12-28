@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/agent-profile-preview.ts
 //!
 //! `edit_agent_profile`'s batch: the change model, its validation (before any card), the daemon reads a card needs, the card itself
-//! (unified MCP design 2026-10-15 §7.1) and the pins that make what was approved what runs (§7.2).
+//! and the pins that make what was approved what runs.
 //!
 //! - **Validation first.** Every change of the batch is checked for its action's fields, the agent's creatable kinds, duplicates (one
 //!   change per item; one instruction write) and `{ask: true}` (chat callers only: an external caller has no card to type it in) before

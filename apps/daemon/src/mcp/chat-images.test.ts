@@ -1,5 +1,5 @@
 /**
- * The chat image resolver (design 2026-11-10 §6.1, §9.3): where an image may be read from, what counts as an image,
+ * The chat image resolver: where an image may be read from, what counts as an image,
  * and which image `recent:N` names. `show_image` itself is tested through the executor in `tools/visuals.test.ts`.
  */
 

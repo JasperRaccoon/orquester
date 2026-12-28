@@ -1,7 +1,7 @@
 /**
- * The Knowledge Graph plugin's daemon service (spec
- * docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md): it composes the modules
- * behind `ports.ts` and owns their lifetimes.
+ * The Knowledge Graph plugin's daemon
+ * service: it composes the modules behind
+ * `ports.ts` and owns their lifetimes.
  *
  * - **Always** (cheap): the settings over the plugin record, the runtime tracker, chat visibility,
  *   the session-tools manifest read, the status, and the Agent Profile cache the collection views
@@ -20,15 +20,15 @@
  * Routes ({@link KnowledgeService.registerRoutes}): settings, the data routes, and linking's status,
  * rebuild and worker routes (`routes-linking.ts`; the worker is only ever the stamped agent principal).
  *
- * Updating a copy from a graph file (spec
- * docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md): an import whose
- * file's graph is a copy here is unpacked and compared with it, and the preview is held (one per
- * copy, for `KNOWLEDGE_GRAPH_UPDATE_PREVIEW_TTL_MS`, dropped at stop) until it is applied or
- * cancelled. Applying refuses a preview whose copy changed since: the preview records the copy's
- * store and a fingerprint of its entries' metadata without their link state and of its collections
- * ({@link copyFingerprint}); any save, edit, delete or collection change moves the fingerprint, and
- * another update (or any reopening) replaces the store. Linking marking entries linked or failed
- * moves neither.
+ * Updating a copy from a graph file: an import whose file's graph is a
+ * copy here is unpacked and compared with it, and the preview is held (one
+ * per copy, for `KNOWLEDGE_GRAPH_UPDATE_PREVIEW_TTL_MS`, dropped at stop)
+ * until it is applied or cancelled. Applying refuses a preview whose copy
+ * changed since: the preview records the copy's store and a fingerprint of
+ * its entries' metadata without their link state and of its collections
+ * ({@link copyFingerprint}); any save, edit, delete or collection change
+ * moves the fingerprint, and another update (or any reopening) replaces
+ * the store. Linking marking entries linked or failed moves neither.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -224,7 +224,7 @@ interface Opening {
    * check that changes them announces `knowledge.changed {graph: true}` (insights, edges, panels).
    */
   contradictionsKey: string | null;
-  /** Automatic concept merges over the graph (phase 2 spec, "Concept merges"). */
+  /** Automatic concept merges over the graph. */
   conceptMerges: KnowledgeConceptMerges;
   /** LLM topic names of similarity clusters (`search/cluster-labels.ts`). */
   clusterLabels: KnowledgeClusterLabels;
@@ -482,7 +482,7 @@ export class KnowledgeService {
   private readonly tracker: KnowledgeRuntimeTracker | null;
   /** The runtime as the embedder sees it: none while the plugin is off, so the model is released. */
   private readonly embedderRuntime: KnowledgeRuntimePort;
-  /** The graphs (multiple graphs spec, "Storage"); null until the plugin was first on. */
+  /** The graphs; null until the plugin was first on. */
   private registry: KnowledgeGraphRegistry | null = null;
   /** Each open graph's modules, by graph id. */
   private readonly openings = new Map<string, Opening>();
@@ -643,7 +643,7 @@ export class KnowledgeService {
   }
 
   /**
-   * The LLM pair checks a graph's linking recorded (phase 2 spec, "Pair checks"), for insights: none
+   * The LLM pair checks a graph's linking recorded, for insights: none
    * until the graph opened or without linking. Read it per use: an opening's linking can be replaced.
    */
   pairChecks(graphId?: string): KnowledgePairChecksPort {
@@ -874,8 +874,8 @@ export class KnowledgeService {
     });
     // A new cluster name redraws the similarity layer.
     opening.unsubscribe.push(clusterLabels.onChange(() => this.publishChanged(opening, { graph: true })));
-    // Insights and similar entries read linking's pair checks and queued link gaps (phase 2 spec,
-    // "Shared seams"); the gap set is read on each use, so a linking swapped for NoLinking counts.
+    // Insights and similar entries read linking's pair checks and queued link gaps;
+    // the gap set is read on each use, so a linking swapped for NoLinking counts.
     const connectSearch = (): void =>
       search.connectLinking({
         pairChecks: opening.linking.pairChecks,
@@ -1011,7 +1011,7 @@ export class KnowledgeService {
   }
 
   // -------------------------------------------------------------------------
-  // Graphs (multiple graphs spec)
+  // Graphs
   // -------------------------------------------------------------------------
 
   /** What a caller has of one graph (`visibility.ts`): its collections are the open graph's (none while it is not open). */
@@ -1307,8 +1307,8 @@ export class KnowledgeService {
   }
 
   /**
-   * The copy a graph file updates (update-from-file spec, "Which graph a file updates"), null when
-   * it makes a new graph; throws the refusal otherwise:
+   * The copy a graph file updates, null when it
+   * makes a new graph; throws the refusal otherwise:
    * 1. the graph whose `sourceLineageId` is the file's lineage id;
    * 2. else (the file or the copy from before lineage ids) a graph that came from an import, holds
    *    some of the file's entries, and names no source (and is not the file's own graph);
@@ -1417,7 +1417,7 @@ export class KnowledgeService {
   }
 
   /**
-   * Apply a held preview to its copy (update-from-file spec, "Applying"). Refused when the preview is
+   * Apply a held preview to its copy. Refused when the preview is
    * gone, expired or of another graph (404), when the copy changed since it was made (409
    * `KNOWLEDGE_INVALID`), or while the copy has a linking run recorded (409 `KNOWLEDGE_BUSY`); no run
    * starts on the copy from the check to the swap. The new directory is built beside the copy, then

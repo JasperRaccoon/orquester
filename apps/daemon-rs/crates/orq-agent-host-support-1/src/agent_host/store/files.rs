@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/store/files.ts
 //!
-//! The file primitives the thread store is built on (spec §5.1). Two rules live here:
+//! The file primitives the thread store is built on. Two rules live here:
 //! - a whole-file rewrite is **tmp + rename**, so a crash mid-write leaves the previous version intact;
 //! - a torn trailing line in an append-only log is **truncated, never fatal**: the process can die between `write()` and
 //!   the newline.

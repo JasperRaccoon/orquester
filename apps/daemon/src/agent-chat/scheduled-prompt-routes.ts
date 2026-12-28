@@ -1,6 +1,6 @@
 /**
  * Scheduled prompts' routes (`agentChatRoutes.scheduledPrompts`, `scheduled-prompts.ts`): schedule,
- * cancel, send now. Daemon-owned — never proxied to the host — and answered in the §6.2 error
+ * cancel, send now. Daemon-owned — never proxied to the host — and answered in the error
  * envelope, so the client's command error handling reads them as every chat route. Registered on
  * BOTH transports, inheriting their auth unchanged (bearer on HTTP, none on the unix socket).
  */

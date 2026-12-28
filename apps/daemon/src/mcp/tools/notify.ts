@@ -1,4 +1,4 @@
-// Catalog family module `notify` (notify_user) — plan Task 9 (unified MCP design 2026-10-15 §4 row 19, §4.1, §5.6).
+// Catalog family module `notify` (notify_user).
 import { z } from "zod";
 import { PUSH_NOTIFY_BODY_MAX_CHARS, PUSH_NOTIFY_TITLE_MAX_CHARS, sanitizeApprovalLabel, type PushNotifyResponse } from "@orquester/api";
 import { defineTool, MUTATING, type AnyOrquesterTool } from "../catalog/contract.ts";

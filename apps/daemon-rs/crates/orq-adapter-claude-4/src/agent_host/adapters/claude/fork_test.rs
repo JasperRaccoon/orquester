@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/fork.test.ts
 //!
-//! Thread lineage: Claude's native fork (spec 2026-10-14 §6), the SDK's `fork_session`, cut by turn id through the rewind planner, against a
+//! Thread lineage: Claude's native fork, the SDK's `fork_session`, cut by turn id through the rewind planner, against a
 //! fake history reader.
 use super::super::history::{ClaudeHistoryForkInput, ClaudeHistoryReadInput, ClaudeHistoryReader, ForkSessionResult};
 use super::super::rollback::{ClaudeHistoryMessage, ClaudeHistoryMessageType};

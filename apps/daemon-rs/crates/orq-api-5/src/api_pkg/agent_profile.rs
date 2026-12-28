@@ -1,14 +1,14 @@
 //! Port of packages/api/src/agent-profile.ts
 //!
 //! Agent profile: the right rail's manager for each agent CLI's own global configuration: MCP servers, skills, plugins, plugin
-//! marketplaces, hooks, slash commands and the global instruction file
-//! (docs/superpowers/specs/2026-09-28-agent-profile-design.md).
+//! marketplaces, hooks, slash commands and the global
+//! instruction file.
 //!
 //! The CLIs' own files are the only source of truth: the daemon reads them for every snapshot and writes them through each vendor's own
-//! path. Nothing here is persisted by Orquester except the stash of items that have no native "off" (spec §4.4).
+//! path. Nothing here is persisted by Orquester except the stash of items that have no native "off".
 //!
 //! Secret values (an MCP server's env and headers) never cross the wire: a view carries `{key, set: true}` and a draft sends a new
-//! value, `keep`, or nothing (spec §8).
+//! value, `keep`, or nothing.
 
 use super::DaemonPointingReason;
 use indexmap::IndexMap;
@@ -135,7 +135,7 @@ impl std::ops::Index<ProfileItemKind> for ProfileItemKindLabels {
     }
 }
 
-/// The kinds each agent has (spec §3), in the order the panel lists them.
+/// The kinds each agent has, in the order the panel lists them.
 pub static AGENT_PROFILE_KINDS: AgentProfileRecord<&[ProfileItemKind]> = {
     use ProfileItemKind::{Command, Hook, Marketplace, Mcp, Plugin, Skill};
     AgentProfileRecord {
@@ -158,7 +158,7 @@ pub static AGENT_PROFILE_CREATABLE_KINDS: AgentProfileRecord<&[ProfileItemKind]>
     }
 };
 
-/// The kinds "Copy to…" moves between agents (spec §6).
+/// The kinds "Copy to…" moves between agents.
 pub const PROFILE_COPYABLE_KINDS: &[ProfileItemKind] = &[ProfileItemKind::Mcp, ProfileItemKind::Skill, ProfileItemKind::Command];
 
 rt::string_enum! {
@@ -216,7 +216,7 @@ pub struct ProfileItemWarning {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, remote = "Self")]
 pub struct ProfileItem {
-    /// Stable, content-derived: `<kind>:<name>`; hooks `hook:<event>:<16 hex>` (spec §4.3).
+    /// Stable, content-derived: `<kind>:<name>`; hooks `hook:<event>:<16 hex>`.
     pub id: String,
     pub kind: ProfileItemKind,
     pub name: String,
@@ -229,7 +229,7 @@ pub struct ProfileItem {
     pub editable: bool,
     pub deletable: bool,
     pub locked: bool,
-    /// Off by stash (spec §4.4) rather than by a native flag.
+    /// Off by stash rather than by a native flag.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stashed: Option<bool>,
     pub source: ProfileItemSource,
@@ -251,7 +251,7 @@ rt::as_read!(ProfileItem);
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, remote = "Self")]
 pub struct ProfileInstructionsInfo {
-    /// The global instruction file this agent loads (spec §3), whether or not it exists yet.
+    /// The global instruction file this agent loads, whether or not it exists yet.
     pub path: String,
     pub exists: bool,
     #[serde(with = "rt::serde_ext::int")]
@@ -369,7 +369,7 @@ pub struct McpServerView {
     /// Per-agent, non-secret extras ([`MCP_ADVANCED_FIELDS`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub advanced: Option<Map<String, Value>>,
-    /// boxes (spec 2026-10-19 §8.4): in a chat whose project runs in a box, run this server INSIDE the box rather than on the
+    /// boxes: in a chat whose project runs in a box, run this server INSIDE the box rather than on the
     /// host behind `orq-agent mcp-bridge`: for a server that must act on the box. Its env and header secrets then reach the
     /// box, in process env only. Absent = false.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1068,7 +1068,7 @@ rt::string_enum! {
 }
 default_is!(ProfilePreviewFileFlag::Binary);
 
-// Approval-card reads (unified MCP design 2026-10-15 §7.1, §7.2) What an `edit_agent_profile` approval card reads: an item's
+// Approval-card reads What an `edit_agent_profile` approval card reads: an item's
 // files in full, an import scan's picked items in full with the repository's commit, and a marketplace plugin's contents,
 // `provides` and commit: each with SHA-256 content hashes the card pins and the write re-verifies (`PREVIEW_STALE`). Both
 // transports, bearer on HTTP, except the socket-only daemon-pointing check. What is and is not guaranteed about secrets: The

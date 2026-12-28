@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/units.test.ts
 //!
-//! The Codex adapter's pure logic (spec §9): the item classifier, the usage accumulator, the probe's shaping and the event queue's drop rule.
+//! The Codex adapter's pure logic: the item classifier, the usage accumulator, the probe's shaping and the event queue's drop rule.
 use crate::support::{cwd, model};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::ThreadTokenUsageUpdatedNotification;
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::{CodexUsageTracker, CompleteTurnOptions, usage_windows_from_rate_limits};
@@ -222,7 +222,7 @@ fn a_usage_row_for_a_turn_that_was_never_begun_does_not_attribute_the_whole_thre
     let usage = CodexUsageTracker::new();
     usage.observe(&usage_of("earlier", 5000, 4500, 500));
     // A compaction turn the server started on its own, so `begin_turn` never ran for it. The baseline is the thread total as it stood a moment before,
-    // NOT zero, which would charge this turn the whole thread (Q1 finding 18).
+    // NOT zero, which would charge this turn the whole thread.
     usage.observe(&usage_of("compaction", 5500, 4500, 1000));
     let settled = complete(&usage, "compaction");
     assert_eq!(settled.usage_status, TurnTokenUsageStatus::Complete);
@@ -307,7 +307,7 @@ fn clamps_a_percentage_outside_0_to_100() {
     assert_eq!(json::to_value(&windows)[0]["usedPercent"], 100);
 }
 
-// §4.6.8 skill mentions are normalised to `$name`
+// skill mentions are normalised to `$name`
 
 /// rewrites any currency symbol, because that is where $ sits on other layouts
 #[test]
@@ -377,7 +377,7 @@ impl Drop for AdapterRig {
     }
 }
 
-// §4.5 CODEX_HOME reaches the provider as an absolute path
+// CODEX_HOME reaches the provider as an absolute path
 
 /// expands tilde homes and preserves an absolute account home on session start
 #[rt::test]
@@ -398,7 +398,7 @@ async fn expands_tilde_homes_and_preserves_an_absolute_account_home_on_session_s
     r.adapter.stop_all().await.unwrap();
 }
 
-// §4.6.4 public provider snapshots
+// public provider snapshots
 
 fn skill_names(skills: &Value) -> Vec<Value> {
     skills.as_array().unwrap().iter().map(|skill| skill["name"].clone()).collect()

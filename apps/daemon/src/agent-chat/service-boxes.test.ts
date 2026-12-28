@@ -1,5 +1,5 @@
 /**
- * Agent chats of box projects on the daemon side (spec 2026-10-19 §7, §8.5): the create sends the
+ * Agent chats of box projects on the daemon side: the create sends the
  * host the box launch field (relay socket, the box's facts, its tooling); the System account, a
  * host without box support, a box that never connected and a destroyed box are refused before
  * anything is created; a host project's chat is unchanged. Also the socket-only sync route the

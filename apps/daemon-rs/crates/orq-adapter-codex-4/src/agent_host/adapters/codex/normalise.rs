@@ -1,14 +1,14 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/normalise.ts
 //!
-//! Codex adapter: `codex app-server` notification → `RuntimeEvent` (spec §4.2, §4.5 Codex "Notifications").
+//! Codex adapter: `codex app-server` notification → `RuntimeEvent` (Codex "Notifications").
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/CodexAdapter.ts:1304-2223`.
 //!
-//! The match over [`ServerNotificationMethod`] is **exhaustive** (§4.2): a protocol release that adds a notification is a compile error here,
-//! and at run time a method this build has never heard of emits `runtime.warning` rather than being dropped by a catch-all (§10). A warning
+//! The match over [`ServerNotificationMethod`] is **exhaustive**: a protocol release that adds a notification is a compile error here,
+//! and at run time a method this build has never heard of emits `runtime.warning` rather than being dropped by a catch-all. A warning
 //! never ends an active turn.
 //!
-//! Everything in this module is pure over its own state, so `raw.ndjson` can be replayed straight back through it in a test (§9).
+//! Everything in this module is pure over its own state, so `raw.ndjson` can be replayed straight back through it in a test.
 use super::child_routing::{CodexChildNotificationRoute, child_item_id, notification_thread_id, route_codex_child_notification};
 use super::items::{ClassifiedItem, CodexThreadItem, classify_item, codex_item_id, codex_item_type, pick, present, text};
 use indexmap::{IndexMap, IndexSet};
@@ -88,7 +88,7 @@ impl RuntimeEventDraft {
     }
 }
 
-/// Codex's raw source for a server notification (§4.2 `RuntimeEventRawSource`).
+/// Codex's raw source for a server notification (`RuntimeEventRawSource`).
 const CODEX_RAW_NOTIFICATION: RuntimeEventRawSource = RuntimeEventRawSource::CodexAppServerNotification;
 /// Codex's raw source for a server→client request.
 pub const CODEX_RAW_REQUEST: RuntimeEventRawSource = RuntimeEventRawSource::CodexAppServerRequest;
@@ -101,7 +101,7 @@ pub struct CodexNormaliserOptions {
     /// construction (no child can exist yet). Notifications for any OTHER thread are routed as collab-child traffic (`child_routing.rs`).
     /// `None`: never known. Never called while the normaliser holds a borrow.
     pub own_thread_id: Option<Rc<dyn Fn() -> Option<String>>>,
-    /// The thread's goal as this session knows it (goals §6). The session owns it (it seeds it from the fold, weighs the resume snapshot with
+    /// The thread's goal as this session knows it. The session owns it (it seeds it from the fold, weighs the resume snapshot with
     /// it and feeds it the responses to its own goal requests) and shares it here, as it shares `usage`. `None`: a fresh one.
     pub goals: Option<Rc<CodexGoalTracker>>,
 }
@@ -170,8 +170,8 @@ pub struct CodexNormaliser {
     open_items: RefCell<IndexMap<String, CanonicalItemType>>,
     /// itemId → the turn it belongs to, so a settle closes only that turn's items.
     open_item_turns: RefCell<IndexMap<String, String>>,
-    /// A collab child's calls still in progress, by namespaced id. Kept apart from `open_items`: a child works on past the parent's turn
-    /// (§3.1), so the parent's `turn/completed` must not close them; the child's own does, or its `thread/closed`, or a Stop or the exit
+    /// A collab child's calls still in progress, by namespaced id. Kept apart from `open_items`: a child works on past the parent's turn,
+    /// so the parent's `turn/completed` must not close them; the child's own does, or its `thread/closed`, or a Stop or the exit
     /// ([`close_open_items`](Self::close_open_items)).
     open_child_items: RefCell<IndexMap<String, OpenChildItem>>,
     /// Set while a turn is live, so `turn.completed` can carry the usage.
@@ -186,12 +186,12 @@ pub struct CodexNormaliser {
     /// The active turn already raised its usage-limit `runtime.error`.
     turn_limit_raised: Cell<bool>,
     /// The account's rate-limit windows as `account/rateLimits/updated` last reported them, keyed `<limitId>:<primary|secondary>`, so a
-    /// terminal usage-limit error can say when the exhausted window resets (workflows §5.4). Sparse updates merge: a `null` window is "not
+    /// terminal usage-limit error can say when the exhausted window resets. Sparse updates merge: a `null` window is "not
     /// reported", never "cleared".
     rate_limit_windows: RefCell<IndexMap<String, RememberedRateLimitWindow>>,
     /// Agent paths seen, so the `/root` trap never registers the root as a child.
     known_agent_paths: RefCell<IndexSet<String>>,
-    /// Child thread id → its live turn id, so Stop can reach the fleet (§4.5).
+    /// Child thread id → its live turn id, so Stop can reach the fleet.
     child_turns: RefCell<IndexMap<String, String>>,
     /// Child thread id → the linkage of the launch record this session saw (`subAgentActivity started`), repeated on the start of every later
     /// run. A child missing here was launched before this session: a resume after a host restart.
@@ -215,7 +215,7 @@ pub struct CodexNormaliser {
     /// before (the records' order against the child's own notifications is unverified) and writing its end would settle the new run, so it
     /// only marks the child settled; the run ends at its own `turn/completed`.
     relaunched_turns: RefCell<IndexSet<String>>,
-    /// What a collab call asked a child to do, waiting for the start of the run it prompts, the top of the agent's drill-in (§7.6): by the
+    /// What a collab call asked a child to do, waiting for the start of the run it prompts, the top of the agent's drill-in: by the
     /// child the call addresses (`receiverThreadIds`). A prompt reaches a start only when its call is read first (fixtures README observation
     /// 21). A call is keyed as its item is: the parent's by its own id, a child's by its namespaced one.
     child_prompts: RefCell<IndexMap<String, WaitingPrompt>>,
@@ -225,7 +225,7 @@ pub struct CodexNormaliser {
     /// a Stop with no turn running, or the exit, abandoned it while it waited. A later frame of one records nothing. Collab calls only.
     spent_calls: RefCell<IndexSet<String>>,
     /// Turns already settled by `turn/completed`. `turn/start`'s response can arrive AFTER the completion notification for the same turn, and
-    /// re-activating it would leave the session `running` forever (Q1 finding 3). Bounded to the most recent [`SETTLED_TURNS_CAP`]: insertion
+    /// re-activating it would leave the session `running` forever. Bounded to the most recent [`SETTLED_TURNS_CAP`]: insertion
     /// order is eviction order. The child bookkeeping above needs no cap: it grows by one entry per child thread a session sees, not per
     /// turn.
     settled_turns: RefCell<IndexSet<String>>,
@@ -278,12 +278,12 @@ impl CodexNormaliser {
         *self.session_tools_server_name.borrow_mut() = name;
     }
 
-    /// True when `turn/completed` has already settled this turn (Q1 finding 3).
+    /// True when `turn/completed` has already settled this turn.
     pub fn has_settled(&self, turn_id: &str) -> bool {
         self.settled_turns.borrow().contains(turn_id)
     }
 
-    /// Live collab children as `(child_thread_id, child_turn_id)` (§4.5 step 3).
+    /// Live collab children as `(child_thread_id, child_turn_id)`.
     pub fn live_child_turns(&self) -> Vec<(String, String)> {
         self.child_turns.borrow().iter().map(|(child, turn)| (child.clone(), turn.clone())).collect()
     }
@@ -297,7 +297,7 @@ impl CodexNormaliser {
         self.usage.begin_turn(turn_id);
     }
 
-    /// The thread's settings moved without a turn (`thread/settings/update`, goals §4.6): the turns Codex starts next, a goal's, run on them,
+    /// The thread's settings moved without a turn (`thread/settings/update`): the turns Codex starts next, a goal's, run on them,
     /// so their `turn.started` names them. An effort left out is left as it was, as the provider leaves it.
     pub fn note_thread_settings(&self, model: &str, effort: Option<&str>) {
         *self.turn_model.borrow_mut() = Some(model.to_owned());
@@ -318,7 +318,7 @@ impl CodexNormaliser {
         self.turn_limit_raised.set(false);
     }
 
-    /// Forget the agent bookkeeping a dead child abandoned (Q1 finding 19).
+    /// Forget the agent bookkeeping a dead child abandoned.
     ///
     /// The known agent paths are otherwise pruned only by a terminal `subAgentActivity`, which an interrupted fleet never sends, so
     /// `hasSubagents` would stay true for the session's life, and the child turns would keep naming turns nothing can interrupt any more.
@@ -345,7 +345,7 @@ impl CodexNormaliser {
         }
     }
 
-    /// Forget the agents a SETTLED turn started, once its usage has been read (Q1 finding 19, W1's report).
+    /// Forget the agents a SETTLED turn started, once its usage has been read (the orchestrator's report).
     ///
     /// The known agent paths answer one question, "did *this* turn have subagents?", and are otherwise pruned only by a terminal
     /// `subAgentActivity`. Left alone they make `hasSubagents` true for every later turn in the session; cleared at interrupt time instead,
@@ -353,7 +353,7 @@ impl CodexNormaliser {
     /// is final.
     ///
     /// Deliberately NOT [`forget_agents`](Self::forget_agents): the child turns must outlive their parent turn. A collab child keeps working
-    /// after `turn/completed` (§3.1), and they are the only thing §6.2's session-scoped Stop has left to reach the fleet with (R6).
+    /// after `turn/completed`, and they are the only thing the session-scoped Stop has left to reach the fleet with.
     pub fn forget_turn_agents(&self) {
         self.known_agent_paths.borrow_mut().clear();
     }
@@ -363,7 +363,7 @@ impl CodexNormaliser {
         self.open_items.borrow().keys().chain(self.open_child_items.borrow().keys()).cloned().collect()
     }
 
-    /// Close every item still `inProgress` and forget it (R3 finding 1, Q1 19). `status` is `Completed` or `Failed`.
+    /// Close every item still `inProgress` and forget it (Q1 19). `status` is `Completed` or `Failed`.
     ///
     /// `turn/interrupt` **silently abandons** in-progress items: no `item/completed` ever arrives for them (fixtures README obs. 5), and a
     /// SIGTERM'd child stops mid-item too (obs. 16). Without this the timeline keeps a permanently spinning command row after every Stop, and
@@ -397,11 +397,11 @@ impl CodexNormaliser {
     /// Translate one server notification: its method as it came (one this build does not know included) and its `params` (`null` when the
     /// frame has none).
     ///
-    /// Empty for a notification that is deliberately not represented in the §4.2 union; those are listed explicitly in the match, never
+    /// Empty for a notification that is deliberately not represented in the union; those are listed explicitly in the match, never
     /// reached by a default arm. Fails where TS would throw on a malformed frame, which the peer reports as an unknown one.
     pub fn notification(&self, method: &str, params: &Value) -> Result<Vec<RuntimeEventDraft>> {
-        // Collab children are separate threads on the SAME connection, so the first question about any notification is whose thread it is about
-        // (§4.5 "Trap"; R3 finding 2). No thread id means the notification is connection-scoped (`account/rateLimits/updated`) and is ours.
+        // Collab children are separate threads on the SAME connection, so the first question about any notification is whose thread it is about.
+        // No thread id means the notification is connection-scoped (`account/rateLimits/updated`) and is ours.
         let own = self.own_thread_id.as_ref().and_then(|own| own());
         match (own, notification_thread_id(method, params)) {
             (Some(own), Some(about)) if about != own => self.child_notification(method, about, params),
@@ -439,7 +439,7 @@ impl CodexNormaliser {
             Method::ThreadStarted => plain(Body::ThreadStarted(ThreadStartedPayload {
                 provider_thread_id: string(member(params, "thread", "id")?, "id"),
             })),
-            // `activeFlags: ["waitingOnApproval"]` IS emitted on this CLI, contrary to §4.2's "waiting is never emitted". `waiting` has no arm
+            // `activeFlags: ["waitingOnApproval"]` IS emitted on this CLI, contrary to "waiting is never emitted". `waiting` has no arm
             // in `RuntimeThreadState`, so the flag is carried as state `active`: the host still derives "waiting on you" from the open request.
             Method::ThreadStatusChanged => thread_state(thread_state_of(member(params, "status", "type")?)),
             Method::ThreadArchived => thread_state(RuntimeThreadState::Archived),
@@ -490,7 +490,7 @@ impl CodexNormaliser {
                 }
                 self.forget_turn_error();
                 self.remember_settled_turn(&turn_id);
-                // A turn the provider abandoned leaves its in-progress items with no `item/completed` of their own (R3 finding 1). Close them
+                // A turn the provider abandoned leaves its in-progress items with no `item/completed` of their own. Close them
                 // BEFORE the turn row so the timeline never shows a tool still running under a finished turn.
                 let close_as = if interrupted { RuntimeItemStatus::Failed } else { RuntimeItemStatus::Completed };
                 let mut events = self.close_open_items(close_as, Some(&turn_id), Some(&raw()));
@@ -555,7 +555,7 @@ impl CodexNormaliser {
             Method::ItemFileChangeOutputDelta => content(RuntimeContentStreamKind::FileChangeOutput),
             Method::ItemPlanDelta => of_item(Body::TurnProposedDelta(TurnProposedDeltaPayload { delta: string(params, "delta") })),
 
-            // Hooks. §4.2 marks the hook group "Claude only", but it is a Codex notification too, and on an Orquester host it is ALWAYS present
+            // Hooks. The hook group began as Claude only, but it is a Codex notification too, and on an Orquester host it is ALWAYS present
             // because the daemon installs its own agent hooks (fixtures README observation 18).
             Method::HookStarted => {
                 let run = member(params, "run", "id")?;
@@ -589,12 +589,12 @@ impl CodexNormaliser {
                 *self.last_turn_error_info.borrow_mut() = info.cloned();
                 let detail = Some(Value::Object(pick(error, &["codexErrorInfo"])));
                 let turn_id = non_empty_text(params, "turnId");
-                // `willRetry` maps DIRECTLY onto §10's "retryable provider errors are runtime.warning, terminal ones runtime.error": no
+                // `willRetry` maps DIRECTLY onto "retryable provider errors are runtime.warning, terminal ones runtime.error": no
                 // heuristic needed (fixtures README observation 13).
                 if json::truthy_opt(params.get("willRetry")) {
                     RuntimeEventDraft { turn_id, ..warning(message, detail) }
                 } else {
-                    // Only the TERMINAL error names an account failure (workflows §5.4): a retry that may still succeed is not acted on.
+                    // Only the TERMINAL error names an account failure: a retry that may still succeed is not acted on.
                     let reason = failure_reason_of(info);
                     let usage_limit = reason == Some(RuntimeFailureReason::UsageLimit);
                     let resets_at = if usage_limit { self.exhausted_window_resets_at() } else { None };
@@ -613,7 +613,7 @@ impl CodexNormaliser {
                 }
             }
             Method::Warning | Method::GuardianWarning => warning(string(params, "message"), None),
-            // §4.2 deliberately has no `config.warning` arm; surfacing it as a runtime warning is what keeps §10's "never dropped by a
+            // There is deliberately no `config.warning` arm; surfacing it as a runtime warning is what keeps "never dropped by a
             // catch-all". It arrives BEFORE the first request, so the session must already be listening (fixtures README observation 18).
             Method::ConfigWarning | Method::DeprecationNotice => warning(string(params, "summary"), present(params, "details").cloned()),
             Method::WindowsWorldWritableWarning => warning(json::stringify(params), None),
@@ -647,13 +647,13 @@ impl CodexNormaliser {
                 text(params, "turnId"),
             ),
 
-            // The provider's own goal (goals §6.2.1): after every set, on the model's `create_goal` / `update_goal`, on progress flushes and at
+            // The provider's own goal: after every set, on the model's `create_goal` / `update_goal`, on progress flushes and at
             // turn stop, and once as a snapshot after every `thread/resume`, which is the `cleared` fixture 07 records. The tracker names the
             // change and decides whether it is news; a collab child's goal never reaches here, it is child chatter (`child_routing.rs`).
             Method::ThreadGoalUpdated => {
                 let provider_goal = params.get("goal");
                 let Some(goal) = provider_goal.and_then(agent_goal_from_codex) else {
-                    // A status this build does not know: surfaced, never folded as a clear and never dropped (§10). The tracked goal stays as it
+                    // A status this build does not know: surfaced, never folded as a clear and never dropped. The tracked goal stays as it
                     // was, but the provider did speak: counted, and a snapshot it was is over.
                     self.goals.unreadable();
                     return Ok(vec![warning("Unrecognised codex goal".to_owned(), provider_goal.cloned())]);
@@ -666,10 +666,10 @@ impl CodexNormaliser {
             }
 
             // Handled, no arm. Every method below is KNOWN and deliberately produces no runtime event. Listing them one by one rather than
-            // letting a default arm swallow them is the whole point of §10: adding a notification to the protocol breaks this match instead of
+            // letting a default arm swallow them is the whole point: adding a notification to the protocol breaks this match instead of
             // silently disappearing.
             Method::ThreadSettingsUpdated // sticky thread config; read by the session, not the timeline
-            | Method::ThreadReverted // §5.5 revert is host-orchestrated; the ack adds nothing
+            | Method::ThreadReverted // Revert is host-orchestrated; the ack adds nothing
             | Method::ThreadQueueChanged
             | Method::ThreadProjectUpdated
             | Method::ThreadEnvironmentConnected
@@ -689,9 +689,9 @@ impl CodexNormaliser {
             | Method::ProcessOutputDelta
             | Method::ProcessExited
             | Method::McpServerStartupStatusUpdated // 190 across the captures; pure noise
-            | Method::McpServerOauthLoginCompleted // §4.2 excludes `mcp.oauth.completed`
+            | Method::McpServerOauthLoginCompleted // Excluded on purpose: `mcp.oauth.completed`
             | Method::McpServerEventStreamNotification
-            | Method::AccountUpdated // §4.2 excludes `account.updated`
+            | Method::AccountUpdated // Excluded on purpose: `account.updated`
             | Method::AppListUpdated
             | Method::RemoteControlStatusChanged
             | Method::ExternalAgentConfigImportProgress
@@ -702,7 +702,7 @@ impl CodexNormaliser {
             | Method::FuzzyFileSearchSessionUpdated
             | Method::FuzzyFileSearchSessionCompleted
             | Method::WindowsSandboxSetupCompleted
-            // §4.2 excludes every `thread.realtime.*`; voice mode is out of scope (§2).
+            // Excluded on purpose: every `thread.realtime.*`; voice mode is out of scope.
             | Method::ThreadRealtimeStarted
             | Method::ThreadRealtimeItemAdded
             | Method::ThreadRealtimeItemStarted
@@ -715,7 +715,7 @@ impl CodexNormaliser {
             | Method::ThreadRealtimeError
             | Method::ThreadRealtimeClosed => return Ok(Vec::new()),
 
-            // A method the generated catalogue does not contain is surfaced as a warning (§10), which never ends the turn.
+            // A method the generated catalogue does not contain is surfaced as a warning, which never ends the turn.
             Method::Unrecognized(method) => {
                 // A frame with no `params` reads `null` here; it has no detail.
                 warning(format!("Unrecognised codex notification: {method}"), Some(params).filter(|params| !params.is_null()).cloned())
@@ -924,7 +924,7 @@ impl CodexNormaliser {
 
         events.push(with_base(phase.body(item_payload(classified, None))));
 
-        // The REPLY-LESS question path (§4.5 "Two question paths"; R3 finding 3). An `agentMessage` completing with `delivery: "async"` and
+        // The REPLY-LESS question path. An `agentMessage` completing with `delivery: "async"` and
         // questions is Codex asking without blocking on a JSON-RPC reply: the answer goes back as an ordinary turn, so no pending request is
         // created and the id is synthetic. Never observed in the captures, but fully typed in the bindings.
         if phase == Phase::Completed && item_type == Some("agentMessage") && text(item, "delivery") == Some("async") {
@@ -932,7 +932,7 @@ impl CodexNormaliser {
             if !questions.is_empty() {
                 events.push(RuntimeEventDraft {
                     request_id: Some(format!("codex-async:{}:{item_id}", text(params, "threadId").unwrap_or_default())),
-                    // The answer is an ordinary `sendTurn`, not a protocol reply, which is exactly what makes it dismissible (§4.2).
+                    // The answer is an ordinary `sendTurn`, not a protocol reply, which is exactly what makes it dismissible.
                     ..with_base(RuntimeEventBody::UserInputRequested(UserInputRequestedPayload {
                         questions,
                         response_mode: Some(RuntimeUserInputResponseMode::Message),
@@ -943,7 +943,7 @@ impl CodexNormaliser {
             }
         }
 
-        // The plan item's completed text is the proposal §4.2 shows as a plan card; `item/plan/delta` streamed it, and this is the
+        // The plan item's completed text is the proposal shown as a plan card; `item/plan/delta` streamed it, and this is the
         // authoritative final form.
         if phase == Phase::Completed && item_type == Some("plan") {
             events.push(with_base(RuntimeEventBody::TurnProposedCompleted(TurnProposedCompletedPayload {
@@ -952,7 +952,7 @@ impl CodexNormaliser {
             })));
         }
 
-        // Compaction on this CLI is a whole extra turn signalled by this item (fixtures README observation 8), so the §4.2 `compacted` thread
+        // Compaction on this CLI is a whole extra turn signalled by this item (fixtures README observation 8), so the  `compacted` thread
         // state has to be synthesised here.
         if phase == Phase::Completed && item_type == Some("contextCompaction") {
             events.push(with_base(RuntimeEventBody::ThreadStateChanged(self.compacted())));
@@ -1045,9 +1045,9 @@ impl CodexNormaliser {
 
     // --- Collab children ---
 
-    /// A notification about a collab CHILD thread (R3 finding 2).
+    /// A notification about a collab CHILD thread.
     ///
-    /// Three routes, and the default is deliberately `Parent`: §4.5's "Trap" records that *two shipped bugs came from a catch-all*, so an
+    /// Three routes, and the default is deliberately `Parent`: records that *two shipped bugs came from a catch-all*, so an
     /// unknown method is forwarded and surfaced rather than swallowed.
     fn child_notification(&self, method: &str, child_thread_id: &str, params: &Value) -> Result<Vec<RuntimeEventDraft>> {
         match route_codex_child_notification(method) {
@@ -1085,7 +1085,7 @@ impl CodexNormaliser {
                 // Whatever prompted this run is taken now: a new run's start carries it, and the launch's own first turn, whose start the launch
                 // record already wrote, drops it, so no LATER run ever carries it.
                 let prompt = self.take_child_prompt(child_thread_id, None);
-                // Remembered so Stop can interrupt the fleet before the parent (§4.5 step 3): the child turn id exists nowhere else.
+                // Remembered so Stop can interrupt the fleet before the parent: the child turn id exists nowhere else.
                 self.child_turns.borrow_mut().insert(task_id(), turn_id.clone());
                 self.settled_children.borrow_mut().shift_remove(child_thread_id);
                 self.child_answers.borrow_mut().shift_remove(child_thread_id);
@@ -1124,7 +1124,7 @@ impl CodexNormaliser {
                 let interrupted = matches!(state, RuntimeTurnState::Interrupted | RuntimeTurnState::Cancelled);
                 // The run's end record came first and said how it ended: nothing more to say about the run but the calls it left open.
                 let ended = self.end_recorded.borrow().contains(child_thread_id);
-                // A turn the provider abandoned leaves its in-progress items with no `item/completed` of their own (R3 finding 1): a child's as
+                // A turn the provider abandoned leaves its in-progress items with no `item/completed` of their own: a child's as
                 // the parent's, and closed by the same rule, before the task row.
                 let mut events = self.close_child_items(
                     if interrupted { RuntimeItemStatus::Failed } else { RuntimeItemStatus::Completed },
@@ -1353,9 +1353,9 @@ impl CodexNormaliser {
         }
     }
 
-    /// `subAgentActivity` → the §4.2 task events.
+    /// `subAgentActivity` → the task events.
     ///
-    /// **The trap (§4.5).** Codex emits `subAgentActivity {agentPath:"/root"}` *about the root thread*; registering that as its own child made
+    /// **The trap.** Codex emits `subAgentActivity {agentPath:"/root"}` *about the root thread*; registering that as its own child made
     /// threads hang "working" forever. The root path is therefore never a task.
     ///
     /// The launch record's start carries a launch id (`codex-launch:<item id>`), so a later run of the child, which starts under its own turn's
@@ -1551,9 +1551,9 @@ fn remember(memory: &RefCell<IndexSet<String>>, id: &str, cap: usize) {
     }
 }
 
-// --- Request classification (§4.3) ---
+// --- Request classification ---
 
-/// The reply-less path's questions (§4.5; R3 finding 3).
+/// The reply-less path's questions.
 ///
 /// `AsyncUserInputQuestion` is `{title, options: Array<string> | null}`, a DIFFERENT shape from the RPC path's `{id, header, question,
 /// options:[{label, description}]}`. There is no id on the wire, so the title is the id (the answer is prose in a follow-up turn, not a keyed
@@ -1585,7 +1585,7 @@ fn to_async_user_input_questions(questions: Option<&Value>) -> Vec<UserInputQues
         .collect()
 }
 
-/// Server→client request method → §4.3's canonical request type.
+/// Server→client request method → the canonical request type.
 pub fn canonical_request_type(method: &str) -> CanonicalRequestType {
     match method {
         "item/commandExecution/requestApproval" => CanonicalRequestType::CommandExecutionApproval,
@@ -1705,7 +1705,7 @@ fn exhaustion_http_status(info: Option<&Value>) -> Option<f64> {
     info?.get("responseTooManyFailedAttempts")?.get("httpStatusCode").and_then(json::num)
 }
 
-/// The account failure a TERMINAL error names (workflows §5.4), read off `codexErrorInfo` alone, never the message. A connection failure the
+/// The account failure a TERMINAL error names, read off `codexErrorInfo` alone, never the message. A connection failure the
 /// server stamped 401 is a refused login too. Retries exhausted on 429 are a usage or rate limit; exhaustion on any other status stays a
 /// transport failure with no reason.
 fn failure_reason_of(info: Option<&Value>) -> Option<RuntimeFailureReason> {
@@ -1752,8 +1752,8 @@ fn error_class_of(info: Option<&Value>) -> RuntimeErrorClass {
     }
 }
 
-/// The root thread's own path. `subAgentActivity {agentPath:"/root"}` is ABOUT the root thread and must never become a child task (§4.5
-/// "Trap").
+/// The root thread's own path. `subAgentActivity {agentPath:"/root"}`
+/// is ABOUT the root thread and must never become a child task.
 fn is_root_agent_path(path: &str) -> bool {
     matches!(str16::trim(path), "" | "/" | "/root")
 }

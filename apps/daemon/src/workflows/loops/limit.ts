@@ -1,4 +1,4 @@
-// Automated workflows — a loop edge taken at its limit (spec 2026-11-10 §7.2): the loop-limit gate.
+// Automated workflows — a loop edge taken at its limit: the loop-limit gate.
 //
 // The source block's pass has finished on the loop's handle (its output kept), but its loop edge
 // has been taken `limit` times. Instead of failing, the engine asks the person with a gate on the
@@ -20,7 +20,7 @@ import type { LoopEdge } from "./state.ts";
 export const LOOP_LIMIT_ALLOW = "allow";
 export const LOOP_LIMIT_STOP = "stop";
 
-/** The loop-limit gate's choices (§7.2). */
+/** The loop-limit gate's choices. */
 export const LOOP_LIMIT_CHOICES: readonly WorkflowGateChoiceView[] = [
   { id: LOOP_LIMIT_ALLOW, label: "Allow one more loop", color: "primary", comment: "none" },
   { id: LOOP_LIMIT_STOP, label: "Stop", color: "danger", comment: "none" }

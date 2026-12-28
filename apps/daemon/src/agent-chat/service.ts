@@ -2,9 +2,9 @@
  * The daemon-side agent-chat service: one object `startDaemon` creates, wires
  * and stops.
  *
- * It owns the supervisor (§3.1), the host client, the chat tab records (§5.2),
- * the coarse summary subscription (§6.4) and the route dependencies of
- * §6.2/§6.3. `index.ts` keeps only the boot order and the `/api/sessions`
+ * It owns the supervisor, the host client, the chat tab records,
+ * the coarse summary subscription and the route dependencies.
+ * `index.ts` keeps only the boot order and the `/api/sessions`
  * lifecycle glue.
  */
 
@@ -117,7 +117,7 @@ const PROVIDER_REFRESH_DEBOUNCE_MS = 10_000;
 const PROVIDER_REFRESH_DEADLINE_MS = 30_000;
 
 /**
- * Deadline on the agent goals §5.7 `POST /goals/hold`. Short: the host only
+ * Deadline on the  `POST /goals/hold`. Short: the host only
  * pauses goals (each bounded by its own `goalPauseMs`) and writes a few head
  * files. The supervisor never awaits it — one request in flight at a time —
  * so it bounds only how long a request can occupy that slot. A missed
@@ -127,7 +127,7 @@ const PROVIDER_REFRESH_DEADLINE_MS = 30_000;
 const GOAL_HOLD_DEADLINE_MS = 5_000;
 
 /**
- * Deadline on the agent profile §4.8 `POST /opencode/recycle-idle`. The host
+ * Deadline on the  `POST /opencode/recycle-idle`. The host
  * answers once every idle server it stopped is gone (each within its 1 s kill
  * grace), so this only bounds a host that hangs.
  */
@@ -137,7 +137,7 @@ const OPENCODE_RECYCLE_DEADLINE_MS = 15_000;
 const PROFILE_LEASES_DEADLINE_MS = 5_000;
 
 /**
- * Deadlines on the agent goals §5.7 legacy handover's host calls (a host from
+ * Deadlines on the legacy handover's host calls (a host from
  * before the goal hold): a thread snapshot, a session stop, and — on the
  * replacement — the resume of the sessions stopped. The supervisor awaits the
  * first two inside its transition queue, never on boot adoption (the fallback
@@ -147,7 +147,7 @@ const PROFILE_LEASES_DEADLINE_MS = 5_000;
 const LEGACY_GOAL_CALL_DEADLINE_MS = 5_000;
 
 /**
- * Host updates (spec 2026-11-01 P2.3): `/retire`, `/unretire` and `…/adopt`. Each runs under the
+ * Host updates: `/retire`, `/unretire` and `…/adopt`. Each runs under the
  * host's per-thread command serialisation (an adopt brings a thread in as boot would), so it is
  * given as long as a `/stop`. A timeout is a failure the supervisor handles (fall back, retry).
  */
@@ -176,7 +176,7 @@ export interface AgentChatServiceOptions {
   baseDir: string;
   /** The clock a fork reconcile's backoff reads (tests); `Date.now` by default. */
   now?: () => number;
-  /** The daemon's own unix socket, handed to the host for session-tool calls (design 2026-10-14 §1.1). */
+  /** The daemon's own unix socket, handed to the host for session-tool calls. */
   daemonSocketPath?: string;
   daemonDir: string;
   platform: RuntimePlatform;
@@ -184,7 +184,7 @@ export interface AgentChatServiceOptions {
   cwd: string;
   /** The wider session PATH, so the host resolves user-installed CLIs. */
   sessionPath: string;
-  /** The daemon's own env, read ONLY for the four vars §8 names. */
+  /** The daemon's own env, read ONLY for the four vars named here. */
   env: NodeJS.ProcessEnv;
   tmux: SupervisorTmux | null;
   broadcaster: SummaryBroadcaster;
@@ -193,7 +193,7 @@ export interface AgentChatServiceOptions {
   registryEntry(refId: string): RegistryEntry | undefined;
   /**
    * The SAME launch env a terminal launch of this entry would get today —
-   * account home, timeouts (§3.1 "Launch environment"). `index.ts` passes its
+   * account home, timeouts. `index.ts` passes its
    * own `resolveExtraEnv` body so the two can never drift.
    */
   resolveLaunchEnv(
@@ -210,7 +210,7 @@ export interface AgentChatServiceOptions {
   resolveTrustedProjectDir(projectPath: string): Promise<string | null>;
   /**
    * boxes: the image reader of a project that lives in a box (its page's local images are read
-   * there, spec §8.9); undefined for a host project. Absent: every project is a host project.
+   * there); undefined for a host project. Absent: every project is a host project.
    */
   localImages?(projectDir: string): LocalImageReader | undefined;
   /**
@@ -220,15 +220,15 @@ export interface AgentChatServiceOptions {
    */
   sendAttachment(reply: FastifyReply, path: string): Promise<unknown>;
   /**
-   * Headless Chromium for agent pages (design 2026-10-14 §2.1, §2.2):
-   * `html_preview` screenshots and the heights `html_render` publishes with.
-   * Absent: previews are unavailable and pages publish without heights.
+   * Headless Chromium for agent pages: `html_preview` screenshots and the
+   * heights `html_render` publishes with. Absent: previews are unavailable
+   * and pages publish without heights.
    */
   htmlPreview?: HtmlPageRenderer;
-  /** Managed accounts + family defaults, for the §7.7 auth overlay (see `provider-auth-overlay.ts`). */
+  /** Managed accounts + family defaults, for the auth overlay (see `provider-auth-overlay.ts`). */
   listManagedAccounts?(): { accounts: AgentAccount[]; defaults?: Partial<Record<AgentAccount["agent"], string | null>> };
   /**
-   * Agent Profiles (spec 2026-10-18): how a chat launch gets its profile — `index.ts` wires the
+   * Agent Profiles: how a chat launch gets its profile — `index.ts` wires the
    * preparation lifecycle through {@link AgentChatService.setSessionProfiles} once it exists.
    * Absent: every launch, fork or switch that names a profile is refused.
    */
@@ -248,10 +248,10 @@ export interface AgentChatServiceOptions {
   };
 }
 
-/** boxes (spec 2026-10-19 §8.5): what a chat launch needs to know about box projects. */
+/** boxes: what a chat launch needs to know about box projects. */
 export interface ChatBoxes {
   registry: Pick<BoxRegistry, "locate">;
-  /** The per-session env the box's tooling plugins contribute (spec §10); absent: none. */
+  /** The per-session env the box's tooling plugins contribute; absent: none. */
   tooling?: Pick<BoxToolingProvisioner, "contribution">;
 }
 
@@ -292,13 +292,13 @@ const PROFILE_SWITCH_RECORDS = 256;
 /**
  * `POST /api/sessions` with `kind: "agent-chat"`.
  *
- * The §6.1 extras ride the nested `chat` block the client sends; the flattened
+ * The extras ride the nested `chat` block the client sends; the flattened
  * spelling is still accepted so a socket/curl caller (and an older bundle) is
  * not a 400.
  */
 export type CreateAgentChatRequest = CreateSessionRequest & Partial<CreateAgentChatSessionFields>;
 
-/** Read §6.1's fields from either spelling, nested first. */
+/** Read the fields from either spelling, nested first. */
 function chatFields(req: CreateAgentChatRequest): Partial<CreateAgentChatSessionFields> {
   return {
     ...(req.modelSelection !== undefined ? { modelSelection: req.modelSelection } : {}),
@@ -422,11 +422,11 @@ export class AgentChatService {
   readonly chat: ChatSessionManager;
   /**
    * "The agent host" for every thread and global route: routed per request to the host that
-   * serves it (spec 2026-11-01 P2.4 R24), so no caller knows an update runs several.
+   * serves it, so no caller knows an update runs several.
    */
   private readonly client: HostClient;
   /**
-   * Every live host and who owns which thread: the supervisor (P2.4 R24/R25). Its health probe,
+   * Every live host and who owns which thread: the supervisor. Its health probe,
    * `/stop`, retire and adopt calls address one generation through `supervisor.clientFor`.
    */
   private readonly hostDirectory: HostDirectory;
@@ -434,7 +434,7 @@ export class AgentChatService {
   private readonly summary: AgentChatSummaryService;
   private healthTimer: ReturnType<typeof setInterval> | null = null;
   /**
-   * Signs the URLs agent pages are framed from (spec 2026-10-14 §2.2). Its
+   * Signs the URLs agent pages are framed from. Its
    * key is this process's own, never persisted: a restart retires them all.
    */
   private readonly visualUrls: VisualUrlSigner = createVisualUrlSigner();
@@ -471,11 +471,11 @@ export class AgentChatService {
       adapters: {
         probe: (generation) => this.probe(generation),
         requestStop: (generation) => this.requestHostStop(generation),
-        // Host updates (spec 2026-11-01 P2.3/P2.4): retire the old host instead of stopping it.
+        // Host updates: retire the old host instead of stopping it.
         requestRetire: (generation) => this.requestHostRetire(generation),
         requestUnretire: (generation) => this.requestHostUnretire(generation),
         requestAdopt: (generation, threadId) => this.requestHostAdopt(generation, threadId),
-        // Agent goals §5.7: asked on every blocked drain evaluation while a
+        // Asked on every blocked drain evaluation while a
         // deploy waits, which is what keeps the host's hold lease alive.
         requestHoldGoals: () => this.requestHostHoldGoals(),
         // …and, on a host from before that route, the legacy handover's calls.
@@ -503,10 +503,10 @@ export class AgentChatService {
         },
         now: Date.now,
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        // The host's OWN refresh (§4.6.4) reaches the bus through here; the
+        // The host's OWN refresh reaches the bus through here; the
         // explicit refresh route publishes separately.
         onProvidersRevision: () => this.summary.publishProvidersChanged(),
-        // The daemon's own liveness view for the §3.1 drain: the host a deploy
+        // The daemon's own liveness view for the drain: the host a deploy
         // replaces may predate `backgroundWorkThreadIds` on `/health`. Unknown
         // (null) until the first poll round — boot adoption runs before the
         // poll starts, and an empty view would read as "nothing running".
@@ -517,7 +517,7 @@ export class AgentChatService {
         logger: opts.logger
       }
     });
-    // The hosts the daemon talks to (P2.4 R24/R25): the supervisor owns which serves what.
+    // The hosts the daemon talks to: the supervisor owns which serves what.
     this.hostDirectory = this.supervisor;
     this.client = new RoutingHostClient(this.hostDirectory);
     this.summary = new AgentChatSummaryService({
@@ -531,7 +531,7 @@ export class AgentChatService {
       // retiring host's threads are still read (`directory`).
       isHostHealthy: () => this.supervisor.isHealthy(),
       directory: this.hostDirectory,
-      // A settled turn reopens the §3.1 drain window, so a deploy's version
+      // A settled turn reopens the drain window, so a deploy's version
       // handover happens the moment the host goes quiet — and so does a
       // subagent fleet or watch loop finishing, which the drain also waits on.
       onTurnSettled: (threadId) => this.supervisor.handleTurnSettled(threadId),
@@ -588,7 +588,7 @@ export class AgentChatService {
 
   /**
    * The daemon's `request_secret` cards (`index.ts`): a pending card raises the
-   * thread's attention as a pending question does (design 2026-10-14 §5).
+   * thread's attention as a pending question does.
    */
   setSecretRequests(source: SummarySecretRequests): void {
     this.summary.setSecretRequests(source);
@@ -615,7 +615,7 @@ export class AgentChatService {
   }
 
   /**
-   * The §5.2 contributor the session manager writes and reads our records
+   * The contributor the session manager writes and reads our records
    * through. `owns` is what keeps a chat record out of the tmux reattach and
    * out of the orphan reap.
    */
@@ -674,13 +674,13 @@ export class AgentChatService {
     this.supervisor.stop();
   }
 
-  /** Pids `/api/system/processes/kill` must refuse (§3.1 "Kill guard"). */
+  /** Pids `/api/system/processes/kill` must refuse. */
   protectedPids(): number[] {
     return this.supervisor.protectedPids();
   }
 
   /**
-   * Agent Profiles (spec 2026-10-18): true when the adopted host launches a profile thread with
+   * Agent Profiles: true when the adopted host launches a profile thread with
    * its profile (`AgentHostCapabilities.sessionProfiles`). A host without it would quietly run
    * one as Global, so a launch or switch that names a profile must be refused (or wait for the
    * deploy's host restart) while this is false.
@@ -696,7 +696,7 @@ export class AgentChatService {
     this.sessionProfiles = profiles;
   }
 
-  // boxes (spec 2026-10-19 §8.5) ---------------------------------------------------------------
+  // boxes ---------------------------------------------------------------
 
   private boxes: ChatBoxes | null = null;
 
@@ -719,7 +719,7 @@ export class AgentChatService {
    * The `box` launch field of a chat in `projectPath` (`HostThreadBox`), or none for a host
    * project. Refused — a `ChatSessionError` the chat shows — when the project's box cannot take a
    * chat: the agent host predates boxes (it would run the CLI here, in the empty stub), the chat
-   * runs as the System account (its logins are refreshed outside Orquester, spec §7), or the box is
+   * runs as the System account (its logins are refreshed outside Orquester), or the box is
    * destroyed or has never connected.
    */
   private boxLaunchFor(projectPath: string, adapter: AgentAdapterId, accountId: string): { box?: HostThreadBox } {
@@ -787,7 +787,7 @@ export class AgentChatService {
   }
 
   /**
-   * The launch with a profile on top (spec 2026-10-18 §7 "One seam"): refused unless the host
+   * The launch with a profile on top: refused unless the host
    * runs profile threads with their profile (an older host would launch them Global), then the
    * profile's current prepared version for this agent and account and its agent's contribution
    * over `base`. Throws `ChatSessionError` — a profile refusal keeps its own code
@@ -823,7 +823,7 @@ export class AgentChatService {
     }
   }
 
-  // --- §3.2 the registry moved a CLI under the host ------------------------
+  // --- The registry moved a CLI under the host ------------------------
 
   /** The version each chat-capable registry entry was last seen at. */
   private readonly registryVersions = new Map<string, string>();
@@ -857,7 +857,7 @@ export class AgentChatService {
   onRegistryEntryChanged(entry: RegistryEntry): void {
     const adapter = entry.chat?.adapter;
     if (!adapter) {
-      // §5.3: a row with no chat adapter has no provider to refresh.
+      // A row with no chat adapter has no provider to refresh.
       return;
     }
     // Antigravity's explicit refresh opens a catalog session. Leave install detection
@@ -894,7 +894,7 @@ export class AgentChatService {
    *
    * A refresh that actually changed something publishes the same coarse
    * `agent.providers.changed` the manual `POST /api/agent/providers/:id/refresh`
-   * does, so an open client re-reads §6.3 exactly as it does today. (The host
+   * does, so an open client re-reads exactly as it does today. (The host
    * also bumps `providersRevision`, which the supervisor's health poll turns
    * into the same event — this only makes it immediate.)
    */
@@ -938,7 +938,7 @@ export class AgentChatService {
   }
 
   /**
-   * Agent profile §4.8: ask the agent host to restart OpenCode's idle servers
+   * Ask the agent host to restart OpenCode's idle servers
    * (`POST /opencode/recycle-idle`) — `opencode serve` caches its global config
    * for its whole life, so a config write reaches the next turn only through a
    * fresh server. Busy servers are recycled by the host once they go idle.
@@ -990,9 +990,9 @@ export class AgentChatService {
 
   /**
    * True only for an agent host's own bearer — the gate on the socket-only
-   * session-tool route (design 2026-10-14 §1.1). Constant-time. Every live
-   * host's token, and only those: a retiring host's busy chats call back too
-   * (spec 2026-11-01 P2.4).
+   * session-tool route. Constant-time. Every live
+   * host's token, and only those: a retiring
+   * host's busy chats call back too.
    */
   authorizeHostRequest(authorization: string | undefined): boolean {
     if (authorization === undefined) return false;
@@ -1065,7 +1065,7 @@ export class AgentChatService {
       noteSeq: (id, seq) => this.chat.noteSeq(id, seq),
       agentRunRefusal: (id) => this.destroyedBoxRefusal(id),
       switchAccount: (id, body) => this.switchAccount(id, body),
-      // Spec 2026-11-14 §3: the fence is the persisted busy switch itself (its nonce never leaves here).
+      // The fence is the persisted busy switch itself (its nonce never leaves here).
       commandRefusal: (id, name, body) => {
         const state = this.chat.accountSwitchOf(id);
         const nonce = this.chat.accountSwitchNonceOf(id);
@@ -1127,7 +1127,7 @@ export class AgentChatService {
 
   /**
    * While "Restart now" runs: the threads each host it stops marked for continuation on its way
-   * out (§3.3). Null otherwise — an automatic restart's marks are the host's to act on, not a reply.
+   * out. Null otherwise — an automatic restart's marks are the host's to act on, not a reply.
    */
   private markedThreadIds: string[] | null = null;
 
@@ -1155,10 +1155,10 @@ export class AgentChatService {
     return new ChatSessionError(message, "HOST_UNAVAILABLE");
   }
 
-  // --- §6.1 lifecycle ------------------------------------------------------
+  // --- Lifecycle ------------------------------------------------------
 
   /**
-   * Create a chat tab and its thread (§6.1). **Order is fixed**: the tab record
+   * Create a chat tab and its thread. **Order is fixed**: the tab record
    * is written first, so a failed first turn leaves an empty thread the user
    * retries into rather than a half-created tab. A host that refuses the thread
    * rolls the tab back, because a tab pointing at no thread is worse than none.
@@ -1170,18 +1170,18 @@ export class AgentChatService {
     }
     const adapter = entry.chat?.adapter;
     if (!adapter) {
-      // §5.3: an agent row without `chat` cannot open a chat tab.
+      // An agent row without `chat` cannot open a chat tab.
       throw new ChatSessionError(`"${entry.name}" has no chat adapter.`);
     }
     const fields = chatFields(req);
-    // workflows §5.10 — the route already refused a bad owner; this keeps a direct caller honest.
+    // The route already refused a bad owner; this keeps a direct caller honest.
     const owner = parseSessionOwner(req.owner);
     if (!owner.ok) {
       throw new ChatSessionError(owner.message, owner.code);
     }
-    // Spec 2026-10-14 §6, unified MCP design 2026-10-15 §4.1: a `delegate` (a task) or an `opened`
-    // chat names its parent — a chat tab of any project. A fork carries the parent's conversation
-    // and is created by `forkSession`, never here.
+    // A `delegate` (a task) or an `opened` chat names its parent
+    // — a chat tab of any project. A fork carries the parent's
+    // conversation and is created by `forkSession`, never here.
     let lineage: ThreadLineage | undefined;
     if (fields.lineage !== undefined) {
       const parentId = fields.lineage?.parentThreadId;
@@ -1213,7 +1213,7 @@ export class AgentChatService {
       throw this.hostUnavailable();
     }
 
-    // Agent Profiles (spec 2026-10-18 §5.5): carried at the top level like `accountId`;
+    // Agent Profiles: carried at the top level like `accountId`;
     // `chat.profileId` is the host-side spelling. Omitted = Global.
     const profileId = requestedProfileId(req.profileId ?? fields.profileId, false) ?? undefined;
     const unattended = fields.unattended === true;
@@ -1335,10 +1335,10 @@ export class AgentChatService {
   }
 
   /**
-   * How many agent-made links lie above and including `tab` (spec 2026-10-14 §5 "Delegation";
-   * unified MCP design 2026-10-15 §5.6, §13 c — {@link countsTowardDelegationDepth}): its
-   * lineage's recorded `delegationDepth`, else — a record from before the field — counted up
-   * through the open tabs its lineage names.
+   * How many agent-made links lie above and including `tab` (c
+   * — {@link countsTowardDelegationDepth}): its lineage's
+   * recorded `delegationDepth`, else — a record from before the
+   * field — counted up through the open tabs its lineage names.
    */
   delegationDepthOf(tab: { lineage?: ThreadLineage }): number {
     return lineageDelegationDepth(tab, (id) => this.chat.get(id));
@@ -1362,7 +1362,7 @@ export class AgentChatService {
   }
 
   /**
-   * Thread lineage (spec 2026-10-14 §6): a new chat tab in the parent's project, with the
+   * Thread lineage: a new chat tab in the parent's project, with the
    * parent's agent, account, model and options, whose conversation is the parent's up to a
    * message. The order mirrors {@link createSession}: everything that can refuse first, then the
    * tab record, then the host's `POST /threads/:parentId/fork` — and a refusal rolls the tab back.
@@ -1382,7 +1382,7 @@ export class AgentChatService {
     const fingerprint = forkFingerprint(req);
     const key = `${parentId}\u0000${commandId}`;
     const id = forkIdFor(parentId, commandId);
-    // COMMAND_ID_CONFLICT, as a §6.2 command answers a reused id: the same key with another fork
+    // COMMAND_ID_CONFLICT, as a command answers a reused id: the same key with another fork
     // point, or a key whose fork was closed meanwhile — never the first fork in its place, and
     // never a closed one back.
     const record = this.forkRecords.get(key);
@@ -1480,7 +1480,7 @@ export class AgentChatService {
     }
     const title = optionalField(body.title, "title", 200)?.trim();
     // PRINCIPAL-GATED (`ForkSessionRequest.agentCreated`): the fork route removed it unless the
-    // request's principal is the forked chat's own agent, so a `true` here is one (§13 c). A
+    // request's principal is the forked chat's own agent, so a `true` here is one. A
     // repeat of a keyed fork keeps what the first recorded.
     const agentCreated = existingAgentCreated(this.chat.get(id)) ?? body.agentCreated === true;
     // "Continue in another agent": the agent and account the request names. Another adapter, or
@@ -1552,7 +1552,7 @@ export class AgentChatService {
       throw new ChatSessionError(`That account is not available to "${entry.name}" any more.`, "INVALID_COMMAND");
     }
     const home = resolveHomeKind(childAccount);
-    // The child's Agent Profile (spec 2026-10-18 §5.5): the parent's unless the request names one
+    // The child's Agent Profile: the parent's unless the request names one
     // (`null` = Global). A fork of an unattended chat is unattended too.
     const requestedProfile = requestedProfileId(body.profileId, true);
     const unattended = body.unattended === true || this.chat.isUnattended(parentId);
@@ -1577,7 +1577,7 @@ export class AgentChatService {
         // The parent's profile was deleted: an interactive fork goes ahead as Global under the
         // account's launch, SAID explicitly (inheriting would hand the child the parent's
         // `launch.json` version, which the delete may have collected — a native fork reads it),
-        // with the §5.6 notice on the child. A continuation whose inherited profile has nothing
+        // with the notice on the child. A continuation whose inherited profile has nothing
         // for its new agent goes Global the same way. A profile the request named, an unattended
         // fork, or any other refusal fails.
         const code = error instanceof ChatSessionError ? error.code : undefined;
@@ -1734,7 +1734,7 @@ export class AgentChatService {
   /**
    * Fork tabs the host keeps refusing to confirm with something other than "no such thread" (a
    * child still being deleted, a body it will not take): how often, and when to ask next. Backs
-   * off from one reconcile tick, doubling, and gives up after FORK_CONFIRM_MAX_REFUSALS (D-T2).
+   * off from one reconcile tick, doubling, and gives up after FORK_CONFIRM_MAX_REFUSALS.
    */
   private readonly forkRefusals = new Map<string, { count: number; retryAt: number }>();
   /** Plain creates waiting for the host's answer in this process ({@link reconcileCreates}). */
@@ -1878,7 +1878,7 @@ export class AgentChatService {
       // Not "no such thread", but not a confirmation either: asked again with a doubling backoff
       // (never every tick, never forever, and the launch environment recomposed only then); after
       // FORK_CONFIRM_MAX_REFUSALS the tab is taken back like a fork the host never created — no
-      // host delete is queued, so a child the host does hold is never deleted by this (D-T2).
+      // host delete is queued, so a child the host does hold is never deleted by this.
       const count = (this.forkRefusals.get(id)?.count ?? 0) + 1;
       const reason = `${response.status} ${response.value?.error?.message ?? ""}`.trim();
       if (count >= FORK_CONFIRM_MAX_REFUSALS) {
@@ -1903,7 +1903,7 @@ export class AgentChatService {
    * Plain chat tabs whose host create never answered because the daemon restarted in between
    * (`chat.createUnconfirmed`, persisted; the tab reads as starting meanwhile): the host holds the
    * thread → confirmed; the host never got it ("no such thread") → the tab is taken back, as a
-   * fork the host never created is (D-T2). Anything else leaves it for a later reconcile. Never
+   * fork the host never created is. Anything else leaves it for a later reconcile. Never
    * throws.
    */
   private async reconcileCreates(): Promise<void> {
@@ -1929,8 +1929,8 @@ export class AgentChatService {
 
 
   /**
-   * Re-point an existing chat thread at another managed account (§3.4's
-   * "account changed"), applied on the thread's **next message**.
+   * Re-point an existing chat thread at another managed account,
+   * applied on the thread's **next message**.
    *
    * The order mirrors `createSession` for the same reason: everything that can
    * refuse runs before anything is written, the launch environment is
@@ -1942,7 +1942,7 @@ export class AgentChatService {
     id: string,
     input: { commandId: string; accountId: string; whileBusy?: boolean }
   ): Promise<{ seq: number }> {
-    // Spec 2026-11-14 §3: the user confirmed the busy-switch modal. Everything that can refuse
+    // The user confirmed the busy-switch modal. Everything that can refuse
     // the account itself refuses before anything is stopped.
     if (input?.whileBusy === true && this.busySwitch !== null) {
       const { commandId, requestedAccountId } = this.checkAccountSwitch(id, input);
@@ -1990,7 +1990,7 @@ export class AgentChatService {
       throw new ChatSessionError("Antigravity uses the CLI login on this host.", "INVALID_COMMAND");
     }
     // OpenCode runs ONE server per project under the daemon's own identity and
-    // refuses a non-system home (§3.2); there is no per-thread account to move.
+    // refuses a non-system home; there is no per-thread account to move.
     if (adapter === "opencode") {
       throw new ChatSessionError(
         "OpenCode threads always run under the server's own identity.",
@@ -2102,7 +2102,7 @@ export class AgentChatService {
       }>("POST", agentHostRoutes.setThreadIdentity(id), body);
       if (response.status === 404 && response.value?.error?.code === undefined) {
         // A host that survived a deploy is still running the code it started
-        // from (§8) and has no identity route. It is replaced on the next
+        // from and has no identity route. It is replaced on the next
         // drain-restart, so this is a retry, not a refusal.
         throw new ChatSessionError(
           "The agent host is still updating. Try again in a moment.",
@@ -2134,7 +2134,7 @@ export class AgentChatService {
   private readonly profileSwitches = new Map<string, { profileId: string | null; answer: Promise<{ seq: number }> }>();
 
   /**
-   * The composer's profile chip (spec 2026-10-18 §5.3, `POST /api/sessions/:id/profile`): switch a
+   * The composer's profile chip (`POST /api/sessions/:id/profile`): switch a
    * running chat to another Agent Profile (`null` = Global), applied at its next agent start. The
    * order mirrors {@link switchAccount}: everything that can refuse first — the profile prepared
    * for the chat's agent and account, its contribution over the account's launch — then the
@@ -2159,7 +2159,7 @@ export class AgentChatService {
     } catch (error) {
       return Promise.reject(error);
     }
-    // Spec 2026-11-14 §3: a busy account switch in flight owns the chat's launch until it ends.
+    // A busy account switch in flight owns the chat's launch until it ends.
     if (this.chat.accountSwitchOf(id) !== null) {
       return Promise.reject(
         new ChatSessionError("This chat is moving to another account. Switch the profile once the switch is done.", "COMMAND_REJECTED")
@@ -2257,11 +2257,11 @@ export class AgentChatService {
   }
 
   /**
-   * The refresh before every provider-session start of a profile thread (spec 2026-10-18 §5.6,
-   * §6.5; `daemonRoutesForHost.threadLaunchProfile`): the profile's CURRENT prepared version for
-   * the chat's agent and account and its contribution over the account's launch, recomposed now
-   * — so an edited profile applies at the next start and a version the GC removed never fails
-   * one. `profileId` is what the HOST's thread names (its log is the record; the tab mirrors it).
+   * The refresh before every provider-session start of a profile thread
+   * (`daemonRoutesForHost.threadLaunchProfile`): the profile's CURRENT prepared version for the
+   * chat's agent and account and its contribution over the account's launch, recomposed now — so
+   * an edited profile applies at the next start and a version the GC removed never fails one.
+   * `profileId` is what the HOST's thread names (its log is the record; the tab mirrors it).
    *
    * A deleted profile: an interactive chat falls back to Global — answered with the account's
    * own launch, `profile: null` and the notice the host appends — and an unattended one is
@@ -2333,7 +2333,7 @@ export class AgentChatService {
   }
 
   /**
-   * `PreparedDirLeases.onAvailable` (spec §6.5): `listener` runs each time a host BECOMES healthy
+   * `PreparedDirLeases.onAvailable`: `listener` runs each time a host BECOMES healthy
    * — adopted at boot, back after a respawn, or another instance took over — so a GC pass that
    * could not read {@link profileLeases} runs again. Not on every health tick (each one re-adopts
    * the same healthy host). Answers the unsubscribe.
@@ -2351,12 +2351,12 @@ export class AgentChatService {
   }
 
   /**
-   * `PreparedDirLeases.inUse()` (spec §6.5): the prepared directories the agent host's live
+   * `PreparedDirLeases.inUse()`: the prepared directories the agent host's live
    * provider sessions launched from (`GET /profiles/leases`). REJECTS whenever that is not known
    * — no healthy host, a host that predates the route, an unreadable answer — so the GC deletes
    * nothing then.
    *
-   * The union over EVERY live host (spec 2026-11-01 P2.4 R25): a retiring host's busy chats run
+   * The union over EVERY live host: a retiring host's busy chats run
    * from prepared versions too, so one host that cannot answer leaves every lease unknown.
    */
   async profileLeases(): Promise<ReadonlySet<string>> {
@@ -2380,14 +2380,14 @@ export class AgentChatService {
   }
 
   /**
-   * `DELETE` cascade (§6.1): the host settles pending requests, stops the
+   * `DELETE` cascade: the host settles pending requests, stops the
    * provider child, prunes every checkpoint ref under the thread's prefix and
    * removes the thread directory.
    *
    * **Durable, not fire-and-forget.** `ChatSessionManager.close` has already
    * queued the id into the persisted `pendingThreadDeletes`; this attempt only
    * clears it on a definitive answer. A host that is down at close time would
-   * otherwise never write `thread.deleted`, and §3.3's reconcile would then
+   * otherwise never write `thread.deleted`, and the reconcile would then
    * find an orphan with a cursor and a continuation marker and RESUME it —
    * spending tokens on a tab nobody is looking at. The queue is replayed the
    * moment a host is adopted, and survives the daemon restart in between.
@@ -2430,10 +2430,10 @@ export class AgentChatService {
   }
 
   /**
-   * A chat attachment (§6.3). The bytes are streamed straight through to the
+   * A chat attachment. The bytes are streamed straight through to the
    * host, which claims the file into the thread's attachment namespace and
    * answers the `AttachmentRef` — the host, not the daemon, mints the id and
-   * re-checks the §4.1 bounds against the file it stat'd, and its thread-delete
+   * re-checks the bounds against the file it stat'd, and its thread-delete
    * cascade is what cleans the file up.
    *
    * The daemon deliberately does not write into the thread directory itself:
@@ -2500,8 +2500,8 @@ export class AgentChatService {
   }
 
   /**
-   * Publish an agent's HTML page into its thread (spec 2026-10-14 §2.1,
-   * §2.2): the `orquester` server's `html_render` handler calls this. The
+   * Publish an agent's HTML page into its thread:
+   * the `orquester` server's `html_render` handler calls this. The
    * page is prepared here (bootstrap, local images inlined from inside the
    * thread's project only), measured at every client width when a browser is
    * there (`htmlPreview`; never waited for past its budget), and stored
@@ -2541,8 +2541,8 @@ export class AgentChatService {
   }
 
   /**
-   * Screenshot an agent's page as a reader would see it (`html_preview`,
-   * spec 2026-10-14 §2.1), local images inlined from the thread's project
+   * Screenshot an agent's page as a reader would see it (`html_preview`),
+   * local images inlined from the thread's project
    * only. Throws `HtmlPreviewError` (no browser, timeout, cancelled) or
    * `HtmlRenderPublishError` (an image or the page too large), both with
    * agent-facing messages.
@@ -2574,7 +2574,7 @@ export class AgentChatService {
   }
 
   /**
-   * Resolve an attachment id to its absolute host path (§6.3 read-back).
+   * Resolve an attachment id to its absolute host path (read-back).
    *
    * The daemon cannot serve it through `/api/fs/download`: that route is
    * confined to `fsRoot` (`<appdir>/workspaces`) and the thread's attachments
@@ -2593,10 +2593,10 @@ export class AgentChatService {
   }
 
   /**
-   * `PUT` rename (§6.1) — the host appends `thread.meta-updated`.
+   * `PUT` rename — the host appends `thread.meta-updated`.
    *
-   * `opts.seed` forwards §7.7's "this is the client's auto-seed, not a rename"
-   * so the host leaves the title replaceable by a provider retitle.
+   * `opts.seed` forwards so the host leaves the
+   * title replaceable by a provider retitle.
    */
   renameThread(id: string, title: string, opts?: { seed?: boolean }): void {
     void this.client
@@ -2643,7 +2643,7 @@ export class AgentChatService {
     }
   }
 
-  /** Authenticated `GET /health` on host `generation`; classifies exactly the five §3.1 cases. */
+  /** Authenticated `GET /health` on host `generation`; classifies exactly the five cases. */
   private async probe(generation: number): Promise<ProbeOutcome> {
     try {
       const response = await this.supervisor.clientFor(generation).json<AgentHostHealthResponse>(
@@ -2672,14 +2672,14 @@ export class AgentChatService {
       { timeoutMs: 30_000 }
     );
     const marked = response.value?.markedThreadIds;
-    // "Restart now" may stop several hosts (spec 2026-11-01 P2.4 R30): it answers them all.
+    // "Restart now" may stop several hosts: it answers them all.
     if (Array.isArray(marked)) {
       this.markedThreadIds?.push(...marked.filter((id): id is string => typeof id === "string"));
     }
   }
 
   /**
-   * Host updates (spec 2026-11-01 P2.3 R18): `POST /retire` on host `generation` → the threads it
+   * Host updates: `POST /retire` on host `generation` → the threads it
    * keeps. `null` for a host that predates the route (its route-miss 404); throws on anything else.
    */
   private async requestHostRetire(generation: number): Promise<readonly string[] | null> {
@@ -2696,7 +2696,7 @@ export class AgentChatService {
     return owned.filter((id): id is string => typeof id === "string");
   }
 
-  /** P2.3 R21: `POST /unretire` on host `generation`. Throws on anything but 200. */
+  /** `POST /unretire` on host `generation`. Throws on anything but 200. */
   private async requestHostUnretire(generation: number): Promise<void> {
     const response = await this.supervisor.clientFor(generation).json<{ error?: { message?: unknown } }>(
       "POST",
@@ -2708,7 +2708,7 @@ export class AgentChatService {
   }
 
   /**
-   * P2.3 R17: `POST /threads/:id/adopt` on host `generation`. A 404 is a thread that no longer
+   * `POST /threads/:id/adopt` on host `generation`. A 404 is a thread that no longer
    * exists (deleted): nothing to adopt. Throws on anything else but 200, and the supervisor retries.
    */
   private async requestHostAdopt(generation: number, threadId: string): Promise<"adopted" | "owned" | "missing"> {
@@ -2724,7 +2724,7 @@ export class AgentChatService {
   }
 
   /**
-   * Agent goals §5.7: `POST /goals/hold` → the threads the host holds after
+   * `POST /goals/hold` → the threads the host holds after
    * this request (`AgentHostHoldGoalsResponse`). `null` is a host that predates
    * the route — its generic route-miss 404 — which the supervisor then stops
    * asking; every other non-200 throws, for the supervisor to log. The answer
@@ -2748,7 +2748,7 @@ export class AgentChatService {
     return Array.isArray(held) ? held.filter((id): id is string => typeof id === "string") : [];
   }
 
-  /** Agent goals §5.7 legacy handover: one blocking thread's running turn, off the host's own snapshot. */
+  /** Legacy handover: one blocking thread's running turn, off the host's own snapshot. */
   private async inspectLegacyGoalTurn(threadId: string): Promise<LegacyGoalTurn | null> {
     try {
       const response = await this.client.json<unknown>("GET", agentHostRoutes.read(threadId), undefined, {
@@ -2760,7 +2760,7 @@ export class AgentChatService {
     }
   }
 
-  /** Agent goals §5.7 legacy handover: stop one Codex goal thread's provider session. */
+  /** Legacy handover: stop one Codex goal thread's provider session. */
   private async requestHostSessionStop(threadId: string): Promise<void> {
     const response = await this.client.json<{ error?: { message?: unknown } }>(
       "POST",
@@ -2777,7 +2777,7 @@ export class AgentChatService {
     }
   }
 
-  /** Agent goals §5.7 legacy handover: the replacement resumes the sessions stopped, without a turn. */
+  /** Legacy handover: the replacement resumes the sessions stopped, without a turn. */
   private async requestHostResumeGoalSessions(
     threadIds: readonly string[]
   ): Promise<readonly string[] | null> {
@@ -2801,7 +2801,7 @@ export class AgentChatService {
 }
 
 /**
- * Which HOME the thread's provider child runs under — the §5.2 `home` field,
+ * Which HOME the thread's provider child runs under — the  `home` field,
  * and the same split the resume picker already uses: a managed account's home,
  * else the system one.
  */
@@ -2846,7 +2846,7 @@ function countingLimit(source: Readable, limit: number): Readable {
   return source.pipe(counted);
 }
 
-/** §6.1: an id the adapter cannot use is refused at creation, never degraded. */
+/** An id the adapter cannot use is refused at creation, never degraded. */
 function isUsableConversationId(value: unknown): boolean {
   const id = typeof value === "string" ? value.trim() : "";
   return Boolean(id) && CONVERSATION_ID.test(id) && !id.split("/").includes("..");
@@ -2858,10 +2858,10 @@ export { ChatSessionError };
 type LineageTab = { owner?: SessionSummary["owner"]; lineage?: ThreadLineage };
 
 /**
- * How many agent-made links lie above and including `tab` (spec 2026-10-14 §5 "Delegation";
- * unified MCP design 2026-10-15 §5.6, §13 c — {@link countsTowardDelegationDepth}): its
- * lineage's recorded `delegationDepth`, else — a record from before the field — counted up
- * through the open tabs (`tabs`) its lineage names.
+ * How many agent-made links lie above and including `tab` (c —
+ * {@link countsTowardDelegationDepth}): its lineage's recorded
+ * `delegationDepth`, else — a record from before the field —
+ * counted up through the open tabs (`tabs`) its lineage names.
  */
 export function lineageDelegationDepth(tab: { lineage?: ThreadLineage }, tabs: (id: string) => LineageTab | undefined): number {
   let depth = 0;
@@ -2880,7 +2880,7 @@ export function lineageDelegationDepth(tab: { lineage?: ThreadLineage }, tabs: (
 
 /**
  * Whether a chat created from `creator` (its delegate, opened chat or fork) inherits workflow
- * ownership (unified MCP design 2026-10-15 §5.4): `creator` or an ancestor over the open tabs is
+ * ownership: `creator` or an ancestor over the open tabs is
  * owned by a workflow, or carries the inherited marker (`ThreadLineage.workflowOwned`). Only
  * proven ownership is stamped — the marker is permanent; a walk that meets a closed ancestor stops
  * here, and the gate's own walk (fail-closed behind agent-made links) still applies.
@@ -2899,10 +2899,10 @@ export function lineageInheritsWorkflowOwnership(creator: LineageTab, tabs: (id:
 }
 
 /**
- * The lineage the daemon records for a `delegate` or `opened` child of `parent` (spec 2026-10-14
- * §6; unified MCP design 2026-10-15 §4.1, §5.4, §5.6, §13 c): its depth (recorded even at 0, so no
- * later read walks the chain for this link), `agentCreated` when a chat tool made it (the route's
- * principal gate already removed a forged one), and the inherited workflow-ownership marker.
+ * The lineage the daemon records for a `delegate` or `opened` child of `parent`:
+ * its depth (recorded even at 0, so no later read walks the chain for this link), `agentCreated`
+ * when a chat tool made it (the route's principal gate already removed a forged one), and the
+ * inherited workflow-ownership marker.
  */
 export function createdChildLineage(
   parent: LineageTab & { id: string },
@@ -2923,7 +2923,7 @@ export function createdChildLineage(
 /**
  * `lineage` with the daemon's own stamps: the delegation depth, unless it is 0 (a fork's lineage
  * without one reads as its parent's), and `agentCreated` when a chat tool made the child — never
- * taken from the host's answer, which does not know (unified MCP design 2026-10-15 §13 c).
+ * taken from the host's answer, which does not know.
  */
 function withLineageStamps(lineage: ThreadLineage, depth: number, agentCreated: boolean, workflowOwned: boolean): ThreadLineage {
   const { delegationDepth: _depth, agentCreated: _agent, workflowOwned: _owned, ...rest } = lineage;
@@ -2931,7 +2931,7 @@ function withLineageStamps(lineage: ThreadLineage, depth: number, agentCreated: 
     ...rest,
     ...(depth > 0 ? { delegationDepth: depth } : {}),
     ...(agentCreated ? { agentCreated: true as const } : {}),
-    // §5.4: the daemon's own stamp from the forked chat's tab, never the host's answer.
+    // The daemon's own stamp from the forked chat's tab, never the host's answer.
     ...(workflowOwned ? { workflowOwned: true as const } : {})
   };
 }
@@ -2942,8 +2942,8 @@ function existingAgentCreated(tab: { lineage?: ThreadLineage } | undefined): boo
 }
 
 /**
- * Whether a lineage link counts toward `delegationDepth` (unified MCP design 2026-10-15 §5.6,
- * §13 c; D-15): a chat tool's `opened` child (`agentCreated`) and every `delegate` — only the
+ * Whether a lineage link counts toward `delegationDepth`:
+ * a chat tool's `opened` child (`agentCreated`) and every `delegate` — only the
  * delegation tools make delegates, and a delegate from a build before `agentCreated` carries no
  * flag, so counting every one keeps that older chain's cap. A fork never counts, nor does an
  * `opened` chat the user or an external client made.

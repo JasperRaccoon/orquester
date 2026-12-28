@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/transcripts.ts
 //!
-//! `BoxTranscriptSync` (spec §8.5): provider transcripts are written in the box and mirrored to the
+//! `BoxTranscriptSync`: provider transcripts are written in the box and mirrored to the
 //! host account home at the identical paths after every turn, so the host's history readers
 //! (`agent_conversations.rs`, the adapters' history code) and a later resume keep working; before
 //! a resume in a box, the session's files go into the box first.

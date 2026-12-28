@@ -8,7 +8,7 @@ export const CONCEPT_VECTORS_CHUNKER = "concept-1";
 /** `VectorCache` `input`: what {@link conceptEmbeddingText} builds (bump when it changes). */
 export const CONCEPT_EMBEDDING_INPUT_VERSION = "concept-text-1";
 /**
- * Concept texts per model call (phase 2 spec, "Performance": ≤ 16). The embedder runs one call at
+ * Concept texts per model call (≤ 16). The embedder runs one call at
  * a time and is shared with query embedding, so a search waits behind at most one such call.
  */
 export const CONCEPT_EMBED_BATCH = 16;
@@ -51,7 +51,7 @@ export interface ConceptVectorsOptions {
 const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 /**
- * Concept vectors (phase 2 spec, "Concept vectors"): every concept of the graph embedded with the
+ * Concept vectors: every concept of the graph embedded with the
  * active embedder, in the background — small batches with a turn of the event loop between them,
  * never awaited by a load or a search — and cached on disk by text hash, so a graph reload only
  * embeds new or changed concepts. A newer graph or another model restarts the computation; a set

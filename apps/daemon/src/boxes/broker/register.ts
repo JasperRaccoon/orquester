@@ -1,5 +1,5 @@
 /**
- * The token broker's two entry points (spec 2026-10-19 boxes §7):
+ * The token broker's two entry points:
  *
  * - {@link registerTokenBroker}: the box → host `token.get` request (`orq-agent token …` in a box).
  *   The box's identity is the authenticated link's, never a field of the request, and its

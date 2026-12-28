@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/desktop-host.ts
 //!
-//! Where a desktop runs (desktop spec §5, boxes: Linux VM desktops). The manager does every operation on a desktop's machine (its tmux
+//! Where a desktop runs (boxes: Linux VM desktops). The manager does every operation on a desktop's machine (its tmux
 //! service session, the files of its directory, the watches on them, signals to its process groups) through a [`DesktopHost`]:
 //! [`LocalDesktopHost`] is this machine (the behaviour desktops always had), a box's host (boxes/remote/desktop) is the same operations over
 //! the box link.
@@ -51,7 +51,7 @@ pub enum DesktopGroupOwner {
 pub struct DesktopScripts {
     pub host: String,
     pub app: String,
-    /// voxl-run.sh (spec 2026-11-10 §5).
+    /// voxl-run.sh.
     pub voxl: String,
 }
 
@@ -119,7 +119,7 @@ pub trait DesktopHost {
     async fn signal_group(&self, pgid: i64, signal: Signal, owner: Option<DesktopGroupOwner>) -> Result<()>;
     /// Whether the process `pid` carries `XAUTHORITY=<xauthority>` (a desktop app's leader, not a recycled pid).
     async fn leader_belongs_to(&self, pid: i64, xauthority: &str) -> Result<bool>;
-    /// An app's whole environment there (§5.5): that machine's base, the desktop wiring, the user's variables.
+    /// An app's whole environment there: that machine's base, the desktop wiring, the user's variables.
     async fn app_env(&self, options: DesktopAppEnvOptions) -> Result<Env>;
     /// The window tracker's options for a display there.
     fn tracker_options(&self, options: DesktopWindowTrackerOptions) -> DesktopWindowTrackerOptions;
@@ -131,7 +131,7 @@ pub trait DesktopHost {
     fn audio_spawn(&self) -> Option<DesktopAudioSpawn> {
         None
     }
-    // voxl (spec 2026-11-10 §5)
+    // voxl
     /// The voxl binary there and whether it runs (`--version`). A box gets the host's binary copied in first (content-hashed, once).
     async fn voxl(&self, options: DesktopVoxlOptions) -> Result<DesktopVoxlStatus>;
     /// A 127.0.0.1 port there for voxl to listen on (a taken one fails voxl's bind; the start retries).
@@ -274,7 +274,7 @@ impl DesktopHost for LocalDesktopHost {
             render_threads: options.render_threads,
             user: options.user,
         });
-        // An app is a user command like a terminal's: the plugins' NODE_OPTIONS preload (plugins spec §3.3) goes after the app's own
+        // An app is a user command like a terminal's: the plugins' NODE_OPTIONS preload goes after the app's own
         // NODE_OPTIONS.
         if let Some(node_options) = session_node_options(env.get("NODE_OPTIONS").map(String::as_str)) {
             env.insert("NODE_OPTIONS".to_owned(), node_options);

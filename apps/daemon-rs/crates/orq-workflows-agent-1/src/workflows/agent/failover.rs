@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/agent/failover.ts
 //!
-//! The usage-limit / auth failover loop's decisions (spec §5.4).
+//! The usage-limit / auth failover loop's decisions.
 //!
 //! The invariant: **a usage limit or an auth failure never fails an agent block while any eligible candidate remains in its chain.** The
 //! loop, per block (the executor drives it, persisting every step: see executor.rs):
@@ -176,7 +176,7 @@ impl AccountFailure {
     }
 }
 
-/// §5.4 step 1: cool the account down in the shared store and remember it in the block. `memory` is changed before the first await.
+/// Cool the account down in the shared store and remember it in the block. `memory` is changed before the first await.
 pub async fn cool_down(
     deps: &FailoverDeps,
     memory: &RefCell<FailoverMemory>,
@@ -264,7 +264,7 @@ impl PickResult {
     }
 }
 
-/// The first eligible candidate from chain entry `from` on (§5.2, entry by entry), each checked by `check` (the catalogue and the family
+/// The first eligible candidate from chain entry `from` on (entry by entry), each checked by `check` (the catalogue and the family
 /// re-check). A refused chain entry is passed over for the rest of the block; a refused account is excluded and its entry evaluated
 /// again. The decision carries every skip (selection's and the block's own) and, when nothing is eligible, the earliest instant a
 /// candidate frees up. Fails only when `check` does.
@@ -353,7 +353,7 @@ pub async fn pick_candidate(
     })
 }
 
-/// The hop cap (§5.4): a block runs on at most this many hops, the initial one included. A hop that RESUMES after a wait for a reset
+/// The hop cap: a block runs on at most this many hops, the initial one included. A hop that RESUMES after a wait for a reset
 /// (`via: "resumed"`) is not counted: it is the same work going on once the quota refilled, and `whenAllBurnt: "wait-for-reset"` bounds
 /// those by `maxWaitHours` already.
 pub fn hop_cap_reached(hops: &[AgentHop]) -> bool {

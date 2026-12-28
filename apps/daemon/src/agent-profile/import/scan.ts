@@ -1,6 +1,6 @@
 /**
  * Agent profile imports — finding the skills and commands in a cloned or
- * extracted tree (spec §6). The walk never follows a symlink (`lstat` and
+ * extracted tree. The walk never follows a symlink (`lstat` and
  * `Dirent` types only):
  *
  * - every directory up to {@link SCAN_MAX_DEPTH} levels below the root

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/protocol.test.ts
 //!
-//! Codex adapter: the NDJSON peer (spec §4.5 "Transport", §3.1), driven over in-memory streams: the framing, the two independent id
+//! Codex adapter: the NDJSON peer, driven over in-memory streams: the framing, the two independent id
 //! spaces, the 32 in-flight cap and the terminate-once rule are the units under test.
 use super::*;
 use crate::agent_host::adapters::codex::generated::client_request::{Initialize, ThreadCompactStart, ThreadTurnsList, TurnInterrupt};
@@ -141,7 +141,7 @@ async fn resolves_a_response_and_rejects_an_error_with_the_method_named() {
 
 /// isNoActiveTurnError separates the benign race from a real failure
 ///
-/// Both arrive as `-32600` from the SAME method, so a code-only test would call a malformed request of ours a successful Stop (V1).
+/// Both arrive as `-32600` from the SAME method, so a code-only test would call a malformed request of ours a successful Stop.
 #[rt::test]
 async fn is_no_active_turn_error_separates_the_benign_race_from_a_real_failure() {
     let h = harness();

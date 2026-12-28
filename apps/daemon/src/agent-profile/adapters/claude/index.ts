@@ -1,6 +1,6 @@
 /**
  * Agent profile — Claude Code (2.1.280) adapter: ALL of Claude's global
- * configuration format knowledge (spec §3, §4.6).
+ * configuration format knowledge.
  *
  * | Kind | Where | Off |
  * |---|---|---|

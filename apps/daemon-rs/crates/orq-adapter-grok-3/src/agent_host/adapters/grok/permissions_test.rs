@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/permissions.test.ts
 //!
-//! The §4.3 decision-mapping table (Grok column) and the §4.4 permission-mode table (Grok column), every row.
+//! The decision-mapping table (Grok column) and the permission-mode table (Grok column), every row.
 use super::super::launch::{auto_approves_edits, auto_approves_everything, grok_spawn_args};
 use super::*;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
@@ -23,7 +23,7 @@ fn select(options: &[PermissionOption], decision: ApprovalDecision) -> Option<St
     select_permission_option_id(options, decision)
 }
 
-// §4.3 decision mapping: the Grok column
+// decision mapping: the Grok column
 
 /// accept -> the allow_once option id
 #[test]
@@ -34,7 +34,7 @@ fn accept_is_allow_once() {
 /// acceptForSession -> allow_always when advertised
 #[test]
 fn accept_for_session_is_allow_always_when_advertised() {
-    // §4.3 says Grok advertises no options and T3 comments that `allow_always` is "often omitted". 1.0.34 offers it, first.
+    // Grok was thought to advertise no options and T3 comments that `allow_always` is "often omitted". 1.0.34 offers it, first.
     assert_eq!(select(&real_options(), ApprovalDecision::AcceptForSession).as_deref(), Some("allow-edits-session"));
 }
 
@@ -58,7 +58,7 @@ fn a_blank_option_id_counts_as_absent() {
     assert_eq!(select(&[option("   ", "Yes", PermissionOptionKind::AllowOnce)], ApprovalDecision::Accept), None);
 }
 
-// §4.4 permission modes: the Grok column
+// permission modes: the Grok column
 
 /// the argv per runtime mode, including the flag that moves
 #[test]

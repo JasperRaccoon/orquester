@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/integration.test.ts
 //!
-//! Agent Profiles end to end across the daemon / agent-host seam (spec 2026-10-18 §8), with no real CLI: the real profile store and service, the real
+//! Agent Profiles end to end across the daemon / agent-host seam, with no real CLI: the real profile store and service, the real
 //! preparation lifecycle with every real preparer (Codex seeds through the fake `codex app-server`), the real launch resolver and contributions, the
 //! real `AgentChatService` talking over its unix socket to a real agent-host server on the real orchestrator, and the host's refresh before every
 //! session start going through the daemon's real socket route. Only the provider adapters are scripted: each start's `StartSessionInput` plus the
@@ -771,7 +771,7 @@ fn developer_kit() -> Kit {
 }
 
 fn assert_kit(found: &Effective, agent: SessionProfileAgentId, kit: &Kit, label: &str) {
-    // The project's own skill and server stay where the agent loads them in Global too (spec §6).
+    // The project's own skill and server stay where the agent loads them in Global too.
     let (extra_skill, extra_mcp) = match agent {
         Claude => (Some("repo-skill"), Some("repo-mcp")),
         Codex => (Some("repo-skill"), None),

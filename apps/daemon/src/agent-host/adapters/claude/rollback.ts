@@ -1,6 +1,6 @@
 /**
- * Claude adapter — conversation rollback (spec §4.5 "Rollback is a native
- * fork with a hard failure mode", §5.5).
+ * Claude adapter — conversation
+ * rollback.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts:146-225`
@@ -90,8 +90,8 @@ export function isClaudeHumanTurnStart(message: ClaudeHistoryMessage): boolean {
  * before the first prompt (the CLI's own preamble) is dropped.
  *
  * The turn's id is the human row's uuid, which for a session this adapter
- * started IS our own turn id — every `SDKUserMessage` is stamped with it
- * (§4.5), so a projected turn and a live one agree.
+ * started IS our own turn id — every `SDKUserMessage` is stamped with it,
+ * so a projected turn and a live one agree.
  */
 export function groupClaudeHistoryTurns(
   messages: readonly ClaudeHistoryMessage[]
@@ -161,7 +161,7 @@ interface RollbackPlan {
 
 /**
  * Decide what a rollback of `numTurns` removes, from the persisted boundaries
- * and the native history. Throws the exact §4.5 refusal when the boundary
+ * and the native history. Throws the exact refusal when the boundary
  * cannot be established.
  */
 export function planClaudeRollback(input: {
@@ -282,7 +282,7 @@ interface ClaudeRollbackByIdPlan {
   /**
    * The uuid to fork at — the entry just before the target's turn start.
    * `undefined` means nothing of the conversation survives and the caller
-   * starts a fresh session instead (§4.5's full rollback).
+   * starts a fresh session instead (full rollback).
    */
   rollbackAt: string | undefined;
   /** Index of the first removed message — the target's turn start — in the raw history. */
@@ -293,7 +293,7 @@ interface ClaudeRollbackByIdPlan {
  * Decide what a rewind to BEFORE `firstRemovedTurnId` removes, by id: the id
  * is resolved to exactly one turn start in the native history through
  * {@link mergeClaudeTurnBoundaries}, and the cut lands there whatever any
- * count says. Throws the exact §4.5 refusal when it cannot: an id the history
+ * count says. Throws the exact refusal when it cannot: an id the history
  * cannot place (or places twice) is `ROLLBACK_BOUNDARY_UNAVAILABLE`, an anchor
  * a later compaction dropped is `ROLLBACK_COMPACTED` — both before any fork
  * exists, so a doomed rewind leaves no orphan session on disk.
@@ -322,14 +322,14 @@ export function planClaudeRollbackById(input: {
   }
 
   // Nothing of the conversation precedes the cut: every turn goes, which is a
-  // fresh session, never a fork (§4.5).
+  // fresh session, never a fork.
   if (!messages.slice(0, firstRemoved).some(isClaudeConversationMessage)) {
     return { boundaries, retained: [], dropped: boundaries, rollbackAt: undefined, firstRemoved };
   }
 
   const rollbackAt = messages[firstRemoved - 1]!.uuid;
   // A compaction between the anchor and now makes the anchor unreachable
-  // (§4.5 "or a compaction in between", fixtures README obs. 17).
+  // (fixtures README obs. 17).
   if (
     !isAnchorReachableAfterCompaction({
       anchorUuid: rollbackAt,
@@ -351,8 +351,8 @@ export function planClaudeRollbackById(input: {
 
 /**
  * A compaction between the anchor and now makes a rollback unreachable — the
- * CLI no longer holds the messages the rewind would restore (§4.5 "or a
- * compaction in between", fixtures/claude README observation 17).
+ * CLI no longer holds the messages the rewind would restore (fixtures/claude
+ * README observation 17).
  *
  * Decided by POSITION in the transcript whenever it is at hand: the CLI writes
  * its summary as a `user` row flagged `isCompactSummary`, and everything from

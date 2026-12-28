@@ -1,11 +1,11 @@
 /**
- * The daemon end of every `orq-<name>` alias's ProxyCommand (spec 2026-11-22 §4.3): a Unix socket
+ * The daemon end of every `orq-<name>` alias's ProxyCommand: a Unix socket
  * (`sshProxySocketPath`, 0600) where `ssh-proxy-helper.mjs` writes one {@link SshProxyRequest}
  * line, reads one {@link SshProxyResponse} line, and then carries raw SSH bytes. The decision and
  * the upstream (an `ssh` channel to orq-agent's built-in server, or `openTcp(22)` to the box's
  * sshd) are the caller's (`open`); this module only frames, answers and pipes.
  *
- * Like the box relay sockets, it is unauthenticated local control (spec §7.3): mode 0600 in the
+ * Like the box relay sockets, it is unauthenticated local control: mode 0600 in the
  * appdir, so only the daemon's user reaches it. A stale socket file from a crash is replaced.
  */
 

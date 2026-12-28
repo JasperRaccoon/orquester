@@ -1,14 +1,14 @@
 /**
  * The identity of the code the agent host RUNS, read from the files on disk.
  *
- * Why it exists: the agent host survives a deploy on purpose (§3.1 — it lives
+ * Why it exists: the agent host survives a deploy on purpose (it lives
  * in a tmux service session so in-flight turns outlive the daemon restart),
  * and the supervisor only replaced it when {@link AGENT_HOST_PROTOCOL_VERSION}
  * changed. A code-only deploy therefore left the old host running old code
  * for as long as it lived — every fix that touches `agent-host/**` was invisible
  * until someone stopped the host by hand. The host reports the stamp it
  * started from in `/health`; the daemon computes its own at boot from the same
- * checkout; a difference is the §3.1 case-3 drain-restart.
+ * checkout; a difference is the case-3 drain-restart.
  *
  * The stamp used to be the checkout's git HEAD, so EVERY deploy drain-restarted
  * the host — a UI-only change too, which still waits out every running turn
@@ -17,7 +17,7 @@
  * (relative imports, and the workspace packages' `exports` such as
  * `@orquester/api/agent-chat` → `packages/api/src/agent-chat/index.ts`). The
  * graph is complete because nothing under `agent-host/` may use a dynamic
- * `import()` (§8); a literal `import("…")` met outside it is followed all the
+ * `import()`; a literal `import("…")` met outside it is followed all the
  * same. The stamp hashes every reached file's path and bytes, `pnpm-lock.yaml`
  * (the third-party code the host loads, by version) and the Node major (the
  * daemon spawns the host with its own binary).

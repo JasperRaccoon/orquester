@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/linking/runner.ts
 //!
-//! Knowledge Graph linking: one myKG child (spec "Linking runs"; myKG 0.4.10 `cli.py` `extract_graph`).
+//! Knowledge Graph linking: one myKG child (myKG 0.4.10 `cli.py` `extract_graph`).
 //!
 //! Invocations (cwd = the plugin's myKG dir, where `mykg_config.yaml` is found):
 //! - first run / rebuild: `mykg extract-graph <input>`: a full extract with schema induction into a NEW session; myKG prints `Session: <name>` (before any log

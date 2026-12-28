@@ -1,5 +1,5 @@
 /**
- * The CLI fallback inventory (spec §4.5 "Catalogue fallbacks").
+ * The CLI fallback inventory.
  *
  * The parser fixtures below are verbatim shapes from the real
  * `opencode 1.18.5` on this host — `models --verbose`, `agent list` and
@@ -43,7 +43,7 @@ test("models --verbose yields providers, models and the connected list", async (
   const opencode = list.all.find((provider) => provider.id === "opencode");
   assert.equal(opencode?.models["big-pickle"]?.name, "Big Pickle");
   assert.deepEqual(Object.keys(opencode?.models["big-pickle"]?.variants ?? {}), ["low", "high"]);
-  // §4.5: the slug splits on the FIRST slash, so a nested model id survives.
+  // the slug splits on the FIRST slash, so a nested model id survives.
   const openrouter = list.all.find((provider) => provider.id === "openrouter");
   assert.equal(
     openrouter?.models["google/gemini-3.1-flash-lite"]?.name,
@@ -147,7 +147,7 @@ test("debug skill yields name/description/location and drops the huge body", asy
 test("a TRUNCATED skill array still yields every skill that arrived whole", async (t) => {
   // Measured on this host: `opencode debug skill` answers 265 625 bytes to a
   // file and 218 171 through a pipe, for the identical command — the
-  // Bun-compiled binary truncates non-TTY stdout (§4.5's reason for
+  // Bun-compiled binary truncates non-TTY stdout (reason for
   // preferring the SDK `GET /skill` on the live path). A plain `JSON.parse`
   // of that loses ALL 24 skills; this recovers the complete ones.
   const whole = JSON.stringify([

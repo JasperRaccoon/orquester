@@ -1,7 +1,7 @@
 /**
- * The GPT Image plugin's daemon service (design
- * `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §5–§8, §10–§11): its settings,
- * whether `generate_image` is advertised, and one generation from account choice to project file.
+ * The GPT Image plugin's daemon service: its settings,
+ * whether `generate_image` is advertised, and one
+ * generation from account choice to project file.
  *
  * - **Settings** live in the plugin's `settings` in plugins.json (`storedGptImageSettings` reads them
  *   field by field; `updatePluginSettings` merges a change, keeping unknown keys).
@@ -403,7 +403,7 @@ export class GptImageService implements GptImageToolPort {
     this.recompute();
   }
 
-  /** The §11 refusal for a failed call. */
+  /** The refusal for a failed call. */
   private refusal(error: unknown, account: CodexAccountView): GptImageError {
     if (isGptImageError(error)) return error;
     if (!(error instanceof UpstreamError)) {

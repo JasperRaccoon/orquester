@@ -1,5 +1,5 @@
 /**
- * Agent visuals' shared module (spec 2026-10-14 §2): the reference, sizing,
+ * Agent visuals' shared module: the reference, sizing,
  * the per-provider tool-row reader, the bridge parsers, theme tokens and the
  * bootstrap. Sizing and bootstrap cases derived from T3 Code (MIT):
  * `packages/shared/src/htmlRender.test.ts`.
@@ -283,7 +283,7 @@ test("theme variables from a host message are sanitised as the bootstrap does", 
 test("the stock theme gives every token, colours as hex", () => {
   for (const appearance of ["dark", "light"] as const) {
     const theme = htmlRenderStockTheme(appearance);
-    // Public theme-token names from agent visuals §2.3, independent of the exporter's list.
+    // Public theme-token names, independent of the exporter's list.
     const requiredTokens = (
       "--background --foreground --muted --muted-foreground --card --card-foreground --popover " +
       "--popover-foreground --secondary --secondary-foreground --border --input --ring --primary " +

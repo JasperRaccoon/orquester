@@ -1,5 +1,5 @@
 /**
- * `tailscale serve` on the owner's device machine (tailnet machines spec §4.5 item 1): the stream
+ * `tailscale serve` on the owner's device machine: the stream
  * gate's loopback port behind the machine's own MagicDNS HTTPS name, so an HTTPS Orquester page
  * can stream from it (a valid certificate, no mixed-content block). Everything runs ON the machine
  * through its box link, with the same CLI handling as the daemon's own serve route

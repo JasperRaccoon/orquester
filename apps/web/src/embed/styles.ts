@@ -1,5 +1,5 @@
 /**
- * The embed's CSS inside its shadow roots (design §5.7).
+ * The embed's CSS inside its shadow roots.
  *
  * - The base sheet (`styles.css`: Tailwind, agent-chat.css and the colour
  *   schemes, rewritten for a shadow root) is adopted by `adoptEmbedStyles`.

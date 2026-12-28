@@ -1,5 +1,5 @@
 /**
- * One rule, four adapters: **`unknown` is not `unauthenticated`** (spec §7.7).
+ * One rule, four adapters: **`unknown` is not `unauthenticated`**.
  *
  * T3's Claude driver emits `auth: {status:"unknown"}` on every failure and
  * ambiguity path — disabled, version probe failed, timed out, capabilities

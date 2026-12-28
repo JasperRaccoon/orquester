@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/semver.ts
 //!
-//! Agent host: the tiny semver comparison the OpenCode version gate needs (spec §3.2 "Each adapter gates on a minimum CLI version at
-//! session start").
+//! Agent host: the tiny semver comparison the OpenCode
+//! version gate needs.
 //!
 //! The gate compares two `major.minor.patch` triples and nothing else. Pre-release and build metadata are parsed off and ignored:
 //! `1.18.5-rc.1` is treated as `1.18.5`, which is the permissive direction and matches T3's `compareSemverVersions`.
@@ -25,8 +25,8 @@ pub fn parse_semver(value: Option<&str>) -> Option<Semver> {
     Some(Semver { major: part(1), minor: part(2), patch: part(3) })
 }
 
-/// The minimum this adapter was validated against (§4.1). An out-of-range CLI is **refused with the required version in the message**,
-/// never started and allowed to fail on the first unrecognised frame (§10).
+/// The minimum this adapter was validated against. An out-of-range CLI is **refused with the required version in the message**,
+/// never started and allowed to fail on the first unrecognised frame.
 pub const MINIMUM_OPENCODE_VERSION: &str = "1.14.19";
 
 /// Whether `version` can be read and is at least [`MINIMUM_OPENCODE_VERSION`].

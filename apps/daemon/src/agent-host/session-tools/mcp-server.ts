@@ -1,6 +1,6 @@
 /**
- * Agent host — the `orquester` MCP server a thread's provider talks to (design 2026-10-14 §1.1;
- * unified MCP design 2026-10-15 §9.4). Its `tools/list` is the THREAD's current list (the manifest's
+ * Agent host — the `orquester` MCP server a thread's provider talks to.
+ * Its `tools/list` is the THREAD's current list (the manifest's
  * names over the static catalog, `definitions.ts`), read on every request, so a list that changes
  * reaches the provider as soon as it re-lists — {@link SessionToolsMcpServer.toolsChanged} sends
  * `notifications/tools/list_changed` (Claude's in-process server; the loopback endpoint builds one

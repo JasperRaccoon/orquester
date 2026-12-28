@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/index.ts
 //!
-//! Agent host: agent CLIs in boxes (spec 2026-10-19 §7, §8.4, §8.5).
+//! Agent host: agent CLIs in boxes.
 //!
 //! An agent chat whose project is a box runs its CLI IN the box and behaves like a host chat. The adapters stay the owners of their
 //! protocols; what is box-specific is here, behind two objects:
@@ -318,7 +318,7 @@ impl BoxLaunch {
             probe_box_version(&connection, ProbeBoxVersionInput { bin, env, env_unset, args: None }).await
         })
     }
-    /// A fresh access token for the launch's account (spec §7), never a refresh token. `min_valid_seconds` defaults to
+    /// A fresh access token for the launch's account, never a refresh token. `min_valid_seconds` defaults to
     /// `BOX_TOKEN_MIN_VALID_SECONDS`, `signal` to the launch's. Claude's expiry is tracked for the restart-before-expiry policy.
     /// `rejected_access_token`: the token the CLI was refused with, which the broker renews instead of answering again. Fails with a
     /// [`BoxLaunchError`].
@@ -607,7 +607,7 @@ impl BoxLaunch {
         }
         Ok(())
     }
-    /// The Grok `auth_provider_command` for this launch's account (`orq-agent token grok`, spec §7).
+    /// The Grok `auth_provider_command` for this launch's account (`orq-agent token grok`).
     pub fn grok_auth_command(&self) -> String {
         let agent_path = &self.sys().agent_path;
         let quoted = if self.sys().os == BoxOs::Win32 {
@@ -685,7 +685,7 @@ pub trait AgentHostBoxes {
     /// (Claude).
     fn turn_ended(&self, input: BoxTurnEnd);
     /// The orchestrator's `on_turn_started` for a box thread: mark the turn in the daemon's config sync, so the box changes it makes become its
-    /// change set (spec §8.3).
+    /// change set.
     fn turn_started(&self, input: BoxTurnStart);
     /// The checkpoint service's git runner for a box project's repository.
     fn git_runner(&self, box_: &HostThreadBox) -> Promise<Result<Rc<dyn GitRunner>>>;
@@ -924,7 +924,7 @@ impl AgentHostBoxesImpl {
             AccountHomeKind::Account => input.home.account_id.clone().unwrap_or_default(),
             _ => String::new(),
         };
-        // Spec §7: the System account (the daemon user's own CLI logins) never runs in a box: its tokens are refreshed outside Orquester, so
+        // The System account (the daemon user's own CLI logins) never runs in a box: its tokens are refreshed outside Orquester, so
         // the broker cannot hand one out safely.
         if token_agent(input.agent).is_some() && account_id.is_empty() {
             return Err(launch_error(

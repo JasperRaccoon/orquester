@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/lifecycle.ts
 //!
-//! The box lifecycle (spec §8.2, §9.1): create → connect → setup → ready, and destroy.
+//! The box lifecycle: create → connect → setup → ready, and destroy.
 //!
 //! - The record is written (state `provisioning`, its `orq-<installationId>-<id>` instance name) before any provider call, so a crash
 //!   mid-create leaves something the reconciler can match. The instance also carries the `orquester-box` and `orquester-install` tags
@@ -75,7 +75,7 @@ pub trait BoxGitAccess {
     async fn known_hosts(&self, host: &str, port: Option<u16>) -> Result<String>;
 }
 
-/// The route a new box is told to dial (spec §6).
+/// The route a new box is told to dial.
 #[derive(Clone)]
 pub struct ConnectRoute {
     pub mode: BoxConnectionMode,
@@ -199,7 +199,7 @@ pub struct DeviceHostPrepareInput {
     pub log: Rc<dyn Fn(&str)>,
 }
 
-/// The `devices` setup step of a device-host box (devices spec §6.3): the device service installs the device tools and starts its helpers
+/// The `devices` setup step of a device-host box: the device service installs the device tools and starts its helpers
 /// over the box link. Resolves once the box can run devices; fails with a message for the owner (the box is then torn down).
 pub type DeviceHostPreparer = Rc<dyn Fn(DeviceHostPrepareInput) -> LocalBoxFuture<'static, Result<()>>>;
 
@@ -982,7 +982,7 @@ impl BoxLifecycle {
                 ssh_public_key: throwaway_ssh_public_key(),
                 windows_password,
                 lifetime_minutes,
-                // Device hosts start from the device caches (Devices phase 2 §5).
+                // Device hosts start from the device caches.
                 prepare: (record.purpose == "device-host").then_some(ProviderPrepare::Devices),
             };
             // Not `signal`: aborting a create the provider may already have accepted leaves an instance without a ref.
@@ -1150,7 +1150,7 @@ impl BoxLifecycle {
             }
         }
 
-        // Git in the box is SSH only (spec §7): the account's HTTPS URLs rewritten to SSH, the host keys the box may trust for its SSH host,
+        // Git in the box is SSH only: the account's HTTPS URLs rewritten to SSH, the host keys the box may trust for its SSH host,
         // no credential helper, and the workspace identity.
         let known_hosts_path = box_known_hosts_path(sys.os, &sys.home);
         let account_id = project.extra.get(GIT_ACCOUNT_ID).and_then(Value::as_str).filter(|id| !id.is_empty());

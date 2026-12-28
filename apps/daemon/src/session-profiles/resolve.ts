@@ -1,5 +1,5 @@
 /**
- * Agent Profiles — what one agent gets from a profile (spec §4.1, §4.2): the input every
+ * Agent Profiles — what one agent gets from a profile: the input every
  * per-agent preparer consumes ({@link ResolvedAgentProfile}).
  *
  * Pure: `store.readSource(profileId)` does the reading (and holds the secret values);
@@ -9,7 +9,7 @@
  * never blocks the other items or agents.
  *
  * Commands are NOT converted here: Codex ships them as skills, and that is the Codex preparer's
- * job (spec §4.1).
+ * job.
  *
  * The result carries REAL secret values (MCP env/headers): never log it, never return it from a
  * route, never put it in argv.
@@ -133,7 +133,7 @@ export interface ResolvedAgentProfile {
 }
 
 /**
- * The profile's settings with every default filled in (spec §4.3). The record keeps values raw
+ * The profile's settings with every default filled in. The record keeps values raw
  * (a newer build's shape survives a rewrite); one that does not read is the default here.
  */
 export function resolveSessionProfileSettings(record: SessionProfileSettingsRecord | undefined): SessionProfileSettings {

@@ -1,13 +1,13 @@
 /**
- * The thread store — `<appdir>/daemon/agent/` (spec §5.1).
+ * The thread store — `<appdir>/daemon/agent/`.
  *
  * ```
  * <rootDir>/
  *   threads/<threadId>/
  *     meta.json          the head, rewritten atomically every 50 events and on turn end
  *     events.ndjson      append-only domain events, per-thread monotonic `seq`
- *     state.json         the fold snapshot: a cache of the fold as of one seq (A2)
- *     raw.ndjson         provider frames, rotated + redacted (§3.1)
+ *     state.json         the fold snapshot: a cache of the fold as of one seq
+ *     raw.ndjson         provider frames, rotated + redacted
  *     attachments/<thread>-<uuid>.<ext>   the id `<thread>-<uuid>-<ext>`
  *   pending-attachments/ uploads made before their thread existed, swept after 24 h
  *   receipts.json        commandId -> {seq, status}, a ring of 500
@@ -28,7 +28,7 @@
  *   `parseAgentThreadHead` returns null rather than throwing.
  * - **A malformed line truncates the fold at that point** rather than
  *   discarding the file: `readAll`/`readTail` stop at the first line that does
- *   not decode and answer `truncated: true`, and §6.3 turns that into a
+ *   not decode and answer `truncated: true`, and the stream turns that into a
  *   snapshot rather than a replay.
  */
 
@@ -121,13 +121,13 @@ import { joinToolOutput, type ItemWrite } from "./tool-output.ts";
 import { createToolOutputCache } from "./tool-output-cache.ts";
 import { REPLAY_CURSOR_IDLE_MS, ReplayCursorRing } from "./replay-cursors.ts";
 
-/** `meta.json` is rewritten after this many appended events (§5.1). */
+/** `meta.json` is rewritten after this many appended events. */
 const HEAD_CHECKPOINT_EVENTS = 50;
 
 /**
  * A fold the store runs itself (the attachment sweep's) yields to the event
  * loop every this many events, like the host's cold load: a big log must not
- * starve the health probe (thread-index design, invariant 7).
+ * starve the health probe.
  */
 const FOLD_YIELD_EVENTS = 500;
 
@@ -172,7 +172,7 @@ const receiptsPath = (rootDir: string): string => path.join(rootDir, "receipts.j
 const IMAGE_REFERENCE_KEY_BEFORE = /attachmentId\\*"\s*:\s*\\*"$/;
 const REFERENCE_KEY_LOOKBEHIND = 32;
 
-/** The stored extensions that make a file an image for the §4.1 size bound. */
+/** The stored extensions that make a file an image for the size bound. */
 const IMAGE_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   ".gif",
   ".jpg",
@@ -188,7 +188,7 @@ const isImageAttachmentId = (attachmentId: string): boolean =>
 /**
  * What a fork copies from an ancestor under the same id (`copyPages`): a
  * published page or MCP App snapshot (`-html`), or an image an inline image
- * row shows (design 2026-11-10 §9).
+ * row shows.
  */
 const isForkCopyableAttachmentId = (attachmentId: string): boolean =>
   isHtmlRenderAttachmentId(attachmentId) || isImageAttachmentId(attachmentId);
@@ -220,7 +220,7 @@ function isCursorCount(value: number): boolean {
 
 /**
  * An unreferenced attachment younger than this is never swept: it is a file
- * uploaded for a turn that has not dispatched yet (§6.3).
+ * uploaded for a turn that has not dispatched yet.
  */
 const UNREFERENCED_ATTACHMENT_GRACE_MS = PENDING_ATTACHMENT_MAX_AGE_MS;
 
@@ -229,12 +229,12 @@ export interface ThreadStoreOptions {
   rootDir: string;
   clock?: Clock;
   idGen?: IdGen;
-  /** Home dirs collapsed to `~` in `raw.ndjson`'s redaction pass (§3.1). */
+  /** Home dirs collapsed to `~` in `raw.ndjson`'s redaction pass. */
   homeDirs?: readonly string[];
   /**
-   * `CheckpointService.deleteThreadRefs`, wired by W1. `deleteThread` calls it
+   * `CheckpointService.deleteThreadRefs`, wired by the orchestrator. `deleteThread` calls it
    * before it removes the directory, so a thread can never be deleted and
-   * leave its checkpoint refs behind (§5.4). The store deliberately owns no
+   * leave its checkpoint refs behind. The store deliberately owns no
    * git; the `cwd` the service needs is read off the thread's head.
    */
   deleteThreadRefs?: (input: { threadId: string; cwd: string }) => Promise<void>;
@@ -245,13 +245,13 @@ export interface ThreadStoreOptions {
    */
   logger?: { warn(message: string, detail?: unknown): void };
   /**
-   * Host updates (spec 2026-11-01 P2.3 R16, R18): the threads this host's sweeps may touch, and
+   * Host updates: the threads this host's sweeps may touch, and
    * whether they run at all. Another host's thread is never swept — not its attachments, not its
    * raw log — and a retiring host sweeps nothing (the primary does). Absent: every thread, always.
    */
   sweepScope?: { owns(threadId: string): boolean; suspended(): boolean };
   /**
-   * Host updates (P2.3, P2.5 I1): true while another host may write `receipts.json` beside this
+   * Host updates: true while another host may write `receipts.json` beside this
    * one. Each write then merges the ring on disk first, so neither host's receipts are lost to the
    * other's rewrite. Absent: this host is the file's only writer.
    */
@@ -291,7 +291,7 @@ interface ThreadRuntime {
   /** The per-thread write queue: every mutation chains onto it. */
   queue: Promise<unknown>;
   raw: RawFrameLog | null;
-  /** Set when this thread's own directory failed to parse (§5.1). */
+  /** Set when this thread's own directory failed to parse. */
   error: string | null;
   /**
    * The log may still end in a torn fragment the store could not cut — a load
@@ -317,17 +317,17 @@ interface ThreadRuntime {
  * lands).
  */
 export interface AgentThreadStore extends ThreadStore {
-  /** The parse message for a thread marked `error`, or null (§5.1). */
+  /** The parse message for a thread marked `error`, or null. */
   threadError(threadId: string): string | null;
   /** Where an upload made before its thread exists is written. */
   pendingAttachmentsDir(): string;
   /**
-   * `GET /api/sessions/:id/items/:itemId` (§6.3): one item with its FULL,
+   * `GET /api/sessions/:id/items/:itemId`: one item with its FULL,
    * unslimmed payload, or null.
    *
    * The item's NEWEST write in the log, never the fold, for two reasons: the
    * newest write for an id is the authoritative one, and an item that aged
-   * out of the fold's 500-row activity window (§5.1) is exactly the kind of
+   * out of the fold's 500-row activity window is exactly the kind of
    * row a "load full output" click asks for — it must still be servable. The
    * tool-output cache's item cursor says where that write is, so an activity
    * costs the log's tail and one read of its own line; a message (a body only
@@ -356,14 +356,14 @@ export interface AgentThreadStore extends ThreadStore {
     window: ThreadItemOutputWindowQuery
   ): Promise<ThreadItemOutputWindowResponse | null>;
   /**
-   * Host updates (spec 2026-11-01 P2.3 R16): a thread another host serves, read off disk without
+   * Host updates: a thread another host serves, read off disk without
    * a write and without a cache entry — its head, its binding and every complete line of its log
    * (a trailing line still being written is left out; no torn tail is cut). Null when it does not
    * exist.
    */
   readThreadReadOnly(threadId: string): Promise<ForeignThreadRead | null>;
   /**
-   * Host updates (P2.3 R17): take in the receipts another host wrote to `receipts.json` — an
+   * Host updates: take in the receipts another host wrote to `receipts.json` — an
    * adopted thread's command retried here is then answered from its receipt, never run twice.
    */
   refreshReceipts(): Promise<void>;
@@ -607,7 +607,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     // otherwise be written onto it, one glued, malformed line that `readAll`
     // stops at forever while position-based reads (a snapshot's tail, the
     // index) step over it. A complete line that does not decode ends with its
-    // newline and is left alone: that stays §5.1's truncated read. The size
+    // newline and is left alone: that stays the truncated read. The size
     // this answers is the one `stat` behind every position this store
     // reports; appends advance it themselves from here on.
     const eventsPath = threadEventsPath(rootDir, threadId);
@@ -632,7 +632,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
           // Fall back to a full scan, and then take the highest sequence the
           // file mentions rather than the scan's: the scan stops AT the bad
           // line, so trusting it would let the next append re-use a sequence
-          // that is already on disk (R1-8).
+          // that is already on disk.
           const tail = await readLog(threadId);
           entry.seq = Math.max(tail.seq, await highestSeqOnDisk(threadId));
           entry.error ??= "events.ndjson has a line that does not decode";
@@ -793,7 +793,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
   /**
    * Read the whole log, truncating at the first line that does not decode.
    *
-   * An event type this build does not know is **not** such a line (§8): it
+   * An event type this build does not know is **not** such a line: it
    * decodes, it advances `seq`, and the fold ignores it. Only corrupt JSON, a
    * broken envelope or a sequence that goes backwards truncates.
    */
@@ -940,12 +940,12 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     );
   }
 
-  // --- provider session binding (§3.3, §4.1) -------------------------------
+  // --- provider session binding -------------------------------
 
   /**
    * Read `binding.json` once per thread and cache it. An unreadable or
    * undecodable file is `null` — "this thread has no binding", which the
-   * orchestrator reads as "fall back to the head's cursor" (§8). It never
+   * orchestrator reads as "fall back to the head's cursor". It never
    * marks the thread `error`: a lost binding costs one resume, a lost thread
    * costs the conversation.
    */
@@ -1073,7 +1073,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     return foldForward(createEmptyThreadState(), (await readLog(threadId)).events);
   }
 
-  /** Every attachment id a thread's SURVIVING items still reference (§5.5). */
+  /** Every attachment id a thread's SURVIVING items still reference. */
   function referencedAttachmentIds(state: ThreadFoldState): Set<string> {
     const referenced = new Set<string>();
     const visit = (value: unknown, depth: number): void => {
@@ -1104,19 +1104,19 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         }
       } else {
         visit(item.payload, 0);
-        // An agent's published page (spec 2026-10-14 §2.2): its reference
+        // An agent's published page: its reference
         // sits in the tool's result, as JSON text more often than not.
         const page = htmlRenderReferenceOfActivityPayload(item.payload);
         if (page !== undefined) {
           referenced.add(page.attachmentId);
         }
-        // An MCP App's snapshot (§3): its reference sits on the call's row.
+        // An MCP App's snapshot: its reference sits on the call's row.
         const app = mcpAppReferenceOfActivityPayload(item.payload);
         if (app !== undefined) {
           referenced.add(app.attachmentId);
         }
-        // An inline image row (design 2026-11-10 §9): a Codex
-        // `image_generation` item's, or a `show_image` / `generate_image` call's.
+        // An inline image row: a Codex `image_generation` item's, or a
+        // `show_image` / `generate_image` call's.
         for (const image of imageToolReferenceOfActivityPayload(item.payload)?.images ?? []) {
           referenced.add(image.attachmentId);
         }
@@ -1130,13 +1130,13 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
    * `events.ndjson`, no decode. A published page's reference lives only in its
    * tool's result, and the fold's activity window (500 rows) forgets a row
    * long before the page stops being part of the conversation, so a page the
-   * fold no longer holds is live while ANY line of the log still names it
-   * (spec 2026-10-14 §2.2). Attachment ids are `[a-z0-9_-]` and never escaped
+   * fold no longer holds is live while ANY line of the log still names it.
+   * Attachment ids are `[a-z0-9_-]` and never escaped
    * in JSON, so a byte search is exact; a chunk keeps the previous one's tail
    * so an id split across two reads is still found.
    *
    * An id in `asReference` counts only where the log names it as an image
-   * reference's `attachmentId` (design 2026-11-10 §9), in any JSON escaping:
+   * reference's `attachmentId`, in any JSON escaping:
    * an inline image row's picture stays while its row is in the log, but a
    * pasted image a revert dropped (named only as a message's `id`) still goes.
    */
@@ -1361,7 +1361,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         }
 
         // STRICTLY after the events: a receipt must never exist for events
-        // that did not land (§5.1).
+        // that did not land.
         if (input.receipt !== undefined) {
           const receipt: CommandReceipt = { ...input.receipt, seq: entry.seq };
           await enqueueReceipt(() => writeReceipt(receipt));
@@ -1457,7 +1457,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     },
 
     /**
-     * `state.json` (A2) — a cache of the log, so every doubt answers `null`
+     * `state.json` — a cache of the log, so every doubt answers `null`
      * and the caller folds from byte 0: missing, unreadable, not JSON, another
      * version or thread (`parseFoldSnapshotFile`), or AHEAD of the log.
      * Written after the append it covers, a snapshot can only trail the log;
@@ -1590,7 +1590,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
 
     /**
      * Field-wise, on the thread's own write queue, so two concurrent writers
-     * cannot lose each other's fields (§3.3). `undefined` keeps what is
+     * cannot lose each other's fields. `undefined` keeps what is
      * stored; `null` clears it. There is no "replace the binding" call, by
      * construction — that is what erased the cursor from the head.
      */
@@ -1630,10 +1630,10 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
 
     /**
      * Deletes the thread directory, its attachments, its raw log **and its
-     * checkpoint refs** (§5.4, §6.1).
+     * checkpoint refs**.
      *
      * The store owns no git, so the refs go through
-     * {@link ThreadStoreOptions.deleteThreadRefs} — W1 wires
+     * {@link ThreadStoreOptions.deleteThreadRefs} — the orchestrator wires
      * `CheckpointService.deleteThreadRefs` into it at construction. The cwd it
      * needs comes off the head, which is read here rather than asked of the
      * caller. Two orderings matter: the refs go FIRST, so a failure leaves the
@@ -1686,8 +1686,8 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
       // The image cap keys on BOTH the declared mime and the extension the
       // host actually stores: keying on the mime alone let
       // `?name=x.png&type=application/octet-stream` carry 40 MiB in under the
-      // 50 MiB file limit and then be re-declared `image/png` on the turn
-      // (S1 #7). The wider of the two claims decides, so neither string alone
+      // 50 MiB file limit and then be re-declared `image/png` on the turn.
+      // The wider of the two claims decides, so neither string alone
       // buys the larger bound.
       const isImage =
         (mimeType !== undefined &&
@@ -1708,7 +1708,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
       await fsp.mkdir(dir, { recursive: true });
       const destination = path.join(dir, attachmentFileName(attachmentId));
       // COPIED, never hard-linked: an agent editing the delivered file in
-      // place must not mutate the retry source (§6.3).
+      // place must not mutate the retry source.
       await fsp.copyFile(input.sourcePath, destination);
       await fsp.chmod(destination, 0o600);
 
@@ -1731,7 +1731,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         name: input.name,
         ...(mimeType !== undefined ? { mimeType } : {}),
         sizeBytes,
-        // The absolute path the composer names in the prompt (§7.4). Only the
+        // The absolute path the composer names in the prompt. Only the
         // upload reply carries it; `validate.ts` strips it from commands.
         path: destination
       };
@@ -1803,9 +1803,9 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
       // by construction, so the age bounds are the whole rule.
       await sweepDirectory(pendingDir, nowMs, () => false);
 
-      // §3.1's host-wide raw-log ceiling rides the same schedule: it is the
+      // The host-wide raw-log ceiling rides the same schedule: it is the
       // only bound above the per-thread rotation, and it cannot live inside a
-      // single thread's writer (S1 #5).
+      // single thread's writer.
       if (input?.threadId === undefined) {
         pruneRawLogs(nowMs);
       }
@@ -1834,7 +1834,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
           }
           await sweepDirectory(dir, nowMs, (id) => referenced.has(id));
         } catch {
-          // One unreadable thread never stops the sweep of the others (§5.1).
+          // One unreadable thread never stops the sweep of the others.
         }
         // One thread at a time, with the loop breathing in between.
         await yieldToLoop();
@@ -1861,7 +1861,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         entry.raw?.flush();
       }
       // A queued write may have enqueued another; settle once more so `drain`
-      // is the seam a test can wait on instead of sleeping (§9).
+      // is the seam a test can wait on instead of sleeping.
       await Promise.allSettled([...[...threads.values()].map((entry) => entry.queue), receiptQueue]);
     },
 

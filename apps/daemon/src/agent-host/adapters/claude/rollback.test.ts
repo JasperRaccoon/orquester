@@ -1,5 +1,5 @@
 /**
- * Rollback alignment (§4.5, §5.5) and the resume cursor (§4.1).
+ * Rollback alignment and the resume cursor.
  *
  * The rule under test is "refuse rather than guess": a fork rewrites every
  * uuid, so the retained turns are matched from the truncated end on deep-equal
@@ -454,7 +454,7 @@ describe("claude rollback — by turn id", () => {
 describe("claude resume cursor — a bad cursor means no resume, never an error", () => {
   const sessionId = "b46b654b-57bb-40e4-8c82-d3536bd06a28";
 
-  it("accepts the minimal {threadId, resume} the §6.1 resume picker builds", () => {
+  it("accepts the minimal {threadId, resume} the resume picker builds", () => {
     // The host builds this shape in `orchestration/resume.ts`; a uuid-only
     // rule here would silently degrade a real resume into a fresh session.
     const built = resumeCursorFor("claude", "thread-1", sessionId);
@@ -480,10 +480,10 @@ describe("claude resume cursor — a bad cursor means no resume, never an error"
       turnStartMessageIds: ["t1"]
     });
     // "one live session per thread, a resume cursor must never be advanced by
-    // two processes" (§3.1) is what this guard protects.
+    // two processes"is what this guard protects.
     assert.equal(readClaudeResumeCursor(cursor, "thread-2"), undefined);
     assert.ok(readClaudeResumeCursor(cursor, "thread-1"));
-    // A cursor that names no thread is still usable — the minimal §6.1 form
+    // A cursor that names no thread is still usable — the minimal form
     // may omit it.
     assert.ok(readClaudeResumeCursor({ resume: sessionId }, "thread-2"));
   });

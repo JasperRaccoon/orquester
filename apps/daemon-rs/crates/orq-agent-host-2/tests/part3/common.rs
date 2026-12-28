@@ -73,7 +73,7 @@ pub fn domain_event<S: ?Sized>(host: &TestHost<S>, thread_id: &str, r#type: &str
 pub async fn sink<S: ?Sized>(host: &TestHost<S>, thread_id: &str, r#type: &str, payload: Value) {
     host.orchestrator.ingestion_sink(thread_id, vec![domain_event(host, thread_id, r#type, payload)]).await.unwrap();
 }
-/// `thread.session-set`: a session leaving `running` settles its turn (§5.1).
+/// `thread.session-set`: a session leaving `running` settles its turn.
 pub async fn session_set<S: ?Sized>(host: &TestHost<S>, thread_id: &str, session: Value) {
     sink(host, thread_id, "thread.session-set", json!({ "session": session })).await;
 }
@@ -171,7 +171,7 @@ pub async fn immediate() {
         rt::promise::tick().await;
     }
 }
-/// Yield until `done()` holds: never a timed sleep (§9).
+/// Yield until `done()` holds: never a timed sleep.
 #[track_caller]
 pub fn until(done: impl Fn() -> bool) -> impl Future<Output = ()> {
     let caller = std::panic::Location::caller();
@@ -269,7 +269,7 @@ pub fn gate_compact(host: &TestHost) -> Gate {
     gate
 }
 
-/// Codex's capability (goals §4.5).
+/// Codex's capability.
 pub fn host_goals() -> AdapterGoalSupport {
     support(json!({ "command": "host", "actions": ["pause", "resume", "clear"], "continuesAcrossTurns": true }))
 }
@@ -309,7 +309,7 @@ pub fn named(thread_id: &str, ref_id: &str) -> TestThreadInput {
 pub fn runtime_event(value: Value) -> RuntimeEvent {
     serde_json::from_value(value).unwrap_or_else(|error| panic!("{error}"))
 }
-/// An adapter's `thread.goal.updated`, through the real ingestion mapping (goals §4.3).
+/// An adapter's `thread.goal.updated`, through the real ingestion mapping.
 pub async fn push_goal(host: &TestHost, thread_id: &str, payload: Value) {
     let event = runtime_event(json!({
         "eventId": event_id(), "threadId": thread_id, "createdAt": host.clock.now_iso(), "type": "thread.goal.updated", "payload": payload,

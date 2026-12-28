@@ -1,5 +1,5 @@
 /**
- * Git authentication for boxes (spec §7 "Git"; owner decision: a box never
+ * Git authentication for boxes (owner decision: a box never
  * receives a git hosting token, in any form). Two box → host entry points,
  * registered on the hub:
  *

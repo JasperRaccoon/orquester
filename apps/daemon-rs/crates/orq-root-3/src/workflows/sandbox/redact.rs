@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/sandbox/redact.ts
 //!
-//! Automated workflows, secret redaction (spec §5.7).
+//! Automated workflows, secret redaction.
 //!
 //! Every VALUE of every secret (≥ 4 characters; shorter ones are noise the UI warns about) is replaced by `«secret:NAME»` in
 //! everything persisted or broadcast: block outputs, errors, logs and run events. Values only: object keys are left as written.
@@ -13,7 +13,7 @@ use rt::json::{Map, Value};
 use rt::{buffer, sort, str16};
 use std::rc::Rc;
 
-/// Values shorter than this (UTF-16 units) are never redacted (spec §5.7).
+/// Values shorter than this (UTF-16 units) are never redacted.
 pub const MIN_REDACTED_SECRET_LENGTH: usize = 4;
 
 /// One occurrence of a secret; `end` is excluded.

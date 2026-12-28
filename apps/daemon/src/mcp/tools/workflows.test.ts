@@ -1,9 +1,9 @@
 /**
- * The workflows family (unified MCP design 2026-10-15 §4 rows 26–37, §4.1, §7, D-22, D-25), run
- * through THE executor as both audiences: the pre-catalog external tests ported (parity), then the
- * chat side — the project union, complete previews and PREVIEW_TOO_LARGE, the revision and prompt
- * pins (PREVIEW_STALE), the chat secret flow, reads' scope, and watch/debug. The chat-grant loop over
- * the real approval port is in `workflows-grants.test.ts`.
+ * The workflows family, run through THE executor as both audiences: the
+ * pre-catalog external tests ported (parity), then the chat side — the project
+ * union, complete previews and PREVIEW_TOO_LARGE, the revision and prompt pins
+ * (PREVIEW_STALE), the chat secret flow, reads' scope, and watch/debug. The
+ * chat-grant loop over the real approval port is in `workflows-grants.test.ts`.
  */
 
 import { test } from "node:test";
@@ -628,7 +628,7 @@ test("preview_expression fits large renders, values and outlines under the resul
 });
 
 // ---------------------------------------------------------------------------
-// The project union (§4.1, D-25)
+// The project union
 // ---------------------------------------------------------------------------
 
 test("workflowUnion: the project, every projectOverride, a temp project's workspace and each sub-workflow's own (recursively); removed members are listed, not refused", async (t) => {
@@ -675,7 +675,7 @@ test("a chat create's scope is the union: another project makes the Admin card u
 });
 
 // ---------------------------------------------------------------------------
-// Previews (§7.1) and PREVIEW_TOO_LARGE
+// Previews and PREVIEW_TOO_LARGE
 // ---------------------------------------------------------------------------
 
 test("a create card is complete: triggers, code and shell in full, the whole HTTP request, agent prompts in full incl. a saved prompt's body by title, the union, validation problems", async (t) => {
@@ -803,7 +803,7 @@ test("delete and run cards: what is removed; the run's revision, enabled state a
 });
 
 // ---------------------------------------------------------------------------
-// Pins (§7.2): what is approved is what runs
+// Pins: what is approved is what runs
 // ---------------------------------------------------------------------------
 
 test("PREVIEW_STALE: the workflow edited while its update or run card waited — nothing written, no run", async (t) => {
@@ -849,7 +849,7 @@ test("PREVIEW_STALE: a saved prompt the card showed in full changed before the w
 });
 
 // ---------------------------------------------------------------------------
-// Workflow secrets for chat callers (D-11)
+// Workflow secrets for chat callers
 // ---------------------------------------------------------------------------
 
 test("set_workflow_secret from a chat: no value argument; the user types it into the card; it reaches the store and nowhere else; never grantable", async (t) => {
@@ -871,7 +871,7 @@ test("set_workflow_secret from a chat: no value argument; the user types it into
   assert.deepEqual(card.grantOptions, [], "workflow secrets are never grantable, even in Full access");
   const put = api.calls.find((c) => c.method === "PUT")!;
   assert.deepEqual(put, { method: "PUT", path: "/api/workflow-secrets/JIRA_TOKEN", query: { workflowId: "wf-1" }, body: { value } });
-  // The result carries the row's toolApproval reference (Task 6), never the value.
+  // The result carries the row's toolApproval reference, never the value.
   const { toolApproval, ...stored } = result as Record<string, unknown>;
   assert.deepEqual(stored, { set: true, name: "JIRA_TOKEN", scope: "workflow", workflowId: "wf-1" });
   assert.deepEqual([(toolApproval as { outcome?: string }).outcome, (toolApproval as { family?: string }).family], ["approved", "workflow-secrets"]);
@@ -1253,7 +1253,7 @@ test("create_workflow's stale pins name the sub-workflow that changed", async (t
 });
 
 // ---------------------------------------------------------------------------
-// Typed inputs (spec 2026-11-10 §4, §8)
+// Typed inputs
 // ---------------------------------------------------------------------------
 
 const TYPED_INPUTS = [
@@ -1320,7 +1320,7 @@ test("run_workflow in a chat: an input the declared inputs refuse never opens a 
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-test("workflowsReferencingPrompt (for Task 12): every workflow whose agent blocks use the saved prompt, with those blocks", async (t) => {
+test("workflowsReferencingPrompt (for the saved prompts): every workflow whose agent blocks use the saved prompt, with those blocks", async (t) => {
   const api = await sandbox(t);
   const agent = (id: string, promptId: string) => ({ id, name: `Ask${id}`, type: "agent", position: { x: 0, y: 0 }, config: { prompt: { kind: "saved", promptId }, chain: [{ agent: "claude", model: "opus" }] } });
   const uses = definition(api, { id: "wf-a", name: "Uses", nodes: [agent("1", "p1"), agent("2", "p2"), agent("3", "p1")] as Workflow["nodes"] });

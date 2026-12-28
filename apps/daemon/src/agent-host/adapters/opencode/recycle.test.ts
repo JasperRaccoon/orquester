@@ -1,5 +1,5 @@
 /**
- * Agent profile §4.8 — OpenCode server recycling, at the adapter: the REAL
+ * OpenCode server recycling, at the adapter: the REAL
  * adapter, its REAL server pool and REAL thread sessions against real server
  * processes — the scripted mock peer of `testing/peer.ts`, spawned by the pool
  * exactly as `opencode serve` is and stopped by its real group kill. Each peer

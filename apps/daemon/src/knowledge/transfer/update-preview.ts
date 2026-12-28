@@ -1,7 +1,7 @@
 /**
- * Knowledge Graph plugin — an update's preview (update-from-file spec, "The comparison"): what a
- * newer graph file changes in a copy and what was changed in the copy, per choice, and the plan the
- * update applies (`update-plan.ts`).
+ * Knowledge Graph plugin — an update's preview: what a newer
+ * graph file changes in a copy and what was changed in the copy,
+ * per choice, and the plan the update applies (`update-plan.ts`).
  *
  * Every entry id falls in one row of the spec's table: in the file only (new in the file, or with a
  * baseline that has it, deleted here), in both (changed in the file, here, or both, by fingerprint

@@ -83,7 +83,7 @@ test("hybrid search over 5,000 entries with filters, MMR, facets and paging: bou
   const visibilities: KnowledgeVisibility[] = [{ kind: "all" }, { kind: "collections", ids: collections.slice(0, 3) }];
   const timings: number[] = [];
   // Every request diversifies (MMR is the default); most also filter, count facets, sort by
-  // recency, page, or search by example (retrieval spec, "Performance budgets").
+  // recency, page, or search by example.
   for (let q = 0; q < 80; q += 1) {
     const query = Array.from({ length: 2 + (q % 4) }, () => vocabulary[Math.floor(random() * 400)]!).join(" ");
     const visibility = visibilities[q % 2]!;

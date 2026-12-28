@@ -3,7 +3,7 @@
  * registry, the unknown-method fallback and transport death.
  *
  * Every test drives the peer through an injected transport — no child process
- * — and waits on events rather than sleeps (§9).
+ * — and waits on events rather than sleeps.
  */
 
 import test, { afterEach } from "node:test";
@@ -301,7 +301,7 @@ function tick(): Promise<void> {
 }
 
 test("a frame that is not JSON-RPC 2.0 is warned about but still dispatched", () => {
-  // Tolerant reader, strict writer (R4 #14): a vendor extension that omits the
+  // Tolerant reader, strict writer: a vendor extension that omits the
   // field must not take the session down, but it must not pass unseen either.
   const h = harness();
   let seen = false;
@@ -314,7 +314,7 @@ test("a frame that is not JSON-RPC 2.0 is warned about but still dispatched", ()
 });
 
 test("an inbound request id that is not a string or a number is refused", async () => {
-  // Q1 #32: the one place an untrusted field would otherwise reach the
+  // the one place an untrusted field would otherwise reach the
   // handlers typed-but-wrong and be echoed back verbatim.
   const h = harness();
   let called = false;
@@ -330,7 +330,7 @@ test("an inbound request id that is not a string or a number is refused", async 
 });
 
 test("a re-emitted error keeps the peer's own message, undecorated", async () => {
-  // R4 #15: `Error.message` carries the method and the data for a human;
+  // `Error.message` carries the method and the data for a human;
   // sending THAT back produced "boom: Invalid params (bad)" plus a duplicate.
   const h = harness();
   h.peer.onRequest("boom", async () => {

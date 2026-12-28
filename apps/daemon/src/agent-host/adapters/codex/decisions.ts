@@ -1,5 +1,5 @@
 /**
- * Codex adapter — approval decisions (spec §4.3, the Codex column).
+ * Codex adapter — approval decisions.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexSessionRuntime.ts:2107, 2165, 2287-2294`.
@@ -12,7 +12,7 @@
  *   `acceptForSession` — none of them advertised — and all three are honoured.
  *   So we render from it and never gate on it.
  * - The structured `{acceptWithExecpolicyAmendment}` arm is the nearest thing
- *   Codex has to §4.3's `acceptAlways`, and the server offers it first-class
+ *   Codex has to the `acceptAlways`, and the server offers it first-class
  *   paired with `proposedExecpolicyAmendment`. The spec's "Codex downgrades
  *   `acceptAlways` to `acceptForSession`" would lose that, so `acceptAlways`
  *   takes the amendment when one is proposed and only then falls back to the
@@ -29,7 +29,7 @@ type CommandDecision = CodexProtocol.v2.CommandExecutionApprovalDecision;
 type FileChangeDecision = CodexProtocol.v2.FileChangeApprovalDecision;
 
 /**
- * The default set the UI shows when a provider advertises nothing (§4.3), in
+ * The default set the UI shows when a provider advertises nothing, in
  * T3's order: Cancel, Decline, Always allow this session, Approve.
  *
  * *T3: `apps/web/src/components/chat/ComposerPendingApprovalActions.tsx:23-28`.*
@@ -128,7 +128,7 @@ export function toElicitationAction(
  * `item/permissions/requestApproval` answers `{permissions, scope}`: approving
  * grants the requested profile, denying answers with an **empty** grant so the
  * app-server treats the permission as withheld, and `scope: "session"` is sent
- * only for `acceptForSession` (§4.5).
+ * only for `acceptForSession`.
  */
 export function toPermissionsResponse(
   decision: ApprovalDecision,
@@ -161,7 +161,7 @@ const COMMAND_DECISION_LABELS: Readonly<Record<ApprovalDecision, string>> = {
 };
 
 /**
- * Turn the provider's advertised decisions into §4.3's per-request `options`.
+ * Turn the provider's advertised decisions into the per-request `options`.
  *
  * Both structured arms are mapped: `acceptWithExecpolicyAmendment` is the
  * permanent grant (our `acceptAlways`), and `applyNetworkPolicyAmendment` is
@@ -224,7 +224,7 @@ function availableDecisionToApproval(entry: CommandDecision): ApprovalOption | u
 
 /**
  * True when `availableDecisions` held an arm this build does not understand —
- * the caller emits a `runtime.warning` rather than dropping it silently (§10).
+ * the caller emits a `runtime.warning` rather than dropping it silently.
  */
 export function unknownAvailableDecisions(
   available: readonly CommandDecision[] | null | undefined

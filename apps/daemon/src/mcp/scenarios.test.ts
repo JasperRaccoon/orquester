@@ -1,14 +1,14 @@
 /**
- * Scenario tests over the integrated unified MCP (design 2026-10-15 §14.2.11; plan Task 15): every
+ * Scenario tests over the integrated unified MCP: every
  * call goes through a REAL transport — the socket-only session-tool route as the agent host makes
  * it (chat audience), or the remote `/mcp` (external audience) — into THE executor, the gate, the
  * real approval port and card routes, and the daemon's real routes and stores, over a fake agent
  * host (`./scenario-world.ts`). A person answers each card on its card route as the GUI does, and
  * each scenario asserts what was persisted.
  *
- * Expected outcomes come from the spec: §5.2 (the gate matrix, S13), §5.3 (turn policy), §5.4
- * (workflow-owned), §6 (tiers), §7 (cards, grants), §8 (conversation), §9.4 (every chat tool in every chat), §12.1
- * (daemon-pointing servers), and the ledger's rulings.
+ * Expected outcomes: the gate matrix, turn policy,
+ * workflow-owned chats, tiers, cards and grants, conversation,
+ * every chat tool in every chat, and daemon-pointing servers.
  */
 
 import assert from "node:assert/strict";
@@ -67,7 +67,7 @@ const refused = (result: CallToolResult, code: string): Record<string, any> => {
 };
 
 // ---------------------------------------------------------------------------
-// (a) Cross-project and cross-workspace sessions (§5.2, ruling S13, §5.3, §5.4)
+// (a) Cross-project and cross-workspace sessions
 // ---------------------------------------------------------------------------
 
 describe("acceptance (a): a chat opens a session in another project, by workspace and permission mode", () => {
@@ -106,7 +106,7 @@ describe("acceptance (a): a chat opens a session in another project, by workspac
         assert.equal(created.toolApproval.outcome, "approved");
         assert.equal(w.host.tabs.get(created.sessionId)!.projectPath, orq3);
         assert.equal(w.host.threads.get(created.sessionId)!.runtimeMode, mode, `${mode}: the opened chat runs no broader than its opener`);
-        // A broader mode for the new chat is refused before any card (never broader, §5.3), in every mode below Full access.
+        // A broader mode for the new chat is refused before any card (never broader), in every mode below Full access.
         const broader = refused(await w.uncarded(id, "create_session", { prompt: "x", runtimeMode: "full-access", reply: "none" }), "PERMISSION_DENIED");
         assert.match(broader.message, /full-access/);
       }
@@ -181,17 +181,17 @@ describe("acceptance (a): a chat opens a session in another project, by workspac
         assert.deepEqual(card.grantOptions, []);
         assert.equal(w.host.threads.get(ok(result).sessionId)!.runtimeMode, mode);
       }
-      // Planning (§5.2, §5.3): the turn-causing Act is allowed (here through the card) and its first turn plans too.
+      // Planning: the turn-causing Act is allowed (here through the card) and its first turn plans too.
       w.host.addChat("planner", { project: site, title: "Planner", runtimeMode: "full-access" });
       w.host.userTurn("planner", "Plan the port.", { plan: true });
       const planned = await w.carded("planner", "create_session", { project: "jaspersito/orquester-3", prompt: "Plan it there.", reply: "none" }, { decision: "approve" });
       const plannedId = ok(planned.result).sessionId as string;
       assert.equal(w.host.postsTo(plannedId)[0]!.interactionMode, "plan", "plan carries on");
-      // Codex has no plan mode: refused before any tab opens (§5.3).
+      // Codex has no plan mode: refused before any tab opens.
       const before = w.host.tabs.size;
       refused(await w.uncarded("planner", "create_session", { agent: "codex", prompt: "Plan it.", reply: "none" }), "PERMISSION_DENIED");
       assert.equal(w.host.tabs.size, before);
-      // A workflow-owned chat never acts in another project, in any mode, and never sees a card (§5.4).
+      // A workflow-owned chat never acts in another project, in any mode, and never sees a card.
       w.host.addChat("wf-owned", { project: site, title: "Nightly", runtimeMode: "full-access", owner: { kind: "workflow", workflowId: "wf-1", runId: "run-1", nodeId: "agent" } });
       w.host.userTurn("wf-owned", "go");
       const owned = refused(await w.uncarded("wf-owned", "create_session", { project: "jaspersito/orquester-3", prompt: "x", reply: "none" }), "PERMISSION_DENIED");
@@ -212,7 +212,7 @@ describe("acceptance (a): a chat opens a session in another project, by workspac
       assert.equal(w.host.tabs.get(created.sessionId)!.lineage, undefined, "an external session is nobody's child");
       ok(await w.external("create_session", { project: "acme/site", agent: "claude", prompt: "Survey.", reply: "none" }));
       assert.equal(w.cards.opened.length, before, "no card for an external caller");
-      // An external turn carries no exchange (a fresh one, §13).
+      // An external turn carries no exchange (a fresh one).
       assert.equal(w.host.postsTo(created.sessionId)[0]!.causedBy, undefined);
       refused(await w.external("create_session", { project: "acme/site", agent: "claude", prompt: "x", delegate: true }), "INVALID_ARGUMENT");
       refused(await w.external("create_session", { project: "acme/site", agent: "claude", prompt: "x", reply: "notify" }), "INVALID_ARGUMENT");
@@ -223,10 +223,10 @@ describe("acceptance (a): a chat opens a session in another project, by workspac
 });
 
 // ---------------------------------------------------------------------------
-// §14.2.11: reads across projects and workspaces (§5.2 read classes, ruling S13, §13 a/b)
+// reads across projects and workspaces (read classes)
 // ---------------------------------------------------------------------------
 
-describe("§14.2.11: reads across projects and workspaces", () => {
+describe("reads across projects and workspaces", () => {
   test("other-workspace metadata cards below Full access; same-workspace metadata is free and content needs Auto; list_projects only counts other workspaces", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");
@@ -240,7 +240,7 @@ describe("§14.2.11: reads across projects and workspaces", () => {
       w.host.addChat("auto", { project: orq, title: "Auto", runtimeMode: "auto" });
       w.host.addChat("full", { project: orq, title: "Full", runtimeMode: "full-access" });
 
-      // Other workspace, metadata: a card below Full access (S13), free at Full access.
+      // Other workspace, metadata: a card below Full access, free at Full access.
       const meta = await w.carded("auto", "list_sessions", { project: "acme/site" }, { decision: "deny" });
       assert.equal(meta.card.family, "cross-workspace-read");
       assert.equal(meta.card.kind, "boundary");
@@ -273,7 +273,7 @@ describe("§14.2.11: reads across projects and workspaces", () => {
       const all = ok(await w.uncarded("full", "list_projects", {}));
       assert.equal(all.projects.length, 4);
       assert.equal(all.excludedWorkspaces, undefined);
-      // search_sessions project:"all" below Full access narrows instead of carding (§13 b).
+      // search_sessions project:"all" below Full access narrows instead of carding.
       const search = ok(await w.uncarded("auto", "search_sessions", { query: "reply", project: "all" }));
       assert.equal(search.searched, "workspace");
       assert.equal(search.excludedProjects, 1, "acme/site, the one other project with chats");
@@ -288,10 +288,10 @@ describe("§14.2.11: reads across projects and workspaces", () => {
 });
 
 // ---------------------------------------------------------------------------
-// (b) A skill through the agent profile (§6 Admin, §7.1, §7.6 never grantable)
+// (b) A skill through the agent profile (Admin, never grantable)
 // ---------------------------------------------------------------------------
 
-describe("acceptance (b) / §14.2.11 'add a skill': edit_agent_profile is an Admin card in every mode, never grantable, and writes exactly what the card showed", () => {
+describe("acceptance (b) /  'add a skill': edit_agent_profile is an Admin card in every mode, never grantable, and writes exactly what the card showed", () => {
   test("advertised to a fresh chat → Admin card (no grant even at Full access) → SKILL.md equals the card; Supervised cards too; planning and workflow-owned refused; external writes without a card", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");
@@ -326,7 +326,7 @@ describe("acceptance (b) / §14.2.11 'add a skill': edit_agent_profile is an Adm
       assert.ok((await w.agentProfile.snapshot("claude")).items.some((item) => item.id === "skill:release-notes"));
       assert.equal(w.runtime.tools.snapshot().grants.length, 0);
 
-      // A Supervised chat gets the same Admin card (ruling S1: no mode gate); denying writes nothing.
+      // A Supervised chat gets the same Admin card (no mode gate); denying writes nothing.
       w.host.addChat("sup", { project: orq, title: "Supervised", runtimeMode: "approval-required" });
       w.host.userTurn("sup", "Add another skill.");
       const other = { agent: "claude", changes: [{ action: "create", skill: { name: "triage", frontmatter: { description: "Triage issues" }, body: "Triage.\n" } }] };
@@ -354,10 +354,10 @@ describe("acceptance (b) / §14.2.11 'add a skill': edit_agent_profile is an Adm
 });
 
 // ---------------------------------------------------------------------------
-// (c) Saved prompts (§4.1 "Saved prompts", D-16, §7.6)
+// (c) Saved prompts
 // ---------------------------------------------------------------------------
 
-describe("acceptance (c) / §14.2.11 saved prompts: global and per project; the agent's own edits are Act, the user's are Admin, a workflow's are workflow code", () => {
+describe("acceptance (c) / saved prompts: global and per project; the agent's own edits are Act, the user's are Admin, a workflow's are workflow code", () => {
   test("create global + project prompts (no card, stamped as the agent's, unpinnable); edit the agent's (no card) vs the user's (card, grantable at Full access); a workflow-referenced one cards as workflows, never grantable", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");
@@ -500,10 +500,10 @@ describe("saved prompts shared by a repository's checkouts, on workflow cards", 
 });
 
 // ---------------------------------------------------------------------------
-// (d) Workflows under one chat grant (§4.1 "Workflows", §7.2 revisions, §7.6 grants, rulings)
+// (d) Workflows under one chat grant (revisions, grants, rulings)
 // ---------------------------------------------------------------------------
 
-describe("acceptance (d) / §14.2.11 workflows: create → modify → enable → run (revision pinned) → watch → debug → fix → disable → enable → delete under one chat grant", () => {
+describe("acceptance (d) / workflows: create → modify → enable → run (revision pinned) → watch → debug → fix → disable → enable → delete under one chat grant", () => {
   test("the grant made on the create card covers every later call in that chat; a user-made sub-workflow it does not cover forces a card", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");
@@ -620,7 +620,7 @@ describe("acceptance (d) / §14.2.11 workflows: create → modify → enable →
   });
 });
 
-describe("§12.5 / §7.6 secrets and workspaces: a workflow secret is typed into its card and never crosses the agent; a workflow reaching another workspace is never granted", () => {
+describe("secrets and workspaces: a workflow secret is typed into its card and never crosses the agent; a workflow reaching another workspace is never granted", () => {
   test("set_workflow_secret: an Admin card in a chat holding a workflows grant, no grant option, the value only in the store — never in results, events, cards or files", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");
@@ -678,10 +678,10 @@ describe("§12.5 / §7.6 secrets and workspaces: a workflow secret is typed into
 });
 
 // ---------------------------------------------------------------------------
-// (e) Usage per session and per week (§4.1 get_usage, ruling S9)
+// (e) Usage per session and per week (get_usage)
 // ---------------------------------------------------------------------------
 
-describe("acceptance (e) / §14.2.11 usage: per session for Claude, Codex and Grok, and per ISO week, priced from the Cost tab's one price table", () => {
+describe("acceptance (e) / usage: per session for Claude, Codex and Grok, and per ISO week, priced from the Cost tab's one price table", () => {
   test("session cost: Claude estimated (1h cache writes, the picker's resolved model), Codex estimated, Grok reported; floor flags; weekly buckets from the scanner; quota without emails for chats", async (t) => {
     t.mock.method(Date, "now", () => Date.parse("2026-10-25T12:00:00.000Z"));
     const saved = { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME };
@@ -774,7 +774,7 @@ describe("acceptance (e) / §14.2.11 usage: per session for Claude, Codex and Gr
         assert.doesNotMatch(JSON.stringify(quota), /me@example\.com/, "a chat never sees an account's email");
         assert.equal(ok(await w.external("get_usage", {})).agents[0].accounts[0].email, "me@example.com");
 
-        // Another workspace's session usage is metadata there: a card below Full access (S13).
+        // Another workspace's session usage is metadata there: a card below Full access.
         w.host.addChat("site", { project: w.project("acme/site"), title: "Site", agent: "codex", runtimeMode: "auto" });
         w.host.addChat("auto", { project: orq, title: "Auto", runtimeMode: "auto" });
         const away = await w.carded("auto", "get_usage", { sessionId: "site" }, { decision: "deny" });
@@ -790,10 +790,10 @@ describe("acceptance (e) / §14.2.11 usage: per session for Claude, Codex and Gr
 });
 
 // ---------------------------------------------------------------------------
-// (f) The review conversation (§8, §8.7, §5.3 never broader, ruling)
+// (f) The review conversation (never broader)
 // ---------------------------------------------------------------------------
 
-describe("acceptance (f) / §14.2.11 review: Claude (Full access) opens Codex (Supervised) in its own project; notify and wait round trips; never broader, WAIT_CYCLE and the hop cap hold", () => {
+describe("acceptance (f) / review: Claude (Full access) opens Codex (Supervised) in its own project; notify and wait round trips; never broader, WAIT_CYCLE and the hop cap hold", () => {
   test("two notify round trips and a wait, Codex's own send refused, WAIT_CYCLE once raised, EXCHANGE_LIMIT at hop 8, a user turn starts a fresh exchange", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");
@@ -883,7 +883,7 @@ describe("acceptance (f) / §14.2.11 review: Claude (Full access) opens Codex (S
 });
 
 // ---------------------------------------------------------------------------
-// (h) Workflow-owned and planning chats (§5.4, §5.2 plan rule, §6)
+// (h) Workflow-owned and planning chats (plan rule)
 // ---------------------------------------------------------------------------
 
 describe("acceptance (h): a workflow-owned chat gets no Admin tools and asks for nothing; a planning chat causes no edits elsewhere", () => {
@@ -951,10 +951,10 @@ describe("acceptance (h): a workflow-owned chat gets no Admin tools and asks for
 });
 
 // ---------------------------------------------------------------------------
-// (i) A user MCP server pointing at this daemon is denied inside chats (§12.1, MUST 1)
+// (i) A user MCP server pointing at this daemon is denied inside chats
 // ---------------------------------------------------------------------------
 
-describe("acceptance (i) / §14.2.11: a user-installed server reaching this daemon's /mcp (by URL or by bearer) is denied in every provider's chats", () => {
+describe("acceptance (i): a user-installed server reaching this daemon's /mcp (by URL or by bearer) is denied in every provider's chats", () => {
   test("detected in each CLI's user config and a project's config, denied in the chat manifest, and applied by each provider's launch: Claude disallowedTools, Codex enabled=false, Grok shadowed, OpenCode deny rules", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");
@@ -993,7 +993,7 @@ describe("acceptance (i) / §14.2.11: a user-installed server reaching this daem
       assert.deepEqual(deny, {
         claude: ["claude_by_bearer", "claude_by_url", "project_orq"],
         codex: ["codex_by_bearer", "codex_by_url"],
-        // Grok also loads the user's Claude servers, in every home (Task 6's probe).
+        // Grok also loads the user's Claude servers, in every home (probed).
         grok: ["claude_by_bearer", "claude_by_url", "grok_by_bearer", "grok_by_url"],
         opencode: ["oc_by_bearer", "oc_by_url"]
       });
@@ -1026,10 +1026,10 @@ describe("acceptance (i) / §14.2.11: a user-installed server reaching this daem
 });
 
 // ---------------------------------------------------------------------------
-// External vs chat: who answers a card (§12.1, §7.3, §13)
+// External vs chat: who answers a card
 // ---------------------------------------------------------------------------
 
-describe("§12.1 / §7.3: an Orquester card is answered only by a person, on its card route — never through the MCP, never by an agent or an external client", () => {
+describe("an Orquester card is answered only by a person, on its card route — never through the MCP, never by an agent or an external client", () => {
   test("respond_to_request cannot reach it, the card route refuses agent and external principals, two answers race to one winner", async () => {
     await withWorld(async (w) => {
       w.host.addChat("auto", { project: w.project("jaspersito/orquester"), title: "Auto", runtimeMode: "auto" });
@@ -1067,10 +1067,10 @@ describe("§12.1 / §7.3: an Orquester card is answered only by a person, on its
 });
 
 // ---------------------------------------------------------------------------
-// Agent Profiles (spec 2026-10-18 §5.5): the MCP tools and workflows over the real profile store
+// Agent Profiles: the MCP tools and workflows over the real profile store
 // ---------------------------------------------------------------------------
 
-describe("Agent Profiles §5.5: create_session, the session reads, list_agents and the workflow delete guard", () => {
+describe("create_session, the session reads, list_agents and the workflow delete guard", () => {
   test("an external and an in-chat create launch with a profile named by name (unattended), the reads report it, an unknown or unprepared one fails — never Global", async () => {
     await withWorld(async (w) => {
       const orq = w.project("jaspersito/orquester");

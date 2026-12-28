@@ -309,7 +309,7 @@ fn theme_variables_from_a_host_message_are_sanitised() {
 /// the stock theme gives every token, colours as hex
 #[test]
 fn the_stock_theme_gives_every_token() {
-    // Public theme-token names from agent visuals §2.3, independent of the exporter's list.
+    // Public theme-token names, independent of the exporter's list.
     let required = "--background --foreground --muted --muted-foreground --card --card-foreground --popover \
         --popover-foreground --secondary --secondary-foreground --border --input --ring --primary \
         --primary-foreground --accent --accent-foreground --accent-surface --accent-surface-foreground \

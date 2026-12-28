@@ -1,6 +1,6 @@
 /**
- * Knowledge Graph plugin — the graph file's zip writer (spec
- * docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md, "Constraints").
+ * Knowledge Graph plugin — the graph
+ * file's zip writer.
  *
  * A graph is tens of files per entry, so its file passes what the Agent Profile export's in-memory
  * writer (`session-profiles/files.ts` `buildZip`) can hold: this one appends each file to the zip

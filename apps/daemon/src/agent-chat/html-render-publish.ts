@@ -1,6 +1,6 @@
 /**
- * Publishing an agent's HTML page into its thread (spec 2026-10-14 §2.1,
- * §2.2) — what the `orquester` server's `html_render` handler calls.
+ * Publishing an agent's HTML page into its thread
+ * — what the `orquester` server's `html_render` handler calls.
  *
  * Ported from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.ts`
  * (`prepare`, `publish`, local image inlining), adapted to Orquester's
@@ -31,9 +31,9 @@ import {
 } from "@orquester/api/agent-chat";
 
 const MIB = 1024 * 1024;
-/** One inlined image (spec §2.1). */
+/** One inlined image. */
 const HTML_RENDER_MAX_IMAGE_BYTES = 10 * MIB;
-/** The whole stored page, images inlined (spec §2.1). */
+/** The whole stored page, images inlined. */
 const HTML_RENDER_MAX_PAGE_BYTES = 25 * MIB;
 
 const formatMib = (bytes: number): string => `${(bytes / MIB).toFixed(1)} MiB`;
@@ -82,7 +82,7 @@ export interface HtmlRenderPublishDeps {
 
 /**
  * boxes: local images read from somewhere other than this host's disk (a box
- * project's files, spec §8.9). Paths in and out are host paths; every answer
+ * project's files). Paths in and out are host paths; every answer
  * carries the same guarantees as the host code below.
  */
 export interface LocalImageReader {
@@ -103,7 +103,7 @@ export interface PublishHtmlRenderInput {
   title: string;
   /** The agent's frame height; clamped to 80..2000. */
   height: number;
-  /** `[width, contentHeight]` pairs already measured (Task 5's preview service). */
+  /** `[width, contentHeight]` pairs already measured (the preview service). */
   heights?: HtmlRenderHeights;
   /**
    * Measures the PREPARED page (bootstrap in, images inlined) at the client

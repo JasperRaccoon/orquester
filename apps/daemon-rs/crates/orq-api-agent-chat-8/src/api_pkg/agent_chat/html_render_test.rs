@@ -1,4 +1,4 @@
-//! Port of packages/api/src/agent-chat/html-render.test.ts (spec 2026-10-14 §2): the reference, sizing, the per-provider
+//! Port of packages/api/src/agent-chat/html-render.test.ts: the reference, sizing, the per-provider
 //! tool-row reader, the bridge parsers, theme tokens and the bootstrap. Here rather than beside `html_render.rs` because the
 //! row reader is also checked on slimmed rows. Sizing and bootstrap cases derived from T3 Code (MIT):
 //! `packages/shared/src/htmlRender.test.ts`.
@@ -283,7 +283,7 @@ fn theme_variables_are_sanitised() {
 /// the stock theme gives every token, colours as hex
 #[test]
 fn the_stock_theme_gives_every_token() {
-    // Public theme-token names from agent visuals §2.3, independent of the exporter's list.
+    // Public theme-token names, independent of the exporter's list.
     let required_tokens = "--background --foreground --muted --muted-foreground --card --card-foreground --popover \
         --popover-foreground --secondary --secondary-foreground --border --input --ring --primary \
         --primary-foreground --accent --accent-foreground --accent-surface --accent-surface-foreground \

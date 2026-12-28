@@ -1,5 +1,5 @@
 /**
- * Projecting the native transcript into a timeline (E6).
+ * Projecting the native transcript into a timeline.
  *
  * The content is real: fixture 11 is the resume-and-fork capture, replayed
  * through the normaliser to build the turns a `readThread` would hold, and
@@ -336,7 +336,7 @@ describe("claude history projection — shapes", () => {
 
   it("shows the command block, not the block-only leading text, of a dispatch with attachments and no prose", () => {
     // `buildUserMessage` sends the block as a leading text block of its own
-    // and keeps the command block last (§4.5). Per block that leading block
+    // and keeps the command block last. Per block that leading block
     // is a whole message and the strip keeps it; per MESSAGE the command
     // block is the user's text, and ingestion keeps one user message per
     // turn, so the block was the bubble and `/review` never showed.
@@ -368,7 +368,7 @@ describe("claude history projection — shapes", () => {
 
   it("keeps a block-only text block that is the message's only text when an image block sits beside it", () => {
     // An attachment-only prompt with an image: the image is a block of its
-    // own, not text, so the block is still all the user sent (§4.5).
+    // own, not text, so the block is still all the user sent.
     const block = "Attached files:\n- q3.xlsx: /a/q3.xlsx";
     const events = project({
       threadId: "t",

@@ -558,7 +558,7 @@ test("a subagent's own shell the CLI revived counts on its own once the subagent
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// A resumed conversation's history through ingestion and the fold (E6)
+// A resumed conversation's history through ingestion and the fold
 // ---------------------------------------------------------------------------
 
 test("a session/load replay projects to the conversation: its messages, and one completed row per call", async () => {

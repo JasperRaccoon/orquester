@@ -255,7 +255,7 @@ fn finished_running_and_waiting_blocks() {
     assert_eq!(before.skip, NONE);
 }
 
-// outcome and choice handles (spec 2026-11-10 §5.1, §6.1)
+// outcome and choice handles
 
 /// A block read raw and, its config being complete, as the typed block of a definition: both give the same answers.
 fn typed(raw: &RawNode) -> WorkflowNode {
@@ -325,7 +325,7 @@ fn switch_handles_and_labels() {
     check(&typed(&raw));
 }
 
-// loop edges (spec 2026-11-10 §7.1)
+// loop edges
 
 fn looped() -> TestGraph {
     TestGraph {

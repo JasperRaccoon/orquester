@@ -1,5 +1,5 @@
 /**
- * Box bootstraps (spec §5, §6, §8.2): the first thing a new box runs. Every
+ * Box bootstraps: the first thing a new box runs. Every
  * variant does the same four things:
  *
  * 1. Puts the single-use bootstrap token (and the Tailscale auth key, if any) in
@@ -63,7 +63,7 @@ const DOWNLOAD_DEADLINE_SECONDS = 15 * 60;
 const UNATTENDED_DOWNLOAD_DEADLINE_SECONDS = 3 * 60;
 
 /**
- * OOM protection (tailnet machines spec §4.9): the file name of every systemd drop-in Orquester
+ * OOM protection: the file name of every systemd drop-in Orquester
  * writes for it, so removal finds exactly its own ({@link byoUnpairCleanupScript}).
  */
 export const OOM_DROPIN_NAME = "orquester-oom.conf";
@@ -413,7 +413,7 @@ exec "$B" run
 };
 
 /**
- * OOM protection (tailnet machines spec §4.9) for a Linux VM bootstrapped as root under systemd:
+ * OOM protection for a Linux VM bootstrapped as root under systemd:
  * `tailscaled` and `orq-agent` get {@link OOM_DROPIN_NAME} drop-ins, so the kernel's OOM killer
  * never picks them and the box stays reachable (`orq-agent` gives every process it starts the neutral
  * score back, `apps/box-agent/internal/agent/oom_linux.go`, so its work stays killable). `orq-agent`'s
@@ -451,7 +451,7 @@ oom_service() {
 }
 
 /**
- * The pairing run's probes and fixes on the owner's machine (tailnet machines spec §4.2.5, §4.9),
+ * The pairing run's probes and fixes on the owner's machine,
  * after `orq-agent` is downloaded and before `install-service`. Fixes use root or `sudo -n` only
  * (never a prompt); what can't be fixed is said in the output, and in unattended mode each fact is
  * also a {@link PAIRING_PROBE_PREFIX} line for the daemon. Sets `R` and `ELEVATE` for later steps.
@@ -605,7 +605,7 @@ fi
 }
 
 /**
- * Removes what pairing added on a Linux machine (tailnet machines spec §4.2.7), run through
+ * Removes what pairing added on a Linux machine, run through
  * `orq-agent` just before it uninstalls itself: the OOM drop-ins ({@link OOM_DROPIN_NAME}) for
  * `tailscaled`, the user manager and the user unit, and the `user.conf.d` default, after which
  * the running processes get their units' scores back. `orq-agent install-service`'s own system
@@ -991,7 +991,7 @@ export const WINDOWS_PAIRING_COMMAND = "powershell -NoProfile -NonInteractive -E
 
 /**
  * The PowerShell `irm <daemon>/api/boxes/pair/<code> | iex` and pairing over SSH run on the owner's
- * Windows machine (tailnet machines spec §4.2.6). One `& { … }` block, because `-Command -` runs its
+ * Windows machine. One `& { … }` block, because `-Command -` runs its
  * input statement by statement: as one statement, `$ErrorActionPreference = 'Stop'`, `try`/`catch`
  * and `exit` work as in a script file. Output is ASCII only (`Say`): the console's code page
  * (850 on the owner's mini PC) would garble anything else. Steps:
@@ -1015,7 +1015,7 @@ export const WINDOWS_PAIRING_COMMAND = "powershell -NoProfile -NonInteractive -E
  *    can't run as a password-less account (Windows refuses blank passwords for service logons),
  *    and LocalSystem is what rented Windows boxes use: the desktop session is the helper's job.
  *
- * No OOM protection: Windows has no OOM killer that picks services (§4.9.3).
+ * No OOM protection: Windows has no OOM killer that picks services.
  */
 function byoWindowsPairingScript(input: ByoPairingScriptInput & { daemonUrl: string }): string {
   // Only printed, and the console is not UTF-8: plain ASCII in single quotes.

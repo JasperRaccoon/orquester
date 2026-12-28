@@ -1,6 +1,6 @@
-// Catalog family module `workflows` (Workflows) — owned by plan Task 10 (unified MCP design
-// 2026-10-15 §4 rows 26–37, §4.1 "Workflows", §7, D-22, D-25).
-// Automated workflows through the MCP (docs/superpowers/specs/2026-09-28-automated-workflows-design.md §8.3).
+// Catalog family module `workflows`
+// (Workflows). Automated workflows through the
+// MCP.
 //
 // Every tool is an in-process client of the daemon's workflow routes (`workflowRoutes`), through DaemonApi only. The
 // waits ride the bus (`workflowRun.*` on the "workflows" channel) with a periodic re-read as the safety net, never a
@@ -10,9 +10,9 @@
 // `get_workflow_runs`, …) claim the workflow's HOME project; every change — create, update (enable/disable
 // included), delete, run, a secret — is Admin and claims the workflow's whole project UNION
 // (`./workflow-preview.ts`), so any member other than the caller's own project makes the card ungrantable. The card's
-// preview is complete (§7.1) and pins the workflow revision and the shown prompt bodies (§7.2): `run` re-verifies
+// preview is complete and pins the workflow revision and the shown prompt bodies: `run` re-verifies
 // them (`PREVIEW_STALE`). `set_workflow_secret` takes no value from a chat caller: the user types it into the card.
-// External callers are full trust (no card); their behaviour is the pre-catalog tools' except where §4/§11 changed it.
+// External callers are full trust (no card); their behaviour is the pre-catalog tools' except where changed it.
 
 import { z } from "zod";
 import { WORKFLOW_SECRET_MAX_VALUE_BYTES, WORKFLOW_SECRET_NAME_PATTERN } from "@orquester/config";
@@ -127,11 +127,11 @@ const MIN_FIELD_CHARS = 200;
 const RUN_REREAD_MS = 10_000;
 /** A block output or log window read with get_workflow_runs {runId, nodeId}. */
 const OUTPUT_WINDOW_BYTES = 48_000;
-/** The longest wait a call may ask for (spec §5.6). */
+/** The longest wait a call may ask for. */
 const MAX_WAIT_SECONDS = 600;
 
 /**
- * Every Admin tool's chat note (spec §7.2). Short: the chat's instruction block already says to batch related changes
+ * Every Admin tool's chat note. Short: the chat's instruction block already says to batch related changes
  * and not to retry a denial.
  */
 const ADMIN_NOTE = "Needs the user's approval.";
@@ -146,7 +146,7 @@ const NOTHING: ScopeClaim = Object.freeze({ projects: [], sessions: [], reads: "
 const claim = (over: Partial<ScopeClaim>): ScopeClaim => ({ ...NOTHING, ...over });
 const isChat = (ctx: Pick<ScopeContext, "caller">): boolean => ctx.caller.kind === "thread";
 
-/** A read of `metadata` (§5.2: workflow definitions and runs) in the workflow's home. */
+/** A read of `metadata` (workflow definitions and runs) in the workflow's home. */
 async function homeRead(ctx: ScopeContext, project: WorkflowProject | undefined): Promise<ScopeClaim> {
   return claim({ ...(await homeScope(ctx.api, project)), reads: "metadata" });
 }
@@ -187,7 +187,7 @@ function workflowSummaryView(w: WorkflowSummary, workspacesDir: string): Record<
   view.project = workflowProjectLabel(w.project, workspacesDir);
   if (w.project.kind === "existing") view.projectPath = w.project.projectPath;
   view.triggers = w.triggers.map((t) => clipText(`${t.text}${t.lastError ? ` · error: ${t.lastError}` : ""}`, 300));
-  // What run_workflow's input must hold (the manual trigger's declared inputs, §4).
+  // What run_workflow's input must hold (the manual trigger's declared inputs).
   const typed = w.triggers.find((t) => t.type === "trigger.manual" && Array.isArray(t.inputs) && t.inputs.length > 0);
   if (typed?.inputs) view.inputs = inputsView(typed.inputs);
   view.nodeCount = w.nodeCount;
@@ -367,7 +367,7 @@ function blockView(b: WorkflowBlockRun): Record<string, unknown> {
       ...(s.earliestResetAt ? { earliestResetAt: s.earliestResetAt } : {})
     };
   }
-  // An agent block with outcomes/outputs (spec 2026-11-10 §5): its latest valid report. Its outputs
+  // An agent block with outcomes/outputs: its latest valid report. Its outputs
   // are not repeated here: they are the block output's `outputs`, which the result budget fits.
   if (b.report) {
     view.report = {
@@ -384,7 +384,7 @@ function blockView(b: WorkflowBlockRun): Record<string, unknown> {
   return view;
 }
 
-/** Earlier passes kept on a run (spec 2026-11-10 §7.2), newest last; their outputs are not repeated. */
+/** Earlier passes kept on a run, newest last; their outputs are not repeated. */
 const MAX_PASSES_SHOWN = 10;
 
 /** A block's loop fields: its pass, the feedback it got, a session note, and its earlier passes (compact). */
@@ -457,7 +457,7 @@ function decideCall(gate: Pick<WorkflowGateState, "runId" | "gateId">, rest = '"
   return `decide_workflow_gate {"runId": ${JSON.stringify(gate.runId)}, "gateId": ${JSON.stringify(gate.gateId)}, ${rest}}`;
 }
 
-/** A gate, compact (spec 2026-11-10 §8): what it asks, who decides, and how it ended. */
+/** A gate, compact: what it asks, who decides, and how it ended. */
 function gateView(gate: WorkflowGateState, now?: number): Record<string, unknown> {
   const view: Record<string, unknown> = { gateId: gate.gateId, runId: gate.runId };
   if (gate.rootRunId) view.rootRunId = gate.rootRunId;
@@ -498,7 +498,7 @@ function runView(run: WorkflowRun, opts: { includeOutputs: boolean; extra?: Reco
   // The sub-workflow revisions the run froze as it started (what its Run workflow blocks run).
   if (run.subWorkflowRevisions && Object.keys(run.subWorkflowRevisions).length > 0) summary.subWorkflowRevisions = { ...run.subWorkflowRevisions };
   const result: Record<string, unknown> = { ...(opts.extra ?? {}), run: summary, blocks: views };
-  // Gates (spec 2026-11-10 §8): waiting ones and the decisions, opened order.
+  // Gates: waiting ones and the decisions, opened order.
   const gates = Object.values(run.gates ?? {});
   if (gates.length > 0) result.gates = gates.sort((x, y) => (x.openedAt < y.openedAt ? -1 : 1)).map((gate) => gateView(gate));
   const loops = loopsView(run);
@@ -560,7 +560,7 @@ function outputWindow(text: string, offset: number, maxBytes: number): { text: s
  */
 class RunEndTap {
   private readonly ended = new Set<string>();
-  /** Gates (spec 2026-11-10 §6.3) heard opening for a launcher, by their top-level run. */
+  /** Gates heard opening for a launcher, by their top-level run. */
   private readonly launcherGates = new Map<string, WorkflowGateState[]>();
   private wake: (() => void) | null = null;
   private readonly off: () => void;
@@ -636,7 +636,7 @@ async function waitForRunEnd(
     }
     return !isRunActive(run.status);
   };
-  /** A gate waiting for the caller (the run's launcher): the wait returns at once (spec 2026-11-10 §6.3). */
+  /** A gate waiting for the caller (the run's launcher): the wait returns at once. */
   const launcherGate = (): WorkflowGateState | undefined => (opts.launcher !== undefined ? tap.launcherGate(runId, opts.launcher) : undefined);
   // A heard end is acted on once: when the read still says active (it raced the write), the schedule decides.
   let heardHandled = false;
@@ -724,7 +724,7 @@ const settingsSchema = z.object({
 }).strict();
 
 /**
- * A loop edge's settings (spec 2026-11-10 §7.1). A fresh schema per use, like `nodeRef`: one shared
+ * A loop edge's settings. A fresh schema per use, like `nodeRef`: one shared
  * instance would be emitted as a `$ref` between ops, which the tool schemas must not contain.
  */
 const loopArg = () =>
@@ -1142,7 +1142,7 @@ const createWorkflow = defineTool({
       const union = await workflowUnion(api, [plan.draft]);
       return dryRunResult(await validateDefinition(api, plan.draft), union);
     }
-    // What the user approved is what is saved: the prompts the card showed are unchanged (§7.2).
+    // What the user approved is what is saved: the prompts the card showed are unchanged.
     if (ctx.approval?.pins) await verifyPins(api, ctx.approval.pins, { creating: true, via: ctx.approval.outcome });
     const res = await api.request("POST", workflowRoutes.create, { body: plan.request });
     if (res.status >= 400) throw indexedCreateError(workflowError(res), args.nodes.length);
@@ -1215,7 +1215,7 @@ const updateWorkflow = defineTool({
       workflowId: current.id,
       // The callers too: the write is refused if they changed since (CALLERS_CHANGED → PREVIEW_STALE).
       pins: { ...previewPins(current, prompts, union), ...callersPin(current.id, callerList) },
-      // A grant covers the edit only if it covers every sub-workflow it wires in (§7.6), and every
+      // A grant covers the edit only if it covers every sub-workflow it wires in, and every
       // workflow that runs this one.
       ...unionGrantFields(union),
       ...callers.grant,
@@ -1242,7 +1242,7 @@ const updateWorkflow = defineTool({
     const res = await api.request("POST", workflowRoutes.patch(args.workflowId), { body: { revision: args.revision, ops, ...(expectCallers ? { expectCallers } : {}) } });
     if (res.status >= 400) {
       const error = workflowError(res);
-      // Edited between the card and this write: the user approved another revision (§7.2).
+      // Edited between the card and this write: the user approved another revision.
       if (ctx.approval && error.code === "REVISION_CONFLICT") throw new ToolError("PREVIEW_STALE", `The workflow changed ${passedPhrase(ctx.approval.outcome)}; nothing was saved. Re-read it (get_workflow) and call again.`);
       if (ctx.approval && error.code === "CALLERS_CHANGED") throw callersStale(ctx.approval.outcome);
       throw await indexedPatchError(api, args.workflowId, args.revision, ops, error);
@@ -1540,7 +1540,7 @@ const runWorkflow = defineTool({
       ...definitionSections(workflow, prompts, api.workspacesDir),
       ...problemParts
     ];
-    // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls (§7.6).
+    // Measured whole, as the executor measures the card. A grant covers the run only if it covers every sub-workflow it calls.
     if (approvalPreviewBytes(full) <= TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES) return { ...base, sections: full, ...unionGrantFields(union) };
     // Over the cap. The input is the agent's and is never cut: when the definition alone would fit,
     // the input is what is too large — refused, the agent passes a smaller one.
@@ -1724,7 +1724,7 @@ const getWorkflowRuns = defineTool({
 });
 
 // ---------------------------------------------------------------------------
-// Gates (spec 2026-11-10 §6.3, §8)
+// Gates
 // ---------------------------------------------------------------------------
 
 /** The route's refusal for a gate the calling chat is not assigned to, word for word. */
@@ -1779,7 +1779,7 @@ const decideGate = defineTool({
   // own run (the reviewer's chat, or `startedBy`), never an argument — so the gate opens no Admin or
   // boundary card for it, a workflow-owned reviewer and a launcher in another project included; every
   // other chat is refused by the route (403 GATE_NOT_DECIDER), without a card. `writes` keeps the
-  // existing refusal while the caller plans (spec 2026-11-10 §6.3).
+  // existing refusal while the caller plans.
   tier: "act",
   async scope(_args, ctx) {
     if (!isChat(ctx)) return NOTHING;
@@ -1938,7 +1938,7 @@ const listSecrets = defineTool({
   }
 });
 
-/** The card's masked field: the one place a chat caller's secret value comes from (D-11). */
+/** The card's masked field: the one place a chat caller's secret value comes from. */
 const SECRET_FIELD = "value";
 
 const setSecret = defineTool({
@@ -2007,7 +2007,7 @@ const setSecret = defineTool({
       expectWorkflowOk(await api.request("DELETE", workflowRoutes.secret(args.name), scoped));
       return { deleted: true, ...result };
     }
-    // A chat caller's value comes only from the card (D-11); an external caller's from its arguments.
+    // A chat caller's value comes only from the card; an external caller's from its arguments.
     const value = ctx.caller.kind === "thread" ? ctx.approval?.secrets?.[SECRET_FIELD] : args.value;
     if (value === undefined || value === "") {
       throw new ToolError("INVALID_ARGUMENT", ctx.caller.kind === "thread" ? "The approval card returned no value; nothing was set." : "value is required unless delete: true.");
@@ -2019,7 +2019,7 @@ const setSecret = defineTool({
   }
 });
 
-/** This family in the catalog (`../catalog/index.ts`), in spec §4 order. */
+/** This family in the catalog (`../catalog/index.ts`), in spec order. */
 export const workflowsFamily: readonly AnyOrquesterTool[] = [
   listBlockTypes, listWorkflows, getWorkflow, createWorkflow, updateWorkflow, deleteWorkflow,
   previewExpression, runWorkflow, getWorkflowRuns, cancelRun, decideGate, listGates, listSecrets, setSecret

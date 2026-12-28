@@ -1,14 +1,14 @@
 /**
- * Agent host — provider child processes (spec §3.1 "Supervision of provider
- * children").
+ * Agent host — provider child
+ * processes.
  *
  * Every child is spawned with an EXPLICIT env (see `env.ts` — never a spread
  * of `process.env`), its exit code is watched, and killing is SIGTERM then
  * SIGKILL after a grace deadline. Where the child spawns its own server the
- * whole process **group** is signalled, not just the direct child (§4.5
- * OpenCode).
+ * whole process **group** is signalled,
+ * not just the direct child.
  *
- * There is **no restart backoff, by construction** (§3.1): a child that exits
+ * There is **no restart backoff, by construction**: a child that exits
  * is not respawned. The thread's session becomes `stopped`/`error` and the
  * next `sendTurn` starts a fresh one from the persisted cursor. A retry loop
  * would burn an account's rate limit against a problem — a missing binary, a
@@ -20,7 +20,7 @@ import { accessSync, constants, existsSync } from "node:fs";
 
 import { lifelineLaunch, releaseLifeline } from "./lifeline.ts";
 
-/** SIGTERM, then SIGKILL after this long (§3.1 "a short grace"). */
+/** SIGTERM, then SIGKILL after this long. */
 export const DEFAULT_KILL_GRACE_MS = 2_000;
 
 /**
@@ -93,15 +93,15 @@ export interface ProviderChild {
   /** The underlying handle, for callers that need `once`/`ref`; `null` for a box child. */
   readonly process: ChildProcessWithoutNullStreams | null;
   /**
-   * boxes: set when the child runs in a box (`agent-host/boxes/remote-child.ts`, spec 2026-10-19
-   * §8.5): `kill()` goes to `orq-agent`, and the leftover-process sweep, the nice wrapper and
+   * boxes: set when the child runs in a box (`agent-host/boxes/remote-child.ts`):
+   * `kill()` goes to `orq-agent`, and the leftover-process sweep, the nice wrapper and
    * every `/proc` read skip it.
    */
   readonly box?: { readonly boxId: string; readonly procId: string };
   /**
    * Resolves exactly once with how the child ended. Never rejects — a spawn
    * failure is an outcome, not an exception, because the caller has to settle
-   * the turn either way (§3.1 "A dead child never leaves a running turn").
+   * the turn either way.
    */
   readonly exited: Promise<ChildExitReason>;
   /** True once {@link exited} has resolved. */
@@ -118,7 +118,7 @@ export interface ProviderChild {
 
 /**
  * Spawn a provider child. `stdio` is always `pipe` on all three streams:
- * stderr is **captured, not discarded** (§3.1), and a stdio pipe for stdin is
+ * stderr is **captured, not discarded**, and a stdio pipe for stdin is
  * what every one of the four protocols needs.
  */
 export function spawnProviderChild(options: SpawnProviderChildOptions): ProviderChild {
@@ -168,7 +168,7 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
     }
   });
   // Deliberately NOT unref'd: the exit watcher above is what settles the
-  // in-flight turn and closes every live task (§3.1), so the host must stay
+  // in-flight turn and closes every live task, so the host must stay
   // awake long enough to observe the exit. Every child is owned by a session
   // scope, and stopping the host closes every scope — there is no path by
   // which a forgotten child keeps the process alive.
@@ -182,7 +182,7 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
     try {
       if (process.platform !== "win32") {
         // Negative pid = the whole process group, which is what catches a
-        // child that spawned its own server (§4.5 OpenCode).
+        // child that spawned its own server.
         process.kill(-pid, signal);
         return;
       }
@@ -227,7 +227,7 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
 }
 
 /**
- * The §3.1 exit rule, in one place: a non-zero exit puts the session in
+ * The exit rule, in one place: a non-zero exit puts the session in
  * `error` and a zero exit in `stopped`; a host-initiated close is `graceful`
  * whatever the code.
  */

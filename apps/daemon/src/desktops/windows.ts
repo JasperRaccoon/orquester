@@ -1,5 +1,5 @@
-// Per-desktop window tracker (spec §6.2): an in-daemon X11 client that follows the EWMH client
-// list, titles, WM_CLASS, maximized state, on-screen bounds (desktop agents spec R1.6) and the
+// Per-desktop window tracker: an in-daemon X11 client that follows the EWMH client
+// list, titles, WM_CLASS, maximized state, on-screen bounds and the
 // active window, maps each window to the app that owns it, and performs activate / maximize /
 // close through EWMH ClientMessages.
 

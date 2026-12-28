@@ -13,7 +13,7 @@ use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
 
-// The concept-merge overlay (phase 2 spec, "Concept merges"): applied at every load and re-applied by `set_concept_merges`. Entries: E_A in A (visible
+// The concept-merge overlay: applied at every load and re-applied by `set_concept_merges`. Entries: E_A in A (visible
 // to the profile), E_B in B (hidden from it), E_C in A.
 const E_A: &str = "ke_aaaaaaaaaaaa";
 const E_B: &str = "ke_bbbbbbbbbbbb";

@@ -21,13 +21,13 @@ use zod::mcp::object_from_shape;
 
 pub use orq_mcp_1::mcp::result::argument_problems;
 
-/// 16 MiB: room for inline base64 attachments (spec §8.2).
+/// 16 MiB: room for inline base64 attachments.
 const MCP_BODY_LIMIT: i64 = 16 * 1024 * 1024;
 
 /// What [`register_mcp`] needs. Both functions are given the request's `Authorization` header.
 #[derive(Clone)]
 pub struct McpDeps {
-    /// Built per request with the caller's own `Authorization` header, so every daemon call is authorised as the caller (spec §4.2).
+    /// Built per request with the caller's own `Authorization` header, so every daemon call is authorised as the caller.
     pub create_api: Rc<dyn Fn(Option<&str>) -> Rc<dyn DaemonApi>>,
     /// The external principal's `credentialId` for an authenticated request (`principal.rs` `external_credential_id`): every daemon call
     /// a tool makes acts as `{kind: "external", credentialId}`. Absent: `{kind: "external"}` without one.
@@ -41,7 +41,7 @@ impl McpDeps {
     }
 }
 
-/// 3.0.0: the unified catalog (design 2026-10-15 §11): 41 tools, renamed and merged from the 72-tool 2.x surface.
+/// 3.0.0: the unified catalog: 41 tools, renamed and merged from the 72-tool 2.x surface.
 pub const SERVER_VERSION: &str = "3.0.0";
 
 /// ≤ 2 KB: Claude Code truncates server instructions around there (and surfaces them only with tool search on), so every load-bearing rule
@@ -59,7 +59,7 @@ fn meta_tier(tool: &AnyOrquesterTool) -> &'static str {
 
 /// A per-request `McpServer` with every external tool, in tools/list order, bound to the caller's [`DaemonApi`]. The registrations are what
 /// `tools/list` serves; `tools/call` is our own handler, installed over the SDK's through its public `server.set_request_handler`: the SDK
-/// answers an argument the schema refuses with its own text, outside spec §4.5's envelope. Ours parses the arguments once (defaults applied; an
+/// answers an argument the schema refuses with its own text, outside the envelope. Ours parses the arguments once (defaults applied; an
 /// unknown key refused; no `arguments` at all is `{}`), answers a refusal as INVALID_ARGUMENT naming the fields, and turns anything `run` throws
 /// into a coded isError result. An unknown tool is deliberately the JSON-RPC InvalidParams error (−32602), as the MCP spec has it: SDK 1.29's own
 /// handler raises the same error but catches it into an `isError` tool result. What else that handler checks is skipped on purpose: a tool's

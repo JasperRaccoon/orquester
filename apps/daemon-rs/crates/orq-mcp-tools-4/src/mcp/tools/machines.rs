@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/machines.ts
 //!
-//! Catalog family `machines` (tailnet machines spec 2026-11-22 §4.1.8, §4.8, §5): `list_machines`, the owner's tailnet and paired
+//! Catalog family `machines`: `list_machines`, the owner's tailnet and paired
 //! machines this chat may use, and `wake_machine`, Wake-on-LAN for one of them. Chat-only, advertised only while at least one
 //! machine is visible to agents (`session_tools/manifest.rs`).
 //!
@@ -15,7 +15,7 @@
 //! Hidden, not the daemon's own host and not switched off for every use, with the SSH alias this chat may use right now. Nothing
 //! here filters or knows about Hidden machines.
 //!
-//! Everything goes through `DaemonApi` (D-1): this module uses types and pure contracts only.
+//! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
 use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, titled_text, tool_error, unwrap};
 use orq_api_5::api_pkg::{
     MACHINE_OS_LABELS, MachineResponse, MachineState, MachineSummary, MachineVisibility, MachinesResponse, SpendFamily, ToolsetId, WakeMachineResponse,

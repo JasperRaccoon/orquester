@@ -1,5 +1,5 @@
 /**
- * The shared thread fold (§5.1, §5.5). Ported from T3 Code (MIT):
+ * The shared thread fold. Ported from T3 Code (MIT):
  * `apps/server/src/orchestration/projector.ts`.
  */
 
@@ -40,8 +40,8 @@ function reset(): void {
  * Enough unrelated parent rows, after two early rows, for batch retention to
  * trim once and take both: the window trims only when more than
  * `500 + 50` droppable parent rows
- * pile up (design `2026-09-23-fold-performance-design.md`, B), and then cuts
- * back to the limit.
+ * pile up, and then cuts back to
+ * the limit.
  */
 const PAST_THE_PARENT_TRIM = 500 + 50 + 10;
 
@@ -400,7 +400,7 @@ test("an activity with a known id is replaced in place, not appended", () => {
 });
 
 test("a tombstoned request stays closed after its resolution ages out of retention", () => {
-  // R5 #4: `closedRequestIds` was computed on both sides and read by neither,
+  // `closedRequestIds` was computed on both sides and read by neither,
   // so once the closing row fell outside the 500-activity window a replayed
   // `*.requested` reopened a dead approval card and the provider rejected the
   // answer.
@@ -471,7 +471,7 @@ test("an aged-out user-input resolution keeps its question closed too", () => {
   assert.deepEqual(state.pending.userInputs, []);
 });
 
-test("a RECYCLED request id opens a fresh card even across retention (R2-1)", () => {
+test("a RECYCLED request id opens a fresh card even across retention", () => {
   // The other side of the same rule: a provider that reuses an id for a
   // genuinely new request must not have it swallowed by the old tombstone.
   reset();
@@ -518,7 +518,7 @@ test("a RECYCLED request id opens a fresh card even across retention (R2-1)", ()
 });
 
 test("retention that drops a request row re-derives pending on that very event", () => {
-  // R5 #18: `rederivePending`/`rederiveRoster` were decided from the INCOMING
+  // `rederivePending`/`rederiveRoster` were decided from the INCOMING
   // row's kind only, so an unrelated append that pushed an open approval out
   // of the window left `pending` referencing a row no longer in the fold.
   reset();
@@ -576,14 +576,14 @@ test("the roster re-derives on task rows and interrupts live rows when the sessi
   assert.equal(state.roster[0]?.status, "interrupted", "a dead session orphans live agents");
 });
 
-// --- revert (§5.5) ---------------------------------------------------------
+// --- revert ---------------------------------------------------------
 
 interface LiveTurnOptions {
   /** The count this turn's checkpoint is captured at; `null` captures none. Default: `n`. */
   checkpoint?: number | null;
   /** Whether `turn-start-requested` names the prompt. Default: true. */
   linkPrompt?: boolean;
-  /** A second user message sent while the turn runs (§4.1 steering). */
+  /** A second user message sent while the turn runs (steering). */
   steer?: boolean;
 }
 
@@ -794,7 +794,7 @@ test("a revert re-derives pending and roster from the surviving activities", () 
 
 test("a revert on a thread with no checkpoints keeps exactly the first `target` turns", () => {
   reset();
-  // A non-git project captures nothing (§5.4).
+  // A non-git project captures nothing.
   const state = fold([
     ...threadWithTurns(4, { checkpoint: () => null }),
     ev("thread.reverted", { turnCount: 2 })
@@ -984,7 +984,7 @@ test("the legacy fallback: with no started turn, a revert still truncates by che
 
 // --- snapshot --------------------------------------------------------------
 
-test("toThreadSnapshot projects the §6.3 read shape", () => {
+test("toThreadSnapshot projects the read shape", () => {
   reset();
   const state = fold(threadWithThreeTurns());
   const snapshot = toThreadSnapshot(state);

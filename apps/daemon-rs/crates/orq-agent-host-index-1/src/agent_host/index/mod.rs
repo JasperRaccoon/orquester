@@ -1,4 +1,4 @@
-//! Agent host, the thread index (design 2026-09-23 "thread index and lazy boot", §C).
+//! Agent host, the thread index.
 //!
 //! One host-wide SQLite file of rows DERIVED from the per-thread logs: turn boundaries with the byte range each turn owns, activity
 //! positions, markers and full text. It serves paged history and cross-thread search. It is a cache (invariant 1): deleted and rebuilt on

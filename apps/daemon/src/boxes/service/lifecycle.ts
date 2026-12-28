@@ -1,5 +1,5 @@
 /**
- * The box lifecycle (spec §8.2, §9.1): create → connect → setup → ready, and destroy.
+ * The box lifecycle: create → connect → setup → ready, and destroy.
  *
  * - The record is written (state `provisioning`, its `orq-<installationId>-<id>` instance name)
  *   before any provider call, so a crash mid-create leaves something the reconciler can match. The
@@ -84,7 +84,7 @@ export interface BoxGitAccess {
   knownHosts(host: string, port: number | null): Promise<string>;
 }
 
-/** The route a new box is told to dial (spec §6). */
+/** The route a new box is told to dial. */
 export interface ConnectRoute {
   mode: "public-url" | "tailscale";
   /** The origin `orq-agent` downloads itself from and connects to. */
@@ -153,7 +153,7 @@ export interface BoxAgentClis {
 }
 
 /**
- * The `devices` setup step of a device-host box (devices spec §6.3): the device service installs
+ * The `devices` setup step of a device-host box: the device service installs
  * the device tools and starts its helpers over the box link. Resolves once the box can run devices;
  * rejects with a message for the owner (the box is then torn down).
  */
@@ -686,7 +686,7 @@ export class BoxLifecycle {
           sshPublicKey: throwawaySshPublicKey(),
           windowsPassword,
           lifetimeMinutes,
-          // Device hosts start from the device caches (Devices phase 2 §5).
+          // Device hosts start from the device caches.
           ...(record.purpose === "device-host" ? { prepare: "devices" as const } : {})
         },
         // Not `signal`: aborting a create the provider may already have accepted leaves an instance without a ref.
@@ -818,7 +818,7 @@ export class BoxLifecycle {
       }
     }
 
-    // Git in the box is SSH only (spec §7): the account's HTTPS URLs rewritten to SSH, the host keys
+    // Git in the box is SSH only: the account's HTTPS URLs rewritten to SSH, the host keys
     // the box may trust for its SSH host, no credential helper, and the workspace identity.
     const knownHostsPath = boxKnownHostsPath(sys.os, sys.home);
     const accountId = typeof project.gitAccountId === "string" ? project.gitAccountId : null;

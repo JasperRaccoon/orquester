@@ -1,5 +1,5 @@
 /**
- * Re-emitted assistant copies in an old Claude log (spec §7.3) — one rule for
+ * Re-emitted assistant copies in an old Claude log — one rule for
  * every reader that shows a thread's messages.
  *
  * Hosts before the pre-turn-stream fix wrote a CLI-started Claude turn's

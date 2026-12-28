@@ -118,7 +118,7 @@ function historical<TType extends RuntimeEvent["type"]>(
   } as RuntimeEvent;
 }
 
-describe("E6: a replayed row never looks live", () => {
+describe("a replayed row never looks live", () => {
   it("a historical turn settles WITHOUT touching session status", async () => {
     const { sink } = await replay([
       historical("turn.started", {}, { turnId: "turn-1" }),
@@ -323,7 +323,7 @@ describe("E6: a replayed row never looks live", () => {
   });
 });
 
-describe("E6: a LIVE user_message is never a row", () => {
+describe("a LIVE user_message is never a row", () => {
   it("the provider echoing the prompt does not duplicate what /turn appended", async () => {
     // Codex echoes the prompt back as an item; `/turn` already appended the
     // user's message, so ingestion must stay silent.

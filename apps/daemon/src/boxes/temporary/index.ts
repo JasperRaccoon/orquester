@@ -1,5 +1,5 @@
 /**
- * Temporary boxes for agent chats (Ephemeral AI VMs spec §13): the daemon side of the box MCP
+ * Temporary boxes for agent chats: the daemon side of the box MCP
  * tools. `contract.ts` — the {@link TemporaryBoxes} seam the box service implements and the
  * operation shapes; `tools.ts` — ownership, operations, chat-close cleanup; `routes.ts` — the
  * temporary-box routes.

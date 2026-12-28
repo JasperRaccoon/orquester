@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/session-tools/mcp-server.ts
 //!
-//! The `orquester` MCP server a thread's provider talks to (design 2026-10-14 §1.1; unified MCP design 2026-10-15 §9.4). Its
-//! `tools/list` is the THREAD's current list (the manifest's names over the static catalog, `definitions.rs`), read on every
-//! request, so a list that changes reaches the provider as soon as it re-lists: [`SessionToolsMcpServer::tools_changed`] sends
-//! `notifications/tools/list_changed` (Claude's in-process server; the loopback endpoint builds one server per request and
-//! pushes nothing).
+//! The `orquester` MCP server a thread's provider talks to. Its `tools/list` is the THREAD's
+//! current list (the manifest's names over the static catalog, `definitions.rs`), read on
+//! every request, so a list that changes reaches the provider as soon as it re-lists:
+//! [`SessionToolsMcpServer::tools_changed`] sends `notifications/tools/list_changed` (Claude's
+//! in-process server; the loopback endpoint builds one server per request and pushes nothing).
 //!
 //! The host advertises and forwards; it never runs a handler. Arguments are forwarded RAW and validated by the daemon,
 //! strictly, so every provider meets the same refusal text.

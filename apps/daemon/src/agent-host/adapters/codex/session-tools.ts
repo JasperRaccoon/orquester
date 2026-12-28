@@ -1,6 +1,6 @@
 /**
- * Codex adapter — the `orquester` session-tool server (design 2026-10-14
- * §1.2–§1.4).
+ * Codex adapter — the `orquester`
+ * session-tool server.
  *
  * - **Transport.** Thread config over app-server JSON-RPC, on `thread/start`
  *   AND `thread/resume` (both carry `config`, `_generated/protocol/v2/
@@ -22,10 +22,10 @@
  * arrives at the endpoint, `mcp list` accepts the keys (`approve` is one of
  * `auto|prompt|writes|approve`), and `config/mcpServer/reload` — which the
  * adapter sends before a turn once it has seen an MCP server — keeps it.
- * - **The list** is the thread's manifest (unified MCP §9.4), served per request by the endpoint.
+ * - **The list** is the thread's manifest, served per request by the endpoint.
  *   Codex 0.159.0 ignores `notifications/tools/list_changed` and a reload does not reconnect the
- *   thread's server (Task 6 probe): a changed list reaches it through a session restart.
- * - **Denials (§12.1).** Each MCP server the manifest denies is switched off for this thread:
+ *   thread's server (probed): a changed list reaches it through a session restart.
+ * - **Denials.** Each MCP server the manifest denies is switched off for this thread:
  *   `mcp_servers.<name>.enabled = false` in the same thread config (probed on 0.159.0: the user's
  *   server is never contacted). Only a name the thread's config HAS may be sent — Codex refuses
  *   `thread/start` for an `enabled`-only entry ("invalid transport", probed) — which the manifest
@@ -79,7 +79,7 @@ export interface CodexSessionToolsLaunch {
   url: string;
   /** The "Orquester" instruction block; "" for none. */
   instructions: string;
-  /** MCP servers to switch off in this thread (§12.1), by their config names. */
+  /** MCP servers to switch off in this thread, by their config names. */
   deny?: readonly string[];
   /** The tools advertised at launch (a Codex thread takes a new list only on restart). */
   names?: ReadonlySet<string>;
@@ -88,7 +88,7 @@ export interface CodexSessionToolsLaunch {
   /** The servers the thread's effective config defines (`config/read`), when read. */
   configured?: ReadonlySet<string>;
   /**
-   * boxes (spec 2026-10-19 §8.4): the CLI runs in a box, so ours is a stdio server there —
+   * boxes: the CLI runs in a box, so ours is a stdio server there —
    * `orq-agent mcp-bridge <serverId>`, whose host side holds the endpoint and its credential —
    * instead of `url` + `bearer_token_env_var` (no token reaches the box).
    */
@@ -155,7 +155,7 @@ function codexServerOverrides(
 }
 
 /**
- * The thread `config` for `launch` (none: no server of ours) and the denials (§12.1): dotted keys
+ * The thread `config` for `launch` (none: no server of ours) and the denials: dotted keys
  * `mcp_servers.<name>` while every name can be one, else ONE `mcp_servers` table holding them all
  * (see the module header) — never a denial dropped.
  */
@@ -205,7 +205,7 @@ export function codexSessionToolsConfig(launch: CodexSessionToolsLaunch, extra?:
 }
 
 /**
- * boxes (spec 2026-10-19 §8.4): the overrides that move a box thread's own MCP servers to the
+ * boxes: the overrides that move a box thread's own MCP servers to the
  * host. A bridged stdio server keeps its name and becomes `orq-agent mcp-bridge <serverId>`; its
  * env keys are blanked (an override table is MERGED into the server's, so the box's copy of a
  * value would otherwise ride into the bridge process). A bridged HTTP server (host loopback, or

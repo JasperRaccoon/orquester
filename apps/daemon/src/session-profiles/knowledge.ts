@@ -1,10 +1,10 @@
 /**
- * Agent Profiles × Knowledge Graph plugin (specs
- * docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md, "Collections and profiles",
- * and docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Who sees what"): the
- * reads the plugin makes of `settings.knowledgeCollections` (ticked collections) and
- * `settings.knowledgeGraphs` (graphs seen whole). Fresh on every call — a profile edit takes
- * effect on the next tool call, nothing is cached here.
+ * Agent Profiles × Knowledge Graph plugin: the reads
+ * the plugin makes of `settings.knowledgeCollections`
+ * (ticked collections) and `settings.knowledgeGraphs`
+ * (graphs seen whole). Fresh on every call — a
+ * profile edit takes effect on the next tool call,
+ * nothing is cached here.
  */
 
 import { SessionProfileError } from "./errors.ts";

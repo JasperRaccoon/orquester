@@ -1,4 +1,4 @@
-// Automated workflows — parked runs (spec 2026-11-10 §6.2). A run is PARKED when every block it has
+// Automated workflows — parked runs. A run is PARKED when every block it has
 // in flight waits on a gate, a timer, or a child run that is itself parked (so it propagates up
 // through sub-workflows). Gate and Wait blocks count as waiting for their whole life in flight (they
 // do nothing else), so a run never flickers out of parked while one of them starts or ends.

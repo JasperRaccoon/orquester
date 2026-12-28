@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/redact.ts
 //!
-//! ACP client: raw-frame redaction before anything is logged (spec §3.1 Observability, §10 "`raw.ndjson` is as sensitive as the
-//! repository").
+//! ACP client: raw-frame redaction before anything is
+//! logged (Observability).
 //!
 //! Grok is the one provider whose raw stream is a **credential sink**. Straight after `initialize`, unprompted, the agent pushes every MCP
 //! server it discovered *including each server's environment* (the Grok fixtures' README, observation 1):
@@ -70,8 +70,8 @@ fn walk(value: &Value, options: RedactAcpOptions<'_>, depth: usize, in_mcp_env: 
     for (key, item) in source {
         let lower = key.to_lowercase();
         // An MCP server's `env` carries the host's real credentials: the whole reason this module exists. Grok's ACP frames use an array of
-        // `{name, value}` pairs; `~/.claude.json`, which Grok reads through its Claude-compat layer, stores the SAME thing as an object map
-        // (R4 #13).
+        // `{name, value}` pairs; `~/.claude.json`, which Grok reads through
+        // its Claude-compat layer, stores the SAME thing as an object map.
         let masked = match item {
             Value::Array(entries) if ENV_CONTAINER_KEYS.contains(&lower.as_str()) => {
                 Some(entries.iter().map(|entry| walk(entry, options, depth + 1, true)).collect())

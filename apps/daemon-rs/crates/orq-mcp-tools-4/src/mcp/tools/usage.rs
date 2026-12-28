@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/usage.ts
 //!
-//! Catalog family module `usage` (get_usage) (unified MCP design 2026-10-15 §4 row 18, §4.1, ruling S9): quota
-//! windows, cost by day or ISO week, and one chat session's tokens and cost.
+//! Catalog family module `usage` (get_usage): quota windows, cost
+//! by day or ISO week, and one chat session's tokens and cost.
 use super::{object_of, set, spread, tolerate_rows, tool_error, with_query};
 use futures::future::join_all;
 use indexmap::IndexMap;
@@ -42,7 +42,7 @@ struct UsageArgs {
 }
 
 impl UsageArgs {
-    /// `include` as given, else `session` when a sessionId is named, else `quota` (§4.1).
+    /// `include` as given, else `session` when a sessionId is named, else `quota`.
     fn wants(&self, include: Include) -> bool {
         match &self.include {
             Some(wanted) => wanted.contains(&include),
@@ -99,7 +99,7 @@ async fn run_usage(args: UsageArgs, ctx: CallContext) -> Result<Map<String, Valu
             Some(accounts) if res.status < 400 && !accounts.is_null() => json::from_value(accounts)?,
             _ => vec![],
         };
-        // Chat callers never see an account's email (§4.1).
+        // Chat callers never see an account's email.
         let view = usage_view(&usage, &accounts, ctx.now(), UsageViewOptions { with_email: Some(ctx.caller.is_external()) });
         spread(&mut result, object_of(&view));
     }
@@ -147,7 +147,7 @@ fn get_usage() -> AnyOrquesterTool {
             Some(ref session_id) if args.wants(Include::Session) => session_id.clone(),
             _ => return Ok(claim),
         };
-        // One session's usage is that session's metadata: its project is the target the gate classifies (§5.2).
+        // One session's usage is that session's metadata: its project is the target the gate classifies.
         let session = require_chat_session(&*ctx.api, &session_id).await?;
         let project = if session.project_path.is_empty() { None } else { canonical_project(&*ctx.api, &session.project_path).await };
         Ok(ScopeClaim { projects: project.map(|project| project.canonical).into_iter().collect(), sessions: vec![session_id], ..claim })

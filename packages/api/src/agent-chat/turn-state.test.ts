@@ -1,5 +1,5 @@
 /**
- * The turn state machine (§5.1). Ported from T3 Code (MIT):
+ * The turn state machine. Ported from T3 Code (MIT):
  * `apps/server/src/orchestration/projector.ts:101-115`.
  */
 

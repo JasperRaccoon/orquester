@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Install the pinned voxl, the optional H.264 streamer desktop tabs use when they can (spec
-# docs/superpowers/specs/2026-11-10-desktop-agents-touch-voxl-design.md §5): its runtime libraries
-# from apt, and the `voxl-server` crate built once per pinned version into
-# /opt/orquester-tools/voxl/<version>/voxl (stripped), symlinked at /usr/local/bin/voxl. Idempotent:
-# with the pinned version installed it only checks the runtime libraries. Run as root:
+# Install the pinned voxl, the optional H.264 streamer desktop tabs use when they can:
+# its runtime libraries from apt, and the `voxl-server` crate built once
+# per pinned version into /opt/orquester-tools/voxl/<version>/voxl
+# (stripped), symlinked at /usr/local/bin/voxl. Idempotent: with the pinned
+# version installed it only checks the runtime libraries. Run as root:
 #
 #     [sudo] bash deploy/install-voxl.sh
 #

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/html-render-publish.test.ts
 //!
-//! Publishing an agent page (spec 2026-10-14 §2.1, §2.2). Image cases derived from T3 Code (MIT):
+//! Publishing an agent page. Image cases derived from T3 Code (MIT):
 //! `apps/server/src/htmlRender/HtmlRender.test.ts`.
 use super::*;
 use rt::abort::AbortController;

@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/box/shared-load.ts: one machine, two device hosts (tailnet machines spec §4.4 item 2). An
+//! Port of apps/daemon/src/devices/hosts/box/shared-load.ts: one machine, two device hosts. An
 //! Apple Silicon Mac runs iOS simulators (`host.rs`, `box:<boxId>`) and Android emulators (`android_host.rs`,
 //! `box:<boxId>:android`) out of the same RAM and cores. Each host's capacity counts what the other holds now
 //! ([`MachineDeviceLoad`], read synchronously from the other host through the factory), so placement and the service's capacity

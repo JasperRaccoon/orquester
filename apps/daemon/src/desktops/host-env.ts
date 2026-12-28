@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { DESKTOP_ENV_KEY_PATTERN } from "@orquester/api";
 
 // Pure builders for a desktop's on-disk layout, its host script arguments and
-// its apps' environment (desktop spec §5.3, §5.5). No I/O here.
+// its apps' environment. No I/O here.
 
 /** The shipped POSIX scripts, run with `/bin/sh <script>` (no exec bit needed). */
 export const DESKTOP_HOST_SCRIPT = fileURLToPath(new URL("./assets/desktop-host.sh", import.meta.url));
@@ -44,7 +44,7 @@ export function fallbackSocketDir(
   return join(host.tmpDir, `orqd-${host.uid}-${desktopId}`);
 }
 
-/** Every path of one desktop (§5.3). Sockets live in `socketDir` when the fallback is used. */
+/** Every path of one desktop. Sockets live in `socketDir` when the fallback is used. */
 export interface DesktopLayout {
   dir: string;
   /** Where the Unix sockets live: `dir`, or the short tmp fallback. */
@@ -148,7 +148,7 @@ export interface AppEnvOptions {
 }
 
 /**
- * An app's full environment (§5.5): the scrubbed session base, the desktop's
+ * An app's full environment: the scrubbed session base, the desktop's
  * display/audio/bus wiring, the GL rules, then the user's variables last so an
  * app can override anything (`LP_NUM_THREADS` included). `WAYLAND_DISPLAY` is
  * dropped so toolkits pick X11.

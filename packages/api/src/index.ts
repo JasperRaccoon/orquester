@@ -23,7 +23,7 @@ import type {
 export type RuntimeMode = "desktop-local" | "desktop-remote" | "web-remote";
 
 /**
- * Agent chat contracts (`docs/superpowers/specs/2026-09-21-agent-chat-gui-design.md`).
+ * Agent chat contracts.
  *
  * One name collides: the chat design uses T3 Code's `RuntimeMode`, which means
  * the *permission* mode, while this module's `RuntimeMode` above means the
@@ -110,7 +110,7 @@ export * from "./gpt-image.ts";
 export * from "./devices.ts";
 export * from "./boxes.ts";
 export * from "./box-protocol.ts";
-// Tailnet machines, agent SSH and the daemon's own Tailscale (spec 2026-11-22-tailnet-machines-and-agent-ssh-design.md).
+// Tailnet machines, agent SSH and the daemon's own Tailscale.
 export * from "./machines.ts";
 export * from "./agent-ssh.ts";
 export * from "./tailnet.ts";
@@ -183,10 +183,10 @@ export interface WorkspaceSummary {
    */
   gitAccountId?: string | null;
   /**
-   * The bound git account's public identity (unified MCP design 2026-10-15 §5.5): label, login,
+   * The bound git account's public identity: label, login,
    * provider — never a key, key path or token. `null` with no binding (or an account that no
    * longer exists); absent from daemons that predate the field. Filled by joining `gitAccountId`
-   * with the accounts store (`/api/accounts`); `list_projects` (Task 9) does the join.
+   * with the accounts store (`/api/accounts`); `list_projects` does the join.
    */
   gitAccount?: WorkspaceGitAccount | null;
   /** ISO creation timestamp from workspaces.json, when present. */
@@ -243,9 +243,9 @@ export interface ProjectSummary {
    */
   clone?: { transport: "ssh" | "https"; notice?: string };
   /**
-   * Set when the project runs in a box (Ephemeral AI VMs plugin, spec
-   * 2026-10-19 §8). Absent = this host. For a box project the repo fields above
-   * come from the project's record, since the host directory is only a stub.
+   * Set when the project runs in a box. Absent = this host. For a box project
+   * the repo fields above come from the project's record, since the host
+   * directory is only a stub.
    */
   box?: ProjectBoxInfo;
 }
@@ -295,7 +295,7 @@ export interface UpdateProjectRequest {
 /**
  * Body for PUT /api/config/daemon/protect-archived — the one daemon-config
  * field writable over remote HTTP (it guards a UI curtain, not daemon
- * security posture; see the spec).
+ * security posture).
  */
 export interface SetProtectArchivedRequest {
   enabled: boolean;
@@ -400,14 +400,14 @@ export interface OwnerSummary {
  * git account from the workspace's `gitAccountId`.
  */
 export type CreateProjectRequest = CreateProjectSource & {
-  /** Where the project runs. Absent or `{ kind: "host" }` = this host (Ephemeral AI VMs spec §8.1). */
+  /** Where the project runs. Absent or `{ kind: "host" }` = this host. */
   location?: ProjectLocationRequest;
   // boxes: the Template tab's command for a project created in a box.
   /**
    * Box locations only: the Template tab's assembled scaffold command. On the
    * host the client types it into a setup terminal itself; for a box the daemon
-   * types it into the box project's first terminal once setup is done (spec §8.2
-   * step 5). Ignored for `{ kind: "host" }`.
+   * types it into the box project's first terminal once setup is done.
+   * Ignored for `{ kind: "host" }`.
    */
   templateCommand?: string;
 };
@@ -644,7 +644,7 @@ export interface FsCapabilitiesResponse {
   folderZip: boolean;
   /** Resolved zip tool basename for diagnostics ("bsdtar"|"zip"|"7z"|…), or null. */
   zipTool: string | null;
-  // boxes: answered only for `?path=` inside a box project (the box's own tools, spec §8.7).
+  // boxes: answered only for `?path=` inside a box project (the box's own tools).
   /** The archive-listing tool the box has ("7z"|"bsdtar"|…), or null. */
   archiveTool?: string | null;
   /** Whether regex search works (ripgrep is in the box). */
@@ -1214,7 +1214,7 @@ export interface PushTestResponse {
   sent: number;
 }
 
-/** `notify_user` caps (unified MCP design 2026-10-15 §4.1). */
+/** `notify_user` caps. */
 export const PUSH_NOTIFY_TITLE_MAX_CHARS = 120;
 export const PUSH_NOTIFY_BODY_MAX_CHARS = 300;
 
@@ -1265,11 +1265,11 @@ export interface PushNotificationEvent {
   /** The workflow run to open on click (`kind: "workflow"`). */
   workflowId?: string;
   runId?: string;
-  /** A gate waiting for the person (`kind: "workflow"`, spec 2026-11-10 §6.4): the run opens with this gate selected. */
+  /** A gate waiting for the person (`kind: "workflow"`): the run opens with this gate selected. */
   gateId?: string;
 }
 
-// Daemon-pointing MCP servers (unified MCP design 2026-10-15 §12.1): MCP servers in an agent
+// Daemon-pointing MCP servers: MCP servers in an agent
 // CLI's config that reach THIS daemon's full-trust `/mcp` — denied inside every Orquester chat.
 
 /**
@@ -1336,7 +1336,7 @@ export interface AuthInfoResponse {
  * `"agent-chat"` is a SESSION kind, never a catalog kind: no `REGISTRY` entry
  * carries it. An agent-chat tab still names an agent entry through `refId`,
  * and that entry's `chat.adapter` (see `@orquester/registry`) picks the
- * adapter. Agent chat design spec §5.2/§5.3, §7.1.
+ * adapter.
  */
 export type RegistryKind =
   | "shell"
@@ -1387,8 +1387,8 @@ export interface RegistryEntry {
   /** Captured output when `installState === "error"`. */
   installError?: string;
   /**
-   * Agent-chat adapter this entry opens a chat tab with (chat design spec
-   * §5.3), mirrored from the static catalog. **An agent row without `chat` cannot
+   * Agent-chat adapter this entry opens a chat tab with,
+   * mirrored from the static catalog. **An agent row without `chat` cannot
    * open a chat tab** — that is the whole gate the launch flow reads.
    */
   chat?: { adapter: AgentAdapterId };
@@ -1670,18 +1670,18 @@ export interface SessionSummary {
   /** Live activity snapshot; absent in persisted indexes and for exited sessions. */
   activity?: SessionActivity;
   /**
-   * Chat design spec §5.2 migration: a `kind: "agent"` tab reattached from a
+   * Chat design spec migration: a `kind: "agent"` tab reattached from a
    * record written before agent tabs became chat tabs. It keeps working as a
    * terminal until the user closes it and the UI tags it "legacy terminal".
    * Set only by `reattach()`; a fresh agent launch can no longer produce one.
    */
   legacyAgentTerminal?: boolean;
-  /** boxes: the box this terminal's shell runs in (Ephemeral AI VMs spec §8.8); absent = this host. */
+  /** boxes: the box this terminal's shell runs in; absent = this host. */
   boxId?: string;
 
   // --- agent chat (kind "agent-chat") -------------------------------------
-  // The seven derived fields of the chat design spec §6.4 / §7.1 (and the
-  // goals spec §4.7 for `goal`), so the tab strip, Attention Center, command
+  // The seven derived chat fields (and `goal`),
+  // so the tab strip, Attention Center, command
   // palette and push gate render a chat tab's status without opening a thread
   // stream. This list is the contract those surfaces read; no surface may
   // invent a name for one of them. Absent for every other kind and for
@@ -1701,11 +1701,11 @@ export interface SessionSummary {
   backgroundLiveness?: AgentChatBackgroundLiveness | null;
   /** The thread's latest turn, for the activity ladder and the unread stamp. */
   latestTurn?: AgentChatLatestTurnSummary | null;
-  /** The session status from the thread head (§5.1). */
+  /** The session status from the thread head. */
   chatSessionStatus?: AgentChatThreadSessionStatus;
   /**
    * The thread's unfinished goal — objective, status and whether the provider
-   * keeps starting turns for it — or null when it has none (goals §4.7).
+   * keeps starting turns for it — or null when it has none.
    */
   goal?: AgentChatGoalSummary | null;
   /**
@@ -1715,20 +1715,20 @@ export interface SessionSummary {
    */
   delegateView?: AgentChatDelegateView | null;
   /**
-   * Set when Orquester itself started this session: an automated workflow run (workflows spec
-   * §5.10: the tab shows a Workflow chip linking to the run, and the workflow tab sweeper may close
-   * it) or the Knowledge Graph plugin's indexer (a worker chat, never shown in the sidebar). Narrow
-   * on `owner.kind`; a client must ignore a kind it does not know.
+   * Set when Orquester itself started this session: an automated workflow run (the tab shows a
+   * Workflow chip linking to the run, and the workflow tab sweeper may close it) or the Knowledge
+   * Graph plugin's indexer (a worker chat, never shown in the sidebar). Narrow on `owner.kind`; a
+   * client must ignore a kind it does not know.
    */
   owner?: SessionOwner;
   /**
-   * Agent-chat tabs only: the thread this one was forked from or delegated by (spec 2026-10-14
-   * §6). Persisted on the tab record; a parent's children are the tabs naming it here.
+   * Agent-chat tabs only: the thread this one was forked from or delegated by.
+   * Persisted on the tab record; a parent's children are the tabs naming it here.
    */
   lineage?: ThreadLineage;
   /**
    * Agent-chat tabs only, never persisted: the merges this tab sent that its parent has not
-   * taken yet, and those addressed to it (spec 2026-10-14 §6). Absent when there are none.
+   * taken yet, and those addressed to it. Absent when there are none.
    */
   pendingMerges?: PendingMergeBack[];
   /**
@@ -1740,7 +1740,7 @@ export interface SessionSummary {
    */
   chatPending?: boolean;
   /**
-   * Agent-chat tabs only: the Agent Profile the chat launches with (spec 2026-10-18), or `null`
+   * Agent-chat tabs only: the Agent Profile the chat launches with, or `null`
    * for Global. Always present on a chat tab's summary — `null` rather than absent, because a
    * client merges summaries field-wise and a switch back to Global must clear what it held.
    * Read it through a sanitizer: an older daemon omits it (= unknown, treat as Global).
@@ -1774,7 +1774,7 @@ export interface SessionSummary {
   scheduledPrompts?: ScheduledPromptView[];
 }
 
-// --- Thread lineage (spec 2026-10-14 §6) ------------------------------------
+// --- Thread lineage ------------------------------------
 
 /** `POST /api/sessions/:id/fork`. */
 export interface ForkSessionResponse {
@@ -1804,7 +1804,7 @@ export interface LineageChild extends LineageSessionRef {
   relation: ThreadLineage["relation"];
   createdAt: string;
   forkedFrom?: ThreadLineage["forkedFrom"];
-  /** The child's own §6.4 status, for the children list. */
+  /** The child's own status, for the children list. */
   chatSessionStatus?: AgentChatThreadSessionStatus;
   latestTurnState?: AgentChatLatestTurnSummary["state"];
 }
@@ -1846,12 +1846,12 @@ export interface CreateSessionRequest {
    */
   initialCommand?: string;
   /**
-   * The agent-chat launch block (agent chat design spec §6.1), required in
-   * practice for `kind: "agent-chat"` and ignored for every other kind: the
-   * model selection, the permission mode the session is started in, and an
-   * optional conversation to resume — one the adapter cannot use is refused at
-   * creation with 400 `RESUME_UNAVAILABLE` rather than opening a fresh thread
-   * the user believes is their old one.
+   * The agent-chat launch block, required in practice for
+   * `kind: "agent-chat"` and ignored for every other kind: the
+   * model selection, the permission mode the session is started in,
+   * and an optional conversation to resume — one the adapter cannot
+   * use is refused at creation with 400 `RESUME_UNAVAILABLE` rather
+   * than opening a fresh thread the user believes is their old one.
    *
    * `accountId` is carried at the top level (shared with the terminal path);
    * `chat.accountId` exists on the field type for host-side callers and clients
@@ -1867,15 +1867,15 @@ export interface CreateSessionRequest {
    */
   profileId?: string;
   /**
-   * Who starts this session (persisted on the tab record): a workflow run (workflows spec §5.10)
+   * Who starts this session (persisted on the tab record): a workflow run
    * or the Knowledge Graph plugin's indexer. Agent-chat sessions only.
    */
   owner?: SessionOwner;
   /**
-   * boxes: run this terminal in that box (Ephemeral AI VMs spec §8.8, §13.3 "Watch"), whatever
-   * `projectPath` is — a temporary box's terminal sits in its chat's project. `cwd` defaults to
-   * the box user's home. Only plain shells; refused for a destroyed box. Without it, a terminal
-   * in a box project runs in that project's box anyway.
+   * boxes: run this terminal in that box, whatever `projectPath` is — a
+   * temporary box's terminal sits in its chat's project. `cwd` defaults to the
+   * box user's home. Only plain shells; refused for a destroyed box. Without
+   * it, a terminal in a box project runs in that project's box anyway.
    */
   boxId?: string;
 }
@@ -1887,12 +1887,12 @@ export interface RenameSessionRequest {
   /** New label; empty/whitespace reverts to the registry entry's default name. */
   title: string;
   /**
-   * This title is the client's **auto-seed** from the thread's first message
-   * (agent chat spec §7.7), not a rename the user typed.
+   * This title is the client's **auto-seed** from the thread's first message,
+   * not a rename the user typed.
    *
    * The two must be told apart: a provider that later reports a better name
    * through `thread.metadata.updated` may replace a seed but must never
-   * overwrite a manual rename (§5.1). Without this flag the seed travels the
+   * overwrite a manual rename. Without this flag the seed travels the
    * same route as a rename, marks the thread manually renamed, and no
    * provider retitle can ever fire — which is every real thread, because the
    * client seeds on the first message.

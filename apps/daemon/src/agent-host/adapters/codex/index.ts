@@ -1,5 +1,5 @@
 /**
- * Agent host — the Codex adapter (spec §4, §4.5 Codex).
+ * Agent host — the Codex adapter.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexAdapter.ts`,
@@ -76,7 +76,7 @@ const CODEX_ADAPTER_ID: AgentAdapterId = "codex";
 /** The registry id whose resolved bin this adapter launches. */
 const CODEX_REF_ID = "codex";
 
-/** Providers snapshots are re-probed in the background on this cadence (§3.2). */
+/** Providers snapshots are re-probed in the background on this cadence. */
 const SNAPSHOT_TTL_MS = 5 * 60_000;
 
 export const createCodexAdapter: AdapterFactory = async (
@@ -95,7 +95,7 @@ export const createCodexAdapter: AdapterFactory = async (
    * and starts every stop, and `main.ts`'s own call, right after, used to find
    * the map empty and close the event stream at once — every row the stops
    * wrote after that (the turn's settle, each live task's `stopped`, the
-   * `session.exited`) was dropped at the closed queue (final review A, I1).
+   * `session.exited`) was dropped at the closed queue.
    */
   const stopping = new Set<Promise<void>>();
   const track = (stop: Promise<void>): Promise<void> => {
@@ -111,7 +111,7 @@ export const createCodexAdapter: AdapterFactory = async (
   let cachedSnapshotAt = 0;
   /** Keyed by probe key, so probes for different cwds do not share a result. */
   const inFlightSnapshots = new Map<string, Promise<ProviderSnapshot>>();
-  /** §4.6.4: at most 16 cwds per provider, oldest evicted. */
+  /** At most 16 cwds per provider, oldest evicted. */
   const probedCwds: string[] = [];
 
   const stamp = (threadId: string, draft: RuntimeEventDraft): RuntimeEvent => {
@@ -145,7 +145,7 @@ export const createCodexAdapter: AdapterFactory = async (
   };
 
   /**
-   * §3.2's minimum-version gate. **Refuses rather than degrades** (§10): an
+   * The minimum-version gate. **Refuses rather than degrades**: an
    * out-of-range CLI is refused with the required version in the message
    * rather than started and allowed to fail on the first unrecognised frame.
    * A version that cannot be read counts as unsupported.
@@ -168,7 +168,7 @@ export const createCodexAdapter: AdapterFactory = async (
   /**
    * Run one short-lived `codex app-server` for a probe.
    *
-   * Probes NEVER authenticate and NEVER open a real session (§4.1): the child
+   * Probes NEVER authenticate and NEVER open a real session: the child
    * is handshaken, read from, and killed.
    */
   const runProbe = async (cwd?: string, home?: StartSessionInput["home"]): Promise<ProviderSnapshot> => {
@@ -263,7 +263,7 @@ export const createCodexAdapter: AdapterFactory = async (
   /**
    * Refreshes are serialised by a single in-flight promise so two clients
    * opening Settings cannot run two probes, and an identical configuration
-   * short-circuits to the cache (§3.2).
+   * short-circuits to the cache.
    */
   const getSnapshot = async (
     options: { cwd?: string; force?: boolean; home?: StartSessionInput["home"] } = {}
@@ -280,8 +280,8 @@ export const createCodexAdapter: AdapterFactory = async (
     }
     // Coalesce by the PROBE KEY, not globally: a Settings-wide probe and a
     // per-project one issued together must not hand one caller the other's
-    // snapshot, or the §4.6.4 per-cwd overlay is silently absent for that call
-    // (Q1 finding 35). `force` is part of the key so an explicit refresh is
+    // snapshot, or the per-cwd overlay is silently absent for that call.
+    // `force` is part of the key so an explicit refresh is
     // never served by a passive probe already in flight.
     const key = `${options.cwd ?? ""}\u0000${options.force === true ? "force" : ""}\u0000${options.home?.path ?? ""}`;
     const running = inFlightSnapshots.get(key);
@@ -316,7 +316,7 @@ export const createCodexAdapter: AdapterFactory = async (
   };
 
   /**
-   * Lazy recovery (§4.1): a crashed, OOM-killed or restarted session is
+   * Lazy recovery: a crashed, OOM-killed or restarted session is
    * indistinguishable from a fresh one, so a thread with no live session is
    * not an error the host sees here — the host's ensure-session step starts
    * one from the persisted cursor BEFORE calling, and a session that died
@@ -333,7 +333,7 @@ export const createCodexAdapter: AdapterFactory = async (
   };
 
   /**
-   * MCP Apps' model context (spec 2026-10-14 §3), per thread and app, in this
+   * MCP Apps' model context, per thread and app, in this
    * host's memory: what each app last told the agent, sent with every turn of
    * the thread (Codex resends an entry only when it changed). A revert drops
    * the thread's — the app it came from may be gone with the turns. A host
@@ -382,7 +382,7 @@ export const createCodexAdapter: AdapterFactory = async (
 
   const startSession = async (input: StartSessionInput): Promise<ProviderSession> => {
     // One live session per thread: stop whatever the thread still holds before
-    // starting, so a resume cursor is never advanced by two processes (§3.1).
+    // starting, so a resume cursor is never advanced by two processes.
     const existing = sessions.get(input.threadId);
     if (existing !== undefined) {
       await track(existing.stop());
@@ -391,17 +391,17 @@ export const createCodexAdapter: AdapterFactory = async (
     // boxes: a box thread's CLI is the box's, gated there (`box-launch.ts`).
     if (input.box === undefined) await assertVersionSupported();
 
-    // An Agent Profile thread (spec 2026-10-18 §6.2) runs in its prepared home, whatever home the
+    // An Agent Profile thread runs in its prepared home, whatever home the
     // launch names; a manifest that does not read fails the start (`ProfileLaunchError`).
     const profileSection = await loadProfileManifest(input, "codex");
     const profileHome = profileSection !== null ? input.profile?.preparedDir : undefined;
     const codexHome = profileHome ?? resolveCodexHome(input.home.path);
-    // boxes (spec 2026-10-19 §8.5): sync, then the box's codex — before any credential is issued.
+    // boxes: sync, then the box's codex — before any credential is issued.
     const boxLaunch =
       input.box !== undefined
         ? await launchCodexInBox(context, { ...input, box: input.box }, codexHome)
         : undefined;
-    // Design 2026-10-14 §1.2: a fresh credential per `codex app-server`
+    // A fresh credential per `codex app-server`
     // launch, in the child's env only (`session-tools.ts`); this issue revokes
     // the thread's previous one, and the session revokes this one when its
     // child exits.
@@ -476,7 +476,7 @@ export const createCodexAdapter: AdapterFactory = async (
               ...(box?.bridge !== undefined ? { bridge: box.bridge } : {})
             }
           }
-        : // No grant: no tools, but the thread's MCP denials still apply (§12.1).
+        : // No grant: no tools, but the thread's MCP denials still apply.
           { deniedMcpServers: tools.prepared?.deny ?? [] }),
       runtimeMode: input.runtimeMode,
       modelSelection: input.modelSelection,
@@ -485,7 +485,7 @@ export const createCodexAdapter: AdapterFactory = async (
         : {}),
       ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
       ...(input.requireResume ? { requireResume: true } : {}),
-      // Goals §4.6, §6.2.2: the fold's goal, so only a real change is a row,
+      // The fold's goal, so only a real change is a row,
       // and whether this start is an account switch that must carry it.
       ...(input.knownGoal !== undefined ? { knownGoal: input.knownGoal } : {}),
       ...(input.carryGoal === true ? { carryGoal: true } : {}),
@@ -503,7 +503,7 @@ export const createCodexAdapter: AdapterFactory = async (
     sessions.set(input.threadId, session);
     try {
       const summary = await session.start();
-      // §4.6.4: refresh the per-cwd overlay off the session start, forked so it
+      // Refresh the per-cwd overlay off the session start, forked so it
       // never delays the turn.
       if (boxLaunch === undefined) void getSnapshot({ cwd: input.cwd }).catch(() => {});
       return summary;
@@ -538,12 +538,12 @@ export const createCodexAdapter: AdapterFactory = async (
     async interruptTurn(threadId: string, turnId?: string): Promise<void> {
       // The user's Stop (and the host's watchdog): an active goal is paused
       // first, or Codex starts its next continuation the moment this turn
-      // settles (goals §6.2.4).
+      // settles.
       await sessions.get(threadId)?.interruptTurn(turnId, { pauseGoal: true });
     },
 
     /**
-     * A host-parsed `/goal …` (goals §4.6, §6.2.3). The session is required
+     * A host-parsed `/goal …`. The session is required
      * exactly as `sendTurn` requires it: the host's ensure-session step runs
      * first, and a thread with none is refused — as a rejection, never a
      * synchronous throw — and never started here.
@@ -599,7 +599,7 @@ export const createCodexAdapter: AdapterFactory = async (
     },
 
     /**
-     * §7.3's timeline for a resumed thread (E2E finding E6). Stamped here, as
+     * The timeline for a resumed thread. Stamped here, as
      * every other event is, so the ids and clock come from the one seam a test
      * can make deterministic.
      */
@@ -608,7 +608,7 @@ export const createCodexAdapter: AdapterFactory = async (
     },
 
     /**
-     * Thread lineage (spec 2026-10-14 §6): `thread/fork` through the last
+     * Thread lineage: `thread/fork` through the last
      * kept turn, inclusive, on a short-lived app-server under the source's
      * `CODEX_HOME` (`fork.ts`). A live source session is only read — its
      * provider thread wins over the persisted cursor — never stopped.
@@ -622,7 +622,7 @@ export const createCodexAdapter: AdapterFactory = async (
       if (sourceCodexThreadId === null || lastTurnId === undefined) {
         throw new Error(CODEX_FORK_NO_THREAD);
       }
-      // A profile child is forked in its prepared home, where it will run (spec 2026-10-18 §6.2);
+      // A profile child is forked in its prepared home, where it will run;
       // the shared `sessions/` lets that home read the source's rollout.
       const profileHome = (await loadProfileManifest(input, "codex")) !== null ? input.profile?.preparedDir : undefined;
       const codexHome = profileHome ?? resolveCodexHome(input.home.path);
@@ -723,7 +723,7 @@ export const createCodexAdapter: AdapterFactory = async (
   };
 
   // Honour host shutdown: every child is owned by its session's scope, and
-  // stopping the host closes every scope (§3.1).
+  // stopping the host closes every scope.
   context.signal.addEventListener(
     "abort",
     () => {
@@ -740,7 +740,7 @@ export const createCodexAdapter: AdapterFactory = async (
 // ---------------------------------------------------------------------------
 
 /**
- * `CODEX_HOME` is **tilde-expanded here** (§4.5): `child_process.spawn` does
+ * `CODEX_HOME` is **tilde-expanded here**: `child_process.spawn` does
  * not shell-expand env values, so `CODEX_HOME=~/.codex_work` reaches codex
  * verbatim and it errors that the path does not exist.
  */
@@ -762,7 +762,7 @@ function defaultCodexHome(): string {
 }
 
 /**
- * §4.6.4: a probe that comes back empty NEVER blanks a non-empty cached list,
+ * A probe that comes back empty NEVER blanks a non-empty cached list,
  * and at most 16 cwds are retained per provider, oldest evicted.
  */
 function mergeSnapshot(
@@ -814,5 +814,5 @@ const MAX_APP_CONTEXTS_PER_THREAD = 16;
 /** *T3: `apps/server/src/provider/Layers/ProviderRegistry.ts:80-100`.* */
 const MAX_WORKSPACE_SNAPSHOTS = 16;
 
-/** §3.2 layer one — the pending seed the snapshot registry reads at construction. */
+/** Layer one — the pending seed the snapshot registry reads at construction. */
 export { pendingCodexSnapshot } from "./probe.ts";

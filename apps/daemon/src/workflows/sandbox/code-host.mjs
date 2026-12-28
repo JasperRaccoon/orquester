@@ -1,4 +1,4 @@
-// Automated workflows — the CODE block host (spec §5.6). Plain ESM JavaScript, started by
+// Automated workflows — the CODE block host. Plain ESM JavaScript, started by
 // runner.mjs as `node --max-old-space-size=<memoryMb> code-host.mjs <attemptDir>`.
 //
 // It reads `<attemptDir>/input.json` ({input, nodes, trigger, run, project, secrets} — 0600) and

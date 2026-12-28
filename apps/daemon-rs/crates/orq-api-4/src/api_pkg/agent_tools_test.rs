@@ -1,5 +1,5 @@
-//! Port of packages/api/src/agent-tools.test.ts: toolsets (grouping only), tiers and the grant table (unified MCP design 2026-10-15
-//! §7.6, §9.1).
+//! Port of packages/api/src/agent-tools.test.ts: toolsets
+//! (grouping only), tiers and the grant table.
 use super::{ApprovalFamily, GrantOptionsInput, GrantScope, RuntimeMode, agent_tools_routes, grant_options_for};
 
 /// grant options: full-access only, never workflow-owned, never cross-project Admin or referenced prompts

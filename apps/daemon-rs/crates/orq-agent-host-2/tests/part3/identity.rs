@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/identity.test.ts
 //!
-//! Switching a thread's managed account (spec §3.4 "account changed").
+//! Switching a thread's managed account.
 //!
 //! The switch writes `launch.json` and the head, and starts NOTHING. The provider child is replaced by the ordinary ensure-session step on the next
 //! `/turn`, carrying the resume cursor, which is also the only reason the conversation survives the change.
@@ -150,7 +150,7 @@ async fn refuses_while_a_request_is_parked() {
 
 /// "a thread whose session is in ERROR may still switch — that is the escape hatch"
 ///
-/// A stale login is exactly when the user wants another account, and the switch starts nothing, so §6.2's "409 for any command in error" carve-out
+/// A stale login is exactly when the user wants another account, and the switch starts nothing, so carve-out
 /// covers it the way `/session/stop` and `/revert` are covered.
 #[rt::test]
 async fn a_thread_whose_session_is_in_error_may_still_switch() {
@@ -181,7 +181,7 @@ async fn refuses_a_home_kind_it_does_not_know() {
     host.stop().await.unwrap();
 }
 
-/// "the daemon's timeline notice (spec 2026-11-14 §3)": "appends one runtime.warning row, once per commandId"
+/// "the daemon's timeline notice ": "appends one runtime.warning row, once per commandId"
 #[rt::test]
 async fn appends_one_runtime_warning_row_once_per_command_id() {
     let host = idle_thread_with_a_cursor().await;
@@ -200,7 +200,7 @@ async fn appends_one_runtime_warning_row_once_per_command_id() {
     host.stop().await.unwrap();
 }
 
-// The identity gate (§3.4, mirrored by the composer chip §7.4)
+// The identity gate (mirrored by the composer chip)
 
 fn idle() -> IdentitySwitchState {
     IdentitySwitchState {

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/knowledge/transfer/update-plan.ts
 //!
-//! Knowledge Graph plugin: updating a copy from a newer graph file (spec
-//! docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md): the plan a preview computes (`update_preview.rs`) and an
-//! update applies (`update_build.rs`). Both read the same unpacked file and the same copy, so what the preview says is what the update does.
+//! Knowledge Graph plugin: updating a copy from a newer graph file: the plan a preview
+//! computes (`update_preview.rs`) and an update applies (`update_build.rs`). Both read the
+//! same unpacked file and the same copy, so what the preview says is what the update does.
 use indexmap::IndexMap;
 use orq_config_3::config_pkg::KnowledgeGraphBaselineRecord;
 

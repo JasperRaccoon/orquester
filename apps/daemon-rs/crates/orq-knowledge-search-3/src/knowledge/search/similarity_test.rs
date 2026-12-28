@@ -628,7 +628,7 @@ async fn graph_two_clusters_never_share_a_label() {
     assert_eq!(g.clusters.len(), 3);
 }
 
-// Crossed with the concept graph (phase 2 spec, "Cross-graph derivations")
+// Crossed with the concept graph
 
 fn contradicts(id: &str, from: &str, to: &str) -> Value {
     edge(id, from, to, None, "contradicts")

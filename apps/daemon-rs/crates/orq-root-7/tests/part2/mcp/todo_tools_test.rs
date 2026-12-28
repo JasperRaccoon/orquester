@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/todo-tools.test.ts
 //!
-//! The todo tools' `/api/todos` client (unified MCP design 2026-10-15 D-19): the daemon's real todo routes (`create_server`, inject only,
+//! The todo tools' `/api/todos` client: the daemon's real todo routes (`create_server`, inject only,
 //! nothing listens) over a real `TodoListManager`, reached through the in-process `InjectDaemonApi` exactly as the catalog tools reach them.
 use crate::assert_matches_re;
 use crate::support::{LOCAL, config, server_with};

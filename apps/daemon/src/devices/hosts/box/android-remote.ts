@@ -297,8 +297,8 @@ export function hostRenderProblem(surfaceFlingerDump: string, frameBytes: string
 // ---------------------------------------------------------------------------
 
 /**
- * What an own Linux machine's probe found wrong for devices, each with its fix (tailnet machines
- * spec §4.4.8): `/dev/kvm` closed to the account, or open only through the desktop login's ACL
+ * What an own Linux machine's probe found wrong for devices, each with its fix:
+ * `/dev/kvm` closed to the account, or open only through the desktop login's ACL
  * (gone when nobody is logged in), and systemd linger off (orq-agent's user services, and the
  * emulators with them, stop at logout).
  */
@@ -431,13 +431,13 @@ export function screenOfConfig(configText: string): DeviceScreen | null {
 // Capacity and rental
 // ---------------------------------------------------------------------------
 
-/** No host runs more than this many emulators (spikes §3: the 17th aborts and may take others down). */
+/** No host runs more than this many emulators (the 17th aborts and may take others down). */
 export const ANDROID_HOST_HARD_CAP = 16;
 const GB = 1024 ** 3;
-/** Spikes §3: a box emulator holds ≈3.5–3.6 GB; the box itself needs little beyond the hub and ffmpeg. */
+/** A box emulator holds ≈3.5–3.6 GB; the box itself needs little beyond the hub and ffmpeg. */
 export const BOX_EMULATOR_BYTES = 3.6 * GB;
 export const BOX_RESERVED_BYTES = 4 * GB;
-/** vCPUs per emulator a box plans for (spikes §3: 8 on 16 vCPU; ~1.8 cores each while swiped). */
+/** vCPUs per emulator a box plans for (8 on 16 vCPU; ~1.8 cores each while swiped). */
 export const VCPUS_PER_EMULATOR = 2;
 /** Disk one read-only emulator instance may write (its overlays, the app under test, logs). */
 export const BOX_EMULATOR_DISK_BYTES = 2 * GB;
@@ -476,7 +476,7 @@ export function androidCapacityBasis(probe: AndroidBoxProbe, memAvailableBytes: 
   };
 }
 
-/** A Blacksmith Linux device host's default size (spikes §3: 8 emulators on 16 vCPU). */
+/** A Blacksmith Linux device host's default size (8 emulators on 16 vCPU). */
 export const DEFAULT_ANDROID_HOST_SIZE = "blacksmith-16vcpu-ubuntu-2404";
 
 /**

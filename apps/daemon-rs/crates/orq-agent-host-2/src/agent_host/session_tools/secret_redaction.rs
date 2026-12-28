@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/session-tools/secret-redaction.ts
 //!
-//! Agent host: keeping session-tool secrets out of everything the host persists (design `2026-10-14-agent-visuals-and-session-tools-design.md` §5
-//! "Secrets"; where the value goes: `@orquester/api` `secret-requests.ts`).
+//! Agent host: keeping session-tool secrets out of everything the host
+//! persists (where the value goes: `@orquester/api` `secret-requests.ts`).
 //!
 //! A tool whose definition names `secret_result_keys` (`request_secret`) hands the agent a value it must use and the thread must never keep. The
 //! value reaches the provider through this host, and comes back through it: the provider records the result in its conversation and reports the
@@ -27,7 +27,7 @@
 //! `rawOutput.type "MCP"`), which is where an MCP App's call lands. An MCP App's snapshot ([`SessionSecretRedactor::mask_text`]) and its proxied
 //! requests' answers ([`SessionSecretRedactor::mask_value`]) are masked too.
 //!
-//! Thread lineage (spec §6): a fork's child is LINKED to its parent ([`SessionSecretRedactor::link`]): it never holds the parent's values itself, but
+//! Thread lineage: a fork's child is LINKED to its parent ([`SessionSecretRedactor::link`]): it never holds the parent's values itself, but
 //! its rows are masked with the parent's while the host holds them, so the conversation it carries over (a native fork replays the parent's turns from
 //! the provider's own transcript) reads as the parent's masked records do.
 use indexmap::{IndexMap, IndexSet};

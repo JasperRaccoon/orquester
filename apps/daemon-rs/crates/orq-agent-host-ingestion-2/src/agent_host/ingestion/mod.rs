@@ -1,18 +1,18 @@
 //! Port of apps/daemon/src/agent-host/ingestion/index.ts
 // Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts
 //!
-//! Ingestion: the runtime → domain hop (spec §5.1 ingestion rules, §5.6 batching).
+//! Ingestion: the runtime → domain hop (ingestion rules, batching).
 //!
-//! This is where the §5.1 rules live, so no adapter decides which runtime event becomes a message, an activity, a session transition or
-//! nothing at all. It is also the write-side batcher of §5.6: assistant, reasoning and plan deltas buffer per message and flush every 250 ms
+//! This is where the rules live, so no adapter decides which runtime event becomes a message, an activity, a session transition or
+//! nothing at all. It is also the write-side batcher: assistant, reasoning and plan deltas buffer per message and flush every 250 ms
 //! or 8 KB, whichever first.
 //!
 //! Batching uses the host timer clock; timestamps and event ids are provided by the orchestration boundary.
 //!
 //! Invariants:
-//! - **it never fails on a provider event.** A malformed frame produces a `runtime.warning` activity and ingestion continues (§10);
+//! - **it never fails on a provider event.** A malformed frame produces a `runtime.warning` activity and ingestion continues;
 //! - **per-thread ordering is total.** Domain events reach `sink` in the order they were produced, one `sink` call at a time per thread;
-//! - **a `tool.updated` row is persisted already slimmed** (§5.6), because a streaming update's `data` carries the whole output accumulated
+//! - **a `tool.updated` row is persisted already slimmed**, because a streaming update's `data` carries the whole output accumulated
 //!   so far.
 use self::buffer::{BufferFlush, DeltaBufferSet, DeltaBufferSetOptions};
 use indexmap::{IndexMap, IndexSet};
@@ -57,10 +57,10 @@ pub use orq_agent_host_ingestion_1::agent_host::ingestion::coalesce::{project_sn
 pub struct IngestionThreadContext {
     /// The head's session state, used as the base after a host restart.
     pub session: Option<ThreadSessionState>,
-    /// The adapter that produced this thread's frames, stamped into `DomainEventMetadata::adapter_key` (§5.1). Without it a forensic read of
-    /// `events.ndjson` can only join against the head's *current* adapter, which a model change may have moved (R5 #17).
+    /// The adapter that produced this thread's frames, stamped into `DomainEventMetadata::adapter_key`. Without it a forensic read of
+    /// `events.ndjson` can only join against the head's *current* adapter, which a model change may have moved.
     pub adapter: Option<AgentAdapterId>,
-    /// True when the user renamed the thread. §5.1: a manual rename is **never** overwritten by `thread.metadata.updated`.
+    /// True when the user renamed the thread. A manual rename is **never** overwritten by `thread.metadata.updated`.
     pub title_manual: bool,
 }
 
@@ -93,7 +93,7 @@ pub struct PlaceholderCheckpoint {
     pub turn_count: i64,
 }
 
-/// Session-tool secrets (design 2026-10-14 §5 "Secrets", `session-tools/secret-redaction.ts`). Nothing here fails: an implementer that cannot
+/// Session-tool secrets (`session-tools/secret-redaction.ts`). Nothing here fails: an implementer that cannot
 /// check something fails closed.
 pub trait IngestionSecrets {
     /// Every runtime event passes here before anything else reads it, so no value a tool handed the thread reaches a row, a log line or the
@@ -113,23 +113,23 @@ pub trait IngestionSecrets {
 pub struct IngestionOptions {
     /// The store's append, in order, per thread.
     pub sink: IngestionSink,
-    /// Fed on every task transition (§3.1 background liveness).
+    /// Fed on every task transition (background liveness).
     pub liveness: Rc<dyn LivenessRegistry>,
     /// `None`: the system clock.
     pub clock: Option<Rc<dyn Clock>>,
     /// `None`: `evt_…` ids of the time, a counter and a random suffix.
     pub id_gen: Option<Rc<dyn IdGen>>,
-    /// The head's view of a thread (§5.1 title rule, §3.3 restart, §5.1 metadata).
+    /// The head's view of a thread (title rule, restart, metadata).
     pub thread_context: Option<ThreadContextLookup>,
-    /// §5.4: `turn.diff.updated` produces a **placeholder** checkpoint. The turn count is the checkpoint service's to know, so it is resolved
+    /// `turn.diff.updated` produces a **placeholder** checkpoint. The turn count is the checkpoint service's to know, so it is resolved
     /// through this hook; `None` (no git repo, a real checkpoint already exists, the turn is not running) skips the placeholder. A failure is
     /// logged and skips it too.
     pub placeholder_checkpoint: Option<PlaceholderCheckpointHook>,
-    /// §5.1: `auth.status` and `account.rate-limits.updated`, the only two events it is called with, are **not thread facts**: they update the
-    /// provider snapshot (§6.3). Ingestion writes nothing for them and hands them here. A failure is logged.
+    /// `auth.status` and `account.rate-limits.updated`, the only two events it is called with, are **not thread facts**: they update the
+    /// provider snapshot. Ingestion writes nothing for them and hands them here. A failure is logged.
     pub on_account_event: Option<AccountEventHook>,
     pub logger: Option<Rc<dyn IngestionLogger>>,
-    /// The host's registered session-tool names (design 2026-10-14 §1.5): an MCP call naming one is stamped `data.sessionTool`, the provenance
+    /// The host's registered session-tool names: an MCP call naming one is stamped `data.sessionTool`, the provenance
     /// marker slimming and the UI read. `None`: no session tools, nothing stamped.
     pub session_tool_names: Option<Rc<IndexSet<String>>>,
     pub secrets: Option<Rc<dyn IngestionSecrets>>,
@@ -189,7 +189,7 @@ struct SegmentState {
     active_message_id: Option<String>,
 }
 
-/// A turn being REPLAYED from the provider's transcript (E6): the stamp its `turn.started` carried, the first user message it appended and
+/// A turn being REPLAYED from the provider's transcript: the stamp its `turn.started` carried, the first user message it appended and
 /// the turn's answer. Its row is written once, already settled, at its `turn.completed`, so what the row needs is accumulated here.
 #[derive(Default)]
 struct HistoricalTurn {
@@ -200,7 +200,7 @@ struct HistoricalTurn {
     user_texts: HashSet<String>,
 }
 
-/// The accumulated proposal markdown, the turn it belongs to and the subagent that streamed it (§5.1 attribution; the completion may arrive
+/// The accumulated proposal markdown, the turn it belongs to and the subagent that streamed it (attribution; the completion may arrive
 /// without an `agentId`).
 #[derive(Clone)]
 struct PlanEntry {
@@ -230,19 +230,19 @@ struct ThreadData {
     /// turnId → the assistant message ids that reached the log WITH TEXT during that live turn. Unlike `projected` it survives
     /// `finalize_message`: a prompt can close a message before its `item.completed` arrives (OpenCode flushes a text part's closing snapshot
     /// after the tool call that follows it), and the completion's `detail` must not then stand in as if nothing had streamed. Dropped with
-    /// its turn in `finalize_turn` (Q1 #9).
+    /// its turn in `finalize_turn`.
     turn_delivered_message_ids: HashMap<String, HashSet<String>>,
-    /// messageId → the subagent that owns it (§7.6). Every `thread.message-sent` for that message carries it, or the fold files the row
+    /// messageId → the subagent that owns it. Every `thread.message-sent` for that message carries it, or the fold files the row
     /// under the parent and the drill-in shows nothing.
     message_agent: HashMap<String, String>,
     /// Message ids whose text already reached the log, so a completion is owed. Scoped to the live turn: `finalize_message` drops each id
-    /// as it closes it, and `finalize_turn` sweeps whatever a provider left open (Q1 #9).
+    /// as it closes it, and `finalize_turn` sweeps whatever a provider left open.
     projected: HashSet<String>,
     /// messageId → the turn it belongs to.
     message_turn: IndexMap<String, Option<String>>,
     /// messageId → the last reasoning part index seen (Codex splits traces).
     reasoning_part_index: HashMap<String, i64>,
-    /// §7.3 `messageKind`. Codex's `agentMessage` carries a `phase` (`final_answer` vs `commentary`), which the adapter surfaces as the
+    /// `messageKind`. Codex's `agentMessage` carries a `phase` (`final_answer` vs `commentary`), which the adapter surfaces as the
     /// assistant item's `data.phase` (see [`assistant_phase`]), but the message itself is built from `content.delta`, which has none. So the
     /// phase is remembered per provider item id and stamped onto whichever message that item opened.
     assistant_phase_by_item_id: HashMap<String, ThreadMessageKind>,
@@ -261,11 +261,11 @@ struct ThreadData {
 
 /// One thread's state. `data` is borrowed for one statement at a time, never while a hook, the clock, the id source or a buffer runs.
 struct ThreadState {
-    /// Stamped into every event's `metadata.adapterKey` (§5.1).
+    /// Stamped into every event's `metadata.adapterKey`.
     adapter: Option<AgentAdapterId>,
     messages: DeltaBufferSet,
     tool_output: DeltaBufferSet,
-    /// §5.6: plan deltas buffer like assistant and reasoning text. The proposal row is a single stable id carrying the WHOLE markdown so
+    /// Plan deltas buffer like assistant and reasoning text. The proposal row is a single stable id carrying the WHOLE markdown so
     /// far, so this buffer is used only for its 250 ms / 8 KB pacing and its timer: the accumulated text comes from `plans`.
     plan_pacer: DeltaBufferSet,
     data: RefCell<ThreadData>,
@@ -365,7 +365,7 @@ const fn message_role(role: MessageStreamRole) -> ThreadMessageRole {
     }
 }
 
-/// The §7.3 badge fields, resolved once so every `thread.message-sent` (the first delta, a later spill and the completion alike) carries
+/// The badge fields, resolved once so every `thread.message-sent` (the first delta, a later spill and the completion alike) carries
 /// them. `reasoning_kind` is read straight off the message id (the stream key is baked into the base key); `message_kind` comes from the
 /// provider's message phase, remembered per item id.
 fn message_kind_fields(state: &ThreadState, message_id: &str, role: MessageStreamRole) -> (Option<ThreadReasoningKind>, Option<ThreadMessageKind>) {
@@ -486,7 +486,7 @@ fn open_segment(state: &ThreadState, turn_id: &str, role: MessageStreamRole, age
     Some((segment.base_key, segment.active_message_id?))
 }
 
-/// Accumulate a proposal delta and report whether §5.6's pacing says it is time to publish. The row is replace-by-id, so what gets published
+/// Accumulate a proposal delta and report whether the pacing says it is time to publish. The row is replace-by-id, so what gets published
 /// is the whole accumulation: the pacer only decides *when*.
 fn append_plan(state: &ThreadState, plan_id: &str, delta: &str, created_at: &str, turn_id: Option<&str>, agent_id: Option<&str>) -> bool {
     {
@@ -681,14 +681,14 @@ impl HostIngestion {
         self.emit_activity(state, thread_id, None, activity);
     }
 
-    /// Ship the outbox, running the §5.6 coalescer over it: `tool.updated` rows queue for 50 ms (512 max) so a burst of `item.updated`
+    /// Ship the outbox, running the coalescer over it: `tool.updated` rows queue for 50 ms (512 max) so a burst of `item.updated`
     /// frames for one call becomes one row; any other event closes the window immediately, which is what preserves ordering.
     fn commit(&self, thread_id: &str, state: &Rc<ThreadState>, final_: bool) -> Promise<()> {
         let mut outbox = std::mem::take(&mut state.data().outbox);
         if outbox.is_empty() && !final_ {
             return state.chain();
         }
-        // Streamed text is masked here, joined, not chunk by chunk at `ingest` (design 2026-10-14 §5 "Secrets"): a value split across deltas
+        // Streamed text is masked here, joined, not chunk by chunk at `ingest`: a value split across deltas
         // or flushes.
         if let Some(secrets) = &self.options.secrets {
             outbox = secrets.mask_outgoing(thread_id, outbox, &|| self.ids.event_id(), final_);
@@ -744,7 +744,7 @@ impl HostIngestion {
             previous.await;
             if let Err(error) = sink(&thread_id, events).await {
                 // The sink is the store. A failed append must not take the host down; the thread's own error surfacing is the
-                // orchestration's (§5.1 "a thread directory that fails to parse marks that thread error").
+                // orchestration's.
                 if let Some(logger) = logger {
                     logger.warn("agent-chat/ingestion: sink failed", Some((&error).into()));
                 }
@@ -767,7 +767,7 @@ impl HostIngestion {
     }
 
     /// Close the open segment: deliver whatever is buffered, then write the completion. A completion with empty text keeps the accumulated
-    /// body (§5.1), which is exactly what a finalise after a flush needs.
+    /// body, which is exactly what a finalise after a flush needs.
     fn finalize_segment(&self, thread_id: &str, state: &ThreadState, turn_id: &str, role: MessageStreamRole, input: Close<'_>, agent_id: Option<&str>) {
         self.finalize_segment_key(thread_id, state, &segment_key(turn_id, role, agent_id), turn_id, input);
     }
@@ -864,7 +864,7 @@ impl HostIngestion {
             }
         }
         self.finalize_plans_for_turn(thread_id, state, turn_id, input.cause);
-        // Nothing keyed on this turn can still be written to, so the dedupe and phase bookkeeping for it goes with it (Q1 #9).
+        // Nothing keyed on this turn can still be written to, so the dedupe and phase bookkeeping for it goes with it.
         let left: Vec<String> = {
             let data = state.data();
             data.message_turn.iter().filter(|(_, turn)| turn.as_deref() == Some(turn_id)).map(|(message_id, _)| message_id.clone()).collect()
@@ -875,7 +875,7 @@ impl HostIngestion {
         state.data().turn_delivered_message_ids.remove(turn_id);
     }
 
-    // The proposal buffer (§5.1 `plan_text` / `turn.proposed.*`)
+    // The proposal buffer (`plan_text` / `turn.proposed.*`)
 
     /// Accumulate a proposal delta, and publish the row when the pacing says so.
     fn handle_plan_delta(&self, thread_id: &str, state: &ThreadState, event: &RuntimeEvent, delta: &str) {
@@ -895,8 +895,8 @@ impl HostIngestion {
 
     fn emit_plan_row(&self, thread_id: &str, state: &ThreadState, plan_id: &str, entry: PlanEntry, activity_kind: &str, cause: Option<&RuntimeEvent>) {
         let PlanEntry { text, created_at, turn_id, agent_id } = entry;
-        // §5.1: a catch-all row carries that event's payload and its `turnId`/`agentId`. A proposal streamed inside a subagent keeps its
-        // attribution, so it can be tied to a §7.6 roster row (R5 #8). The buffer remembers the agent, because the completion may arrive
+        // A catch-all row carries that event's payload and its `turnId`/`agentId`. A proposal streamed inside a subagent keeps its
+        // attribution, so it can be tied to a roster row. The buffer remembers the agent, because the completion may arrive
         // without one.
         let agent_id = cause.and_then(|cause| cause.agent_id.clone()).or(agent_id);
         // One stable id per proposal, so a streaming card is replaced rather than appended to: the same "latest state" treatment
@@ -932,7 +932,7 @@ impl HostIngestion {
         let Some(text) = streamed.or(fallback_markdown).filter(|text| has_renderable_text(Some(text))).map(str::to_owned) else {
             return;
         };
-        // The completion often arrives without an agentId; the buffer is what remembers which subagent streamed the proposal (R5 #8).
+        // The completion often arrives without an agentId; the buffer is what remembers which subagent streamed the proposal.
         let (created_at, entry_turn_id, agent_id) = match entry {
             Some(entry) => (entry.created_at, entry.turn_id, entry.agent_id),
             None => (self.clock.now_iso(), None, None),
@@ -956,7 +956,7 @@ impl HostIngestion {
         let event_turn_id = event.turn_id.as_deref();
         let close = Close::new(Some(event), now);
 
-        // History is replayed through the same translator, but it is NOT live: it rebuilds the timeline and touches nothing else (E6).
+        // History is replayed through the same translator, but it is NOT live: it rebuilds the timeline and touches nothing else.
         if is_historical_runtime_event(event) {
             self.translate_historical(thread_id, state, event, now, event_turn_id);
             return;
@@ -967,9 +967,9 @@ impl HostIngestion {
             self.handle_content_delta(thread_id, state, event, payload, now, event_turn_id);
         }
 
-        // --- mandatory flush points (§5.6) ---
-        // A `request.opened` and a BLOCKING `user-input.requested` flush and finalise the buffered assistant and reasoning text for that turn
-        // BEFORE the request activity is appended, or the approval banner appears above text the agent had already produced.
+        // --- mandatory flush points --- A `request.opened` and a BLOCKING `user-input.requested` flush
+        // and finalise the buffered assistant and reasoning text for that turn BEFORE the request
+        // activity is appended, or the approval banner appears above text the agent had already produced.
         let pauses = match &event.body {
             RuntimeEventBody::RequestOpened(_) => true,
             RuntimeEventBody::UserInputRequested(payload) => payload.response_mode != Some(RuntimeUserInputResponseMode::Message),
@@ -1005,7 +1005,7 @@ impl HostIngestion {
             }
         }
 
-        // --- the provider's assistant-message phase (§7.3 `messageKind`) ---
+        // --- the provider's assistant-message phase (`messageKind`) ---
         if let (Some(item), Some(item_id)) = (event.as_item_lifecycle(), event.item_id.as_deref())
             && item.payload.item_type == CanonicalItemType::AssistantMessage
             && let Some(phase) = assistant_phase(item.payload).phase
@@ -1016,7 +1016,7 @@ impl HostIngestion {
         if let RuntimeEventBody::ItemCompleted(payload) = &event.body {
             // --- an item's completion ends its tool-output buffer ---
             if let Some(item_id) = event.item_id.as_deref() {
-                // Q1-9: `output_meta` is keyed by item, so a completed item's entry is dead. Drained first: `emit_tool_output` reads the meta,
+                // `output_meta` is keyed by item, so a completed item's entry is dead. Drained first: `emit_tool_output` reads the meta,
                 // so dropping it before the final spill would silently discard the last chunk of a command's output.
                 let key = tool_output_buffer_key(thread_id, item_id);
                 self.flush_tool_output(thread_id, state, key.clone(), now);
@@ -1024,7 +1024,7 @@ impl HostIngestion {
             }
 
             // A LIVE `user_message` item is the provider echoing back the prompt the `/turn` command already appended (Codex does this), so it
-            // is never a row: only the replayed one is (E6).
+            // is never a row: only the replayed one is.
 
             // --- item completions that close a message ---
             match (payload.item_type, event_turn_id) {
@@ -1072,12 +1072,12 @@ impl HostIngestion {
             }
         }
 
-        // --- placeholder checkpoint (§5.4) ---
+        // --- placeholder checkpoint ---
         if let (RuntimeEventBody::TurnDiffUpdated(_), Some(turn_id)) = (&event.body, event_turn_id) {
             self.handle_provider_diff(thread_id, state, event, now, turn_id);
         }
 
-        // --- background liveness (§3.1) ---
+        // --- background liveness ---
         let described = match &event.body {
             RuntimeEventBody::TaskStarted(payload) => Some((&payload.task_id, payload.description.as_deref())),
             RuntimeEventBody::TaskProgress(payload) => Some((&payload.task_id, Some(payload.description.as_str()))),
@@ -1104,14 +1104,14 @@ impl HostIngestion {
         }
 
         // --- activities ---
-        // Q1-9: the remembered description exists to title exactly this event, so its life ends here.
+        // the remembered description exists to title exactly this event, so its life ends here.
         let task_title = match &event.body {
             RuntimeEventBody::TaskCompleted(payload) => state.data().task_titles.remove(&payload.task_id),
             _ => None,
         };
         self.emit_event_activities(thread_id, state, event, task_title.as_deref());
 
-        // Segment state and buffered text die with the session (§5.1).
+        // Segment state and buffered text die with the session.
         if session_exited {
             clear_thread_state(state);
         }
@@ -1120,10 +1120,10 @@ impl HostIngestion {
     fn handle_session_lifecycle(&self, thread_id: &str, state: &ThreadState, event: &RuntimeEvent, now: &str, event_turn_id: Option<&str>) {
         // Ingestion's own memory is authoritative once it has seen the thread: the head is written *from* these events, so re-reading it per
         // event would race a not-yet-applied `turn.started` and map the next `session.started` to `ready` instead of `running`. The head is
-        // the SEED only: `state_for` takes it when the thread is first touched, which is exactly the §3.3 post-restart case.
+        // the SEED only: `state_for` takes it when the thread is first touched, which is exactly the post-restart case.
         let previous = state.data().session.clone();
         let next = next_session_state(NextSessionStateInput { event, previous: &previous });
-        // The provider's per-turn numbers ride the event that settles the turn (E10): `turn.completed` is the only frame that carries them,
+        // The provider's per-turn numbers ride the event that settles the turn: `turn.completed` is the only frame that carries them,
         // and the fold settles from session status, so anywhere else they would arrive after the turn had already closed.
         let (token_usage, total_cost_usd) = match &event.body {
             RuntimeEventBody::TurnCompleted(payload) => (payload.token_usage.clone(), payload.total_cost_usd),
@@ -1144,7 +1144,7 @@ impl HostIngestion {
         self.emit(state, thread_id, Some(event), now, ThreadSessionSetPayload { session, turn, origin: rt::Origin::new() });
     }
 
-    /// Rebuild the timeline of a thread whose provider replays nothing onto its message stream (§4.5): every event here describes something
+    /// Rebuild the timeline of a thread whose provider replays nothing onto its message stream: every event here describes something
     /// that already happened.
     ///
     /// What it deliberately does NOT do, because a replayed row must never look live: no `thread.session-set` (the live session is
@@ -1267,7 +1267,7 @@ impl HostIngestion {
 
     /// The activity rows of one event, live or replayed.
     ///
-    /// §5.6: a `tool.updated` row is persisted **already slimmed**. Every other row keeps its full payload on disk and is slimmed on the way
+    /// A `tool.updated` row is persisted **already slimmed**. Every other row keeps its full payload on disk and is slimmed on the way
     /// to the wire.
     fn emit_event_activities(&self, thread_id: &str, state: &ThreadState, event: &RuntimeEvent, task_title: Option<&str>) {
         let options = RuntimeEventToActivitiesOptions { task_title, session_tool_names: self.options.session_tool_names.as_deref() };
@@ -1302,7 +1302,7 @@ impl HostIngestion {
                 let base_key = reasoning_segment_base_key_from_event(event, stream_kind);
                 // Every SEGMENTED close path for a thinking block is keyed by turn, but grok really does emit reasoning before `turn.started`,
                 // so a turnless delta is buffered under its own event-derived id, exactly as turnless assistant text is. It closes from
-                // `flush_thread_state`, which walks `message_turn` rather than the segment map (R5 #7).
+                // `flush_thread_state`, which walks `message_turn` rather than the segment map.
                 let message_id = match event_turn_id {
                     None => segment_message_id(&base_key, 0, MessageStreamRole::Reasoning),
                     Some(turn_id) => match open_segment(state, turn_id, MessageStreamRole::Reasoning, owner) {
@@ -1357,8 +1357,8 @@ impl HostIngestion {
                 let Some(item_id) = &event.item_id else {
                     return;
                 };
-                // §5.6: keyed by ITEM ID, so one item that emits both a command-output and a file-change-output stream shares one 250 ms / 8 KB
-                // buffer and one row rather than two interleaved ones (R5 #9).
+                // Keyed by ITEM ID, so one item that emits both a command-output and a file-change-output stream shares one 250 ms / 8 KB
+                // buffer and one row rather than two interleaved ones.
                 let key = tool_output_buffer_key(thread_id, item_id);
                 let meta = OutputMeta {
                     tool_use_id: item_id.clone(),
@@ -1519,7 +1519,7 @@ impl HostIngestion {
             files: Vec::new(),
             // The turn's REAL anchor, or null, never a synthesised one. The `itemId` on a `turn.diff.updated` frame names the diff item, not an
             // assistant message, and the fold's `payload.assistantMessageId ?? turn.assistantMessageId` would make that phantom permanent.
-            // Null lets the fold keep what it stamped from the real assistant message (R5 #3).
+            // Null lets the fold keep what it stamped from the real assistant message.
             assistant_message_id: active_segment_id(state, turn_id, MessageStreamRole::Assistant, None),
             completed_at: now.to_owned(),
             origin: rt::Origin::new(),
@@ -1573,7 +1573,7 @@ fn finished(chain: Promise<()>) -> Promise<Result<()>> {
 }
 
 impl Ingestion for HostIngestion {
-    /// TS also turns a throw of the translation into a `runtime.warning` row (§10). Nothing here can fail: a frame of the wrong shape has no
+    /// TS also turns a throw of the translation into a `runtime.warning` row. Nothing here can fail: a frame of the wrong shape has no
     /// [`RuntimeEvent`], and every hook's failure is caught where it is called.
     fn ingest(&self, event: Rc<RuntimeEvent>) -> Promise<Result<()>> {
         // First, before a warning could quote it: a secret never goes further.

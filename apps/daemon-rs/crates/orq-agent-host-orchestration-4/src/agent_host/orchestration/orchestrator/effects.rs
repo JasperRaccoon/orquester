@@ -56,7 +56,7 @@ impl Core {
                 !state.pending.approvals.is_empty()
                     || state.pending.user_inputs.iter().any(|question| question.response_mode != Some(UserInputResponseMode::Message))
             })),
-            // goals §5.2, for every adapter: an active goal can be silent far past a turn's idle window (Grok's verifiers), so the window is the
+            // For every adapter: an active goal can be silent far past a turn's idle window (Grok's verifiers), so the window is the
             // goal's.
             is_goal_active: Some(Rc::new(move || {
                 goals.upgrade().is_some_and(|runtime| {
@@ -106,7 +106,7 @@ impl Core {
         self.persist_session(runtime, session, PersistSessionOptions::default()).await
     }
 
-    /// Run `task` on the thread's effect queue, counted in flight (P2.3 R19). Dropped for a runtime this host no longer serves; a failure is logged.
+    /// Run `task` on the thread's effect queue, counted in flight. Dropped for a runtime this host no longer serves; a failure is logged.
     pub(crate) fn run_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, task: EffectTask) -> Promise<()> {
         let run = {
             let (core, runtime) = (self.clone(), runtime.clone());
@@ -130,11 +130,11 @@ impl Core {
                 core.logger.error(&format!("agent-host: effect failed for {thread_id}"), Some((&error).into()));
             }
         });
-        // Counted in flight (host updates P2.3 R19): a retiring host never releases a thread under it.
+        // Counted in flight (host updates): a retiring host never releases a thread under it.
         self.ownership.track(&runtime.id, settled)
     }
 
-    /// Host updates (P2.5 I1, I4): this runtime is the one this host serves the thread with: still published, the thread owned. Every provider start
+    /// Host updates: this runtime is the one this host serves the thread with: still published, the thread owned. Every provider start
     /// checks it, so no stale runtime can ever start a CLI beside the one another host resumed.
     pub(crate) fn serves_runtime(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> bool {
         self.runtime(&runtime.id).is_some_and(|served| Rc::ptr_eq(&served, runtime)) && !self.ownership.is_foreign(&runtime.id)
@@ -203,8 +203,8 @@ impl Core {
     pub(crate) async fn send_turn_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, turn: QueuedTurn) -> Result<()> {
         let Some(head) = self.head_of(runtime) else { return Ok(()) };
         // Every path that sends (a direct turn, a steer, a turn queued behind a compaction, a message-mode answer) lands here, so this is where each
-        // attachment is resolved and held to §6.3's bounds against the file the host STAT'd. A refusal is a timeline row, and nothing is captured,
-        // started or sent for it.
+        // attachment is resolved and held to its bounds, checked against the file the host
+        // STAT'd. A refusal is a timeline row, and nothing is captured, started or sent for it.
         let attachments = match self.resolve_turn_attachments(&runtime.id, &turn.attachments).await {
             Ok(attachments) => attachments,
             Err(error) => {
@@ -218,13 +218,13 @@ impl Core {
                 return self.append_activity(runtime, rejected).await;
             }
         };
-        // The pre-turn baseline, BEFORE the session is ensured and before the provider is asked (§5.4; T3 captures it from the domain turn-start for the
+        // The pre-turn baseline, BEFORE the session is ensured and before the provider is asked (T3 captures it from the domain turn-start for the
         // same reason). Waiting on `turn.started` would fold everything the agent writes in the meantime, and anything a provider writes on session
         // start, into the baseline, and the turn's numstat would under-report it.
         let baseline = BaselineInput { turn_id: None, turn_count: Some(self.dispatch_baseline_turn_count(runtime)) };
         self.capture_baseline(runtime, baseline).await;
         // A new turn, not a steer into a running one, means the thread moved on from any turn a `/stop` marked: the marker goes before the session is
-        // ensured, so a crash while it starts can never continue the old turn in this one's place (§3.3).
+        // ensured, so a crash while it starts can never continue the old turn in this one's place.
         if self.current_session(runtime).active_turn_id.is_none() {
             self.drop_continuation_marker(runtime).await;
             self.drop_crash_resume(runtime).await;
@@ -234,7 +234,7 @@ impl Core {
         }
 
         let adapter = self.adapter_for(head.adapter)?;
-        // Spec 2026-10-14 §6: a transcript-handoff fork hands the provider the parent's conversation with its first ordinary message, on the wire only:
+        // A transcript-handoff fork hands the provider the parent's conversation with its first ordinary message, on the wire only:
         // the timeline's message is what the user typed.
         let handoff = self.pending_fork_handoff(runtime, &head).await?;
         let input = handoff.and_then(|handoff| with_fork_handoff(&turn.input, &handoff));
@@ -275,7 +275,7 @@ impl Core {
         let sending = adapter.send_turn(SendTurnInput {
             thread_id: runtime.id.clone(),
             input: handed.unwrap_or(turn.input),
-            // Each carries the STAT'd size; the adapter names in an `Attached files:` block whatever it does not ingest natively (§4.1).
+            // Each carries the STAT'd size; the adapter names in an `Attached files:` block whatever it does not ingest natively.
             attachments,
             model_selection: turn.model_selection,
             interaction_mode: turn.interaction_mode,
@@ -294,7 +294,7 @@ impl Core {
                 bound.session.resume_cursor.clone_from(&result.resume_cursor);
             }
         }
-        // §4.1 "Cursor per turn": persisted every time, not only when it changed, into the binding first, because that is the copy a restart
+        // Persisted every time, not only when it changed, into the binding first, because that is the copy a restart
         // reads.
         let patch = ProviderSessionBindingPatch {
             status: Some(ProviderSessionStatus::Running),
@@ -367,7 +367,7 @@ impl Core {
             ..Default::default()
         };
         self.append_activity(runtime, failed).await?;
-        // A queued message is never silently dropped and never sent into a conversation that was not compacted (§3.4).
+        // A queued message is never silently dropped and never sent into a conversation that was not compacted.
         self.cancel_queued_turns(runtime, COMPACTION_FAILED_MESSAGE).await
     }
 
@@ -378,11 +378,11 @@ impl Core {
         command: HostGoalCommand,
         goal_options: GoalCommandOptions,
     ) -> Result<()> {
-        // goals §5.1: the session is ensured first, exactly as a turn ensures it: after a host restart or a crash the thread has no live provider until
+        // The session is ensured first, exactly as a turn ensures it: after a host restart or a crash the thread has no live provider until
         // something starts one. The result is at most one row, never an HTTP error and never the session's error state: the command was already recorded,
         // and a refused goal command leaves the conversation usable. The goal ITSELF moves only through the adapter's `thread.goal.updated` events.
         let Some(head) = self.head_of(runtime) else { return Ok(()) };
-        // Goals §5.7, the user wins: their own goal command takes a deploy's hold back, resuming nothing: the command below then does exactly what it says
+        // The user wins: their own goal command takes a deploy's hold back, resuming nothing: the command below then does exactly what it says
         // (a `/goal resume` sets the goal going again, and the drain waits for it as it did before holds existed). Except `status`, which acts on
         // nothing: a read must not cancel the resume the hold's row promised.
         if command != HostGoalCommand::Status && self.release_goal_hold_for_user(runtime) {
@@ -398,7 +398,7 @@ impl Core {
             let result = adapter.goal_command(&runtime.id, command, goal_options).await?;
             let worded = !result.summary.is_empty();
             if resuming && !worded {
-                // Goals §5.7: the provider's own `active` update trails this answer, and until it lands the fold still reads `paused`: the same moment
+                // The provider's own `active` update trails this answer, and until it lands the fold still reads `paused`: the same moment
                 // a host resume leaves (`goal_just_resumed`): no "finished", and a Stop then still pauses the goal.
                 runtime.goal_resumed_at.set(Some(self.now_ms()));
             }
@@ -425,21 +425,21 @@ impl Core {
         self.append_activity(runtime, failed).await
     }
 
-    /// Goals §5.6: pause a goal the provider would continue after the Stop.
+    /// Pause a goal the provider would continue after the Stop.
     pub(crate) async fn pause_continuing_goal(
         self: &Rc<Self>,
         runtime: &Rc<ThreadRuntime>,
         adapter: &Rc<dyn AgentAdapter>,
         resume_in_flight: bool,
     ) -> Result<()> {
-        // Goals §5.5, §6.2.4: FIRST, before any open card is cancelled. On Codex a `cancel` ends the turn by itself, and a goal still active starts the
+        // FIRST, before any open card is cancelled. On Codex a `cancel` ends the turn by itself, and a goal still active starts the
         // next turn at once, before the adapter's own pause-then-interrupt inside `interrupt_turn` gets to run. The adapter skips its own pause only once
         // this pause's notification has reached it; when the notification trails the reply it pauses a second time: harmless, the goal is already paused.
         //
         // A courtesy in front of the interrupt, never a gate on it: bounded, and a failure or a timeout is logged and the Stop goes on. No row either way:
         // the user asked to stop, and the goal's own update tells the timeline it is paused.
         //
-        // `resume_in_flight` (goals §5.7): the goal was set going again a moment ago (`goal_just_resumed`) and the fold, still reading `paused`, has not
+        // `resume_in_flight`: the goal was set going again a moment ago (`goal_just_resumed`) and the fold, still reading `paused`, has not
         // heard of it yet: it is paused all the same, or the provider starts its next turn as soon as its own update lands.
         if !adapter.methods().goal_command || (!resume_in_flight && !self.goal_pause_applies(runtime, adapter)) {
             return Ok(());
@@ -475,7 +475,7 @@ impl Core {
         adapter: &Rc<dyn AgentAdapter>,
         turn_id: Option<&str>,
     ) -> Result<()> {
-        // Cards first, then the provider (§4.1); a refusal is a row, never an HTTP error.
+        // Cards first, then the provider; a refusal is a row, never an HTTP error.
         self.settle_pending_requests(runtime).await?;
         if let Some(interrupted) = &self.options.on_turn_interrupt {
             interrupted(&runtime.id);
@@ -500,7 +500,7 @@ impl Core {
         turn_id: Option<&str>,
         resume_in_flight: bool,
     ) -> Result<()> {
-        // Goals §5.5. The goal is paused first, then the turn to stop is read AGAIN: the provider may have ended the Stop's turn and started its next goal
+        // The goal is paused first, then the turn to stop is read AGAIN: the provider may have ended the Stop's turn and started its next goal
         // turn before the Stop, or while the pause was being asked:
         // - no turn named, or the named turn still running: it is interrupted, as any Stop interrupts;
         // - the named turn is over: the staleness guard's case. The turn running now is interrupted when the provider started it by itself (no user
@@ -522,17 +522,17 @@ impl Core {
 
     /// `/interrupt`: settle, then interrupt. `housekeeping`: a stop that is not the user's own (`cascade: false`).
     pub(crate) async fn interrupt_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, turn_id: Option<String>, housekeeping: bool) -> Result<()> {
-        // Goals §5.7: a goal set going again a moment ago (a held goal this host released, or the user's own `/goal resume`) reads `paused` until the
+        // A goal set going again a moment ago (a held goal this host released, or the user's own `/goal resume`) reads `paused` until the
         // provider's own update lands, and a Stop in that moment must pause it all the same. Read before the release below forgets the resume.
         let resume_in_flight =
             self.head_of(runtime).is_some_and(|head| self.goal_just_resumed(runtime, &head, self.adapter(head.adapter).as_ref()));
-        // Goals §5.7, the user wins: a Stop takes a deploy's hold back and resumes nothing. The held goal is paused already (`goal_pause_applies` reads
+        // The user wins: a Stop takes a deploy's hold back and resumes nothing. The held goal is paused already (`goal_pause_applies` reads
         // false below), so what follows is an ordinary interrupt of whatever runs.
         if self.release_goal_hold_for_user(runtime) {
             self.save_head_now(runtime).await;
         }
         self.cancel_queued_turns(runtime, "Context compaction was interrupted. Send this message again to continue.").await?;
-        // Host updates R6: a continuation waiting to retry its start runs nothing to interrupt: the Stop takes it back instead.
+        // Host updates: a continuation waiting to retry its start runs nothing to interrupt: the Stop takes it back instead.
         if self.cancel_waiting_continuation(runtime).await? {
             return Ok(());
         }
@@ -547,7 +547,7 @@ impl Core {
         {
             return self.stop_continuing_goal(runtime, adapter, turn_id, resume_in_flight).await;
         }
-        // Interrupt is turn-scoped (§4.1): a Stop the client aimed at a turn that is no longer the active one must not kill the next turn. Enforced here so
+        // Interrupt is turn-scoped: a Stop the client aimed at a turn that is no longer the active one must not kill the next turn. Enforced here so
         // no adapter can forget it.
         if turn_id.is_some() && session.active_turn_id.is_some() && session.active_turn_id.as_deref() != turn_id {
             self.logger.debug(
@@ -562,7 +562,7 @@ impl Core {
             if housekeeping {
                 return Ok(());
             }
-            // Against a thread with no bound session, or one already stopped, the host appends an activity rather than answering an HTTP error (§6.2).
+            // Against a thread with no bound session, or one already stopped, the host appends an activity rather than answering an HTTP error.
             return self.append_activity(runtime, interrupt_failed(NO_BOUND_SESSION.to_owned(), turn_id)).await;
         };
         self.interrupt_turn_now(runtime, &adapter, turn_id).await
@@ -613,7 +613,7 @@ impl Core {
         let Some(adapter) = adapter else {
             return self.append_activity(runtime, failed(NO_BOUND_SESSION.to_owned())).await;
         };
-        // §6.2: attachments are folded into the answer by the host, so the adapter interface stays free of a second attachment channel: as the
+        // Attachments are folded into the answer by the host, so the adapter interface stays free of a second attachment channel: as the
         // `Attached file: <name> (<absolute path>)` lines a message-mode echo prints, after the answer. `decide` refused any file that did not resolve;
         // "(not available)" covers one that vanished since, rather than a bare name the agent cannot tell from prose.
         let mut folded = answers;
@@ -648,7 +648,7 @@ impl Core {
 
     /// The refs with their stored name, type and size; refuses one that does not resolve, and a turn over the byte limits.
     pub(crate) async fn resolve_turn_attachments(self: &Rc<Self>, thread_id: &str, refs: &[AttachmentRef]) -> Result<Vec<AttachmentRef>> {
-        // §6.3: "the bounds are checked against the file the host stat'd, not against what the client claimed". The upload hop checks the stat against the
+        // "the bounds are checked against the file the host stat'd, not against what the client claimed". The upload hop checks the stat against the
         // *declared* mime and the command hop checks the *declared* size, so neither alone closes the gap: this is the one place both are known. The
         // STAT'd size stamped here is what the adapter judges native ingestion on (OpenCode's 20 MiB file-part cap).
         let mut resolved = Vec::with_capacity(refs.len());
@@ -674,7 +674,7 @@ impl Core {
 
     /// The highest checkpoint's turn count; 0 without one.
     pub(crate) fn max_checkpoint_turn_count(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> i64 {
-        // NOT the thread's turn count: turns count by ORDER (§5.5, `started_turns`), and the checkpoint list is sparse wherever git was absent, a capture
+        // NOT the thread's turn count: turns count by ORDER (`started_turns`), and the checkpoint list is sparse wherever git was absent, a capture
         // failed or history was resumed. Only the diff route's range check and the placeholder's no-ordinal fallback still read it.
         runtime.state.borrow().checkpoints.iter().map(|checkpoint| checkpoint.checkpoint_turn_count).fold(0, i64::max)
     }
@@ -708,11 +708,11 @@ impl Core {
         Ok(())
     }
 
-    /// [`Self::revert_effect`]'s steps, cut by turn ORDER (§5.5). `target_turn_count` is the number of started turns kept; the rest are named to the
+    /// [`Self::revert_effect`]'s steps, cut by turn ORDER. `target_turn_count` is the number of started turns kept; the rest are named to the
     /// adapter by id ([`RollbackTarget`]), and their checkpoints are pruned by their own counts as well as by `> target`: a thread checkpointed before
     /// the counts followed the turns can hold a dropped turn's ref far below the target.
     async fn revert_to(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: &ThreadHead, target_turn_count: i64) -> Result<()> {
-        // §5.5 step 2, before anything on disk, in the ref store or in the provider is touched.
+        // Before anything on disk, in the ref store or in the provider is touched.
         self.checkpoints.assert_rollback_supported(head.adapter)?;
         let turns = runtime.state.borrow().turns.clone();
         let mut retained_turn_ids: Vec<String> = started_turns(&turns).iter().map(|turn| turn.turn_id.to_owned()).collect();
@@ -746,11 +746,11 @@ impl Core {
         Ok(())
     }
 
-    /// `/revert` (§5.5): the provider first, then `thread.reverted`, then the refs above the target.
+    /// `/revert`: the provider first, then `thread.reverted`, then the refs above the target.
     pub(crate) async fn revert_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, target_turn_count: i64) -> Result<()> {
         let Some(head) = self.head_of(runtime) else { return Ok(()) };
         let Err(error) = self.revert_to(runtime, &head, target_turn_count).await else { return Ok(()) };
-        // Any failure is appended as an activity with tone `error`, not raised as a modal (§5.5 step 6).
+        // Any failure is appended as an activity with tone `error`, not raised as a modal.
         let mut payload = Map::new();
         payload.insert("turnCount".to_owned(), target_turn_count.into());
         let failed = ActivityInput {

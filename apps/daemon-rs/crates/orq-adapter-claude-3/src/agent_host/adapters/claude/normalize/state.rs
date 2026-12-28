@@ -70,7 +70,7 @@ pub(super) struct TaskAgentState {
     pub surfaced: bool,
     /// True when this adapter DECIDED not to surface the task: a foreground `local_bash` (already the blocking tool call's own row), or an
     /// `ambient`/`skip_transcript` housekeeping task. Distinct from "not surfaced yet": a task first seen on `background_tasks_changed` is
-    /// neither, so an orphan notification for it still reaches the roster (§4.5).
+    /// neither, so an orphan notification for it still reaches the roster.
     pub suppressed: bool,
     /// Set while this shell's `command_execution` item is open.
     pub shell_item_open: bool,
@@ -128,7 +128,7 @@ pub(super) struct StepListEntry {
 pub(super) struct RateLimitState {
     pub rejected_types: IndexSet<String>,
     /// The reset time each rejected window named (ISO), keyed like `rejected_types`: a failed result's usage-limit error carries the latest
-    /// of the windows still rejected (workflows §5.4).
+    /// of the windows still rejected.
     pub rejected_resets: IndexMap<String, String>,
     pub announced_keys: IndexSet<String>,
 }

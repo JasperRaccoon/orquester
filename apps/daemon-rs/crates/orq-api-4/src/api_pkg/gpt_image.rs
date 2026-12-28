@@ -1,14 +1,14 @@
 //! Port of packages/api/src/gpt-image.ts
 //!
-//! "GPT Image" (docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md): agents generate and edit images with GPT Image on a
-//! ChatGPT plan behind a connected Codex account. The plugin id is declared here with its contracts, like `devices`.
+//! "GPT Image": agents generate and edit images with GPT Image on a ChatGPT plan behind a connected Codex account. The plugin id
+//! is declared here with its contracts, like `devices`.
 
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 pub const GPT_IMAGE_PLUGIN_ID: &str = "gpt-image";
 
-/// Where a generated image goes besides the chat (spec §7.2).
+/// Where a generated image goes besides the chat.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum GptImageSaveTo {
@@ -17,11 +17,11 @@ pub enum GptImageSaveTo {
     Project { folder: String },
 }
 
-/// The plugin's stored settings (spec §8), kept in its `settings` in plugins.json. `Default` is [`GPT_IMAGE_DEFAULT_SETTINGS`].
+/// The plugin's stored settings, kept in its `settings` in plugins.json. `Default` is [`GPT_IMAGE_DEFAULT_SETTINGS`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GptImageSettings {
-    /// `"auto"`, or one Codex account's id (spec §5).
+    /// `"auto"`, or one Codex account's id.
     pub account: String,
     pub save_to: GptImageSaveTo,
 }
@@ -37,7 +37,7 @@ pub const GPT_IMAGE_DEFAULT_PROJECT_FOLDER: &str = "assets/generated";
 pub static GPT_IMAGE_DEFAULT_SETTINGS: LazyLock<GptImageSettings> = LazyLock::new(GptImageSettings::default);
 
 rt::string_enum! {
-    /// Why a Codex account cannot make images now (spec §5).
+    /// Why a Codex account cannot make images now.
     pub enum GptImageAccountBlock { NeedsReauth = "needs-reauth", FreePlan = "free-plan" }
 }
 

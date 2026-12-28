@@ -1,16 +1,16 @@
 //! Port of apps/daemon/src/workflows/daemon-wiring.ts
 //!
-//! Automated workflows: the whole runtime as the daemon wires it (spec §2 "Wiring in startDaemon"): the engine runtime (factory.rs) with the
+//! Automated workflows: the whole runtime as the daemon wires it: the engine runtime (factory.rs) with the
 //! agent executor and the account preview, the schedule trigger and the git poller on top of the engine (a `TriggerHost`), and the ONE summary
 //! builder every `workflow.upserted` and the list route share. The end-to-end tests call it with the same stores on a temp appdir.
 //!
 //! Order (the invariants the daemon relies on):
 //!   1. [`create_workflow_daemon`] right after the stores load: nothing runs yet.
 //!   2. [`WorkflowDaemon::start`] after `agent_chat.init()` and once the unix app exists: the engine gets the daemon's own client, resumes every
-//!      unfinished run (§5.8), starts its queue and sweepers, then the scheduler (boot catch-up, §6.1) and the poller (first polls spread over
-//!      10 s, §6.2).
+//!      unfinished run, starts its queue and sweepers, then the scheduler (boot catch-up) and the poller (first polls spread over
+//!      10 s).
 //!   3. [`WorkflowDaemon::stop`] FIRST on shutdown: triggers, then the engine (which persists and kills nothing: the sandbox children are
-//!      detached and survive, §5.8); the stores flush after it.
+//!      detached and survive); the stores flush after it.
 //!
 //! The summary is built here and never delegates to `engine.summarize`: the routes' `summarize_workflow` delegates TO the engine, which calls
 //! this builder; a builder that called back would recurse (the engine refuses the loop and fails).
@@ -102,7 +102,7 @@ pub struct WorkflowDaemonDeps {
     pub fs_root: Rc<dyn Fn() -> String>,
     /// `<appdir>/tmp`: the sandbox attempts' TMPDIR.
     pub appdir_tmp: Option<String>,
-    /// boxes: the box registry/hub for box projects' blocks (Ephemeral AI VMs spec §8.8). Absent = host only.
+    /// boxes: the box registry/hub for box projects' blocks. Absent = host only.
     pub box_sandbox: Option<BoxSandboxDeps>,
     /// `None` disables pushes.
     pub push: Option<Rc<dyn WorkflowPushSender>>,

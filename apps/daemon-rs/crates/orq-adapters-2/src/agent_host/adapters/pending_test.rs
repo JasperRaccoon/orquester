@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/pending.test.ts
 //!
-//! The PENDING snapshot each adapter seeds (spec §3.2 layer one).
+//! The PENDING snapshot each adapter seeds (layer one).
 //!
 //! *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73` (`initialSnapshot`), `apps/server/src/provider/Layers/ClaudeProvider.ts:595-640`
 //! (`makePendingClaudeProvider`).*

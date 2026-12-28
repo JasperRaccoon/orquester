@@ -1,4 +1,4 @@
-// `git ls-remote --symref` output, parsed (spec §6.2: branches and tags are polled with
+// `git ls-remote --symref` output, parsed (branches and tags are polled with
 // ls-remote — any provider, no REST quota).
 
 /** A remote's branches and tags as `git ls-remote` reports them. */

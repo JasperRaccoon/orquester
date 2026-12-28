@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/github/oidc.ts
 //!
-//! GitHub Actions OIDC tokens (spec §5 "Authentication", §11.2): macOS runners prove which dispatch they belong to with a JWT GitHub
+//! GitHub Actions OIDC tokens: macOS runners prove which dispatch they belong to with a JWT GitHub
 //! signs for the job, so the control repo holds no secret.
 //!
 //! Where a runner sends it:

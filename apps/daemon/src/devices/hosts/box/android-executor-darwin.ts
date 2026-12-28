@@ -1,6 +1,6 @@
 /**
- * The {@link DeviceExecutor} of an Apple Silicon Mac running Android emulators (tailnet machines
- * spec §4.4 item 2): the Linux box executor (`android-executor.ts`) for programs, files and signals,
+ * The {@link DeviceExecutor} of an Apple Silicon Mac running Android emulators:
+ * the Linux box executor (`android-executor.ts`) for programs, files and signals,
  * with what macOS lacks replaced — there is no `/proc`, no `setsid` and no `sha256sum` before
  * macOS 26:
  *

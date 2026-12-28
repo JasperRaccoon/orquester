@@ -1,6 +1,6 @@
 // The user's model prices on disk (`<appdir>/daemon/usage-pricing.json`, 0600): per-model rate
-// overrides and "map to" aliases, installed into the pricing module at boot and on every edit.
-// Spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §4.1 (persistence), §4.4 (PUT).
+// overrides and "map to" aliases, installed into
+// the pricing module at boot and on every edit.
 //
 // Reading is tolerant: an invalid entry is left out of the prices on its own, and is written back
 // untouched with unknown fields until an edit replaces it; a file that does not parse is moved

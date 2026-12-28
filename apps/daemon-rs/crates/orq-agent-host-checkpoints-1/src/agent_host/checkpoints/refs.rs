@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/checkpoints/refs.ts
 //!
-//! Checkpoint ref naming (spec §5.4).
+//! Checkpoint ref naming.
 //!
 //! One hidden ref per turn: `refs/orquester/checkpoints/<base64url(threadId)>/turn/<n>`. The namespace is deliberately outside `refs/heads`,
 //! `refs/remotes`, `refs/notes` and `HEAD`, which is exactly the set git's default `core.logAllRefUpdates` writes a reflog for, so a capture

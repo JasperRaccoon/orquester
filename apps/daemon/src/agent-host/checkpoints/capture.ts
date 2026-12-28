@@ -1,5 +1,5 @@
 /**
- * Checkpoints — capturing one tree into a hidden ref (spec §5.4).
+ * Checkpoints — capturing one tree into a hidden ref.
  *
  * The whole capture runs against an **isolated temporary index** placed inside
  * the repository's git common dir (not `TMPDIR`, so it shares the object store

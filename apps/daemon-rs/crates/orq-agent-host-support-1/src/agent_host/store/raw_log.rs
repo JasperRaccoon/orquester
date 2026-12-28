@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/store/raw-log.ts
 //!
-//! `raw.ndjson`: the untranslated provider-frame log (spec §3.1). Ported in spirit from T3 Code (MIT):
+//! `raw.ndjson`: the untranslated provider-frame log. Ported in spirit from T3 Code (MIT):
 //! `apps/server/src/provider/Layers/EventNdjsonLogger.ts`.
 //!
-//! What this writer owes, all of it from §3.1:
+//! What this writer owes, all of it:
 //! - **one writer per thread.** Two writers rotating the same file race, so the store hands out exactly one.
 //! - **best-effort, never blocking.** `write()` is synchronous bookkeeping into a bounded buffer; the flush is what touches
 //!   the disk, and a writer that cannot open its file degrades to a no-op.
@@ -41,7 +41,7 @@ const RAW_LOG_MAX_DEPTH: usize = 16;
 /// High-rate delta frames are DROPPED: the decoded frame that follows carries the same information. Both the canonical runtime
 /// names and the per-provider raw spellings are listed, because an adapter logs the provider's frame, not ours.
 const RAW_LOG_DROPPED_FRAME_TYPES: [&str; 18] = [
-    // Canonical (§4.2 `TRANSIENT_RUNTIME_EVENT_TYPES`).
+    // Canonical (`TRANSIENT_RUNTIME_EVENT_TYPES`).
     "content.delta",
     "item.updated",
     "tool.progress",
@@ -317,7 +317,7 @@ pub struct PruneRawLogInput<'a> {
     pub threads_root: &'a str,
     /// Threads with an open writer: their LIVE file is never unlinked.
     pub live_thread_ids: Option<&'a IndexSet<String>>,
-    /// Host updates (spec 2026-11-01 P2.3 R16): threads another host serves: not counted, never pruned (that host may be
+    /// Host updates: threads another host serves: not counted, never pruned (that host may be
     /// appending to them).
     pub skip: Option<&'a dyn Fn(&str) -> bool>,
     /// Default: `rt::time::now_ms`.
@@ -333,7 +333,7 @@ pub struct PruneRawLogResult {
     pub total_bytes: i64,
 }
 
-/// §3.1's **total-bytes ceiling across the directory**, on top of the per-file rotation, and the age bound of every rotated
+/// The **total-bytes ceiling across the directory**, on top of the per-file rotation, and the age bound of every rotated
 /// file. Deletes oldest-mtime first: every rotated file across every thread, and only then a live `raw.ndjson` whose thread
 /// has no open writer in this process. Best-effort: any error stops the sweep rather than failing.
 pub fn prune_raw_log_directory(input: PruneRawLogInput<'_>) -> PruneRawLogResult {

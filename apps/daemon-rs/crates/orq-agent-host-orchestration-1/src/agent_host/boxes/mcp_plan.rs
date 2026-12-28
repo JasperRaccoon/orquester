@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/mcp-plan.ts
 //!
-//! Box MCP bridge: what happens to each MCP server a box chat's CLI is configured with (spec 2026-10-19 §8.4).
+//! Box MCP bridge: what happens to each MCP server a box chat's CLI is configured with.
 //!
 //! - **Bridged** (the default for anything that must run, or reach, HERE): a stdio server, whose command and secrets stay on the
 //!   host; an HTTP server on host loopback, which the box cannot reach; an HTTP server whose headers are secrets. The box's config

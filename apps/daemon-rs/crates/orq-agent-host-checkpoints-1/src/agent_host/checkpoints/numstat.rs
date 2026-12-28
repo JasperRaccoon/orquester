@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/checkpoints/numstat.ts
 //!
-//! `git diff --numstat -z` → the turn's changed-file list (spec §5.4).
+//! `git diff --numstat -z` → the turn's changed-file list.
 //!
 //! Ported from T3 Code (MIT): apps/server/src/checkpointing/Diffs.ts
 use orq_api_agent_chat_13::api_pkg::agent_chat::CheckpointFile;

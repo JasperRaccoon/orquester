@@ -1,5 +1,5 @@
 /**
- * Reading `goal_status` rows out of the CLI's own transcript (goals §6.1.4-5):
+ * Reading `goal_status` rows out of the CLI's own transcript:
  * where the file is, incremental offsets that never re-read a row, the set
  * point, the restore scan, and every way a read can come up empty without
  * throwing at the session.

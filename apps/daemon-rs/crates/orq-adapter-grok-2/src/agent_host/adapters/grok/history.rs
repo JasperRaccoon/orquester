@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/history.ts
 //!
-//! Grok adapter: projecting a provider-side transcript into runtime events (E6, `AgentAdapter.projectHistory`).
+//! Grok adapter: projecting a provider-side transcript into runtime events (`AgentAdapter.projectHistory`).
 //!
 //! A thread resumed from a conversation the host has never seen has an empty timeline while the provider happily knows the whole
-//! conversation. This module turns what Grok replays into the §4.2 events a timeline is built from, stamped so the fold can tell
+//! conversation. This module turns what Grok replays into the events a timeline is built from, stamped so the fold can tell
 //! reconstructed history from live traffic.
 //!
 //! **What Grok actually gives us.** There is no transcript RPC. The one source is the `session/load` replay (README 10): ordinary
@@ -105,7 +105,7 @@ pub struct GrokHistoryObservedTurn {
     pub error_message: Option<String>,
 }
 
-/// One opaque item of a `ThreadSnapshot` turn (§4.1 calls these opaque; this is the shape THIS adapter puts in them, as JSON:
+/// One opaque item of a `ThreadSnapshot` turn (opaque to the host; this is the shape THIS adapter puts in them, as JSON:
 /// `rt::json::to_value(&item)`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -176,7 +176,7 @@ fn project_turn(turn: &ProviderThreadTurnSnapshot, deps: &ProjectHistoryDeps) ->
                 // The replay echoes the text the adapter SENT, with any `Attached files:` block it appended (`attachment_lines.rs`):
                 // provider input, not the user's own text. Stripped here, from the whole collected message: a chunk is not a message,
                 // and a block can straddle two. A goal's message is replayed as the CLI's ~6 KB goal `<system-reminder>`, never the
-                // `/goal …` that was typed, so it reads as that command instead (goals §6.3 item 5).
+                // `/goal …` that was typed, so it reads as that command instead.
                 let text = goal_command_from_reminder(&text).unwrap_or(text);
                 let text = strip_fork_handoff(&text);
                 let text = strip_attachment_path_lines(&text);

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/ingestion/message-ids.ts
 //!
-//! Message identity (spec §5.1 "Message identity and the streaming merge").
+//! Message identity.
 //!
 //! A message id is minted by the host, never by the provider: `assistant:<itemId ?? turnId ?? eventId>` for the first segment of a turn
 //! and `assistant:<baseKey>:segment:<n>` for later ones, with the `reasoning:` prefix and a `summary:`/`raw:` stream key for reasoning, so
@@ -37,7 +37,7 @@ pub fn message_stream_role_of(message_id: &str) -> MessageStreamRole {
     if message_id.starts_with(REASONING_MESSAGE_ID_PREFIX) { MessageStreamRole::Reasoning } else { MessageStreamRole::Assistant }
 }
 
-/// `ThreadMessageItem.reasoningKind` (§7.3): whether the provider sent raw reasoning or a summary of it, read off the stream key in the
+/// `ThreadMessageItem.reasoningKind`: whether the provider sent raw reasoning or a summary of it, read off the stream key in the
 /// id. A whole-block snapshot (`reasoning:snapshot:…`) arrived without a stream kind: `None`, and the row renders without a badge.
 pub fn reasoning_kind_of_message_id(message_id: &str) -> Option<ThreadReasoningKind> {
     let rest = message_id.strip_prefix(REASONING_MESSAGE_ID_PREFIX)?;
@@ -111,7 +111,7 @@ pub fn tool_progress_activity_id(thread_id: &str, task_id: &str) -> String {
     format!("tool-progress:{thread_id}:{task_id}")
 }
 
-/// The goal's hidden `progress` row (goals §4.3, §8.4): one per thread. Each tick replaces it in place rather than spending a slot of the
+/// The goal's hidden `progress` row: one per thread. Each tick replaces it in place rather than spending a slot of the
 /// 500-row parent window, and the fold still takes the goal from it.
 pub fn goal_progress_activity_id(thread_id: &str) -> String {
     format!("goal-progress:{thread_id}")
@@ -122,13 +122,13 @@ pub fn proposed_plan_activity_id(plan_id: &str) -> String {
     format!("proposed-plan:{plan_id}")
 }
 
-/// A REPLAYED user prompt's message id (E6). The live path never mints one (`/turn` appends the user message itself), so this namespace
+/// A REPLAYED user prompt's message id. The live path never mints one (`/turn` appends the user message itself), so this namespace
 /// exists purely for history, derived from the provider's own item id so replaying a transcript twice rewrites the row.
 pub fn historical_user_message_id(event: &RuntimeEventBase) -> String {
     format!("{USER_MESSAGE_ID_PREFIX}{}", event_key(event))
 }
 
-/// Command/file-change output deltas are buffered per item id (§5.6).
+/// Command/file-change output deltas are buffered per item id.
 pub fn tool_output_buffer_key(thread_id: &str, item_id: &str) -> String {
     format!("tool-output:{thread_id}:{item_id}")
 }

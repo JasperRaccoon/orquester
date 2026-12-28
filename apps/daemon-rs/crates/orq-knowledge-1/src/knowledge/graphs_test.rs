@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/graphs.test.ts
 //!
-//! The graphs on disk (multiple graphs spec, "Storage"): the knowledge base from before graphs becomes the root graph where it is, every graph directory describes
+//! The graphs on disk: the knowledge base from before graphs becomes the root graph where it is, every graph directory describes
 //! itself, a lost record never hides a graph nor opens a private one, and deleting a graph removes that graph only.
 use super::*;
 use orq_config_3::config_pkg::{knowledge_graph_transfer_path, knowledge_runtime_dir};
@@ -324,7 +324,7 @@ async fn an_import_is_refused_at_the_most_graphs_and_leftovers_are_removed() {
     assert!(again.notices().is_empty());
 }
 
-// Lineage and updates of a copy (update-from-file spec)
+// Lineage and updates of a copy
 
 fn is_lineage(id: &str) -> bool {
     re!(r"^kl_[a-z2-7]{16}$").test(id)

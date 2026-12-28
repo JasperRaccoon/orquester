@@ -1,5 +1,5 @@
 /**
- * Catalog family `devices` (devices spec §9): iOS simulators and Android emulators an agent chat
+ * Catalog family `devices`: iOS simulators and Android emulators an agent chat
  * leases and drives — `list_devices`, `open_device`, `device_action`, `device_install`,
  * `device_forward_port`, `close_device`. Chat-only (like the box tools); the daemon advertises them
  * only while the "Device simulators" plugin is on, agents may use devices and a platform is enabled.
@@ -21,7 +21,7 @@
  *   kept through slimming, so the chat row shows the device, its words ("Tapped “Search”") and a
  *   screenshot thumbnail after a reload, without the image in the transcript.
  *
- * Everything goes through `DaemonApi` (D-1): this module imports types and pure contracts only.
+ * Everything goes through `DaemonApi`: this module imports types and pure contracts only.
  */
 
 
@@ -131,7 +131,7 @@ function deviceRef(lease: DeviceLeaseSummary, extra: { screenshotId?: string; ac
 
 /**
  * Sent back with every opened device (≤ 6 lines): the rest of the guidance the instruction line
- * leaves out, per platform (devices spikes: iOS needs an app session before a snapshot, and its
+ * leaves out, per platform (iOS needs an app session before a snapshot, and its
  * first call warms agent-device's runner; `open` re-issues refs).
  */
 function deviceQuickStart(platform: "ios" | "android", research = false): string {

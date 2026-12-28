@@ -1,7 +1,7 @@
 /**
  * The one answer to "where does this Claude CLI child keep its config and
  * transcripts": the probe's cache key, the per-cwd skills overlay and the goal
- * transcript reader all ask it (goals §6.1.4).
+ * transcript reader all ask it.
  */
 
 import assert from "node:assert/strict";

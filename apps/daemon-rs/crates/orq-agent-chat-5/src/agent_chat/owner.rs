@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/owner.ts
 //!
-//! The owner a chat tab may carry: the automated workflow run, and the block in it, that started the session (workflows spec §5.10), or the
+//! The owner a chat tab may carry: the automated workflow run, and the block in it, that started the session, or the
 //! Knowledge Graph indexer's linking run. One validation for the create route and the service, on the SAME schema `sessions.json` is read with
 //! (`SESSION_OWNER_SCHEMA`), so an owner the route accepts always survives a restart.
 use orq_api_5::api_pkg::SessionOwner;

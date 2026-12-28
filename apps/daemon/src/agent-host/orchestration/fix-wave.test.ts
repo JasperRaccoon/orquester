@@ -125,7 +125,7 @@ async function seedCheckpointedTurn(
   }
 }
 
-describe("Q1-1: one runtime per thread under concurrent first-touches", () => {
+describe("one runtime per thread under concurrent first-touches", () => {
   it("a subscription taken while the thread is cold still receives events", async () => {
     const host = createTestHost();
     const threadId = await host.createThread({ threadId: "cold-1" });
@@ -165,7 +165,7 @@ describe("Q1-1: one runtime per thread under concurrent first-touches", () => {
   });
 });
 
-describe("Q1-8: a failed sendTurn settles the session instead of leaving it starting", () => {
+describe("a failed sendTurn settles the session instead of leaving it starting", () => {
   it("persists error, so /session/stop and /revert can still recover the thread", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -186,7 +186,7 @@ describe("Q1-8: a failed sendTurn settles the session instead of leaving it star
   });
 });
 
-describe("Q1-9 / Q1-25: deleting a thread frees what the host held for it", () => {
+describe("deleting a thread frees what the host held for it", () => {
   it("delivers the terminal deletion event to subscribers", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -204,7 +204,7 @@ describe("Q1-9 / Q1-25: deleting a thread frees what the host held for it", () =
   });
 });
 
-describe("Q1-10: a continuation arms the turn watchdog", () => {
+describe("a continuation arms the turn watchdog", () => {
   it("the resumed turn has a liveness bound like any other", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const first = createTestHost({ continuationEnabled: () => true });
@@ -253,7 +253,7 @@ describe("Q1-10: a continuation arms the turn watchdog", () => {
   });
 });
 
-describe("R5-1: activity payloads are slimmed on the way out, not on disk", () => {
+describe("activity payloads are slimmed on the way out, not on disk", () => {
   it("the snapshot caps a huge tool payload and stamps truncated", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -291,7 +291,7 @@ describe("R5-1: activity payloads are slimmed on the way out, not on disk", () =
   });
 });
 
-describe("R6-3: hasActionableProposedPlan means the LATEST plan is unimplemented", () => {
+describe("hasActionableProposedPlan means the LATEST plan is unimplemented", () => {
   it("clears once the user sends the implementation turn", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -317,7 +317,7 @@ describe("R6-3: hasActionableProposedPlan means the LATEST plan is unimplemented
   });
 });
 
-describe("S1-7: the image cap is re-checked against the stat'd file at dispatch", () => {
+describe("the image cap is re-checked against the stat'd file at dispatch", () => {
   it("refuses a 'small image' that is really a large file", async () => {
     const dir = await mkdtemp(join(tmpdir(), "agent-host-attach-"));
     try {
@@ -360,7 +360,7 @@ describe("S1-7: the image cap is re-checked against the stat'd file at dispatch"
   });
 });
 
-describe("S1-7 on every path: a queued turn and a message-mode answer are re-checked too", () => {
+describe("on every path: a queued turn and a message-mode answer are re-checked too", () => {
   // The re-check used to live in `decide("turn")`'s direct path only, so a
   // turn queued behind a compaction and a message-mode answer's steer reached
   // the provider with a "small image" the file itself contradicted.
@@ -486,7 +486,7 @@ describe("S1-7 on every path: a queued turn and a message-mode answer are re-che
   });
 });
 
-describe("E2: a pending turn row is adopted, never settled", () => {
+describe("a pending turn row is adopted, never settled", () => {
   it("a `ready` session state while a turn start is in flight does not complete it", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -521,12 +521,12 @@ describe("E2: a pending turn row is adopted, never settled", () => {
   });
 });
 
-describe("E8: a capture for a reverted turn never resurrects the head", () => {
+describe("a capture for a reverted turn never resurrects the head", () => {
   it("drops a turn-diff whose turn count is above the revert target", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
-    // Three started turns, each with its checkpoint: turns count by ORDER
-    // (§5.5), so a rewind to 2 needs two turns to keep.
+    // Three started turns, each with its checkpoint: turns count by ORDER,
+    // so a rewind to 2 needs two turns to keep.
     for (const turnCount of [1, 2, 3]) {
       await seedCheckpointedTurn(host, threadId, `turn-${turnCount}`, turnCount);
     }

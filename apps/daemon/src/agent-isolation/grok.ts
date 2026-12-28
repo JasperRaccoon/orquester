@@ -1,6 +1,6 @@
 /**
- * Agent isolation — Grok exclusion lists and the profile `config.toml`
- * (spec §6.3).
+ * Agent isolation — Grok exclusion
+ * lists and the profile `config.toml`.
  *
  * Verified with Grok 1.0.46:
  * - `[skills] ignore` skips a listed directory's REAL entries but follows

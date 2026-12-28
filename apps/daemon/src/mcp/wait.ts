@@ -33,7 +33,7 @@ function attentionStamp(activity: SessionActivity | undefined): number {
 
 /**
  * Watch the daemon bus for the selected sessions and resolve the first non-null
- * evaluation (spec §4.3, §9). Subscribes BEFORE the initial read, so an event
+ * evaluation. Subscribes BEFORE the initial read, so an event
  * published during it is still evaluated, and evaluates after EVERY event about a
  * watched session, latching the first hit (or throw): a burst of events would
  * otherwise be judged only by its last state, and a turn that settles and is at
@@ -188,7 +188,7 @@ export type TurnOutcome = "completed" | "needs-input" | "plan-ready" | "interrup
 function turnOutcome(s: SessionSummary, baseline: TurnBaseline): TurnOutcome | null {
   if (s.hasPendingApprovals || s.hasPendingUserInput) return "needs-input";
   const rung = resolveChatActivity(s).rung;
-  // Goals §4.7: a goal the provider continues by itself (Codex) starts its next turn within milliseconds of the last
+  // A goal the provider continues by itself (Codex) starts its next turn within milliseconds of the last
   // one settling, and the host reports it continuing through the 60 s grace after that, and through a restart's owed
   // resume, where the session may read `error`. A host poll in that gap shows a new settled turn, or an error, while
   // the work goes on: the ladder says working and holds its error rung back, so the wait goes on as well — until the
@@ -212,7 +212,7 @@ function turnOutcome(s: SessionSummary, baseline: TurnBaseline): TurnOutcome | n
   return "interrupted";
 }
 
-/** §9.1's wait on one session's turn. Rejects with SESSION_NOT_FOUND when the session closes, or is gone by the first read. */
+/** The wait on one session's turn. Rejects with SESSION_NOT_FOUND when the session closes, or is gone by the first read. */
 export async function waitForTurn(api: DaemonApi, sessionId: string, baseline: TurnBaseline, opts: { timeoutMs: number; signal: AbortSignal; now: () => number }): Promise<{ outcome: TurnOutcome; summary: SessionSummary | null }> {
   let last: SessionSummary | null = null;
   const hit = await watchSessions<{ outcome: TurnOutcome; summary: SessionSummary }>({
@@ -235,7 +235,7 @@ function attentionQualifies(s: SessionSummary, after: string): boolean {
 }
 
 /**
- * §9.2's wait. Scoped by `sessionId`, the session closing, or being gone by the first read, rejects with
+ * The wait. Scoped by `sessionId`, the session closing, or being gone by the first read, rejects with
  * SESSION_NOT_FOUND; a `select` scope — a project, or every session — just stops watching a closed session.
  */
 export async function waitForAttention(api: DaemonApi, opts: WatchScope & { after: string; timeoutMs: number; signal: AbortSignal; now: () => number }): Promise<{ sessions: SessionSummary[]; cursor: string; timedOut: boolean }> {
@@ -254,8 +254,8 @@ export async function waitForAttention(api: DaemonApi, opts: WatchScope & { afte
 }
 
 // ---------------------------------------------------------------------------
-// Conversation waits (unified MCP design 2026-10-15 §8; plan Task 8): a chat's work state and final
-// reply, waiting while chats work, and the reply-subscription wait with its release on cancel.
+// Conversation waits: a chat's work state and final reply, waiting while chats work, and the
+// reply-subscription wait with its release on cancel.
 // ---------------------------------------------------------------------------
 
 /** A chat's state as the conversation tools report it. */
@@ -271,10 +271,10 @@ export interface WorkReport {
   turnCount: number;
   /** The latest finished turn: its number, id and how it ended. */
   lastTurn?: { turn: number; turnId: string; state: string };
-  /** That turn's final reply (another chat's words: content, §5.2). */
+  /** That turn's final reply (another chat's words: content). */
   reply?: string;
   replyTruncated?: true;
-  /** §13 d: the turn completed without a written reply; `hint` points at read_transcript. */
+  /** The turn completed without a written reply; `hint` points at read_transcript. */
   emptyReply?: true;
   hint?: string;
   /** Why the session or its latest turn failed. */
@@ -432,7 +432,7 @@ export async function waitWhileWorking(
 
 /**
  * Attach the caller's waiter to one reply subscription (socket-only route) until the bound turn's
- * reply, `timeoutSeconds`, or that turn asking its user something (§8.1, §8.3). `DaemonApi.request`
+ * reply, `timeoutSeconds`, or that turn asking its user something. `DaemonApi.request`
  * cannot abort its in-process inject, so when `signal` aborts (the provider cancelled the call, the
  * turn was stopped) the waiter is RELEASED through its own route. The router keeps a release
  * tombstone: a release that lands before the waiter attached still turns the subscription into

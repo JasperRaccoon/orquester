@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/transfer/update-preview.ts
 //!
-//! Knowledge Graph plugin: an update's preview (update-from-file spec, "The comparison"): what a newer graph file changes in a copy and what
+//! Knowledge Graph plugin: an update's preview: what a newer graph file changes in a copy and what
 //! was changed in the copy, per choice, and the plan the update applies (`update_plan.rs`).
 //!
 //! Every entry id falls in one row of the spec's table: in the file only (new in the file, or with a baseline that has it, deleted here), in

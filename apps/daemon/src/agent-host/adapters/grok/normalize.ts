@@ -1,5 +1,5 @@
 /**
- * Grok adapter — provider frames → the §4.2 runtime event union.
+ * Grok adapter — provider frames → the runtime event union.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/acp/AcpRuntimeModel.ts:795-884` (the `session/update`
@@ -10,7 +10,7 @@
  *
  * This module is **deliberately transport-free**: it takes decoded frames and
  * returns events, so a replay test can feed it a recorded `.ndjson` and assert
- * the emitted sequence without a child process (§9). Everything stateful it
+ * the emitted sequence without a child process. Everything stateful it
  * needs — assistant segmentation, tool-call coalescing counters, the plan-mode
  * flag, the background-task registry, the context size — lives on the instance.
  *
@@ -26,10 +26,10 @@
  * `resume_from`), `background-tasks.ts` (shells and monitors: snapshots, the
  * CLI's reports, poll and kill answers, ended-task memory and revival) and
  * `loops.ts` (scheduled prompts). The session's goal is the thread's goal:
- * `GrokGoalTracker` (`goal.ts`, goals §6.3), a class this one holds, as it
+ * `GrokGoalTracker` (`goal.ts`), a class this one holds, as it
  * holds the replayed history.
  *
- * §10's rule is enforced two ways: the ACP `session/update` switch ends in
+ * The rule is enforced two ways: the ACP `session/update` switch ends in
  * `satisfies never`, so a protocol release that adds a variant is a TYPE
  * error; and every unrecognised vendor `sessionUpdate` or method emits
  * `runtime.warning`, which never ends an active turn.
@@ -177,12 +177,12 @@ export class GrokNormalizer {
   /**
    * What `session/load` replayed. Collected rather than emitted (see
    * {@link handleSessionUpdate}) so a thread whose timeline the host has never
-   * seen can still be reconstructed through `projectHistory` (E6).
+   * seen can still be reconstructed through `projectHistory`.
    */
   private readonly history = new GrokHistoryCollector();
 
   /**
-   * The provider's goal, live and replayed (goals §6.3): the THREAD's goal
+   * The provider's goal, live and replayed: the THREAD's goal
    * (`thread.goal.updated`), never a roster row.
    */
   private readonly goals: GrokGoalTracker;
@@ -224,7 +224,7 @@ export class GrokNormalizer {
    * The CLI fires a `permission_denied` hook when the user declines a tool.
    * It is the fallback discriminant for README 12's ambiguous
    * `stopReason:"cancelled"` when no `prompt_complete` carried a
-   * `cancellationCategory` (R4 #9).
+   * `cancellationCategory`.
    */
   private permissionDenied = false;
 
@@ -533,7 +533,7 @@ export class GrokNormalizer {
         // `_meta`. Handled anyway so a later release is not a surprise.
         return this.usageUpdate(update);
       default: {
-        // §10 / §4.2: a protocol release that adds a variant must be a TYPE
+        // A protocol release that adds a variant must be a TYPE
         // error here, not a silent drop. At runtime it degrades to a visible
         // warning, which never ends an active turn.
         update satisfies never;
@@ -655,7 +655,7 @@ export class GrokNormalizer {
       this.history.observeXaiUpdate(update as Record<string, unknown>);
       this.absorbReplayUsage(update);
       if (update.sessionUpdate === "goal_updated") {
-        // Goals §6.3 item 4: a replayed goal is the past. It is remembered as
+        // A replayed goal is the past. It is remembered as
         // the provider's state and compared ONCE, by `reconcileGoal`, when
         // the load has completed — never emitted as it arrives.
         this.goals.replayed(update);
@@ -666,7 +666,7 @@ export class GrokNormalizer {
   }
 
   /**
-   * Goals §6.3 item 4: once the session is up, the provider's goal against
+   * Once the session is up, the provider's goal against
    * the goal the thread shows. At most one `thread.goal.updated`, live. A
    * fresh session (`"new"`) has no goal; a load (`"load"`) that replayed no
    * goal row is no evidence of anything ({@link GrokGoalTracker.reconcile}).
@@ -807,7 +807,7 @@ export class GrokNormalizer {
       case "scheduled_task_deleted":
         return scheduledTask(this.state, update as unknown as Record<string, unknown>, raw);
       case "goal_updated": {
-        // Goals §6.3: the whole goal, on every change and whenever its
+        // The whole goal, on every change and whenever its
         // counters move. Whatever method carried it — a frame that is not a
         // replay is live — it becomes at most one goal row, never a warning.
         const payload = this.goals.live(update);
@@ -938,7 +938,7 @@ export class GrokNormalizer {
   /**
    * Close every live background task and every live subagent. Called before
    * `session.exited`, on the session's stop and on a session-scoped Stop,
-   * because a running state must never outlive its process (§3.1) — and
+   * because a running state must never outlive its process — and
    * because a background run's own end shows only when the CLI reports it.
    * The session closes the open calls FIRST ({@link failOpenTools}): calls
    * before tasks, as every adapter's teardown orders them.
@@ -951,7 +951,7 @@ export class GrokNormalizer {
    * agent host stopped", say — which a bare "Stopped" read as the user's
    * doing; the user's end and a Stop say nothing. The session's goal is no
    * row of its own: the thread's goal stays as the provider last reported
-   * it, and the next session's `reconcileGoal` compares (goals §6.3 item 4).
+   * it, and the next session's `reconcileGoal` compares.
    *
    * These are the adapter's own ends, not the CLI's: fixture 21 shows a
    * session-scoped Stop's `session/cancel` cancelling a background subagent
@@ -1122,11 +1122,11 @@ export class GrokNormalizer {
       {
         requestType: input.requestType,
         // Every one of these blocks the agent's JSON-RPC response until it is
-        // answered, so none of them may be dismissed (§6.2).
+        // answered, so none of them may be dismissed.
         dismissible: false,
         detail: input.detail,
         args: input.args
-        // `options` is deliberately ABSENT: the UI then shows §4.3's canonical
+        // `options` is deliberately ABSENT: the UI then shows the canonical
         // four buttons, and `selectPermissionOptionId` translates the chosen
         // decision back into Grok's own option id. Forwarding the provider's
         // list would expose "always allow" only when Grok happened to offer

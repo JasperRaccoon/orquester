@@ -1,5 +1,5 @@
 /**
- * Thread lineage, the daemon side (spec 2026-10-14 §6): the lineage read, and
+ * Thread lineage, the daemon side: the lineage read, and
  * the merge back — sent at once to an idle parent, queued (and persisted) for
  * a busy one, delivered on the parent's next idle point, idempotent by its id,
  * surviving a restart.
@@ -271,7 +271,7 @@ describe("merge back", () => {
     await busy.cleanup();
   });
 
-  it("a merge keeps a planning parent in plan mode — sent at once or delivered later (D-I1)", async () => {
+  it("a merge keeps a planning parent in plan mode — sent at once or delivered later", async () => {
     const planning = (busy: boolean) => {
       const snap = snapshot({ busy });
       return { ...snap, turns: snap.turns.map((t) => ({ ...t, interactionMode: "plan" as const })) };
@@ -296,7 +296,7 @@ describe("merge back", () => {
     await later.cleanup();
   });
 
-  it("never answers queued for a merge it could not save: refused, nothing left queued (D-M1)", async () => {
+  it("never answers queued for a merge it could not save: refused, nothing left queued", async () => {
     const { service, outboxFile, published, cleanup } = await setup({ parentBusy: true });
     // The file's place is taken: the write's rename fails.
     await mkdir(outboxFile);
@@ -309,7 +309,7 @@ describe("merge back", () => {
     await cleanup();
   });
 
-  it("a corrupt outbox, or another version, is moved aside and never overwritten (D-I2)", async () => {
+  it("a corrupt outbox, or another version, is moved aside and never overwritten", async () => {
     for (const body of ["{not json", JSON.stringify({ version: 2, entries: [{ future: true }] })]) {
       const { service, dir, cleanup } = await setup({ parentBusy: true, outbox: body });
       const aside = (await readdir(dir)).find((name) => name.startsWith("agent-merge-outbox.json.corrupt-"));
@@ -321,7 +321,7 @@ describe("merge back", () => {
     }
   });
 
-  it("an unreadable outbox makes merges that would queue refused for the run, the file left alone (D-I2)", async () => {
+  it("an unreadable outbox makes merges that would queue refused for the run, the file left alone", async () => {
     const { service, outboxFile, cleanup } = await setup({ parentBusy: true, outboxIsDirectory: true });
     await assert.rejects(
       service.mergeBack("child", { commandId: "x" }),
@@ -331,7 +331,7 @@ describe("merge back", () => {
     await cleanup();
   });
 
-  it("unknown top-level keys and entries of a newer build survive a rewrite (D-I2)", async () => {
+  it("unknown top-level keys and entries of a newer build survive a rewrite", async () => {
     const { service, outboxFile, cleanup } = await setup({
       parentBusy: true,
       outbox: JSON.stringify({ version: 1, entries: [{ fromTheFuture: 1 }], newerBuild: { keep: true } })
@@ -344,7 +344,7 @@ describe("merge back", () => {
     await cleanup();
   });
 
-  it("drops a merge once its parent and its fork are both closed — never while either is open (D-T2)", async () => {
+  it("drops a merge once its parent and its fork are both closed — never while either is open", async () => {
     const { world, service, outboxFile, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "orphan" });
     await service.whenIdle();

@@ -1,8 +1,8 @@
 /**
- * get_desktops / control_desktop (unified MCP design 2026-10-15 §4 rows 40–41, ruling S4): the
- * ported desktop tool behaviour over the desktop routes (a FakeDaemonApi), and the chat tiers —
- * open/launch_app Admin with the card naming command, cwd and every env value in full; stop_app, close_window and
- * close Act — through the executor and the approval-port double.
+ * get_desktops / control_desktop: the ported desktop tool behaviour over the
+ * desktop routes (a FakeDaemonApi), and the chat tiers — open/launch_app Admin
+ * with the card naming command, cwd and every env value in full; stop_app,
+ * close_window and close Act — through the executor and the approval-port double.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -182,7 +182,7 @@ test("control_desktop launch_app, stop_app (force=1 only when forced), close_win
   assert.match(await refused(api, "control_desktop", { action: "close", desktopId: "gone" }, "NOT_FOUND"), /get_desktops shows/);
 });
 
-// --- Chat tiers (ruling S4) ----------------------------------------------------------------------
+// --- Chat tiers ----------------------------------------------------------------------
 
 test("chat: open and launch_app are Admin — a card naming the command, the working directory and every env value in full", async () => {
   const api = fakeApi().on("POST", "/api/desktops", { status: 200, body: desktop() }).on("POST", "/api/desktops/dt-1/apps", { status: 200, body: app() });
@@ -283,7 +283,7 @@ test("desktop card: the loader-key warning covers loaders, runtimes, shells, git
   assert.ok(!plain.sections.some((section) => (section.kind === "fields" && section.title === "Environment") || section.kind === "warning"));
 });
 
-// --- desktop_action (desktop agents spec 2026-11-10 §2.5) -------------------------------------
+// --- desktop_action -------------------------------------
 
 const CLAUDE_ACTOR = { kind: "chat", threadId: "me", label: "Claude" } as const;
 

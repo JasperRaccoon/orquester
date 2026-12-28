@@ -1,8 +1,8 @@
 //! Port of packages/api/src/desktops.ts
 //!
 //! Desktop tabs: a virtual X display (Xvnc + Openbox + PulseAudio + D-Bus) that one or more GUI apps run in, streamed to the tab over
-//! RFB (or voxl H.264) and an Opus audio socket, and driven by agents through the daemon's X11 automation. See
-//! docs/superpowers/specs/2026-09-30-desktop-tab-design.md and docs/superpowers/specs/2026-11-10-desktop-agents-touch-voxl-design.md.
+//! RFB (or voxl H.264) and an Opus audio socket, and driven
+//! by agents through the daemon's X11 automation.
 
 use indexmap::IndexMap;
 use rt::Regex;
@@ -129,7 +129,7 @@ pub struct DesktopSummary {
     pub voxl: Option<DesktopVoxlStream>,
 }
 
-// Automation, control and the action log (spec 2026-11-10 §2–§3)
+// Automation, control and the action log
 
 /// Who issued an automation action.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,7 +463,7 @@ pub const DESKTOP_RESIZED_CODE: &str = "DESKTOP_RESIZED";
 pub const DESKTOP_NOT_RUNNING_CODE: &str = "DESKTOP_NOT_RUNNING";
 pub const DESKTOP_UNSUPPORTED_VISUAL_CODE: &str = "DESKTOP_UNSUPPORTED_VISUAL";
 
-// voxl video backend (spec 2026-11-10 §5)
+// voxl video backend
 
 rt::string_enum! {
     pub enum DesktopVideoBackend { Rfb = "rfb", Voxl = "voxl" }

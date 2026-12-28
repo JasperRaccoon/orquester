@@ -1,6 +1,6 @@
 /**
- * Claude adapter — a session whose CLI runs in a box (spec 2026-10-19 §7,
- * §8.4, §8.5).
+ * Claude adapter — a session
+ * whose CLI runs in a box.
  *
  * The SDK still runs here and still builds the command line; its
  * `spawnClaudeCodeProcess` hook starts that command in the box
@@ -14,7 +14,7 @@
  *   `<box config dir>/.credentials.json` (0600, atomic), which the running CLI
  *   re-reads on its next request — so it is rewritten with a fresh grant
  *   whenever the token has under 30 minutes left: before and after a turn, and
- *   by a timer mid-turn (`token-policy.ts`), with no restart (spikes doc (a));
+ *   by a timer mid-turn (`token-policy.ts`), with no restart;
  *   at once whenever the account's login on this machine is renewed, which
  *   revokes the token the box holds; and when the API refuses it
  *   ({@link isBoxLoginRefusal});
@@ -29,7 +29,7 @@
  *
  * Host-side readers (history, the goal transcript, forks) keep reading the
  * host's account home, which the transcript mirror keeps current after every
- * turn (spec §8.5).
+ * turn.
  */
 
 import { readFile } from "node:fs/promises";
@@ -219,12 +219,12 @@ export async function prepareClaudeBoxSession(input: {
     // A rented box is a throwaway sandbox, and orq-agent runs as root on most VMs: Claude refuses
     // `--dangerously-skip-permissions` (Full access) as root unless `IS_SANDBOX=1` says so.
     if (launch.sys.isRoot && launch.sys.os !== "win32") env.IS_SANDBOX = "1";
-    // The version gate runs against the BOX's CLI (§10): never started and told to fail later.
+    // The version gate runs against the BOX's CLI: never started and told to fail later.
     const version = parseClaudeVersion((await launch.version(unset)) ?? "");
     if (!meetsMinimumClaudeVersion(version)) {
       throw new BoxLaunchError("BOX_CLI_VERSION", `In the box: ${claudeVersionGateMessage(version)}`);
     }
-    // The login (spikes doc (a)): a refresh-token-free `.credentials.json` in the box's config
+    // The login: a refresh-token-free `.credentials.json` in the box's config
     // dir — `CLAUDE_CODE_OAUTH_TOKEN` would silently switch the default model to Sonnet. The
     // running CLI re-reads the file, so it is rewritten whenever the token runs short.
     const configDir = env.CLAUDE_CONFIG_DIR;

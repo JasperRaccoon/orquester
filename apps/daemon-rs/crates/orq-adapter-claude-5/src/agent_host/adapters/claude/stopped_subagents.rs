@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/stopped-subagents.ts
 //!
-//! Claude adapter: the `stoppedByUser` mark a per-task Stop leaves on a subagent (spec
-//! `2026-11-14-per-task-stop-and-live-account-switch-design.md` §2).
+//! Claude adapter: the `stoppedByUser` mark
+//! a per-task Stop leaves on a subagent.
 //!
 //! The SDK's `stop_task` control (`ClaudeSession::stop_task`) always stops with source "user", and the CLI then records `stoppedByUser: true`
 //! on the task, and on every subagent the stop cascades to, both in its in-memory task registry and in `<CLAUDE_CONFIG_DIR>/projects/<cwd

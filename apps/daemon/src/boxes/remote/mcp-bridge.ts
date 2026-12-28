@@ -1,5 +1,5 @@
 /**
- * Box MCP bridge — the host side (spec 2026-10-19 §8.4).
+ * Box MCP bridge — the host side.
  *
  * A box chat's CLI runs every MCP server the owner configured — unless it is
  * switched to "Run in box" — as `orq-agent mcp-bridge <serverId>`. That opens

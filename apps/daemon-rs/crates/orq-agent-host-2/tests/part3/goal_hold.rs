@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/goal-hold.test.ts
 //!
-//! Goals §5.7: a deploy holds a continuing goal between its turns.
+//! Goals: a deploy holds a continuing goal between its turns.
 //!
 //! While the daemon waits on a code-only deploy's drain it renews a lease (`POST /goals/hold`). Under it the host pauses every continuing goal between
 //! two of its turns, only once goals are the last thing in the drain's way, marks it `goal_held_for_handover` for the next host, and resumes it itself if
@@ -181,7 +181,7 @@ fn goals(host: &TestHost) -> Vec<String> {
 fn count(host: &TestHost, kind: ScriptedCallKind) -> usize {
     calls_of(&host.adapter, kind).len()
 }
-/// Whether a row carries the hold's payload flag (goals §5.7).
+/// Whether a row carries the hold's payload flag.
 fn flagged(row: &ThreadActivityItem) -> bool {
     row.payload["heldForUpdate"] == true
 }
@@ -865,7 +865,7 @@ async fn a_held_goal_the_host_has_set_going_again_is_no_longer_held() {
     host.stop().await.unwrap();
 }
 
-// Spec 2026-11-14 §4: a busy account switch of a held goal
+// a busy account switch of a held goal
 
 fn busy_switch(host: &TestHost) -> Promise<Result<SetThreadIdentityResponse>> {
     let mut request = to_acc2();
@@ -1149,7 +1149,7 @@ async fn a_held_goal_whose_session_the_next_host_cannot_start_says_so_too() {
     next.stop().await.unwrap();
 }
 
-/// "a §5.5 resume that fails writes no such row: only a held goal was promised one"
+/// "a resume that fails writes no such row: only a held goal was promised one"
 ///
 /// A continuing goal handed over WITHOUT a hold (a manual stop): its mark is `resume_goal_after_restart`, and no row ever promised it anything.
 #[rt::test(paused)]
@@ -1167,7 +1167,7 @@ async fn a_resume_that_fails_without_a_hold_writes_no_such_row() {
 
 /// "a pause whose update never reached the old host: the next host asks Codex, which holds the goal paused"
 ///
-/// The old host stopped between the pause's reply and its update, so its log still says `active` (the handover marks the goal for §5.5 too).
+/// The old host stopped between the pause's reply and its update, so its log still says `active` (the handover marks the goal for too).
 #[rt::test(paused)]
 async fn a_pause_whose_update_never_reached_the_old_host_the_next_host_asks_codex() {
     let (first, codex) = continuing_goal(BETWEEN_TURNS).await;

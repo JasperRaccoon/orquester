@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/gpt-image/accounts.ts
 //!
-//! Which Codex account GPT Image uses, and its login (design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §5).
+//! Which Codex account GPT Image uses, and its login.
 //!
 //! - **Eligible:** a Codex account that is not `needs_reauth` and whose plan is not Free. The plan comes from the access token's claims
-//!   (`parse_codex_plan`), else the account record; unknown counts as eligible (the upstream refusal then says so, §11).
+//!   (`parse_codex_plan`), else the account record; unknown counts as eligible (the upstream refusal then says so).
 //! - **`auto`:** the eligible accounts in Settings order; the caller fails over once on an exhausted limit. **A pinned account** is the only candidate
 //!   and never fails over.
 //! - **The login** is read through `AgentAccountsService::codex_login` and renewed only through `refresh_now(Codex, id, { allow_held: true })`, the
@@ -109,7 +109,7 @@ pub struct CandidateAccounts {
     pub pinned: bool,
 }
 
-/// The accounts one call may use, in order, and whether the setting pinned one. Fails with the §11 refusal (a `GptImageError`) when none can: a pinned
+/// The accounts one call may use, in order, and whether the setting pinned one. Fails with the refusal (a `GptImageError`) when none can: a pinned
 /// account that is gone, needs signing in or is on Free; no eligible account for `auto`.
 pub fn candidate_accounts(accounts: &[CodexAccountView], setting: &str) -> Result<CandidateAccounts> {
     let free_plan = || GptImageError::new(GptImageErrorCode::GptImageFreePlan, FREE_PLAN_MESSAGE);

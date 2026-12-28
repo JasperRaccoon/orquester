@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/index/sqlite.ts
 //!
-//! Agent host: the thread index's SQLite driver and file lifecycle (design 2026-09-23 "thread index and lazy boot", §C, invariants 1, 5
-//! and 8).
+//! Agent host: the thread index's SQLite driver and file
+//! lifecycle.
 //!
 //! TS resolves better-sqlite3 once, when the module loads, and runs without an index when its native binding cannot load. Here SQLite is
 //! linked in, so [`DEFAULT_SQLITE_DRIVER`] is always there.

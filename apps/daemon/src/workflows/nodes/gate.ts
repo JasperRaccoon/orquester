@@ -1,4 +1,4 @@
-// Automated workflows — the Gate block (spec 2026-11-10 §6). It pauses the run for a decision
+// Automated workflows — the Gate block. It pauses the run for a decision
 // between named choices; each choice is an output handle `choice:<id>`.
 //
 // Opening renders the question and details, stores the gate's record (`PersistedRun.gates`, through
@@ -156,7 +156,7 @@ class GateRun {
     let who: WorkflowGateState["decider"];
     let phase: WorkflowGateState["phase"] = "person";
     if (test) {
-      // A test run's gate is the editor's to answer (§7.5): no agent, no launcher, no push.
+      // A test run's gate is the editor's to answer: no agent, no launcher, no push.
       who = { kind: decider.kind, label: PERSON_LABEL };
       if (decider.kind !== "human") warnings.push("A test run's gate is answered in the editor: its agent decider is not asked.");
     } else if (decider.kind === "agent") {
@@ -184,7 +184,7 @@ class GateRun {
       workflowId: ctx.workflow.id,
       nodeId: ctx.node.id,
       nodeName: ctx.node.name,
-      // A loop's later pass asks again with a gate of its own (spec 2026-11-10 §7.2).
+      // A loop's later pass asks again with a gate of its own.
       ...(ctx.loop !== undefined ? { pass: ctx.loop.pass } : {}),
       source: "gate",
       question: question.text,
@@ -348,7 +348,7 @@ class GateRun {
     const result = outcome.result;
     if (result.status === "succeeded") {
       if ((this.extras.reminders ?? 0) < 1) {
-        // One reminder in the same chat (§6.3), persisted before it is sent.
+        // One reminder in the same chat, persisted before it is sent.
         const { agent: _agent, turnEnded: _ended, ...rest } = this.extras;
         this.extras = { ...rest, reminders: 1 };
         await this.persistExtras();

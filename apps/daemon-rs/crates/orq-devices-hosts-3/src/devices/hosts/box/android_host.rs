@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/devices/hosts/box/android-host.ts: one Linux box device host running Android emulators (devices phase 2
-//! §2.1), a rented Blacksmith x64 Linux runner (`kind: "box"`, box purpose `device-host`, its `devices` setup step) or an owner's own
+//! Port of apps/daemon/src/devices/hosts/box/android-host.ts: one Linux box device host running Android emulators,
+//! a rented Blacksmith x64 Linux runner (`kind: "box"`, box purpose `device-host`, its `devices` setup step) or an owner's own
 //! Linux machine with KVM marked for devices (`kind: "byo"`). The same Android modules as the local host (`devices/android/*`,
 //! `toolchain/android_sdk.rs`) run in the box through its [`DeviceExecutor`] (`android_executor.rs`: `BoxConnection` exec, `setsid`
 //! detached processes with log files, files, `/proc`).
@@ -164,7 +164,7 @@ pub struct BoxAndroidHostDeps {
     pub host_id: Option<String>,
     /// What the machine's other device host holds now (a Mac's iOS simulators); absent: nothing else runs there.
     pub sibling_load: Option<Rc<dyn Fn() -> MachineDeviceLoad>>,
-    /// An own machine: the stream gate for the viewer's direct routes (tailnet machines spec §4.5).
+    /// An own machine: the stream gate for the viewer's direct routes.
     pub direct_gate: Option<Rc<DirectStreamGate>>,
 }
 

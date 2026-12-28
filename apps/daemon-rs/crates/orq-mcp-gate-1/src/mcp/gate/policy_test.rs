@@ -124,7 +124,7 @@ const CARD_XWS_READ: &str = "card:boundary:cross-workspace-read";
 const CARD_XP_READ: &str = "card:boundary:cross-project-read";
 const CARD_XP_ACT: &str = "card:boundary:cross-project";
 
-/// The §5.2 matrix, written out per mode ([approval-required, auto-accept-edits, auto, full-access]); its rows are in the order of
+/// The matrix, written out per mode ([approval-required, auto-accept-edits, auto, full-access]); its rows are in the order of
 /// `all_targets`.
 const MATRIX: [(&str, [[&str; 4]; 4]); 3] = [
     ("metadata", [[ALLOW; 4], [ALLOW; 4], [ALLOW; 4], [CARD_XWS_READ, CARD_XWS_READ, CARD_XWS_READ, ALLOW]]),
@@ -135,7 +135,7 @@ const MATRIX: [(&str, [[&str; 4]; 4]); 3] = [
     ("act", [[ALLOW; 4], [ALLOW; 4], [CARD_XP_ACT, CARD_XP_ACT, CARD_XP_ACT, ALLOW], [CARD_XP_ACT; 4]]),
 ];
 
-/// "the §5.2 matrix: reads and acts by target class and permission mode"
+/// "the matrix: reads and acts by target class and permission mode"
 #[test]
 fn the_matrix() {
     assert_eq!(RUNTIME_MODES.iter().map(|mode| mode.as_str()).collect::<Vec<_>>(), ["approval-required", "auto-accept-edits", "auto", "full-access"]);
@@ -247,7 +247,7 @@ fn an_unknown_permission_mode_is_the_narrowest() {
     assert_eq!(odd(act(in_mode(FULL), ScopeClaim::default(), to([same()]))), CARD_XP_ACT);
 }
 
-/// "workspace-level targets (S13): own workspace = own row; another workspace = the other-workspace row (cards below Full access,
+/// "workspace-level targets: own workspace = own row; another workspace = the other-workspace row (cards below Full access,
 /// Act always a card, never grantable)"
 #[test]
 fn workspace_level_targets_use_the_own_or_the_other_workspace_row() {

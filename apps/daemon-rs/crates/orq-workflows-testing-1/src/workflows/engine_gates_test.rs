@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/engine-gates.test.ts
 //!
-//! The Gate block through the engine (spec 2026-11-10 §6, §7.5): opening (record + WaitingOn in one save, before the push), the person's decision
+//! The Gate block through the engine: opening (record + WaitingOn in one save, before the push), the person's decision
 //! (first wins, comment rules), both phase deadlines, restarts in each phase, escalation, the launcher (queued message, idempotent post,
 //! authorization) and the reviewer agent (on a scripted agent executor: decide, reminder, failure, interruption, resume), cancellation, disabled /
 //! pinned / retried / test-run gates.
@@ -545,7 +545,7 @@ async fn an_orphan_gate_on_disk_is_cancelled_on_resume() {
     assert_eq!(code.seen(), ["Yes"]);
 }
 
-// gate: disabled, pinned, retried and test runs (§7.5)
+// gate: disabled, pinned, retried and test runs
 
 /// a disabled gate asks nobody and takes its first choice
 #[rt::test]
@@ -1108,7 +1108,7 @@ async fn a_restart_after_the_escalation_does_not_ask_again() {
     second.cancel(&run_id).await;
 }
 
-// The engine-internal person gate (what a loop edge at its limit opens, §7.2)
+// The engine-internal person gate (what a loop edge at its limit opens)
 
 /// Its code block re-runs after a restart (retries left), so the run outlives the restart.
 fn working() -> Rc<Workflow> {

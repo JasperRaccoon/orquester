@@ -1,6 +1,6 @@
 /**
- * Agent host — the thread index's SQLite driver and file lifecycle (design
- * 2026-09-23 "thread index and lazy boot", §C, invariants 1, 5 and 8).
+ * Agent host — the thread index's
+ * SQLite driver and file lifecycle.
  *
  * **The driver is resolved exactly once, when this module loads** — never
  * lazily later. AGENTS.md forbids a lazy dynamic `import()` anywhere under

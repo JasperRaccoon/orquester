@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/desktop-manager.integration.test.ts
 //!
-//! Desktop spec §13.4 steps 1–5 and 7, for real: Xvnc, Openbox and xterm in a temp appdir on a throwaway `tmux -S` server, never the daemon's.
+//! for real: Xvnc, Openbox and xterm in a temp appdir on a throwaway `tmux -S` server, never the daemon's.
 //! Every wait is an event (manager events, the manager's own watches) with a timeout. Each step makes the desktop it needs, instead of
 //! carrying on with the one of the step before.
 use super::*;

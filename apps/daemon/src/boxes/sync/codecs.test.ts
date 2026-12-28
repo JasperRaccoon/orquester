@@ -169,7 +169,7 @@ test("claude-json maps project keys to Windows box paths and back", () => {
   assert.deepEqual(approved.projects["/w/p"], { hasTrustDialogAccepted: true, allowedTools: ["Bash"] });
 });
 
-test("S4: a blanked secret is never restored next to a target the box changed", () => {
+test("a blanked secret is never restored next to a target the box changed", () => {
   const codec = syncCodec("mcp-json");
   const host = buf(
     JSON.stringify(
@@ -225,7 +225,7 @@ test("S4: a blanked secret is never restored next to a target the box changed", 
   assert.equal(parseToml(toml.toHost(buf(tomlBox), tomlHost, identity).toString("utf8")).model_providers.p.experimental_bearer_token, "");
 });
 
-test("S6: nested process-starting and credential-routing keys make a change executable", () => {
+test("nested process-starting and credential-routing keys make a change executable", () => {
   const json = syncCodec("mcp-json");
   const changed = (codec: ReturnType<typeof syncCodec>, agent: Parameters<typeof executableConfigKeys>[0], rel: string, host: object, box: object): boolean =>
     codec.executableKeysChanged(codec.hostView(buf(JSON.stringify(host)), identity), codec.boxView(buf(JSON.stringify(box)), null, identity), executableConfigKeys(agent, rel));

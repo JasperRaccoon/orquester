@@ -1,5 +1,5 @@
 /**
- * Agent host — the provider snapshot registry (spec §3.2, §4.1, §6.3, §4.6.4).
+ * Agent host — the provider snapshot registry.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/makeManagedServerProvider.ts:64,129-152,174-179,207-283`
@@ -57,7 +57,7 @@ const PROVIDER_SNAPSHOT_REFRESH_INTERVAL_MS = 5 * 60_000;
  */
 const PROVIDER_BIN_CHECK_INTERVAL_MS = 5_000;
 
-/** At most this many per-cwd overlays are retained per provider (§4.6.4). */
+/** At most this many per-cwd overlays are retained per provider. */
 const MAX_WORKSPACE_SNAPSHOTS = 16;
 
 interface ProbeInput {
@@ -70,14 +70,14 @@ interface ProviderProbe {
   refresh(input?: ProbeInput): Promise<ProviderSnapshot>;
   /**
    * This probe's own ceiling, when {@link AGENT_HOST_DEADLINES.authProbeMs} is
-   * not enough (E9). A probe that has to **start a provider server** before it
+   * not enough. A probe that has to **start a provider server** before it
    * can read a catalogue needs a window covering the start as well as the
    * read; every other probe keeps the tight auth window, so one slow provider
    * never buys the rest a longer leash. Omitted ⇒ `authProbeMs`.
    */
   timeoutMs?: number;
   /**
-   * The §3.2 PENDING snapshot for this adapter: what the registry seeds itself
+   * The PENDING snapshot for this adapter: what the registry seeds itself
    * with at construction, before `load()` and before any probe. Synchronous by
    * contract — it runs while the host is still wiring itself up.
    *
@@ -210,7 +210,7 @@ interface ProviderSnapshotRegistryOptions {
 
 export interface ManagedProviderSnapshotRegistry extends ProviderSnapshotRegistry {
   /**
-   * Fold an `auth.status` runtime event onto the cached snapshot (§7.7).
+   * Fold an `auth.status` runtime event onto the cached snapshot.
    *
    * A turn that hits an expired credential emits `auth.status {error}`, and
    * that is the only fast signal there is — the periodic probe's
@@ -236,14 +236,14 @@ export interface ManagedProviderSnapshotRegistry extends ProviderSnapshotRegistr
   startBootRefresh(): void;
   /**
    * Like {@link ProviderSnapshotRegistry.refresh}, but also says whether
-   * anything actually changed — `agent.providers.changed` is gated on it
-   * (§6.3), and an identical configuration must not raise it.
+   * anything actually changed — `agent.providers.changed` is gated on it,
+   * and an identical configuration must not raise it.
    */
   refreshDetailed(
     adapterId: AgentAdapterId,
     input?: { cwd?: string }
   ): Promise<{ snapshot: ProviderSnapshot; changed: boolean }>;
-  /** Await the in-flight cache write. The drain seam a test waits on (§9). */
+  /** Await the in-flight cache write. The drain seam a test waits on. */
   flush(): Promise<void>;
   /**
    * Bumped on every snapshot change, so a host-triggered one — a CLI upgraded
@@ -261,7 +261,7 @@ export interface ManagedProviderSnapshotRegistry extends ProviderSnapshotRegistr
    */
   stop(): void;
   /**
-   * Host updates (spec 2026-11-01 P2.3 R18, R21): a retiring host stops writing the shared cache
+   * Host updates: a retiring host stops writing the shared cache
    * file — the primary owns it — while it keeps probing and serving in memory; `resumePersistence`
    * (an unretire) writes what it holds now and every change after.
    */
@@ -301,8 +301,8 @@ function knownIdentityFields(identity: ProviderCacheIdentity): ProviderCacheIden
 
 /**
  * The cache file is read back field-wise with a fallback, never trusted raw —
- * an old bundle's payload outlives a deploy (AGENTS.md) and §8 makes the host's
- * own state outlive a rollback.
+ * an old bundle's payload outlives a deploy (AGENTS.md) and the host's own state
+ * must outlive a rollback.
  *
  * A row survives parsing only with an identity block, and only when the
  * adapter id appears in **three** places that agree: the map key, the
@@ -366,7 +366,7 @@ function mergeUsageWindows(
   update: ProviderUsageWindow[]
 ): ProviderUsageWindow[] {
   // `id` is stable per provider, so a sparse turn-driven update lands on the
-  // same row the probe produced (§4.1).
+  // same row the probe produced.
   const byId = new Map(current.map((window) => [window.id, window]));
   for (const window of update) {
     byId.set(window.id, { ...byId.get(window.id), ...window });
@@ -415,7 +415,7 @@ export function createProviderSnapshotRegistry(
   };
 
   /**
-   * goals §5.4: each adapter's CURRENT capabilities — the block every row is
+   * Each adapter's CURRENT capabilities — the block every row is
    * served with, whatever block it was cached with. Seeded from the pending
    * seed, which is built from the same capability constant the adapter serves
    * (`adapters/index.ts`: "the two spellings share one implementation"), and
@@ -565,7 +565,7 @@ export function createProviderSnapshotRegistry(
     } else {
       identities.delete(adapterId);
     }
-    // The running adapter's own word on what it can do (goals §5.4). A cwd
+    // The running adapter's own word on what it can do. A cwd
     // probe merges onto the stored row, so the block is re-stamped either way.
     if (typeof fresh.capabilities === "object" && fresh.capabilities !== null) {
       currentCapabilities.set(adapterId, fresh.capabilities);
@@ -579,7 +579,7 @@ export function createProviderSnapshotRegistry(
 
   /** A per-cwd probe refreshes just that overlay, never the machine catalog. */
   /**
-   * §4.6.4: "a probe that comes back empty never blanks a non-empty cached
+   * "a probe that comes back empty never blanks a non-empty cached
    * list". Per array and independently — a transient `EACCES` on a skills dir
    * or a `skills/list` timeout recovers to `[]` while the command list is
    * still good, so a combined `commands.length === 0 && skills.length === 0`
@@ -803,8 +803,8 @@ export function createProviderSnapshotRegistry(
       if (typeof error === "string" && error.length > 0) {
         store({
           ...snapshot,
-          // R8-M4: `error`, not `degraded`. The client's `authErrorMessage`
-          // (§7.7's toast) fires for `auth.status === "unauthenticated"` or
+          // `error`, not `degraded`. The client's `authErrorMessage`
+          // (toast) fires for `auth.status === "unauthenticated"` or
           // `status === "error"`, and deliberately not for `degraded` — which
           // `codex/probe.ts` and `opencode/index.ts` set for reasons that have
           // nothing to do with auth. Writing `degraded` here meant the whole
@@ -822,7 +822,7 @@ export function createProviderSnapshotRegistry(
         return;
       }
       // A clean `auth.status` clears a previously reported error. Both spellings
-      // are accepted so a snapshot stored by a pre-R8-M4 host still clears.
+      // are accepted so a snapshot stored by an older host still clears.
       if (
         (snapshot.status === "error" || snapshot.status === "degraded") &&
         snapshot.message !== undefined
@@ -907,8 +907,8 @@ export function createProviderSnapshotRegistry(
           // rather than serve a missing CLI until the next refresh.
           continue;
         }
-        // Everything the probe learned, with what the adapter can do TODAY
-        // (goals §5.4): the cached block is the probing host's.
+        // Everything the probe learned, with what the adapter can do TODAY:
+        // the cached block is the probing host's.
         snapshots.set(id, withCurrentCapabilities(entry.snapshot));
         // The identity the CACHED snapshot was produced under, not the one just
         // read: `identities` means "what this snapshot describes", and the

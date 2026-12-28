@@ -1,5 +1,5 @@
 /**
- * Agent host — the session restart policy (spec §3.4).
+ * Agent host — the session restart policy.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/orchestration/Layers/ProviderCommandReactor.ts:752-779`
@@ -33,7 +33,7 @@ export interface DesiredSessionShape {
    * The Agent Profile the thread launches with, as {@link profileKeyOf} spells it: `""` for
    * Global. Kept apart from `accountKey` on purpose — a profile change restarts the session
    * with reason `"profile"` and carries the cursor, and is never an account switch (transcripts
-   * and session stores are shared across profiles, spec 2026-10-18 §7 "Resume identity").
+   * and session stores are shared across profiles).
    */
   profileKey: string;
   /** The autocompact limits the session's CLI starts with, as {@link autoCompactKeyOf} spells them. */
@@ -123,7 +123,7 @@ export function modelSelectionEquals(
 }
 
 /**
- * §3.4. A restart is a no-op when nothing changed, so the common case costs one
+ * A restart is a no-op when nothing changed, so the common case costs one
  * comparison.
  */
 export function decideSessionRestart(input: {
@@ -160,7 +160,7 @@ export function decideSessionRestart(input: {
 }
 
 // ---------------------------------------------------------------------------
-// §3.4 — switching the account of an EXISTING thread
+// Switching the account of an EXISTING thread
 // ---------------------------------------------------------------------------
 
 /**
@@ -187,8 +187,8 @@ export interface IdentitySwitchState {
   /** A background shell or task is still reporting. */
   backgroundLive: boolean;
   /**
-   * The thread's goal is CONTINUING, in the summary's sense (goals §4.7,
-   * §5.5): `active` on an adapter whose provider starts its next turn by
+   * The thread's goal is CONTINUING, in the summary's sense:
+   * `active` on an adapter whose provider starts its next turn by
    * itself (`goals.continuesAcrossTurns`, Codex), with a live session running
    * a turn or inside the continuation grace, or a restart's resume still owed.
    * Between its turns the thread only looks idle — a turn the provider starts
@@ -199,7 +199,7 @@ export interface IdentitySwitchState {
    */
   goalContinuing: boolean;
   /**
-   * The thread's goal is HELD for an Orquester update (goals §5.7): a
+   * The thread's goal is HELD for an Orquester update: a
    * deploy's drain paused it between two of its turns, and the next host —
    * or this one, once the lease runs out — sets it going again by itself. It
    * reads as continuing, but it is paused already, so "pause the goal" is the
@@ -228,7 +228,7 @@ export interface IdentitySwitchState {
 const GOAL_CONTINUING_SWITCH_REFUSAL = "Pause the goal before switching accounts.";
 
 /**
- * The refusal for a goal held for an Orquester update (goals §5.7) — the
+ * The refusal for a goal held for an Orquester update — the
  * composer mirror shows these very words. It says what waiting would bring
  * (the goal going again, which refuses the switch too) and what takes the
  * goal back.
@@ -263,9 +263,9 @@ function identitySwitchRefusalWords(state: IdentitySwitchState): string | null {
   // comes, so waiting is the wrong advice — pausing the goal is the one that
   // works. Behind the compaction, which a goal command waits for too. A held
   // goal continues as well, but its pause is the deploy's: its own words say
-  // how to take it back (goals §5.7).
-  // A busy switch keeps a held goal held (it reads continuing, maybe still `active` while its
-  // pause's update trails); any other goal it may switch only once the stop paused it.
+  // how to take it back. A busy switch keeps a held goal held (it reads
+  // continuing, maybe still `active` while its pause's update trails);
+  // any other goal it may switch only once the stop paused it.
   const busyMaySwitchGoal = state.busySwitch === true && (state.goalHeldForUpdate || state.goalRunning !== true);
   if (state.goalHeldForUpdate && !busyMaySwitchGoal) {
     return GOAL_HELD_SWITCH_REFUSAL;

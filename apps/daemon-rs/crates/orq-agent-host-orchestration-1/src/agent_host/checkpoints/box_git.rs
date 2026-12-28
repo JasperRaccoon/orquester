@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/checkpoints/box-git.ts
 //!
-//! Checkpoints: the git runner for a repository in a box (spec 2026-10-19 §8.5): the same bounded runner (`git.rs`: permits, timeouts,
+//! Checkpoints: the git runner for a repository in a box: the same bounded runner (`git.rs`: permits, timeouts,
 //! output caps, transient retries), with each git child started in the box through `orq-agent` and the capture's few file operations
 //! sent there too. The hidden refs therefore live in the box's repository, beside its checkout.
 //!

@@ -103,7 +103,7 @@ impl ClaudeNormalizer {
         }
         match kind {
             // Declared by the SDK (`SDKActiveGoalMessage`) but only in its stdout union, never in `SDKMessage`; it is not bookkeeping to drop:
-            // it IS the goal (goals §6.1.6).
+            // it IS the goal.
             "active_goal" => events.extend(self.handle_active_goal(message)),
             "stream_event" => events.extend(self.handle_stream_event(message)),
             "user" => events.extend(self.handle_user_message(message)),
@@ -125,7 +125,7 @@ impl ClaudeNormalizer {
                 events.push(RuntimeEvent::new(self.active_base(Some(raw)), RuntimeEventBody::AuthStatus(payload)));
             }
             "rate_limit_event" => events.extend(self.handle_rate_limit_event(message)),
-            // Deliberately consumed: `tool.summary`, `prompt_suggestion` and a CLI-side conversation-id swap have no surface in the §4.2 union,
+            // Deliberately consumed: `tool.summary`, `prompt_suggestion` and a CLI-side conversation-id swap have no surface in the union,
             // and this adapter keeps its own thread identity and resume cursor.
             "tool_use_summary" | "prompt_suggestion" | "conversation_reset" => {}
             _ => {
@@ -208,7 +208,7 @@ impl ClaudeNormalizer {
     }
 
     /// `thread.started`, once, and the CLI's session id whenever a frame carries one. A `hook_*` frame carries no durable session id and must
-    /// not move the resume cursor (§4.5 "Traps").
+    /// not move the resume cursor.
     fn ensure_thread_id(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
         let Some(session_id) = json::non_empty(message.session_id()) else {
             return Vec::new();
@@ -348,12 +348,12 @@ impl ClaudeNormalizer {
                 vec![self.error(&text, RuntimeErrorClass::ProviderError, detail(), None)]
             }
 
-            // Several per second during extended thinking (fixtures README observation 6). The §4.2 union has no thinking-progress event, and one
+            // Several per second during extended thinking (fixtures README observation 6). The union has no thinking-progress event, and one
             // runtime event per frame would flood the bus for a shimmer the reasoning deltas already drive. Consumed deliberately.
             "thinking_tokens" => Vec::new(),
 
-            // Inner protocol/UX detail with no §4.2 surface, consumed deliberately so none of them masquerades as an unknown-subtype warning.
-            // `files_persisted` is in T3's union but excluded from ours (§4.2).
+            // Inner protocol/UX detail with no surface, consumed deliberately so none of them masquerades as an unknown-subtype warning.
+            // `files_persisted` is in T3's union but excluded from ours.
             "local_command_output"
             | "plugin_install"
             | "commands_changed"
@@ -371,7 +371,7 @@ impl ClaudeNormalizer {
     }
 
     /// `system/status`: ~3 per turn (fixtures README observation 6), deduped on the derived state, so the bus does not carry one event per frame.
-    /// Every status maps to session `running` (`waiting` is derived from an unresolved request and is never emitted, §4.2), but `compacting`
+    /// Every status maps to session `running` (`waiting` is derived from an unresolved request and is never emitted), but `compacting`
     /// ALSO opens a thread phase, because a `/compact` turn spends minutes with no assistant output and a generic "Working" is a lie the user
     /// cannot read.
     fn handle_status(&self, message: &SDKMessage, raw: RuntimeEventRaw) -> Vec<RuntimeEvent> {
@@ -413,7 +413,7 @@ impl ClaudeNormalizer {
         }
         let compact_metadata = message.get("compact_metadata");
         // `preserved_messages.all_uuids` names exactly the messages that survived the compaction, which is what lets a rollback say "that anchor
-        // is gone" precisely instead of failing a deep-equal scan later (§4.5 "or a compaction in between", fixtures README observation 17).
+        // is gone" precisely instead of failing a deep-equal scan later (fixtures README observation 17).
         *self.preserved_message_uuids.borrow_mut() = read_preserved_uuids(compact_metadata);
         let snapshot = compact_boundary_snapshot(CompactBoundarySnapshotInput {
             compact_metadata,

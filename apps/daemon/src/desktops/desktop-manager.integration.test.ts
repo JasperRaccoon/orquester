@@ -13,9 +13,9 @@ import { DesktopHostProbe, resolveTool } from "./host-status.ts";
 import { desktopSessionName } from "./host-env.ts";
 import { DesktopManager, type DesktopTmux } from "./manager.ts";
 
-// Desktop spec §13.4 steps 1–5 and 7, for real: Xvnc, Openbox and xterm in a
-// temp appdir on a throwaway `tmux -S` server — never the daemon's. Every wait
-// is an event (manager events, fs.watch inside the manager) with a timeout.
+// for real: Xvnc, Openbox and xterm in a temp appdir on a throwaway `tmux -S`
+// server — never the daemon's. Every wait is an event (manager events,
+// fs.watch inside the manager) with a timeout.
 
 const REQUIRED = ["Xvnc", "openbox", "dbus-daemon", "tmux", "xterm"];
 const missing = REQUIRED.filter((tool) => resolveTool(tool) === null);

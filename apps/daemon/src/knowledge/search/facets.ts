@@ -1,7 +1,7 @@
 /**
- * Facet counts (retrieval spec docs/superpowers/specs/2026-10-27-knowledge-retrieval-phase0-1-design.md,
- * "Facets (R4)"): kinds, authors, collections and years over a set of entries the caller can see.
- * Shared by `POST /api/knowledge/facets` and search's `facets: true`.
+ * Facet counts: kinds, authors, collections and years over
+ * a set of entries the caller can see. Shared by
+ * `POST /api/knowledge/facets` and search's `facets: true`.
  */
 
 import { KNOWLEDGE_FACET_MAX_VALUES, type KnowledgeCollection, type KnowledgeEntryMeta, type KnowledgeFacetCount, type KnowledgeFacets } from "@orquester/api";

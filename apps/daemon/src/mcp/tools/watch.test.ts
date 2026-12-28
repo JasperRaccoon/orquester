@@ -1,6 +1,6 @@
 /**
  * `wait_for_session` for an external caller (full trust), ported from the pre-catalog definition's
- * tests (spec §11: a timeout is `timeoutSeconds` now): flagged sessions after the cursor, newest
+ * tests (a timeout is `timeoutSeconds` now): flagged sessions after the cursor, newest
  * attention first; `after` defaults to now; the session and project filters; argument checks
  * before any lookup. A wait that must time out runs on a clock that jumps an hour per read (no real
  * waiting).

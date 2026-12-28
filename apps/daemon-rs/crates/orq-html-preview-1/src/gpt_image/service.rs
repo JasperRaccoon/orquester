@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/gpt-image/service.ts
 //!
-//! The GPT Image plugin's daemon service (design `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §5–§8, §10–§11): its settings, whether
-//! `generate_image` is advertised, and one generation from account choice to project file.
+//! The GPT Image plugin's daemon service: its settings, whether `generate_image`
+//! is advertised, and one generation from account choice to project file.
 //!
 //! - **Settings** live in the plugin's `settings` in plugins.json (`stored_gpt_image_settings` reads them field by field; `update_plugin_settings` merges
 //!   a change, keeping unknown keys).
@@ -526,7 +526,7 @@ impl GptImageService {
         self.recompute();
     }
 
-    /// The §11 refusal for a failed call. Fails as [`quota_message`] does.
+    /// The refusal for a failed call. Fails as [`quota_message`] does.
     fn refusal(&self, error: Error, account: &CodexAccountView) -> Result<GptImageError> {
         if let Some(refused) = error.downcast_ref::<GptImageError>() {
             return Ok(refused.clone());

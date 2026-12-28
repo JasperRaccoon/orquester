@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/providers/blacksmith.ts
 //!
-//! Blacksmith boxes (spec §11.2; Devices phase 2 §2 goal 1): a box is one run of the workflow in
+//! Blacksmith boxes: a box is one run of the workflow in
 //! the owner's private control repo — macOS on a Blacksmith M4 runner, or Linux on a Blacksmith x64
 //! runner (nested virtualization: `/dev/kvm` for Android emulators). There is no provider API key:
 //! the service passes the Git hosting account chosen in the Blacksmith setup as credentials
@@ -9,7 +9,7 @@
 //! receives only the box id, lifetime, daemon URL, runner label, OS and what to prepare, and
 //! authenticates to the daemon with its GitHub OIDC token (`github/oidc.ts`).
 //!
-//! Each create first re-commits the control repo's workflows whose template changed (phase 2 §5),
+//! Each create first re-commits the control repo's workflows whose template changed,
 //! so orgs set up by an older build pick up new inputs. `dispatch_device_cache_warm` starts the
 //! device-cache workflow for the device service.
 //!
@@ -422,7 +422,7 @@ impl BoxProviderAdapter for BlacksmithAdapter {
     }
 }
 
-// Device caches (Devices phase 2 §2 goal 6)
+// Device caches
 
 /// What [`dispatch_device_cache_warm`] builds the caches for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

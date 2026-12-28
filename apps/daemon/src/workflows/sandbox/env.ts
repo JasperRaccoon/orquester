@@ -1,4 +1,4 @@
-// Automated workflows — the environment of a sandbox attempt (spec §5.6).
+// Automated workflows — the environment of a sandbox attempt.
 //
 // Built explicitly, NEVER a spread of the daemon's `process.env` (the `sessionEnvBase` rule: the
 // daemon's own environment holds `ORQUESTER_HTTP_PASSWORD` and push secrets, none of which
@@ -8,11 +8,11 @@
 //   HOME, USER, LANG, TERM=dumb
 //   TMPDIR    <appdir>/tmp (`/tmp` is unavailable under ProtectSystem=strict)
 //   ORQUESTER_WORKFLOW_RUN_ID, ORQUESTER_WORKFLOW_ID
-//   ORQUESTER_AGENT_LAUNCH  one fresh UUID per attempt — the launch marker every descendant
+//   ORQUESTER_AGENT_LAUNCH one fresh UUID per attempt — the launch marker every descendant
 //                           inherits, so Settings → System lists (and can kill) a leftover
 //   + the block's own env (already rendered; secrets allowed there by the user's choice)
-//   NODE_OPTIONS  the block's own, with the plugins' preload appended while one is active
-//                 (plugins spec §3.3); absent when neither is set
+//   NODE_OPTIONS the block's own, with the plugins' preload appended while one is active;
+//                 absent when neither is set
 //
 // The workflow ids and the launch marker are set LAST: a block's env cannot shadow them.
 

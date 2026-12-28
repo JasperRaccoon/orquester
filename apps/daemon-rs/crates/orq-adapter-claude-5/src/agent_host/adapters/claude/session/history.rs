@@ -31,7 +31,7 @@ pub struct ClaudeSessionRollback {
 }
 
 impl ClaudeSession {
-    /// The thread as the PROVIDER holds it (§4.1).
+    /// The thread as the PROVIDER holds it.
     ///
     /// A live session has its turns in memory. A **resumed** one does not: a resume replays nothing onto the message stream, so the in-memory turns
     /// are empty while the CLI holds the whole conversation. That case reads the native transcript out-of-band and groups it into turns, which is
@@ -43,7 +43,7 @@ impl ClaudeSession {
         rt::spawn(async move { ThreadSnapshot { thread_id: this.thread_id.clone(), turns: this.read_turns().await } })
     }
 
-    /// Compute the fork for a rollback of `num_turns` and answer the cursor the restarted session must use. Fails with the §4.5 refusal when the
+    /// Compute the fork for a rollback of `num_turns` and answer the cursor the restarted session must use. Fails with the refusal when the
     /// boundary cannot be established: refuse rather than guess.
     ///
     /// With a `target` the cut is resolved from its turn ID and `num_turns` is only compared against it; without one (a caller that predates
@@ -128,7 +128,7 @@ impl ClaudeSession {
 
     async fn plan_rollback_by_count(&self, session_id: String, num_turns: i64) -> Result<ClaudeSessionRollback> {
         let boundaries = self.normalizer.turn_start_message_ids.borrow().clone();
-        // Rolling back EVERY turn short-circuits to a fresh session rather than a fork (§4.5).
+        // Rolling back EVERY turn short-circuits to a fresh session rather than a fork.
         if !boundaries.is_empty() && boundaries.iter().all(Option::is_some) && num_turns >= boundaries.len() as i64 {
             return Ok(ClaudeSessionRollback { cursor: None, retained_turns: Vec::new() });
         }
@@ -145,7 +145,7 @@ impl ClaudeSession {
 
         // A compaction between the anchor and now makes the anchor unreachable. Checked BEFORE the fork, so a doomed rewind says why instead of
         // creating an orphan fork session on disk and then failing the deep-equal scan with a misleading "did not preserve the retained turn
-        // boundaries" (§4.5 "or a compaction in between", fixtures README obs. 17).
+        // boundaries" (fixtures README obs. 17).
         let preserved_uuids = self.normalizer.preserved_message_uuids();
         let anchor =
             AnchorReachableInput { anchor_uuid: &rollback_at, preserved_uuids: preserved_uuids.as_deref(), messages: Some(&messages) };
@@ -171,7 +171,7 @@ impl ClaudeSession {
         Ok(ClaudeSessionRollback { cursor: Some(cursor), retained_turns })
     }
 
-    /// The id path (§5.5, `RollbackTarget`). The host's `num_turns` is counted over its own fold, and that is not the list this session's boundaries
+    /// The id path (`RollbackTarget`). The host's `num_turns` is counted over its own fold, and that is not the list this session's boundaries
     /// count: a transcript resumed from the CLI has history turns no cursor recorded, and a compaction writes rows shaped like turn starts that the
     /// host never counted. A count-based cut then lands on the wrong turn WITHOUT refusing, so the id decides and a disagreeing count is only
     /// logged.
@@ -206,7 +206,7 @@ impl ClaudeSession {
         })
     }
 
-    /// The native-history reader, under this thread's own config dir (§4.5).
+    /// The native-history reader, under this thread's own config dir.
     fn history_reader(&self) -> Rc<dyn ClaudeHistoryReader> {
         let deps = &self.options.deps;
         create_claude_history_reader(ClaudeHistoryReaderOptions {

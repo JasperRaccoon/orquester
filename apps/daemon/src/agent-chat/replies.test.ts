@@ -1,8 +1,8 @@
 /**
- * Reply subscriptions (unified MCP design 2026-10-15 §8.3, §8.4, §13 d–e), service level (§14.2.6):
- * turn and steer binding by command id, persisted-before-post, the waiter/router CAS in both
- * orders, needs-input keeping notify, restart conversion, receipt-deduped re-posts, boot
- * reconciliation (exactly once; claimed ones resumed), the empty-reply text, notices, hops.
+ * Reply subscriptions, service level: turn and steer binding by command id, persisted-before-post,
+ * the waiter/router CAS in both orders, needs-input keeping notify, restart conversion,
+ * receipt-deduped re-posts, boot reconciliation (exactly once; claimed ones resumed), the
+ * empty-reply text, notices, hops.
  *
  * A fake host behind the daemon's own routes (`DaemonApi`): `/turn` appends the events a real host
  * does (`thread.message-sent`, `thread.turn-start-requested` under the command id), keeps
@@ -708,7 +708,7 @@ describe("reply subscriptions: the waiter and the router (CAS)", () => {
 });
 
 describe("reply subscriptions: notices", () => {
-  it("an empty final reply delivers the §13 d text; a waiter gets emptyReply and no reply", async () => {
+  it("an empty final reply delivers the d text; a waiter gets emptyReply and no reply", async () => {
     const w = await world();
     await w.router.subscribe("tgt", request("notify"));
     await idle(w);
@@ -851,7 +851,7 @@ describe("reply subscriptions: exchanges and limits", () => {
   });
 });
 
-describe("reply subscriptions: restart (§13 e)", () => {
+describe("reply subscriptions: restart", () => {
   it("waiting becomes notify on load; a turn that settled while down is delivered exactly once", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));
@@ -1459,7 +1459,7 @@ describe("fix round 3", () => {
   });
 });
 
-describe("Task 8 fix round 1: the release tombstone", () => {
+describe("the release tombstone", () => {
   it("a release before the waiter attached: the late wait answers notify at once, and the reply is a message — never claimed-by-waiter", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));
@@ -1502,7 +1502,7 @@ describe("Task 8 fix round 1: the release tombstone", () => {
     const res = await w.router.subscribe("tgt", request("wait"));
     w.host.settle("tgt", { reply: "Taken back." });
     await idle(w);
-    // The requester is busy: the reply waits in its queue; a late waiter takes it back (D-4).
+    // The requester is busy: the reply waits in its queue; a late waiter takes it back.
     assert.equal((await w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 })).outcome, "replied");
     assert.equal(w.queue.pending().filter((entry) => entry.kind === "reply").length, 0);
     await w.router.release("tgt", res.subscriptionId);
@@ -1515,7 +1515,7 @@ describe("Task 8 fix round 1: the release tombstone", () => {
   });
 });
 
-describe("Task 8 fix round 2: re-delivery after a release", () => {
+describe("re-delivery after a release", () => {
   it("the tombstone and the re-delivery are one write: a crash before the hand is delivered once by the restarted router", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait"));
@@ -1617,7 +1617,7 @@ describe("Task 8 fix round 2: re-delivery after a release", () => {
   });
 });
 
-describe("Task 8 follow-up: re-delivery edges", () => {
+describe("re-delivery edges", () => {
   it("a release that lands while a re-sent call's answer is read: that call answers notify, and one message goes out", async () => {
     const w = await world();
     const res = await w.router.subscribe("tgt", request("wait", { idempotencyKey: "call-2" }));

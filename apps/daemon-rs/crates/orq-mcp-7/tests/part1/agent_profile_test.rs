@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/agent-profile.test.ts
 //!
-//! The agent-profile family (unified MCP design 2026-10-15 §4 rows 38–39, §4.1, §7): `get_agent_profile` / `edit_agent_profile` run through
+//! The agent-profile family: `get_agent_profile` / `edit_agent_profile` run through
 //! the executor as an external caller (full trust, no card), and the chat cases: batch validation before the card, secret values only from
 //! the card, flagged values, daemon-pointing warnings, preview completeness per item kind, pins and `PREVIEW_STALE`.
 use crate::assert_matches_re;

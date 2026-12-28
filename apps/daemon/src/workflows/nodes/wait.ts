@@ -1,4 +1,4 @@
-// Automated workflows — the Wait block (spec §4): a duration, or the next HH:MM in a time zone; at
+// Automated workflows — the Wait block: a duration, or the next HH:MM in a time zone; at
 // most 7 days. Resumable through the `timer` WaitingOn: a restart re-arms at the same wall-clock
 // instant. The output is the input, passed through.
 

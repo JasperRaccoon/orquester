@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/notifier.test.ts
 //!
-//! The gate push (spec 2026-11-10 §6.4): one per person phase, deep-linking to the run and gate; none for a test run's gate.
+//! The gate push: one per person phase, deep-linking to the run and gate; none for a test run's gate.
 use super::test_kit::*;
 use super::testing::fakes::{ManualClock, flush, workflow};
 use async_trait::async_trait;

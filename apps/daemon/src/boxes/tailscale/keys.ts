@@ -1,5 +1,5 @@
 /**
- * Tailscale for boxes (spec §6), over the Tailscale API v2 with either an API
+ * Tailscale for boxes, over the Tailscale API v2 with either an API
  * access token (`tskey-api-…`, used as a bearer) or an OAuth client (client
  * credentials → access token, cached until shortly before it expires).
  *

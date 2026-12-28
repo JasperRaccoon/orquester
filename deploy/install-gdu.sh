@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Install the pinned gdu, the disk scanner behind Settings → Host status → Storage (spec
-# docs/superpowers/specs/2026-11-13-host-storage-treemap-design.md §1): the official release binary,
-# verified against its pinned sha256, at /opt/orquester-tools/gdu/<version>/gdu, symlinked at
-# /usr/local/bin/gdu. Idempotent: does nothing when the pinned version is already installed. Run as
-# root:
+# Install the pinned gdu, the disk scanner behind Settings → Host status → Storage:
+# the official release binary, verified against its pinned
+# sha256, at /opt/orquester-tools/gdu/<version>/gdu,
+# symlinked at /usr/local/bin/gdu. Idempotent: does nothing
+# when the pinned version is already installed. Run as root:
 #
 #     [sudo] bash deploy/install-gdu.sh
 #

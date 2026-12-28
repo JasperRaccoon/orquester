@@ -1,8 +1,8 @@
 /**
- * THE executor (unified MCP design 2026-10-15 §3.3, §14.2.2–3): strict parse per audience and its
- * stripped keys, TOOL_NOT_FOUND (no per-chat tool switch), deny / card / allow through the ApprovalPort
- * double, grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a card, the
- * turn policy and the exchange, the principal on every daemon request.
+ * THE executor: strict parse per audience and its stripped keys, TOOL_NOT_FOUND
+ * (no per-chat tool switch), deny / card / allow through the ApprovalPort double,
+ * grants, frozen arguments and pins, PREVIEW_TOO_LARGE, the re-run gate after a
+ * card, the turn policy and the exchange, the principal on every daemon request.
  */
 
 import assert from "node:assert/strict";
@@ -32,7 +32,7 @@ class PrincipalApi extends FakeDaemonApi {
   }
 }
 
-// Real directories: the gate canonicalises projects and refuses one that no longer exists (§13).
+// Real directories: the gate canonicalises projects and refuses one that no longer exists.
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "umcp-exec-")));
 const WS = join(ROOT, "w");
 const OWN = join(WS, "acme/api");

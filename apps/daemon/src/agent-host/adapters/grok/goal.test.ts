@@ -1,5 +1,5 @@
 /**
- * Grok goals (goals §6.3): the private channel's `goal_updated` mirrored as
+ * Grok goals: the private channel's `goal_updated` mirrored as
  * `thread.goal.updated`, replayed goal rows held back, the one comparison after
  * a load, and the mapping of every status and `last_event`.
  *
@@ -143,7 +143,7 @@ function runLive(r: Rig, steps: ReadonlyArray<[advanceMs: number, update: Record
 const MINUTE = 60_000;
 
 // ---------------------------------------------------------------------------
-// §6.3 item 1 — recognised, never a warning, deduped
+// recognised, never a warning, deduped
 // ---------------------------------------------------------------------------
 
 test("frames whose counters alone moved emit nothing", () => {
@@ -181,7 +181,7 @@ test("a malformed goal_updated emits no goal row or warning", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §6.3 item 2 — the mapping
+// the mapping
 // ---------------------------------------------------------------------------
 
 test("every Grok status maps onto the goal status set", () => {
@@ -334,7 +334,7 @@ test("the frames that repeat a check's verdict keep it; the next round's summary
 });
 
 // ---------------------------------------------------------------------------
-// §6.3 item 3 — the change, from `last_event`
+// the change, from `last_event`
 // ---------------------------------------------------------------------------
 
 test("every last_event maps onto its change", () => {
@@ -700,8 +700,8 @@ test("a named event carrying a new objective under the same goal_id is a replace
 });
 
 test("the identical-frame drop is observable: a repeat never delivers a throttled update, a moved counter does", () => {
-  // Byte-identical repeats are dropped before they are read (goals §6.3 item
-  // 1). The one place that shows: a throttled `progress` is not shown by an
+  // Byte-identical repeats are dropped before they are read.
+  // The one place that shows: a throttled `progress` is not shown by an
   // identical repeat even once the window has passed — only by a frame that
   // actually differs.
   const r = rig();
@@ -720,7 +720,7 @@ test("the identical-frame drop is observable: a repeat never delivers a throttle
 });
 
 // ---------------------------------------------------------------------------
-// §6.3 item 4 — replay, and the one comparison after the load
+// replay, and the one comparison after the load
 // ---------------------------------------------------------------------------
 
 /** The goal the thread would show after the replayed round-one frame. */
@@ -963,7 +963,7 @@ test("a fresh session with no goal, or a finished one, to show says nothing", ()
 });
 
 // ---------------------------------------------------------------------------
-// §6.3 item 5 — the replayed goal user message
+// the replayed goal user message
 // ---------------------------------------------------------------------------
 
 const REMINDER_TAIL =

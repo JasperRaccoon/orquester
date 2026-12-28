@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/box-launch.ts
 //!
-//! Claude adapter: a session whose CLI runs in a box (spec 2026-10-19 §7, §8.4, §8.5).
+//! Claude adapter: a session whose CLI runs in a box.
 //!
 //! The SDK still runs here and still builds the command line; its `spawn_claude_code_process` hook starts that command in the box
 //! (`boxes/claude_process.rs`). What differs from a host launch is decided here, once per start:
@@ -9,7 +9,7 @@
 //!   `CLAUDE_CODE_OAUTH_TOKEN`, which switches the default model to Sonnet);
 //! - its login: a brokered ACCESS token in a refresh-token-free `<box config dir>/.credentials.json` (0600, atomic), which the running CLI
 //!   re-reads on its next request, so it is rewritten with a fresh grant whenever the token has under 30 minutes left: before and after a
-//!   turn, and by a timer mid-turn (`token_policy.rs`), with no restart (spikes doc (a)); at once whenever the account's login on this machine
+//!   turn, and by a timer mid-turn (`token_policy.rs`), with no restart; at once whenever the account's login on this machine
 //!   is renewed, which revokes the token the box holds; and when the API refuses it ([`is_box_login_refusal`]);
 //! - the MCP servers of the account's own config (user and local scope of its `.claude.json`) and a profile's `--mcp-config`, rewritten so every
 //!   server that must run here is reached through `orq-agent mcp-bridge` under the same name (dynamic `mcpServers` replace a same-named server of
@@ -18,7 +18,7 @@
 //! - attachments are copied into the box at their own (mapped) path when a turn names them (`BoxLaunch::adapter_context`).
 //!
 //! Host-side readers (history, the goal transcript, forks) keep reading the host's account home, which the transcript mirror keeps current after
-//! every turn (spec §8.5).
+//! every turn.
 use indexmap::IndexMap;
 use claude_sdk::SdkPluginConfig;
 use orq_adapter_claude_2::agent_host::adapters::claude::models::{claude_version_gate_message, meets_minimum_claude_version, parse_claude_version};
@@ -249,13 +249,13 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
     if launch.sys().is_root && launch.sys().os != BoxOs::Win32 {
         env.insert("IS_SANDBOX".to_owned(), "1".to_owned());
     }
-    // The version gate runs against the BOX's CLI (§10): never started and told to fail later.
+    // The version gate runs against the BOX's CLI: never started and told to fail later.
     let version = parse_claude_version(&launch.version(&env_unset).await.unwrap_or_default());
     if !meets_minimum_claude_version(version.as_deref()) {
         let message = format!("In the box: {}", claude_version_gate_message(version.as_deref()));
         return Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxCliVersion, message).into());
     }
-    // The login (spikes doc (a)): a refresh-token-free `.credentials.json` in the box's config dir (`CLAUDE_CODE_OAUTH_TOKEN` would silently
+    // The login: a refresh-token-free `.credentials.json` in the box's config dir (`CLAUDE_CODE_OAUTH_TOKEN` would silently
     // switch the default model to Sonnet). The running CLI re-reads the file, so it is rewritten whenever the token runs short.
     let Some(config_dir) = env.get("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) else {
         let message = "This chat's Claude account has no config directory, so it cannot run in a box.";

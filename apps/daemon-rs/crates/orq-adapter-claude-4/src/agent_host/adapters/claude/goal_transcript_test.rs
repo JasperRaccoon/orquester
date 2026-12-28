@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/goal-transcript.test.ts
 //!
-//! Reading `goal_status` rows out of the CLI's own transcript (goals §6.1.4-5): where the file is, incremental offsets that never re-read a
+//! Reading `goal_status` rows out of the CLI's own transcript: where the file is, incremental offsets that never re-read a
 //! row, the set point, the restore scan, and every way a read can come up empty without failing the session.
 //!
 //! Real files in a temp dir; the rows are shaped like the live ones (a `goal_status` attachment between ordinary conversation rows).

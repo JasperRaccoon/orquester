@@ -86,7 +86,7 @@ function fixReview(maxLoops = 3, extra: { revRetry?: number; errorEdge?: boolean
   );
 }
 
-describe("engine: loop edges (spec 2026-11-10 §7.2)", () => {
+describe("engine: loop edges", () => {
   test("under its limit a loop edge runs its reset set again as new passes; the latest pass is what reads", async () => {
     const seen: { pass?: number; feedback?: string; reviewLatest?: unknown; attempt: number }[] = [];
     const agent = scripted("agent", {
@@ -827,7 +827,7 @@ describe("engine: loops across a daemon restart", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Gates inside loops (spec 2026-11-10 §6, §7.2, §7.3)
+// Gates inside loops
 // ---------------------------------------------------------------------------
 
 /** Fix → G (a gate); G.reject ↺ Fix; G.approve → Done. */

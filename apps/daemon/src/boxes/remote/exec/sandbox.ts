@@ -1,5 +1,5 @@
 /**
- * Workflow `shell` and `code` blocks in box projects (spec §8.8).
+ * Workflow `shell` and `code` blocks in box projects.
  *
  * {@link createBoxAwareSandboxRunner} wraps the host's `SandboxRunner`
  * (workflows/sandbox/sandbox.ts) and keeps its contract: a request whose

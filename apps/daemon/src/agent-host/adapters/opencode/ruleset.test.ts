@@ -1,5 +1,5 @@
 /**
- * The OpenCode column of the §4.3 decision table and the §4.4 permission-mode
+ * The OpenCode column of the decision table and the permission-mode
  * table — every row, asserted against the rules the adapter actually sends.
  */
 
@@ -29,10 +29,10 @@ function ruleFor(
 }
 
 // ---------------------------------------------------------------------------
-// §4.3 — the decision mapping table, OpenCode column
+// the decision mapping table, OpenCode column
 // ---------------------------------------------------------------------------
 
-test("§4.3: every decision maps to the reply the OpenCode column names", () => {
+test("every decision maps to the reply the OpenCode column names", () => {
   const table: [ApprovalDecision, "once" | "always" | "reject"][] = [
     ["accept", "once"],
     ["acceptForSession", "always"],
@@ -45,7 +45,7 @@ test("§4.3: every decision maps to the reply the OpenCode column names", () => 
   }
 });
 
-test("§4.3: the card falls back to the default four when the ask names no patterns", () => {
+test("the card falls back to the default four when the ask names no patterns", () => {
   const options = approvalOptionsFor({
     id: "per_1",
     sessionID: "ses_1",
@@ -60,7 +60,7 @@ test("§4.3: the card falls back to the default four when the ask names no patte
   assert.match(String(workspace?.warning), /other OpenCode sessions in this workspace/);
 });
 
-test("§4.3: a permission maps to a canonical request type", () => {
+test("a permission maps to a canonical request type", () => {
   assert.equal(mapPermissionToRequestType("read"), "file_read_approval");
   assert.equal(mapPermissionToRequestType("edit"), "file_change_approval");
   assert.equal(mapPermissionToRequestType("bash"), "command_execution_approval");
@@ -70,10 +70,10 @@ test("§4.3: a permission maps to a canonical request type", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §4.4 — the permission-mode table, OpenCode column
+// the permission-mode table, OpenCode column
 // ---------------------------------------------------------------------------
 
-test("§4.4 full access: `*`→allow plus an explicit external_directory allow", () => {
+test("full access: `*`→allow plus an explicit external_directory allow", () => {
   const rules = buildOpenCodePermissionRules("full-access");
   assert.deepEqual(rules, [
     { permission: "*", pattern: "*", action: "allow" },
@@ -81,7 +81,7 @@ test("§4.4 full access: `*`→allow plus an explicit external_directory allow",
   ]);
 });
 
-test("§4.4 supervised: `*`→ask, reads allow except `.env`", () => {
+test("supervised: `*`→ask, reads allow except `.env`", () => {
   const rules = buildOpenCodePermissionRules("approval-required");
   assert.equal(ruleFor(rules, "*"), "ask");
   assert.equal(ruleFor(rules, "read"), "allow");
@@ -91,7 +91,7 @@ test("§4.4 supervised: `*`→ask, reads allow except `.env`", () => {
   assert.equal(ruleFor(rules, "edit"), "ask");
 });
 
-test("§4.4 accept edits permits edits while shell and sensitive reads still ask", () => {
+test("accept edits permits edits while shell and sensitive reads still ask", () => {
   const rules = buildOpenCodePermissionRules("auto-accept-edits");
   assert.equal(ruleFor(rules, "edit"), "allow");
   assert.equal(ruleFor(rules, "bash"), "ask");
@@ -99,7 +99,7 @@ test("§4.4 accept edits permits edits while shell and sensitive reads still ask
   assert.equal(ruleFor(rules, "read", "*.env.*"), "ask");
 });
 
-test("§4.4 auto keeps supervised approval for edits, shell and sensitive reads", () => {
+test("auto keeps supervised approval for edits, shell and sensitive reads", () => {
   const rules = buildOpenCodePermissionRules("auto");
   assert.equal(ruleFor(rules, "*"), "ask");
   assert.equal(ruleFor(rules, "edit"), "ask");
@@ -108,7 +108,7 @@ test("§4.4 auto keeps supervised approval for edits, shell and sensitive reads"
   assert.equal(ruleFor(rules, "read", "*.env.*"), "ask");
 });
 
-test("§4.4: the read-only and always-allowed tools are exactly the documented set", () => {
+test("the read-only and always-allowed tools are exactly the documented set", () => {
   const rules = buildOpenCodePermissionRules("approval-required");
   for (const permission of ["glob", "grep", "lsp", "skill", "todowrite", "question"]) {
     assert.equal(ruleFor(rules, permission), "allow", `${permission} must be allowed`);
@@ -126,10 +126,10 @@ test("§4.4: the read-only and always-allowed tools are exactly the documented s
 });
 
 // ---------------------------------------------------------------------------
-// §4.6.3 / §4.6.5(a) — what the adapter synthesises
+// what the adapter synthesises
 // ---------------------------------------------------------------------------
 
-test("§4.6.3: a real command list keeps `/compact` first and drops skill-sourced rows", () => {
+test("a real command list keeps `/compact` first and drops skill-sourced rows", () => {
   const commands = buildSnapshot({
     version: "1.18.32",
     checkedAt: "2026-09-21T00:00:00.000Z",
@@ -150,7 +150,7 @@ test("§4.6.3: a real command list keeps `/compact` first and drops skill-source
   assert.equal(commands[1]?.input?.hint, "arg");
 });
 
-test("R2-11: a not-installed snapshot advertises no `/effort` either", () => {
+test("a not-installed snapshot advertises no `/effort` either", () => {
   // It carries `models: []`, so no reasoning descriptor exists at all.
   const snapshot = unusableSnapshot({
     installed: false,

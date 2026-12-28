@@ -1,5 +1,5 @@
 /**
- * The gate tools and run_workflow's launcher return (spec 2026-11-10 §6.3, §8), through THE executor:
+ * The gate tools and run_workflow's launcher return, through THE executor:
  * `run_workflow {wait: true}` returns at once when a gate of its run tree (a sub-workflow's too) asks
  * the calling chat; `decide_workflow_gate` resolves a gate by block name, maps each answer to a
  * compact next step, and is Act with no card; `list_workflow_gates` keeps a chat to its project plus

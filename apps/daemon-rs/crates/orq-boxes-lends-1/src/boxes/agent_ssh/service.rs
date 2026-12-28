@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/boxes/agent-ssh/service.ts
 //!
-//! Direct SSH for agents (spec docs/superpowers/specs/2026-11-22-tailnet-machines-and-agent-ssh-design.md §4.3):
-//! `ssh orq-<name>` (and scp, rsync, git, `docker -H ssh://`) from an agent's bash reaches a
-//! box its chat owns, or a Free-use machine, through the daemon's `BoxConnection` to `orq-agent`. No
-//! public IP, no inbound port, and no SSH from the daemon to anything.
+//! Direct SSH for agents: `ssh orq-<name>` (and scp, rsync, git,
+//! `docker -H ssh://`) from an agent's bash reaches a box its chat owns, or
+//! a Free-use machine, through the daemon's `BoxConnection` to `orq-agent`.
+//! No public IP, no inbound port, and no SSH from the daemon to anything.
 //!
 //! - **Aliases follow the box records.** A chat gets `orq-<name>` for each temporary box it owns
 //!   (a rented box, or the owner's machine lent to it) once that box is ready, until the box is
@@ -40,7 +40,7 @@
 //!   counts as open until [`AgentSsh::chats_loaded`] says the chat list is loaded; then the
 //!   aliases of chats that closed (or vanished) while the daemon was down go, like a chat close.
 //!
-//! Security (spec §7.3): agents run as the daemon's user and can read the appdir; the per-chat
+//! Security: agents run as the daemon's user and can read the appdir; the per-chat
 //! scoping is bookkeeping and cleanup, not isolation. No key, config body or host key is logged.
 use super::authorized_keys::{authorized_key_line, rewrite_authorized_keys};
 use super::proxy_server::{SshProxyOutcome, SshProxyServer, SshProxyServerOptions};

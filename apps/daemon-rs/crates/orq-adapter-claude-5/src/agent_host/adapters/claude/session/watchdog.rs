@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 2849-2910): the liveness watchdog (§3.1).
+//! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 2849-2910): the liveness watchdog.
 use super::ClaudeSession;
 use orq_agent_host_support_2::agent_host::support::deadline::TURN_LIVENESS_WINDOWS;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeErrorClass;
@@ -17,7 +17,7 @@ impl ClaudeSession {
         self.schedule_watchdog();
     }
 
-    /// No goal window here, on purpose (goals §5.2 widens only the host's watchdog): a Claude goal turn ends whenever its evaluation is deferred,
+    /// No goal window here, on purpose (only the host's watchdog is widened): a Claude goal turn ends whenever its evaluation is deferred,
     /// so it is never silent for longer than an ordinary turn.
     fn liveness_window_ms(&self) -> i64 {
         if self.has_open_tool.get() { TURN_LIVENESS_WINDOWS.active_tool_ms } else { TURN_LIVENESS_WINDOWS.idle_ms }
@@ -44,7 +44,7 @@ impl ClaudeSession {
         if self.closed.get() || self.normalizer.turn_state().is_none() {
             return;
         }
-        // Paused entirely while an approval or a user-input request is pending: a turn waiting on a human is not a stalled turn (§3.1).
+        // Paused entirely while an approval or a user-input request is pending: a turn waiting on a human is not a stalled turn.
         if !self.pending_approvals.borrow().is_empty() || !self.pending_user_inputs.borrow().is_empty() {
             self.schedule_watchdog();
             return;

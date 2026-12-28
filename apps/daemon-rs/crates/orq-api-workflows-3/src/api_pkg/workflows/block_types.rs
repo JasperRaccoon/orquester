@@ -1,6 +1,6 @@
 //! Port of packages/api/src/workflows/block-types.ts
 //!
-//! Automated workflows, the block catalogue: titles, descriptions, output shapes, default configs and default names (spec §4).
+//! Automated workflows, the block catalogue: titles, descriptions, output shapes, default configs and default names.
 //! Served to the editor palette and to the MCP's `list_workflow_block_types`; each type's runtime contract is in `guide`
 //! (`WORKFLOW_BLOCK_GUIDES`).
 use std::collections::HashSet;

@@ -1,4 +1,4 @@
-// Automated workflows — watching an unattended agent (spec §5.5).
+// Automated workflows — watching an unattended agent.
 //
 // Event-driven: the watcher subscribes to the daemon bus (`api.subscribe`) and re-reads the
 // session summary and thread on every event about its session, plus a safety re-read every 10 s —
@@ -6,7 +6,7 @@
 // wait is the injected clock's timer or a bus event.
 //
 // What it decides, in order, on every observation (only rows / turns after the block's baseline):
-//   1. an account failure (usage limit / auth, `failureReasonOfActivity`) → the failover loop (§5.4);
+//   1. an account failure (usage limit / auth, `failureReasonOfActivity`) → the failover loop;
 //   2. an open question → answer it (never /dismiss) — message-mode ones too;
 //   3. an open approval (should not happen under full access) → accept;
 //   4. a plan card on a settled turn (the model called ExitPlanMode anyway) → implement it;
@@ -27,7 +27,7 @@
 // and `maxMinutes` / the run's cancel end the watch from outside.
 //
 // The watcher itself performs NO side effect: it returns what to do, and the executor persists its
-// `WaitingOn` before doing it (§5.8).
+// `WaitingOn` before doing it.
 
 import type { SessionSummary } from "@orquester/api";
 import {
@@ -204,7 +204,7 @@ export async function actionablePlanMarkdown(api: DaemonApi, sessionId: string, 
   return null;
 }
 
-/** §5.5: the answers an unattended block gives — a custom answer where allowed, else "(Recommended)", else the first option. */
+/** The answers an unattended block gives — a custom answer where allowed, else "(Recommended)", else the first option. */
 export function autonomousAnswers(request: PendingUserInput): Record<string, unknown> {
   const answers: Record<string, unknown> = {};
   for (const q of request.questions) {
@@ -219,7 +219,7 @@ export function autonomousAnswers(request: PendingUserInput): Record<string, unk
   return answers;
 }
 
-/** §5.5: an approval is accepted (a one-shot grant, never "always" — OpenCode's is directory-wide). */
+/** An approval is accepted (a one-shot grant, never "always" — OpenCode's is directory-wide). */
 export function autonomousDecision(request: PendingApproval): string {
   const offered = request.options?.map((o) => o.decision);
   if (!offered || offered.length === 0 || offered.includes("accept")) return "accept";

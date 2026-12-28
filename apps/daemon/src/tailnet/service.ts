@@ -1,5 +1,5 @@
 /**
- * Tailscale on the daemon host, daemon-level (spec 2026-11-22 §4.7): independent of the boxes
+ * Tailscale on the daemon host, daemon-level: independent of the boxes
  * plugin, it owns
  *
  * - the daemon's tailnet HTTPS address (`https://<host>.ts.net:<port>`, Settings → Server): set up
@@ -44,7 +44,7 @@ import {
 } from "../boxes/tailscale/local.ts";
 import { chooseHttpsPort, decideHttps, decidePreview, ownHttpsRoutes, type HttpsDecision, type HttpsRecord } from "./decide.ts";
 
-/** How often the serve route and the previews are checked (spec §4.7.3). */
+/** How often the serve route and the previews are checked. */
 export const TAILNET_CHECK_INTERVAL_MS = 30_000;
 const PROBE_TIMEOUT_MS = 1_000;
 /** Dev-server ports a preview may share (below are system services; the tailnet port is the same number). */

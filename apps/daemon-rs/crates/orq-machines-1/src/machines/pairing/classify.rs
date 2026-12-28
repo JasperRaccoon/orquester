@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/machines/pairing/classify.ts
 //!
-//! SSH failures as [`MachineProblem`]s (tailnet machines spec §4.10): `ssh` exits 255 for its own errors, and its stderr names which one. The problem
+//! SSH failures as [`MachineProblem`]s: `ssh` exits 255 for its own errors, and its stderr names which one. The problem
 //! names the machine and the fix; raw stderr is never kept, returned or logged (a banner or a remote line may carry keys or `tskey-` values).
 use super::runner::SshRunResult;
 use orq_api_5::api_pkg::{MachineProblem, MachineProblemCode};

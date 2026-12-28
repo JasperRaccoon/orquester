@@ -1,6 +1,6 @@
 /**
- * Agent host — the thread index (design 2026-09-23 "thread index and lazy
- * boot", §C).
+ * Agent host — the thread
+ * index.
  *
  * One host-wide SQLite file of rows DERIVED from the per-thread logs: turn
  * boundaries with the byte range each turn owns, activity positions, markers
@@ -231,7 +231,7 @@ export interface ThreadIndex {
    */
   rewindable(threadId: string, turn: IndexedTurn): boolean;
 
-  // Activity paging (spec "History page": blocks walked back by activity count).
+  // Activity paging (blocks walked back by activity count).
   /** The activity's latest line, or null when the index does not know it. */
   itemPosition(threadId: string, itemId: string): IndexedItemPosition | null;
   /** The activity whose latest line has exactly this seq, or null. */

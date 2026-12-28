@@ -1,17 +1,17 @@
 //! Port of apps/daemon/src/agent-host/adapters/opencode/http.ts
 //!
-//! Agent host: the OpenCode HTTP client (spec §4.5 OpenCode).
+//! Agent host: the OpenCode HTTP client.
 //!
 //! Plain `fetch`, not `@opencode-ai/sdk`: every call the adapter makes is one of ~20 routes captured verbatim in
 //! `apps/daemon/test/fixtures/opencode/`, so a hand-rolled client is both smaller and pinned to what the server actually answers.
 //!
 //! Three rules hold for every call:
-//! - **Every call has a deadline** (§3.1). `with_deadline` aborts the underlying fetch through its signal, so an expired window frees
+//! - **Every call has a deadline**. `with_deadline` aborts the underlying fetch through its signal, so an expired window frees
 //!   the socket too.
 //! - **Auth is `Basic base64("opencode:<password>")`, exactly**: the literal username is checked and the empty-username form is rejected
 //!   (fixtures README observation 20). `/global/health` is behind the same gate, so the post-start version check already carries the
 //!   credential.
-//! - **The directory travels per request** (§4.5 "there is no cwd on the process"), as `?directory=` on every method. The header form
+//! - **The directory travels per request**, as `?directory=` on every method. The header form
 //!   works too, but the query is what the captures used on GET and HEAD.
 use indexmap::IndexMap;
 use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
@@ -84,7 +84,7 @@ impl ErrorClass for OpenCodeTransportError {
     }
 }
 
-/// Whether an error **structurally confirms** a missing session (§4.5 Resume). Only this may fall through to a fresh session; anything
+/// Whether an error **structurally confirms** a missing session (Resume). Only this may fall through to a fresh session; anything
 /// else must propagate, or a transient blip silently resets a live thread to an empty one.
 ///
 /// 1.18.5 makes the good case easy (`{"name":"NotFoundError","data":{…}}` with a 404) and shows exactly what this guards against: a

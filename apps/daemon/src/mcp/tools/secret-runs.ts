@@ -12,7 +12,7 @@
  *   card (`rememberOption`) adds the exact command to each secret's allowed commands for that target.
  * - A workflow-owned chat cannot raise the card (`ADMIN_NOT_AVAILABLE`): it runs allowed commands only.
  *
- * Everything goes through `DaemonApi` (D-1): the list route, and the run operations
+ * Everything goes through `DaemonApi`: the list route, and the run operations
  * (`secretRunStart` / `secretRunRead` / `secretRunCancel`, bound to the calling chat's principal).
  */
 

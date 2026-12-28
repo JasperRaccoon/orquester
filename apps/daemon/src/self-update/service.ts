@@ -1,5 +1,5 @@
-// Self-update (spec docs/superpowers/specs/2026-11-13-self-update-design.md): whether the commit
-// the daemon runs is behind its install's branch on GitHub, and the trigger for the host updater.
+// Self-update: whether the commit the daemon runs is behind its install's branch on GitHub, and
+// the trigger for the host updater.
 //
 // The checkout's `origin` is read from its git config as files (no git child). A check asks
 // GitHub's compare API (unauthenticated) at start and hourly; a failed check keeps the last result

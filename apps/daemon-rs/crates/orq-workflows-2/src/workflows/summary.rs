@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/summary.ts
 //!
-//! A workflow's rail row (`WorkflowSummary`, spec §7.1, §8.1): ONE derivation for every place a summary is built (the list route, the
+//! A workflow's rail row (`WorkflowSummary`): ONE derivation for every place a summary is built (the list route, the
 //! `workflow.upserted` event, and the engine's `summarize`, which delegates here, adding its live trigger state).
 use orq_api_5::api_pkg::{
     TriggerSummaryOptions, ValidateWorkflowOptions, Workflow, WorkflowRunSummary, WorkflowSummary, WorkflowSummaryErrors, WorkflowSummaryNotify,
@@ -121,7 +121,7 @@ pub fn build_workflow_summary(workflow: &Rc<Workflow>, deps: &WorkflowSummaryDep
             time_zone: Some(workflow.settings.timezone.clone()),
             now: deps.now,
         };
-        // What a run must pass (spec 2026-11-10 §8), on the manual trigger a run starts from: the Run now form and `list_workflows` read it
+        // What a run must pass, on the manual trigger a run starts from: the Run now form and `list_workflows` read it
         // here.
         let inputs = if run_trigger == Some(&node.id) { workflow_run_inputs(&workflow.nodes, Some(&node.id)) } else { None };
         triggers.push(WorkflowTriggerSummary {

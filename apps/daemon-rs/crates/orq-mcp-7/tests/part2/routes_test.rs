@@ -102,7 +102,7 @@ fn rebuild(index: &WorkflowReferenceIndex, workflows: &[Rc<Workflow>]) {
     index.rebuild(ReferenceIndexSource { workflows, ..Default::default() });
 }
 
-// session profile delete guard (spec §5.5, the saved-prompt expectWorkflowUses pattern)
+// session profile delete guard (the saved-prompt expectWorkflowUses pattern)
 
 struct Guarded {
     h: Harness,

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/agent-profile.ts
 //!
-//! Catalog family module `agent-profile` (unified MCP design 2026-10-15 §4 rows 38–39, §4.1, §7, §12.1): each agent CLI's own global
-//! configuration: MCP servers, skills, plugins, plugin marketplaces, hooks, slash commands and the global instruction file
-//! (docs/superpowers/specs/2026-09-28-agent-profile-design.md).
+//! Catalog family module `agent-profile`: each agent CLI's own global
+//! configuration: MCP servers, skills, plugins, plugin marketplaces,
+//! hooks, slash commands and the global instruction file.
 //!
 //! - `get_agent_profile` (Read, `reads`): every CLI's summary; one CLI's items; one item; the instruction file (paged); a
 //!   marketplace's plugins.
@@ -53,7 +53,7 @@ const MAX_TEXT_CHARS: usize = 4 * 1024 * 1024;
 /// Changes one edit_agent_profile call may carry (one card).
 pub const MAX_PROFILE_CHANGES: usize = 10;
 
-/// Agent profiles are global: no project, no session (§5.2 "Global" row).
+/// Agent profiles are global: no project, no session (row).
 fn global_scope(writes: bool) -> ScopeClaim {
     ScopeClaim { reads: if writes { ScopeReads::None } else { ScopeReads::Metadata }, writes, ..Default::default() }
 }

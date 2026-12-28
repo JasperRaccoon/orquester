@@ -1,10 +1,10 @@
 package agent
 
-// The built-in SSH server (spec 2026-11-22-tailnet-machines-and-agent-ssh-design.md
-// §4.3 Phase 2). It listens on no network port: each daemon-opened `ssh`
-// channel is one SSH transport. Only public keys the daemon pushed with
-// `ssh.keys` are accepted; they live in memory and are never written anywhere,
-// so replacing the set revokes a key at once (its open connections end too).
+// The built-in SSH server. It listens on no network port: each
+// daemon-opened `ssh` channel is one SSH transport. Only public
+// keys the daemon pushed with `ssh.keys` are accepted; they
+// live in memory and are never written anywhere, so replacing
+// the set revokes a key at once (its open connections end too).
 
 import (
 	"context"

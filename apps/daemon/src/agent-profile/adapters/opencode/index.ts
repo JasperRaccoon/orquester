@@ -1,5 +1,5 @@
 /**
- * OpenCode 1.18's global profile (spec §3, §4.6): everything under
+ * OpenCode 1.18's global profile: everything under
  * `~/.config/opencode` plus the skills it inherits from `~/.claude/skills` and
  * `~/.agents/skills`.
  *
@@ -15,7 +15,7 @@
  * (`config.ts`), comments kept. `plugin/orquester-status.js` is Orquester's own
  * and locked. `opencode serve` caches its config for good, so every mutation
  * notes that servers restart when idle (the service asks the agent host to
- * recycle them, spec §4.8).
+ * recycle them).
  */
 
 import { SecretDigester } from "../../infra/secret-digest.ts";

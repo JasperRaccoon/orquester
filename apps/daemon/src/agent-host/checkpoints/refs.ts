@@ -1,5 +1,5 @@
 /**
- * Checkpoint ref naming (spec §5.4).
+ * Checkpoint ref naming.
  *
  * One hidden ref per turn:
  * `refs/orquester/checkpoints/<base64url(threadId)>/turn/<n>`. The namespace is

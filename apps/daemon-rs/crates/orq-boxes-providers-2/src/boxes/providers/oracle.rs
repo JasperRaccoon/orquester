@@ -305,7 +305,7 @@ impl PriceBook {
     }
 }
 
-/// The pay-as-you-go USD price of a part; for tiered parts (A1) the paid tier.
+/// The pay-as-you-go USD price of a part; for tiered parts the paid tier.
 fn live_part_price(item: &Value) -> Option<f64> {
     let localizations = item.get("currencyCodeLocalizations")?.as_array()?;
     let usd = localizations.iter().find(|entry| entry["currencyCode"] == "USD")?;

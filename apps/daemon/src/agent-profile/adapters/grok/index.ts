@@ -1,6 +1,6 @@
 /**
  * Agent profile — Grok Build (1.0.34) adapter: every read and write of
- * `~/.grok` the profile makes (spec §3, §4.6 "Grok").
+ * `~/.grok` the profile makes.
  *
  * What lives where, and how "off" works:
  *

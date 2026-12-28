@@ -1,5 +1,5 @@
 /**
- * The host-parsed `/goal` (goals §5.1): the table every Codex `/goal …` is
+ * The host-parsed `/goal`: the table every Codex `/goal …` is
  * decided by before anything is committed. Codex's own TUI grammar
  * (`/goal [<objective>|clear|edit|pause|resume]`, subcommands matched on the
  * WHOLE argument, case-insensitively) plus the two host bounds — an objective
@@ -22,7 +22,7 @@ const image: AttachmentRef = {
   sizeBytes: 10
 };
 
-describe("parseHostGoalCommand (goals §5.1)", () => {
+describe("parseHostGoalCommand", () => {
   it("a bare /goal and `status` both ask for the status, in any case", () => {
     for (const text of ["/goal", "  /goal  ", "/GOAL", "/Goal status", "/goal STATUS", "/goal\tstatus  "]) {
       assert.deepEqual(parseHostGoalCommand(text), { kind: "status" }, JSON.stringify(text));

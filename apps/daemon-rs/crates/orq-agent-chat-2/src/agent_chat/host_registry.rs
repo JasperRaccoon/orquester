@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-chat/host-registry.ts
 //!
-//! Host updates (spec 2026-11-01 P2.2): the daemon's record of every agent host generation and its role,
+//! Host updates: the daemon's record of every agent host generation and its role,
 //! `<appdir>/daemon/agent-hosts.json` (`agent_host_registry_path`), and the foreign-threads file a host boots with
-//! (`agent_host_foreign_threads_path`, P2.3 R15).
+//! (`agent_host_foreign_threads_path`).
 //!
-//! The registry is how a restarted daemon finds the hosts it left running (P2.4 R29), so it is written before every step a crash
-//! could leave half-done (I5): atomically (tmp + rename), 0600. It is tolerant like every other persisted store here: an entry
+//! The registry is how a restarted daemon finds the hosts it left running, so it is written before every step a crash
+//! could leave half-done: atomically (tmp + rename), 0600. It is tolerant like every other persisted store here: an entry
 //! this daemon cannot parse is kept out of the live set but written back unchanged, and unknown fields of an entry it understands,
 //! or of the file, survive its rewrite.
 use indexmap::IndexSet;
@@ -25,7 +25,7 @@ pub struct HostRegistryFile {
     pub unparsed: Vec<Value>,
     /// Top-level fields besides `hosts` and `pendingAdoptions`, written back as they were.
     pub extra: Map<String, Value>,
-    /// Threads whose adoption by the primary had not completed (P2.5 I5); absent = none.
+    /// Threads whose adoption by the primary had not completed; absent = none.
     pub pending_adoptions: Option<Vec<String>>,
 }
 
@@ -101,7 +101,7 @@ pub async fn write_host_registry(path: &str, registry: &HostRegistryFile) -> rt:
     write_atomic(path, format!("{}\n", json::stringify_pretty(&file, 2))).await
 }
 
-/// P2.3 R15: the `{ "threadIds": string[] }` file a host boots with, naming every thread another live host owns (I3). Sorted,
+/// The `{ "threadIds": string[] }` file a host boots with, naming every thread another live host owns. Sorted,
 /// without duplicates. Atomic and 0600, like the token beside it.
 pub async fn write_foreign_threads(path: &str, thread_ids: impl IntoIterator<Item = String>) -> rt::Result<()> {
     write_atomic(path, format!("{}\n", json::stringify(&serde_json::json!({ "threadIds": sorted_set(thread_ids) })))).await

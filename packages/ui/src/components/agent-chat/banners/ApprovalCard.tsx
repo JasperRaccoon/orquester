@@ -33,7 +33,7 @@ export interface ApprovalCardProps {
   isResponding: boolean;
   /**
    * The thread's items, so a request carrying no `detail` can be joined to the
-   * tool call it gates by `toolUseId` (E2E E7). Optional: without it the card
+   * tool call it gates by `toolUseId`. Optional: without it the card
    * falls back to the request's own detail, and says so when there is none.
    */
   entries?: readonly ThreadItem[];
@@ -56,7 +56,7 @@ export interface ApprovalCardProps {
  *    dock sits right before the composer, and Shift+Tab there is a habit
  *    (Claude Code changes modes with it): it must not land one Enter away from
  *    an approval. Decline sits beside it; every other advertised option is in
- *    the overflow, last. With no advertised options the offered set is §4.3's
+ *    the overflow, last. With no advertised options the offered set is the
  *    default four, which puts "Always allow this session" and "Cancel" in that
  *    menu — it falls out of the split rather than being spelled twice.
  *  - **An option's `warning` is said on the card**, and is its button's
@@ -69,7 +69,7 @@ export interface ApprovalCardProps {
  * the provider gave none.
  *
  * It never steals focus and is never a modal: the user can keep typing with an
- * approval sitting there (§7.5) — and sending that message declines the
+ * approval sitting there — and sending that message declines the
  * request and redirects the agent (the composer says so).
  *
  * *T3: `ComposerPendingApprovalPanel.tsx:17-63`,

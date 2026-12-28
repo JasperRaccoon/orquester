@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/agent-host/ingestion/text-boundary.test.ts
-//! `split_buffered_text` (§5.6 "a flush never splits a code block").
+//! `split_buffered_text`.
 use super::split_buffered_text;
 
 /// a fence indented past a list marker still opens and closes

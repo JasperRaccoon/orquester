@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/linking/turn.ts
 //!
-//! Knowledge Graph linking: one graph does LLM work at a time (spec docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Linking
-//! across graphs").
+//! Knowledge Graph linking: one graph does LLM work at a
+//! time.
 //!
 //! Every graph has its own linking service; they share one turn, so the "worker sessions at once" setting still bounds the total. A linking run and an
 //! idle round (pair checks, concept merge checks, cluster names, summaries) both need the turn.

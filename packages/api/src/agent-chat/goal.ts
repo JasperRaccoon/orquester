@@ -1,12 +1,12 @@
 /**
- * Agent chat — provider-native goals (goals spec §4.1, §4.3:
- * `docs/superpowers/specs/2026-09-24-agent-goals-design.md`).
+ * Agent chat —
+ * provider-native goals.
  *
  * A goal is the PROVIDER's: Claude's `/goal` Stop hook, Codex's thread goal,
  * Grok's goal workflow. Orquester only mirrors it — an adapter normalises what
  * its provider says into {@link AgentGoal} and emits `thread.goal.updated`,
  * ingestion writes one `goal.updated` activity per update, and the fold keeps
- * the last one as the thread's {@link ThreadGoal} (goals §4.4). Nothing here is
+ * the last one as the thread's {@link ThreadGoal}. Nothing here is
  * ported: T3 Code has no goal surface.
  *
  * Every goal that reaches typed code from the wire or the disk goes through
@@ -19,7 +19,7 @@
  */
 
 // ---------------------------------------------------------------------------
-// The shape (§4.1)
+// The shape
 // ---------------------------------------------------------------------------
 
 export type AgentGoalStatus =
@@ -119,7 +119,7 @@ export interface GoalUpdatedPayload {
 }
 
 // ---------------------------------------------------------------------------
-// Parsers (§4.1)
+// Parsers
 // ---------------------------------------------------------------------------
 
 const GOAL_STATUSES: ReadonlySet<string> = new Set(AGENT_GOAL_STATUSES);
@@ -225,12 +225,12 @@ export function parseThreadGoal(value: unknown): ThreadGoal | null {
 }
 
 // ---------------------------------------------------------------------------
-// The row text (§4.3)
+// The row text
 // ---------------------------------------------------------------------------
 
 /**
  * Free text a goal row's summary quotes — the objective, the last check — is
- * cut to this many characters, the last one an ellipsis (§4.3). The payload
+ * cut to this many characters, the last one an ellipsis. The payload
  * keeps the whole text; the summary is a row label and must stay one.
  */
 export const GOAL_SUMMARY_TEXT_CHARS = 200;
@@ -249,7 +249,7 @@ function clip(text: string): string {
 }
 
 /**
- * The summary of a `goal.updated` row (§4.3). It reads the current goal, or —
+ * The summary of a `goal.updated` row. It reads the current goal, or —
  * on the achieved/failed/cleared rows whose goal is null — the one that ended;
  * a row naming neither still gets its bare label. The text it quotes is cut to
  * {@link GOAL_SUMMARY_TEXT_CHARS}.
@@ -302,7 +302,7 @@ export function goalActivitySummary(payload: GoalUpdatedPayload): string {
 }
 
 // ---------------------------------------------------------------------------
-// Predicates (§4.1)
+// Predicates
 // ---------------------------------------------------------------------------
 
 /** A change the timeline does not show as a row of its own: `progress` only. */
@@ -344,13 +344,13 @@ export function sameGoalState(
 }
 
 // ---------------------------------------------------------------------------
-// The typed command (§5.1)
+// The typed command
 // ---------------------------------------------------------------------------
 
 const GOAL_COMMAND_PATTERN = /^\/goal(?:\s|$)/i;
 
 /**
- * Whether typed text is a `/goal …` command (goals §5.1): the trimmed text is
+ * Whether typed text is a `/goal …` command: the trimmed text is
  * `/goal` followed by whitespace or nothing, in any case — `/goals` is not
  * one. Where goals are the host's to parse (`capabilities.goals.command ===
  * "host"`, Codex) such a text is a goal command and never a prompt; where the

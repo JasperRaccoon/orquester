@@ -26,7 +26,7 @@ fn a_known_event_round_trips() {
     }
 }
 
-/// A newer host's event type, and a payload that does not read, decode (§8) and are relayed as read.
+/// A newer host's event type, and a payload that does not read, decode and are relayed as read.
 #[test]
 fn an_unknown_event_is_kept_whole() {
     for value in [line("thread.newer", json!({"x": [1]})), line("thread.runtime-mode-set", json!({"runtimeMode": 5}))] {

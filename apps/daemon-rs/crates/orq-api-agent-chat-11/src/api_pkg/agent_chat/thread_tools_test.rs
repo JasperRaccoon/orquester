@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/thread-tools.test.ts
 //!
-//! The thread and delegation tools' link to the thread they acted on (design 2026-10-14 §5): kept through slimming on every
+//! The thread and delegation tools' link to the thread they acted on: kept through slimming on every
 //! provider's row, read only off a marked session-tool row.
 use indexmap::IndexSet;
 use orq_api_1::api_pkg::agent_chat::session_tools::session_tool_marked_data;
@@ -162,7 +162,7 @@ fn only_a_marked_message_is_another_chats() {
     assert_eq!(strip_thread_provenance("plain prompt"), "plain prompt");
 }
 
-// --- Header v2 (unified MCP design 2026-10-15 §8.2) ---
+// --- Header v2 ---
 
 /// a v2 message round-trips who, which session, which project, and the text alone — every origin and reply mode
 #[test]
@@ -294,7 +294,7 @@ fn a_reply_delivery_reads_as_another_chats() {
     assert_eq!(strip_thread_provenance(&reply), "LGTM");
 }
 
-/// reply notices: the empty reply reads exactly as §13 d says
+/// reply notices: the empty reply reads exactly as agreed
 #[test]
 fn reply_notices() {
     assert_eq!(

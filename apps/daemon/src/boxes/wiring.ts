@@ -1,6 +1,6 @@
 /**
  * Ephemeral AI VMs in the running daemon: every box module put together over the daemon's own
- * services, in the order `startDaemon` needs them (spec 2026-10-19; module map `README.md`).
+ * services, in the order `startDaemon` needs them (module map `README.md`).
  *
  * 1. {@link createDaemonBoxes} — before the session manager exists: the hub, the box service (its
  *    record store is the hub's, through a late reference that breaks the service ↔ hub cycle), the
@@ -20,7 +20,7 @@
  * records and the hub stay loaded, so a box project's paths keep routing to its (unreachable) box
  * instead of the empty stub, and a closed chat's temporary boxes are still destroyed.
  *
- * Config sync (spec §8.3): every live project box keeps its managed account homes, and every
+ * Config sync: every live project box keeps its managed account homes, and every
  * scope a chat's launch synced, under `BoxConfigSync.watch` from its setup (or the daemon's start,
  * or the plugin's switch-on) until its destroy (`BoxConfigWatches`).
  */
@@ -123,7 +123,7 @@ export interface DaemonBoxesDeps {
    * tabs (default: `createBoxGuiInstaller()` from `remote/gui`; tests pass a fake).
    */
   guiInstaller?: BoxGuiInstaller;
-  /** The host's voxl (spec 2026-11-10 §5), copied into VMs for their desktops (absent: VM desktops use RFB). */
+  /** The host's voxl, copied into VMs for their desktops (absent: VM desktops use RFB). */
   voxlStatus?: () => Promise<DesktopVoxlStatus>;
   /** Agent SSH: the `agentPrefs.sshConfigInclude` setting (Settings → Agent chat), read at start. */
   sshConfigInclude?: () => Promise<boolean>;
@@ -175,7 +175,7 @@ export interface DaemonBoxes {
   /** The Browser tab's URL suggestions: box projects get their box's listening ports. */
   browserSuggestions(projectPath: string, sniffed: string[]): Promise<string[]>;
   /**
-   * Tailnet previews (tailnet machines spec §4.7.4): the host loopback port forwarding to `port` of
+   * Tailnet previews: the host loopback port forwarding to `port` of
    * a box project's box (the dev-server forward, made on first use); null for a host project.
    */
   previewHostPort(projectPath: string, port: number): Promise<number | null>;
@@ -250,7 +250,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
     publish: boxConfigChangesPublisher(deps.broadcaster),
     logger: { warn: (message: string) => logger.warn(`[boxes] ${message}`) } as ConstructorParameters<typeof BoxConfigSyncService>[0]["logger"]
   });
-  // Agent config stays in sync for a box's whole life (spec §8.3): every scope a live project box
+  // Agent config stays in sync for a box's whole life: every scope a live project box
   // was synced with — at setup or at a chat's launch — stays watched until its destroy or the
   // plugin's switch-off. `watchedSync` is the sync the setup step and the agent host's route use.
   const watches = new BoxConfigWatches({
@@ -263,7 +263,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
   });
   const watchedSync = watches.syncing(configSync);
 
-  // Plugin tooling in boxes (spec §10): Better TS Typecheck's engine for the box's target.
+  // Plugin tooling in boxes: Better TS Typecheck's engine for the box's target.
   // `registry` is read lazily for the same reason as the hub's records.
   const registryRef: Pick<BoxRegistry, "get"> = { get: (boxId) => service?.registry.get(boxId) };
   const tooling = createBoxToolingProvisioner({
@@ -337,7 +337,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
   const forgotten = new Set<string>();
   const templatesStarting = new Set<string>();
 
-  // Agent SSH (spec 2026-11-22 §4.3): built after `projectForwards`, so a project box's re-listen on
+  // Agent SSH: built after `projectForwards`, so a project box's re-listen on
   // connect is queued before the aliases' checks of their forwards. Chats are known from `attach` on.
   const agentSsh = new AgentSsh({
     baseDir: deps.baseDir,
@@ -358,7 +358,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
   /** The box service as the temporary-box tools see it (`boxes/temporary/contract.ts`). */
   const temporaryBoxes: TemporaryBoxes = {
     createTemporaryBox: (input) => {
-      // Machines (tailnet machines spec §4.1): a chat borrows only an owner's machine it may run
+      // Machines: a chat borrows only an owner's machine it may run
       // commands on; a Hidden one is refused exactly like an id that is no free machine (placement.ts).
       if (input.provider === "byo" && input.size !== undefined && boxes.machineAccess()?.allowsBox(input.size, "commands") === false) {
         return Promise.reject(new BoxError(409, "BOX_NOT_READY", "That machine of yours is in use or not connected right now."));
@@ -442,7 +442,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
   };
 
   /**
-   * The Template tab's command (spec §8.2 step 5): typed into a new terminal in the project's box
+   * The Template tab's command: typed into a new terminal in the project's box
    * the first time the box is ready. The project record notes the start first, so a restart (or a
    * second change event) never types it twice.
    */
@@ -511,7 +511,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
       // A closed chat's temporary boxes are destroyed whatever the plugin switch says (they bill either way).
       attachment.temporaryBoxTools.setCleanup(temporaryBoxes);
 
-      // Sessions in box projects never refresh their account on this host (spec §7).
+      // Sessions in box projects never refresh their account on this host.
       sessions.setBoxProjectPredicate((path) => registry.locate(path).kind === "box");
       const credentialFiles = nodeCredentialFiles(agentAccountsDir(deps.baseDir));
       const onSessionsChanged = (listener: () => void): (() => void) => {
@@ -584,7 +584,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
         ...(opencode ? { opencode: { hostCommand: opencode } } : {})
       });
 
-      // Agent chats in box projects run their CLI in the box (spec §8.5).
+      // Agent chats in box projects run their CLI in the box.
       attachment.agentChat.setBoxes({ registry, tooling });
 
       // Agent SSH: aliases are read back and reconciled, and the proxy socket opens.

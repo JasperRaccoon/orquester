@@ -1,7 +1,7 @@
-// state.json — the Knowledge Graph plugin's linking state (spec
-// docs/superpowers/specs/2026-10-23-knowledge-graph-plugin-design.md, "Linking runs"): the myKG
-// session the graph lives in, what is waiting to be linked, the run in flight (persisted BEFORE its
-// child is spawned, so a restart re-runs it), recent run results, token totals and the last error.
+// state.json — the Knowledge Graph plugin's linking state:
+// the myKG session the graph lives in, what is waiting to be linked, the
+// run in flight (persisted BEFORE its child is spawned, so a restart
+// re-runs it), recent run results, token totals and the last error.
 //
 // This module imports only zod: the path helper (`knowledgeStatePath`) lives in index.ts, which
 // re-exports this file. `@orquester/config` does not depend on `@orquester/api`, so the run and
@@ -105,14 +105,14 @@ export const knowledgeCurrentRunSchema = z
      */
     pidStartTime: z.number().int().nonnegative().nullable().catch(null),
     /**
-     * Entries the run re-links with neighbour context (phase 2 spec, "Automatic re-linking"), also
+     * Entries the run re-links with neighbour context, also
      * in `entryIds`: not new content, so they never count toward schema growth, and a run that does
      * not succeed leaves them to the re-linker rather than the pending set. Absent: none.
      */
     relinkEntryIds: z.array(z.string()).optional().catch(undefined),
     /**
-     * Entries whose Pass 2 task this run showed with neighbour context (phase 2 spec, "Neighbour
-     * context"), recorded as the tasks are handed out: only these record the linking-context version
+     * Entries whose Pass 2 task this run showed with neighbour context,
+     * recorded as the tasks are handed out: only these record the linking-context version
      * when the run links them. Absent: none yet.
      */
     contextEntryIds: z.array(z.string()).optional().catch(undefined)
@@ -132,7 +132,7 @@ export const knowledgePauseRecordSchema = z
 export type KnowledgePauseRecord = z.infer<typeof knowledgePauseRecordSchema>;
 
 /**
- * One entry's last re-link (phase 2 spec, "Automatic re-linking"): at which linking-context version
+ * One entry's last re-link: at which linking-context version
  * and content hash, and how many re-links in a row at those failed to extract it.
  */
 export const knowledgeRelinkAttemptSchema = z
@@ -158,7 +158,7 @@ const relinkAttemptsSchema = z
   });
 
 /**
- * Automatic re-linking (phase 2 spec): what outlives a restart. Which entries still need it is read
+ * Automatic re-linking: what outlives a restart. Which entries still need it is read
  * from the entries themselves (their linking-context version), so only the extra bookkeeping is here.
  */
 export const knowledgeRelinkStateSchema = z
@@ -223,7 +223,7 @@ export const knowledgeLinkingStateSchema = z
       .passthrough()
       .catch({ total: { in: 0, out: 0 }, byDay: {} }),
     lastError: z.object({ message: z.string(), at: z.string() }).passthrough().nullable().catch(null),
-    /** Automatic re-linking (phase 2 spec); absent from older files: nothing done yet. */
+    /** Automatic re-linking; absent from older files: nothing done yet. */
     relink: knowledgeRelinkStateSchema.catch(emptyKnowledgeRelinkState).default(emptyKnowledgeRelinkState)
   })
   .passthrough();
@@ -314,7 +314,7 @@ function jsonEqual(a: unknown, b: unknown): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// pair-checks.json — LLM pair checks of two entries (phase 2 spec, "Pair checks")
+// pair-checks.json — LLM pair checks of two entries
 // ---------------------------------------------------------------------------
 //
 // `knowledgePairChecksPath(appdir)`. One record per checked pair (`a` < `b`) with both entries'

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/activity-ladder.test.ts
 //!
-//! The ONE ladder of §6.4. Every rung, in priority order, plus the two race fallbacks the spec calls non-optional: each of these
+//! The ONE ladder. Every rung, in priority order, plus the two race fallbacks the spec calls non-optional: each of these
 //! encodes a bug T3 hit.
 use super::*;
 use serde_json::{Value, json};
@@ -197,7 +197,7 @@ async fn a_plan_ready_thread_pushes_even_while_background_work_is_live() {
     assert_eq!(push(summary), Some("plan-ready"));
 }
 
-// goals §4.7: a goal the provider keeps working on by itself
+// goals: a goal the provider keeps working on by itself
 
 fn goal(status: &str, continuing: bool) -> Value {
     json!({ "objective": "ship it", "status": status, "continuing": continuing })
@@ -242,7 +242,7 @@ async fn an_errored_session_is_an_error_unless_the_host_says_the_goal_still_cont
     assert_eq!(rung(json!({ "chatSessionStatus": "error", "goal": not_continuing() })), "error");
     assert_eq!(push(json!({ "chatSessionStatus": "error", "goal": not_continuing() })), Some("finished"));
     assert_eq!(rung(json!({ "chatSessionStatus": "error", "goal": null })), "error");
-    // With one pending (goals §5.5: a goal turn killed by a restart, settled as an error while its session is being resumed), the
+    // With one pending (a goal turn killed by a restart, settled as an error while its session is being resumed), the
     // host's `continuing` is authoritative: no finished stamp, no push; the ladder re-derives nothing.
     let gap = resolve(json!({ "chatSessionStatus": "error", "latestTurn": turn("failed", DONE), "goal": continuing() }));
     assert_eq!(all(&gap), ("goal-continuing", "working", None));

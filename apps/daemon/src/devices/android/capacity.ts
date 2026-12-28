@@ -1,5 +1,5 @@
 /**
- * How many emulators this machine may run (spikes §2 "Density"): each booted instance holds
+ * How many emulators this machine may run: each booted instance holds
  * ≈3.0–3.2 GB of private RAM (snapshot RAM is not shared) and the host keeps 8 GB for itself;
  * a device that is streamed and driven costs 6–10 threads, so about one per 8 threads can be
  * actively used at once.

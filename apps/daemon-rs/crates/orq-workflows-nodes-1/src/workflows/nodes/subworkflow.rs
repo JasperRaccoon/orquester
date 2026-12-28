@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/nodes/subworkflow.ts
 //!
-//! The Run workflow block (spec §4): a child run of another workflow, linked both ways, depth ≤ 5, cycles refused. Its output is the
+//! The Run workflow block: a child run of another workflow, linked both ways, depth ≤ 5, cycles refused. Its output is the
 //! child's final output; a child that does not succeed fails the block with `child_run_failed`. Resumable through the `child-run`
 //! `WaitingOn`.
 use async_trait::async_trait;
@@ -38,7 +38,7 @@ fn not_started(error: Error) -> Result<NodeResult> {
     }
     let limit = engine.is_some_and(|refusal| refusal.code == WorkflowErrorCode::LimitExceeded);
     let kind = if limit { WorkflowBlockErrorKind::LimitExceeded } else { WorkflowBlockErrorKind::Validation };
-    // The child's declared inputs refused the value: every problem, field by field (§11).
+    // The child's declared inputs refused the value: every problem, field by field.
     let input_errors = engine.and_then(|refusal| refusal.input_errors.as_ref());
     failed(kind, input_errors.map(|errors| json!({ "inputErrors": json::to_value(errors) })))
 }

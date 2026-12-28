@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/store/binding.test.ts
 //!
-//! The provider-session binding's merge contract (§3.3, §4.1). The whole point of the file is that a write which says nothing about the cursor
+//! The provider-session binding's merge contract. The whole point of the file is that a write which says nothing about the cursor
 //! cannot erase it, so that is what most of this asserts.
 use super::{BINDING_FILE_NAME, MergeSessionBindingInput, merge_session_binding};
 use crate::agent_host::store::store_testing::default_options;
@@ -39,7 +39,7 @@ fn merge(existing: Option<&ProviderSessionBinding>, patch: ProviderSessionBindin
     }))
 }
 
-// mergeSessionBinding (§3.3)
+// mergeSessionBinding
 
 /// an omitted field is UNCHANGED — the rule the cursor exists for
 /// (an explicit `undefined` is also unchanged, never a clear: in Rust both are `None`)
@@ -94,7 +94,7 @@ fn last_seen_at_is_the_writes_own_stamp() {
     assert_eq!(merge(Some(&base()), ProviderSessionBindingPatch::default())["lastSeenAt"], "2026-09-22T01:00:00.000Z");
 }
 
-// the store's binding file (§8 rollback boundary)
+// the store's binding file (rollback boundary)
 
 fn open(root: &TempDir) -> Rc<dyn AgentThreadStore> {
     create_thread_store(default_options(root))

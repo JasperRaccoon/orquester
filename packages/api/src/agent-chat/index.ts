@@ -1,6 +1,6 @@
 /**
  * `@orquester/api/agent-chat` — every wire and domain contract of the agent
- * chat GUI (spec `docs/superpowers/specs/2026-09-21-agent-chat-gui-design.md`).
+ * chat GUI.
  *
  * Import from here to get T3 Code's spelling of every name, including
  * `RuntimeMode` (the permission mode). The root `@orquester/api` barrel

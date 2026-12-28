@@ -5,7 +5,7 @@
  * them to the window and the protocol handler.
  */
 
-// --- Agent visuals: the page scheme (spec 2026-10-14 §2.2) ---
+// --- Agent visuals: the page scheme ---
 //
 // `orq-visual://local/api/agent-visuals/…` names a page on the local daemon;
 // `orq-visual://remote/<base64url endpoint>/api/agent-visuals/…` names one on

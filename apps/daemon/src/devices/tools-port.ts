@@ -1,5 +1,5 @@
 /**
- * What the `devices` MCP tools reach through `DaemonApi` (devices spec §9): the device service's
+ * What the `devices` MCP tools reach through `DaemonApi`: the device service's
  * agent-facing operations, always for ONE chat — the calling agent's, taken from its principal by
  * `InjectDaemonApi` (never from arguments). Types and one adapter: the tool module
  * (`mcp/tools/devices.ts`) imports this file's types alone.

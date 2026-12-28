@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/child-question.test.ts
 //!
-//! A collab child's QUESTION at the orchestrator seam (plan `2026-09-24-follow-ups-adapters-output-composer-history`, Task 3, fix round 2).
+//! A collab child's QUESTION at the orchestrator seam.
 //!
 //! The real chain, end to end: the orchestrator and the real ingestion, the real Codex adapter and session, and the scripted mock
 //! `codex app-server`. A child asks the user a question; the parent's `wait` returns and the parent's turn settles with the card still open. On
-//! every live `turn.completed` the orchestrator dismisses the native-callback questions of that turn (`settle_stranded_questions`, §6.2), in the
+//! every live `turn.completed` the orchestrator dismisses the native-callback questions of that turn (`settle_stranded_questions`), in the
 //! log only, because the provider's request is taken to have died with the turn. A child's request does not die with the PARENT's turn: a question
 //! stamped with the parent's turn was swept there, and the child waited until a Stop. Turnless, it survives the parent's turn end, and the user's
 //! answer reaches the child.

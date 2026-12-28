@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/index.ts
 //!
-//! Agent host: the Grok adapter (spec §4.5 Grok).
+//! Agent host: the Grok adapter.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts` + `apps/server/src/provider/Layers/GrokProvider.ts`.
 //!
@@ -9,11 +9,11 @@
 //! `tool_calls.rs`, `subagents.rs`, `background_tasks.rs`, `loops.rs`) and the state they share (`normalizer_state.rs`), with the session's goal
 //! mirrored by `goal.rs`; the probe in `probe.rs`.
 //!
-//! Where this adapter deviates from spec §4.5, it is because the CLI installed on this host behaves differently and the fixtures prove it. Each
+//! Where this adapter deviates, it is because the CLI installed on this host behaves differently and the fixtures prove it. Each
 //! deviation is documented at its call site; the headline ones are:
 //!
 //! - **Grok DOES emit token usage and a context window**, so `reports_context_window` is `true` and `turn.completed` carries a real
-//!   `TurnTokenUsage` (§4.5 says it emits none).
+//!   `TurnTokenUsage` (it was thought to emit none).
 //! - **Permission requests are off unless `[features] support_permission = true`**: the adapter writes that key into a managed account home, or
 //!   warns when the home is not ours to edit.
 //! - **`allow_always` is advertised**, as `options[0]`; selection keys on `kind`, never on index.
@@ -74,17 +74,17 @@ use std::rc::{Rc, Weak};
 const GROK_REF_IDS: [&str; 1] = ["grok"];
 const ADAPTER_ID: AgentAdapterId = AgentAdapterId::Grok;
 
-/// §4.1 capabilities.
+/// capabilities.
 ///
-/// `reports_context_window: true` is the reality correction of §4.5: the context size rides `_meta.totalTokens` on every streamed chunk and the
+/// `reports_context_window: true` is the reality correction: the context size rides `_meta.totalTokens` on every streamed chunk and the
 /// window is `initialize._meta.modelState…totalContextTokens` (500 000).
 ///
 /// `show_plan_mode_toggle: false` stays: plan mode is entered by the *model* through `enter_plan_mode`, not by a per-turn client flag, so a toggle
 /// would promise a control that does not exist.
 ///
-/// `supports_conversation_rollback: false` stays too: there is no provider-side rollback, and §5.5 step 2 refuses before anything is touched.
+/// `supports_conversation_rollback: false` stays too: there is no provider-side rollback, and step 2 refuses before anything is touched.
 ///
-/// `goals` (goals §4.5): `/goal …` is forwarded and the CLI parses it; the goal runs inside the prompt that set it (fixture 30), and the CLI never
+/// `goals`: `/goal …` is forwarded and the CLI parses it; the goal runs inside the prompt that set it (fixture 30), and the CLI never
 /// continues a goal across turns by itself (`continues_across_turns: false`): the prompts it starts on its own (fixtures README observation 40) are
 /// turns of their own; and `/goal status|pause|resume|clear` are prompts like any other. Grok would queue a second prompt behind the running one
 /// (fixtures README observation 19), but a steer cancels the running prompt first (the whole goal run, which Grok then reports paused; read off
@@ -113,7 +113,7 @@ const GROK_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
     origin: rt::Origin::new(),
 };
 
-/// The §3.2 PENDING snapshot: what `GET /providers` answers for Grok before any probe has run in this host process. Synchronous, no I/O.
+/// The PENDING snapshot: what `GET /providers` answers for Grok before any probe has run in this host process. Synchronous, no I/O.
 ///
 /// *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73`, `initialSnapshot(settings)`; `Layers/ClaudeProvider.ts:595-640`, the pending
 /// shape (`installed:false`, `auth:{status:"unknown"}`, the "has not been checked in this session yet" message) **plus a bundled catalog**.*
@@ -141,7 +141,7 @@ pub fn pending_grok_snapshot(checked_at: &str) -> ProviderSnapshot {
     }
 }
 
-/// At most this many per-cwd overlays are retained (§4.6.4).
+/// At most this many per-cwd overlays are retained.
 const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
 
 /// The home a probe uses before any session has named one. An EMPTY path is deliberate: `support/env.rs` only sets `GROK_HOME` for a non-empty
@@ -218,7 +218,7 @@ struct GrokAdapter {
     /// Every session stop in flight (a restart's, a replaced session's, the host's teardown's), so [`AgentAdapter::stop_all`] waits for all of
     /// them, not only for the ones its own call started. The host's teardown calls it twice: this adapter's abort listener takes the session map
     /// and starts every stop, and `main.rs`'s own call, right after, used to find the map empty and return at once; the process then exited with
-    /// the helper sweep and the closing rows still in flight (final review A, I1).
+    /// the helper sweep and the closing rows still in flight.
     stopping: RefCell<Vec<Promise<Result<()>>>>,
     events: Rc<GrokEvents>,
     /// By cwd, oldest first.
@@ -251,7 +251,7 @@ impl GrokAdapter {
         adapter.context.signal.on_abort(move |_| {
             let Some(adapter) = me.upgrade() else { return };
             // `stop_all` waits for every `session.stop()`, any of which can fail; `main.rs` checks its own call for exactly this reason and the
-            // signal handler must too (Q1 #26).
+            // signal handler must too.
             let stopped = adapter.stop_all();
             rt::spawn(async move {
                 if let Err(error) = stopped.await {
@@ -299,7 +299,7 @@ impl GrokAdapter {
         let thread_id = input.thread_id.clone();
         let existing = self.session(&thread_id);
         if let Some(existing) = existing {
-            // One live session per thread: a cursor must never be advanced by two processes (§3.1).
+            // One live session per thread: a cursor must never be advanced by two processes.
             self.track(existing.stop(GrokStopOptions::default())).await?;
             self.sessions.borrow_mut().shift_remove(&thread_id);
         }
@@ -317,9 +317,9 @@ impl GrokAdapter {
             extra_env: extra_env(),
         })?;
 
-        // Agent Profiles (spec §6.3): a profile thread renders its home's `config.toml` and gets `--no-leader` / `--plugin-dir` before every
+        // Agent Profiles: a profile thread renders its home's `config.toml` and gets `--no-leader` / `--plugin-dir` before every
         // spawn; a home it cannot launch from fails the start (`profile_launch.rs`). `None` for a Global thread: nothing below changes for it.
-        // boxes (spec 2026-10-19 §8.5): sync, then the box's grok. A profile's home is rendered on this machine (the source its box copy syncs
+        // boxes: sync, then the box's grok. A profile's home is rendered on this machine (the source its box copy syncs
         // from) with the plugins `grok inspect` finds IN the box, then synced into the box again.
         let profile_input = |command: &str| GrokProfileSpawnInput {
             profile: input.profile.clone(),
@@ -352,7 +352,7 @@ impl GrokAdapter {
         };
         let command = box_launch.as_ref().map_or(host_command, |launch| launch.bin.clone());
 
-        // Design 2026-10-14 §1.2: a fresh credential per `grok agent stdio` launch, carried by the ACP `mcpServers` entry (`session_tools.rs`);
+        // A fresh credential per `grok agent stdio` launch, carried by the ACP `mcpServers` entry (`session_tools.rs`);
         // this issue revokes the thread's previous one, and `on_closed` revokes this.
         let launch = SessionToolsLaunch {
             agent: ADAPTER_ID,
@@ -415,7 +415,7 @@ impl GrokAdapter {
                 deny: Some(grant.prepared.deny.clone()),
                 denied_url: Some(grant.denied_url),
             }),
-            // No grant: no tools, but every denied server, and a user's `orquester`, is still shadowed (§12.1 never fails open).
+            // No grant: no tools, but every denied server, and a user's `orquester`, is still shadowed (it never fails open).
             None if self.context.session_tools.is_some() => Some(GrokSessionToolsLaunch {
                 url: None,
                 authorization: None,
@@ -439,7 +439,7 @@ impl GrokAdapter {
             runtime_mode: input.runtime_mode,
             model_selection: input.model_selection.clone(),
             resume_cursor: input.resume_cursor.clone(),
-            // Goals §5.3. `carry_goal` needs nothing here: a Grok goal lives in the session's own files, which every account home shares, so a
+            // `carry_goal` needs nothing here: a Grok goal lives in the session's own files, which every account home shares, so a
             // load under the new account replays it like any other.
             known_goal: input.known_goal.clone().flatten(),
             now: Some({
@@ -476,7 +476,7 @@ impl GrokAdapter {
                 })
             }),
             // A crashed child would otherwise leave a dead session in the map, so `has_session` stays true and `list_sessions()` keeps reporting
-            // it to the §3.3 reconcile and the drain-restart (Q1 #30).
+            // it to the reconcile and the drain-restart.
             on_closed: Some({
                 let (me, revoke, box_launch) = (self.me.clone(), revoke.clone(), box_launch.clone());
                 Rc::new(move |session| {
@@ -523,7 +523,7 @@ impl GrokAdapter {
             return Err(error);
         }
 
-        // §4.6.4: refresh the per-cwd skill overlay off session start, forked so it never delays the first turn. boxes: the box's skills are not
+        // Refresh the per-cwd skill overlay off session start, forked so it never delays the first turn. boxes: the box's skills are not
         // this machine's to probe.
         if box_launch.is_none() {
             let (adapter, cwd) = (self.clone(), input.cwd.clone());
@@ -541,7 +541,7 @@ impl GrokAdapter {
         if str16::len(text) > MAX_TURN_INPUT_CHARS {
             return Err(Error::new(format!("grok: turn input exceeds {MAX_TURN_INPUT_CHARS} characters")));
         }
-        // §4.6.5: a provider-side permission change would desynchronise the host's runtime mode; and `/always-approve off` is additionally a no-op
+        // A provider-side permission change would desynchronise the host's runtime mode; and `/always-approve off` is additionally a no-op
         // on this CLI, so the user would believe they had changed something.
         if is_blocked_grok_command(text) {
             return Err(grok_blocked_command_error());
@@ -552,7 +552,7 @@ impl GrokAdapter {
         }
 
         let session = self.require_session(&input.thread_id)?;
-        // References only (§4.1): the host owns the bytes, the adapter only ever hands the agent a path it can read for itself.
+        // References only: the host owns the bytes, the adapter only ever hands the agent a path it can read for itself.
         // boxes: a box session's attachments are copied into its box and named by their box path.
         let resolve = match session.box_launch() {
             Some(launch) => launch.adapter_context(&self.context).resolve_attachment_path,
@@ -641,7 +641,7 @@ impl GrokAdapter {
 
     // Snapshot
 
-    /// One call, not two (§4.1). Refreshes are serialised so two clients opening Settings cannot run two probes.
+    /// One call, not two. Refreshes are serialised so two clients opening Settings cannot run two probes.
     async fn refresh(self: Rc<Self>, cwd: Option<String>) -> Result<ProviderSnapshot> {
         if let Some(cwd) = &cwd {
             self.refresh_workspace(cwd).await?;
@@ -675,8 +675,8 @@ impl GrokAdapter {
         })
         .await?;
 
-        // §4.5: "typed probe errors so a failure never caches an empty catalogue". One timed-out `grok inspect --json` must not blank the Settings
-        // card and the composer's skill menu (R4 #5); the per-cwd overlay already had this rule, the machine-level snapshot did not.
+        // "typed probe errors so a failure never caches an empty catalogue". One timed-out `grok inspect --json` must not blank the Settings
+        // card and the composer's skill menu; the per-cwd overlay already had this rule, the machine-level snapshot did not.
         let previous = self.last_snapshot.borrow().clone();
         let previous = previous.as_ref();
         let slash_commands = if probe.slash_commands.is_empty() { vec![COMPACT_SLASH_COMMAND.clone()] } else { probe.slash_commands };
@@ -732,7 +732,7 @@ impl GrokAdapter {
             return Ok(());
         }
         overlays.shift_remove(cwd);
-        // The machine-level catalog is the command source; the overlay carries only skills, per §4.6.4.
+        // The machine-level catalog is the command source; the overlay carries only skills.
         let slash_commands =
             self.last_snapshot.borrow().as_ref().map_or_else(|| vec![COMPACT_SLASH_COMMAND.clone()], |last| last.slash_commands.clone());
         let checked_at = self.context.clock.now_iso();
@@ -822,7 +822,7 @@ impl AgentAdapter for GrokAdapter {
         rt::spawn(async move { sent?.await.map(drop) })
     }
 
-    /// E6: rebuild a timeline for a thread whose history the host has never seen: a §6.1 resume of somebody else's conversation, or one whose
+    /// Rebuild a timeline for a thread whose history the host has never seen: a resume of somebody else's conversation, or one whose
     /// `events.ndjson` predates this host.
     ///
     /// Grok has no transcript RPC; the only source is what `session/load` replays: the session's persisted update log, its chunks coalesced
@@ -839,14 +839,14 @@ impl AgentAdapter for GrokAdapter {
     ///
     /// Grok exposes no transcript RPC, and `session/load` replays only a fraction of the history (39 events produced, 5 replayed), so the only
     /// honest source is what this adapter itself observed: one opaque item per settled turn, carrying the provider's own prompt id and stop reason.
-    /// §4.1 calls the items opaque, and that is exactly what they are here.
+    /// The items are opaque, and that is exactly what they are here.
     fn read_thread(&self, thread_id: &str) -> Promise<Result<ThreadSnapshot>> {
         Promise::resolved(
             self.require_session(thread_id).map(|session| ThreadSnapshot { thread_id: session.thread_id.clone(), turns: session.turns() }),
         )
     }
-    /// §4.5: **no rollback.** Validated first so a malformed request is still a validation error, then always refused: a provider that cannot roll
-    /// back its conversation must reject the operation rather than half-perform it (§10), and the refusal happens at step 2 of §5.5, before anything
+    /// **no rollback.** Validated first so a malformed request is still a validation error, then always refused: a provider that cannot roll
+    /// back its conversation must reject the operation rather than half-perform it, and the refusal happens at step 2, before anything
     /// on disk or in the provider is touched. A `target` changes nothing: there is no turn to find.
     fn rollback_thread(&self, thread_id: &str, num_turns: i64, _target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
         Promise::resolved(self.require_session(thread_id).and_then(|_| {
@@ -869,7 +869,7 @@ impl AgentAdapter for GrokAdapter {
         session.background_task_live(task_id)
     }
 
-    /// MCP Apps (spec 2026-10-14 §3), through the thread's live session. Grok has no additive context channel for a turn (ACP's `session/prompt`
+    /// MCP Apps, through the thread's live session. Grok has no additive context channel for a turn (ACP's `session/prompt`
     /// takes content blocks only, which would read as the user's own words), so an app's `ui/update-model-context` is not offered.
     fn mcp_apps(&self) -> Option<Rc<dyn AdapterMcpApps>> {
         Some(self.this())
@@ -957,7 +957,7 @@ impl AgentAdapter for GrokAdapter {
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
         rt::spawn(self.this().refresh(input.cwd))
     }
-    /// §3.2 layer one. Synchronous, no I/O; see `adapters/pending.rs`.
+    /// Layer one. Synchronous, no I/O; see `adapters/pending.rs`.
     fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
         pending_grok_snapshot(checked_at)
     }
@@ -985,11 +985,11 @@ fn rejected<T: Clone + 'static>(error: Error) -> Promise<Result<T>> {
     Promise::resolved(Err(error))
 }
 
-/// §4.6.5(c) / §4.6.6: Grok's `/always-approve` is **refused**, because a provider-side permission change would desynchronise the host's runtime mode;
+/// Grok's `/always-approve` is **refused**, because a provider-side permission change would desynchronise the host's runtime mode;
 /// on this CLI it is additionally a no-op, so the user would believe they had changed something (README 6).
 ///
 /// Exported so the refusal can happen where it can still be a 400: the composer pre-check and the host's `decide("turn")` both need the same
-/// predicate, and by the time `send_turn` fails, the user message has already been committed (R2 #7). The adapter keeps the check as the backstop.
+/// predicate, and by the time `send_turn` fails, the user message has already been committed. The adapter keeps the check as the backstop.
 pub fn is_blocked_grok_command(text: &str) -> bool {
     re!(r"^\/always-approve(?:\s|$)", "i").test(str16::trim(text))
 }

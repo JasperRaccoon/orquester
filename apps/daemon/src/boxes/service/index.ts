@@ -1,5 +1,5 @@
 /**
- * The box service (spec §8, §9, §12, §13): records, registry, lifecycle, reconciler, project
+ * The box service: records, registry, lifecycle, reconciler, project
  * integration, settings and routes, behind one `createBoxService(deps)`. The hub, provider
  * adapters, bootstrap, Tailscale, config sync, tooling and the Blacksmith GitHub driver are
  * injected (contracts.ts and the interfaces below).
@@ -102,7 +102,7 @@ export interface CreateTemporaryBoxRequest {
   purposeNote: string;
 }
 
-/** A device host the device service rents (devices spec §6.3): purpose `device-host`, no chat. */
+/** A device host the device service rents: purpose `device-host`, no chat. */
 export interface CreateDeviceHostBoxRequest {
   kind: BoxKind;
   provider: BoxProviderId;
@@ -123,7 +123,7 @@ export interface BoxService {
   settings: BoxSettings;
   enabled(): boolean;
   /**
-   * Machines (tailnet machines spec §4.1.6): the owner's per-machine policy, read by the box routes
+   * Machines: the owner's per-machine policy, read by the box routes
    * so an agent is offered only the machines it may run commands on. Null (the default): every one.
    */
   setMachineAccess(access: Pick<MachineAccessPort, "allowsBox"> | null): void;

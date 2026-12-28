@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/hosts/local-android.ts: the local Android host (devices spec §6.2, spikes §2), Android emulators
+//! Port of apps/daemon/src/devices/hosts/local-android.ts: the local Android host, Android emulators
 //! on this machine.
 //!
 //! - Readiness: /dev/kvm openable (directly, or through `sg kvm` while the daemon process lacks the group /etc/group gives its user),

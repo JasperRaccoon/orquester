@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/handoff.ts
 //!
-//! "Continue in another agent": the budgeted transcript a chat hands a NEW agent session (thread lineage, spec 2026-10-14 §6, a fork
+//! "Continue in another agent": the budgeted transcript a chat hands a NEW agent session (a fork
 //! whose target agent or account cannot take a native fork).
 //!
 //! Pure and shared: the agent host renders the handoff with it, and the client's picker counts with the same budget and selection what

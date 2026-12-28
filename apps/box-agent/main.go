@@ -1,5 +1,5 @@
-// orq-agent: the program Orquester runs in every box (spec
-// docs/superpowers/specs/2026-10-19-ephemeral-ai-vms-design.md §5).
+// orq-agent: the program
+// Orquester runs in every box.
 //
 //	orq-agent run [--data-dir DIR]          serve in the foreground (containers, macOS job step)
 //	orq-agent install-service [--data-dir DIR] [--dry-run]    systemd unit / LaunchAgent / Windows service, then start it

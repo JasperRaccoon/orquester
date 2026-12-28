@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/preparers/claude.ts
 //!
-//! Agent Profiles, Claude's preparer (spec §6.1). Claude keeps the account's `CLAUDE_CONFIG_DIR`; a profile chat differs only in its SDK launch
+//! Agent Profiles, Claude's preparer. Claude keeps the account's `CLAUDE_CONFIG_DIR`; a profile chat differs only in its SDK launch
 //! options, so the prepared directory holds just the files those options point at (`manifest/claude.rs` has the section):
 //!
 //! ```text
@@ -41,7 +41,7 @@ use serde_json::json;
 /// Bump when the prepared output changes for the same inputs.
 const CLAUDE_PREPARER_VERSION: &str = "2";
 
-/// The bundled skill the Workflow tool points at; omitting it makes Claude inline the guide (spec §6.1).
+/// The bundled skill the Workflow tool points at; omitting it makes Claude inline the guide.
 pub const CLAUDE_WORKFLOW_AUTHORING_SKILL: &str = "workflow-authoring";
 
 const LOCAL_PLUGIN_DIR: &str = "plugin";

@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/devices/pool-actor.ts: the device pool actor (phase 2 spec goals 3, 5, 6, 10; §4), which runs
+//! Port of apps/daemon/src/devices/pool-actor.ts: the device pool actor, which runs
 //! [`decide_pool`](super::pool::decide_pool) over the queued lease requests and the hosts, and does what it answers:
 //!
 //! - **Queue.** `acquire` queues one request (its deadline is the decision's); a placement resolves it with the host and a slot

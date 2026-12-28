@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/watch.test.ts
 //!
-//! `wait_for_session` for an external caller (full trust; spec §11: a timeout is `timeoutSeconds`): flagged sessions after the cursor, newest
+//! `wait_for_session` for an external caller (full trust; a timeout is `timeoutSeconds`): flagged sessions after the cursor, newest
 //! attention first; `after` defaults to now; the session and project filters; argument checks before any lookup. A wait that must time out
 //! runs on a clock that jumps an hour per read (no real waiting).
 use crate::support::*;

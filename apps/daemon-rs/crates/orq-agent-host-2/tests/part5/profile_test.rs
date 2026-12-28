@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/profile.test.ts
 //!
-//! Agent Profiles on the host side (spec 2026-10-18 §5.3, §5.6, §7): the profile a thread was created with is recorded in the log, persisted in
+//! Agent Profiles on the host side: the profile a thread was created with is recorded in the log, persisted in
 //! `launch.json`, handed to EVERY session start, and switched mid-chat through the identity request: a profile-only switch keeping the conversation and
 //! never reading as an account switch.
 use crate::kit::{activities, assert_code, calls, cmd, host_event, log_of, only, resume, sink, turn};
@@ -278,7 +278,7 @@ async fn an_unreadable_profile_fails_the_start_too() {
     next.stop().await.unwrap();
 }
 
-// switching the profile mid-chat (spec §5.3)
+// switching the profile mid-chat
 
 /// "profile-only: rewrites launch.json, records it, restarts with reason profile and KEEPS the cursor"
 #[rt::test]

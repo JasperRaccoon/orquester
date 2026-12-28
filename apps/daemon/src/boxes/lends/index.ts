@@ -1,5 +1,5 @@
 /**
- * Lending managed accounts to boxes (lending spec 2026-11-03). `service.ts` — records, resolving,
+ * Lending managed accounts to boxes. `service.ts` — records, resolving,
  * install, every way a lend ends; `keeper.ts` — one lend's login kept current; `routes.ts` — the
  * account-lend routes.
  */

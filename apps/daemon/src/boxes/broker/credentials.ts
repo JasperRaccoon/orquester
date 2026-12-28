@@ -1,5 +1,5 @@
 /**
- * Reading a managed account's credential file for the token broker (spec 2026-10-19 boxes §7):
+ * Reading a managed account's credential file for the token broker:
  * which file each CLI keeps, how to pull ONLY the access token (and the non-secret facts a box
  * CLI needs next to it) out of it, and the node:fs implementation of {@link CredentialFiles}.
  *
@@ -111,7 +111,7 @@ export const BOX_FILE_MARKER = { lentBy: "orquester" } as const;
 const UNKNOWN_EXPIRY_MS = 60 * 60_000;
 
 /**
- * The box's `.credentials.json` for a grant (spikes doc (a)): the access token, its expiry and
+ * The box's `.credentials.json` for a grant: the access token, its expiry and
  * the non-secret `scopes` (space-separated in `extra`), `subscriptionType` and `rateLimitTier`
  * that give the CLI its subscription defaults. NEVER a `refreshToken`: without one the CLI cannot
  * refresh, so it can never race the host's refresher.
@@ -150,7 +150,7 @@ function syntheticCodexIdToken(accessToken: string): string {
 }
 
 /**
- * A lent Codex login's `auth.json` (lending spec §5). `refresh_token` is `""` because Codex needs
+ * A lent Codex login's `auth.json`. `refresh_token` is `""` because Codex needs
  * the field to parse the file (posting it is refused and consumes nothing); `last_refresh` is the
  * write time, so its age-based refresh does not fire during a lend.
  */

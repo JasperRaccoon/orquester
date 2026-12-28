@@ -1,6 +1,6 @@
 /**
  * Knowledge Graph linking — the managed, hidden "Knowledge indexer" Agent Profile every worker
- * chat launches with (spec "Indexing on the subscription"), and the worker's first message.
+ * chat launches with, and the worker's first message.
  *
  * The profile has no items (no skills, no MCP servers beyond Orquester's own, no hooks, no
  * commands, no plugins), hides the built-in skills of every agent, turns the Workflow tool off and

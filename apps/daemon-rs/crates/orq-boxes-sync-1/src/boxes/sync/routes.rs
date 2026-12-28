@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/sync/routes.ts
 //!
-//! Box → host config changes over HTTP (spec §8.3; paths from `box_routes`), on both transports:
+//! Box → host config changes over HTTP (paths from `box_routes`), on both transports:
 //!
 //! - `GET box_routes::CONFIG_CHANGES` → `BoxConfigChangesResponse` (pending first).
 //! - `POST box_routes::config_change(id)` `DecideBoxConfigChangeRequest` → `{ change }`. Only a person decides: a request carrying an agent or

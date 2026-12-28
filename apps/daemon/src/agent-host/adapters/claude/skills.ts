@@ -1,5 +1,5 @@
 /**
- * Claude adapter — skill discovery (spec §4.6.2, §4.6.4, §4.6.8).
+ * Claude adapter — skill discovery.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Drivers/ClaudeSkills.ts`, translated from Effect
@@ -754,7 +754,7 @@ async function readFrontmatter(skillPath: string): Promise<SkillFrontmatter | un
 }
 
 /**
- * The set handed to the dispatcher (§4.6.4): disabled and agent-reserved
+ * The set handed to the dispatcher: disabled and agent-reserved
  * skills are excluded, so a rewritten `/name` can never be one the CLI would
  * answer with a notice.
  */

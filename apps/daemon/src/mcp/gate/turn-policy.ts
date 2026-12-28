@@ -1,5 +1,5 @@
 /**
- * The turn policy (unified MCP design 2026-10-15 §5.3, §8.4): the one rule every catalog tool that
+ * The turn policy: the one rule every catalog tool that
  * causes a turn follows, applied generically by the executor (`../executor.ts`) to every session a
  * call names in `ScopeClaim.causesTurnIn`, cross-project included, checked at call time. Every
  * Orquester tool is pre-approved at the provider, so without it a supervised or planning agent
@@ -85,7 +85,7 @@ export function openedThreadRuntimeMode(caller: TurnPolicyCaller, requested: Run
 }
 
 // ---------------------------------------------------------------------------
-// The exchange (§8.4)
+// The exchange
 // ---------------------------------------------------------------------------
 
 /**

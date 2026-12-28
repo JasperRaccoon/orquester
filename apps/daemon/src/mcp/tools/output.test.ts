@@ -18,7 +18,7 @@ const parse = (t: AnyOrquesterTool, args: Record<string, unknown>) => z.object(t
 /** An external caller's context (full trust), as the executor builds it for `/mcp`. */
 const ctx = (api: FakeDaemonApi): CallContext => ({ api, signal: new AbortController().signal, now: () => 0, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
 
-/** A daemon whose chat session c1 holds `item` whole (the unslimmed read, §5.6), beside a terminal tab t1. */
+/** A daemon whose chat session c1 holds `item` whole (the unslimmed read), beside a terminal tab t1. */
 function holding(item: ThreadItem, api = new FakeDaemonApi()): FakeDaemonApi {
   return api
     .on("GET", "/api/sessions", { status: 200, body: [chatSummary(), shellSummary()] })
@@ -239,7 +239,7 @@ for (const [host, answering] of HOSTS) {
   test(`${host}: a stored-slimmed update is never command-output: its data is the preview — the join answers, else its payload`, async () => {
     const output = `${Array.from({ length: 50 }, (_, i) => `test ${i} passed`).join("\n")}\n`;
     const live = activity("tool.updated", { itemType: "command_execution", toolUseId: "call-1", title: "pnpm test", status: "inProgress", data: { item: { command: "pnpm test", aggregatedOutput: output } } }, { tone: "tool" });
-    // As ingestion persists it (§5.6) and `GET …/items/:itemId` serves it back: cut, `truncated` and all.
+    // As ingestion persists it and `GET …/items/:itemId` serves it back: cut, `truncated` and all.
     const stored = { ...live, payload: slimActivityPayload(live.payload) } as ThreadItem;
     const joined = await read(answering(stored, joinedOutput({ toolUseId: "call-1", output, complete: false })), { itemId: stored.id });
     assert.deepEqual([joined.kind, joined.text, joined.running], ["command-output", output, true]);

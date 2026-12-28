@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/desktops.test.ts
 //!
-//! get_desktops / control_desktop (unified MCP design 2026-10-15 §4 rows 40–41, ruling S4): the ported desktop tool behaviour over the
-//! desktop routes (a `FakeDaemonApi`), and the chat tiers — open/launch_app Admin with the card naming command, cwd and every env value in
-//! full; stop_app, close_window and close Act — through the executor and the approval-port double.
+//! get_desktops / control_desktop: the ported desktop tool behaviour over the desktop routes (a
+//! `FakeDaemonApi`), and the chat tiers — open/launch_app Admin with the card naming command, cwd and every env
+//! value in full; stop_app, close_window and close Act — through the executor and the approval-port double.
 use crate::assert_matches_re;
 use crate::support::*;
 use mcp_sdk::types::CallToolResult;
@@ -236,7 +236,7 @@ async fn actions_reach_their_routes() {
     assert_matches_re!(message, r"get_desktops shows");
 }
 
-// Chat tiers (ruling S4)
+// Chat tiers
 
 fn environment(sections: &[ApprovalPreviewSection]) -> Option<Value> {
     sections.iter().map(json::to_value).find(|section| section["kind"] == "fields" && section["title"] == "Environment")
@@ -376,7 +376,7 @@ fn the_loader_key_warning() {
     assert_eq!((environment(&shown.sections), warning(&shown.sections)), (None, None));
 }
 
-// desktop_action (desktop agents spec 2026-11-10 §2.5)
+// desktop_action
 
 fn claude_actor() -> Value {
     json!({ "kind": "chat", "threadId": "me", "label": "Claude" })

@@ -1,5 +1,5 @@
 /**
- * THE executor (unified MCP design 2026-10-15 §3.3): the only caller of a catalog tool's `run`,
+ * THE executor: the only caller of a catalog tool's `run`,
  * for both transports — the external `/mcp` server (`server.ts`) and the in-chat session-tool route
  * (`../session-tools/route.ts`).
  *
@@ -71,7 +71,7 @@ import { argumentProblems, clipText, MAX_ECHO_CHARS, ok, toSafeToolError } from 
 import type { SessionSecretRequests } from "../session-tools/contract.ts";
 
 /**
- * Production wiring, set by the daemon's `index.ts` blocks (Task 3 sets `approvals`): read at call
+ * Production wiring, set by the daemon's `index.ts` blocks (which set `approvals`): read at call
  * time, so the order the blocks run in does not matter. Tests pass their own through
  * {@link ExecutorDeps}. Every chat tool is on in every chat: there is no per-chat tool switch.
  */
@@ -86,7 +86,7 @@ export interface ExecutorDeps {
   /** The tools by name for an audience (default: the catalog). */
   lookup?: (name: string, audience: Audience) => AnyOrquesterTool | undefined;
   approvals?: ApprovalPort | null;
-  /** The caller as it is NOW (mode, planning) — the gate re-runs on it after a card (§13). */
+  /** The caller as it is NOW (mode, planning) — the gate re-runs on it after a card. */
   refreshCaller?: (caller: ThreadCaller) => Promise<ThreadCaller>;
   secretRequests?: SessionSecretRequests;
   now?: () => number;
@@ -229,13 +229,13 @@ function boundaryPreview(tool: AnyOrquesterTool, caller: ThreadCaller, args: unk
 // The executor
 // ---------------------------------------------------------------------------
 
-/** What one call learned about its Orquester card or grant: the tool row's `toolApproval` reference (§7.3). */
+/** What one call learned about its Orquester card or grant: the tool row's `toolApproval` reference. */
 interface CallRecord {
   reference?: ToolApprovalReference;
 }
 
 /**
- * The result with the call's `toolApproval` reference (§7.1 "After", §7.3): in
+ * The result with the call's `toolApproval` reference: in
  * `structuredContent` (Codex keeps it) and as one more JSON text block (Claude, Grok and OpenCode
  * keep only the text), where the host's slimming finds it (`sessionToolReferences`). No arguments,
  * no secrets: ids, kind, family, the card's title, the outcome and the user's deny reason.
@@ -329,7 +329,7 @@ async function execute(deps: ExecutorDeps, call: { name: string; arguments: unkn
       approval = outcome.approval;
       card = { preview: outcome.preview, family: outcome.family };
       args = outcome.frozenArgs;
-      // §13: the caller may have changed while the card waited (now planning, a narrower mode): the
+      // The caller may have changed while the card waited (now planning, a narrower mode): the
       // gate re-runs on it, and the call proceeds as the caller is now. A card it would raise again
       // is the one the user just answered. A grant the user chose is recorded only AFTER this passes:
       // a call refused here leaves no grant (and no sub-workflows joined to one) behind.
@@ -339,7 +339,7 @@ async function execute(deps: ExecutorDeps, call: { name: string; arguments: unkn
         record.reference = withoutChosenGrant(record.reference, outcome);
         throw new ToolError(again.code, again.message);
       }
-      // A grant is honoured only while the caller is full-access and not workflow-owned (§7.6):
+      // A grant is honoured only while the caller is full-access and not workflow-owned:
       // re-checked on the caller as it is now, closing the race with a mode change.
       if (approval.outcome === "granted" && (current.runtimeMode !== "full-access" || current.workflowOwned)) {
         throw new ToolError("PERMISSION_DENIED", `${tool.name}: the grant covering it applies only while this chat is in Full access. Call it again to ask the user.`);
@@ -415,7 +415,7 @@ async function passCard(
   ownProject: CanonicalProject | null
 ): Promise<CardOutcome> {
   const port = deps.approvals === undefined ? executorPorts.approvals : deps.approvals;
-  // What runs is what was shown: a deep, frozen copy, hashed (§7.2).
+  // What runs is what was shown: a deep, frozen copy, hashed.
   const frozenArgs = deepFreeze(structuredClone(args));
   const hash = argumentsHash(frozenArgs);
   const where = facts.targets.find((target) => target.class !== "own");
@@ -434,7 +434,7 @@ async function passCard(
   // scope did also has `ungrantable` / `workflowReferencedPrompt`.)
   const family = decision.approvalKind === "admin" ? stricterFamily(decision.family, preview?.family) : decision.family;
 
-  // A grant covers the call without a card (full-access, non workflow-owned callers only; §7.6).
+  // A grant covers the call without a card (full-access, non workflow-owned callers only).
   // Grants are recorded for the caller's canonical project: without one, none can match (skip the read).
   if (port && ownProject !== null && preview?.ungrantable !== true && !spend) {
     const query: GrantQuery = {
@@ -443,7 +443,7 @@ async function passCard(
       workflowOwned: caller.workflowOwned,
       threadId: caller.threadId,
       projectPath: ownProject?.canonical ?? "",
-      // Canonical, as the caller's own `projectPath` is (§7.6: Admin only inside the caller's project).
+      // Canonical, as the caller's own `projectPath` is (Admin only inside the caller's project).
       // An unclassifiable target is never the caller's project: no Admin grant covers it.
       projects: decision.approvalKind === "admin" ? [...facts.targets.map((target) => target.project), ...facts.unknownTargets] : [],
       pendingProjects: scope.pendingProjects?.length ?? 0,
@@ -488,7 +488,7 @@ async function passCard(
     const label = labels.get(workspace);
     projects.push({ path, workspace, ...(label ? { gitAccountLabel: label } : {}) });
   };
-  // A boundary card names the caller's own project and identity beside the targets (§5.2: a
+  // A boundary card names the caller's own project and identity beside the targets (a
   // cross-workspace action runs with the other workspace's identity, which the user compares).
   if (decision.approvalKind === "boundary" && ownProject) named(ownProject.canonical, ownProject.workspace);
   for (const target of facts.targets.filter((t) => decision.approvalKind === "admin" || t.class !== "own")) named(target.project, target.workspace);
@@ -628,7 +628,7 @@ function stricterFamily(computed: ApprovalFamily, asked: AdminFamily | undefined
  * After an APPROVED Admin call of the `workflows` family that created a workflow (no
  * `preview.workflowId`; the result names `workflowId`) whose outcome named a grant (`grantId`: the
  * one the user chose on the card, or the one the card said the create joins): add the new id to
- * that grant (§7.6), so its later updates, runs and deletes are covered. Without the outcome's
+ * that grant, so its later updates, runs and deletes are covered. Without the outcome's
  * `grantId` nothing joins (ruling: approving once never widens a standing grant).
  */
 async function afterApprovedRun(
@@ -654,7 +654,7 @@ async function afterApprovedRun(
  * A `workflows` card the user approved WITH an explicit grant choice (`grantChosen`; never
  * approve-once, never a create joining the chat's grant), for a workflow that runs sub-workflows
  * (`preview.childWorkflowIds`, each named on the card): the grant the user made covers those
- * children too, so it can ever take effect (§7.6: the grant rule above needs them all).
+ * children too, so it can ever take effect (the grant rule above needs them all).
  */
 async function recordChildrenInGrant(
   deps: ExecutorDeps,
@@ -674,7 +674,7 @@ async function recordChildrenInGrant(
 }
 
 // ---------------------------------------------------------------------------
-// Turn policy and the exchange (§5.3, §8.4)
+// Turn policy and the exchange
 // ---------------------------------------------------------------------------
 
 async function turnFor(deps: ExecutorDeps, tool: AnyOrquesterTool, caller: ToolCaller, scope: ScopeClaim, api: DaemonApi): Promise<CallContext["turn"]> {

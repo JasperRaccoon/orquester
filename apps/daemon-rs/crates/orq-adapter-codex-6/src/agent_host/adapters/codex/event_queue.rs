@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/event-queue.ts
 //!
-//! Codex adapter: the adapter's single event stream (spec §4.1 `events`).
+//! Codex adapter: the adapter's single event stream (`events`).
 //!
 //! `AgentAdapter::events` has exactly **one** consumer, the host's ingestion, so this is a plain unbounded-but-capped FIFO rather than a
-//! broadcast. The cap matters: ingestion batches (§5.6) and a wedged consumer must cost a bounded amount of memory, not the host.
+//! broadcast. The cap matters: ingestion batches and a wedged consumer must cost a bounded amount of memory, not the host.
 //!
 //! Dropping from the FRONT rather than refusing at the back is deliberate: the newest events are the ones the UI needs, and a drop is reported
 //! so the adapter can emit a `runtime.warning` about it.

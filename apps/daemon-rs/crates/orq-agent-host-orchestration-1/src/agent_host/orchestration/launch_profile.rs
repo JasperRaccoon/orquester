@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/orchestration/launch-profile.ts
 //!
-//! The refresh of a profile thread's launch before every provider-session start (spec 2026-10-18 §5.6, §6.5;
-//! `daemon_routes_for_host::THREAD_LAUNCH_PROFILE`).
+//! The refresh of a profile thread's launch before every provider-session start
+//! (`daemon_routes_for_host::THREAD_LAUNCH_PROFILE`).
 //!
 //! The daemon answers the profile's CURRENT prepared version and the launch fields its agent's contribution derives from it, so an edited
 //! profile applies at the next start (resume, crash restart, a host restart's rehydrate) and a version the daemon's GC removed never

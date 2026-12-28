@@ -1,5 +1,5 @@
 /**
- * The daemon's HTTP client for the agent host's unix socket (spec §3.1, §6).
+ * The daemon's HTTP client for the agent host's unix socket.
  *
  * Every chat route is a proxy hop: the daemon authenticates the browser and
  * then re-issues the request over `<appdir>/daemon/agent-host.sock` with the
@@ -7,7 +7,7 @@
  *
  * Two shapes, because the surface has two shapes: `json()` for a bounded
  * request/response (commands, reads, health) and `open()` for the long-lived
- * NDJSON streams of §6.3, which must be piped with backpressure and cancelled
+ * NDJSON streams, which must be piped with backpressure and cancelled
  * the moment the client disconnects.
  */
 
@@ -33,7 +33,7 @@ const HOST_RESPONSE_LIMIT_BYTES = 64 * 1024 * 1024;
 
 /**
  * The host is not answering: no socket, connection refused, or the request
- * timed out. Every route maps this to 503 `HOST_UNAVAILABLE` (§6.2) — the one
+ * timed out. Every route maps this to 503 `HOST_UNAVAILABLE` — the one
  * error the client is told to retry with the same `commandId`.
  *
  * `cause` is the failure it wraps, kept whole. That includes a request body
@@ -73,8 +73,8 @@ export interface HostOpenInit {
 
 /**
  * What every caller of "the agent host" depends on: one socket's {@link AgentHostClient}, or the
- * {@link RoutingHostClient} that picks the host per request during an update (spec 2026-11-01
- * P2.4 R24). A caller cannot tell them apart, and must not need to.
+ * {@link RoutingHostClient} that picks the host per request during an update.
+ * A caller cannot tell them apart, and must not need to.
  */
 export interface HostClient {
   open(method: string, path: string, init?: HostOpenInit): Promise<HostStream>;
@@ -95,7 +95,7 @@ export class AgentHostClient implements HostClient {
    * Open a request and resolve once the response headers are in. The caller
    * owns the body stream and MUST either consume it or call `abort()`.
    *
-   * `timeoutMs` bounds the *headers*, never the body: a §6.3 stream is
+   * `timeoutMs` bounds the *headers*, never the body: a stream is
    * deliberately long-lived, and a socket timeout on it would cut a healthy
    * subscription every N seconds.
    */
@@ -175,7 +175,7 @@ export class AgentHostClient implements HostClient {
         // as soon as it starts reading), and `fail` no-ops once settled — so
         // destroy the request explicitly or the half-written upload stays open
         // until the host's own timeout. Covers both an aborting client and the
-        // §6.3 byte cap tripping mid-stream.
+        //  byte cap tripping mid-stream.
         init.body.on("error", (error) => {
           req.destroy(error instanceof Error ? error : new Error(String(error)));
           fail(error);
@@ -240,7 +240,7 @@ export class AgentHostClient implements HostClient {
 }
 
 // ---------------------------------------------------------------------------
-// Routing over several hosts (spec 2026-11-01 P2.4 R24)
+// Routing over several hosts
 // ---------------------------------------------------------------------------
 
 /** The host-only 409 codes that mean "ask another host". Never answered to a client. */
@@ -333,7 +333,7 @@ function misrouted(endpoint: HostEndpoint, misroute: Misroute | OtherThread, pat
 }
 
 /**
- * "The agent host" while an update may have several (spec 2026-11-01 P2.4 R24), behind the same
+ * "The agent host" while an update may have several, behind the same
  * {@link HostClient} surface as one socket's client, so no caller changes:
  *
  * - A thread-scoped path (`/threads/:id…`, the id decoded) goes to

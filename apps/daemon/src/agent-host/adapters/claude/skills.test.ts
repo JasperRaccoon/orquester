@@ -1,6 +1,6 @@
 /**
- * Skill discovery (§4.6.2, §4.6.4), `$name` dispatch (§4.6.8) and
- * `AskUserQuestion` parsing (§4.5).
+ * Skill discovery, `$name` dispatch and
+ * `AskUserQuestion` parsing.
  */
 
 import assert from "node:assert/strict";
@@ -492,7 +492,7 @@ describe("claude skills — parsers", () => {
   });
 });
 
-describe("claude skill dispatch — §4.6.8", () => {
+describe("claude skill dispatch —", () => {
   const known = new Set(["deploy", "review", "pdf"]);
 
   it("rewrites the LAST known mention into a trailing /name block", () => {

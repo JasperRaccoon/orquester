@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/lifecycle.test.ts
 //!
-//! Lifecycle tests: the REAL adapter driven against a scripted mock peer launched through the REAL spawn path (spec §9).
+//! Lifecycle tests: the REAL adapter driven against a scripted mock peer launched through the REAL spawn path.
 //!
 //! Spawn failure, a bad binary, a version below the gate, a handshake timeout, an exit mid-turn, interrupt ordering with a pending approval,
 //! settle-as-cancel, lazy recovery after death, steering, resume, rollback and compaction all go through `create_grok_adapter`, `support/spawn.rs` and
@@ -56,7 +56,7 @@ struct RigOptions {
     env: Vec<(&'static str, String)>,
     /// Share another rig's `leftover-work.json`: a later host of the same thread.
     leftover_work: Option<String>,
-    /// The host's session-tool service (design 2026-10-14 §1); absent: none registered.
+    /// The host's session-tool service; absent: none registered.
     session_tools: Option<Rc<dyn SessionToolsHost>>,
 }
 
@@ -824,7 +824,7 @@ async fn a_late_chunk_of_the_cancelled_prompt_stays_in_its_bubble() {
 /// Stop with NO active turn is session-scoped: live background work is closed
 #[rt::test]
 async fn stop_with_no_active_turn_closes_background_work() {
-    // R6 #1 / §6.2. The turn settles while a background shell keeps running, so §7.6 still shows Stop and the client posts an interrupt with no turnId.
+    // The turn settles while a background shell keeps running, so the client still shows Stop and the client posts an interrupt with no turnId.
     // An early return here leaves the work running and the client's `stopping` flag stuck, because `backgroundLiveness` never drops to null.
     let r = rig("background").await;
     r.start().await;
@@ -1180,7 +1180,7 @@ async fn supervised_a_self_resolving_cli_is_told_once() {
 
 /// `${runtimeMode}: a ${scenario} answered without a card raises no support_permission advisory`
 ///
-/// A-I1: a request answered without a card is still the CLI asking; the interaction it opens and resolves around that answer (fixtures 09a, 33) is not
+///  a request answered without a card is still the CLI asking; the interaction it opens and resolves around that answer (fixtures 09a, 33) is not
 /// the `support_permission` symptom.
 #[rt::test]
 async fn a_request_answered_without_a_card_raises_no_advisory() {
@@ -1592,7 +1592,7 @@ fn mock_replayed_goal() -> Value {
 /// goals: live goal frames on every private-channel spelling become goal rows, never warnings
 #[rt::test]
 async fn goals_live_goal_frames_become_goal_rows() {
-    // Goals §6.3 item 1, through the real peer: the mock sends the goal's frames on `_x.ai/session_notification`, bare `x.ai/session_notification` and
+    // through the real peer: the mock sends the goal's frames on `_x.ai/session_notification`, bare `x.ai/session_notification` and
     // (live, not a replay) `_x.ai/session/update`.
     let r = rig("goal").await;
     r.start().await;
@@ -1725,7 +1725,7 @@ async fn an_exit_settles_a_parked_question_once() {
     r.dispose().await;
 }
 
-// Account failures carry a structured reason (workflows §5.4)
+// Account failures carry a structured reason
 
 /// The one `runtime.error` a prompt ends with.
 async fn failure_of(scenario: &'static str, env: Vec<(&'static str, String)>, until: &'static str) -> Value {
@@ -1768,7 +1768,7 @@ async fn a_failed_prompts_message_names_its_reason() {
     }
 }
 
-// Session tools (design 2026-10-14 §1)
+// Session tools
 
 fn session_tools() -> Rc<RecordingSessionTools> {
     recording_session_tools(None, RecordingSessionToolsOptions::default())
@@ -1812,7 +1812,7 @@ async fn session_tools_a_forks_child_opens_with_its_own_grant() {
     let tools = session_tools();
     let r = rig_with(RigOptions { session_tools: Some(tools.clone()), ..Default::default() }).await;
     r.start().await;
-    // Grok has no native fork (spec §6): the child is a fresh session of its own.
+    // Grok has no native fork: the child is a fresh session of its own.
     let before = r.frames.len();
     r.open(StartSessionInput { thread_id: "child".to_owned(), ..r.input() }).await.unwrap();
     let grants = tools.grants.borrow().clone();
@@ -1874,7 +1874,7 @@ async fn session_tools_without_a_toolkit_an_orquester_named_call_still_asks() {
 
 /// session tools: denied MCP servers are shadowed on session/new, even when no grant could be issued
 ///
-/// Unified MCP §12.1: the thread's denials reach session/new (as same-named inert entries) with or without a grant (and without one, a user's
+/// Unified MCP: the thread's denials reach session/new (as same-named inert entries) with or without a grant (and without one, a user's
 /// `orquester` is shadowed too).
 #[rt::test]
 async fn session_tools_denied_mcp_servers_are_shadowed() {

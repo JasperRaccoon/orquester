@@ -1,5 +1,5 @@
-//! Port of apps/daemon/src/session-tools/session-tools-refresh.test.ts: the chat transport's daemon half (unified MCP design 2026-10-15 §9.4, §12.1,
-//! spec §14.2.5). The socket-only manifest route (every chat tool for every chat, none always-Admin for a workflow-owned one), the daemon-pointing
+//! Port of apps/daemon/src/session-tools/session-tools-refresh.test.ts: the chat transport's daemon half.
+//! The socket-only manifest route (every chat tool for every chat, none always-Admin for a workflow-owned one), the daemon-pointing
 //! reads behind its deny list (fail closed), and the pushes to the host (a refused launch's manifest once its denials are known; a refresh of every
 //! open chat).
 use super::*;
@@ -121,7 +121,7 @@ fn rig_with(over: impl FnOnce(&mut SessionToolsRefreshDeps)) -> Rig {
     over(&mut deps);
     let r = Rig { api, pushed, warnings, refresher: SessionToolsRefresher::new(deps), host_answer };
     r.sessions(&[tab("claude-1", "claude"), tab("codex-1", "codex")]);
-    // A daemon without the detection (Task 11 not merged): Fastify's own route-miss 404.
+    // A daemon without the detection (an older one): Fastify's own route-miss 404.
     r.pointing(404, route_miss());
     r
 }
@@ -205,7 +205,7 @@ async fn the_manifest() {
     assert!(!manifest.instructions.contains("request_toolset") && !manifest.instructions.contains("Off at chat start"));
     assert_eq!(manifest.toolsets, None);
     assert_eq!(r.launch("nobody").await, ThreadManifest::NoThread);
-    // Owned by a workflow run: no always-Admin tool advertised (§5.4).
+    // Owned by a workflow run: no always-Admin tool advertised.
     r.sessions(&[owned(json!({ "kind": "workflow", "workflowId": "wf", "runId": "r" }))]);
     assert_eq!(r.manifest("claude-1").await.tools, OWNED);
     // Unreadable: fail closed (treated as owned).
@@ -254,8 +254,8 @@ async fn only_a_route_miss_means_no_detection() {
     assert_eq!(r.daemon_pointing().await, Some(vec![]));
 }
 
-/// Task 11's own refusals (its {error: {code}} envelope: a 404, a 400 for a projectPath outside the workspaces root) are failed reads: the last good
-/// list, else unavailable (503)
+/// the route's own refusals (its {error: {code}} envelope: a 404, a 400 for a projectPath
+/// outside the workspaces root) are failed reads: the last good list, else unavailable (503)
 #[rt::test]
 async fn the_detections_own_refusals_are_failed_reads() {
     let outside = json!({ "error": { "code": "INVALID_REQUEST", "message": "projectPath is not a project under the workspaces root." } });

@@ -1,5 +1,5 @@
 /**
- * The device pool actor (phase 2 spec goals 3, 5, 6, 10; §4): runs {@link decidePool} over the
+ * The device pool actor: runs {@link decidePool} over the
  * queued lease requests and the hosts, and does what it answers —
  *
  * - **Queue.** `acquire` queues one request (its deadline is the decision's); a placement resolves it

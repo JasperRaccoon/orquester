@@ -90,7 +90,7 @@ function capTokens(text: string, budget: number): string {
 }
 
 /**
- * The context line embedded with every chunk of an entry (retrieval spec, "Contextual chunks"):
+ * The context line embedded with every chunk of an entry:
  * title, author and handle, kind — so a chunk deep in a long article still carries what the
  * article is. Collections are left out on purpose: relabelling never re-embeds. Capped at
  * {@link HEADER_TOKEN_BUDGET} estimated tokens: a long byline and kind are cut first to a share

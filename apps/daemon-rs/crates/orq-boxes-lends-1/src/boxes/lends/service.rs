@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/lends/service.ts
 //!
-//! Lending managed agent accounts to a box (lending spec 2026-11-03): the lend records on
+//! Lending managed agent accounts to a box: the lend records on
 //! `StoredBox::account_lends`, resolving and validating what an agent asks for, the all-or-nothing
 //! install, one [`LendKeeper`](super::keeper::LendKeeper) per active lend, and every way a lend ends.
 //!

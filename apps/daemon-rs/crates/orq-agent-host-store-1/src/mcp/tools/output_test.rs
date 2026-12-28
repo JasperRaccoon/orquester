@@ -44,7 +44,7 @@ fn refused(status: i64, code: &str, message: &str) -> DaemonResponse {
 fn id_of(item: &Value) -> &str {
     item["id"].as_str().unwrap()
 }
-/// A daemon whose chat session c1 holds `item` whole (the unslimmed read, §5.6), beside a terminal tab t1.
+/// A daemon whose chat session c1 holds `item` whole (the unslimmed read), beside a terminal tab t1.
 fn holding(item: &Value) -> Rc<FakeDaemonApi> {
     FakeDaemonApi::new()
         .on(DaemonMethod::Get, "/api/sessions", reply(200, json!([chat_summary(), shell_summary()])))
@@ -373,7 +373,7 @@ async fn slimmed_update_is_never_command_output() {
     for host in HOSTS {
         let output = lines(50, |i| format!("test {i} passed"));
         let live = call_row("tool.updated", "inProgress", json!({ "item": { "command": "pnpm test", "aggregatedOutput": output } }));
-        // As ingestion persists it (§5.6) and `GET …/items/:itemId` serves it back: cut, `truncated` and all.
+        // As ingestion persists it and `GET …/items/:itemId` serves it back: cut, `truncated` and all.
         let mut stored = live.clone();
         stored["payload"] = slim_activity_payload(&live["payload"]).into_owned();
         let page = read_item(&host.answering(&stored, joined("call-1", &output, false)), &stored).await;

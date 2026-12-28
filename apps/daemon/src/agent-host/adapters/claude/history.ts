@@ -1,5 +1,5 @@
 /**
- * Claude adapter — reading and forking native history (spec §4.5).
+ * Claude adapter — reading and forking native history.
  *
  * `getSessionMessages` / `forkSession` read `process.env` for
  * `CLAUDE_CONFIG_DIR`, so they are run **in a child process** whenever the
@@ -7,7 +7,7 @@
  * rollback would read another account's transcripts. Forks always run in
  * the worker: the SDK parses and rewrites even very large transcripts.
  *
- * Every wait on that child has a deadline (§3.1); an expired one kills it.
+ * Every wait on that child has a deadline; an expired one kills it.
  */
 
 import * as nodePath from "node:path";

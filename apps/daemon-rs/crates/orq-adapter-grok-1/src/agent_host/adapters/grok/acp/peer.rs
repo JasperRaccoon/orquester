@@ -1,11 +1,11 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/peer.ts
 //!
-//! ACP client: a generic JSON-RPC 2.0 NDJSON duplex peer (spec §4.5 Grok, §10). Ported from T3 Code (MIT):
+//! ACP client: a generic JSON-RPC 2.0 NDJSON duplex peer. Ported from T3 Code (MIT):
 //! `packages/effect-acp/src/protocol.ts` and `client.ts`.
 //!
 //! One stdio pipe carries traffic in BOTH directions: we call the agent (`initialize`, `session/prompt`, …) and the agent calls us
 //! (`session/request_permission`, `_x.ai/exit_plan_mode`, …). The peer is transport-agnostic on purpose: it is handed a
-//! `send(line)` and is fed `handle_line(line)`, so a lifecycle test can drive it with no child process at all (§9).
+//! `send(line)` and is fed `handle_line(line)`, so a lifecycle test can drive it with no child process at all.
 //!
 //! The rules the captures make load-bearing (`apps/daemon/test/fixtures/grok/`):
 //! 1. **Request handlers must not block the read loop.** A handler's future runs *off* the dispatch path, so an open approval card
@@ -14,7 +14,7 @@
 //!    only ever used the underscore form. [`AcpPeer::register_extension`] registers both.
 //! 3. **Tolerant reader, strict writer.** Outbound framing is exactly `{jsonrpc, id?, method|result|error, params?}`; inbound, a
 //!    missing or wrong `jsonrpc` is warned about rather than rejected.
-//! 4. **An unknown method is answered, never swallowed** (§10): a request gets `-32601`, a notification gets nothing, and both
+//! 4. **An unknown method is answered, never swallowed**: a request gets `-32601`, a notification gets nothing, and both
 //!    raise a warning the adapter turns into `runtime.warning`.
 //! 5. **Transport death fails every in-flight request exactly once**, and every later send fails fast.
 use super::errors::{ACP_ERROR_CODES, AcpErrorPayload, AcpProtocolError, AcpRpcError, AcpTransportClosedError};
@@ -30,7 +30,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 rt::string_enum! {
-    /// Which way a frame travelled. Stamped onto the raw log (§3.1).
+    /// Which way a frame travelled. Stamped onto the raw log.
     pub enum AcpFrameDirection { Send = "send", Recv = "recv" }
 }
 
@@ -57,7 +57,7 @@ pub struct AcpPeerOptions {
     /// Every frame, both directions, before any interpretation. The adapter routes this at `raw.ndjson` through its redactor:
     /// `_x.ai/mcp/servers_updated` carries the host's real MCP credentials.
     pub on_frame: Option<Rc<dyn Fn(AcpFrameDirection, &Value)>>,
-    /// An unknown method, a malformed line, a reply to nothing (§10): the message and its detail.
+    /// An unknown method, a malformed line, a reply to nothing: the message and its detail.
     pub on_warning: Option<Rc<dyn Fn(&str, Option<&Value>)>>,
     /// Ids the AGENT gives requests it sends itself and then answers on our stdout: Grok's `skills-reload` / `workflows-reload`, a
     /// subagent's child session reloading its skills (fixture 15). A reply carrying one answers nothing of ours (this peer mints
@@ -141,7 +141,7 @@ impl AcpPeer {
 
         let outcome = Deferred::new();
         let promise = outcome.promise();
-        // Not unref'd: an expired deadline is what lets the adapter retire a wedged child (§3.1).
+        // Not unref'd: an expired deadline is what lets the adapter retire a wedged child.
         let timer = (timeout_ms > 0).then(|| {
             let (peer, method) = (self.clone(), method.to_owned());
             rt::time::set_timeout(timeout_ms, move || {
@@ -228,7 +228,7 @@ impl AcpPeer {
         let Value::Object(mut frame) = value else { return };
 
         // Tolerant reader, strict writer: a frame without `jsonrpc: "2.0"` is still dispatched, because a vendor extension that
-        // omits it must not take the session down, but it is surfaced, never silently accepted (R4 #14).
+        // omits it must not take the session down, but it is surfaced, never silently accepted.
         let jsonrpc = frame.get("jsonrpc");
         if jsonrpc.and_then(Value::as_str) != Some("2.0") {
             self.warn("acp: frame is not JSON-RPC 2.0", Some(&Value::Object(jsonrpc.map(|found| ("jsonrpc".to_owned(), found.clone())).into_iter().collect())));
@@ -243,7 +243,7 @@ impl AcpPeer {
                 return;
             };
             // The one place an untrusted field would otherwise escape the shape guards: an `id` that is an object, array or boolean
-            // would be echoed back verbatim (Q1 #32).
+            // would be echoed back verbatim.
             if !id.is_string() && !id.is_number() {
                 self.warn("acp: request id is neither a string nor a number", Some(&json!({ "id": id })));
                 return;
@@ -259,7 +259,7 @@ impl AcpPeer {
         self.dispatch_response(id, frame);
     }
 
-    /// The transport is gone. Every in-flight request is failed exactly once and every later send fails fast (§3.1: "a dead child
+    /// The transport is gone. Every in-flight request is failed exactly once and every later send fails fast ("a dead child
     /// never leaves a running turn"). Idempotent.
     pub fn close(&self, reason: &str, detail: Option<&str>) {
         if self.closed().is_some() {
@@ -293,7 +293,7 @@ impl AcpPeer {
     fn dispatch_notification(&self, method: &str, params: Option<Value>) {
         let handler = self.notification_handlers.borrow().get(method).cloned();
         let Some(handler) = handler else {
-            // §10: surfaced, never dropped by a catch-all. A notification has no reply, so the warning is the whole surface.
+            // Surfaced, never dropped by a catch-all. A notification has no reply, so the warning is the whole surface.
             self.warn(&format!("acp: unhandled notification {method}"), summarise_payload(params.as_ref()).as_ref());
             return;
         };
@@ -424,7 +424,7 @@ fn to_error_payload(value: &Value) -> AcpErrorPayload {
     }
 }
 
-/// Protocol logging **summarises payloads, never logs them raw** (§4.5): a warning about an unknown method must not copy a file's
+/// Protocol logging **summarises payloads, never logs them raw**: a warning about an unknown method must not copy a file's
 /// contents into the host log.
 fn summarise_payload(params: Option<&Value>) -> Option<Value> {
     Some(match params? {

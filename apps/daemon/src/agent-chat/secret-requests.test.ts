@@ -1,7 +1,7 @@
 /**
- * The daemon's `request_secret` cards (design 2026-10-14 §5 "Secrets"): the
- * wait and its endings, and the answer routes — the value goes to the waiting
- * call and to no response, bus event or log line.
+ * The daemon's `request_secret` cards: the wait and its
+ * endings, and the answer routes — the value goes to the
+ * waiting call and to no response, bus event or log line.
  */
 
 import assert from "node:assert/strict";

@@ -1,5 +1,5 @@
 /**
- * Claude adapter — projecting the native transcript into §4.2 events.
+ * Claude adapter — projecting the native transcript into events.
  *
  * A resume replays **nothing** onto the message stream: the model answers from
  * the loaded history, but not one `user` or `assistant` frame crosses
@@ -396,8 +396,8 @@ export function projectClaudeHistory(
         }
         const blocks = contentBlocks(message.content);
         // A skill dispatch with attachments and no prose sends the block as a
-        // text block of its OWN, ahead of the command block (`buildUserMessage`,
-        // §4.5). Per block it is a whole message and the strip keeps it; per
+        // text block of its OWN, ahead of the command block (`buildUserMessage`).
+        // Per block it is a whole message and the strip keeps it; per
         // message it is provider input beside the user's text — replayed, it
         // would be a bubble the user never wrote, and it once hid the
         // `/command` they typed. It is dropped exactly when

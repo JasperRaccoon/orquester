@@ -1,6 +1,6 @@
 /**
  * Replay tests: recorded scenarios folded through the normaliser, with the
- * emitted `RuntimeEvent` sequence asserted (spec §9).
+ * emitted `RuntimeEvent` sequence asserted.
  *
  * These live under `src/` on purpose — `apps/daemon/package.json` runs
  * `find src -name '*.test.ts'` — and read the committed captures by path.

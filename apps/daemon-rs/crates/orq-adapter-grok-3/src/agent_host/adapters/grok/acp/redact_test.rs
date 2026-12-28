@@ -71,7 +71,7 @@ fn a_deeply_nested_frame_is_bounded() {
 /// an MCP env given as an OBJECT MAP is masked too
 #[test]
 fn an_mcp_env_given_as_an_object_map_is_masked_too() {
-    // R4 #13: Grok's ACP frames use `[{name, value}]`, but `~/.claude.json`, which Grok reads through its Claude-compat layer, stores the same
+    // Grok's ACP frames use `[{name, value}]`, but `~/.claude.json`, which Grok reads through its Claude-compat layer, stores the same
     // thing as an object map, and only the array spelling was recognised.
     let redacted = redacted(json!({
         "method": "_x.ai/mcp/servers_updated",

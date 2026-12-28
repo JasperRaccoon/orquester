@@ -1,5 +1,5 @@
 /**
- * Grok adapter — MCP Apps (spec 2026-10-14 §3): the readers of what Grok
+ * Grok adapter — MCP Apps: the readers of what Grok
  * 1.0.46 says about a UI resource (frames from the 2026-10-14 probe, spec
  * appendix), and the REAL adapter against the scripted mock peer: a completed
  * `use_tool` call's resource captured through `_x.ai/mcp/read_resource` onto

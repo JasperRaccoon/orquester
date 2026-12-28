@@ -1,7 +1,7 @@
 /**
- * Insights (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md,
- * "Cross-graph derivations and insights"): what crossing the concept graph with the similarity
- * graph shows that neither shows alone, over the entries a scope lets through.
+ * Insights: what crossing the concept graph with
+ * the similarity graph shows that neither shows
+ * alone, over the entries a scope lets through.
  *
  * - Contradictions: {@link findContradictions} over every visible pair, strongest first: checked
  *   ones; then a note that is not vague ({@link noteStrength}: figures that meet, "a few days");

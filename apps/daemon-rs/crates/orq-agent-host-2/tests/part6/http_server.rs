@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/server/http-server.test.ts
 //!
-//! The unix-socket API end to end: a real `rt::http` server on a real socket, driven by a real orchestrator over the in-memory fakes (spec §6).
+//! The unix-socket API end to end: a real `rt::http` server on a real socket, driven by a real orchestrator over the in-memory fakes.
 use crate::common::*;
 use crate::recording_orchestrator::RecordingOrchestrator;
 use orq_agent_host_boxes_1::agent_host::adapter::RecycleIdleServersResult;
@@ -194,9 +194,9 @@ fn is_message(frame: &Value) -> bool {
     frame["kind"] == "event" && frame["event"]["type"] == "thread.message-sent"
 }
 
-// Auth (§6)
+// Auth
 
-/// agent host server — auth (§6) > answers one identical 401 for a missing and for a wrong token
+/// agent host server — auth > answers one identical 401 for a missing and for a wrong token
 #[rt::test]
 async fn answers_one_identical_401_for_a_missing_and_for_a_wrong_token() {
     let h = harness(Default::default()).await;
@@ -211,9 +211,9 @@ async fn answers_one_identical_401_for_a_missing_and_for_a_wrong_token() {
     h.stop().await;
 }
 
-// Readiness (§3.1, §8)
+// Readiness
 
-/// agent host server — readiness (§3.1, §8) > health reports the protocol version and host identity
+/// agent host server — readiness > health reports the protocol version and host identity
 #[rt::test]
 async fn health_reports_the_protocol_version_and_host_identity() {
     let h = harness(Default::default()).await;
@@ -224,8 +224,8 @@ async fn health_reports_the_protocol_version_and_host_identity() {
     assert_eq!(body["hostInstanceId"], "host-test");
     assert_eq!(body["pid"], 4242);
     // Agent Profiles: a daemon refuses to send a profile thread to a host without this; likewise a fork into another agent or account ("Continue in
-    // another agent") without `crossAgentFork`. boxes: and a box thread to a host that cannot run its CLI in the box. Host updates (spec
-    // 2026-11-01): a forced restart only of a host whose stop marks revivals, and a retirement only of one that serves `/retire` and
+    // another agent") without `crossAgentFork`. boxes: and a box thread to a host that cannot run its CLI in the box. Host updates:
+    // a forced restart only of a host whose stop marks revivals, and a retirement only of one that serves `/retire` and
     // `/threads/:id/adopt`.
     assert_eq!(body["capabilities"], json!({ "sessionProfiles": 1, "crossAgentFork": 1, "continuationRevival": 1, "retire": 1, "boxes": 1 }));
     assert_eq!(body["generation"], 0);
@@ -238,7 +238,7 @@ async fn health_reports_the_protocol_version_and_host_identity() {
     h.stop().await;
 }
 
-/// agent host server — readiness (§3.1, §8) > reports live and active-turn threads for the drain-restart
+/// agent host server — readiness > reports live and active-turn threads for the drain-restart
 #[rt::test]
 async fn reports_live_and_active_turn_threads_for_the_drain_restart() {
     let h = harness(Default::default()).await;
@@ -252,9 +252,9 @@ async fn reports_live_and_active_turn_threads_for_the_drain_restart() {
     h.stop().await;
 }
 
-// Commands and reads (§6.2, §6.3)
+// Commands and reads
 
-/// agent host server — commands and reads (§6.2, §6.3) > the daemon's timeline notice appends one runtime.warning row, idempotent by commandId
+/// agent host server — commands and reads > the daemon's timeline notice appends one runtime.warning row, idempotent by commandId
 #[rt::test]
 async fn the_daemons_timeline_notice_appends_one_runtime_warning_row_idempotent_by_command_id() {
     let h = harness(Default::default()).await;
@@ -270,7 +270,7 @@ async fn the_daemons_timeline_notice_appends_one_runtime_warning_row_idempotent_
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > routes §6.2 commands to their recorded state changes and answers `{seq}`
+/// agent host server — commands and reads > routes commands to their recorded state changes and answers `{seq}`
 #[rt::test]
 async fn routes_6_2_commands_to_their_recorded_state_changes_and_answers_seq() {
     let h = harness(Default::default()).await;
@@ -301,7 +301,7 @@ async fn routes_6_2_commands_to_their_recorded_state_changes_and_answers_seq() {
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > maps every rejection to its §6.2 status
+/// agent host server — commands and reads > maps every rejection to its status
 #[rt::test]
 async fn maps_every_rejection_to_its_6_2_status() {
     let h = harness(Default::default()).await;
@@ -320,7 +320,7 @@ async fn maps_every_rejection_to_its_6_2_status() {
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > creates, renames and deletes a thread
+/// agent host server — commands and reads > creates, renames and deletes a thread
 #[rt::test]
 async fn creates_renames_and_deletes_a_thread() {
     let h = harness(Default::default()).await;
@@ -344,7 +344,7 @@ async fn creates_renames_and_deletes_a_thread() {
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > reads a turn diff showing every change unless whitespace is asked to be hidden
+/// agent host server — commands and reads > reads a turn diff showing every change unless whitespace is asked to be hidden
 #[rt::test]
 async fn reads_a_turn_diff_showing_every_change_unless_whitespace_is_asked_to_be_hidden() {
     let h = harness(Default::default()).await;
@@ -368,7 +368,7 @@ async fn reads_a_turn_diff_showing_every_change_unless_whitespace_is_asked_to_be
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > 404s an unknown item and an unknown turn diff
+/// agent host server — commands and reads > 404s an unknown item and an unknown turn diff
 #[rt::test]
 async fn answers_404_for_an_unknown_item_and_an_unknown_turn_diff() {
     let h = harness(Default::default()).await;
@@ -399,7 +399,7 @@ async fn shell_thread(h: &Harness) -> String {
     thread_id
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > serves a tool call's streamed output joined from the log, and 404s with its own code
+/// agent host server — commands and reads > serves a tool call's streamed output joined from the log, and 404s with its own code
 #[rt::test]
 async fn serves_a_tool_calls_streamed_output_joined_from_the_log_and_404s_with_its_own_code() {
     let h = harness(Default::default()).await;
@@ -422,7 +422,7 @@ async fn serves_a_tool_calls_streamed_output_joined_from_the_log_and_404s_with_i
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > answers one window of the join when offset or maxBytes asks for it, and the whole join without either
+/// agent host server — commands and reads > answers one window of the join when offset or maxBytes asks for it, and the whole join without either
 #[rt::test]
 async fn answers_one_window_of_the_join_when_offset_or_max_bytes_asks_for_it_and_the_whole_join_without_either() {
     let h = harness(Default::default()).await;
@@ -448,7 +448,7 @@ async fn answers_one_window_of_the_join_when_offset_or_max_bytes_asks_for_it_and
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > refuses a malformed offset, clamps maxBytes, and answers an offset past the end as the end
+/// agent host server — commands and reads > refuses a malformed offset, clamps maxBytes, and answers an offset past the end as the end
 #[rt::test]
 async fn refuses_a_malformed_offset_clamps_max_bytes_and_answers_an_offset_past_the_end_as_the_end() {
     let h = harness(Default::default()).await;
@@ -489,7 +489,7 @@ async fn refuses_a_malformed_offset_clamps_max_bytes_and_answers_an_offset_past_
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > serves the provider snapshots with the host instance id
+/// agent host server — commands and reads > serves the provider snapshots with the host instance id
 #[rt::test]
 async fn serves_the_provider_snapshots_with_the_host_instance_id() {
     let h = harness(Default::default()).await;
@@ -499,7 +499,7 @@ async fn serves_the_provider_snapshots_with_the_host_instance_id() {
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > claims an attachment from a raw octet-stream body and resolves it back
+/// agent host server — commands and reads > claims an attachment from a raw octet-stream body and resolves it back
 #[rt::test]
 async fn claims_an_attachment_from_a_raw_octet_stream_body_and_resolves_it_back() {
     let h = harness(Default::default()).await;
@@ -517,7 +517,7 @@ async fn claims_an_attachment_from_a_raw_octet_stream_body_and_resolves_it_back(
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > serves the §6.4 summary fields the daemon cannot derive from the log
+/// agent host server — commands and reads > serves the summary fields the daemon cannot derive from the log
 #[rt::test]
 async fn serves_the_6_4_summary_fields_the_daemon_cannot_derive_from_the_log() {
     let h = harness(Default::default()).await;
@@ -532,7 +532,7 @@ async fn serves_the_6_4_summary_fields_the_daemon_cannot_derive_from_the_log() {
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > names every open request so the daemon can publish agentChat.pending
+/// agent host server — commands and reads > names every open request so the daemon can publish agentChat.pending
 #[rt::test]
 async fn names_every_open_request_so_the_daemon_can_publish_agent_chat_pending() {
     let h = harness(Default::default()).await;
@@ -552,7 +552,7 @@ async fn names_every_open_request_so_the_daemon_can_publish_agent_chat_pending()
     h.stop().await;
 }
 
-/// agent host server — commands and reads (§6.2, §6.3) > answers an unknown route with 404 rather than hanging
+/// agent host server — commands and reads > answers an unknown route with 404 rather than hanging
 #[rt::test]
 async fn answers_an_unknown_route_with_404_rather_than_hanging() {
     let h = harness(Default::default()).await;
@@ -561,9 +561,9 @@ async fn answers_an_unknown_route_with_404_rather_than_hanging() {
     h.stop().await;
 }
 
-// The event stream (§6.3)
+// The event stream
 
-/// agent host server — the event stream (§6.3) > opens with a snapshot, marks synchronized, then streams live events
+/// agent host server — the event stream > opens with a snapshot, marks synchronized, then streams live events
 #[rt::test]
 async fn opens_with_a_snapshot_marks_synchronized_then_streams_live_events() {
     let h = harness(Default::default()).await;
@@ -582,7 +582,7 @@ async fn opens_with_a_snapshot_marks_synchronized_then_streams_live_events() {
     h.stop().await;
 }
 
-/// agent host server — the event stream (§6.3) > reads a bounded snapshot for the stream and `GET …/thread` only when asked
+/// agent host server — the event stream > reads a bounded snapshot for the stream and `GET …/thread` only when asked
 #[rt::test]
 async fn reads_a_bounded_snapshot_for_the_stream_and_get_thread_only_when_asked() {
     let h = harness(Default::default()).await;
@@ -603,7 +603,7 @@ async fn reads_a_bounded_snapshot_for_the_stream_and_get_thread_only_when_asked(
     h.stop().await;
 }
 
-/// agent host server — the event stream (§6.3) > hands a history read the window's cut it names, and nothing for an empty one
+/// agent host server — the event stream > hands a history read the window's cut it names, and nothing for an empty one
 #[rt::test]
 async fn hands_a_history_read_the_windows_cut_it_names_and_nothing_for_an_empty_one() {
     let h = harness(Default::default()).await;
@@ -623,7 +623,7 @@ async fn hands_a_history_read_the_windows_cut_it_names_and_nothing_for_an_empty_
     h.stop().await;
 }
 
-/// agent host server — the event stream (§6.3) > replays by cursor when the range is small enough
+/// agent host server — the event stream > replays by cursor when the range is small enough
 #[rt::test]
 async fn replays_by_cursor_when_the_range_is_small_enough() {
     let h = harness(Default::default()).await;
@@ -638,7 +638,7 @@ async fn replays_by_cursor_when_the_range_is_small_enough() {
     h.stop().await;
 }
 
-/// agent host server — the event stream (§6.3) > two clients converge on the same order (§6.6)
+/// agent host server — the event stream > two clients converge on the same order
 #[rt::test]
 async fn two_clients_converge_on_the_same_order_6_6() {
     let h = harness(Default::default()).await;
@@ -662,7 +662,7 @@ async fn two_clients_converge_on_the_same_order_6_6() {
     h.stop().await;
 }
 
-/// agent host server — the event stream (§6.3) > a thread the host does not hold answers one THREAD_NOT_FOUND error line and closes
+/// agent host server — the event stream > a thread the host does not hold answers one THREAD_NOT_FOUND error line and closes
 #[rt::test]
 async fn a_thread_the_host_does_not_hold_answers_one_thread_not_found_error_line_and_closes() {
     let h = harness(Default::default()).await;
@@ -681,7 +681,7 @@ async fn a_thread_the_host_does_not_hold_answers_one_thread_not_found_error_line
     h.stop().await;
 }
 
-/// agent host server — the event stream (§6.3) > closes every open stream when the host stops
+/// agent host server — the event stream > closes every open stream when the host stops
 #[rt::test]
 async fn closes_every_open_stream_when_the_host_stops() {
     let h = harness(Default::default()).await;
@@ -693,14 +693,14 @@ async fn closes_every_open_stream_when_the_host_stops() {
     h.host.stop().await.unwrap();
 }
 
-// E9: a deadline is a refusal, not an internal fault
+// a deadline is a refusal, not an internal fault
 
 /// The one route that reaches the store ungated fails with this deadline.
 fn time_out_uploads(h: &Harness, label: &'static str, ms: i64) {
     h.host.store.overrides.put_attachment.set(Rc::new(move |_| Promise::resolved(Err(DeadlineExceededError::new(label, ms).into()))));
 }
 
-/// agent host server - a deadline answers its specified status (E9) > is a 409 COMMAND_REJECTED once the host is up, never a 500
+/// agent host server - a deadline answers its specified status > is a 409 COMMAND_REJECTED once the host is up, never a 500
 #[rt::test]
 async fn is_a_409_command_rejected_once_the_host_is_up_never_a_500() {
     let h = harness(Default::default()).await;
@@ -718,7 +718,7 @@ async fn is_a_409_command_rejected_once_the_host_is_up_never_a_500() {
     h.stop().await;
 }
 
-/// agent host server - a deadline answers its specified status (E9) > is a 503 HOST_UNAVAILABLE while the host is still cold
+/// agent host server - a deadline answers its specified status > is a 503 HOST_UNAVAILABLE while the host is still cold
 #[rt::test]
 async fn is_a_503_host_unavailable_while_the_host_is_still_cold() {
     // Gate shut: 6.2's "retry the same commandId once the host is back", which is a different instruction to the client than a plain refusal.
@@ -747,9 +747,9 @@ fn no_index() -> [Option<Rc<dyn ThreadIndex>>; 2] {
     [None, Some(create_unavailable_thread_index())]
 }
 
-// Indexed history and search (design 2026-09-23, C)
+// Indexed history and search
 
-/// agent host server — indexed history and search (design 2026-09-23, C) > answers 503 INDEX_UNAVAILABLE for history without a usable index, 404 for no thread
+/// agent host server — indexed history and search > answers 503 INDEX_UNAVAILABLE for history without a usable index, 404 for no thread
 #[rt::test]
 async fn answers_503_index_unavailable_for_history_without_a_usable_index_404_for_no_thread() {
     for index in no_index() {
@@ -762,7 +762,7 @@ async fn answers_503_index_unavailable_for_history_without_a_usable_index_404_fo
     }
 }
 
-/// agent host server — indexed history and search (design 2026-09-23, C) > stamps the snapshot a thread read answers with its history bounds
+/// agent host server — indexed history and search > stamps the snapshot a thread read answers with its history bounds
 #[rt::test]
 async fn stamps_the_snapshot_a_thread_read_answers_with_its_history_bounds() {
     let real = real_index();
@@ -776,7 +776,7 @@ async fn stamps_the_snapshot_a_thread_read_answers_with_its_history_bounds() {
     real.index.close();
 }
 
-/// agent host server — indexed history and search (design 2026-09-23, C) > caps the search query by code point and answers blank queries
+/// agent host server — indexed history and search > caps the search query by code point and answers blank queries
 #[rt::test]
 async fn caps_the_search_query_by_code_point_and_answers_blank_queries() {
     let real = real_index();
@@ -794,7 +794,7 @@ async fn caps_the_search_query_by_code_point_and_answers_blank_queries() {
     real.index.close();
 }
 
-/// agent host server — indexed history and search (design 2026-09-23, C) > answers search `indexed: false` with a 200 when there is no usable index
+/// agent host server — indexed history and search > answers search `indexed: false` with a 200 when there is no usable index
 #[rt::test]
 async fn answers_search_indexed_false_with_a_200_when_there_is_no_usable_index() {
     for index in no_index() {
@@ -1022,9 +1022,9 @@ async fn reads_a_prompt_longer_than_the_index_keeps_back_from_its_own_line_in_th
     real.index.close();
 }
 
-// Unified MCP §9.3, a thread's new session-tool manifest
+// a thread's new session-tool manifest
 
-/// agent host server — unified MCP §9.3, a thread's new session-tool manifest > POST /threads/:id/session-tools/refresh hands the manifest over and answers what was applied
+/// agent host server, a thread's new session-tool manifest > POST /threads/:id/session-tools/refresh hands the manifest over and answers what was applied
 #[rt::test]
 async fn post_threads_id_session_tools_refresh_hands_the_manifest_over_and_answers_what_was_applied() {
     let seen = Rc::<RefCell<Vec<(String, Value)>>>::default();
@@ -1045,7 +1045,7 @@ async fn post_threads_id_session_tools_refresh_hands_the_manifest_over_and_answe
     h.stop().await;
 }
 
-/// agent host server — unified MCP §9.3, a thread's new session-tool manifest > a host without the hook answers the route-miss 404 (an older host)
+/// agent host server, a thread's new session-tool manifest > a host without the hook answers the route-miss 404 (an older host)
 #[rt::test]
 async fn a_host_without_the_hook_answers_the_route_miss_404_an_older_host() {
     let h = harness(Default::default()).await;
@@ -1072,9 +1072,9 @@ async fn get_profiles_leases_answers_the_orchestrators_live_prepared_dirs_behind
     h.stop().await;
 }
 
-// Agent profile §4.8, OpenCode server recycling
+// OpenCode server recycling
 
-/// agent host server — agent profile §4.8, OpenCode server recycling > POST /opencode/recycle-idle answers the OpenCode adapter's counts
+/// agent host server, OpenCode server recycling > POST /opencode/recycle-idle answers the OpenCode adapter's counts
 #[rt::test]
 async fn post_opencode_recycle_idle_answers_the_opencode_adapters_counts() {
     let opencode = scripted(AgentAdapterId::Opencode);
@@ -1101,7 +1101,7 @@ async fn post_opencode_recycle_idle_answers_the_opencode_adapters_counts() {
     h.stop().await;
 }
 
-/// agent host server — agent profile §4.8, OpenCode server recycling > recycles nothing when no adapter serves OpenCode
+/// agent host server, OpenCode server recycling > recycles nothing when no adapter serves OpenCode
 #[rt::test]
 async fn recycles_nothing_when_no_adapter_serves_opencode() {
     let h = harness(HarnessOptions { adapters: adapters(&[&scripted(AgentAdapterId::Claude)]), ..Default::default() }).await;
@@ -1154,9 +1154,9 @@ async fn answers_live_false_for_an_adapter_without_the_read() {
     h.stop().await;
 }
 
-// Goals §5.7, the deploy's goal hold
+// the deploy's goal hold
 
-/// agent host server — goals §5.7, the deploy's goal hold > POST /goals/hold renews the lease and answers every thread held after it
+/// agent host server, the deploy's goal hold > POST /goals/hold renews the lease and answers every thread held after it
 #[rt::test]
 async fn post_goals_hold_renews_the_lease_and_answers_every_thread_held_after_it() {
     let goals = json!({ "command": "host", "actions": ["pause", "resume", "clear"], "continuesAcrossTurns": true });
@@ -1193,7 +1193,7 @@ async fn post_goals_hold_renews_the_lease_and_answers_every_thread_held_after_it
     h.stop().await;
 }
 
-/// agent host server — goals §5.7, the deploy's goal hold > POST /goals/resume-sessions takes the threads it knows and refuses a malformed body whole
+/// agent host server, the deploy's goal hold > POST /goals/resume-sessions takes the threads it knows and refuses a malformed body whole
 #[rt::test]
 async fn post_goals_resume_sessions_takes_the_threads_it_knows_and_refuses_a_malformed_body_whole() {
     let h = harness(Default::default()).await;
@@ -1211,7 +1211,7 @@ async fn post_goals_resume_sessions_takes_the_threads_it_knows_and_refuses_a_mal
     h.stop().await;
 }
 
-// Thread lineage's fork route (spec 2026-10-14 §6)
+// Thread lineage's fork route
 
 fn fork_body(thread_id: &str) -> Value {
     json!({
@@ -1220,7 +1220,7 @@ fn fork_body(thread_id: &str) -> Value {
     })
 }
 
-/// agent host server — thread lineage's fork route (spec 2026-10-14 §6) > creates the child as a fork of the thread in the path, and refuses a malformed child id
+/// agent host server — thread lineage's fork route > creates the child as a fork of the thread in the path, and refuses a malformed child id
 #[rt::test]
 async fn creates_the_child_as_a_fork_of_the_thread_in_the_path_and_refuses_a_malformed_child_id() {
     let h = harness(Default::default()).await;
@@ -1236,7 +1236,7 @@ async fn creates_the_child_as_a_fork_of_the_thread_in_the_path_and_refuses_a_mal
     h.stop().await;
 }
 
-/// agent host server — thread lineage's fork route (spec 2026-10-14 §6) > confirmOnly answers a child the host holds and never creates one
+/// agent host server — thread lineage's fork route > confirmOnly answers a child the host holds and never creates one
 #[rt::test]
 async fn confirm_only_answers_a_child_the_host_holds_and_never_creates_one() {
     let h = harness(Default::default()).await;
@@ -1453,13 +1453,13 @@ async fn answers_404_stream_not_found_for_a_stream_it_does_not_hold_or_another_t
     h.stop().await;
 }
 
-// Host updates (spec 2026-11-01 P2.3)
+// Host updates
 
 fn foreign(thread_id: &str) -> Rc<ThreadOwnership> {
     create_thread_ownership(ThreadOwnershipInput { foreign_thread_ids: vec![thread_id.into()] })
 }
 
-/// agent host server — host updates (spec 2026-11-01 P2.3) > answers 409 THREAD_NOT_OWNED on every route of a foreign thread until it is adopted
+/// agent host server — host updates > answers 409 THREAD_NOT_OWNED on every route of a foreign thread until it is adopted
 #[rt::test]
 async fn answers_409_thread_not_owned_on_every_route_of_a_foreign_thread_until_it_is_adopted() {
     let h = harness(HarnessOptions { ownership: Some(foreign("theirs")), ..Default::default() }).await;
@@ -1479,7 +1479,7 @@ async fn answers_409_thread_not_owned_on_every_route_of_a_foreign_thread_until_i
     h.stop().await;
 }
 
-/// agent host server — host updates (spec 2026-11-01 P2.3) > retires over the wire: health reports it, creation is refused, a released thread's stream ends
+/// agent host server — host updates > retires over the wire: health reports it, creation is refused, a released thread's stream ends
 #[rt::test]
 async fn retires_over_the_wire_health_reports_it_creation_is_refused_a_released_threads_stream_ends() {
     let h = harness(Default::default()).await;
@@ -1510,7 +1510,7 @@ async fn retires_over_the_wire_health_reports_it_creation_is_refused_a_released_
     h.stop().await;
 }
 
-/// agent host server — host updates (spec 2026-11-01 P2.3) > a request whose client goes away while it waits at the thread's gate is not left counted
+/// agent host server — host updates > a request whose client goes away while it waits at the thread's gate is not left counted
 #[rt::test]
 async fn a_request_whose_client_goes_away_while_it_waits_at_the_threads_gate_is_not_left_counted() {
     let ownership = foreign("arriving");

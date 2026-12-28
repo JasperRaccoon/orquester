@@ -137,7 +137,7 @@ test("MCP profile creation and partial edits persist secrets without returning t
   t.diagnostic(`Verified artifact: ${artifact}`);
 });
 
-// Spec §14.2.11 "add a skill": a chat agent adds a skill to Claude Code through edit_agent_profile.
+// a chat agent adds a skill to Claude Code through edit_agent_profile.
 // The card shows the whole SKILL.md exactly as written; an edit made on disk after the card makes
 // the approved update PREVIEW_STALE and nothing is written.
 test("chat: add a skill to Claude Code through edit_agent_profile with a card, then a stale update is refused", async (t) => {

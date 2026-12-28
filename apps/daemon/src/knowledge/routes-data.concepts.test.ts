@@ -21,7 +21,7 @@ import { KnowledgeSearch } from "./search/search.ts";
 import { FakeEmbedder, FakeEmbedderSource, loadGraph, node, silentLogger } from "./search/test-fakes.ts";
 import { KnowledgeStore } from "./store/store.ts";
 
-// The concept merge routes (phase 2 spec, "Concept merges"): GET list scoped to what the caller
+// The concept merge routes: GET list scoped to what the caller
 // sees, DELETE undoes (KNOWLEDGE_NOT_FOUND for unknown or hidden ones) and publishes
 // `knowledge.changed {graph: true}`; concept details carry `mergedFrom` and `similarConcepts`.
 

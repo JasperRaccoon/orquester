@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/agent-chat/provider-auth-overlay.test.ts: managed-account auth overlay (§7.7)
+//! Port of apps/daemon/src/agent-chat/provider-auth-overlay.test.ts: managed-account auth overlay
 use super::*;
 use rt::json::from_value;
 use serde_json::json;

@@ -1,5 +1,5 @@
 /**
- * The local agent-device daemon (devices spec §4, spikes §2): started under the host's private
+ * The local agent-device daemon: started under the host's private
  * environment (its state, home and claims dirs in the appdir; idle timeout off; HTTP server mode)
  * by the cheapest command that brings it up (`agent-device devices --json`; there is no
  * `daemon start`). It publishes `<AGENT_DEVICE_STATE_DIR>/daemon.json` (0600: port and token); this

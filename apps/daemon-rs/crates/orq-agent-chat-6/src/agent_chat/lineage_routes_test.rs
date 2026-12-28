@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/lineage-routes.test.ts
 //!
-//! Thread lineage's routes (spec 2026-10-14 §6): paths from `agent_chat_routes`, refusals in the §6.2 envelope with their statuses, nothing
+//! Thread lineage's routes: paths from `agent_chat_routes`, refusals in the envelope with their statuses, nothing
 //! internal leaked.
 use super::*;
 use fastify::{FastifyOptions, Inject, InjectResponse};
@@ -148,7 +148,7 @@ async fn a_refusal_whose_code_is_not_on_the_wire_list_answers_409_command_reject
     assert!(res.json().unwrap()["error"]["message"].as_str().unwrap().contains("no longer available"));
 }
 
-// Unified MCP design 2026-10-15: principal gates and the socket-only reply routes
+// principal gates and the socket-only reply routes
 
 /// The bodies that reached the session create and the fork.
 #[derive(Default)]

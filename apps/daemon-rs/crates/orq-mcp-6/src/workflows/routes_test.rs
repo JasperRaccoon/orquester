@@ -595,7 +595,7 @@ async fn an_engine_refusal_keeps_its_status_code_and_problems() {
     h.close().await;
 }
 
-/// an INVALID_INPUT refusal carries every input error (spec 2026-11-10 §4.2)
+/// an INVALID_INPUT refusal carries every input error
 #[rt::test]
 async fn an_invalid_input_refusal_carries_every_input_error() {
     let h = harness().await;

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/sessions.chat.test.ts
 //!
-//! The Sessions family for CHAT callers (unified MCP design 2026-10-15 §4.1, §5, §13 a–c), through THE executor with the approval-port
+//! The Sessions family for CHAT callers, through THE executor with the approval-port
 //! double: own project by default, `"all"` narrowed per mode (never a card), content omitted on metadata reads without content rights,
 //! boundary cards for content reads and cross-project Act, own children = `agent_created` children only (a GUI fork is the user's), self,
 //! the plan-mode data-change refusal, and respond_to_request answering provider questions only (an Orquester card id is not found there).
@@ -200,7 +200,7 @@ async fn list_sessions_all_is_narrowed() {
     assert!(pluck(&full["sessions"], "id").contains(&"far".into()));
 }
 
-/// list_sessions of another workspace's project: a cross-workspace-read card below Full access (S13), none in it
+/// list_sessions of another workspace's project: a cross-workspace-read card below Full access, none in it
 #[rt::test]
 async fn list_sessions_of_another_workspace() {
     let r = Rig::new();
@@ -214,7 +214,7 @@ async fn list_sessions_of_another_workspace() {
     assert_eq!(card_count(&full.port), 0);
 }
 
-/// get_session (§13 a): another project's chat without content rights is metadata only, never a content card
+/// get_session: another project's chat without content rights is metadata only, never a content card
 #[rt::test]
 async fn get_session_metadata_only() {
     let web = || json!({ "sessionId": "web1" });
@@ -259,7 +259,7 @@ async fn get_session_lineage() {
     assert_eq!(pluck(&own["lineage"]["children"], "sessionId"), ["child"]);
 }
 
-/// get_session of another workspace below Full access: a metadata card (S13); content still omitted after approval
+/// get_session of another workspace below Full access: a metadata card; content still omitted after approval
 #[rt::test]
 async fn get_session_of_another_workspace() {
     let r = Rig::new();
@@ -341,7 +341,7 @@ async fn search_sessions_scopes() {
     assert_eq!(ids(&other), ["far"]);
 }
 
-/// control_session: interrupt any chat but self; stop_process/compact/rewind/close only on agent-created children (§13 c)
+/// control_session: interrupt any chat but self; stop_process/compact/rewind/close only on agent-created children
 #[rt::test]
 async fn control_session_targets() {
     let r = Rig::new();
@@ -454,7 +454,7 @@ async fn a_workflow_owned_caller() {
     assert_eq!(card_count(&r.port), 0);
 }
 
-/// §4.3: another chat's words are marked — list rows with goal text, and the session detail an Act returns
+/// another chat's words are marked — list rows with goal text, and the session detail an Act returns
 #[rt::test]
 async fn another_chats_words_are_marked() {
     let r = Rig::with_threads(vec![thread("child", pending(json!([question()])))], None);

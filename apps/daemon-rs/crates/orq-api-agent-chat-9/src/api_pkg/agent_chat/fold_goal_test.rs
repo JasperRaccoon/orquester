@@ -1,4 +1,4 @@
-//! Port of packages/api/src/agent-chat/fold.goal.test.ts: the fold's goal (goals §4.4). The last `goal.updated` row that parses
+//! Port of packages/api/src/agent-chat/fold.goal.test.ts: the fold's goal. The last `goal.updated` row that parses
 //! wins, a row that does not is still appended but moves nothing, and nothing else (not retention, not a rewind) ever touches it:
 //! it is the provider's state, not the conversation's.
 use super::super::test_helpers::*;
@@ -19,7 +19,7 @@ fn goal_json(goal: &AgentGoal) -> Value {
     serde_json::to_value(goal).unwrap()
 }
 
-/// One `goal.updated` row as ingestion writes it (goals §4.3).
+/// One `goal.updated` row as ingestion writes it.
 fn goal_row(payload: Value) -> DomainEvent {
     appended(activity(GOAL_ACTIVITY_KIND, payload))
 }

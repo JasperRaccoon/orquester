@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/profile.ts
 //!
-//! Codex adapter: an Agent Profile thread's own config (spec 2026-10-18 §6.2).
+//! Codex adapter: an Agent Profile thread's own config.
 //!
 //! A profile thread runs in its prepared `CODEX_HOME` (the daemon's launch contribution points `CODEX_HOME` and the thread's home at it), which
 //! already holds only the profile's skills, MCP servers, plugins, hooks and instructions. One global source is left: Codex reads user skills
@@ -73,7 +73,7 @@ pub fn codex_profile_skills_config(paths: &[String]) -> CodexThreadConfig {
 
 /// The session's [`CodexProfileLaunch`] for a prepared home and its manifest section, with the child's own `$HOME` roots added and every path
 /// also by realpath. Fails with a `ProfileLaunchError` when the home's seeded state DB is gone (never launch an unseeded home: it would rescan
-/// the whole history first, spec §6.2; the daemon prepares a new version).
+/// the whole history first; the daemon prepares a new version).
 pub async fn codex_profile_launch(prepared_dir: &str, section: &CodexPreparedSection, child_home: Option<&str>) -> Result<CodexProfileLaunch> {
     if let Some(state_db_file) = section.state_db_file.as_ref().filter(|file| !file.is_empty()) {
         let db = fs::lstat(&join(&[prepared_dir, state_db_file])).await;

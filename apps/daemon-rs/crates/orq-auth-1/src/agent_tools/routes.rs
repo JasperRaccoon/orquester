@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-tools/routes.ts
 //!
-//! Agent tools routes (unified MCP design 2026-10-15 §9.6), both transports; remote HTTP's bearer hook guards them like every `/api` route:
+//! Agent tools routes, both transports; remote HTTP's bearer hook guards them like every `/api` route:
 //!
 //! - `GET /api/agent-tools` → `AgentToolsResponse` (Settings › Agent tools: the grants);
 //! - `DELETE /api/agent-tools/grants[?threadId=]` → `RevokeAgentToolGrantsResponse` (Revoke all);

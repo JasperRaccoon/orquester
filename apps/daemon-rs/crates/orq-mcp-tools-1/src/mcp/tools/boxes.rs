@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/boxes.ts
 //!
-//! Catalog family `boxes` (Ephemeral AI VMs spec §13): temporary cloud machines an agent chat rents for a task (`create_box`,
+//! Catalog family `boxes`: temporary cloud machines an agent chat rents for a task (`create_box`,
 //! `list_boxes`, `box_exec`, `box_exec_output`, `box_upload`, `box_download`, `box_forward_port`, `destroy_box`) and lending it logins
 //! (`box_lend_accounts`, `box_return_accounts`). Chat-only (like `request_secret`): external MCP clients do not get them; the daemon
 //! advertises them only while the plugin can rent a box, and the two lending tools also to a chat already running in a box
@@ -13,20 +13,20 @@
 //! - **The owner's own machines** (`provider: "byo"`, paired in the plugin's settings) cost nothing, but an agent must not run commands on
 //!   them unseen: `create_box` with that provider opens a "Use your machine" card (same family, same rules, never grantable) naming the
 //!   machine; the approved machine is lent to the chat until its time limit, `destroy_box` or the chat closing, then given back (never
-//!   destroyed). It is used only when asked for by provider, or when no rented provider rents the kind. Machines (tailnet machines spec
-//!   2026-11-22 §4.1): the daemon offers an agent only machines it may run commands on (a Hidden one is unknown to it), a machine the
+//!   destroyed). It is used only when asked for by provider, or when no rented provider rents the kind. Machines:
+//!   the daemon offers an agent only machines it may run commands on (a Hidden one is unknown to it), a machine the
 //!   owner set to Free use with Commands and SSH on is lent without a card, and `list_boxes` shows an owner's machine only while the
 //!   daemon lists it to the chat.
 //! - **Ownership** is the daemon's: the temporary-box routes and the `DaemonApi` box operations reach only the calling chat's own boxes
 //!   (`boxes/temporary/tools.rs`).
 //! - **Nothing is copied into a box**: the agent moves what it needs itself, over plain `ssh`, `scp` and `rsync` with the box's
-//!   `orq-<name>` alias (agent SSH, spec 2026-11-22 §4.3), or with `box_upload` / `box_download` (streamed by the daemon, never through
+//!   `orq-<name>` alias (agent SSH), or with `box_upload` / `box_download` (streamed by the daemon, never through
 //!   JSON; paths inside the chat's project, spelled as host paths, whose files are in the project's own box for a box project).
-//! - **Lending** (spec docs/superpowers/specs/2026-11-03-lend-accounts-to-boxes-design.md §8, §9): `box_lend_accounts` uses subscription
-//!   quota and exposes tokens to the box, so it opens a `spend` card like `create_box`. The accounts, box and minutes are resolved BEFORE
-//!   the card and pinned; no token ever passes through this module.
+//! - **Lending**: `box_lend_accounts` uses subscription quota and exposes tokens to the
+//!   box, so it opens a `spend` card like `create_box`. The accounts, box and minutes
+//!   are resolved BEFORE the card and pinned; no token ever passes through this module.
 //!
-//! Everything goes through `DaemonApi` (D-1): this module uses types and pure contracts only.
+//! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
 use super::{caution, row, set, set_text};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -409,7 +409,7 @@ fn purpose_section(purpose: &str) -> ApprovalPreviewSection {
     ApprovalPreviewSection::Text { title: Some("Purpose".to_owned()), text: purpose.to_owned(), partial: None }
 }
 
-/// The card (spec §13.2): what is rented, what it costs per hour and at worst.
+/// The card: what is rented, what it costs per hour and at worst.
 pub fn box_card(plan: &BoxPlan, purpose: &str, unattended: bool) -> ApprovalPreview {
     if plan.provider.id == BYO_PROVIDER_ID {
         return byo_machine_card(plan, purpose, unattended);
@@ -465,7 +465,7 @@ async fn listed_machines(api: &dyn DaemonApi) -> Result<Option<Vec<Value>>> {
     Ok(Some(json::get_array(&res.body, &["machines"]).cloned().unwrap_or_default()))
 }
 
-/// Machines (tailnet machines spec §4.1.3): whether the plan borrows one of the owner's machines that is Free use with Commands and SSH
+/// Machines: whether the plan borrows one of the owner's machines that is Free use with Commands and SSH
 /// on (then no card is shown). Asked of the daemon with the chat's principal: a machine it does not list (Hidden, or unknown) or a
 /// failed read means a card (fail closed).
 async fn free_use_machine(api: &dyn DaemonApi, plan: &BoxPlan) -> Result<bool> {
@@ -691,7 +691,7 @@ async fn run_list_boxes(_args: NoArgs, ctx: CallContext) -> Result<Map<String, V
         None => Vec::new(),
     };
     if listed.iter().any(|r#box| r#box.provider == BYO_PROVIDER_ID) {
-        // Machines (tailnet machines spec §4.1.3): an owner's machine shows only while the daemon lists it to this chat (never a
+        // Machines: an owner's machine shows only while the daemon lists it to this chat (never a
         // Hidden one); a failed read shows none of them.
         let machines = listed_machines(api).await?.unwrap_or_default();
         listed.retain(|r#box| r#box.provider != BYO_PROVIDER_ID || machines.iter().any(|machine| json::get_str(machine, &["boxId"]) == Some(r#box.id.as_str())));
@@ -1007,7 +1007,7 @@ async fn default_lend_box(api: &dyn DaemonApi, caller: &ThreadCaller) -> Result<
     }
 }
 
-/// The card (spec §9): what is lent, to what, until when, and what approving exposes.
+/// The card: what is lent, to what, until when, and what approving exposes.
 fn lend_card(box_id: &str, plan: &LendAccountsPreviewResponse, purpose: &str, caller: &ThreadCaller, now: i64) -> Result<ApprovalPreview> {
     let own_vm = caller.project_box_id.as_deref() == Some(box_id);
     let mut accounts = Vec::new();
@@ -1273,7 +1273,7 @@ pub struct BoxAccountExposure {
 
 /// A chat using an account makes `token.get` answer for it on that box, so a process there could get and renew its token. The box this
 /// chat would newly open to `account_id`, or `None`: on the host, the box already uses it, or no account or the System login (a box
-/// chat refuses it, spec §7).
+/// chat refuses it).
 pub fn exposed_box(api: &dyn DaemonApi, target: &DaemonChatBoxTarget, account_id: Option<&str>) -> Option<DaemonChatBox> {
     let account_id = json::non_empty(account_id).filter(|id| *id != SYSTEM_ACCOUNT_ID)?;
     api.optional().boxes_of_chat?(target).into_iter().find(|r#box| !(r#box.uses_account)(account_id))

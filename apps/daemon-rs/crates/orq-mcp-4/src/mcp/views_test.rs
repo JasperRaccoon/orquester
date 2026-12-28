@@ -666,7 +666,7 @@ fn the_details_goal_is_the_folds() {
     // Codex and Grok report a met goal as `complete` and keep it.
     let mut done = json!({ "objective": "Make the suite green", "status": "complete", "goalId": "g-7", "rounds": 3, "lastCheck": "All 412 tests pass.",
         "tokensUsed": 120_000, "tokenBudget": 500_000, "elapsedMs": 754_000, "setAt": stamp(0), "updatedAt": stamp(9) });
-    // The host drops a finished goal from the summary (goals §4.7), so nothing says it continues.
+    // The host drops a finished goal from the summary, so nothing says it continues.
     let s = summary(|s| s.chat.goal = Some(None));
     let d = detail(&s, &ThreadSnapshotPayload { goal: thread_goal(done.clone()), ..snapshot() });
     done["continuing"] = false.into();
@@ -722,7 +722,7 @@ fn a_stale_continuing_never_outlives_the_snapshots_goal() {
     assert_eq!(migrating(&stale, AgentGoalStatus::Active)["continuing"], true);
 }
 
-/// goals §5.7: a goal an Orquester update holds reads paused, continuing and heldForUpdate, in a list and in a detail, the GUI's
+/// goals: a goal an Orquester update holds reads paused, continuing and heldForUpdate, in a list and in a detail, the GUI's
 /// "paused for update"
 #[test]
 fn a_goal_an_update_holds_reads_held_for_update() {

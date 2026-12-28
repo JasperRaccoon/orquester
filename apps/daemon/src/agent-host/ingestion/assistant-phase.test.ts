@@ -1,6 +1,6 @@
 /**
- * An assistant message's phase (§7.3 `messageKind`) is read from `data.phase`
- * on every path, never guessed from `detail` (final fix wave D3).
+ * An assistant message's phase (`messageKind`) is read from `data.phase`
+ * on every path, never guessed from `detail`.
  *
  * `detail` means two things on an `assistant_message`. Codex's LIVE normaliser
  * mirrors the phase into it next to `data.phase` (`adapters/codex/items.ts`);
@@ -11,8 +11,8 @@
  * text happened to be "commentary" or "final_answer".
  *
  * A message also keeps the kind of the item that OPENED it, so an item that
- * never completes must not lend its message to the next one (final fix wave
- * D4): Codex abandons an `agentMessage` mid-stream when the upstream stream is
+ * never completes must not lend its message to the next one:
+ * Codex abandons an `agentMessage` mid-stream when the upstream stream is
  * cut and silently re-samples, and the re-sample's text — the final answer,
  * possibly — used to be glued onto the abandoned commentary and filed as
  * commentary with it.

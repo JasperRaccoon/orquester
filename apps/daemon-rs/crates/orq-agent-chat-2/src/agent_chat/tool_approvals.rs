@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/tool-approvals.ts
 //!
-//! Agent chat: Orquester approval cards (unified MCP design 2026-10-15 §7): the registry of pending cards and their routes.
+//! Agent chat: Orquester approval cards: the registry of pending cards and their routes.
 //! Modelled on `secret_requests.rs`.
 //!
 //! A chat agent's Admin call and a call across a project boundary its permission mode does not cover each open a CARD (`admin` |
@@ -545,7 +545,7 @@ impl ToolApprovalRegistry {
                 if me.is_pending(&entry.approval_id) {
                     continue;
                 }
-                // Not remembered: an answer to it is 404 like any card a restart dropped (spec §13).
+                // Not remembered: an answer to it is 404 like any card a restart dropped.
                 me.publish_closed(&entry.thread_id, &entry.approval_id, ToolApprovalOutcome::Cancelled);
                 me.decision_log(&entry, &entry.approval_id, ToolApprovalOutcome::Cancelled, Some("Orquester restarted"));
             }

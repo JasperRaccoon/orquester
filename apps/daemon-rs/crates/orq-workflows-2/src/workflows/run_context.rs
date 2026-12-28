@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/workflows/run-context.ts
 //!
 //! The engine's pure helpers: limits, per-type timeouts, output capping, the run views that cross the wire, the live inputs of a block, and a
-//! resumable wall-clock sleep (spec §3.2, §5.8, §5.9).
+//! resumable wall-clock sleep.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     WORKFLOW_LIMITS, WorkflowBlockRun, WorkflowBlockStatus, WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun,
@@ -127,7 +127,7 @@ pub const DEFAULT_ENGINE_LIMITS: EngineLimits = EngineLimits {
 
 const MINUTE: f64 = 60_000.0;
 
-/// A block's timeout in ms, its type's default and maximum applied (§5.9); infinite for none.
+/// A block's timeout in ms, its type's default and maximum applied; infinite for none.
 pub fn block_timeout_ms(node: &WorkflowNode) -> f64 {
     let node_minutes = node.timeout_minutes.filter(|minutes| *minutes > 0.0);
     let process = |own: Option<f64>| {
@@ -147,7 +147,7 @@ pub fn block_timeout_ms(node: &WorkflowNode) -> f64 {
         }
         WorkflowNodeConfig::Wait(_) => WORKFLOW_LIMITS.wait_max_minutes as f64 * MINUTE,
         WorkflowNodeConfig::Workflow(_) => node_minutes.map_or(f64::INFINITY, |minutes| minutes * MINUTE),
-        // Exempt from the 5-minute default (spec 2026-11-10 §6.1): its phases carry their own deadlines.
+        // Exempt from the 5-minute default: its phases carry their own deadlines.
         WorkflowNodeConfig::Gate(_) => f64::INFINITY,
         _ => node_minutes.unwrap_or(5.0) * MINUTE,
     }
@@ -274,7 +274,7 @@ pub fn to_run_summary(run: &PersistedRun) -> WorkflowRunSummary {
         temp_project: run.temp_project.clone(),
         parent_run_id: run.parent_run_id.clone(),
         retry_of: run.retry_of.clone(),
-        // gates (spec 2026-11-10 §6.2, §6.4)
+        // gates
         pending_gates: run.pending_gates.filter(|count| *count > 0),
         pending_person_gates: run.pending_person_gates.filter(|count| *count > 0),
         parked: run.parked.filter(|parked| *parked),
@@ -301,7 +301,7 @@ pub fn public_run(run: &PersistedRun) -> WorkflowRun {
         taken_edges: run.taken_edges.clone(),
         dead_edges: run.dead_edges.clone(),
         final_output: run.final_output.clone(),
-        // gates (spec 2026-11-10 §6)
+        // gates
         started_by: run.started_by.clone(),
         gates: run.gates.clone(),
         loop_counters: run.loop_counters.clone(),

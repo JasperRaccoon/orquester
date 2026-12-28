@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-tools/contract.ts
 //!
-//! The chat transport's shared types (unified MCP design 2026-10-15 §3.1, §9.4): the one port a chat tool reaches besides
+//! The chat transport's shared types: the one port a chat tool reaches besides
 //! `DaemonApi` (`request_secret`'s secret requests), the per-call timeout providers are told, and the result type. Used by both
 //! processes (the agent host reads the timeout): types and constants only.
 use mcp_sdk::types::CallToolResult;

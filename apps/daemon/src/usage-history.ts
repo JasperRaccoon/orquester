@@ -1,6 +1,6 @@
 // The usage ledger: hourly token buckets the Usage view reads (`<appdir>/daemon/usage-history.json`,
 // 0600). The Claude CLI deletes transcripts after 30 days; the ledger keeps what the scanners once
-// saw, so the 90-day view keeps working. Spec: docs/superpowers/specs/2026-11-02-usage-panel-design.md §4.3.
+// saw, so the 90-day view keeps working.
 //
 // A bucket is one (source, agent, raw model, speed, UTC hour, cwd): only what a record says of
 // itself, never what is derived from settings (the project of a cwd follows the workspaces root,

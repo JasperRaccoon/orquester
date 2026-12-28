@@ -1,5 +1,5 @@
 /**
- * Agent host — agent CLIs in boxes (spec 2026-10-19 §7, §8.4, §8.5).
+ * Agent host — agent CLIs in boxes.
  *
  * An agent chat whose project is a box runs its CLI IN the box and behaves
  * like a host chat. The adapters stay the owners of their protocols; what is
@@ -236,7 +236,7 @@ export class BoxLaunch {
   }
 
   /**
-   * A fresh access token for the launch's account (spec §7) — never a refresh token. Claude's
+   * A fresh access token for the launch's account — never a refresh token. Claude's
    * expiry is tracked for the restart-before-expiry policy. `rejectedAccessToken`: the token the
    * CLI was refused with, which the broker renews instead of answering again. Fails with a
    * {@link BoxLaunchError}.
@@ -505,7 +505,7 @@ export class BoxLaunch {
     if (owned) this.bridgeIds.push(serverId);
   }
 
-  /** The Grok `auth_provider_command` for this launch's account (`orq-agent token grok`, spec §7). */
+  /** The Grok `auth_provider_command` for this launch's account (`orq-agent token grok`). */
   grokAuthCommand(): string {
     const agentPath = this.sys.agentPath;
     const quoted = this.sys.os === "win32" ? `"${agentPath.replace(/"/g, "")}"` : `'${agentPath.replace(/'/g, "'\\''")}'`;
@@ -579,7 +579,7 @@ export interface AgentHostBoxes {
   turnEnded(input: BoxTurnEnd): void;
   /**
    * The orchestrator's `onTurnStarted` for a box thread: mark the turn in the daemon's config
-   * sync, so the box changes it makes become its change set (spec §8.3).
+   * sync, so the box changes it makes become its change set.
    */
   turnStarted(input: BoxTurnStart): void;
   /** The checkpoint service's git runner for a box project's repository. */
@@ -739,7 +739,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
 
   async launch(input: BoxLaunchInput): Promise<BoxLaunch> {
     const accountId = input.home.kind === "account" ? (input.home.accountId ?? "") : "";
-    // Spec §7: the System account (the daemon user's own CLI logins) never runs in a box — its
+    // The System account (the daemon user's own CLI logins) never runs in a box — its
     // tokens are refreshed outside Orquester, so the broker cannot hand one out safely.
     if (isTokenAgent(input.agent) && accountId.length === 0) {
       throw new BoxLaunchError(

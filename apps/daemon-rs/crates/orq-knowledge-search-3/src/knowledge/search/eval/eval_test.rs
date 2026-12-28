@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/eval/eval.test.ts
 //!
-//! The retrieval evaluation (retrieval spec P0.4). The real-model tests run only with the pinned model's files: ORQUESTER_KG_MODEL_DIR is a
+//! The retrieval evaluation. The real-model tests run only with the pinned model's files: ORQUESTER_KG_MODEL_DIR is a
 //! transformers.js `localModelPath` holding Xenova/multilingual-e5-small (as for embedder_model_test.rs; an installed runtime's
 //! `versions/<mykg>/models` is one). They also print the calibration data the thresholds in install/pins.rs come from.
 use super::super::test_fakes::{FakeEmbedder, FakeEmbedderOptions};

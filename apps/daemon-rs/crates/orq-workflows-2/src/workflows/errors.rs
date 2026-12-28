@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/errors.ts
 //!
-//! The one error type every workflow route answers with (spec §8.1). A [`WorkflowError`] carries its HTTP status, a stable machine
+//! The one error type every workflow route answers with. A [`WorkflowError`] carries its HTTP status, a stable machine
 //! code and a message for people; `INVALID_WORKFLOW` also carries the validation problems. Anything else a route fails with is a 500
 //! with a generic message, never the error's text, which could quote a value the daemon holds (a secret, a path outside the sandbox).
 use orq_api_5::api_pkg::{WorkflowErrorBody, WorkflowErrorCode, WorkflowErrorDetail, WorkflowProblem};

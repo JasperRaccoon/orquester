@@ -1,6 +1,6 @@
 /**
- * Grok adapter — plan mode and proposed plans (spec §4.5 Grok "Plan mode is
- * detected, not declared", §7.3's plan row).
+ * Grok adapter — plan mode and proposed plans (Grok "Plan mode is
+ * detected, not declared", plan row).
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/acp/XAiAcpExtension.ts:269-408` (the path matcher
@@ -80,9 +80,9 @@ function planSessionPrefixes(host: PlanPathHost): readonly string[] {
     prefixes.add(nested ? `${normalized}/.grok/sessions/` : `${normalized}/sessions/`);
   };
 
-  // The managed account home, which is what §3.1 binds. Both layouts are
-  // accepted because `GROK_HOME` may point at either a `.grok` dir or its
-  // parent depending on how the account was created.
+  // The managed account home, which is what the process binds. Both
+  // layouts are accepted because `GROK_HOME` may point at either a
+  // `.grok` dir or its parent depending on how the account was created.
   add(host.env["GROK_HOME"], false);
   add(host.env["GROK_HOME"], true);
   add(host.env["HOME"], true);

@@ -1,5 +1,5 @@
 /**
- * Box device hosts (devices spec §6.3): Macs running iOS simulators, reached through the box
+ * Box device hosts: Macs running iOS simulators, reached through the box
  * service (`BoxConnection`; no SSH). Two kinds:
  *
  * - **Rented** (`kind: "box"`): a box with purpose `device-host` (`threadId: null`) the factory
@@ -235,7 +235,7 @@ export function createBoxHostFactory(deps: BoxHostDeps): DeviceHostFactory {
       ctx?.addHost(host);
       return host;
     }
-    // The owner's machines stream to the owner's viewer directly when it can reach them (tailnet machines spec §4.5).
+    // The owner's machines stream to the owner's viewer directly when it can reach them.
     const directGate =
       kind === "byo"
         ? new DirectStreamGate({

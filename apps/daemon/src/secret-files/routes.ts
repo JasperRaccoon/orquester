@@ -18,7 +18,7 @@ export interface SecretFilesRoutesDeps {
 type VaultQuery = { workspace?: unknown; repoKey?: unknown };
 
 /**
- * `/api/secret-files/*` (spec 2026-10-19 §9; paths from `secretFilesRoutes`). Both transports,
+ * `/api/secret-files/*` (paths from `secretFilesRoutes`). Both transports,
  * behind the same bearer hook as every `/api` route — no `?token=` exemption. Every refusal is
  * `{ code, message }` with a {@link SecretFilesError} code and status; a message never quotes file
  * content, and an unexpected error answers a fixed message (its own is only logged, by code).

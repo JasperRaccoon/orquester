@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/contradictions.test.ts
 //!
-//! The phase 2 spec's contradiction rules over a hand-built concept graph (edges carry the `context` attribute concept merges keep): either direction,
+//! The contradiction rules over a hand-built concept graph (edges carry the `context` attribute concept merges keep): either direction,
 //! both entries visible, the edge's context as the note, pair checks confirming or overriding.
 use super::super::visibility::knowledge_scope;
 use super::*;

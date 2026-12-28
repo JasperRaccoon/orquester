@@ -1,5 +1,5 @@
 /**
- * Agent host — the Claude adapter (spec §4.5 Claude).
+ * Agent host — the Claude adapter.
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts` and
@@ -9,9 +9,9 @@
  *
  * The SDK's `query()` drives one CLI per thread with a streaming input kept
  * open across turns; `pathToClaudeCodeExecutable` is always the
- * registry-resolved `claude`, never the SDK's bundled copy (§10); env is
+ * registry-resolved `claude`, never the SDK's bundled copy; env is
  * `CLAUDE_CONFIG_DIR` only, because relocating `HOME` also relocates the
- * keychain lookup and the CLI then reports "Not logged in" (§4.5).
+ * keychain lookup and the CLI then reports "Not logged in".
  */
 
 import * as nodeOs from "node:os";
@@ -79,7 +79,7 @@ export const createClaudeAdapter: AdapterFactory = async (
 /**
  * The tested seam. Production calls {@link createClaudeAdapter}; the lifecycle
  * tests inject a scripted `query` and a fake `spawn` so the real adapter runs
- * against a peer that speaks the same surface (§9).
+ * against a peer that speaks the same surface.
  */
 export async function createClaudeAdapterWith(
   context: AdapterContext,
@@ -95,7 +95,7 @@ export async function createClaudeAdapterWith(
   /**
    * Keyed by the probe key, not a single slot: a Settings-wide probe and a
    * per-project probe issued together must not hand one caller the other's
-   * snapshot, which silently dropped the §4.6.4 per-cwd overlay for that call.
+   * snapshot, which silently dropped the per-cwd overlay for that call.
    */
   const inFlight = new Map<string, Promise<ProviderSnapshot>>();
   let scopedLimitNames: ClaudeScopedLimitNames = {};
@@ -124,11 +124,11 @@ export async function createClaudeAdapterWith(
 
   /**
    * The probe's environment. With no `home` it runs under the **host's** own
-   * identity — it never authenticates and never opens a session (§4.1) — but
+   * identity — it never authenticates and never opens a session — but
    * when the caller names the thread's account home, `auth`, the subscription
    * label and the usage windows describe the identity the thread actually runs
    * under rather than the daemon user's login. The 5-minute cache is keyed on
-   * the resulting config dir exactly as §4.5 prescribes.
+   * the resulting config dir exactly.
    */
   const probeEnv = (home?: AccountHome): Record<string, string> =>
     context.buildEnv({
@@ -154,7 +154,7 @@ export async function createClaudeAdapterWith(
       return withWorkspaces(snapshot);
     }
     // Refreshes are serialised per key: two clients opening Settings must not
-    // run two probes (§3.2).
+    // run two probes.
     const pending = inFlight.get(key);
     if (pending !== undefined) {
       return pending;
@@ -241,7 +241,7 @@ export async function createClaudeAdapterWith(
       env: probeEnv(),
       cwd: nodeOs.homedir()
     });
-    // A version gate refuses rather than degrades (§10): an out-of-range CLI
+    // A version gate refuses rather than degrades: an out-of-range CLI
     // is never started and told to fail on the first unrecognised frame.
     if (!meetsMinimumClaudeVersion(version)) {
       throw new Error(claudeVersionGateMessage(version));
@@ -253,14 +253,14 @@ export async function createClaudeAdapterWith(
     const existing = sessions.get(input.threadId);
     if (existing) {
       // One live session per thread: a resume cursor must never be advanced by
-      // two processes (§3.1).
+      // two processes.
       await existing.stop("Replaced by a new session for this thread.");
     }
 
     // boxes: a box thread's CLI is the box's, gated in the box (`box-launch.ts`).
     const executablePath = input.box !== undefined ? null : await ensureVersionGate();
     // The host attaches the launcher's extra env (the daemon-composed
-    // `launchEnv`); the adapter passes it through untouched (§4.5).
+    // `launchEnv`); the adapter passes it through untouched.
     const env = context.buildEnv({ threadId: input.threadId, home: input.home });
     const cursor = readClaudeResumeCursor(input.resumeCursor, input.threadId);
     if (input.requireResume && cursor === undefined) {
@@ -268,13 +268,13 @@ export async function createClaudeAdapterWith(
     }
 
     // An Agent Profile thread launches from its prepared directory; one that cannot be read
-    // fails the start here — never a Global launch (spec 2026-10-18 §2).
+    // fails the start here — never a Global launch.
     const profileWhere = { configDir: claudeConfigDir(env), claudeJson: claudeJsonPath(env), home: env.HOME ?? nodeOs.homedir() };
     // boxes: a box project's files are in its box, so its profile launch is loaded once the box
     // launch is up, reading the project through the box (`box-launch.ts`).
     const hostProfileLaunch = input.box === undefined ? await loadClaudeProfileLaunch(input, profileWhere) : null;
 
-    // boxes (spec 2026-10-19 §8.5): sync, the box's CLI, a brokered token, bridged MCP servers.
+    // boxes: sync, the box's CLI, a brokered token, bridged MCP servers.
     const box =
       input.box !== undefined
         ? await prepareClaudeBoxSession({
@@ -314,12 +314,12 @@ export async function createClaudeAdapterWith(
       scopedLimitNames,
       emit,
       onClosed: (closed) => {
-        // §4.1 "cursor per turn", plus Claude's own refresh on every assistant
+        // "cursor per turn", plus Claude's own refresh on every assistant
         // message: the cursor a lazy recovery resumes from is the one the
         // dying session last held, not the one `sendTurn` happened to return.
         // The same for the goal: the thread now shows the last goal the dying
         // session reported, not the one the host passed when it started, and
-        // that is what the next session must compare against (goals §6).
+        // that is what the next session must compare against.
         // Only the thread's CURRENT session writes its record: a session
         // that was already replaced has nothing left to say about the next
         // start, and its late write once overwrote the new session's.
@@ -350,7 +350,7 @@ export async function createClaudeAdapterWith(
       const record = await session.start();
       starts.set(input.threadId, { input, cursor: session.currentCursor() ?? cursor });
       // The per-cwd skills overlay is refreshed off the session start, forked
-      // so it never delays the turn (§4.6.4), under the thread's own home so
+      // so it never delays the turn, under the thread's own home so
       // the user-scope skills are that account's.
       refreshWorkspace(input.cwd, input.home);
       return record;
@@ -385,7 +385,7 @@ export async function createClaudeAdapterWith(
     })();
   }
 
-  /** §4.1 lazy recovery: a crashed session is indistinguishable from a fresh one. */
+  /** Lazy recovery: a crashed session is indistinguishable from a fresh one. */
   async function ensureSession(threadId: string): Promise<ClaudeSession> {
     const live = sessions.get(threadId);
     if (live?.isAlive === true) {
@@ -423,14 +423,14 @@ export async function createClaudeAdapterWith(
       input.input.trim().length === 0 &&
       input.attachments.length === 0
     ) {
-      // Promptless continuation is validated, not assumed (§4.1): Claude does
+      // Promptless continuation is validated, not assumed: Claude does
       // not declare `promptlessTurnContinuation`.
       throw new Error(
         "Claude cannot continue a turn without a prompt. Send the continuation text with the turn."
       );
     }
     const session = await ensureSession(input.threadId);
-    // boxes (spec 2026-10-19 §7): a box CLI's login file is rewritten before it runs short — the
+    // boxes: a box CLI's login file is rewritten before it runs short — the
     // running CLI re-reads it on its next request, so no restart is needed.
     await session.boxLaunch?.refreshCredentials();
     const result = await session.sendTurn({
@@ -539,14 +539,14 @@ export async function createClaudeAdapterWith(
       const session = sessions.get(threadId);
       if (session === undefined) {
         // A thread whose session is gone has no provider-side items to
-        // reconcile; an empty snapshot is the truthful answer (§4.1).
+        // reconcile; an empty snapshot is the truthful answer.
         return { threadId, turns: [] } satisfies ThreadSnapshot;
       }
       return session.readThread();
     },
 
     /**
-     * §E6: a resumed thread replays nothing onto the message stream, so its
+     * A resumed thread replays nothing onto the message stream, so its
      * timeline is rebuilt from the provider's own transcript instead. Pure —
      * the reading happened in `readThread`.
      */
@@ -564,14 +564,14 @@ export async function createClaudeAdapterWith(
         throw new Error(`No Claude session has been started for thread ${threadId}.`);
       }
       // Phase 1: everything that can refuse runs BEFORE anything is torn down
-      // or written (§5.5 step 2). A misaligned fork is a hard error here. With
+      // or written. A misaligned fork is a hard error here. With
       // a `target` the cut is its turn id, never the count (`planRollbackById`).
       const plan = await session.planRollback(numTurns, target);
 
       await session.stop("Rewinding the conversation.");
-      // A rewind never touches the thread's goal (goals §4.4), so the forked
+      // A rewind never touches the thread's goal, so the forked
       // session compares the transcript it resumes with the goal the stopped
-      // one last reported — a cut before the `/goal` ends it (§6.1.5).
+      // one last reported — a cut before the `/goal` ends it.
       await startSession({
         ...start.input,
         knownGoal: session.trackedGoal,
@@ -588,7 +588,7 @@ export async function createClaudeAdapterWith(
     },
 
     /**
-     * Thread lineage (spec 2026-10-14 §6): the SDK's `forkSession`, cut by
+     * Thread lineage: the SDK's `forkSession`, cut by
      * turn id (`fork.ts`). A live source session's own cursor wins over the
      * persisted one — Claude's moves with every assistant message — and its
      * compaction record decides whether the cut is still reachable. The fork
@@ -652,5 +652,5 @@ export async function createClaudeAdapterWith(
 }
 
 export { CLAUDE_REF_IDS, CLAUDE_CAPABILITIES };
-/** §3.2 layer one — the pending seed the snapshot registry reads at construction. */
+/** Layer one — the pending seed the snapshot registry reads at construction. */
 export { pendingClaudeSnapshot } from "./probe.ts";

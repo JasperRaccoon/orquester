@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-profile/adapters/claude/claude-json.ts
 //!
-//! `~/.claude.json` edits under Claude Code's own lock (spec §4.1).
+//! `~/.claude.json` edits under Claude Code's own lock.
 //!
 //! `~/.claude.json` is Claude's live state file: every running session rewrites it (startup counters, per-project state, caches). Claude
 //! 2.1.280 guards its own writes with `proper-lockfile` on `<file>.lock` (the path as given, not resolved). We take the SAME lock,

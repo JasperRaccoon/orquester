@@ -1,5 +1,5 @@
 /**
- * Toolsets (grouping only), tiers and the grant table (unified MCP design 2026-10-15 §7.6, §9.1).
+ * Toolsets (grouping only), tiers and the grant table.
  */
 
 import assert from "node:assert/strict";

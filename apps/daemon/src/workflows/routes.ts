@@ -1,4 +1,4 @@
-// Automated workflows — the REST surface (spec §8.1), every path in `workflowRoutes`.
+// Automated workflows — the REST surface, every path in `workflowRoutes`.
 //
 // Registered on BOTH transports (the unix socket and the HTTP app, whose global bearer hook gates
 // `/api/*` already). Every refusal is `{error: {code, message, problems?}}` (`WorkflowError`).
@@ -304,7 +304,7 @@ function sendError(reply: FastifyReply, error: unknown): FastifyReply {
   return reply.code(500).send({ error: { code: "INTERNAL", message: "The workflow request failed; see the daemon log." } });
 }
 
-/** Who starts a run, from the request's principal (spec 2026-11-10 §6.3): a chat, else the person. */
+/** Who starts a run, from the request's principal: a chat, else the person. */
 function startedByOf(principal: CallerPrincipal | undefined): WorkflowRunStartedBy {
   return principal?.kind === "agent" ? { kind: "thread", sessionId: principal.threadId } : { kind: "human" };
 }
@@ -684,7 +684,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       service.require(request.params.id);
       const body = request.body ?? {};
       if (!isRecord(body)) throw invalidRequest("The body must be a JSON object.");
-      // Who started the run is the daemon's word (spec 2026-11-10 §6.3): the request's principal —
+      // Who started the run is the daemon's word: the request's principal —
       // an in-chat agent's minted in-process, never a field a client can send (one is dropped).
       const { startedBy: _ignored, ...rest } = body;
       return engine.run(request.params.id, rest as RunWorkflowRequest, { startedBy: startedByOf(request.principal) });
@@ -860,7 +860,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     })
   );
 
-  // ---- report_step_result (spec 2026-11-10 §5.2) -------------------------------------------------
+  // ---- report_step_result -------------------------------------------------
 
   // The calling chat is the request's agent principal (minted in-process by the catalog executor for
   // an in-chat tool call), never a body field: any other caller — the GUI, a REST client, an external
@@ -884,7 +884,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     })
   );
 
-  // ---- Gates (spec 2026-11-10 §6, §8) ---------------------------------------------------------------
+  // ---- Gates ---------------------------------------------------------------
 
   app.get(
     workflowRoutes.gates,

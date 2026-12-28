@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/usage.ts
 //!
-//! Grok adapter: token usage and cost (spec §4.2 `TurnTokenUsage`, `thread.token-usage.updated`).
+//! Grok adapter: token usage and cost (`TurnTokenUsage`, `thread.token-usage.updated`).
 //!
 //! CLI 1.0.34 emits usage in four independent places (fixtures observation 14), against the spec's claim that it reports none:
 //! - **every streamed chunk** carries `_meta.totalTokens`, the running context size;
@@ -51,7 +51,7 @@ pub fn parse_xai_usage(value: Option<&Value>) -> Option<XaiUsage> {
     })
 }
 
-/// `usage` → the §4.2 `TurnTokenUsage`: `complete` when there is one, `unavailable` when the turn produced none, which is what a
+/// `usage` → the  `TurnTokenUsage`: `complete` when there is one, `unavailable` when the turn produced none, which is what a
 /// locally handled slash command (`/compact`, `/context`) reports.
 ///
 /// Grok has no subagent usage rollup on this surface, so `has_subagents` is `false` (TS's default) unless the caller knows better

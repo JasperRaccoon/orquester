@@ -1,6 +1,6 @@
 /**
  * Where a new box goes: provider, size, region, image and lifetime, checked against the provider's
- * live offers (spec §8.1, §13.1). Project boxes name everything; temporary boxes may leave the
+ * live offers. Project boxes name everything; temporary boxes may leave the
  * provider, size and region to the cheapest offer.
  */
 

@@ -1,6 +1,6 @@
 /**
- * "Pair over SSH" (tailnet machines spec §4.2 items 1–5, §4.9, §4.10): the {@link MachinePairingPort}
- * the machines registry calls from its owner-only `pair-ssh` route.
+ * "Pair over SSH": the {@link MachinePairingPort} the machines
+ * registry calls from its owner-only `pair-ssh` route.
  *
  * 1. **Where and as whom.** The machine's `~/.ssh/config` alias — the owner's, else the first
  *    literal `Host` in the daemon user's `~/.ssh/config` that `ssh -G` resolves to the machine's
@@ -30,7 +30,7 @@
  *    prompt, which is what `sudo.passwordless` means there: `orq-agent` then runs as LocalSystem),
  *    installs the OrqAgent service and the desktop-session helper's logon task, and probes the
  *    Windows Hypervisor Platform and the desktop session (`probe.ts`). It prints ASCII only, so the
- *    console's code page can't garble what is parsed here. No OOM protection on Windows (§4.9.3).
+ *    console's code page can't garble what is parsed here. No OOM protection on Windows.
  * 4. **Result.** `pairing` once the script succeeded; otherwise the record is removed and the
  *    failure classified (`classify.ts`). The probe's findings stay in {@link MachinePairingPort.lastProbe}
  *    (in memory: the next pairing probes again).

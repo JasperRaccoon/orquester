@@ -1,9 +1,9 @@
 /**
- * Automatic concept merges (phase 2 spec docs/superpowers/specs/2026-10-27-knowledge-phase2-cross-graph-design.md,
- * "C — Concept merges"): myKG often extracts one thing under several names. Concepts of the same
- * type whose vectors ({@link ConceptVectors}) are close AND whose names pass the guards below are
- * merged into one; the merges live in `concept-merges.json`, an overlay the graph re-applies at
- * every load (`KnowledgeGraph.setConceptMerges`), since myKG rewrites its output on every run.
+ * Automatic concept merges: myKG often extracts one thing under several names.
+ * Concepts of the same type whose vectors ({@link ConceptVectors}) are close AND
+ * whose names pass the guards below are merged into one; the merges live in
+ * `concept-merges.json`, an overlay the graph re-applies at every load
+ * (`KnowledgeGraph.setConceptMerges`), since myKG rewrites its output on every run.
  *
  * - the rule: {@link conceptMergeRefusal} (type, similarity, lexical guard, numbers, negation,
  *   lists, Person) and {@link planConceptMerges} (transitive per type, the kept concept), plus the
@@ -162,8 +162,8 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 export type ConceptMergeRefusal = "type" | "similarity" | "lexical" | "numbers" | "negation" | "list" | "person";
 
 /**
- * Why two concepts must not be merged automatically, or null when they may (phase 2 spec,
- * "Auto-merge rule"): same type; cosine ≥ `merge`; the lexical guard; the same numbers; the same
+ * Why two concepts must not be merged automatically, or null when they may:
+ * same type; cosine ≥ `merge`; the lexical guard; the same numbers; the same
  * negations; both or neither a list; never two Persons unless their names are equal after
  * normalization.
  */

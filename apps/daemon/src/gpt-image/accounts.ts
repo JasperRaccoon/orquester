@@ -1,10 +1,10 @@
 /**
- * Which Codex account GPT Image uses, and its login (design
- * `docs/superpowers/specs/2026-11-10-gpt-image-plugin-design.md` §5).
+ * Which Codex account GPT Image
+ * uses, and its login.
  *
  * - **Eligible:** a Codex account that is not `needsReauth` and whose plan is not Free. The plan comes
  *   from the access token's claims (`parseCodexPlan`), else the account record; unknown counts as
- *   eligible (the upstream refusal then says so, §11).
+ *   eligible (the upstream refusal then says so).
  * - **`auto`:** the eligible accounts in Settings order; the caller fails over once on an exhausted
  *   limit. **A pinned account** is the only candidate and never fails over.
  * - **The login** is read through `AgentAccountsService.codexLogin` and renewed only through
@@ -70,7 +70,7 @@ export function accountInfo(account: CodexAccountView): GptImageAccountInfo {
 }
 
 /**
- * The accounts one call may use, in order, and whether the setting pinned one. Throws the §11
+ * The accounts one call may use, in order, and whether the setting pinned one. Throws the
  * refusal when none can: a pinned account that is gone, needs signing in or is on Free; no eligible
  * account for `auto`.
  */

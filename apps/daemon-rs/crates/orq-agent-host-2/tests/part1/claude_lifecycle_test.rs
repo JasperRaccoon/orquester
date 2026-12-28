@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/lifecycle.test.ts
 //!
 //! Runtime-level tests: the real adapter, the real normaliser and the real supervision, driven against a **scripted peer** that speaks the Agent
-//! SDK's `Query` surface (§9). Nothing here waits on a timer: every deadline is advanced on a paused clock, and every I/O wait follows file
+//! SDK's `Query` surface. Nothing here waits on a timer: every deadline is advanced on a paused clock, and every I/O wait follows file
 //! completion.
 //!
 //! Covered: spawn failure, a missing binary, a CLI below the version gate, a handshake timeout, an exit mid-turn, interrupt ordering with a
@@ -59,7 +59,7 @@ async fn soon<T>(what: &str, seen: impl Fn() -> String, wait: impl Future<Output
 
 // The scripted peer
 
-/// How the scripted peer answers `getContextUsage` (§7.6).
+/// How the scripted peer answers `getContextUsage`.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum ContextUsage {
     /// With [`context_usage_response`].
@@ -359,7 +359,7 @@ struct HarnessOptions {
     signal: Option<AbortSignal>,
     /// The directory an attachment id is a file of, for a test that needs the bytes read for real.
     attachments: Option<String>,
-    /// The host's session-tool service (design 2026-10-14 §1); absent = none registered.
+    /// The host's session-tool service; absent = none registered.
     session_tools: Option<Rc<dyn SessionToolsHost>>,
     /// `<appdir>/tmp` (a profile chat writes its launch files there); default `/tmp`.
     tmp_dir: Option<String>,
@@ -497,7 +497,7 @@ impl Harness {
         self.adapter.start_session(input).await.unwrap();
         self.peers.borrow().last().unwrap().clone()
     }
-    /// Moves the injected clock, then the timers, so a window expires without a real wait (§9).
+    /// Moves the injected clock, then the timers, so a window expires without a real wait.
     async fn advance(&self, ms: i64) {
         self.clock.0.set(self.clock.0.get() + ms);
         rt::time::advance(ms.unsigned_abs()).await;
@@ -675,7 +675,7 @@ fn str_of(value: &Value) -> &str {
     value.as_str().unwrap()
 }
 
-/// A project dir holding one real `review` skill, so a `$review` turn takes the dispatch branch (§4.6.8). The harness's own cwd does not exist, so
+/// A project dir holding one real `review` skill, so a `$review` turn takes the dispatch branch. The harness's own cwd does not exist, so
 /// without it every turn here takes the plain branch.
 fn project_with_review_skill() -> TempDir {
     let dir = temp_dir("orq-skill-");
@@ -733,7 +733,7 @@ async fn an_expired_handshake_deadline_kills_the_child() {
     h.close().await;
 }
 
-// claude adapter — Agent Profile threads (spec 2026-10-18 §6.1)
+// claude adapter — Agent Profile threads
 
 struct PreparedProfile {
     root: TempDir,
@@ -849,7 +849,7 @@ async fn a_turn_starts_runs_and_settles() {
     let peer = h.peers.borrow()[0].clone();
 
     let turn = h.turn("hello").await;
-    // The turn id is stamped on the SDKUserMessage, so the native transcript id equals our turn id (§4.5): the whole basis of rollback.
+    // The turn id is stamped on the SDKUserMessage, so the native transcript id equals our turn id: the whole basis of rollback.
     assert_eq!(peer.message(0)["uuid"], turn.turn_id);
     // The final content block is text, so a typed `/command` still expands.
     assert_eq!(peer.content(0).last().unwrap()["type"], "text");
@@ -903,7 +903,7 @@ fn spreadsheet() -> Vec<AttachmentRef> {
     vec![AttachmentRef::file("att-2", "q3.xlsx", None, 10)]
 }
 
-/// "under a skill dispatch, a path typed after the `$skill` mention is not repeated (§4.6.8)"
+/// "under a skill dispatch, a path typed after the `$skill` mention is not repeated "
 #[rt::test(paused)]
 async fn a_path_typed_after_the_skill_mention_is_not_repeated() {
     let project = project_with_review_skill();
@@ -920,7 +920,7 @@ async fn a_path_typed_after_the_skill_mention_is_not_repeated() {
     h.close().await;
 }
 
-/// "under a skill dispatch, the block rides the LEADING text and the command block stays last and untouched (§4.5)"
+/// "under a skill dispatch, the block rides the LEADING text and the command block stays last and untouched "
 #[rt::test(paused)]
 async fn the_attachment_block_rides_the_leading_text_of_a_skill_dispatch() {
     let project = project_with_review_skill();
@@ -1008,7 +1008,7 @@ async fn compaction_is_the_compact_turn_and_resolves_when_it_settles() {
     h.close().await;
 }
 
-// claude adapter — attachment delivery (§4.1)
+// claude adapter — attachment delivery
 
 fn png() -> AttachmentRef {
     AttachmentRef::image("img-1", "shot.png", "image/png", 4)
@@ -1405,7 +1405,7 @@ async fn stopping_a_task_without_a_live_session_is_refused() {
     h.close().await;
 }
 
-// claude adapter — stopped subagents stay resumable (spec 2026-11-14 §2)
+// claude adapter — stopped subagents stay resumable
 
 const STOPPED_SESSION: &str = "0a8aa749-8f08-45c1-bdc3-61483e589092";
 fn subagent_meta() -> Value {
@@ -1721,7 +1721,7 @@ async fn lazy_recovery_restarts_from_the_persisted_cursor() {
     h.wait_for("session.exited").await;
     assert!(!h.has_session());
 
-    // A crashed session is indistinguishable from a fresh one (§4.1).
+    // A crashed session is indistinguishable from a fresh one.
     let before = h.query_options.borrow().len();
     h.send("two").await;
     assert!(h.has_session());
@@ -1738,7 +1738,7 @@ fn resuming() -> StartSessionInput {
     StartSessionInput { resume_cursor: Some(resume_cursor_for(AgentAdapterId::Claude, THREAD, CONVERSATION)), ..start() }
 }
 
-/// "the §6.1 create-time cursor resumes, and its first turn refreshes it"
+/// "the create-time cursor resumes, and its first turn refreshes it"
 ///
 /// The minimal `{threadId, resume}` the host builds from the resume picker. Accepting only the adapter's own full cursor would silently degrade a
 /// real resume into a fresh session.
@@ -1750,7 +1750,7 @@ async fn the_create_time_cursor_resumes_and_its_first_turn_refreshes_it() {
     assert_eq!(options.resume.as_deref(), Some(CONVERSATION));
     assert_eq!(options.session_id, None);
 
-    // The turn runs, and the cursor it returns is the full shape: the fields the minimal form omits are the adapter's to fill in (§4.1).
+    // The turn runs, and the cursor it returns is the full shape: the fields the minimal form omits are the adapter's to fill in.
     let turn = h.turn("carry on").await;
     let cursor = turn.resume_cursor.unwrap();
     assert_eq!(cursor["resume"], CONVERSATION);
@@ -1782,7 +1782,7 @@ async fn the_watchdog_cancels_a_silent_turn_and_pauses_on_a_pending_request() {
     h.turn("go").await;
     let silent = || h.events_of("runtime.error").iter().any(|event| str_of(&event["payload"]["message"]).contains("no activity"));
 
-    // A pending approval pauses the watchdog: a turn waiting on a human is not a stalled turn (§3.1).
+    // A pending approval pauses the watchdog: a turn waiting on a human is not a stalled turn.
     let _asking = peer.ask("Bash", json!({ "command": "ls" }), asked("t", "req-w"));
     h.wait_for("request.opened").await;
 
@@ -2145,7 +2145,7 @@ fn in_project() -> RefreshSnapshotInput {
     RefreshSnapshotInput { cwd: Some("/work/project".to_owned()), ..Default::default() }
 }
 
-/// "probes without authenticating and publishes the §4.1 shape"
+/// "probes without authenticating and publishes the shape"
 #[rt::test(paused)]
 async fn the_probe_publishes_the_snapshot_without_authenticating() {
     let h = harness().await;
@@ -2160,7 +2160,7 @@ async fn the_probe_publishes_the_snapshot_without_authenticating() {
     assert_eq!(snapshot["auth"]["email"], "user@example.invalid");
     assert_eq!(snapshot["auth"]["label"], "Claude Max");
     assert!(has(&snapshot["models"], "slug", "sonnet"));
-    // `/compact` is synthesised for every provider that can serve it (§4.6.3).
+    // `/compact` is synthesised for every provider that can serve it.
     assert!(has(&snapshot["slashCommands"], "name", "compact"));
     assert!(has(&snapshot["slashCommands"], "name", "review"));
     let overlays = snapshot["workspaceSnapshots"].as_array().unwrap();
@@ -2202,7 +2202,7 @@ async fn a_cli_below_the_minimum_is_degraded_and_not_probed() {
 
 // claude adapter — fix-wave regressions
 
-/// "R6 #1: a session-scoped Stop with no running turn stops the background work"
+/// "a session-scoped Stop with no running turn stops the background work"
 #[rt::test(paused)]
 async fn a_session_scoped_stop_with_no_running_turn_stops_the_background_work() {
     let h = harness().await;
@@ -2215,7 +2215,7 @@ async fn a_session_scoped_stop_with_no_running_turn_stops_the_background_work() 
     h.wait_for("turn.completed").await;
     assert!(h.has_session());
 
-    // §6.2: `/interrupt` is addressed to the SESSION and is valid with no turn running: it is the only way to stop background work.
+    // `/interrupt` is addressed to the SESSION and is valid with no turn running: it is the only way to stop background work.
     let before = h.seen();
     h.adapter.interrupt_turn(THREAD, None).await.unwrap();
     h.wait_for_after("session.exited", before).await;
@@ -2230,7 +2230,7 @@ async fn a_session_scoped_stop_with_no_running_turn_stops_the_background_work() 
     h.close().await;
 }
 
-/// "R6 #1: naming a turn that is not running is still a no-op"
+/// "naming a turn that is not running is still a no-op"
 #[rt::test(paused)]
 async fn naming_a_turn_that_is_not_running_is_a_no_op() {
     let h = harness().await;
@@ -2241,7 +2241,7 @@ async fn naming_a_turn_that_is_not_running_is_a_no_op() {
     h.close().await;
 }
 
-/// "Q1 #12: an already-aborted host signal still stops everything"
+/// "an already-aborted host signal still stops everything"
 ///
 /// A listener on an already-aborted signal never fires, so the adapter has to check it itself or the event queue is never closed and the ingestion
 /// iterator hangs forever.
@@ -2257,7 +2257,7 @@ async fn an_already_aborted_host_signal_still_stops_everything() {
     h.close().await;
 }
 
-/// "Q1 #13: a compaction that never settles is bounded, not a permanent wedge"
+/// "a compaction that never settles is bounded, not a permanent wedge"
 #[rt::test(paused)]
 async fn a_compaction_that_never_settles_is_bounded() {
     let h = harness().await;
@@ -2273,7 +2273,7 @@ async fn a_compaction_that_never_settles_is_bounded() {
     h.close().await;
 }
 
-/// "Q1 #14: a rewind during a live turn keeps the right number of turns"
+/// "a rewind during a live turn keeps the right number of turns"
 #[rt::test(paused)]
 async fn a_rewind_during_a_live_turn_keeps_the_right_number_of_turns() {
     // Three human turns, each followed by an assistant reply. The uuids of the three user rows are the turn ids the adapter actually mints.
@@ -2303,7 +2303,7 @@ async fn a_rewind_during_a_live_turn_keeps_the_right_number_of_turns() {
     h.close().await;
 }
 
-/// "Q1 #15 / R3 #5: a rewind across a compaction refuses BEFORE forking"
+/// "a rewind across a compaction refuses BEFORE forking"
 #[rt::test(paused)]
 async fn a_rewind_across_a_compaction_refuses_before_forking() {
     let (options, forks, ids) = two_turn_worker(true);
@@ -2336,7 +2336,7 @@ async fn a_rewind_across_a_compaction_refuses_before_forking() {
     h.close().await;
 }
 
-/// "Q1 #37: a redelivered question does not open a second card"
+/// "a redelivered question does not open a second card"
 #[rt::test(paused)]
 async fn a_redelivered_question_does_not_open_a_second_card() {
     let h = harness().await;
@@ -2362,7 +2362,7 @@ fn dialog(h: &Harness, kind: &str, payload: Value, signal: AbortSignal) -> Promi
     rt::spawn(on_user_dialog(request, DialogOptions { signal, request_id: "req-d".to_owned() }))
 }
 
-/// "R3 #8: an undeclared dialog kind is not answered at all"
+/// "an undeclared dialog kind is not answered at all"
 ///
 /// `{behavior:"cancelled"}` is a real settlement the SDK forbids here.
 #[rt::test(paused)]
@@ -2404,7 +2404,7 @@ async fn idle_compaction_set_to_never_keeps_the_history_without_asking() {
     asks.close().await;
 }
 
-/// "R3 #13: the probe runs under the account home when one is named"
+/// "the probe runs under the account home when one is named"
 #[rt::test(paused)]
 async fn the_probe_runs_under_the_account_home_when_one_is_named() {
     let h = harness().await;
@@ -2413,7 +2413,7 @@ async fn the_probe_runs_under_the_account_home_when_one_is_named() {
     h.close().await;
 }
 
-/// "Q1 #35: two probes with different keys do not share one in-flight result"
+/// "two probes with different keys do not share one in-flight result"
 #[rt::test(paused)]
 async fn two_probes_with_different_keys_do_not_share_one_result() {
     let h = harness().await;
@@ -2426,7 +2426,7 @@ async fn two_probes_with_different_keys_do_not_share_one_result() {
     h.close().await;
 }
 
-/// "Q1 #38: a cursor naming another thread is rejected"
+/// "a cursor naming another thread is rejected"
 #[rt::test(paused)]
 async fn a_cursor_naming_another_thread_is_rejected() {
     let h = harness().await;
@@ -2455,7 +2455,7 @@ async fn a_supervised_start_launches_supervised() {
     h.close().await;
 }
 
-// claude adapter — a resumed thread has a timeline (E6)
+// claude adapter — a resumed thread has a timeline
 
 fn capitals() -> Vec<Value> {
     vec![user_row("turn-a", "what is the capital of France?"), assistant_row("asst-a"), user_row("turn-b", "and of Spain?"), assistant_row("asst-b")]
@@ -2861,7 +2861,7 @@ async fn an_sdk_without_the_meter_degrades_silently() {
     h.close().await;
 }
 
-// claude adapter — goals (goals §6.1)
+// claude adapter — goals
 
 /// The CLI session every goal test's frames name, so its transcript is `<id>.jsonl`.
 const GOAL_SESSION: &str = "5e0c7a1d-2b3f-4c5d-8e9f-0a1b2c3d4e5f";
@@ -2910,7 +2910,7 @@ fn goal_met(iterations: i64) -> String {
 fn conversation_row(text: &str) -> String {
     transcript_row(json!({ "type": "user", "message": { "role": "user", "content": text } }))
 }
-/// The `/goal` command's own output frame (goals §3.1).
+/// The `/goal` command's own output frame.
 fn goal_output(text: &str) -> Value {
     json!({
         "type": "assistant",
@@ -2968,7 +2968,7 @@ async fn goal_turn(h: &Harness, start: StartSessionInput) -> (Rc<ScriptedQuery>,
     (peer, turn)
 }
 
-/// "declares the provider-command goal surface (goals §4.5)"
+/// "declares the provider-command goal surface "
 #[rt::test(paused)]
 async fn the_goal_surface_is_the_providers_command() {
     let h = harness().await;
@@ -3299,7 +3299,7 @@ async fn a_session_that_ends_drops_the_waiting_phase() {
     h.close().await;
 }
 
-// On resume, the transcript's goal against the thread's (goals §6.1.5)
+// On resume, the transcript's goal against the thread's
 
 fn ship() -> Value {
     json!({ "objective": "ship the release", "status": "active", "rounds": 0 })
@@ -3582,7 +3582,7 @@ async fn a_path_outside_the_accounts_projects_is_never_tailed() {
     h.close().await;
 }
 
-// Claude adapter — session tools (design 2026-10-14 §1)
+// Claude adapter — session tools
 
 fn with_session_tools() -> HarnessOptions {
     HarnessOptions { session_tools: Some(recording_session_tools(None, Default::default())), ..Default::default() }
@@ -3637,7 +3637,7 @@ async fn without_a_toolkit_an_orquester_tool_is_asked_about() {
     h.close().await;
 }
 
-/// "a fork's child runs its own in-process server, bound to the child — never the parent's (spec §6)"
+/// "a fork's child runs its own in-process server, bound to the child — never the parent's "
 #[rt::test(paused)]
 async fn a_forks_child_runs_its_own_in_process_server() {
     let tools = recording_session_tools(None, Default::default());

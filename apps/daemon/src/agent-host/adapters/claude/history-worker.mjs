@@ -1,5 +1,5 @@
 /**
- * Claude adapter — the native-history worker (spec §4.5 "Rollback").
+ * Claude adapter — the native-history worker.
  *
  * The SDK's history helpers (`getSessionMessages`, `forkSession`) read
  * `process.env` for `CLAUDE_CONFIG_DIR`. The agent host serves several
@@ -17,7 +17,7 @@
  * `--import tsx` cost seconds per start — enough, on a loaded host, to blow
  * the read's deadline and leave a resumed chat without its history.
  *
- * The SDK import here is static. The §8 "no lazy dynamic `import()`" rule is
+ * The SDK import here is static. The rule is
  * about the surviving host process; this is a separate, short-lived child.
  */
 

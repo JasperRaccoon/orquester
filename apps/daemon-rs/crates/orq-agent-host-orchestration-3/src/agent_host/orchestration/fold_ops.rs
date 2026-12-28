@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/fold-ops.ts
 //!
-//! Fold durable events without starving the host health probe (design invariant 7).
+//! Fold durable events without starving the host health probe.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, ThreadFoldState, apply_domain_event};
 use std::rc::Rc;
 

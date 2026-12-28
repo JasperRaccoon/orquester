@@ -1,6 +1,6 @@
 /**
- * Agent host — the OpenCode **CLI fallback inventory** (spec §4.5 OpenCode,
- * "Catalogue fallbacks").
+ * Agent host — the OpenCode **CLI
+ * fallback inventory**.
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/opencodeRuntime.ts`
  * (`loadInventoryFromCli`, `parseModelsCliOutput`, `parseAgentListCliOutput`,
@@ -214,7 +214,7 @@ function parseModelsCliOutput(stdout: string): ProviderListResponse {
   flush();
 
   // A provider only appears in this output when it is usable, so the CLI's
-  // catalogue IS the connected list — which is what §4.5 infers login from.
+  // catalogue IS the connected list — which is what login is inferred from.
   return { all: [...providers.values()], connected: [...providers.keys()] };
 }
 
@@ -399,7 +399,7 @@ export async function loadInventoryFromCli(
   const runSkills = (): Promise<CliCommandResult> =>
     runOpenCodeCli({ ...base, args: ["debug", "skill"], maxOutputBytes: SKILLS_MAX_OUTPUT_BYTES });
 
-  // One at a time: concurrent runs hit the same SQLite file (§4.5).
+  // One at a time: concurrent runs hit the same SQLite file.
   let models = await runModels();
   let agents = await runAgents();
   let skills = await runSkills();

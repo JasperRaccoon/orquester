@@ -1,7 +1,7 @@
-// The Knowledge Graph plugin's graphs (spec
-// docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Storage"): several
-// independent knowledge bases side by side. Each graph's directory holds its own record,
-// `graph.json` (`knowledgeGraphRecordPath`), so there is no central list to lose.
+// The Knowledge Graph plugin's graphs: several independent
+// knowledge bases side by side. Each graph's directory holds
+// its own record, `graph.json` (`knowledgeGraphRecordPath`),
+// so there is no central list to lose.
 //
 // This module imports only zod: `@orquester/config` does not depend on `@orquester/api`, so the
 // id format is MIRRORED from `packages/api/src/knowledge.ts`; keep them in step.
@@ -64,7 +64,7 @@ export const knowledgeGraphRecordSchema = z
      */
     prompts: z.string().optional().catch(undefined),
     /**
-     * The graph's lineage id (update-from-file spec): random, minted the first time the graph is
+     * The graph's lineage id: random, minted the first time the graph is
      * exported or imported, never changed. A graph file carries it; a copy names its source by it.
      * Absent: never exported nor imported.
      */

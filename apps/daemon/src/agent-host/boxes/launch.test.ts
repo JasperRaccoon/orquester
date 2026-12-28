@@ -58,7 +58,7 @@ function launchBox(connection: { boxId: string; sys: HostThreadBox["sys"]; paths
   };
 }
 
-test("the System account never launches in a box (spec §7); OpenCode, which has no managed accounts, may", async () => {
+test("the System account never launches in a box; OpenCode, which has no managed accounts, may", async () => {
   const home = await boxHome(["opencode", "claude"]);
   const connection = localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
   const sync = recordingSync();

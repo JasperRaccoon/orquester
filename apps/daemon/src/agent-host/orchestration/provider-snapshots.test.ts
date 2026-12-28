@@ -116,8 +116,8 @@ async function withRegistry<T>(
   }
 }
 
-describe("provider snapshot registry (§3.2, §6.3)", () => {
-  it("E9: the registry honours a probe's own ceiling", async (t) => {
+describe("provider snapshot registry", () => {
+  it("the registry honours a probe's own ceiling", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const stateDir = await mkdtemp(join(tmpdir(), "provider-probe-ceiling-"));
     let started!: () => void;
@@ -370,7 +370,7 @@ describe("provider snapshot registry (§3.2, §6.3)", () => {
   });
 });
 
-describe("R8-M4: an auth.status error is written in the shape the toast reads", () => {
+describe("an auth.status error is written in the shape the toast reads", () => {
   it("stores `error`, not `degraded`, so the client actually raises it", async () => {
     await withRegistry(async ({ registry, probe }) => {
       probe.next = snapshotFor("claude");
@@ -424,7 +424,7 @@ describe("R8-M4: an auth.status error is written in the shape the toast reads", 
 });
 
 // ---------------------------------------------------------------------------
-// §3.2 — a fresh host never answers `GET /providers` with `[]`
+// a fresh host never answers `GET /providers` with `[]`
 // ---------------------------------------------------------------------------
 
 /**
@@ -434,7 +434,7 @@ describe("R8-M4: an auth.status error is written in the shape the toast reads", 
  * (the forced boot probe), `Layers/ProviderRegistry.ts:292-352` + `:743-751`
  * (the correlated cache hydrated over the seed).*
  */
-describe("§3.2 boot: pending seed, correlated cache, forced boot probe", () => {
+describe("boot: pending seed, correlated cache, forced boot probe", () => {
   const pendingClaude = (checkedAt: string): ProviderSnapshot =>
     snapshotFor("claude", {
       installed: false,
@@ -698,7 +698,7 @@ describe("§3.2 boot: pending seed, correlated cache, forced boot probe", () => 
 });
 
 // ---------------------------------------------------------------------------
-// §3.2 — a MOVED binary re-probes itself on the next read
+// a MOVED binary re-probes itself on the next read
 // ---------------------------------------------------------------------------
 
 /**
@@ -711,7 +711,7 @@ describe("§3.2 boot: pending seed, correlated cache, forced boot probe", () => 
  * `binPath` alone never moves — only what it points at does, which is exactly
  * why the identity has to carry the stat and not just the path.
  */
-describe("§3.2: a moved CLI binary re-probes itself on the next read", () => {
+describe("a moved CLI binary re-probes itself on the next read", () => {
   const pendingClaudeSnapshot = (checkedAt: string): ProviderSnapshot =>
     snapshotFor("claude", {
       installed: false,
@@ -777,7 +777,7 @@ describe("§3.2: a moved CLI binary re-probes itself on the next read", () => {
     }
   }
 
-  /** Resolves on the next snapshot change — never on elapsed time (§9). */
+  /** Resolves on the next snapshot change — never on elapsed time. */
   function nextChange(registry: ReturnType<typeof createProviderSnapshotRegistry>): Promise<void> {
     return new Promise<void>((resolve) => {
       const off = registry.onChange(() => {
@@ -896,7 +896,7 @@ describe("§3.2: a moved CLI binary re-probes itself on the next read", () => {
 });
 
 // ---------------------------------------------------------------------------
-// goals §5.4 — every served row carries the adapter's CURRENT capabilities
+// every served row carries the adapter's CURRENT capabilities
 // ---------------------------------------------------------------------------
 
 /**
@@ -905,7 +905,7 @@ describe("§3.2: a moved CLI binary re-probes itself on the next read", () => {
  * serves WITHOUT a probe — still describes the old adapter. Capabilities are
  * the adapter's, not the probe's: every row is served with today's.
  */
-describe("goals §5.4: capabilities are the adapter's, not the cache's", () => {
+describe("goals: capabilities are the adapter's, not the cache's", () => {
   const withGoals = {
     sessionModelSwitch: "in-session" as const,
     showPlanModeToggle: true,

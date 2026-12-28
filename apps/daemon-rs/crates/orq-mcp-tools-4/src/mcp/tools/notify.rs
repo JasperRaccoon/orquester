@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/mcp/tools/notify.ts
 //!
-//! Catalog family module `notify` (notify_user) (unified MCP design 2026-10-15 §4 row 19, §4.1, §5.6).
+//! Catalog family module `notify` (notify_user).
 use super::{object, tool_error, with_body};
 use orq_api_5::api_pkg::{PUSH_NOTIFY_BODY_MAX_CHARS, PUSH_NOTIFY_TITLE_MAX_CHARS, PushNotifyResponse, ToolsetId, sanitize_approval_label};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod;

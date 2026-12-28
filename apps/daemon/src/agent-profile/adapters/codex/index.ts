@@ -1,5 +1,5 @@
 /**
- * Agent profile — the Codex adapter (spec §3 Codex column, §4.6 Codex).
+ * Agent profile — the Codex adapter.
  *
  * Where each kind lives and how it is written:
  *

@@ -82,7 +82,7 @@ fn default_retry_delay(attempt: i64) -> i64 {
 
 const RETRIES: i64 = 3;
 
-/// What [`send_command`] posts: a §6.2 command, or the account switch, which is a route of its own.
+/// What [`send_command`] posts: a command, or the account switch, which is a route of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SendCommandName {
     Command(AgentChatCommandName),
@@ -132,7 +132,7 @@ pub async fn send_command(
     Ok(CommandReceiptResponse { seq: json::get_int(&receipt, &["seq"]).unwrap_or_default() })
 }
 
-/// POST a body carrying a fresh `commandId` to any route that is idempotent by it (a §6.2 command, a fork, a merge back), retrying
+/// POST a body carrying a fresh `commandId` to any route that is idempotent by it (a command, a fork, a merge back), retrying
 /// 503 HOST_UNAVAILABLE and a request that failed with the SAME id up to 3 times: [`send_command`]'s rule. TS only casts the
 /// answer: `T = Value` never fails on a success.
 pub async fn post_idempotent<T: DeserializeOwned>(api: &dyn DaemonApi, path: &str, body: impl Serialize, opts: SendCommandOptions) -> Result<T> {

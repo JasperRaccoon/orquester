@@ -1,5 +1,5 @@
 /**
- * Reading an account failure off a thread (workflows §5.4).
+ * Reading an account failure off a thread.
  *
  * The workflow engine's account failover must know "this account hit its
  * usage limit" and "this account's login was refused" without matching

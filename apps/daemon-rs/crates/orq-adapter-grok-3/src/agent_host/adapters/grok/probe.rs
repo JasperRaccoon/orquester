@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/probe.ts
 //!
-//! Grok adapter: the provider snapshot probe (spec §4.1, §4.6.2, §4.6.4). Ported from T3 Code (MIT):
+//! Grok adapter: the provider snapshot probe. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/Layers/GrokProvider.ts` and `apps/server/src/provider/Drivers/GrokSkills.ts`.
 //!
-//! Three steps, **none of which authenticate and none of which open a real session** (§4.1, §6.3):
+//! Three steps, **none of which authenticate and none of which open a real session**:
 //!
 //! 1. `grok --version` (4 s): the only step whose failure is fatal.
 //! 2. `grok models` (10 s): its text carries BOTH the model list and the login sentence, and it exits 0 either way, so the text is the only
@@ -36,7 +36,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// Provider commands the host removes from the catalog (§4.6.2).
+/// Provider commands the host removes from the catalog.
 const FILTERED_SLASH_COMMANDS: [&str; 2] = [
     // Permission mode is a host chip; a provider-side change desynchronises it, and `/always-approve off` is additionally a no-op on this CLI.
     "always-approve",
@@ -44,7 +44,7 @@ const FILTERED_SLASH_COMMANDS: [&str; 2] = [
     "context",
 ];
 
-/// Synthesised by the host on every provider that can serve it (§4.6.3).
+/// Synthesised by the host on every provider that can serve it.
 pub static COMPACT_SLASH_COMMAND: LazyLock<SlashCommand> = LazyLock::new(|| SlashCommand {
     name: "compact".to_owned(),
     description: Some("Summarize the conversation and reduce context usage".to_owned()),
@@ -52,7 +52,7 @@ pub static COMPACT_SLASH_COMMAND: LazyLock<SlashCommand> = LazyLock::new(|| Slas
     origin: rt::Origin::new(),
 });
 
-/// The bundled fallback catalog for the §3.2 pending snapshot, so a never-probed Grok row is still launchable: the catalogue the newest
+/// The bundled fallback catalog for the pending snapshot, so a never-probed Grok row is still launchable: the catalogue the newest
 /// captured CLI advertised in its `initialize` (grok 1.0.34 on 2026-09-25, fixtures 15-23; `pending_test.rs` holds the two equal), default
 /// included. An older CLI knew only `grok-4.6` (then the default) and `grok-4.5`; a chat launched on this seed there asks for `grok-4.7`,
 /// which the CLI refuses: the session warns once and remembers the refusal, and the CLI keeps its own default. The first probe replaces this
@@ -67,9 +67,9 @@ pub static FALLBACK_GROK_MODELS: LazyLock<Vec<ProviderModel>> = LazyLock::new(||
     ]
 });
 
-/// Which catalogues a run could not read (§4.5: "typed probe errors so a failure never caches an empty catalogue"). A caller MUST keep its
+/// Which catalogues a run could not read ("typed probe errors so a failure never caches an empty catalogue"). A caller MUST keep its
 /// previous non-empty list for every entry named here: one timed-out `grok inspect --json` otherwise blanks the Settings card and the
-/// composer skill menu until a later refresh happens to succeed (R4 #5).
+/// composer skill menu until a later refresh happens to succeed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProbeUnavailable {
     pub models: bool,
@@ -290,7 +290,7 @@ fn effort_descriptors(meta: &Map<String, Value>) -> Option<ProviderOptionDescrip
     Some(SelectProviderOptionDescriptor { id, label, options, current_value, ..Default::default() }.into())
 }
 
-/// `_meta.availableCommands` → the machine-level catalog, filtered (§4.6.2).
+/// `_meta.availableCommands` → the machine-level catalog, filtered.
 fn slash_commands_from_initialize(initialize: &InitializeResponse) -> Vec<SlashCommand> {
     let entries = json::record(initialize.meta.as_ref()).and_then(|meta| meta.get("availableCommands")?.as_array());
     let mut by_name = IndexMap::from([(COMPACT_SLASH_COMMAND.name.clone(), COMPACT_SLASH_COMMAND.clone())]);
@@ -475,7 +475,7 @@ async fn probe_initialize(command: &str, env: &Env, deps: &ProbeDeps) -> Result<
     initialize
 }
 
-/// Per-cwd when a cwd is given: only SKILLS are re-scoped for Grok (§4.6.4). `None` means **the catalogue could not be read**, which is a
+/// Per-cwd when a cwd is given: only SKILLS are re-scoped for Grok. `None` means **the catalogue could not be read**, which is a
 /// different thing from "this directory has no skills"; the caller keeps whatever it had. `Err` as [`probe_grok`]'s.
 pub async fn probe_skills(command: &str, env: &Env, cwd: &str) -> Result<Option<Vec<Skill>>> {
     let output = run_command(command, &["inspect", "--json"], env, cwd, AGENT_HOST_DEADLINES.probe_ms).await?;

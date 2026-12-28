@@ -1,5 +1,5 @@
 /**
- * The machines registry in the running daemon (tailnet machines spec §4.1): built after the box
+ * The machines registry in the running daemon: built after the box
  * wiring, started after the box records loaded, routes on both transports.
  *
  * Discovery needs no plugin: tailnet peers are listed whether or not Ephemeral AI VMs is on; paired

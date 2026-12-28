@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/workflows/triggers/scheduler.ts
 //!
-//! Automated workflows: the schedule trigger (spec §6.1).
+//! Automated workflows: the schedule trigger.
 //!
 //! croner only COMPUTES fire times (`next_schedule_run`); this module owns the one timer. Per enabled `trigger.schedule` node a cursor lives in
 //! `workflow-state.json` under `<workflowId>:<nodeId>`: `{cron, timezone, nextRunAt, lastFiredAt}`. Rules:

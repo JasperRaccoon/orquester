@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/session-profiles/preparers/opencode.ts
 //!
-//! Agent Profiles, OpenCode's preparer and launch contribution (spec §6.0, §6.4). OpenCode has no managed accounts and `opencode serve` reads
+//! Agent Profiles, OpenCode's preparer and launch contribution. OpenCode has no managed accounts and `opencode serve` reads
 //! its config once, at start, so a profile chat runs on its own keyed server of the project (`agent_host/adapters/opencode/server.rs`) whose env
 //! points at this prepared (version) directory:
 //!
 //! ```text
 //! opencode/                 OPENCODE_CONFIG_DIR (manifest/opencode.rs has the section)
-//!   opencode.json           §6.0: the Global config.json + opencode.json + opencode.jsonc merged as OpenCode merges them, minus the item keys
+//!   opencode.json: the Global config.json + opencode.json + opencode.jsonc merged as OpenCode merges them, minus the item keys
 //!                           (opencode_runtime_config), plus the profile's mcp, skills.paths = the REPO's .claude/skills and .agents/skills
 //!                           (the two disable flags drop them with the user ones) and, when built-ins are hidden, permission.skill denying
 //!                           customize-opencode. SECRETS: 0600.

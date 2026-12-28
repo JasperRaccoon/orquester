@@ -1,5 +1,5 @@
 /**
- * Agent profile imports — the default `git clone` (spec §6): argv only (no
+ * Agent profile imports — the default `git clone`: argv only (no
  * shell), a shallow single-branch clone with no tags and `core.symlinks=false`,
  * the agent-CLI environment (no daemon secrets) plus git's no-prompt switches,
  * a protocol allowlist, and a deadline after which the process group is killed.

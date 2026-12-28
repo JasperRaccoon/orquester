@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/session-tools/route.ts
 //!
-//! Session tools: the daemon's socket-only route (design §1.1), `POST /api/agent-host/session-tools/call`: the in-chat transport of the unified
-//! catalog (design 2026-10-15 §3.3). Every call runs through THE executor (`mcp/executor.rs`) over the catalog's chat tools, as a `Thread` caller
+//! Session tools: the daemon's socket-only route, `POST /api/agent-host/session-tools/call`: the in-chat transport of the unified
+//! catalog. Every call runs through THE executor (`mcp/executor.rs`) over the catalog's chat tools, as a `Thread` caller
 //! built here from the thread's own tab and head: its title, permission mode, whether its running turn plans, the workflow-owned trait (owner +
 //! lineage walk) and the exchange (`caused_by` of its running turn). Never from the arguments.
 //!
@@ -66,7 +66,7 @@ pub struct SessionToolRouteDeps {
     pub resolve_thread: Rc<dyn Fn(&str) -> Option<SessionToolThread>>,
     /// The daemon's in-process API for handlers; `None` while it does not exist yet.
     pub api: Rc<dyn Fn() -> Option<Rc<dyn DaemonApi>>>,
-    /// The chat tools by name (default: the catalog's `chat` audience, then the legacy aliases, spec §14.1).
+    /// The chat tools by name (default: the catalog's `chat` audience, then the legacy aliases).
     pub lookup: Option<Rc<dyn Fn(&str) -> Option<AnyOrquesterTool>>>,
     /// Cards and grants. `None`: the daemon's wiring (`executor_ports`); `Some(None)` (TS `null`): every card is refused.
     pub approvals: Option<Option<Rc<dyn ApprovalPort>>>,
@@ -94,7 +94,7 @@ impl SessionToolRouteDeps {
     }
 }
 
-/// The calling chat as the gate judges it, read NOW from its tab and its head (§3.2 `ToolCaller`): the project canonical when it is one, else "" (no
+/// The calling chat as the gate judges it, read NOW from its tab and its head (`ToolCaller`): the project canonical when it is one, else "" (no
 /// own project: every target is "other"; the contract's `project_path`). Fails with a `ToolError` `THREAD_NOT_FOUND` when no tab has the thread, or
 /// with the read's own error.
 pub async fn build_thread_caller(

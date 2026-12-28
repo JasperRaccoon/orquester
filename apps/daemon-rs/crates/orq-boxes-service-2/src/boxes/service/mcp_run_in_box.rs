@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/service/mcp-run-in-box.ts
 //!
-//! "Run in box" for the agents' own MCP servers (Agent config, Global; spec 2026-10-19 §8.4): `box_routes::MCP_RUN_IN_BOX`. The servers are the ones
+//! "Run in box" for the agents' own MCP servers (Agent config, Global): `box_routes::MCP_RUN_IN_BOX`. The servers are the ones
 //! Agent config lists for Claude, Codex and Grok (their config files stay the only source of truth); the switch lives in `box-mcp.json`
 //! (`config_pkg::box_mcp`), which the agent host reads at every box chat launch. A server without the switch runs on the host behind
 //! `orq-agent mcp-bridge`.

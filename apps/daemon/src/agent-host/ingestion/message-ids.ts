@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/ProviderRuntimeIngestion.ts:252-308
 /**
- * Message identity (spec §5.1 "Message identity and the streaming merge").
+ * Message identity.
  *
  * A message id is minted by the host, never by the provider:
  * `assistant:<itemId ?? turnId ?? eventId>` for the first segment of a turn and
@@ -28,7 +28,7 @@ export function messageStreamRoleOf(messageId: string): MessageStreamRole {
 }
 
 /**
- * `ThreadMessageItem.reasoningKind` (§7.3): whether the provider sent raw
+ * `ThreadMessageItem.reasoningKind`: whether the provider sent raw
  * reasoning or a summary of it. The stream key is already baked into the base
  * key by {@link reasoningSegmentBaseKeyFromEvent}, so the id is the record —
  * there is nothing extra to carry. A whole-block snapshot
@@ -117,7 +117,7 @@ export function toolProgressActivityId(threadId: string, taskId: string): string
 }
 
 /**
- * The goal's hidden `progress` row (goals §4.3, §8.4): one per thread, like a
+ * The goal's hidden `progress` row: one per thread, like a
  * task's progress row. Each tick replaces it in place rather than spending a
  * slot of the 500-row parent window, and the fold still takes the goal from it.
  */
@@ -132,7 +132,7 @@ export function proposedPlanActivityId(planId: string): string {
 const USER_MESSAGE_ID_PREFIX = "user:";
 
 /**
- * A REPLAYED user prompt's message id (E6). The live path never mints one —
+ * A REPLAYED user prompt's message id. The live path never mints one —
  * `/turn` appends the user message itself — so this namespace exists purely
  * for history, and is derived from the provider's own item id so replaying
  * the same transcript twice rewrites the row rather than duplicating it.
@@ -145,7 +145,7 @@ export function historicalUserMessageId(event: {
   return `${USER_MESSAGE_ID_PREFIX}${String(event.itemId ?? event.turnId ?? event.eventId)}`;
 }
 
-/** Command/file-change output deltas are buffered per item id (§5.6). */
+/** Command/file-change output deltas are buffered per item id. */
 export function toolOutputBufferKey(threadId: string, itemId: string): string {
   return `tool-output:${threadId}:${itemId}`;
 }

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/continuation-revival.test.ts
 //!
-//! Host updates Phase 1 (spec 2026-11-01 P1.2, P1.5), headlessly: which chats a restart continues and what the next host tells them. A "deploy" is
+//! Host updates Phase 1, headlessly: which chats a restart continues and what the next host tells them. A "deploy"is
 //! `/stop`'s marking pass, then the teardown's rows (every live task stopped), then the host's stop; a "crash" is the host stopped with no teardown at
 //! all. The continue turn is the next host's `sendTurn`.
 use crate::assert_matches_re;
@@ -220,7 +220,7 @@ const SUBAGENT: Task = Task { task_id: "agent-1", task_type: "local_agent", titl
 const SHELL: Task = Task { task_id: "shell-1", task_type: "local_bash", title: "Wait for F check completion" };
 const NONE: [&str; 0] = [];
 
-// a restart continues every chat that had live work (spec 2026-11-01 R2)
+// a restart continues every chat that had live work
 
 /// a running turn: continued, and told which subagents the restart stopped
 #[rt::test]
@@ -312,7 +312,7 @@ async fn an_opted_out_project_is_never_marked() {
     assert_eq!(first.deploy().await.0, NONE);
 }
 
-/// the user's Stop under way when the restart begins is not undone (R4)
+/// the user's Stop under way when the restart begins is not undone
 #[rt::test]
 async fn a_stop_under_way_is_not_undone() {
     let first = serve(claude(1)).await;
@@ -323,7 +323,7 @@ async fn a_stop_under_way_is_not_undone() {
     assert_eq!(first.deploy().await.0, NONE);
 }
 
-/// a turn the user stopped is not revived for the subagents it left running (R4)
+/// a turn the user stopped is not revived for the subagents it left running
 #[rt::test]
 async fn a_turn_the_user_stopped_is_not_revived() {
     let first = serve(claude(1)).await;
@@ -332,7 +332,7 @@ async fn a_turn_the_user_stopped_is_not_revived() {
     assert_eq!(first.deploy().await.0, NONE);
 }
 
-/// a turn cut while it waited on an approval is continued, and told the request was cancelled (R5)
+/// a turn cut while it waited on an approval is continued, and told the request was cancelled
 #[rt::test]
 async fn a_turn_cut_on_an_approval_is_told_the_request_was_cancelled() {
     let first = serve(claude(1)).await;
@@ -392,7 +392,7 @@ async fn a_shell_surviving_a_crash_revives_nothing() {
     next.shut_down().await;
 }
 
-// Codex's promptless continuation only when nothing else was stopped (R7)
+// Codex's promptless continuation only when nothing else was stopped
 
 /// a bare cut turn: promptless
 #[rt::test]
@@ -419,7 +419,7 @@ async fn a_cut_turn_with_stopped_subagents_gets_the_full_prompt() {
     next.shut_down().await;
 }
 
-// a crash revives what it stopped too (R3)
+// a crash revives what it stopped too
 
 /// an idle chat whose subagent the crash killed is continued, and the chat says the host stopped unexpectedly
 #[rt::test]
@@ -477,7 +477,7 @@ async fn a_host_that_keeps_dying_while_subagents_run_revives_twice() {
     next.shut_down().await;
 }
 
-// the loop cap (R4)
+// the loop cap
 
 /// turns the agent started on its own in between are no message of the user's: still a chain
 #[rt::test]
@@ -540,7 +540,7 @@ async fn a_message_of_the_users_starts_the_count_again() {
     scene.shut_down().await;
 }
 
-// a continuation whose start fails (R6)
+// a continuation whose start fails
 
 fn timed_out() -> Error {
     DeadlineExceededError::new("session-open:claude", 30_000).into()

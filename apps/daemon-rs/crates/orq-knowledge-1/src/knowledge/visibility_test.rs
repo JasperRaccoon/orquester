@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/knowledge/visibility.test.ts
 //!
-//! What a calling chat sees (spec goal 2, "Collections and profiles"; multiple graphs spec, "Who sees what"): no session and Global chats see everything of an open
-//! graph, a profile chat exactly what it selects, a worker nothing, an unknown session or an unreadable profile nothing (fail closed), read fresh on every call, and
-//! the manifest's knowledge view built from it. A private graph does not exist for a chat that selects nothing in it.
+//! What a calling chat sees: no session and Global chats see everything of an open graph, a profile chat exactly what it
+//! selects, a worker nothing, an unknown session or an unreadable profile nothing (fail closed), read fresh on every call,
+//! and the manifest's knowledge view built from it. A private graph does not exist for a chat that selects nothing in it.
 use super::*;
 use orq_boxes_service_2::session_tools::instructions::KnowledgeGraphNames;
 use rt::console::Logger;

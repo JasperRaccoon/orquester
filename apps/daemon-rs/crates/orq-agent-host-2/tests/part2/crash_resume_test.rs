@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/crash-resume.test.ts
 //!
-//! Crash-safe resume (§3.3), headlessly. A "crash" is a host stopped with no teardown (`TestHost::stop`: the adapters close, nothing settles the
+//! Crash-safe resume, headlessly. A "crash" is a host stopped with no teardown (`TestHost::stop`: the adapters close, nothing settles the
 //! turn), what an OOM kill, an uncaught error or a killed tmux session leaves: a head that still reads running. The next host resumes such a turn
 //! exactly as it continues a deploy's handover (the same opt-in, cursor and closed-tab rules), says so in the chat, and counts: a turn that keeps
 //! taking the host down is resumed at most twice in a row, never in a loop.

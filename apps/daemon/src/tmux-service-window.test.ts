@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Tmux, tmuxAvailable, tmuxVersionOk } from "./tmux.ts";
 
-// The desktop helpers (desktop spec §5.2): listServiceSessions, newServiceWindow,
+// The desktop helpers: listServiceSessions, newServiceWindow,
 // listServiceWindows — against a throwaway `-S` server, never the daemon's.
 
 async function makeTestTmux(t: any): Promise<Tmux | null> {

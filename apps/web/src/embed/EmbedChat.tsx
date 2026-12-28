@@ -1,8 +1,8 @@
 /**
  * The embed's React tree: the app's own timeline over the element's thread,
- * and beside it a dock for the thread's open questions and approvals (design
- * `docs/superpowers/specs/2026-11-13-embeddable-agent-chat-design.md` §5.4,
- * §5.6).
+ * and beside it a dock for the
+ * thread's open questions and
+ * approvals.
  *
  * Mounted by the element (`element.tsx`) in its shadow root with its own
  * {@link ChatHost} and portal container. Every app-only affordance the

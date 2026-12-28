@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/search.ts
 //!
-//! Catalog family module `search` (Search: `search_sessions`; unified MCP design 2026-10-15 §4 row 9, §5.1, §13 b): a content read.
-//! A chat caller searches its own project by default; a named other project follows the §5.2 matrix (a card where required);
+//! Catalog family module `search` (Search: `search_sessions`): a content read.
+//! A chat caller searches its own project by default; a named other project follows the matrix (a card where required);
 //! `project: "all"` is never carded: below Full access it is narrowed to the projects the caller may read without one (`auto`: its
 //! workspace; below: its own project).
 use super::session_access::{canonical_projects, project_card};
@@ -123,7 +123,7 @@ struct ChatSearchScope {
     excluded_projects: Option<usize>,
 }
 
-/// A chat caller's search scope (§5.1, §13 b): a named project (the gate judged it), its own project by default, or "all": every project
+/// A chat caller's search scope: a named project (the gate judged it), its own project by default, or "all": every project
 /// under Full access, else narrowed to its workspace (`auto`) or its own project (below), with the other projects of open chats counted.
 async fn chat_search_scope(api: &dyn DaemonApi, caller: &ThreadCaller, project: Option<&str>, sessions: &[SessionSummary]) -> Result<ChatSearchScope> {
     let projects = Rc::new(canonical_projects(api, sessions).await);
@@ -147,7 +147,7 @@ async fn chat_search_scope(api: &dyn DaemonApi, caller: &ThreadCaller, project: 
     if caller.runtime_mode == RuntimeMode::FullAccess {
         return Ok(ChatSearchScope { searched: Searched::All, project_path: None, allows: Rc::new(|_| true), excluded_projects: None });
     }
-    // Below Full access: another project of the workspace is readable without a card from `auto` (§5.2).
+    // Below Full access: another project of the workspace is readable without a card from `auto`.
     let workspace = !caller.project_path.is_empty() && !caller.workspace.is_empty() && caller.runtime_mode == RuntimeMode::Auto;
     let allows: Allows = if workspace {
         let (name, of) = (caller.workspace.clone(), project_of.clone());
@@ -176,7 +176,7 @@ struct SearchArgs {
 
 async fn scope_search_sessions(args: SearchArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
     let claim = ScopeClaim { reads: ScopeReads::Content, ..Default::default() };
-    // "all" is narrowed in run, never carded (§13 b).
+    // "all" is narrowed in run, never carded.
     let Some(caller) = ctx.caller.thread().filter(|_| args.project.as_deref() != Some("all")) else { return Ok(claim) };
     let project = match &args.project {
         Some(project) => resolve_project(&*ctx.api, project, Some(caller)).await?.path,

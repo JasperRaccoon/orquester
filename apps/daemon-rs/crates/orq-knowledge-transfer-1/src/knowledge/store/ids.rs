@@ -21,7 +21,7 @@ pub fn new_knowledge_graph_id() -> String {
     format!("kg_{}", base32(10))
 }
 
-/// `kl_` + 16 lowercase base32 characters (80 random bits): a graph's lineage id (update-from-file spec).
+/// `kl_` + 16 lowercase base32 characters (80 random bits): a graph's lineage id.
 pub fn new_knowledge_lineage_id() -> String {
     format!("kl_{}", base32(16))
 }

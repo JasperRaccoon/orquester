@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/desktop-preview.ts
 //!
-//! The approval card of `control_desktop` (unified MCP design 2026-10-15 §7.1: "desktop open/launch: command, cwd, env keys"; values
-//! too, per final review F2). Pure: built from the frozen arguments and the desktop as `/api/desktops` lists it. Every env value is
+//! The approval card of `control_desktop` ("desktop open/launch: command, cwd, env keys"; values
+//! too, as intended). Pure: built from the frozen arguments and the desktop as `/api/desktops` lists it. Every env value is
 //! shown in full beside its key (the agent wrote them, so masking would hide nothing from it and everything from the user), and a key
 //! that changes which code runs (loader paths, the search path, runtime preloads, shell startup files, git's ssh/exec hooks) is named
 //! in a warning, because it can make the command run something else.

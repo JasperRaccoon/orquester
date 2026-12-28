@@ -7,7 +7,7 @@ import { SecretFilesError, TRACKED_RETRY_MS, cloneFileState } from "./service.ts
 import { REPO, WS, bytes, makeHarness, root, sha, text, type Harness } from "./test-fakes.ts";
 import type { VaultFileRecord } from "./vault-store.ts";
 
-// The sync engine over in-memory fakes (test-fakes.ts): every §4 row, the automatic actions, push /
+// The sync engine over in-memory fakes (test-fakes.ts): every row, the automatic actions, push /
 // reset / setup, the plugin switch, the reconcile triggers, the watchers (fired by hand), events,
 // and that no secret value or content hash ever leaves the service.
 
@@ -67,10 +67,10 @@ const lastVault = (h: Harness): SecretVaultDetail => {
 };
 
 // ---------------------------------------------------------------------------
-// §4 table, row by row
+//  table, row by row
 // ---------------------------------------------------------------------------
 
-test("cloneFileState: every row of the §4 table", () => {
+test("cloneFileState: every row of the table", () => {
   const v1 = { id: "v_00000001", sha256: sha("A=1\n"), updatedAt: "2026-10-19T00:00:00.000Z", updatedBy: { kind: "user" as const } };
   const v2 = { id: "v_00000002", sha256: sha("A=2\n"), updatedAt: "2026-10-19T00:00:01.000Z", updatedBy: { kind: "user" as const } };
   const file: VaultFileRecord = { path: ".env", versions: [v2, v1] };

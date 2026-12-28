@@ -1,5 +1,5 @@
 /**
- * The ACP handshake's auth-method choice (R4 #2).
+ * The ACP handshake's auth-method choice.
  *
  * The rule is a security one: on a home with no `auth.json` the agent
  * advertises ONLY `grok.com` ("Sign in with Grok") and names no default, so

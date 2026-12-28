@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/desktops/voxl.ts
 //!
-//! voxl as a desktop's optional H.264 video backend (spec 2026-11-10 §5): the pure builders for its command line, its environment file and
+//! voxl as a desktop's optional H.264 video backend: the pure builders for its command line, its environment file and
 //! its log, the relay's filter for what a viewer sends it, and how the daemon finds the binary and talks to it (port, /healthz). The process
 //! lifecycle is `voxl_streams.rs`.
 //!
@@ -314,7 +314,7 @@ pub struct VoxlProbeOptions {
     pub version: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<VoxlVersion>>>>,
 }
 
-/// This host's voxl (R4.7): resolved on every call (installing it lights it up without a restart), `--version` run once per path and
+/// This host's voxl: resolved on every call (installing it lights it up without a restart), `--version` run once per path and
 /// modification time. Optional: it never makes desktops unavailable.
 pub struct VoxlProbe {
     options: VoxlProbeOptions,

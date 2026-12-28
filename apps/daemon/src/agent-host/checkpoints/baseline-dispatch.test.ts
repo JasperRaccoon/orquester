@@ -1,5 +1,5 @@
 /**
- * §5.4 "On `turn.started`: capture the baseline …" — WHEN that happens.
+ * "On `turn.started`: capture the baseline …" — WHEN that happens.
  *
  * The baseline must be the tree as it was BEFORE the turn. Capturing it only
  * from the runtime `turn.started`, on a queue, leaves an unbounded window in
@@ -9,7 +9,7 @@
  * (`CheckpointReactor.ensurePreTurnBaselineFromDomainTurnStart`).
  *
  * This lives in the checkpoints package because the guarantee is a checkpoint
- * guarantee; the call site it pins is W1's `sendTurnEffect`.
+ * guarantee; the call site it pins is the orchestrator's `sendTurnEffect`.
  */
 
 import assert from "node:assert/strict";
@@ -21,7 +21,7 @@ import { checkpointRefForThreadTurn } from "./refs.ts";
 import { createCheckpointService } from "./service.ts";
 import { createTempRepo } from "./test-support.ts";
 
-test("R5 #6: the pre-turn baseline is captured before the provider is asked", async (t) => {
+test("the pre-turn baseline is captured before the provider is asked", async (t) => {
   const repo = await createTempRepo();
   const host = createTestHost();
   t.after(async () => { await host.stop(); await repo.cleanup(); });
@@ -74,7 +74,7 @@ test("R5 #6: the pre-turn baseline is captured before the provider is asked", as
   );
 });
 
-test("R5 #6: a baseline failure never blocks the turn", async (t) => {
+test("a baseline failure never blocks the turn", async (t) => {
   const host = createTestHost();
   t.after(() => host.stop());
   const threadId = await host.createThread();

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/acp/errors.ts
 //!
-//! ACP client: the JSON-RPC error taxonomy (spec §4.5 Grok, §10). Ported from T3 Code (MIT): `packages/effect-acp/src/errors.ts`.
+//! ACP client: the JSON-RPC error taxonomy. Ported from T3 Code (MIT): `packages/effect-acp/src/errors.ts`.
 //!
 //! Two rules the captures make load-bearing (`apps/daemon/test/fixtures/grok/13-errors-and-rpcs.ndjson`):
 //! - **Never classify by code alone.** Grok answers `-32602 "Invalid params"` for a bad model id AND for an unknown session id,
@@ -68,7 +68,7 @@ pub struct AcpRpcError {
     /// The method we called, which the agent's message never names.
     pub method: String,
     /// The peer's own `message`, undecorated. The error's message additionally carries the method and the data for a human;
-    /// re-sending THAT over the wire produced `"boom: Invalid params (bad)"` plus a duplicated `data` (R4 #15).
+    /// re-sending THAT over the wire produced `"boom: Invalid params (bad)"` plus a duplicated `data`.
     pub wire_message: String,
 }
 
@@ -164,7 +164,7 @@ impl ErrorClass for AcpProtocolError {
     }
 }
 
-/// The §4.2 `runtime.error` class for a failure that reached the adapter: `ProviderError`, `TransportError`, `ValidationError`
+/// The  `runtime.error` class for a failure that reached the adapter: `ProviderError`, `TransportError`, `ValidationError`
 /// or `Unknown`.
 pub fn classify_acp_error(error: &Error) -> RuntimeErrorClass {
     if error.is::<AcpTransportClosedError>() || error.is::<AcpProtocolError>() {
@@ -177,7 +177,7 @@ pub fn classify_acp_error(error: &Error) -> RuntimeErrorClass {
     }
 }
 
-/// The account failure an RPC error names (workflows §5.4). By its CODE first (T3's typed rate-limit code is a usage limit, ACP's
+/// The account failure an RPC error names. By its CODE first (T3's typed rate-limit code is a usage limit, ACP's
 /// authentication-required code a refused login) and, since CLI 1.0.34 produces neither code in any capture, by the CLI's own
 /// wording of a refused login or an exhausted quota on the error's message or data. Only an [`AcpRpcError`] is read this way, the
 /// answer to OUR request, never stderr, where a failing MCP server prints its own `AuthRequired` / 401 lines (fixtures README

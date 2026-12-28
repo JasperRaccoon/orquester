@@ -1,5 +1,5 @@
 /**
- * Devices in the running daemon (devices spec §2 goal 1): the device service exists only while
+ * Devices in the running daemon: the device service exists only while
  * the "Device simulators" plugin is on. This module follows the plugin switch — building the
  * service (its stores, the host factories, the action executor) when it turns on, and when it turns
  * off releasing every lease (nothing of the plugin keeps running) and dropping the service — and

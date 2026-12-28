@@ -54,7 +54,7 @@ fn no_claim() -> ScopeClaim {
     ScopeClaim { reads: ScopeReads::None, ..ScopeClaim::default() }
 }
 
-/// Stand-ins for the replacing catalog tools (their spec §4 input sketches); each records its call.
+/// Stand-ins for the replacing catalog tools (input sketches); each records its call.
 fn targets() -> Targets {
     let runs: Rc<RefCell<Vec<Run>>> = Rc::default();
     let target = |name: &str, input: ZodRawShape, tier: Tier| {

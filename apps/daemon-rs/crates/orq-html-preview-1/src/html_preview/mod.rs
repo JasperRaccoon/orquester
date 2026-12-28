@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/html-preview/index.ts
 //!
-//! Previewing and measuring agent pages (design 2026-10-14 §2.1, §2.2): what `html_preview` answers and what `html_render` publishes its heights with.
+//! Previewing and measuring agent pages: what `html_preview` answers and what `html_render` publishes its heights with.
 //!
 //! Ported from T3 Code (MIT): `apps/server/src/htmlRender/HtmlRender.ts` (`preview`, `measure`). Both load the page as it is published: the theme +
 //! bridge bootstrap injected, local images from inside the thread's project inlined (`agent_chat/html_render_publish.rs`), the stock theme for the

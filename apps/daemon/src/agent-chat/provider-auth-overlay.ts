@@ -1,5 +1,5 @@
 /**
- * Managed-account overlay for a provider snapshot's `auth` (spec §7.7).
+ * Managed-account overlay for a provider snapshot's `auth`.
  *
  * Provider probes use the host's system identity, without a thread account.
  * A usable managed account still authenticates that provider; the daemon

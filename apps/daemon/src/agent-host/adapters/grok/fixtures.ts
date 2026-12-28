@@ -1,6 +1,6 @@
 /**
- * Grok adapter — the recorded-capture reader shared by the replay tests
- * (spec §9).
+ * Grok adapter — the recorded-capture
+ * reader shared by the replay tests.
  *
  * The fixtures under `apps/daemon/test/fixtures/grok/` are real ACP traffic
  * from `grok 1.0.34`. This module only reads them; it holds no assertions, so

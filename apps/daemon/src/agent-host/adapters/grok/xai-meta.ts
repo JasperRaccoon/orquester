@@ -1,5 +1,5 @@
 /**
- * Grok adapter — reading the `_meta` blocks (spec §4.5 Grok, fixtures
+ * Grok adapter — reading the `_meta` blocks (fixtures
  * observations 14, 15, 31).
  *
  * Every ACP frame Grok sends carries a vendor `_meta`, and it is where most of

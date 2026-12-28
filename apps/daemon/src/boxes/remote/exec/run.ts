@@ -1,6 +1,6 @@
 /**
  * Run one command in a box and collect its output — the box twin of a
- * promisified `execFile` (spec §8.7, §8.8). Callers that today shell out on the
+ * promisified `execFile`. Callers that today shell out on the
  * host (GitService's runner, the workflow project helpers) get the same
  * contract back, so their parsing and error handling stay unchanged:
  *
@@ -14,7 +14,7 @@
  * - a link drop ends a non-detached process with `SIGHUP` and rejects the same
  *   way as a signal death.
  *
- * Paths: `cwd` is a HOST path (the box mirrors host paths, spec §8.6) and is
+ * Paths: `cwd` is a HOST path (the box mirrors host paths) and is
  * mapped with `hostToBoxPath` here. Arguments are passed through unchanged.
  * Nothing about the command's env or output is logged.
  */

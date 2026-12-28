@@ -1,5 +1,5 @@
 /**
- * Agent host — the test kit every host package may use (spec §9).
+ * Agent host — the test kit every host package may use.
  *
  * `ScriptedAdapter` plus in-memory `ThreadStore` / `Ingestion` /
  * `CheckpointService` fakes and a manual event clock. Elapsed-time tests use

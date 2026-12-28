@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/tooling/types.ts
 //!
-//! Per-target plugin tooling (Ephemeral AI VMs spec §10): what a built-in plugin that contributes per-session tooling declares for one target,
+//! Per-target plugin tooling: what a built-in plugin that contributes per-session tooling declares for one target,
 //! so the box tooling provisioner (`provisioner.rs`) can install it in any box. A plugin implements [`ToolingPlugin`]; Better TS Typecheck's
 //! is `plugins/ts_rust/box_tooling.rs`.
 use async_trait::async_trait;

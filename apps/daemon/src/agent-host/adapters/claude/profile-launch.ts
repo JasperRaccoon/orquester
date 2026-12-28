@@ -1,5 +1,5 @@
 /**
- * Claude adapter — what a profile thread launches with (Agent Profiles spec §6.0, §6.1).
+ * Claude adapter — what a profile thread launches with.
  *
  * Claude keeps the account's `CLAUDE_CONFIG_DIR`; a profile chat differs from a Global one only in
  * its SDK options (`launch.ts`). {@link loadClaudeProfileLaunch} gathers their inputs at every
@@ -8,7 +8,7 @@
  *   FAILS the start — never a Global launch) and the files it names: the generated and copied
  *   plugins, the instructions, the MCP servers (with secrets);
  * - the account's user `settings.json` (`<CLAUDE_CONFIG_DIR>/settings.json`), filtered by
- *   `claudeRuntimeSettings` — the runtime settings a profile chat carries over (§6.0). Missing or
+ *   `claudeRuntimeSettings` — the runtime settings a profile chat carries over. Missing or
  *   invalid reads as `{}`;
  * - what keeps the PROJECT's own files loading as in a Global chat although the recipe would drop
  *   them: its `.claude/` skills and commands are added to the `skills` allow-list, and its
@@ -56,7 +56,7 @@ import { loadProfileManifest, ProfileLaunchError } from "../profile-manifest.ts"
 
 type Doc = Record<string, unknown>;
 
-/** Env a profile chat adds (spec §6.1): no claude.ai connectors, no auto-memory. */
+/** Env a profile chat adds: no claude.ai connectors, no auto-memory. */
 export const CLAUDE_PROFILE_ENV: Readonly<Record<string, string>> = {
   ENABLE_CLAUDEAI_MCP_SERVERS: "false",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"

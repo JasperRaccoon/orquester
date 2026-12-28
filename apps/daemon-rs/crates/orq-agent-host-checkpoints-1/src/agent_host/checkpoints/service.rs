@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/checkpoints/service.ts
 //!
-//! Checkpoints: the [`CheckpointService`] implementation (spec §5.4, §5.5).
+//! Checkpoints: the [`CheckpointService`] implementation.
 //!
-//! What this service does NOT do is as load-bearing as what it does: there is no restore path at all. §5.5 reverts the conversation only, so
-//! nothing here ever writes the working tree, the index, HEAD, a branch or the stash. The one write is `update-ref` under
+//! What this service does NOT do is as load-bearing as what it does: there is no restore path at all. A rewind reverts the conversation
+//! only, so nothing here ever writes the working tree, the index, HEAD, a branch or the stash. The one write is `update-ref` under
 //! `refs/orquester/checkpoints/**`, plus the loose objects a capture's tree needs.
 //!
 //! Ported from T3 Code (MIT): apps/server/src/orchestration/Layers/CheckpointReactor.ts,
@@ -33,7 +33,7 @@ use std::rc::Rc;
 /// At most this many checkpoint refs per thread; older ones prune oldest-first.
 const CHECKPOINT_REF_LIMIT: usize = 200;
 
-/// §5.4: diff output is capped at 10 MB.
+/// Diff output is capped at 10 MB.
 const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES: usize = 10_000_000;
 
 /// Derived state, dropped freely. Entry bound; the byte bound below is the real one.
@@ -160,10 +160,10 @@ pub type CheckpointLog = Rc<dyn Fn(&str, Option<&Value>)>;
 /// What [`create_checkpoint_service`] is built with. TS extends `GitRunnerOptions`, of which the service reads only `gitEnv`.
 #[derive(Clone, Default)]
 pub struct CheckpointServiceOptions {
-    /// The complete environment for every git child on this machine (§3.1).
+    /// The complete environment for every git child on this machine.
     pub git_env: Env,
     /// boxes: the git runner for a repository that is not on this machine (a box project's), by the command's `cwd`; `None`, a failure, or no
-    /// function runs git here. A box's runner fails the step when the box cannot be reached, which reports as any capture failure does (§5.4).
+    /// function runs git here. A box's runner fails the step when the box cannot be reached, which reports as any capture failure does.
     pub runner_for: Option<GitRunnerFor>,
     /// Default: the system clock.
     pub clock: Option<Rc<dyn Clock>>,
@@ -229,16 +229,16 @@ impl DiffCache {
 }
 
 /// The turn count a caller named, when a ref can carry it (`turn/<n>` takes a non-negative safe integer). Anything else counts as not named:
-/// the derived counter still produces a checkpoint, because a bad number from a caller must never cost the turn its checkpoint, nor fail it
-/// (§5.4).
+/// the derived counter still produces a checkpoint, because a bad number
+/// from a caller must never cost the turn its checkpoint, nor fail it.
 fn named_turn_count(value: Option<i64>, minimum: i64) -> Option<i64> {
     value.filter(|count| (minimum..=MAX_SAFE_INTEGER).contains(count))
 }
 
 /// The highest turn count the thread has, counting both the refs on disk and the fold's rows (a placeholder has a turn count but no ref yet).
-/// Derived, never stored: a lost `meta.json` cannot desynchronise it (§5.4).
+/// Derived, never stored: a lost `meta.json` cannot desynchronise it.
 ///
-/// Only the fallback now: the host numbers checkpoints by turn ORDER and says so through `turn_count` (§5.5). This is what a caller that cannot
+/// Only the fallback now: the host numbers checkpoints by turn ORDER and says so through `turn_count`. This is what a caller that cannot
 /// name the turn gets.
 fn resolve_current_turn_count(ref_turn_counts: &[i64], checkpoints: &[Checkpoint]) -> i64 {
     let rows = checkpoints.iter().map(|checkpoint| checkpoint.checkpoint_turn_count);
@@ -300,9 +300,9 @@ impl Checkpoints {
         Ok(counts)
     }
 
-    /// Delete refs and **prove it**. A swallowed failure here is not cosmetic: §5.5 would report a completed revert while `turn/<target+1…N>`
-    /// still exist, and the next `capture_turn_end` would then derive its turn count, and its baseline, from the branch the user just
-    /// discarded.
+    /// Delete refs and **prove it**. A swallowed failure here is not cosmetic: the rewind would report
+    /// a completed revert while `turn/<target+1…N>` still exist, and the next `capture_turn_end` would
+    /// then derive its turn count, and its baseline, from the branch the user just discarded.
     ///
     /// Ref deletion is also the operation most exposed to `packed-refs.lock` contention with a user's own git, which is exactly what the
     /// runner's transient retry exists for.
@@ -397,7 +397,7 @@ impl Checkpoints {
                 return Ok(None);
             }
             // A turn a revert truncated no longer exists; its late capture would land a checkpoint above the revert target and undo the rewind
-            // (E2E #E8).
+            // .
             if remembers(&self.truncated_turns, thread_id, turn_id) {
                 return Ok(None);
             }
@@ -421,7 +421,7 @@ impl Checkpoints {
         let placeholder = turn_id
             .as_ref()
             .and_then(|turn_id| checkpoints.iter().find(|row| row.turn_id.as_ref() == Some(turn_id) && row.status == CheckpointStatus::Missing));
-        // The turn's own ordinal when the host names it (§5.5): the numbers are the turns', not a counter over whatever happened to be captured.
+        // The turn's own ordinal when the host names it: the numbers are the turns', not a counter over whatever happened to be captured.
         // Else a placeholder is reused at its own turn count rather than incremented past, or the turn the user sees would point at a ref
         // nothing captured.
         let turn_count = named_turn_count(input.turn_count, 1).unwrap_or_else(|| match placeholder {
@@ -438,7 +438,7 @@ impl Checkpoints {
         // Git may have been initialised during this turn, leaving no baseline.
         let baseline_commit = resolve_checkpoint_commit(&*self.runner, cwd, &from_ref).await.unwrap_or(None);
 
-        // Stamped when the turn end was OBSERVED, deliberately not when the diff finished: §5.4 is explicit that a late diff never extends the
+        // Stamped when the turn end was OBSERVED, deliberately not when the diff finished: the rule is that a late diff never extends the
         // turn's recorded duration. (The turn itself is settled by the fold from session status; this event carries no turn timing at all.)
         let completed_at = self.clock.now_iso();
 
@@ -592,7 +592,7 @@ impl Checkpoints {
 
     async fn prune_above(&self, input: PruneAboveInput) -> Result<()> {
         let PruneAboveInput { thread_id, cwd, target_turn_count, dropped_turn_counts } = &input;
-        // A revert truncates the conversation, and a turn that was in flight when it happened is now a turn that no longer exists (E2E #E8: its
+        // A revert truncates the conversation, and a turn that was in flight when it happened is now a turn that no longer exists (its
         // late capture otherwise lands a `thread.turn-diff-completed` above the revert target and visibly undoes the rewind in the head).
         // Remember exactly those ids, ids we positively know were started before the revert, and refuse their completion checkpoints. An id we
         // never saw start is left alone, so no legitimate capture is lost.
@@ -675,7 +675,7 @@ impl Clock for DefaultClock {
     }
 }
 
-/// boxes (spec 2026-10-19 §8.5): a box project's git runs in its box, and its refs live in the box's repository. Picked per command by its
+/// boxes: a box project's git runs in its box, and its refs live in the box's repository. Picked per command by its
 /// `cwd`, so every step of the service is unchanged.
 struct PickingRunner {
     local: Rc<dyn GitRunner>,

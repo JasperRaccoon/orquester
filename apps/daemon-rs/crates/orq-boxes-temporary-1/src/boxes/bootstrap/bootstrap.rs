@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/boxes/bootstrap/bootstrap.ts
 //!
-//! Box bootstraps (spec §5, §6, §8.2): the first thing a new box runs. Every variant does the same four things:
+//! Box bootstraps: the first thing a new box runs. Every variant does the same four things:
 //!
 //! 1. Puts the single-use bootstrap token (and the Tailscale auth key, if any) in mode-0600 files in `orq-agent`'s data dir:
 //!    never in argv, never in a log.
@@ -70,7 +70,7 @@ const DOWNLOAD_DEADLINE_SECONDS: i64 = 15 * 60;
 /// Pairing over SSH: the owner is waiting on the result, so a daemon the machine can't reach fails sooner.
 const UNATTENDED_DOWNLOAD_DEADLINE_SECONDS: i64 = 3 * 60;
 
-/// OOM protection (tailnet machines spec §4.9): the file name of every systemd drop-in Orquester writes for it, so removal
+/// OOM protection: the file name of every systemd drop-in Orquester writes for it, so removal
 /// finds exactly its own ([`byo_unpair_cleanup_script`]).
 pub const OOM_DROPIN_NAME: &str = "orquester-oom.conf";
 /// Strongly negative, not -1000: -1000 makes a process unkillable, so a runaway leak in one of these services would leave the
@@ -564,7 +564,7 @@ exec "$B" run
     }
 }
 
-/// OOM protection (tailnet machines spec §4.9) for a Linux VM bootstrapped as root under systemd: `tailscaled` and `orq-agent` get
+/// OOM protection for a Linux VM bootstrapped as root under systemd: `tailscaled` and `orq-agent` get
 /// [`OOM_DROPIN_NAME`] drop-ins, so the kernel's OOM killer never picks them and the box stays reachable (`orq-agent` gives every
 /// process it starts the neutral score back, `apps/box-agent/internal/agent/oom_linux.go`, so its work stays killable).
 /// `orq-agent`'s is written before `install-service`, whose restart applies it; the running `tailscaled` gets the value at once
@@ -601,7 +601,7 @@ oom_service() {
     )
 }
 
-/// The pairing run's probes and fixes on the owner's machine (tailnet machines spec §4.2.5, §4.9), after `orq-agent` is downloaded
+/// The pairing run's probes and fixes on the owner's machine, after `orq-agent` is downloaded
 /// and before `install-service`. Fixes use root or `sudo -n` only (never a prompt); what can't be fixed is said in the output, and
 /// in unattended mode each fact is also a [`PAIRING_PROBE_PREFIX`] line for the daemon. Sets `R` and `ELEVATE` for later steps.
 ///
@@ -751,7 +751,7 @@ fi
     )
 }
 
-/// Removes what pairing added on a Linux machine (tailnet machines spec §4.2.7), run through `orq-agent` just before it
+/// Removes what pairing added on a Linux machine, run through `orq-agent` just before it
 /// uninstalls itself: the OOM drop-ins ([`OOM_DROPIN_NAME`]) for `tailscaled`, the user manager and the user unit, and the
 /// `user.conf.d` default, after which the running processes get their units' scores back. `orq-agent install-service`'s own
 /// system drop-in dir is removed by its uninstall. Linger and `kvm` group membership stay: they are fixes to the machine itself
@@ -1139,8 +1139,8 @@ pub fn byo_windows_pairing_command(pair_url: &str) -> Result<String> {
     ))
 }
 
-/// The PowerShell `irm <daemon>/api/boxes/pair/<code> | iex` and pairing over SSH run on the owner's Windows machine (tailnet
-/// machines spec §4.2.6). One `& { … }` block, because `-Command -` runs its input statement by statement: as one statement,
+/// The PowerShell `irm <daemon>/api/boxes/pair/<code> | iex` and pairing over SSH run on the owner's Windows machine.
+/// One `& { … }` block, because `-Command -` runs its input statement by statement: as one statement,
 /// `$ErrorActionPreference = 'Stop'`, `try`/`catch` and `exit` work as in a script file. Output is ASCII only (`Say`): the
 /// console's code page (850 on the owner's mini PC) would garble anything else. Steps:
 ///
@@ -1160,7 +1160,7 @@ pub fn byo_windows_pairing_command(pair_url: &str) -> Result<String> {
 ///    account (Windows refuses blank passwords for service logons), and LocalSystem is what rented Windows boxes use: the desktop
 ///    session is the helper's job.
 ///
-/// No OOM protection: Windows has no OOM killer that picks services (§4.9.3).
+/// No OOM protection: Windows has no OOM killer that picks services.
 fn byo_windows_pairing_script(input: &ByoPairingScriptInput, daemon_url: &str) -> String {
     // Only printed, and the console is not UTF-8: plain ASCII in single quotes.
     let name = rt::re!(r"[^A-Za-z0-9 ._()+-]", "g").replace(&input.name, "");
