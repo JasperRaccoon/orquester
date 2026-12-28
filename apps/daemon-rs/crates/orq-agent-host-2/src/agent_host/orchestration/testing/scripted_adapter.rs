@@ -115,6 +115,7 @@ pub struct ScriptedAdapterOverrides {
     pub start_session: Override<dyn Fn(StartSessionInput) -> Promise<Result<ProviderSession>>>,
     pub start_rewound_session: Override<dyn Fn(StartSessionInput, RollbackTarget) -> Promise<Result<ProviderSession>>>,
     pub send_turn: Override<dyn Fn(SendTurnInput) -> Promise<Result<SendTurnResult>>>,
+    pub interrupt_turn: Override<dyn Fn(&str, Option<&str>) -> Promise<Result<()>>>,
     pub compact: Override<dyn Fn(&str) -> Promise<Result<()>>>,
     pub session_catalog: Override<dyn Fn(&str) -> Promise<Result<Option<SessionCatalog>>>>,
     pub read_thread: Override<dyn Fn(&str) -> Promise<Result<ThreadSnapshot>>>,
@@ -325,6 +326,9 @@ impl AgentAdapter for ScriptedAdapter {
         Promise::resolved(Ok(SendTurnResult { turn_id, resume_cursor }))
     }
     fn interrupt_turn(&self, thread_id: &str, turn_id: Option<&str>) -> Promise<Result<()>> {
+        if let Some(interrupt_turn) = self.overrides.interrupt_turn.get() {
+            return interrupt_turn(thread_id, turn_id);
+        }
         self.record(ScriptedCallKind::InterruptTurn, Some(thread_id), Some(json!(turn_id)));
         Promise::resolved(Ok(()))
     }

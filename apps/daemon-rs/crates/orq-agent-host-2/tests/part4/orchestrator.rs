@@ -816,6 +816,100 @@ async fn a_failed_compaction_rejects_queued_messages() {
     stop(&host).await;
 }
 
+/// The adapter's `compact` ends only when the provider is stopped (`override_stop`), as an error. Resolves the first once it was asked.
+fn compact_until_stopped(host: &TestHost) -> (Promise<()>, Rc<Deferred<()>>) {
+    let (asked, ended) = (Rc::new(Deferred::new()), Rc::new(Deferred::new()));
+    let (reached, end) = (asked.clone(), ended.promise());
+    host.adapter.overrides.compact.set(Rc::new(move |_: &str| {
+        reached.resolve(());
+        let end = end.clone();
+        rt::spawn(async move {
+            end.await;
+            Err(Error::new("aborted"))
+        })
+    }));
+    (asked.promise(), ended)
+}
+
+/// What a Stop during a compaction leaves: the message queued before it cancelled, the one sent after it sent.
+async fn stop_during_a_compaction(host: &TestHost, id: &str, name: &str, asked: Promise<()>) {
+    send(host, id, "compact", json!({})).await;
+    asked.await;
+    send(host, id, "turn", json!({ "input": "before the stop" })).await;
+    send(host, id, name, json!({})).await;
+    send(host, id, "turn", json!({ "input": "after the stop" })).await;
+    settle(host).await;
+    let details_of: Vec<Value> =
+        rows(host, id, "provider.turn.start.failed").iter().map(|row| row["payload"]["detail"].clone()).collect();
+    assert_eq!(details_of, ["Context compaction was interrupted. Send this message again to continue."]);
+    let sent: Vec<Value> = details(&host.adapter, SendTurn).iter().map(|turn| turn["input"].clone()).collect();
+    assert_eq!(sent, ["first", "after the stop"]);
+}
+
+/// "interrupt during a compaction reaches the provider at once and cancels the queued message"
+#[rt::test]
+async fn interrupt_during_a_compaction_reaches_the_provider_at_once() {
+    let host = test_host();
+    let id = thread(&host).await;
+    turn(&host, &id, "first").await;
+    end_turn(&host, &id).await;
+    let (asked, ended) = compact_until_stopped(&host);
+    let original = host.adapter.original();
+    host.adapter.overrides.interrupt_turn.set(Rc::new(move |thread_id: &str, turn_id: Option<&str>| {
+        ended.resolve(());
+        original.interrupt_turn(thread_id, turn_id)
+    }));
+    stop_during_a_compaction(&host, &id, "interrupt", asked).await;
+    stop(&host).await;
+}
+
+/// "session/stop during a compaction reaches the provider at once and cancels the queued message"
+#[rt::test]
+async fn session_stop_during_a_compaction_reaches_the_provider_at_once() {
+    let host = test_host();
+    let id = thread(&host).await;
+    turn(&host, &id, "first").await;
+    end_turn(&host, &id).await;
+    let (asked, ended) = compact_until_stopped(&host);
+    let original = host.adapter.original();
+    host.adapter.overrides.stop_session.set(Rc::new(move |thread_id: &str, options| {
+        ended.resolve(());
+        original.stop_session(thread_id, options)
+    }));
+    stop_during_a_compaction(&host, &id, "session/stop", asked).await;
+    stop(&host).await;
+}
+
+/// "a stop that comes before the provider was asked to compact leaves it unasked"
+#[rt::test]
+async fn a_stop_before_the_provider_was_asked_to_compact_leaves_it_unasked() {
+    let host = test_host();
+    let id = thread(&host).await;
+    turn(&host, &id, "first").await;
+    send(&host, &id, "session/stop", json!({})).await;
+    settle(&host).await;
+    let (started, release) = (Rc::new(Deferred::new()), Rc::new(Deferred::<()>::new()));
+    let (starting, gate, original) = (started.clone(), release.promise(), host.adapter.original());
+    host.adapter.overrides.start_session.set(Rc::new(move |input| {
+        starting.resolve(());
+        let (gate, original) = (gate.clone(), original.clone());
+        rt::spawn(async move {
+            gate.await;
+            original.start_session(input).await
+        })
+    }));
+
+    send(&host, &id, "compact", json!({})).await;
+    started.promise().await;
+    send(&host, &id, "interrupt", json!({})).await;
+    release.resolve(());
+    settle(&host).await;
+    assert_eq!(count(&host.adapter, Compact), 0);
+    assert_eq!(count(&host.adapter, InterruptTurn), 1);
+    assert_eq!(snapshot(&host, &id).await["head"]["session"]["status"], "ready", "not left starting");
+    stop(&host).await;
+}
+
 /// "a /turn that is exactly /compact takes the host-native path"
 #[rt::test]
 async fn a_turn_that_is_exactly_compact_takes_the_host_native_path() {
@@ -1771,6 +1865,26 @@ async fn answers_a_message_mode_question_as_a_steered_message() {
     let closed = rows(&host, &id, "user-input.resolved").iter().any(|row| row["id"] == "async-answer:codex-async:t:1");
     assert!(closed, "the card closes through the same activity a dismissal writes");
     stop(&host).await;
+}
+
+/// "a message-mode answer after a host restart keeps the thread in plan mode"
+#[rt::test]
+async fn a_message_mode_answer_after_a_host_restart_keeps_plan_mode() {
+    let first = test_host();
+    let id = thread(&first).await;
+    send(&first, &id, "turn", json!({ "input": "plan it", "interactionMode": "plan" })).await;
+    settle(&first).await;
+    open_question(&first, "codex-async:t:3", true, None, &id).await;
+    end_turn(&first, &id).await;
+    stop(&first).await;
+
+    let next = create_test_host(TestHostOptions { store: Some(first.store.clone()), ..Default::default() });
+    send(&next, &id, "answer", json!({ "requestId": "codex-async:t:3", "answers": { "Which branch?": "main" } })).await;
+    settle(&next).await;
+    assert_eq!(last_turn(&next.adapter)["interactionMode"], "plan");
+    let thread = snapshot(&next, &id).await;
+    assert_eq!(list(&thread["turns"]).last().unwrap()["interactionMode"], "plan");
+    stop(&next).await;
 }
 
 /// "force-resolves a STRANDED native question when its turn ends — never a message-mode one"
