@@ -117,6 +117,7 @@ async fn setup_read_push_reset_compare_and_delete_answer_the_contracts_shapes() 
 
     let vault = vault_of(&app.send("POST", routes::SETUP, setup_env(&a)).await);
     assert_eq!(vault["workspace"], WS);
+    assert_eq!(vault["files"][0]["updatedBy"], json!({ "kind": "user", "projectName": "a" }));
     let copy = list(&vault["clones"]).iter().find(|clone| clone["projectPath"] == b).expect("b's copy")["files"][0].clone();
     assert_eq!(copy["state"], "modified");
 

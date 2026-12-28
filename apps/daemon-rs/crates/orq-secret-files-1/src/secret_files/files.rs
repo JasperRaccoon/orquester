@@ -62,14 +62,6 @@ pub enum CloneFileRead {
     Refused { refusal: CloneFileRefusal },
 }
 
-/// The constructor argument of [`CloneFileError`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CloneFileErrorDetail {
-    pub refusal: Option<CloneFileRefusal>,
-    pub parent_missing: bool,
-    pub exists: bool,
-}
-
 /// What [`write_clone_file`] throws when it won't write: `refusal` for the [`read_clone_file`] refusals, `parent_missing` when
 /// the parent directory doesn't exist (it never creates directories). The message never quotes content.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,21 +73,17 @@ pub struct CloneFileError {
     pub exists: bool,
 }
 impl CloneFileError {
-    pub fn new(message: impl Into<String>, detail: CloneFileErrorDetail) -> Self {
-        let CloneFileErrorDetail { refusal, parent_missing, exists } = detail;
-        Self { message: message.into(), refusal, parent_missing, exists }
-    }
     /// `new CloneFileError(message, { refusal })`.
     pub fn refused(message: impl Into<String>, refusal: CloneFileRefusal) -> Self {
-        Self::new(message, CloneFileErrorDetail { refusal: Some(refusal), ..Default::default() })
+        Self { message: message.into(), refusal: Some(refusal), parent_missing: false, exists: false }
     }
     /// `new CloneFileError(message, { parentMissing: true })`.
     pub fn parent_missing(message: impl Into<String>) -> Self {
-        Self::new(message, CloneFileErrorDetail { parent_missing: true, ..Default::default() })
+        Self { message: message.into(), refusal: None, parent_missing: true, exists: false }
     }
     /// `new CloneFileError(message, { exists: true })`.
     pub fn exists(message: impl Into<String>) -> Self {
-        Self::new(message, CloneFileErrorDetail { exists: true, ..Default::default() })
+        Self { message: message.into(), refusal: None, parent_missing: false, exists: true }
     }
 }
 impl ErrorClass for CloneFileError {
@@ -142,7 +130,9 @@ const READ_ATTEMPTS: usize = 3;
 
 enum Inspected {
     File { abs: String, parent_abs: String, root_real: String, stats: Stats },
-    Missing { parent_exists: bool, abs: String, parent_abs: String, root_real: String },
+    /// No file, and no directory for it.
+    NoParent,
+    Missing { abs: String, parent_abs: String, root_real: String },
     Refused(CloneFileRefusal),
 }
 
@@ -186,20 +176,12 @@ async fn inspect(clone_root: &str, rel_path: &str) -> rt::Result<Inspected> {
         Ok(real) => real,
         Err(error) => {
             return Ok(match classify_path_error(error)? {
-                PathProblem::Missing => {
-                    Inspected::Missing { parent_exists: false, abs: String::new(), parent_abs: String::new(), root_real: String::new() }
-                }
+                PathProblem::Missing => Inspected::NoParent,
                 PathProblem::Refused(refusal) => Inspected::Refused(refusal),
             });
         }
     };
     let (name, parents) = segments.split_last().map_or(("", &[][..]), |(name, parents)| (*name, parents));
-    let no_parent = |parent_abs: String| Inspected::Missing {
-        parent_exists: false,
-        abs: path::join(&[&root_real, rel_path]),
-        parent_abs,
-        root_real: root_real.clone(),
-    };
     let mut parent_abs = root_real.clone();
     for segment in parents {
         let next = path::join(&[&parent_abs, segment]);
@@ -207,7 +189,7 @@ async fn inspect(clone_root: &str, rel_path: &str) -> rt::Result<Inspected> {
             Ok(stats) => stats,
             Err(error) => {
                 return Ok(match classify_path_error(error)? {
-                    PathProblem::Missing => no_parent(next),
+                    PathProblem::Missing => Inspected::NoParent,
                     PathProblem::Refused(refusal) => Inspected::Refused(refusal),
                 });
             }
@@ -217,7 +199,7 @@ async fn inspect(clone_root: &str, rel_path: &str) -> rt::Result<Inspected> {
         }
         // A parent that is a regular file (or anything else) can't hold the file.
         if !stats.is_directory() {
-            return Ok(no_parent(next));
+            return Ok(Inspected::NoParent);
         }
         match fs::lstat(&path::join(&[&next, ".git"])).await {
             Ok(_) => return Ok(Inspected::Refused(CloneFileRefusal::Outside)),
@@ -234,7 +216,7 @@ async fn inspect(clone_root: &str, rel_path: &str) -> rt::Result<Inspected> {
         Ok(stats) => stats,
         Err(error) => {
             return Ok(match classify_path_error(error)? {
-                PathProblem::Missing => Inspected::Missing { parent_exists: true, abs, parent_abs, root_real },
+                PathProblem::Missing => Inspected::Missing { abs, parent_abs, root_real },
                 PathProblem::Refused(refusal) => Inspected::Refused(refusal),
             });
         }
@@ -250,7 +232,7 @@ async fn inspect(clone_root: &str, rel_path: &str) -> rt::Result<Inspected> {
         Err(error) => {
             return Ok(match classify_path_error(error)? {
                 // Vanished between lstat and realpath: report what is there now.
-                PathProblem::Missing => Inspected::Missing { parent_exists: true, abs, parent_abs, root_real },
+                PathProblem::Missing => Inspected::Missing { abs, parent_abs, root_real },
                 PathProblem::Refused(refusal) => Inspected::Refused(refusal),
             });
         }
@@ -275,7 +257,8 @@ async fn inspect(clone_root: &str, rel_path: &str) -> rt::Result<Inspected> {
 pub async fn read_clone_file(clone_root: &str, rel_path: &str) -> rt::Result<CloneFileRead> {
     for _ in 0..READ_ATTEMPTS {
         let (abs, stats) = match inspect(clone_root, rel_path).await? {
-            Inspected::Missing { parent_exists, .. } => return Ok(CloneFileRead::Missing { parent_exists }),
+            Inspected::NoParent => return Ok(CloneFileRead::Missing { parent_exists: false }),
+            Inspected::Missing { .. } => return Ok(CloneFileRead::Missing { parent_exists: true }),
             Inspected::Refused(refusal) => return Ok(CloneFileRead::Refused { refusal }),
             Inspected::File { abs, stats, .. } => (abs, stats),
         };
@@ -365,8 +348,8 @@ pub async fn write_clone_file(clone_root: &str, rel_path: &str, content: &[u8], 
     }
     let (abs, parent_abs, root_real, is_file) = match inspect(clone_root, rel_path).await? {
         Inspected::Refused(refusal) => return Err(refused(refusal).into()),
-        Inspected::Missing { parent_exists: false, .. } => return Err(CloneFileError::parent_missing(PARENT_MISSING_MESSAGE).into()),
-        Inspected::Missing { abs, parent_abs, root_real, .. } => (abs, parent_abs, root_real, false),
+        Inspected::NoParent => return Err(CloneFileError::parent_missing(PARENT_MISSING_MESSAGE).into()),
+        Inspected::Missing { abs, parent_abs, root_real } => (abs, parent_abs, root_real, false),
         Inspected::File { abs, parent_abs, root_real, .. } => (abs, parent_abs, root_real, true),
     };
     // The clone root itself (its realpath) must sit inside the workspaces root.

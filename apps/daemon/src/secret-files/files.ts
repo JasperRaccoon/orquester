@@ -85,7 +85,8 @@ const READ_ATTEMPTS = 3;
 
 type Inspected =
   | { kind: "file"; abs: string; parentAbs: string; rootReal: string; stats: Stats }
-  | { kind: "missing"; parentExists: boolean; abs: string; parentAbs: string; rootReal: string }
+  | { kind: "missing"; parentExists: false }
+  | { kind: "missing"; parentExists: true; abs: string; parentAbs: string; rootReal: string }
   | { kind: "refused"; refusal: CloneFileRefusal };
 
 function errorCode(error: unknown): string | undefined {
@@ -132,7 +133,7 @@ async function inspect(cloneRoot: string, relPath: string): Promise<Inspected> {
     rootReal = await realpath(cloneRoot);
   } catch (error) {
     const result = classifyPathError(error);
-    if (result === "missing") return { kind: "missing", parentExists: false, abs: "", parentAbs: "", rootReal: "" };
+    if (result === "missing") return { kind: "missing", parentExists: false };
     return { kind: "refused", refusal: result };
   }
   let parentAbs = rootReal;
@@ -143,16 +144,12 @@ async function inspect(cloneRoot: string, relPath: string): Promise<Inspected> {
       stats = await lstat(next);
     } catch (error) {
       const result = classifyPathError(error);
-      if (result === "missing") {
-        return { kind: "missing", parentExists: false, abs: join(rootReal, ...segments), parentAbs: next, rootReal };
-      }
+      if (result === "missing") return { kind: "missing", parentExists: false };
       return { kind: "refused", refusal: result };
     }
     if (stats.isSymbolicLink()) return { kind: "refused", refusal: "symlink" };
     // A parent that is a regular file (or anything else) can't hold the file.
-    if (!stats.isDirectory()) {
-      return { kind: "missing", parentExists: false, abs: join(rootReal, ...segments), parentAbs: next, rootReal };
-    }
+    if (!stats.isDirectory()) return { kind: "missing", parentExists: false };
     try {
       await lstat(join(next, ".git"));
       return { kind: "refused", refusal: "outside" };

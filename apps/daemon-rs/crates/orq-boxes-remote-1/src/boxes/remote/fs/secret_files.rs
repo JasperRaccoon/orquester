@@ -45,7 +45,9 @@ const READ_ATTEMPTS: usize = 3;
 
 enum Inspected {
     File { abs: String, parent_abs: String, root_real: String, stats: ProjectFsStat },
-    Missing { parent_exists: bool, abs: String, parent_abs: String, root_real: String },
+    /// No file, and no directory for it.
+    NoParent,
+    Missing { abs: String, parent_abs: String, root_real: String },
     Refused(CloneFileRefusal),
 }
 
@@ -96,9 +98,7 @@ async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<
         Ok(real) => real,
         Err(error) => {
             return Ok(match classify_path_error(error)? {
-                PathProblem::Missing => {
-                    Inspected::Missing { parent_exists: false, abs: String::new(), parent_abs: String::new(), root_real: String::new() }
-                }
+                PathProblem::Missing => Inspected::NoParent,
                 PathProblem::Refused(refusal) => Inspected::Refused(refusal),
             });
         }
@@ -114,10 +114,7 @@ async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<
         match stats.map(|stats| stats.kind) {
             Some(ProjectFsEntryKind::Symlink) => return Ok(Inspected::Refused(CloneFileRefusal::Symlink)),
             Some(ProjectFsEntryKind::Dir) => {}
-            _ => {
-                let abs = posix::join(&[&root_real, rel_path]);
-                return Ok(Inspected::Missing { parent_exists: false, abs, parent_abs: next, root_real });
-            }
+            _ => return Ok(Inspected::NoParent),
         }
         // Another repository's ground (a nested repo, submodule or linked worktree).
         match lstat(fs, &posix::join(&[&next, ".git"])).await? {
@@ -130,7 +127,7 @@ async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<
     let abs = posix::join(&[&parent_abs, name]);
     let stats = match lstat(fs, &abs).await? {
         Ok(Some(stats)) => stats,
-        Ok(None) => return Ok(Inspected::Missing { parent_exists: true, abs, parent_abs, root_real }),
+        Ok(None) => return Ok(Inspected::Missing { abs, parent_abs, root_real }),
         Err(refusal) => return Ok(Inspected::Refused(refusal)),
     };
     if stats.kind == ProjectFsEntryKind::Symlink {
@@ -143,7 +140,7 @@ async fn inspect(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<
         Ok(real) => real,
         Err(error) => {
             return Ok(match classify_path_error(error)? {
-                PathProblem::Missing => Inspected::Missing { parent_exists: true, abs, parent_abs, root_real },
+                PathProblem::Missing => Inspected::Missing { abs, parent_abs, root_real },
                 PathProblem::Refused(refusal) => Inspected::Refused(refusal),
             });
         }
@@ -171,7 +168,8 @@ fn same_file(now: Option<&ProjectFsStat>, expected: &ProjectFsStat) -> bool {
 pub async fn read_box_clone_file(fs: &BoxProjectFs, clone_root: &str, rel_path: &str) -> Result<CloneFileRead> {
     for _ in 0..READ_ATTEMPTS {
         let (abs, stats) = match inspect(fs, clone_root, rel_path).await? {
-            Inspected::Missing { parent_exists, .. } => return Ok(CloneFileRead::Missing { parent_exists }),
+            Inspected::NoParent => return Ok(CloneFileRead::Missing { parent_exists: false }),
+            Inspected::Missing { .. } => return Ok(CloneFileRead::Missing { parent_exists: true }),
             Inspected::Refused(refusal) => return Ok(CloneFileRead::Refused { refusal }),
             Inspected::File { abs, stats, .. } => (abs, stats),
         };
@@ -223,8 +221,8 @@ pub async fn write_box_clone_file(
     }
     let (is_file, abs, parent_abs, root_real) = match inspect(fs, clone_root, rel_path).await? {
         Inspected::Refused(refusal) => return Err(refused(refusal)),
-        Inspected::Missing { parent_exists: false, .. } => return Err(parent_missing()),
-        Inspected::Missing { abs, parent_abs, root_real, .. } => (false, abs, parent_abs, root_real),
+        Inspected::NoParent => return Err(parent_missing()),
+        Inspected::Missing { abs, parent_abs, root_real } => (false, abs, parent_abs, root_real),
         Inspected::File { abs, parent_abs, root_real, .. } => (true, abs, parent_abs, root_real),
     };
     if let Some(contained_in) = &options.contained_in {

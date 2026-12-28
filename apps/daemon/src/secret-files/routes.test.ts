@@ -61,6 +61,7 @@ test("setup, read, push, reset, compare and delete answer the contract's shapes"
   assert.equal(setup.statusCode, 200, setup.body);
   const vault = (setup.json() as SecretVaultResponse).vault;
   assert.equal(vault.workspace, WS);
+  assert.deepEqual(vault.files[0]?.updatedBy, { kind: "user", projectName: "a" });
   assert.equal(vault.clones.find((clone) => clone.projectPath === b)?.files[0]?.state, "modified");
 
   const list = (await inject({ method: "GET", url: secretFilesRoutes.list })).json() as SecretVaultsResponse;
@@ -172,7 +173,6 @@ test("plugin off: mutations 409 SECRET_FILES_DISABLED, reads 200; an unreadable 
   h.store.writable = true;
 
   // A failure the service doesn't know: a fixed message, and only its kind is logged.
-  const failing = h.projects.splice(0);
   const broken = await makeHarness({
     overrides: {
       listProjects: async () => {
@@ -188,7 +188,6 @@ test("plugin off: mutations 409 SECRET_FILES_DISABLED, reads 200; an unreadable 
   const response = await app.inject({ method: "GET", url: `${secretFilesRoutes.candidates}${vaultQuery}` });
   refused(response, 500, "SECRET_FILES_ERROR");
   assert.doesNotMatch(response.body + JSON.stringify(brokenLogs) + JSON.stringify(logs), /SUPERSECRET/);
-  h.projects.push(...failing);
 });
 
 test("the daemon serves the routes on both transports with one service; the remote one requires the bearer", async (t) => {

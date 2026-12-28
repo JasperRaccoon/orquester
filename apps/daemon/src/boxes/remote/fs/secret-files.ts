@@ -55,7 +55,8 @@ const READ_ATTEMPTS = 3;
 
 type Inspected =
   | { kind: "file"; abs: string; parentAbs: string; rootReal: string; stats: ProjectFsStat }
-  | { kind: "missing"; parentExists: boolean; abs: string; parentAbs: string; rootReal: string }
+  | { kind: "missing"; parentExists: false }
+  | { kind: "missing"; parentExists: true; abs: string; parentAbs: string; rootReal: string }
   | { kind: "refused"; refusal: CloneFileRefusal };
 
 /** As `files.ts`: an fs error met while resolving a path, as a result; anything else rethrows. */
@@ -86,7 +87,7 @@ async function inspect(fs: BoxProjectFs, cloneRoot: string, relPath: string): Pr
     rootReal = await fs.realpath(cloneRoot);
   } catch (error) {
     const result = classifyPathError(error);
-    if (result === "missing") return { kind: "missing", parentExists: false, abs: "", parentAbs: "", rootReal: "" };
+    if (result === "missing") return { kind: "missing", parentExists: false };
     return { kind: "refused", refusal: result };
   }
   let parentAbs = rootReal;
@@ -101,11 +102,11 @@ async function inspect(fs: BoxProjectFs, cloneRoot: string, relPath: string): Pr
       stats = null;
     }
     if (stats === null) {
-      return { kind: "missing", parentExists: false, abs: posix.join(rootReal, ...segments), parentAbs: next, rootReal };
+      return { kind: "missing", parentExists: false };
     }
     if (stats.kind === "symlink") return { kind: "refused", refusal: "symlink" };
     if (stats.kind !== "dir") {
-      return { kind: "missing", parentExists: false, abs: posix.join(rootReal, ...segments), parentAbs: next, rootReal };
+      return { kind: "missing", parentExists: false };
     }
     // Another repository's ground (a nested repo, submodule or linked worktree).
     try {
