@@ -26,6 +26,7 @@ import {
 import type { AgentChatThreadState, ThreadStore } from "./store";
 import type { AgentChatStreamHandlers, AgentChatStreamOptions, AgentChatTransport } from "./transport";
 import { agentFleetLog } from "./testing/agent-fleet";
+import { activity, historyPage } from "./test-helpers";
 
 type Page = ReturnType<typeof isolatedPage>;
 type Destroyable = ThreadStore & { destroy?: () => void };
@@ -42,6 +43,9 @@ const settle = async (): Promise<void> => {
   for (let round = 0; round < 3; round += 1) await new Promise((resolve) => setImmediate(resolve));
 };
 
+/** The most history rows the store keeps before it drops them for fresh bounds. */
+const HISTORY_ROW_CAP = 20_000;
+
 type Answer = "deliver" | "route-miss" | "stream-gone" | "hold";
 
 /** A host over a real fold: snapshots, replays, the frame on the stream it names. */
@@ -53,11 +57,15 @@ function fakeHost() {
   const reads: Array<{ agentRows?: string }> = [];
   let answer: Answer = "deliver";
   let held: Array<() => void> = [];
+  const wholeThread = () => ({
+    ...toThreadSnapshot(fold),
+    history: { indexed: true, hasOlder: true, beforeCursor: "below-window", oldestRetainedOrdinal: 1, totalTurns: 1 }
+  });
   const current = () => streams.at(-1)!;
   const deliver = (body: AgentRowsRequest): void => {
     const open = streams.find((stream) => stream.id === body.streamId && !stream.closed);
     if (open === undefined) return;
-    open.handlers.onFrames?.([agentRowsFrameOf({ items: fold.items, roster: fold.roster, seq: fold.seq, agentIds: body.agentIds })]);
+    open.handlers.onFrames([agentRowsFrameOf({ items: fold.items, roster: fold.roster, seq: fold.seq, agentIds: body.agentIds })]);
   };
   const transport = {
     stream(_sessionId, streamOptions, handlers) {
@@ -66,7 +74,6 @@ function fakeHost() {
       return {
         lastSeq: streamOptions.after ?? 0,
         hostInstanceId: streamOptions.hostInstanceId ?? null,
-        resetCursor() {},
         retry() {},
         close() {
           entry.closed = true;
@@ -78,8 +85,19 @@ function fakeHost() {
     },
     async read(_sessionId, readOptions) {
       reads.push({ ...(readOptions?.agentRows !== undefined ? { agentRows: readOptions.agentRows } : {}) });
-      const thread = toThreadSnapshot(fold);
+      // Answered with the thread as it stands once the request has arrived.
+      await new Promise((resolve) => setImmediate(resolve));
+      const thread = wholeThread();
       return { kind: "snapshot", thread: readOptions?.agentRows === "on-demand" ? omitOnDemandAgentRows(thread) : thread };
+    },
+    async readHistory() {
+      return historyPage({
+        items: Array.from({ length: HISTORY_ROW_CAP }, (_, index) =>
+          activity("tool.completed", {}, { id: `older-${index}`, createdAt: "2026-03-01T00:00:00.000Z" })
+        ),
+        page: { beforeCursor: null },
+        seq: fold.seq
+      });
     },
     async requestAgentRows(_sessionId, body) {
       posts.push(body);
@@ -134,7 +152,7 @@ function fakeHost() {
           frames.push({ kind: "event", seq: event.seq, event });
         }
       } else {
-        const thread = toThreadSnapshot(fold);
+        const thread = wholeThread();
         frames.push({ kind: "snapshot", thread: optedIn ? omitOnDemandAgentRows(thread) : thread });
       }
       frames.push({
@@ -143,7 +161,22 @@ function fakeHost() {
         ...(stream.id !== null ? { streamId: stream.id } : {})
       } as AgentChatStreamFrame);
       stream.handlers.onOpen?.();
-      stream.handlers.onFrames?.(frames);
+      stream.handlers.onFrames(frames);
+    },
+    /**
+     * Older history fills its cap, then the parent works on until the window
+     * evicts a row: the store drops the history and reads fresh bounds beside
+     * the stream. Returns right after the event that made it ask.
+     */
+    async outgrowHistory(state: () => AgentChatThreadState) {
+      await state().actions.loadOlderHistory();
+      assert.equal(state().slice.history.pages.length, 1);
+      while (state().slice.history.pages.length > 0) {
+        const seq = log.at(-1)!.seq + 1;
+        this.live(this.nextEvent("thread.activity-appended", {
+          activity: activity("tool.completed", {}, { id: `busy-${seq}`, createdAt: "2026-04-02T00:00:00.000Z" })
+        }));
+      }
     },
     /** The newest stream's connection drops: the reader says so before it reconnects. */
     drop() {
@@ -153,7 +186,7 @@ function fakeHost() {
     live(event: DomainEvent, quiet = false) {
       log.push(event);
       fold = applyDomainEvent(fold, event);
-      if (!quiet) current().handlers.onFrames?.([{ kind: "event", seq: event.seq, event }]);
+      if (!quiet) current().handlers.onFrames([{ kind: "event", seq: event.seq, event }]);
     },
     nextEvent(type: DomainEvent["type"], payload: unknown): DomainEvent {
       const seq = log.at(-1)!.seq + 1;
@@ -178,7 +211,7 @@ function open(host: ReturnType<typeof fakeHost>) {
 }
 
 describe("on-demand agent rows — the store", () => {
-  it("opts in on its stream and its reads, preserving parent messages and pending requests", async () => {
+  it("opts in on its stream, preserving parent messages and pending requests", async () => {
     const lazyHost = fakeHost();
     const lazy = open(lazyHost);
     await settle();
@@ -188,8 +221,6 @@ describe("on-demand agent rows — the store", () => {
     assert.deepEqual(lazy.state().slice.omittedAgentIds, ["a1", "a2", "a3", "a4", "a6", "n1"]);
     assert.deepEqual(lazy.state().rows.flatMap((row) => row.kind === "message" ? [row.message.id] : []), ["u1", "p-say", "p-say-2"]);
     assert.deepEqual(lazy.state().slice.pending.approvals.map((request) => request.requestId), ["r-a6"]);
-    await lazy.state().actions.refresh();
-    assert.deepEqual(lazyHost.reads, [{ agentRows: "on-demand" }]);
     lazy.store.destroy?.();
   });
 
@@ -371,14 +402,16 @@ describe("on-demand agent rows — the store", () => {
     const release = state().actions.wantAgentRows!("a1");
     await settle();
     assert.equal(host.posts.length, 1);
-    // The frame is built; the host moves on before the stream carries the next event, and a
-    // refresh read beside the stream lands newer than the frame.
+    await host.outgrowHistory(state);
+    assert.deepEqual(host.reads, [{ agentRows: "on-demand" }]);
+    // The frame is built; the host moves on before the stream carries the next event, and the
+    // read beside the stream lands newer than the frame.
     const stale = agentRowsFrameOf({ items: host.fold.items, roster: host.fold.roster, seq: host.fold.seq, agentIds: ["a1"] });
     host.live(host.nextEvent("thread.message-sent", { messageId: "p-late", role: "assistant", text: "late", streaming: false, turnId: "t1" }), true);
-    await state().actions.refresh();
+    await settle();
     assert.equal(state().slice.seq, host.fold.seq);
     host.answer("deliver");
-    host.streams.at(-1)!.handlers.onFrames?.([stale]);
+    host.streams.at(-1)!.handlers.onFrames([stale]);
     await settle();
     assert.equal(host.posts.length, 2, "asked again");
     assert.equal(state().slice.omittedAgentIds?.includes("a1"), false);
@@ -402,7 +435,7 @@ describe("on-demand agent rows — the store after a host restart", () => {
     // The host restarts under the stream: its marker names a new instance (and a stream id).
     const first = host.streams[0]!;
     const release = state().actions.wantAgentRows!("a1");
-    first.handlers.onFrames?.([
+    first.handlers.onFrames([
       { kind: "synchronized", hostInstanceId: "host-2", streamId: "stream-dead" } as AgentChatStreamFrame
     ]);
     await settle();

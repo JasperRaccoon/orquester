@@ -18,7 +18,6 @@ import type {
   PendingApproval,
   PendingUserInput,
   ProviderRequestKind,
-  ProviderSnapshot,
   RuntimeMode,
   RuntimeSubagent,
   SecretRequestRecord,
@@ -379,14 +378,6 @@ export interface WorkLogEntry {
   streamedOutput?: boolean;
   /** Grouping key for subagent lifecycle rows — one row per agent. */
   taskId?: string;
-  /**
-   * The tool call this row happened *inside* — a hook run or a CLI-side denial
-   * belongs under the call that triggered it, not beside it. Promotes it
-   * out of the payload precisely so the presentation layer can read it without
-   * decoding.
-   */
-  parentToolUseId?: string;
-  agentRole?: string;
   /** Present on an answered-question row; the expansion shows the full history. */
   questionAnswer?: {
     requestId: string;
@@ -437,7 +428,6 @@ export interface WorkLogEntry {
   accountSwitch?: {
     /** Empty string is the system identity, as everywhere else. */
     accountId: string;
-    previousAccountId?: string;
   };
   /**
    * Present on an Agent Profile switch marker (`session.profile-changed`).
@@ -445,7 +435,6 @@ export interface WorkLogEntry {
    */
   profileSwitch?: {
     profileId: string | null;
-    previousProfileId?: string | null;
   };
   /**
    * Present on the delegate stop cascade's marker (`STOP_CASCADED_ACTIVITY_KIND`): this chat was
@@ -504,26 +493,16 @@ export interface WorkLogEntry {
   };
 }
 
-/**
- * The three states a compaction marker comes in. Declared in
- * `@orquester/api/agent-chat` (`compaction.ts`) with the rule that classifies
- * a row, which the host's thread index and the MCP share; re-exported here.
- */
-export type { CompactionMarkerState };
-
 // ---------------------------------------------------------------------------
-// The twelve projected row kinds
+// The projected row kinds
 // ---------------------------------------------------------------------------
 
 export type ToolGroupSummaryKind = "read" | "edit" | "command" | "search" | "other";
 
 /**
- * The twelve row kinds the timeline projects, T3's set verbatim
- * (`apps/web/src/components/chat/MessagesTimeline.logic.ts:329-442`), with
- * `worktree-setup` dropped (per-thread worktrees are a non-goal) and
- * `turn-diff` added for the changed-files card — and, with agent
- * goals, `goal-marker` for a goal's landmarks, and with agent
- * visuals, `visual` for a published page.
+ * The row kinds the timeline projects, based on T3's set
+ * (`apps/web/src/components/chat/MessagesTimeline.logic.ts`); each arm says when it
+ * applies. T3's `worktree-setup` is left out: per-thread worktrees are a non-goal.
  */
 export type AgentChatTimelineRow =
   | {
@@ -576,7 +555,6 @@ export type AgentChatTimelineRow =
       createdAt: string;
       turnId: string | null;
       groupId: string;
-      hiddenCount: number;
       expanded: boolean;
       summary: string;
       summaryKind: ToolGroupSummaryKind;
@@ -712,7 +690,6 @@ export type AgentChatTimelineRow =
       id: string;
       createdAt: string;
       message: ThreadMessageItem;
-      durationStart: string;
       showAssistantMeta: boolean;
       /** Offered only where `supportsConversationRollback`. */
       revertTurnCount?: number;
@@ -831,8 +808,6 @@ export interface AgentChatActions {
      */
     compactFirst?: boolean;
   }): Promise<void>;
-  /** `/turn` against a live turn. Same route; named apart for call-site clarity. */
-  steer(input: { text: string; attachments?: AttachmentRef[] }): Promise<void>;
   /**
    * The whole markdown of a proposal Implement is about to send: as is
    * when intact, read back through `GET …/items/:itemId` when the wire cut it
@@ -903,7 +878,6 @@ export interface AgentChatActions {
    * idle gate and refusals as {@link setAccount}.
    */
   setProfile(input: { profileId: string | null }): Promise<void>;
-  stopSession(): Promise<void>;
   /** The existing `POST /api/sessions/:id/upload`; returns the attachment reference. */
   uploadAttachment(
     file: File | Blob,
@@ -954,8 +928,6 @@ export interface AgentChatActions {
    * debounce would let a reload resurrect a message that was already sent.
    */
   saveDraft(draft: ComposerDraft): void;
-  /** Re-read the thread (a host instance change, or a user retry). */
-  refresh(): Promise<void>;
   /**
    * `GET …/history`: the next page of turns OLDER than what the thread holds,
    * prepended above everything loaded. Asks by the
@@ -1070,10 +1042,3 @@ export interface AgentChatStatusView {
    */
   isCompacting: boolean;
 }
-
-export type UseAgentChatThread = (sessionId: string) => AgentChatThreadView;
-export type UseAgentChatRoster = (sessionId: string) => AgentChatRosterView;
-export type UseAgentChatPending = (sessionId: string) => AgentChatPendingView;
-export type UseAgentChatStatus = (sessionId: string) => AgentChatStatusView;
-/** `refId` is the registry id; the hook maps it to its adapter's snapshot. */
-export type UseProviderSnapshot = (refId: string) => ProviderSnapshot | null;

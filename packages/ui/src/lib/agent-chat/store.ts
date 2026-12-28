@@ -37,8 +37,6 @@ import {
   type AgentChatCommandName,
   type ApprovalDecision,
   type DomainEvent,
-  type AttachmentRef,
-  type ComposerContextRecord,
   type InteractionMode,
   type ModelSelection,
   type RuntimeMode,
@@ -104,7 +102,6 @@ import {
   latestTurnSettled,
   needsResync,
   patchSlice,
-  withConnection,
   type AgentChatReducerState
 } from "./reducer.logic";
 import {
@@ -163,6 +160,8 @@ import {
   beginComposerSend,
   beginQueuedSend,
   isQueuedSendInFlight,
+  queuedSendStops,
+  stopQueuedSends,
   subscribeQueuedSends
 } from "../../components/agent-chat/composer/composer-sends";
 import type { FailedSendRestore } from "../../components/agent-chat/composer/composer-submission";
@@ -224,7 +223,7 @@ const DEFAULT_SCROLL_POSITION: RememberedTimelinePosition = {
 export interface AgentChatThreadState {
   /** What the hooks read. */
   slice: AgentChatThreadSlice;
-  /** The three memoised projection layers, kept so each can take its fast path. */
+  /** The timeline's rows: loaded history merged above the window's own. */
   rows: AgentChatTimelineRow[];
   /**
    * The provider is rewriting the conversation right now. Derived
@@ -238,8 +237,6 @@ export interface AgentChatThreadState {
    * host's snapshot said older history lies beyond it, or this client's fold
    * has evicted rows since. What lets a drill-in say an agent's rows have LEFT
    * the window rather than that it never had any.
-   *
-   * *Added with the drill-in fixes (2026-09-27).*
    */
   retentionDropped: boolean;
   activePlan: ActivePlanState | null;
@@ -334,9 +331,8 @@ const retention = new ThreadRetentionCache<RetainedThreadState>();
  *
  * A retained **synchronized** connection stays synchronized: the cursor resume
  * that follows only replays what the thread missed, so downgrading here would
- * flash "Connecting…" over a timeline that is already on screen and correct —
- * which is exactly the regression the 15-minute dispose grace was papering
- * over. Anything else falls back to `idle`, from which the stream's own
+ * flash "Connecting…" over a timeline that is already on screen and correct.
+ * Anything else falls back to `idle`, from which the stream's own
  * `onOpen` takes it to `connecting` as on a cold start.
  *
  * The error banner is cleared with it: it described a command posted by a
@@ -544,6 +540,16 @@ function deriveBackgroundLiveness(
     return "working";
   }
   return liveBackground > 0 ? "monitoring" : null;
+}
+
+/** The state with this queue, in both places it is kept: the one the store drives and the one the slice shows. */
+function withQueue(
+  state: InternalState,
+  queue: QueueState,
+  patch: Partial<AgentChatThreadSlice> = {}
+): InternalState {
+  const reducer = patchSlice(state.reducer, { queue: [...queue.messages], ...patch });
+  return { ...state, queue, reducer, slice: reducer.slice };
 }
 
 function project(state: InternalState): InternalState {
@@ -900,7 +906,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       name: TName,
       body: Omit<AgentChatCommandBodies[TName], "commandId">,
       commandId = newId(),
-      options: { quiet?: (error: unknown) => boolean } = {}
+      options: { quiet?: (error: unknown) => boolean; abandoned?: () => boolean } = {}
     ): Promise<void> => {
       const payload = { ...body, commandId } as AgentChatCommandBodies[TName];
       await withCommandRetries(
@@ -949,8 +955,11 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         attemptTimeoutMs?: number;
         /** A failure the caller handles itself: no banner for it. */
         quiet?: (error: unknown) => boolean;
+        /** True once a further attempt must not go out: the last failure is thrown instead. */
+        abandoned?: () => boolean;
       } = {}
     ): Promise<void> => {
+      const abandoned = options.abandoned ?? (() => false);
       for (let attempt = 0; ; attempt += 1) {
         try {
           await attemptCommand(run, options.attemptTimeoutMs);
@@ -959,19 +968,19 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           // An in-flight command whose response was lost is retried with
           // the SAME `commandId`, which the receipt makes free. That covers a
           // 503 `HOST_UNAVAILABLE`, an attempt that timed out, and any
-          // transport-level throw — including one from a custom
-          // `Transporter.agentChat()` that does not wrap its failures. Only a
-          // decoded, non-retryable error envelope stops here — and a torn-down
-          // generation, for every command but a turn or an answer.
+          // transport-level throw. Only a decoded, non-retryable error envelope
+          // stops here — and a torn-down generation, for every command but a
+          // turn or an answer.
           const retryable =
             error instanceof AgentChatCommandError ? error.retryable : true;
           if (
             retryable &&
             attempt < maxRetries &&
-            (!closed || options.outlivesGeneration === true)
+            (!closed || options.outlivesGeneration === true) &&
+            !abandoned()
           ) {
             await delay(Math.min(4_000, 250 * 2 ** attempt));
-            continue;
+            if (!abandoned()) continue;
           }
           const message = errorMessage(error);
           // A banner the user already closed for this thread stays closed.
@@ -1022,12 +1031,9 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     /**
      * The **session** phase the queue's due-check reads — not the stream's.
      *
-     * `"connecting"` is T3's gap between a send and the provider picking it up,
-     * so it is `starting`, or a thread with no session yet. Keying it on the
-     * stream connection instead was what made the queue undeliverable: every
-     * `snapshot` frame sets `connection: "connecting"` on the way to
-     * `synchronized`, so a boundary arriving as a snapshot always reported
-     * "connecting" and nothing was ever due.
+     * `"connecting"` is `starting` or no session yet. Never the stream
+     * connection: every `snapshot` frame sets that to "connecting", so nothing
+     * would ever be due.
      *
      * *T3: `apps/web/src/session-logic.ts:1747-1760` (`derivePhase`).*
      */
@@ -1133,8 +1139,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           reason === undefined || dismissedErrorBanners.has(`${sessionId}\u0000${reason}`)
             ? {}
             : { errorBanner: reason };
-        const reducer = patchSlice(state.reducer, { queue: [...queue.messages], ...banner });
-        return { ...state, queue, reducer, slice: reducer.slice };
+        return withQueue(state, queue, banner);
       });
     };
     // Reachable by the thread's other generations: a queued send that fails
@@ -1237,7 +1242,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
      * on; failed, it is held at the front FIRST (behind the messages `behind`
      * names) and only then is the queue let go, so the next message never
      * slips ahead of it. `describe` words the failure — a re-post after a
-     * reload says so.
+     * reload says so. After a Stop it is not posted again: failed, it goes back
+     * to the composer like the rest of the queue.
      */
     const postQueued = async (
       message: OutboxQueuedMessage,
@@ -1245,6 +1251,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       describe: (reason: string) => string = (reason) => reason
     ): Promise<void> => {
       const settleQueued = beginQueuedSend(sessionId);
+      const stops = queuedSendStops(sessionId);
+      const stopped = (): boolean => queuedSendStops(sessionId) !== stops;
       try {
         await command(
           "turn",
@@ -1255,10 +1263,15 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
             interactionMode: message.interactionMode
           },
           message.commandId,
-          { quiet: (error) => !closed && isFenceRefusal(error) }
+          { quiet: (error) => stopped() || (!closed && isFenceRefusal(error)), abandoned: stopped }
         );
         removeOutboxEntry(message.commandId);
       } catch (error) {
+        if (stopped()) {
+          appendToDraft(message);
+          removeOutboxEntry(message.commandId);
+          return;
+        }
         if (!closed && isFenceRefusal(error)) {
           // A busy account switch's fence: refused for
           // the moment, never landed. Back at the front, not held and with no
@@ -1274,8 +1287,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
               queuedAfterToolActivityId: latestCompletedToolActivityId(state.timeline.activities)
             };
             const queue = requeueAtFront(state.queue, requeued, behind);
-            const reducer = patchSlice(state.reducer, { queue: [...queue.messages] });
-            return { ...state, queue, reducer, slice: reducer.slice };
+            return withQueue(state, queue);
           });
         } else {
           holdFailedQueued(message, describe(errorMessage(error)), behind);
@@ -1296,7 +1308,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
      * A queued one the host refuses is held right behind the last message the
      * run has held so far (`placed`: the stale ones held when the thread took
      * the leftovers over, then each failure), in post order, ahead of the
-     * rest. One step going wrong never strands the others: each runs on its
+     * rest; after a Stop, the queued ones not posted yet go back to the
+     * composer instead. One step going wrong never strands the others: each runs on its
      * own, and every "Sending" the run opened is settled when it ends.
      */
     const replayInOrder = async (
@@ -1304,6 +1317,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       placed: Set<string>
     ): Promise<void> => {
       const settleQueue = beginQueuedSend(sessionId);
+      const stops = queuedSendStops(sessionId);
       const sending = new Map<OutboxSend, () => void>();
       for (const entry of ordered) {
         if (entry.kind === "send") sending.set(entry, beginComposerSend(sessionId));
@@ -1313,6 +1327,11 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           try {
             if (entry.kind === "send") {
               await replaySend(entry, sending.get(entry)!);
+              continue;
+            }
+            if (queuedSendStops(sessionId) !== stops) {
+              appendToDraft(entry.message);
+              removeOutboxEntry(entry.message.commandId);
               continue;
             }
             const failed = await postQueued(entry.message, placed, repostFailedNotice).then(
@@ -1398,12 +1417,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           : {};
       if (held.length > 0 || waiting.length > 0) {
         update((state) => {
-          const queue: QueueState = {
-            ...state.queue,
-            messages: [...held, ...waiting, ...state.queue.messages]
-          };
-          const reducer = patchSlice(state.reducer, { queue: [...queue.messages], ...banner });
-          return { ...state, queue, reducer, slice: reducer.slice };
+          const messages = [...held, ...waiting, ...state.queue.messages];
+          return withQueue(state, { messages }, banner);
         });
       } else if (reason !== null) {
         setSlice(banner);
@@ -1641,10 +1656,6 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         }
       },
 
-      async steer(input) {
-        await actions.sendTurn(input);
-      },
-
       async readFullPlanMarkdown(plan) {
         if (plan.truncated !== true) {
           return plan.planMarkdown;
@@ -1665,8 +1676,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       async interrupt(input) {
         refuseOnDeviceCopy();
         // Interrupting returns EVERY queued message to the composer rather
-        // than discarding it, and it happens BEFORE the command so the
-        // drain generation is already bumped when the post lands.
+        // than discarding it, and it happens BEFORE the command so a queued
+        // send already on its way is not posted again behind the Stop.
         actions.drainQueueToComposer();
         update((state) => ({ ...state, stopping: true }));
         const slice = get().slice;
@@ -1854,10 +1865,6 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         );
       },
 
-      async stopSession() {
-        await command("session/stop", {});
-      },
-
       async uploadAttachment(file, meta, onProgress) {
         return transport.upload(sessionId, file, meta, onProgress);
       },
@@ -1887,15 +1894,13 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
                 : message.queuedAfterToolActivityId
           };
           const { state: queue } = enqueue(state.queue, anchored, () => new Date().toISOString(), newId);
-          const reducer = patchSlice(state.reducer, { queue: [...queue.messages] });
-          return { ...state, queue, reducer, slice: reducer.slice };
+          return withQueue(state, queue);
         });
         // A message queued while the thread is already idle is due at once.
         driveQueue();
       },
 
       async sendQueuedNow(id) {
-        const before = get().queue.drainGeneration;
         // Taking the message is computed from the current state and then
         // applied, rather than mutated inside the updater, so exactly one
         // caller can win the race for a given id.
@@ -1913,23 +1918,9 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         // before the queue drops it — a reload in between re-posts it first,
         // under the same id, and never finds it in neither place.
         recordOutboxQueuedPost(sessionId, message, clock());
-        update((state) =>
-          state.queue === current.queue
-            ? (() => {
-                const reducer = patchSlice(state.reducer, { queue: [...taken.state.messages] });
-                return { ...state, queue: taken.state, reducer, slice: reducer.slice };
-              })()
-            : state
-        );
-        // Guard 1: a send that grabbed a message before an interrupt and
-        // finished after it must detect the drain and give up, or Stop is
-        // followed by a queued message starting a new turn.
-        if (get().queue.drainGeneration !== before) {
-          removeOutboxEntry(message.commandId);
-          appendToDraft(message);
-          return;
-        }
-        // Guard 2 lives in `postQueued`: a failure is held at the FRONT.
+        update((state) => withQueue(state, taken.state));
+        // Guards 1 and 2 live in `postQueued`: a Stop ends its retries, a
+        // failure is held at the FRONT.
         await postQueued(message);
       },
 
@@ -1938,10 +1929,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         if (!result.message) {
           return;
         }
-        update((state) => {
-          const reducer = patchSlice(state.reducer, { queue: [...result.state.messages] });
-          return { ...state, queue: result.state, reducer, slice: reducer.slice };
-        });
+        update((state) => withQueue(state, result.state));
         appendToDraft(result.message);
       },
 
@@ -1959,14 +1947,13 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       },
 
       drainQueueToComposer() {
+        // Also when nothing is queued: the one message there was may be on its way.
+        stopQueuedSends(sessionId);
         const result = drainQueue(get().queue);
         if (result.messages.length === 0) {
           return;
         }
-        update((state) => {
-          const reducer = patchSlice(state.reducer, { queue: [] });
-          return { ...state, queue: result.state, reducer, slice: reducer.slice };
-        });
+        update((state) => withQueue(state, result.state));
         for (const message of result.messages) {
           appendToDraft(message);
         }
@@ -2051,19 +2038,6 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           dismissedErrorBanners.add(`${sessionId}\u0000${message}`);
         }
         setSlice({ errorBanner: null });
-      },
-
-      async refresh() {
-        const response = await transport.read(sessionId, { window: "recent", ...agentRowsOptIn() });
-        if (response.kind === "snapshot") {
-          applyStreamFrame({ kind: "snapshot", thread: response.thread });
-          return;
-        }
-        if (response.events.length > 0) {
-          applyStreamFrames(
-            response.events.map((event) => ({ kind: "event" as const, seq: event.seq, event }))
-          );
-        }
       },
 
       loadOlderHistory() {
@@ -2207,7 +2181,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           return state;
         }
         if (options.keepConnection === true) {
-          reducer = withConnection(reducer, state.slice.connection);
+          reducer = patchSlice(reducer, { connection: state.slice.connection });
         }
         // The host has confirmed the thread: the device copy is the live one now.
         if (reducer.slice.fromDeviceCache === true && reducer.slice.connection === "synchronized") {
@@ -2465,7 +2439,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         ? warm.queue
         : seedMessages.length === 0
           ? EMPTY_QUEUE
-          : { messages: seedMessages, drainGeneration: warm?.queue.drainGeneration ?? 0 };
+          : { messages: seedMessages };
     const seedReason = firstHoldReason(seedMessages);
     const seedBanner =
       seedReason !== null && !dismissedErrorBanners.has(`${sessionId}\u0000${seedReason}`)
@@ -2539,7 +2513,6 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           // On-demand agent rows on every connection while the loader may ask for them.
           { ...options, ...agentRowsOptIn() },
           {
-            onFrame: applyStreamFrame,
             onFrames: applyStreamFrames,
             onOpen: () => {
               // A new connection: nothing may be asked on it before its `synchronized`.
@@ -2739,18 +2712,13 @@ const registry = new Map<string, RegistryEntry>();
  * (`beginQueuedSend`), and one that fails there is held by the thread's live
  * generation, or with none at the front of the queue the page keeps for the
  * thread (`holdQueuedMessageInThread`).
+ *
+ * Short, because the live stream is the expensive half. A return to a recent
+ * tab is instant through the retained snapshot (`retention.ts`), which a
+ * remount paints before resuming with `after=<seq>`.
+ *
+ * *T3: `packages/client-runtime/src/state/threads.ts:917-950` (live state TTL 0).*
  */
-// A short grace, because the LIVE subscription is the expensive half and T3
-// gives it TTL 0 — released as soon as its last consumer leaves. What makes a
-// return to a recently-viewed tab instant is not a stream held open for
-// fifteen minutes (this constant's previous value, a stopgap) but the
-// value-only retained snapshot in `retention.ts`: the fold survives the
-// teardown for its own 5-minute idle TTL, a remount paints it before anything
-// is fetched, and the fresh stream resumes with `after=<retained seq>`.
-//
-// *T3: `packages/client-runtime/src/state/threads.ts:917-950` — the resume
-// family carries `setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS)`, the live state
-// family `setIdleTTL(0)`.*
 const THREAD_STORE_DISPOSE_GRACE_MS = 2_000;
 
 function scheduleDispose(sessionId: string, entry: RegistryEntry): void {
@@ -2924,7 +2892,3 @@ function seedQueueFrom(input: {
     ...retained
   ];
 }
-
-
-export type { AttachmentRef, ComposerContextRecord, InteractionMode };
-export { DEFAULT_INTERACTION_MODE };

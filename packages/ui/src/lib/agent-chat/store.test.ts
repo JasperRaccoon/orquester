@@ -17,8 +17,7 @@ import {
   foldSubagentActivities,
   type AgentChatCommandName,
   type AgentChatStreamFrame,
-  type AttachmentRef,
-  type Turn
+  type AttachmentRef
 } from "@orquester/api/agent-chat";
 
 let registerComposerHandle: typeof import("../../components/agent-chat/composer/composer-bridge")["registerComposerHandle"];
@@ -31,6 +30,19 @@ import type { AgentChatTransport } from "./transport";
 let AgentChatCommandError: typeof import("./transport")["AgentChatCommandError"];
 import type { AgentChatTimelineRow } from "./contracts";
 import { activity, CLAUDE_WORKFLOW_ID, claudeWorkflow, ev, foldTurn, head, message, resetBuilders, snapshot, stamp } from "./test-helpers";
+
+/** A `localStorage` over the record `backing` returns, which a suite may replace per test. */
+function stubLocalStorage(backing: () => Record<string, string>): void {
+  (globalThis as unknown as { localStorage: unknown }).localStorage = {
+    getItem: (key: string) => backing()[key] ?? null,
+    setItem: (key: string, value: string) => {
+      backing()[key] = value;
+    },
+    removeItem: (key: string) => {
+      delete backing()[key];
+    }
+  };
+}
 
 interface Posted {
   /** `"account"` and `"profile"` are daemon-owned routes, not command names. */
@@ -53,7 +65,7 @@ function fakeTransport(): {
 } {
   const posted: Posted[] = [];
   const attempts: Posted[] = [];
-  let onFrame: ((frame: AgentChatStreamFrame) => void) | null = null;
+  let onFrames: ((frames: AgentChatStreamFrame[]) => void) | null = null;
   let onGone: ((info: { message: string }) => void) | null = null;
   let retries = 0;
   let failures: { error: unknown; times: number } | null = null;
@@ -61,9 +73,9 @@ function fakeTransport(): {
 
   const transport: AgentChatTransport = {
     stream(_sessionId, _options, handlers) {
-      onFrame = handlers.onFrame;
+      onFrames = handlers.onFrames;
       onGone = handlers.onGone ?? null;
-      return { lastSeq: 0, hostInstanceId: null, resetCursor: () => {}, retry: () => { retries += 1; }, close: () => {} };
+      return { lastSeq: 0, hostInstanceId: null, retry: () => { retries += 1; }, close: () => {} };
     },
     async command(_sessionId, name, body) {
       attempts.push({ name, body: body as unknown as Record<string, unknown> });
@@ -128,7 +140,7 @@ function fakeTransport(): {
     transport,
     posted,
     attempts,
-    push: (frame) => onFrame?.(frame),
+    push: (frame) => onFrames?.([frame]),
     fail: (error, times = 1) => {
       failures = { error, times };
     },
@@ -408,17 +420,6 @@ describe("rewindTo", () => {
   const chip = { kind: "file", label: "src/a.ts", ref: "/w/p/src/a.ts" };
   const REWOUND_TEXT = "second — try it the other way";
 
-  const turn = (turnId: string, userMessageId: string): Turn => ({
-    turnId,
-    state: "completed",
-    turnCount: null,
-    requestedAt: stamp(0),
-    startedAt: stamp(0),
-    completedAt: stamp(0),
-    assistantMessageId: null,
-    userMessageId
-  });
-
   /** Two turns; the second prompt carries an attachment and a context chip. */
   const conversation = () => {
     const kept = [
@@ -445,13 +446,13 @@ describe("rewindTo", () => {
       kind: "snapshot",
       thread: snapshot({
         items: [...kept, ...rewound, ...extraItems],
-        turns: [turn("t1", "u1"), turn("t2", "u2")],
+        turns: [foldTurn("t1", "u1"), foldTurn("t2", "u2")],
         seq: 5
       })
     });
     const truncated: AgentChatStreamFrame = {
       kind: "snapshot",
-      thread: snapshot({ items: [...kept, ...extraItems], turns: [turn("t1", "u1")], seq: 7 })
+      thread: snapshot({ items: [...kept, ...extraItems], turns: [foldTurn("t1", "u1")], seq: 7 })
     };
     return { ...opened, truncated };
   }
@@ -599,15 +600,7 @@ describe("rewindTo", () => {
 
   it("settles when its store is destroyed mid-wait, handing the message back to the persisted draft", async () => {
     const backing: Record<string, string> = {};
-    (globalThis as unknown as { localStorage: unknown }).localStorage = {
-      getItem: (key: string) => backing[key] ?? null,
-      setItem: (key: string, value: string) => {
-        backing[key] = value;
-      },
-      removeItem: (key: string) => {
-        delete backing[key];
-      }
-    };
+    stubLocalStorage(() => backing);
     try {
       const { api, state } = await rewindable();
       const rewinding = api.getState().actions.rewindTo({ messageId: "u2", targetTurnCount: 1 });
@@ -655,10 +648,10 @@ describe("client-local view state", () => {
     const { api, fake } = await store();
     // A transport-level throw: the response never arrived.
     fake.fail(new Error("socket hang up"), 1);
-    const stopping = api.getState().actions.stopSession();
+    const compacting = api.getState().actions.compact();
     await settle();
     t.mock.timers.tick(250);
-    await stopping;
+    await compacting;
     assert.equal(fake.attempts.length, 2);
     assert.equal(fake.attempts[1]?.body.commandId, fake.attempts[0]?.body.commandId);
   });
@@ -703,23 +696,7 @@ describe("the persisted composer draft", () => {
 
   beforeEach(() => {
     backing = {};
-    const stub = {
-      getItem: (key: string) => backing[key] ?? null,
-      setItem: (key: string, value: string) => {
-        backing[key] = value;
-      },
-      removeItem: (key: string) => {
-        delete backing[key];
-      },
-      clear: () => {
-        backing = {};
-      },
-      key: (index: number) => Object.keys(backing)[index] ?? null,
-      get length() {
-        return Object.keys(backing).length;
-      }
-    };
-    (globalThis as unknown as { localStorage: unknown }).localStorage = stub;
+    stubLocalStorage(() => backing);
   });
 
   after(() => {
@@ -875,22 +852,11 @@ describe("a send outlives its store generation", () => {
 
   beforeEach(() => {
     backing = {};
-    (globalThis as unknown as { localStorage: unknown }).localStorage = {
-      getItem: (key: string) => backing[key] ?? null,
-      setItem: (key: string, value: string) => {
-        backing[key] = value;
-      },
-      removeItem: (key: string) => {
-        delete backing[key];
-      }
-    };
+    stubLocalStorage(() => backing);
     mock.timers.enable({ apis: ["setTimeout"] });
   });
 
   afterEach(() => {
-
-    // A post a test left out still holds its thread's queue: in-memory, like a reload.
-
     mock.timers.reset();
     delete (globalThis as unknown as { localStorage?: unknown }).localStorage;
   });
@@ -1070,6 +1036,27 @@ describe("a send outlives its store generation", () => {
       ]
     );
     assert.equal(attempts.length, 1, "nothing overtook the held message");
+  });
+
+  it("a Stop while a queued send waits to retry returns it to the composer, and nothing is posted after the interrupt", async () => {
+    const { attempts, deps } = await firstQueuedSendInFlight("Q");
+    // The send keeps retrying in the generation a project switch tore down; the Stop comes from the live one.
+    tearDown("Q");
+    const second = retainThreadStore("Q", deps);
+    await flush();
+    attempts[0]!.fail(restarting());
+    await settle();
+
+    const stopping = second.getState().actions.interrupt();
+    await settle();
+    mock.timers.tick(1_000);
+    await settle();
+    assert.deepEqual(attempts.map((attempt) => attempt.name), ["turn", "interrupt"]);
+    attempts[1]!.answer();
+    await stopping;
+    assert.deepEqual(second.getState().slice.queue, [], "not held in the queue");
+    assert.equal(second.getState().draft.text, "second queued\n\nfirst queued");
+    assert.equal(second.getState().slice.errorBanner, null);
   });
 
   it("with no live generation, a queued send that fails after the teardown goes back to the persisted draft", async () => {
