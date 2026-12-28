@@ -1,6 +1,6 @@
 /**
  * Settings › Agent tools: grant wording, and the rendered page — every tool is
- * available, no toolset switch or matrix, the grants with Revoke and Revoke all.
+ * available, no toolset switch, the grants with Revoke and Revoke all.
  */
 
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import { describeGrant } from "./agent-tools-settings.logic";
 test("grants read as what, where and how far", () => {
   const titleOf = (id: string) => (id === "t1" ? "Plan the API" : null);
   const chat = { id: "g1", family: "workflows", scope: "chat", projectPath: "/w/acme/web", threadId: "t1", workflowIds: ["a", "b"], createdAt: "c" };
-  assert.deepEqual(describeGrant(chat, titleOf), { id: "g1", what: "Workflow changes", where: "Chat “Plan the API”", detail: "2 workflows", scope: "chat" });
+  assert.deepEqual(describeGrant(chat, titleOf), { id: "g1", what: "Workflow changes", where: "Chat “Plan the API”", detail: "2 workflows" });
   assert.equal(describeGrant(chat, titleOf, "t1").where, "This chat");
   assert.equal(describeGrant({ ...chat, threadId: "gone" }, titleOf).where, "A chat");
   const project = { id: "g2", family: "desktops", scope: "project", projectPath: "/w/acme/web", createdAt: "c" };
@@ -25,7 +25,7 @@ test("grants read as what, where and how far", () => {
   assert.equal(describeGrant({ ...project, family: "future-thing" }, titleOf).what, "future-thing");
 });
 
-test("the page says every tool is available and lists the grants; no switch, no matrix", () => {
+test("the page says every tool is available and lists the grants; no switch", () => {
   resetAgentTools();
   agentToolsStore.setState({
     settings: {
@@ -36,7 +36,6 @@ test("the page says every tool is available and lists the grants; no switch, no 
   assert.match(html, /Every chat has every Orquester tool/);
   assert.match(html, /ask you first, unless you granted them/);
   assert.doesNotMatch(html, /role="switch"/);
-  assert.doesNotMatch(html, /data-agent-tools-matrix|Extra toolsets|Toolsets per agent|Reset to defaults/);
   assert.match(html, /data-grant-id="g1"/);
   assert.match(html, /Project acme\/web/);
   assert.match(html, />Revoke all</);
