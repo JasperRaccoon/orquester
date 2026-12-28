@@ -58,7 +58,7 @@ impl AgentChatService {
 
     /// Where a project lives, with the box seam that says so; `None` without one, or for no project.
     fn located(&self, project_path: &str) -> Option<(ChatBoxes, ProjectLocation)> {
-        let boxes = self.boxes.borrow().clone().or_else(|| self.opts.boxes.clone())?;
+        let boxes = self.boxes.borrow().clone()?;
         if project_path.is_empty() {
             return None;
         }

@@ -371,7 +371,6 @@ impl Fixture {
             base_dir: dir.path().into(),
             now: options.now,
             daemon_socket_path: None,
-            daemon_dir: dir.join("daemon"),
             platform: "linux".into(),
             cwd: dir.path().into(),
             session_path: "/usr/bin".into(),
@@ -401,7 +400,6 @@ impl Fixture {
                 ..AgentAccountsResponse::default()
             })),
             session_profiles: None,
-            boxes: None,
             git_status_short: options.git_status_short,
             logger: None,
         };

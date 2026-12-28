@@ -220,8 +220,9 @@ impl AgentChatService {
             let (service, key, parent_id, req) = (self.clone(), key.clone(), parent_id.to_owned(), req.clone());
             rt::spawn(async move {
                 let answer = service.fork_session_now(&parent_id, &req, order, &id, Some(fingerprint)).await;
-                // A fork that never landed leaves the key free for a retry.
-                if answer.is_err() && !service.chat.has(&id) {
+                // A fork that never landed leaves the key free for a retry; one the user closed does not.
+                let closed = service.fork_records.borrow().get(&key).is_some_and(|record| record.closed);
+                if answer.is_err() && !service.chat.has(&id) && !closed {
                     service.fork_records.borrow_mut().shift_remove(&key);
                 }
                 service.forks_in_flight.borrow_mut().shift_remove(&key);
@@ -473,8 +474,19 @@ impl AgentChatService {
         let provisional = || summary.lineage.clone().unwrap_or_else(|| ThreadLineage::new(parent_id, ThreadLineageRelation::Fork, rt::date::now_iso()));
         let resolved = parse_thread_lineage(answered).unwrap_or_else(provisional);
         let lineage = with_lineage_stamps(resolved, depth(), agent_created, workflow_owned());
+        let Some(session) = self.chat.set_lineage(id, &lineage) else {
+            // Closed while the host forked. A host that answered the close's delete before it had the child holds it now, so it is deleted again; a
+            // delete still queued does that by itself.
+            if !self.chat.pending_thread_deletes().iter().any(|pending| pending == id) {
+                self.chat.adopt_pending_deletes(&[id.to_owned()]);
+                self.request_persist();
+                let (service, id) = (self.clone(), id.to_owned());
+                rt::spawn(async move { service.attempt_thread_delete(&id).await }).detach();
+            }
+            return Err(refuse("The fork's tab was closed before the fork was ready.".into(), "COMMAND_REJECTED"));
+        };
         Ok(ForkSessionResponse {
-            session: self.chat.set_lineage(id, &lineage).unwrap_or(summary),
+            session,
             lineage,
             strategy: json::get_str(&result, &["strategy"]).map(ThreadForkStrategy::from).unwrap_or(ThreadForkStrategy::Native),
             handoff: result.get("handoff").and_then(|handoff| json::from_ref(handoff).ok()),

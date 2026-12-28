@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use fastify::{Payload, Reply};
 use indexmap::{IndexMap, IndexSet};
 use orq_adapters_2::agent_host::adapters::is_agent_adapter_id;
-use orq_agent_chat_1::agent_chat::html_render_publish::{LocalImageReader, PublishHtmlRenderInput};
+use orq_agent_chat_1::agent_chat::html_render_publish::LocalImageReader;
 use orq_agent_chat_2::agent_chat::host_client::{HostClient, RoutingHostClient};
 use orq_agent_chat_2::agent_chat::host_directory::HostDirectory;
 use orq_agent_chat_2::agent_chat::supervisor::{
@@ -37,19 +37,16 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountCommandBody, AgentAdapterId, AgentHostRestartBlocker, AgentHostStatusResponse, AgentProvidersChangedPayload, CommandReceiptResponse,
-    CreateAgentChatLineage, CreateAgentChatResume, HtmlRenderReference, IdleCompactionCandidate, ModelSelection, RuntimeMode, ThreadLineage,
-    ThreadLineageRelation, ThreadUsageLimitNotice,
+    IdleCompactionCandidate, ThreadLineage, ThreadLineageRelation, ThreadUsageLimitNotice,
 };
 use orq_boxes_1::boxes::contracts::{BoxRegistry, BoxToolingProvisioner, ProjectLocation, SessionToolingContribution};
 use orq_config_3::config_pkg::{RuntimePlatform, SessionRecord, SessionRecordKind, agent_host_socket_path, agent_host_token_path};
-use orq_contracts_1::mcp::daemon_api_contract::{HtmlPreviewRequest, UploadAttachmentResponse};
-use orq_html_preview_1::html_preview::{HtmlPageRenderer, HtmlPreview};
+use orq_html_preview_1::html_preview::HtmlPageRenderer;
 use orq_root_6::sessions::{SessionExtraEnvContext, SessionIndexContributor};
 use orq_session_profiles_3::session_profiles::launch::{PreparedDirLeases, ResolveProfileLaunch};
 use rt::console::Logger;
 use rt::events::Subscription;
 use rt::json::Value;
-use rt::stream::Readable;
 use rt::time::Timer;
 use rt::{Env, LocalBoxFuture, Promise, Result};
 use serde::{Deserialize, Serialize};
@@ -91,7 +88,6 @@ pub struct AgentChatServiceOptions {
     pub now: Option<Rc<dyn Fn() -> i64>>,
     /// The daemon's own unix socket, handed to the host for session-tool calls.
     pub daemon_socket_path: Option<String>,
-    pub daemon_dir: String,
     pub platform: RuntimePlatform,
     /// cwd for the host process (the repo root the daemon runs from).
     pub cwd: String,
@@ -126,8 +122,6 @@ pub struct AgentChatServiceOptions {
     /// Agent Profiles: how a chat launch gets its profile. `index.ts` wires the preparation lifecycle through
     /// [`AgentChatService::set_session_profiles`] once it exists. Absent: every launch, fork or switch that names a profile is refused.
     pub session_profiles: Option<ChatSessionProfiles>,
-    /// boxes: box projects and their tooling (also settable later, [`AgentChatService::set_boxes`]).
-    pub boxes: Option<ChatBoxes>,
     /// `git status --short` of a project, capped: the workflow handoff's own reader (`workflows/projects.rs` `git_status_short`). A
     /// continuation in another agent hands it over with the transcript. Absent, or failing: the handoff goes without it.
     pub git_status_short: Option<Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<String>>>>,
@@ -180,17 +174,7 @@ pub struct ChatSessionProfiles {
 pub struct CreateAgentChatRequest {
     #[serde(flatten)]
     pub session: CreateSessionRequest,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unattended: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_selection: Option<ModelSelection>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runtime_mode: Option<RuntimeMode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resume: Option<CreateAgentChatResume>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lineage: Option<CreateAgentChatLineage>,
-    /// Set by [`Self::from_body`]: what `create_session` validates, as the body carried it. Wins over the typed fields.
+    /// Set by [`Self::from_body`]: what `create_session` validates, as the body carried it. Wins over `session`.
     #[serde(skip)]
     pub body: Option<CreateBodyFields>,
 }
@@ -312,6 +296,8 @@ pub struct AgentChatService {
     /// Plain creates waiting for the host's answer in this process.
     creates_in_flight: RefCell<IndexSet<String>>,
     reconciling: RefCell<Option<Promise<()>>>,
+    /// The running or last queued account or profile switch of each chat.
+    identity_switches: RefCell<IndexMap<String, Promise<Result<CommandReceiptResponse>>>>,
     /// Profile switches by `thread_id\0command_id` (bounded).
     profile_switches: RefCell<IndexMap<String, ProfileSwitch>>,
 }
@@ -446,6 +432,7 @@ impl AgentChatService {
                 fork_refusals: RefCell::default(),
                 creates_in_flight: RefCell::default(),
                 reconciling: RefCell::default(),
+                identity_switches: RefCell::default(),
                 profile_switches: RefCell::default(),
                 opts,
             }
@@ -564,7 +551,7 @@ impl AgentChatService {
     }
 
     /// boxes, `index.ts`: where box projects are (`BoxRegistry`) and what their tooling contributes, once the box service
-    /// exists. Wins over the options' own.
+    /// exists.
     pub fn set_boxes(&self, boxes: ChatBoxes) {
         self.boxes.replace(Some(boxes));
     }
@@ -770,8 +757,8 @@ impl AgentChatService {
     /// The account switch itself ([`Self::switch_account`]). `busy_switch`: the busy switch's own `switching` step (`busy_switch.rs`), which lifts
     /// only the host's goal refusals.
     pub async fn switch_account_now(self: &Rc<Self>, id: &str, input: BusySwitchAccountInput) -> Result<CommandReceiptResponse> {
-        let (service, id) = (self.clone(), id.to_owned());
-        rt::spawn(async move { service.apply_account_switch(&id, input).await }).await
+        let (service, chat) = (self.clone(), id.to_owned());
+        self.identity_switch_turn(id, async move { service.apply_account_switch(&chat, input).await }).await
     }
 
     /// The composer's profile chip (`POST /api/sessions/:id/profile`): switch a running chat to another Agent Profile (`null`
@@ -855,52 +842,6 @@ impl AgentChatService {
         for id in pending {
             self.attempt_thread_delete(&id).await;
         }
-    }
-
-    /// A chat attachment. The bytes are streamed straight through to the host, which claims the file into the thread's attachment namespace
-    /// and answers the `AttachmentRef`: the host, not the daemon, mints the id and re-checks the bounds against the file it stat'd, and its
-    /// thread-delete cascade is what cleans the file up. Answers the host's status and JSON body (`null` when it is not JSON).
-    ///
-    /// The daemon deliberately does not write into the thread directory itself: that directory is the host's, and a file the host never claimed could
-    /// not be resolved by `GET …/attachments/:id` when an adapter goes looking for it.
-    ///
-    /// `body` is never destroyed here: the caller owns it. Fails with an `UploadTooLargeError` past `MAX_UPLOAD_BYTES`, or a `HostUnavailableError`.
-    pub async fn upload_attachment(&self, session_id: &str, query: UploadAttachmentQuery, body: Readable) -> Result<UploadAttachmentResponse> {
-        self.forward_upload(session_id, query, body).await
-    }
-
-    /// Publish an agent's HTML page into its thread: the `orquester` server's `html_render` handler calls this. The
-    /// page is prepared here (bootstrap, local images inlined from inside the thread's project only), measured at every client width when a browser
-    /// is there (`html_preview`; never waited for past its budget), and stored through the host's attachment upload, like any chat attachment; the
-    /// answer is the reference the tool returns. Refusals are an `HtmlRenderPublishError` with an agent-facing message.
-    ///
-    /// `input.measure` is this service's own: what the caller sets is ignored.
-    pub async fn publish_html_render(self: &Rc<Self>, input: PublishHtmlRenderInput) -> Result<HtmlRenderReference> {
-        self.publish_page(input).await
-    }
-
-    /// Screenshot an agent's page as a reader would see it (`html_preview`), local images inlined from the thread's project
-    /// only. Fails with an `HtmlPreviewError` (no browser, timeout, cancelled) or an `HtmlRenderPublishError` (an image or the page too large), both
-    /// with agent-facing messages.
-    pub async fn preview_html_render(&self, input: HtmlPreviewRequest) -> Result<HtmlPreview> {
-        self.preview_page(input).await
-    }
-
-    /// Resolve an attachment id to its absolute host path (read-back); `None` when the host does not name one.
-    ///
-    /// The daemon cannot serve it through `/api/fs/download`: that route is confined to `fsRoot` (`<appdir>/workspaces`) and the thread's
-    /// attachments live under `<appdir>/daemon/agent/threads/<id>/attachments`. So the host resolves the id (it owns the namespace and the traversal
-    /// guard) and the daemon streams what it names.
-    pub async fn attachment_path(&self, session_id: &str, attachment_id: &str) -> Result<Option<String>> {
-        self.read_attachment_path(session_id, attachment_id).await
-    }
-
-    /// `PUT` rename: the host appends `thread.meta-updated`. Starts it and returns; a failure is logged.
-    ///
-    /// `seed` (TS `opts.seed`) forwards so the host leaves the title replaceable by a provider
-    /// retitle.
-    pub fn rename_thread(self: &Rc<Self>, id: &str, title: &str, seed: bool) {
-        self.send_rename(id, title, seed);
     }
 }
 

@@ -178,7 +178,6 @@ export interface AgentChatServiceOptions {
   now?: () => number;
   /** The daemon's own unix socket, handed to the host for session-tool calls. */
   daemonSocketPath?: string;
-  daemonDir: string;
   platform: RuntimePlatform;
   /** cwd for the host process (the repo root the daemon runs from). */
   cwd: string;
@@ -233,8 +232,6 @@ export interface AgentChatServiceOptions {
    * Absent: every launch, fork or switch that names a profile is refused.
    */
   sessionProfiles?: ChatSessionProfiles;
-  /** boxes: box projects and their tooling (also settable later, {@link AgentChatService.setBoxes}). */
-  boxes?: ChatBoxes;
   /**
    * `git status --short` of a project, capped — the workflow handoff's own reader
    * (`workflows/projects.ts` `gitStatusShort`). A continuation in another agent hands it over with
@@ -707,7 +704,7 @@ export class AgentChatService {
 
   /** A chat whose project's box was destroyed: why no agent can run in it (its transcript stays readable). */
   private destroyedBoxRefusal(id: string): string | null {
-    const boxes = this.boxes ?? this.opts.boxes ?? null;
+    const boxes = this.boxes;
     const projectPath = this.chat.get(id)?.projectPath ?? "";
     if (boxes === null || projectPath.length === 0) return null;
     const location = boxes.registry.locate(projectPath);
@@ -723,7 +720,7 @@ export class AgentChatService {
    * destroyed or has never connected.
    */
   private boxLaunchFor(projectPath: string, adapter: AgentAdapterId, accountId: string): { box?: HostThreadBox } {
-    const boxes = this.boxes ?? this.opts.boxes ?? null;
+    const boxes = this.boxes;
     if (boxes === null || projectPath.length === 0) return {};
     const location = boxes.registry.locate(projectPath);
     if (location.kind !== "box") return {};
@@ -837,12 +834,8 @@ export class AgentChatService {
   /**
    * A registry entry changed — ask the host to re-probe the provider it maps to.
    *
-   * The incident: `claude` was updated from Settings → Agents (2.1.278 →
-   * 2.1.280, which resolves the `opus` alias to a different model) and a chat
-   * opened afterwards still offered the old alias, because the host's snapshot
-   * was the one probed under the old binary and **nothing told it the CLI had
-   * changed**. The daemon is the one process that knows an install just
-   * happened, so it says so.
+   * The host's snapshot is the one probed under the old binary, and the daemon is the one
+   * process that knows an install just happened, so it says so.
    *
    * Two arms, one debounce:
    * - the install/update itself, as `installState` settles from `installing`
@@ -968,11 +961,7 @@ export class AgentChatService {
         return;
       }
       if (response.status !== 200) {
-        const message = response.value?.error?.message;
-        this.opts.logger?.warn?.(
-          `agent host answered ${response.status} to the OpenCode server recycle` +
-            (typeof message === "string" && message ? `: ${message}` : "")
-        );
+        this.opts.logger?.warn?.(hostAnswerError(response.status, "the OpenCode server recycle", response.value?.error?.message).message);
         return;
       }
       const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
@@ -1032,7 +1021,7 @@ export class AgentChatService {
 
   /** The box a chat in `projectPath` runs its CLI in ({@link boxLaunchFor}); none for a host project or a destroyed box. */
   private projectBoxIdOf(projectPath: string): string | undefined {
-    const boxes = this.boxes ?? this.opts.boxes ?? null;
+    const boxes = this.boxes;
     if (boxes === null || projectPath.length === 0) return undefined;
     const location = boxes.registry.locate(projectPath);
     return location.kind === "box" && location.record.state !== "destroyed" ? location.boxId : undefined;
@@ -1044,7 +1033,7 @@ export class AgentChatService {
    * reported at its last connect, else its kind.
    */
   private boxPathsOf(projectPath: string): BoxPathMap | undefined {
-    const boxes = this.boxes ?? this.opts.boxes ?? null;
+    const boxes = this.boxes;
     if (boxes === null || projectPath.length === 0) return undefined;
     const location = boxes.registry.locate(projectPath);
     if (location.kind !== "box") return undefined;
@@ -1216,25 +1205,20 @@ export class AgentChatService {
     // `chat.profileId` is the host-side spelling. Omitted = Global.
     const profileId = requestedProfileId(req.profileId ?? fields.profileId, false) ?? undefined;
     const unattended = fields.unattended === true;
+    // The account rides the top level, shared with the terminal path; `chat.accountId` is the
+    // host-side spelling and is only a fallback.
     const requestedAccount = req.accountId ?? fields.accountId;
     if (adapter === "antigravity" && (profileId || (requestedAccount && requestedAccount !== SYSTEM_ACCOUNT_ID))) {
       throw new ChatSessionError("Antigravity requires a Global chat and the CLI login on this host.", "INVALID_COMMAND");
     }
 
-    let launch: ChatLaunchEnv | null = null;
-    try {
-      // The account rides the top level, shared with the terminal path;
-      // `chat.accountId` is the host-side spelling and is only a fallback.
-      launch = await this.opts.resolveLaunchEnv(entry, {
-        accountId: requestedAccount
-      });
-    } catch (error) {
-      throw error instanceof ChatSessionError
-        ? error
-        : new ChatSessionError(error instanceof Error ? error.message : String(error));
-    }
-
+    const launch = await this.resolveLaunch(entry, requestedAccount);
     const accountId = launch?.accountId ?? "";
+    // `resolveLaunchEnv` answers the system identity for an account that is gone or of another
+    // family: refused, so a chat never spends the System login's quota unasked.
+    if (requestedAccount && requestedAccount !== SYSTEM_ACCOUNT_ID && accountId !== requestedAccount) {
+      throw new ChatSessionError(`That account cannot run "${entry.name}".`, "INVALID_COMMAND");
+    }
     const home = resolveHomeKind(accountId);
     const cwd = req.cwd || req.projectPath || homedir();
     // EXACTLY the env a terminal launch composes today, with the profile's contribution on top.
@@ -1333,12 +1317,18 @@ export class AgentChatService {
     return this.chat.confirmCreated(id) ?? summary;
   }
 
-  /**
-   * How many agent-made links lie above and including `tab` (c
-   * — {@link countsTowardDelegationDepth}): its lineage's
-   * recorded `delegationDepth`, else — a record from before the
-   * field — counted up through the open tabs its lineage names.
-   */
+  /** `resolveLaunchEnv`, its failure a `ChatSessionError`. */
+  private async resolveLaunch(entry: RegistryEntry, accountId: string | undefined): Promise<ChatLaunchEnv | null> {
+    try {
+      return await this.opts.resolveLaunchEnv(entry, { accountId });
+    } catch (error) {
+      throw error instanceof ChatSessionError
+        ? error
+        : new ChatSessionError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** {@link lineageDelegationDepth} over the open tabs. */
   delegationDepthOf(tab: { lineage?: ThreadLineage }): number {
     return lineageDelegationDepth(tab, (id) => this.chat.get(id));
   }
@@ -1411,8 +1401,8 @@ export class AgentChatService {
     this.rememberFork(key, { fingerprint, childId: id, closed: false });
     const run = this.forkSessionNow(parentId, req, order, id, fingerprint)
       .catch((error: unknown) => {
-        // A fork that never landed leaves the key free for a retry.
-        if (!this.chat.has(id)) this.forkRecords.delete(key);
+        // A fork that never landed leaves the key free for a retry; one the user closed does not.
+        if (!this.chat.has(id) && this.forkRecords.get(key)?.closed !== true) this.forkRecords.delete(key);
         throw error;
       })
       .finally(() => {
@@ -1523,23 +1513,9 @@ export class AgentChatService {
         "COMMAND_REJECTED"
       );
     }
-    let launch: ChatLaunchEnv | null = null;
-    try {
-      // An ordinary fork is pinned to the parent's account. A continuation runs under the one it
-      // names, else (another agent) that agent's default account.
-      launch = await this.opts.resolveLaunchEnv(
-        entry,
-        continuation
-          ? requestedAccount !== undefined
-            ? { accountId: requestedAccount }
-            : {}
-          : { accountId: parentAccount || SYSTEM_ACCOUNT_ID }
-      );
-    } catch (error) {
-      throw error instanceof ChatSessionError
-        ? error
-        : new ChatSessionError(error instanceof Error ? error.message : String(error));
-    }
+    // An ordinary fork is pinned to the parent's account. A continuation runs under the one it
+    // names, else (another agent) that agent's default account.
+    const launch = await this.resolveLaunch(entry, continuation ? requestedAccount : parentAccount || SYSTEM_ACCOUNT_ID);
     const childAccount = launch?.accountId ?? "";
     if (!continuation && childAccount !== parentAccount) {
       throw new ChatSessionError(
@@ -1717,7 +1693,17 @@ export class AgentChatService {
     }
     // The host resolves the fork point; the depth is the daemon's, from the parent's record.
     const lineage = withLineageStamps(result.lineage, this.delegationDepthOf(parent), agentCreated, this.inheritsWorkflowOwnership(parent));
-    const forked = this.chat.setLineage(id, lineage) ?? summary;
+    const forked = this.chat.setLineage(id, lineage);
+    if (!forked) {
+      // Closed while the host forked. A host that answered the close's delete before it had the
+      // child holds it now, so it is deleted again; a delete still queued does that by itself.
+      if (!this.chat.pendingThreadDeletes().includes(id)) {
+        this.chat.adoptPendingDeletes([id]);
+        this.requestPersist();
+        void this.attemptThreadDelete(id);
+      }
+      throw new ChatSessionError("The fork's tab was closed before the fork was ready.", "COMMAND_REJECTED");
+    }
     return {
       session: forked,
       lineage,
@@ -2017,7 +2003,32 @@ export class AgentChatService {
    * The account switch itself ({@link switchAccount}). `busySwitch`: the busy switch's own
    * `switching` step (`busy-switch.ts`), which lifts only the host's goal refusals.
    */
-  async switchAccountNow(
+  switchAccountNow(
+    id: string,
+    input: { commandId: string; accountId: string; busySwitch?: true }
+  ): Promise<{ seq: number }> {
+    return this.identitySwitchTurn(id, () => this.applyAccountSwitch(id, input));
+  }
+
+  /** The running or last queued identity switch of each chat ({@link identitySwitchTurn}). */
+  private readonly identitySwitches = new Map<string, Promise<{ seq: number }>>();
+
+  /**
+   * One account or profile switch per chat at a time, in arrival order: each sends the host the
+   * chat's whole identity, so one composed from what the chat ran on before the other would undo it.
+   */
+  private identitySwitchTurn(id: string, run: () => Promise<{ seq: number }>): Promise<{ seq: number }> {
+    const before = this.identitySwitches.get(id);
+    const turn = before ? before.then(run, run) : run();
+    this.identitySwitches.set(id, turn);
+    const done = (): void => {
+      if (this.identitySwitches.get(id) === turn) this.identitySwitches.delete(id);
+    };
+    turn.then(done, done);
+    return turn;
+  }
+
+  private async applyAccountSwitch(
     id: string,
     input: { commandId: string; accountId: string; busySwitch?: true }
   ): Promise<{ seq: number }> {
@@ -2026,19 +2037,10 @@ export class AgentChatService {
       throw this.hostUnavailable();
     }
 
-    let launch: ChatLaunchEnv | null = null;
-    try {
-      // ALWAYS explicit: an omitted id makes `resolveLaunchEnv` fall back to
-      // the family default, so "switch to System" would silently pick whatever
-      // account happens to be the default instead.
-      launch = await this.opts.resolveLaunchEnv(entry, {
-        accountId: requestedAccountId
-      });
-    } catch (error) {
-      throw error instanceof ChatSessionError
-        ? error
-        : new ChatSessionError(error instanceof Error ? error.message : String(error));
-    }
+    // ALWAYS explicit: an omitted id makes `resolveLaunchEnv` fall back to
+    // the family default, so "switch to System" would silently pick whatever
+    // account happens to be the default instead.
+    const launch = await this.resolveLaunch(entry, requestedAccountId);
 
     const accountId = launch?.accountId ?? "";
     const home = resolveHomeKind(accountId);
@@ -2099,15 +2101,6 @@ export class AgentChatService {
         profileId?: unknown;
         error?: { code: string; message: string };
       }>("POST", agentHostRoutes.setThreadIdentity(id), body);
-      if (response.status === 404 && response.value?.error?.code === undefined) {
-        // A host that survived a deploy is still running the code it started
-        // from and has no identity route. It is replaced on the next
-        // drain-restart, so this is a retry, not a refusal.
-        throw new ChatSessionError(
-          "The agent host is still updating. Try again in a moment.",
-          "HOST_UNAVAILABLE"
-        );
-      }
       if (response.status >= 400) {
         throw new ChatSessionError(
           response.value?.error?.message ?? refused,
@@ -2171,7 +2164,7 @@ export class AgentChatService {
         ? known.answer
         : Promise.reject(new ChatSessionError("That commandId switched to another profile: send a new commandId.", "COMMAND_ID_CONFLICT"));
     }
-    const answer = this.switchProfileNow(id, commandId, profileId);
+    const answer = this.identitySwitchTurn(id, () => this.switchProfileNow(id, commandId, profileId));
     this.profileSwitches.set(key, { profileId, answer });
     if (this.profileSwitches.size > PROFILE_SWITCH_RECORDS) {
       this.profileSwitches.delete(this.profileSwitches.keys().next().value as string);
@@ -2205,12 +2198,7 @@ export class AgentChatService {
     }
     // The chat's own account, pinned (System included): a profile switch never moves the account.
     const accountId = summary.accountId ?? "";
-    let launch: ChatLaunchEnv | null = null;
-    try {
-      launch = await this.opts.resolveLaunchEnv(entry, { accountId: accountId || SYSTEM_ACCOUNT_ID });
-    } catch (error) {
-      throw error instanceof ChatSessionError ? error : new ChatSessionError(error instanceof Error ? error.message : String(error));
-    }
+    const launch = await this.resolveLaunch(entry, accountId || SYSTEM_ACCOUNT_ID);
     if ((launch?.accountId ?? "") !== accountId) {
       throw new ChatSessionError("The account this chat runs under is no longer available.", "COMMAND_REJECTED");
     }
@@ -2532,7 +2520,7 @@ export class AgentChatService {
       {
         ...page,
         ...(signal ? { signal } : {}),
-        ...(browser && page.heights === undefined
+        ...(browser
           ? { measure: (prepared: string) => measureHtmlPage(browser, prepared, signal) }
           : {})
       }
@@ -2736,13 +2724,7 @@ export class AgentChatService {
       error?: { message?: unknown };
     }>("POST", agentHostRoutes.holdGoals, {}, { timeoutMs: GOAL_HOLD_DEADLINE_MS });
     if (response.status === 404) return null;
-    if (response.status !== 200) {
-      const message = response.value?.error?.message;
-      throw new Error(
-        `agent host answered ${response.status} to the goal hold` +
-          (typeof message === "string" && message ? `: ${message}` : "")
-      );
-    }
+    if (response.status !== 200) throw hostAnswerError(response.status, "the goal hold", response.value?.error?.message);
     const held = response.value?.heldThreadIds;
     return Array.isArray(held) ? held.filter((id): id is string => typeof id === "string") : [];
   }
@@ -2767,13 +2749,7 @@ export class AgentChatService {
       { commandId: `goal-handover:${randomUUID()}` },
       { timeoutMs: LEGACY_GOAL_CALL_DEADLINE_MS }
     );
-    if (response.status < 200 || response.status >= 300) {
-      const message = response.value?.error?.message;
-      throw new Error(
-        `agent host answered ${response.status} to the session stop` +
-          (typeof message === "string" && message ? `: ${message}` : "")
-      );
-    }
+    if (response.status < 200 || response.status >= 300) throw hostAnswerError(response.status, "the session stop", response.value?.error?.message);
   }
 
   /** Legacy handover: the replacement resumes the sessions stopped, without a turn. */
@@ -2787,13 +2763,7 @@ export class AgentChatService {
       { timeoutMs: LEGACY_GOAL_CALL_DEADLINE_MS }
     );
     if (response.status === 404) return null;
-    if (response.status !== 200) {
-      const message = response.value?.error?.message;
-      throw new Error(
-        `agent host answered ${response.status} to the goal session resume` +
-          (typeof message === "string" && message ? `: ${message}` : "")
-      );
-    }
+    if (response.status !== 200) throw hostAnswerError(response.status, "the goal session resume", response.value?.error?.message);
     const taken = response.value?.threadIds;
     return Array.isArray(taken) ? taken.filter((id): id is string => typeof id === "string") : [];
   }
@@ -2810,24 +2780,19 @@ function resolveHomeKind(accountId: string): AgentChatHome {
 
 /**
  * Pass a body through, counting bytes, and fail the counted stream with
- * {@link UploadTooLargeError} past `limit`. The second half of AGENTS.md's
- * "the cap is enforced twice": a chunked request carries no `Content-Length`
- * for the route's declared-length check to refuse.
+ * {@link UploadTooLargeError} past `limit`: a chunked request carries no
+ * `Content-Length` for the route's declared-length check to refuse.
  *
- * `pipe` carries data, never errors. A body that fails mid-read — the file
- * stream the MCP sends for a `{path}` attachment hitting EIO, or a file
- * truncated or unlinked under it — would otherwise be an `'error'` with no
- * listener, which ends the daemon. Forwarded, it fails the counted stream,
- * and the host client turns that into a failed upload.
+ * `pipe` carries data, never errors. A body that fails mid-read (the file stream
+ * the MCP sends for a `{path}` attachment hitting EIO, or a file truncated or
+ * unlinked under it) is forwarded: with no listener it would end the daemon.
+ * It fails the counted stream, and the host client turns that into a failed upload.
  *
- * `countingLimit` never destroys its source; the route owns the request. So
- * this is `pipe` plus that one forwarded error, not `stream.pipeline`, which
- * destroys every stream in its chain on the first failure: past the cap the
- * source is only unpiped and paused, and its owner ends it — the route with
- * `refuseUpload`'s 413 and `Connection: close`, the MCP seam by destroying the
- * file stream it opened. (Not because a destroyed request would lose the 413:
- * on Node 20 `pipeline` detaches a server request's socket before destroying
- * it, and the reply still goes out.)
+ * The source is never destroyed: past the cap it is only unpiped and paused, and
+ * its owner ends it (the route with its 413 and `Connection: close`, the MCP seam
+ * by destroying the file stream it opened). So this is `pipe` plus that one
+ * forwarded error, not `stream.pipeline`, which destroys every stream in its chain
+ * on the first failure.
  */
 function countingLimit(source: Readable, limit: number): Readable {
   let seen = 0;

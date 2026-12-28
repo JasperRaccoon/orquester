@@ -130,7 +130,6 @@ impl Daemon {
     fn agent_chat(&self) -> Rc<AgentChatService> {
         let base_dir = self.root.join("appdir");
         AgentChatService::new(AgentChatServiceOptions {
-            daemon_dir: path::join(&[&base_dir, "daemon"]),
             cwd: base_dir.clone(),
             base_dir,
             now: None,
@@ -150,7 +149,6 @@ impl Daemon {
             html_preview: None,
             list_managed_accounts: None,
             session_profiles: None,
-            boxes: None,
             git_status_short: None,
             logger: None,
         })

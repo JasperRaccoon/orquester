@@ -312,7 +312,6 @@ impl Daemon {
             base_dir: world.appdir.clone(),
             now: None,
             daemon_socket_path: None,
-            daemon_dir: join_path(&[&world.appdir, "daemon"]),
             platform: "linux".into(),
             cwd: world.appdir.clone(),
             session_path: "/usr/bin".into(),
@@ -352,7 +351,6 @@ impl Daemon {
                 })),
                 catalog: None,
             }),
-            boxes: None,
             git_status_short: None,
             logger: None,
         });

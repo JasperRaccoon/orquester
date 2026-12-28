@@ -120,7 +120,6 @@ pub(super) fn options(appdir: &str, entry: Value, launch_env: impl Fn(&str) -> C
         base_dir: appdir.into(),
         now: None,
         daemon_socket_path: None,
-        daemon_dir: rt::path::join(&[appdir, "daemon"]),
         platform: "linux".into(),
         cwd: appdir.into(),
         session_path: "/usr/bin".into(),
@@ -141,7 +140,6 @@ pub(super) fn options(appdir: &str, entry: Value, launch_env: impl Fn(&str) -> C
         html_preview: None,
         list_managed_accounts: None,
         session_profiles: None,
-        boxes: None,
         git_status_short: None,
         logger: None,
     }

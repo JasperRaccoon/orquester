@@ -343,8 +343,11 @@ impl AgentChatService {
         }
     }
 
-    /// [`Self::rename_thread`].
-    pub(super) fn send_rename(self: &Rc<Self>, id: &str, title: &str, seed: bool) {
+    /// `PUT` rename: the host appends `thread.meta-updated`. Starts it and returns; a failure is logged.
+    ///
+    /// `seed` (TS `opts.seed`) forwards so the host leaves the title replaceable by a provider
+    /// retitle.
+    pub fn rename_thread(self: &Rc<Self>, id: &str, title: &str, seed: bool) {
         let (service, id, body) = (self.clone(), id.to_owned(), json!({ "title": title, "seed": seed }));
         rt::spawn(async move {
             if let Err(error) = service.client.json("PUT", &agent_host_routes::update_thread(&id), Some(body), HostJsonInit::default()).await {

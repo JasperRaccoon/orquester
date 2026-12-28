@@ -482,6 +482,35 @@ async fn a_profile_switch_resolves_the_profile_switches_the_host_with_it_then_re
     f.cleanup().await;
 }
 
+/// "an account switch and a profile switch asked together run in turn: neither undoes the other"
+#[rt::test]
+async fn an_account_switch_and_a_profile_switch_asked_together_run_in_turn_neither_undoes_the_other() {
+    let f = Fixture::new().await;
+    let id = f.create(json!({})).await.unwrap().id;
+    let to_account = |command_id: &str, account_id: &str| {
+        let input = from_value(json!({ "commandId": command_id, "accountId": account_id })).unwrap();
+        let (service, id) = (f.service.clone(), id.clone());
+        rt::spawn(async move { service.switch_account(&id, input).await })
+    };
+    let (account, profile) = (to_account("c1", "acc-2"), f.switch_profile(&id, "c2", json!("p1")));
+    account.await.unwrap();
+    profile.await.unwrap();
+    let (profile, account) = (f.switch_profile(&id, "c3", json!("p2")), to_account("c4", "acc-1"));
+    profile.await.unwrap();
+    account.await.unwrap();
+    let sent: Vec<_> = f.state.identities.borrow().iter().map(|body| (body["accountId"].clone(), body["profile"]["preparedDir"].clone())).collect();
+    let expected = [
+        (json!("acc-2"), Value::Null),
+        (json!("acc-2"), json!("/prepared/p1/codex/acc-2")),
+        (json!("acc-2"), json!("/prepared/p2/codex/acc-2")),
+        (json!("acc-1"), json!("/prepared/p2/codex/acc-1")),
+    ];
+    assert_eq!(sent, expected, "each is composed from what the one before left");
+    let tab = f.tab(&id);
+    assert_eq!((tab.account_id.as_deref(), tab.profile_id), (Some("acc-1"), named("p2")));
+    f.cleanup().await;
+}
+
 /// "while a busy account switch stands on the tab, a profile switch is refused before it reaches the host"
 #[rt::test]
 async fn while_a_busy_account_switch_stands_on_the_tab_a_profile_switch_is_refused_before_it_reaches_the_host() {
