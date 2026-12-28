@@ -123,16 +123,10 @@ export interface DrillInWindow {
 }
 
 /**
- * One agent's drill-in window, in one pass over the thread's items — plus
- * `agentItemFilter`'s call-owner map, a second walk whenever the window holds
- * an unstamped output chunk, which the parent's own streamed command output
- * nearly always is (AGENTS.md: never add per-event work that walks the
- * window): its own items, in order,
- * with the prompt of each launch that carries one just before the launch's
- * place, and the time of its latest launch (where a live run starts when the
- * roster names none). A launch delivered twice is one prompt, the first: the
- * same launch id (`payload.toolUseId`), or — for a start that names none — the
- * same prompt.
+ * One agent's window in one pass (`agentItemFilter` may add a second for unstamped
+ * output chunks): its own items in order, each launch's prompt just before its place,
+ * and the latest launch time. A re-delivered launch is one prompt: same toolUseId,
+ * else same text.
  */
 export function drillInWindow(items: readonly ThreadItem[], agentId: string): DrillInWindow {
   const owns = agentItemFilter(items, agentId);
