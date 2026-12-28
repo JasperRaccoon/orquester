@@ -66,6 +66,8 @@ const AgentCard: React.FC<{
   showPace: boolean;
 }> = ({ agent, hidden, resetFormat, now, liveWindows, showPace }) => {
   const accounts = agent.accounts ?? [];
+  // The System (daemon-home) login pools into the head numbers, so it shows here too, as in the top-bar panel.
+  const logins = agent.system ? [...accounts, agent.system] : accounts;
   const pollWindows = normalizeUsageWindows(agent.id, agent.lastKnown ?? agent);
   // Windows an open chat thread reported through `account.rate-limits.updated`.
   // They merge by window id — already done in the store — and anything
@@ -119,9 +121,9 @@ const AgentCard: React.FC<{
         </div>
       </header>
       <div className="space-y-2">
-        {accounts.length > 0 || agent.system ? (
+        {logins.length > 0 ? (
           <>
-            {accounts.map((a) => (
+            {logins.map((a) => (
               <AccountBlock
                 key={a.id}
                 agentId={agent.id}
@@ -131,18 +133,6 @@ const AgentCard: React.FC<{
                 showPace={showPace}
               />
             ))}
-            {/* The System (daemon-home) login pools into the head numbers, so it
-                stays visible here for the same reason as in the top-bar panel. */}
-            {agent.system && (
-              <AccountBlock
-                key={agent.system.id}
-                agentId={agent.id}
-                account={agent.system}
-                resetFormat={resetFormat}
-                now={now}
-                showPace={showPace}
-              />
-            )}
             {/* A pooling agent still gets its live provider windows: they are
                 per credential, not per account, so they sit below the cards
                 rather than inside one. */}

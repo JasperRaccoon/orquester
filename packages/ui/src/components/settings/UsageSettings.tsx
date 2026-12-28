@@ -6,9 +6,9 @@ import type { UsageResetFormat } from "../../lib/usage-display";
 import { getRegistryIcon } from "../../icons";
 import { useRegistry, useUsageResetFormat } from "../../hooks";
 import { useAppStore } from "../../store/app";
-import { Button } from "../ui";
+import { Button, Segmented } from "../ui";
 import { UsagePricesDialog } from "../usage/UsagePricesDialog";
-import { LinkRow, SegmentedControl, SettingRow, SettingsPage, SettingsSection, ToggleRow, useSave } from "./primitives";
+import { LinkRow, SettingRow, SettingsPage, SettingsSection, ToggleRow, useSave } from "./primitives";
 import { UsageOverview } from "./UsageOverview";
 
 /** "Model prices": opens the editor for the connected daemon's per-model prices. */
@@ -43,10 +43,10 @@ const CHIP_OPTIONS: { value: UsagePrefs["chip"]; label: string }[] = [
   { value: "grok", label: "Grok" }
 ];
 
-export const RESET_OPTIONS: { value: UsageResetFormat; label: string }[] = [
-  { value: "relative", label: "Countdown" },
-  { value: "absolute", label: "Clock" },
-  { value: "both", label: "Both" }
+export const RESET_OPTIONS: { value: UsageResetFormat; label: string; title: string }[] = [
+  { value: "relative", label: "Countdown", title: "Show reset times as a countdown" },
+  { value: "absolute", label: "Clock", title: "Show reset times as a clock time" },
+  { value: "both", label: "Both", title: "Show reset times as a countdown and a clock time" }
 ];
 
 export const UsageSettings: React.FC = () => {
@@ -116,15 +116,13 @@ export const UsageSettings: React.FC = () => {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-neutral-400">Resets as</span>
-            <SegmentedControl
-              size="xs"
-              ariaLabel="Show reset times as"
+            <Segmented
+              size="sm"
+              wrap
+              label="Show reset times as"
               value={resetFormat}
               onChange={setResetFormat}
-              options={RESET_OPTIONS.map((o) => ({
-                ...o,
-                title: `Show reset times as a ${o.label.toLowerCase()}`
-              }))}
+              options={RESET_OPTIONS}
             />
           </div>
         }
@@ -145,8 +143,9 @@ export const UsageSettings: React.FC = () => {
           description={chipOff ? "Applies once the chip is shown." : "Busiest is the agent closest to a limit."}
           className={cn("transition-opacity duration-150", chipOff && "opacity-50")}
         >
-          <SegmentedControl
-            ariaLabel="Chip shows"
+          <Segmented
+            wrap
+            label="Chip shows"
             value={prefs.chip}
             onChange={(chip) => void chipSave.run(() => setUsage({ chip }))}
             options={CHIP_OPTIONS.map((o) => ({

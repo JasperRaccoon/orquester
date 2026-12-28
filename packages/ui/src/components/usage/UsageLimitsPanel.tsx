@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { useUsageResetFormat } from "../../hooks";
 import { useAppStore } from "../../store/app";
-import { SegmentedControl } from "../settings/primitives";
+import { Segmented } from "../ui";
 import { UsageOverview } from "../settings/UsageOverview";
 import { RESET_OPTIONS } from "../settings/UsageSettings";
 import type { UsageLimitsPanelProps } from "./types";
@@ -45,12 +45,13 @@ export const UsageLimitsPanel: React.FC<UsageLimitsPanelProps> = ({ active }) =>
     <section className="flex flex-col gap-3" aria-label="Limits">
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span className="text-xs text-neutral-500">Show resets as</span>
-        <SegmentedControl
-          size="xs"
-          ariaLabel="Show reset times as"
+        <Segmented
+          size="sm"
+          wrap
+          label="Show reset times as"
           value={resetFormat}
           onChange={setResetFormat}
-          options={RESET_OPTIONS.map((o) => ({ ...o, title: `Show reset times as a ${o.label.toLowerCase()}` }))}
+          options={RESET_OPTIONS}
         />
       </div>
       <UsageOverview refreshing={refreshing} onRefresh={() => void refresh()} showPace />
