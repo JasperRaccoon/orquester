@@ -74,8 +74,9 @@ jobs:
           sudo diskutil enableOwnership /Volumes/o
           sudo install -d -o "$(id -u)" /Volumes/o/t /Volumes/o/t/home
           export HOME=/Volumes/o/t/home TMPDIR=/Volumes/o/t
-          # Everything is built first, then four crates' tests run at a time.
-          scripts/gate "$RUNNER_TEMP/logs" 4 --part ${{ matrix.part }}/4 $CRATES
+          # One test program at a time: building is what takes long here, and several at once on four slow
+          # cores make tests that wait for a real program fail.
+          scripts/gate "$RUNNER_TEMP/logs" 1 --part ${{ matrix.part }}/4 $CRATES
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
