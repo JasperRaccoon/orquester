@@ -46,16 +46,12 @@ fn read_tool_image_path<'v>(tool_name: &str, input: &'v Map<String, Value>) -> O
 }
 
 /// Tool name (plus its input, where the input decides; `None` is `{}`) → the closed `CanonicalItemType`.
-///
-/// *differs from T3:* the step-list tools, `ToolSearch` and an MCP tool's `mcp__` prefix get explicit arms ahead of the substring
-/// ladder. T3's ladder classifies `TaskCreate` as `file_change` (it contains "create") and `ToolSearch` as a plain dynamic call by
-/// accident rather than by decision; both are live tools on CLI 2.1.210. It read `mcp__github__create_issue` as a file change too, so a
-/// running MCP call's row said "File change".
 pub fn classify_tool_item_type(tool_name: &str, input: Option<&Map<String, Value>>) -> CanonicalItemType {
     if input.and_then(|input| read_tool_image_path(tool_name, input)).is_some() {
         return CanonicalItemType::ImageView;
     }
     // `TodoWrite` too: the substring ladder reads "write" and badged a to-do row as an edit.
+    // `ToolSearch` is listed by decision: the ladder reaches the same type only through its fallback.
     if is_step_list_tool(tool_name) || ["TodoWrite", "ToolSearch"].contains(&str16::trim(tool_name)) {
         return CanonicalItemType::DynamicToolCall;
     }
@@ -67,7 +63,7 @@ pub fn classify_tool_item_type(tool_name: &str, input: Option<&Map<String, Value
         return CanonicalItemType::McpToolCall;
     }
     // `Workflow` launches a fleet of agents: its run is the roster's workflow group.
-    if has(&["agent", "subagent", "sub-agent"]) || normalized == "task" || normalized == "workflow" {
+    if has(&["agent"]) || normalized == "task" || normalized == "workflow" {
         return CanonicalItemType::CollabAgentToolCall;
     }
     if has(&["bash", "command", "shell", "terminal"]) {

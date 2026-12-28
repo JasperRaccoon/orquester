@@ -59,9 +59,6 @@ function readToolImagePath(
     return undefined;
   }
   const value = raw.trim();
-  if (value.length === 0) {
-    return undefined;
-  }
   const dot = value.lastIndexOf(".");
   if (dot < 0) {
     return undefined;
@@ -72,13 +69,6 @@ function readToolImagePath(
 /**
  * Tool name (plus its input, where the input decides) → the closed
  * `CanonicalItemType`.
- *
- * *differs from T3:* the step-list tools, `ToolSearch` and an MCP tool's
- * `mcp__` prefix get explicit arms ahead of the substring ladder. T3's ladder
- * classifies `TaskCreate` as `file_change` (it contains "create") and
- * `ToolSearch` as a plain dynamic call by accident rather than by decision;
- * both are live tools on CLI 2.1.210. It read `mcp__github__create_issue` as a
- * file change too, so a running MCP call's row said "File change".
  */
 export function classifyToolItemType(
   toolName: string,
@@ -88,6 +78,7 @@ export function classifyToolItemType(
     return "image_view";
   }
   // `TodoWrite` too: the substring ladder reads "write" and badged a to-do row as an edit.
+  // `ToolSearch` is listed by decision: the ladder reaches the same type only through its fallback.
   if (isStepListTool(toolName) || toolName.trim() === "TodoWrite" || toolName.trim() === "ToolSearch") {
     return "dynamic_tool_call";
   }
@@ -102,9 +93,7 @@ export function classifyToolItemType(
     normalized.includes("agent") ||
     normalized === "task" ||
     // It launches a fleet of them: its run is the roster's workflow group.
-    normalized === "workflow" ||
-    normalized.includes("subagent") ||
-    normalized.includes("sub-agent")
+    normalized === "workflow"
   ) {
     return "collab_agent_tool_call";
   }

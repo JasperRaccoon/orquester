@@ -18,6 +18,7 @@
 //! `thread.goal.updated`: a real change of state only, and `progress` at most once per 30 s.
 //!
 //! Pure: no filesystem, no timers. The normaliser feeds it frame by frame, and the session hands it what the transcript said.
+use orq_adapter_claude_1::agent_host::adapters::claude::classify::{extract_text_content, trimmed_string};
 use orq_agent_host_boxes_1::agent_host::adapter::Clock;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, parse_agent_goal, same_goal_state,
@@ -135,12 +136,8 @@ fn parse_goal_active_suffix(suffix: &str) -> Option<(f64, Option<String>)> {
 /// A local command's printed text: the text blocks of the frame's content, or, when those are empty, `local_command_source` without its
 /// `<local-command-stdout>` tags.
 pub fn local_command_output_text(content: Option<&Value>, source: Option<&Value>) -> Option<String> {
-    if let Some(blocks) = content.and_then(Value::as_array) {
-        let text: String = blocks
-            .iter()
-            .filter(|block| json::get_str(block, &["type"]) == Some("text"))
-            .filter_map(|block| json::get_str(block, &["text"]))
-            .collect();
+    if content.is_some_and(Value::is_array) {
+        let text = extract_text_content(content);
         let text = str16::trim(&text);
         if !text.is_empty() {
             return Some(text.to_owned());
@@ -216,9 +213,6 @@ pub fn parse_goal_check_in(text: &str) -> Option<GoalCheckIn> {
 /// The last instant a `Date` can hold (ECMA-262 §21.4.1.22, TimeClip).
 const MAX_DATE_MS: f64 = 8.64e15;
 
-fn trimmed_text(value: Option<&Value>) -> Option<String> {
-    value?.as_str().map(str16::trim).filter(|text| !text.is_empty()).map(str::to_owned)
-}
 /// An `active_goal` frame's `value`, read field-wise.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClaudeActiveGoal {
@@ -246,7 +240,7 @@ pub fn parse_active_goal_value(value: Option<&Value>) -> Option<Option<ClaudeAct
         condition,
         iterations,
         set_at: set_at.and_then(|ms| Date::new(ms).to_iso_string().ok()),
-        last_reason: trimmed_text(record.get("last_reason")),
+        last_reason: trimmed_string(record.get("last_reason")),
     }))
 }
 
@@ -297,7 +291,7 @@ pub fn parse_goal_status_row(value: &Value) -> Option<ClaudeGoalStatusRow> {
         sentinel: flag("sentinel"),
         failed: flag("failed"),
         condition: attachment.get("condition").and_then(Value::as_str).unwrap_or_default().to_owned(),
-        reason: trimmed_text(attachment.get("reason")),
+        reason: trimmed_string(attachment.get("reason")),
         iterations: count(attachment.get("iterations")),
         duration_ms: count(attachment.get("durationMs")),
         tokens: count(attachment.get("tokens")),

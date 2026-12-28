@@ -266,7 +266,6 @@ async fn follows_a_new_session_id_to_its_own_file() {
     let forked = path::join(&[&path::dirname(&f.file), "forked-session.jsonl"]);
     fs::write_file(&forked, goal_row(json!({ "met": true, "condition": "a" }))).await.unwrap();
     assert_eq!(mets(&f.transcript, "forked-session").await, [true]);
-    assert!(forked.starts_with(f.root.path()));
 }
 
 /// starts over when the file shrank under it

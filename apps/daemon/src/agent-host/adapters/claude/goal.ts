@@ -37,6 +37,7 @@ import type {
 import { parseAgentGoal, sameGoalState } from "@orquester/api/agent-chat";
 
 import type { Clock } from "../../adapter.ts";
+import { extractTextContent, trimmedString } from "./classify.ts";
 
 /** At most one `progress` update per this window, per thread. */
 const GOAL_PROGRESS_THROTTLE_MS = 30_000;
@@ -169,17 +170,7 @@ const LOCAL_COMMAND_OUTPUT_RE = /<local-command-(stdout|stderr)>([\s\S]*?)<\/loc
  */
 export function localCommandOutputText(content: unknown, source: unknown): string | undefined {
   if (Array.isArray(content)) {
-    const text = content
-      .map((block) =>
-        block !== null &&
-        typeof block === "object" &&
-        (block as { type?: unknown }).type === "text" &&
-        typeof (block as { text?: unknown }).text === "string"
-          ? (block as { text: string }).text
-          : ""
-      )
-      .join("")
-      .trim();
+    const text = extractTextContent(content).trim();
     if (text.length > 0) {
       return text;
     }
@@ -309,10 +300,7 @@ export function parseActiveGoalValue(value: unknown): ClaudeActiveGoal | null | 
     setAtMs <= MAX_DATE_MS
       ? new Date(setAtMs).toISOString()
       : undefined;
-  const lastReason =
-    typeof record.last_reason === "string" && record.last_reason.trim().length > 0
-      ? record.last_reason.trim()
-      : undefined;
+  const lastReason = trimmedString(record.last_reason);
   return {
     condition,
     iterations,
@@ -366,10 +354,7 @@ export function parseGoalStatusRow(value: unknown): ClaudeGoalStatusRow | undefi
   if (attachment.type !== "goal_status") {
     return undefined;
   }
-  const reason =
-    typeof attachment.reason === "string" && attachment.reason.trim().length > 0
-      ? attachment.reason.trim()
-      : undefined;
+  const reason = trimmedString(attachment.reason);
   const iterations = count(attachment.iterations);
   const durationMs = count(attachment.durationMs);
   const tokens = count(attachment.tokens);

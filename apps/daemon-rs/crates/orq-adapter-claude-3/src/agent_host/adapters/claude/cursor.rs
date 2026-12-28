@@ -14,20 +14,13 @@
 //! fork rewrites every uuid, so only the pair still says which turn a fork uuid starts, and a rewind names its cut by turn id (fixtures
 //! README observation 21). `turnStartMessageIds` is the legacy positional list of the same uuids; it is still written, because an older
 //! host reads nothing else.
+use orq_agent_host_store_1::agent_host::orchestration::resume::is_usable_conversation_id;
 use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
 
-/// The same shape rule the host's create-time resume (`orchestration/resume.ts`) and the terminal launch path (`resumeLaunchArgs`)
-/// apply: the leading character excludes `-`, so an id can never arrive as a flag, and no `..` segment survives.
-///
-/// It is deliberately **not** a uuid check: the cursor also arrives in the minimal `{threadId, resume}` form the resume picker builds, and a
-/// uuid-only rule would silently degrade a perfectly good resume into a fresh session, the one outcome a resume must prevent.
+/// Not a uuid check: the ids of the resume picker's minimal cursor pass here too.
 fn resume_id(value: Option<&Value>) -> Option<&str> {
-    let id = value?.as_str().filter(|id| !id.is_empty() && rt::str16::len(id) <= 256)?;
-    if !rt::re!(r"^[\w.][\w.\-/]*$").test(id) {
-        return None;
-    }
-    (!id.split('/').any(|segment| segment == "..")).then_some(id)
+    value?.as_str().filter(|id| is_usable_conversation_id(id))
 }
 
 /// A string that is not empty.

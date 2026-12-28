@@ -23,29 +23,7 @@
  * still written, because an older host reads nothing else.
  */
 
-/**
- * The same shape rule the host's create-time resume
- * (`orchestration/resume.ts`) and the terminal launch path (`resumeLaunchArgs`
- * in `apps/daemon/src/sessions.ts`) apply: the leading character excludes `-`,
- * so an id can never arrive as a flag, and no `..` segment survives.
- *
- * It is deliberately **not** a uuid check. Claude's own session ids are uuids
- * today, but the cursor also arrives in the minimal `{threadId, resume}` form
- * the resume picker builds, and a uuid-only rule would silently degrade a
- * perfectly good resume into a fresh session — the one outcome a resume must
- * prevent.
- */
-const RESUME_ID_PATTERN = /^[\w.][\w.\-/]*$/;
-
-function isResumeId(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 256) {
-    return false;
-  }
-  if (!RESUME_ID_PATTERN.test(value)) {
-    return false;
-  }
-  return !value.split("/").includes("..");
-}
+import { isUsableConversationId } from "../../orchestration/resume.ts";
 
 /**
  * One turn boundary: OUR turn id — the fold's, the one a `RollbackTarget`
@@ -105,7 +83,8 @@ export function readClaudeResumeCursor(
   }
   const record = value as Record<string, unknown>;
   const resume = record.resume;
-  if (!isResumeId(resume)) {
+  // Not a uuid check: the ids of the resume picker's minimal cursor pass here too.
+  if (!isUsableConversationId(resume)) {
     return undefined;
   }
   const threadId = typeof record.threadId === "string" ? record.threadId : undefined;
@@ -116,7 +95,7 @@ export function readClaudeResumeCursor(
   ) {
     return undefined;
   }
-  const resumeSessionAt = isResumeId(record.resumeSessionAt)
+  const resumeSessionAt = isUsableConversationId(record.resumeSessionAt)
     ? record.resumeSessionAt
     : undefined;
   const turnCount =
