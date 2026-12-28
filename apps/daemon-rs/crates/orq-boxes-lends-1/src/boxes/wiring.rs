@@ -25,7 +25,7 @@
 //! scope a chat's launch synced, under `BoxConfigSync::watch` from its setup (or the daemon's start,
 //! or the plugin's switch-on) until its destroy (`BoxConfigWatches`).
 use super::agent_ssh::service::AgentSshLogger;
-use super::agent_ssh::{AgentSsh, AgentSshAliasInfo, AgentSshChats, AgentSshDeps, create_machine_ssh_access};
+use super::agent_ssh::{AgentSsh, AgentSshChats, AgentSshDeps, create_machine_ssh_access};
 use super::lends::routes::register_account_lend_routes;
 use super::lends::service::{AccountLends, AccountLendsDeps, LendSession, has_active_lend};
 use super::tooling::provisioner::{BoxToolingProvisionerDeps, BoxToolingProvisionerHandle, create_box_tooling_provisioner};
@@ -136,9 +136,6 @@ pub struct DaemonBoxesDeps {
     pub session_path: Rc<dyn Fn() -> String>,
     /// `log`, `info`, `warn` and `error` are used.
     pub logger: Rc<dyn Logger>,
-    /// Installs Chromium and the desktop stack in a Linux box for its project's Browser and Desktop tabs (default: `create_box_gui_installer` from
-    /// `remote/gui`; tests pass a fake).
-    pub gui_installer: Option<Rc<dyn BoxGuiInstaller>>,
     /// The host's voxl, copied into VMs for their desktops (absent: VM desktops use RFB).
     pub voxl_status: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, Result<DesktopVoxlStatus>>>>,
     /// Agent SSH: the `agentPrefs.sshConfigInclude` setting (Settings → Agent chat), read at start. Absent: off.
@@ -510,10 +507,6 @@ impl DaemonBoxes {
         let host = create_host(compose_index_contributors(vec![chat_index, self.terminals.index_contributor()]));
         BoxAwareSessionManager::new(host, self.terminals.clone(), self.deps.catalog.clone())
     }
-    /// A machine-level alias of a paired machine's box as agents type it, for `list_machines`; `None` when it has none.
-    pub fn machine_ssh_alias(&self, box_id: &str) -> Option<AgentSshAliasInfo> {
-        self.agent_ssh.machine_alias(box_id)
-    }
     /// Load the records and follow the plugin switch. Before `ISessionManager::reattach`.
     pub async fn start(&self) {
         self.service.start().await;
@@ -820,7 +813,7 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
     let hub_logger: Rc<dyn BoxHubLogger> = Rc::new(log.clone());
     let line_logger: Rc<dyn Logger> = Rc::new(log.clone());
     let builds = create_box_agent_builds(BoxAgentBuildsOptions { appdir: deps.base_dir.clone(), logger: Some(hub_logger.clone()), ..Default::default() });
-    let gui = deps.gui_installer.clone().unwrap_or_else(|| create_box_gui_installer(BoxGuiInstallerDeps { logger: Some(hub_logger.clone()) }));
+    let gui = create_box_gui_installer(BoxGuiInstallerDeps { logger: Some(hub_logger.clone()) });
 
     let built = ServiceRef::default();
     let gh_api = BoxGhApiDeps {

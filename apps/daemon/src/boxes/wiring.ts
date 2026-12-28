@@ -41,7 +41,7 @@ import type { PluginsService } from "../plugins/plugins-service.ts";
 import { createTsRustToolingPlugin } from "../plugins/ts-rust/box-tooling.ts";
 import type { RegistryService } from "../registry.ts";
 import type { ISessionManager, SessionIndexContributor } from "../sessions";
-import { AgentSsh, createMachineSshAccess, type AgentSshAliasInfo } from "./agent-ssh/index.ts";
+import { AgentSsh, createMachineSshAccess } from "./agent-ssh/index.ts";
 import { buildBootstrap } from "./bootstrap/bootstrap.ts";
 import { nodeCredentialFiles } from "./broker/credentials.ts";
 import { createAgentTokenBroker } from "./broker/broker.ts";
@@ -53,7 +53,6 @@ import {
   createBoxAgentBuilds,
   createBoxHub,
   registerBoxHubRoutes,
-  type BoxAgentBuilds,
   type BoxHubServer,
   type BoxRecordStore as HubRecordStore
 } from "./hub/index.ts";
@@ -82,7 +81,7 @@ import {
 } from "./sync/index.ts";
 import { createTailscaleKeys, type TailscaleCredentials as TailscaleApiCredentials } from "./tailscale/keys.ts";
 import { createLocalTailscale, type DaemonHttpAddress, type LocalTailscale } from "./tailscale/local.ts";
-import { createBoxGuiInstaller, type BoxGuiInstaller } from "./remote/gui/index.ts";
+import { createBoxGuiInstaller } from "./remote/gui/index.ts";
 import type { TemporaryBoxes } from "./temporary/contract.ts";
 import { ProjectBoxForwards } from "./temporary/project-forwards.ts";
 import type { TemporaryBoxTools } from "./temporary/tools.ts";
@@ -118,11 +117,6 @@ export interface DaemonBoxesDeps {
   /** The session PATH every terminal gets (MCP servers bridged for box chats start with it). */
   sessionPath: () => string;
   logger: Pick<Console, "log" | "info" | "warn" | "error">;
-  /**
-   * Installs Chromium and the desktop stack in a Linux box for its project's Browser and Desktop
-   * tabs (default: `createBoxGuiInstaller()` from `remote/gui`; tests pass a fake).
-   */
-  guiInstaller?: BoxGuiInstaller;
   /** The host's voxl, copied into VMs for their desktops (absent: VM desktops use RFB). */
   voxlStatus?: () => Promise<DesktopVoxlStatus>;
   /** Agent SSH: the `agentPrefs.sshConfigInclude` setting (Settings → Agent chat), read at start. */
@@ -150,9 +144,6 @@ export interface DaemonBoxes {
   service: BoxService;
   registry: BoxRegistry;
   hub: BoxHubServer;
-  tooling: BoxToolingProvisionerHandle;
-  configSync: BoxConfigSyncService;
-  builds: BoxAgentBuilds;
   /** Linux VM desktops: the desktop manager's `boxes` option. */
   desktops: BoxDesktops;
   /** The one owner of each box's forward list (`host-tcp` channels): box projects' forwards, and devices' port forwards to a device host. */
@@ -167,8 +158,6 @@ export interface DaemonBoxes {
   agentSsh: Pick<AgentSsh, "setIncludeEnabled">;
   /** Agent SSH for the machines registry: the machine-level aliases of Free-use machines (`machines/ports.ts`). */
   machineSshAccess: MachineSshAccessPort;
-  /** A machine-level alias of a paired machine's box as agents type it, for `list_machines`; null when it has none. */
-  machineSshAlias(boxId: string): AgentSshAliasInfo | null;
   /** Load the records and follow the plugin switch. Before `sessions.reattach()`. */
   start(): Promise<void>;
   attach(attachment: DaemonBoxesAttachment): Promise<void>;
@@ -205,12 +194,12 @@ function tailscaleApiCredentials(credentials: TailscaleCredentials): TailscaleAp
 
 export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
   const { logger } = deps;
-  const hubLogger = {
+  const boxesLogger = {
     info: (message: string, fields?: Record<string, unknown>) => logger.log(`[boxes] ${message}`, fields ?? ""),
     warn: (message: string, fields?: Record<string, unknown>) => logger.warn(`[boxes] ${message}`, fields ?? "")
   };
-  const builds = createBoxAgentBuilds({ appdir: deps.baseDir, logger: hubLogger });
-  const gui = deps.guiInstaller ?? createBoxGuiInstaller({ logger: hubLogger });
+  const builds = createBoxAgentBuilds({ appdir: deps.baseDir, logger: boxesLogger });
+  const gui = createBoxGuiInstaller({ logger: boxesLogger });
 
   // The hub reads and updates box records; the service owns them and needs the hub. The service is
   // built right below, before anything can call the hub.
@@ -228,7 +217,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
     }
   };
   const workspaceAccount = workspaceAccountFromFiles({ accountsFile: deps.accountsFile, workspacesMetaFile: deps.workspacesMetaFile });
-  const ghApi: BoxGhApiDeps = { workspaceAccount, logger: { warn: (message, meta) => logger.warn(`[boxes] ${message}`, meta ?? "") } };
+  const ghApi: BoxGhApiDeps = { workspaceAccount, logger: boxesLogger };
   const hub = createBoxHub({
     appdir: deps.baseDir,
     records,
@@ -241,7 +230,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
     },
     builds,
     enabled: () => service?.enabled() ?? false,
-    logger: hubLogger
+    logger: boxesLogger
   });
 
   const configSync = new BoxConfigSyncService({
@@ -314,13 +303,13 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
     tooling,
     // Terminals closed while their box was away are ended when it is back, across restarts too.
     pendingKillsFile: boxPendingTerminalKillsPath(deps.baseDir),
-    logger: { warn: (message, meta) => logger.warn(`[boxes] ${message}`, meta ?? "") }
+    logger: boxesLogger
   });
   const gitRoute = createBoxGitRouteResolver(registry);
   // Desktops of Linux box projects run in their VM; the GUI installer sets up the desktop stack there.
   const desktops = new BoxDesktops({ registry, hub, tooling, installer: gui, ...(deps.voxlStatus ? { voxl: deps.voxlStatus } : {}) });
   // A box project's chat forwards temporary-box ports into its own box (the hub's `host-tcp` channels).
-  const projectForwards = new ProjectBoxForwards({ hub, registry, logger: { warn: (message, meta) => logger.warn(`[boxes] ${message}`, meta ?? "") } });
+  const projectForwards = new ProjectBoxForwards({ hub, registry, logger: boxesLogger });
 
   // ---- attached later ----------------------------------------------------------------------
   let transcripts: BoxTranscriptSyncService | null = null;
@@ -351,7 +340,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
       projectPath: (threadId) => agentChat?.chat.get(threadId)?.projectPath || null
     },
     includeSetting: deps.sshConfigInclude ?? (async () => false),
-    logger: { warn: (message, meta) => logger.warn(`[boxes] ${message}`, meta ?? ""), info: (message, meta) => logger.log(`[boxes] ${message}`, meta ?? "") }
+    logger: boxesLogger
   });
   boxes.byo.setBeforeRemove((boxId) => agentSsh.machineRemoving(boxId));
 
@@ -476,16 +465,12 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
     service: boxes,
     registry,
     hub,
-    tooling,
-    configSync,
-    builds,
     desktops,
     projectForwards,
     gitRoute,
     workflowSandbox: { registry, hub, tooling },
     agentSsh,
     machineSshAccess: createMachineSshAccess(agentSsh),
-    machineSshAlias: (boxId) => agentSsh.machineAlias(boxId),
 
     wrapSessions(createHost, chatIndex) {
       const host = createHost(composeIndexContributors(chatIndex, terminals.indexContributor()));
@@ -563,16 +548,13 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
       registerBoxGitAuth(hub, {
         workspaceAccount,
         knownHosts: (host, port) => knownHostsForBox({ keysDir: deps.keysDir, home: deps.home, host, port }),
-        logger: { warn: (message, meta) => logger.warn(`[boxes] ${message}`, meta ?? "") }
+        logger: boxesLogger
       });
       registerBoxGhApi(hub, ghApi);
       registerMcpBridge(hub, {
         appdir: deps.baseDir,
         baseEnv: () => ({ PATH: deps.sessionPath(), HOME: deps.home }),
-        logger: {
-          info: (message, detail) => logger.log(`[boxes] ${message}`, detail ?? ""),
-          warn: (message, detail) => logger.warn(`[boxes] ${message}`, detail ?? "")
-        }
+        logger: boxesLogger
       });
 
       // Transcripts: built now, after `registry.init()`, so OpenCode's resolved binary is known.
@@ -599,7 +581,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
         registry,
         hub,
         installer: gui,
-        logger: { warn: (message, meta) => logger.warn(`[boxes] ${message}`, meta ?? "") }
+        logger: boxesLogger
       });
       boxBrowsers = vmBrowsers;
       attachment.browsers.setRemoteChrome((projectPath) => vmBrowsers.launcherFor(projectPath));
@@ -612,7 +594,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
         browsers: attachment.browsers,
         browserRunsInBox: (projectPath) => vmBrowsers.runsInBox(projectPath),
         ownPorts: (boxId) => vmBrowsers.ownPorts(boxId),
-        logger: { warn: (message, meta) => logger.warn(`[boxes] ${message}`, meta ?? "") }
+        logger: boxesLogger
       });
       await forwards.restore().catch((error) => logger.warn("[boxes] Restoring dev-server forwards failed", errorText(error)));
 

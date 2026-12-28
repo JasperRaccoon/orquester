@@ -120,7 +120,6 @@ impl Daemon {
             write_json,
             session_path: Rc::new(|| "/usr/bin".into()),
             logger: complaints.clone(),
-            gui_installer: None,
             voxl_status: None,
             ssh_config_include: None,
             local_tailscale: Some(create_local_tailscale(offline)),
