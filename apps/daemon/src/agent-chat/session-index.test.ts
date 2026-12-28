@@ -91,7 +91,6 @@ test("reattach routes chat records to their contributor and never attaches a PTY
   const h = await harness([chatRecord("chat-1", 0), terminalRecord("bash-1", "shell", 1)], ["chat-1", "bash-1"]);
   await h.manager.reattach();
   assert.equal(h.chat.get("chat-1")?.kind, "agent-chat");
-  assert.equal(h.chat.lastSeq("chat-1"), 7, "the render cursor survives a daemon restart");
   assert.equal(h.manager.get("chat-1"), undefined, "the PTY manager never holds a chat tab");
   assert.equal(h.manager.get("bash-1")?.id, "bash-1");
   assert.equal(h.manager.get("bash-1")?.legacyAgentTerminal, undefined);
@@ -151,12 +150,14 @@ test("one persisted index holds updated chat and terminal records", async () => 
   const h = await harness([chatRecord("chat-1", 1), terminalRecord("bash-1", "shell", 0)], ["bash-1"]);
   try {
     await h.manager.reattach();
-    h.chat.noteSeq("chat-1", 11);
+    h.chat.rename("chat-1", "renamed", "claude");
     h.manager.persistIndexNow();
     await drainSessionIndexWrites(h.indexPath);
     const raw = JSON.parse(await readFile(h.indexPath, "utf8")) as { sessions: SessionRecord[] };
     assert.deepEqual(raw.sessions.map((row) => row.id).sort(), ["bash-1", "chat-1"]);
-    assert.equal(raw.sessions.find((row) => row.id === "chat-1")?.chat?.lastSeq, 11);
+    const chat = raw.sessions.find((row) => row.id === "chat-1");
+    assert.equal(chat?.title, "renamed");
+    assert.equal(chat?.chat?.lastSeq, 7, "the stored `lastSeq` is written back as it was");
   } finally {
     h.manager.closeAll();
     await h.cleanup();

@@ -7,8 +7,7 @@ import { ChatAwareSessionManager, type ChatSessionLifecycle } from "./session-ro
 import { EventEmitter } from "node:events";
 import type { ISessionManager } from "../sessions.ts";
 
-// tab records: the tolerant parse, the legacy `agent` migration, and the
-// one per-project order that spans both kinds.
+// Tab records: the tolerant parse, and the one per-project order that spans both kinds.
 
 function chatManager(onPersist: () => void = () => undefined): ChatSessionManager {
   return new ChatSessionManager({ requestPersist: onPersist });
@@ -46,7 +45,6 @@ test("a created chat tab round-trips through its sessions.json record", () => {
   assert.equal(summary?.kind, "agent-chat");
   assert.equal(summary?.order, 0);
   assert.equal(summary?.accountId, "acc-1");
-  assert.equal(reloaded.lastSeq("t1"), 0);
 });
 
 test("one bad chat record never poisons the index", () => {
@@ -100,7 +98,6 @@ test("one bad chat record never poisons the index", () => {
   assert.equal(chat.get("good")?.id, "good");
   assert.equal(chat.get("bad"), undefined);
   assert.equal(chat.get("terminal"), undefined, "a shell record is not a chat tab");
-  assert.equal(chat.lastSeq("good"), 3);
 });
 
 test("a chat record without a chat block is skipped, not resurrected as a half-thread", () => {
@@ -149,20 +146,6 @@ test("a malformed queued id is dropped, never the whole queue", () => {
   const chat = chatManager();
   chat.adoptPendingDeletes(["good", "", "also-good"] as string[]);
   assert.deepEqual(chat.pendingThreadDeletes(), ["good", "also-good"]);
-});
-
-test("lastSeq is monotonic — a stale frame cannot rewind a tab's cursor", () => {
-  let persists = 0;
-  const chat = chatManager(() => {
-    persists++;
-  });
-  seed(chat, "t1", 0);
-  const base = persists;
-  chat.noteSeq("t1", 10);
-  assert.equal(chat.lastSeq("t1"), 10);
-  chat.noteSeq("t1", 4);
-  assert.equal(chat.lastSeq("t1"), 10);
-  assert.equal(persists, base + 1, "only the advancing write persists");
 });
 
 test("the derived fields publish only when one actually moved", () => {
@@ -234,6 +217,7 @@ class FakePty implements ISessionManager {
   readonly lifecycle = new EventEmitter();
   readonly sessions = new Map<string, SessionSummary>();
   persisted = 0;
+  readonly subscribed: string[] = [];
   add(id: string, order: number, projectPath = "/w/p"): void {
     this.sessions.set(id, {
       id,
@@ -287,7 +271,8 @@ class FakePty implements ISessionManager {
     return this.sessions.delete(id);
   }
   closeByProjectPrefix(): void {}
-  subscribe(): () => void {
+  subscribe(id: string): () => void {
+    this.subscribed.push(id);
     return () => undefined;
   }
   shutdown(): void {}
@@ -305,18 +290,19 @@ function makeRouter(): {
   router: ChatAwareSessionManager;
   pty: FakePty;
   chat: ChatSessionManager;
-  closed: string[];
+  /** Each closed id, and whether the tab was still open when its close was cascaded. */
+  closed: Array<[string, boolean]>;
   renamed: Array<[string, string]>;
 } {
   const pty = new FakePty();
   const chat = chatManager();
-  const closed: string[] = [];
+  const closed: Array<[string, boolean]> = [];
   const renamed: Array<[string, string]> = [];
   const hooks: ChatSessionLifecycle = {
     create: async () => {
       throw new Error("not used");
     },
-    onClose: (id) => closed.push(id),
+    onClose: (id) => closed.push([id, chat.has(id)]),
     onRename: (id, title) => renamed.push([id, title])
   };
   return { router: new ChatAwareSessionManager(pty, chat, hooks), pty, chat, closed, renamed };
@@ -351,7 +337,7 @@ test("closing a chat tab cascades the host thread delete BEFORE forgetting it", 
   const { router, chat, closed } = makeRouter();
   seed(chat, "chat-1", 0);
   assert.equal(router.close("chat-1"), true);
-  assert.deepEqual(closed, ["chat-1"]);
+  assert.deepEqual(closed, [["chat-1", true]]);
   assert.equal(router.get("chat-1"), undefined);
 });
 
@@ -374,11 +360,12 @@ test("a managed-hook agent-event for a CHAT session is accepted and ignored, nev
 });
 
 test("the PTY-only surface is inert for a chat tab", async () => {
-  const { router, chat } = makeRouter();
+  const { router, pty, chat } = makeRouter();
   seed(chat, "chat-1", 0);
   assert.equal(await router.scrollback("chat-1"), "");
   assert.equal(router.buffer("chat-1"), "");
-  assert.equal(router.subscribe("chat-1", () => undefined, () => undefined)(), undefined);
+  router.subscribe("chat-1", () => undefined, () => undefined)();
+  assert.deepEqual(pty.subscribed, []);
   // …and untouched for a terminal.
   assert.equal(router.buffer("bash-1"), "pty");
 });

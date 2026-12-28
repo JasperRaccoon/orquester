@@ -1062,7 +1062,6 @@ export class AgentChatService {
       isHostHealthy: () => this.supervisor.isHealthy() || this.supervisor.hosts().length > 0,
       hostInstanceId: () => this.supervisor.status().hostInstanceId,
       chatSession: (id) => this.chat.get(id),
-      noteSeq: (id, seq) => this.chat.noteSeq(id, seq),
       agentRunRefusal: (id) => this.destroyedBoxRefusal(id),
       switchAccount: (id, body) => this.switchAccount(id, body),
       // The fence is the persisted busy switch itself (its nonce never leaves here).

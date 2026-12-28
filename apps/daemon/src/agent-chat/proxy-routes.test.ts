@@ -80,7 +80,6 @@ interface Harness {
   app: FastifyInstance;
   host: FakeHost;
   healthy: boolean;
-  seqs: Array<[string, number]>;
   providerBroadcasts: string[];
   restartResult: { hostInstanceId: string | null; markedThreadIds: string[] };
   /** `[sessionId, accountId]` per account switch reaching the service. */
@@ -97,7 +96,6 @@ async function makeHarness(
   const harness: Partial<Harness> = {
     host,
     healthy: true,
-    seqs: [],
     providerBroadcasts: [],
     restartResult: { hostInstanceId: "host-2", markedThreadIds: ["t1"] },
     accountSwitches: []
@@ -106,7 +104,6 @@ async function makeHarness(
     client: new AgentHostClient({ socketPath: host.socketPath, token: () => "tok" }),
     isHostHealthy: () => harness.healthy === true,
     chatSession: (id) => sessions[id],
-    noteSeq: (id, seq) => harness.seqs?.push([id, seq]),
     switchAccount: async (id, body) => {
       harness.accountSwitches?.push([id, body.accountId]);
       // `throw:<code>` refuses with that code, to pin the status of each one.
@@ -367,41 +364,18 @@ test("a malformed turn count is rejected before the hop", async () => {
   await h.close();
 });
 
-test("a thread read records the sequence it served (lastSeq)", async () => {
+test("a thread read passes the cursor and the window it asks for on to the host", async () => {
   const h = await makeHarness({ t1: tab("t1") });
   h.host.handler = (_req, res) =>
     res
       .writeHead(200, { "content-type": "application/json" })
       .end(JSON.stringify({ kind: "snapshot", thread: { seq: 17 } }));
-  await h.app.inject({ method: "GET", url: `${agentChatRoutes.thread("t1")}?after=3` });
-  assert.deepEqual(h.seqs, [["t1", 17]]);
-  assert.equal(h.host.requests[0].url, "/threads/t1/thread?after=3");
-  await h.close();
-});
-
-test("a thread read passes the window it asks for on to the host", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ kind: "snapshot", thread: { seq: 17 } }));
-  await h.app.inject({ method: "GET", url: `${agentChatRoutes.thread("t1")}?window=recent` });
+  await h.app.inject({ method: "GET", url: `${agentChatRoutes.thread("t1")}?after=3&window=recent` });
   await h.app.inject({ method: "GET", url: agentChatRoutes.thread("t1") });
   assert.deepEqual(
     h.host.requests.map((request) => request.url),
-    ["/threads/t1/thread?window=recent", "/threads/t1/thread"]
+    ["/threads/t1/thread?after=3&window=recent", "/threads/t1/thread"]
   );
-  await h.close();
-});
-
-test("an events-shaped read records its sequence too", async () => {
-  const h = await makeHarness({ t1: tab("t1") });
-  h.host.handler = (_req, res) =>
-    res
-      .writeHead(200, { "content-type": "application/json" })
-      .end(JSON.stringify({ kind: "events", seq: 9, events: [] }));
-  await h.app.inject({ method: "GET", url: agentChatRoutes.thread("t1") });
-  assert.deepEqual(h.seqs, [["t1", 9]]);
   await h.close();
 });
 
@@ -805,10 +779,6 @@ test("a history read forwards before/turns verbatim and passes the page through"
   assert.equal(h.host.requests[0].method, "GET");
   assert.equal(h.host.requests[0].url, "/threads/t1/history?before=eyJ0IjoidDEifQ&turns=500&windowCut=eyJ0IjoidDIifQ");
   assert.equal(h.host.requests[0].auth, "Bearer tok");
-  // The page names the thread's CURRENT seq but delivers only old turns:
-  // noting it would move the reconnect cursor past live events the
-  // client was never sent.
-  assert.deepEqual(h.seqs, []);
   await h.close();
 });
 
@@ -975,8 +945,6 @@ test("a prompts read forwards before/limit verbatim, and only those, and passes 
   assert.equal(h.host.requests[0].method, "GET");
   assert.equal(h.host.requests[0].url, "/threads/t1/prompts?before=eyJ0IjoidDEifQ&limit=9999");
   assert.equal(h.host.requests[0].auth, "Bearer tok");
-  // A page of old prompts says nothing about the live stream's cursor.
-  assert.deepEqual(h.seqs, []);
 
   await h.app.inject({ method: "GET", url: agentChatRoutes.prompts("t1") });
   assert.equal(h.host.requests[1].url, "/threads/t1/prompts", "no query: the host's first page");
@@ -1244,7 +1212,7 @@ function headHost(h: Harness, head: unknown): void {
   };
 }
 
-test("a head read is the host's own head, its query forwarded, its seq noted", async () => {
+test("a head read is the host's own head, its query forwarded", async () => {
   const h = await makeHarness({ t1: tab("t1") }, { hostInstanceId: () => "host-1" });
   const hostHead = threadHeadOf(headSnapshot, { replyChars: 100 });
   headHost(h, hostHead);
@@ -1253,7 +1221,6 @@ test("a head read is the host's own head, its query forwarded, its seq noted", a
   assert.deepEqual(response.json(), hostHead);
   assert.equal(h.host.requests.length, 1, "no snapshot read");
   assert.equal(h.host.requests[0].url, "/threads/t1/head?replyChars=100&turnIds=turn-1&messageIds=u%252C1");
-  assert.deepEqual(h.seqs, [["t1", 31]]);
   await h.close();
 });
 

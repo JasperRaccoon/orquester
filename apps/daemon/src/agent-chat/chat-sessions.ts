@@ -246,21 +246,6 @@ export class ChatSessionManager {
     return [...this.sessions.values()].filter((s) => s.chat.createUnconfirmed === true).map((s) => s.summary.id);
   }
 
-  /** The last sequence this tab was rendered at, for a reconnect. */
-  lastSeq(id: string): number {
-    return this.sessions.get(id)?.chat.lastSeq ?? 0;
-  }
-
-  /** Monotonic: a stale frame can never rewind a tab's cursor. */
-  noteSeq(id: string, seq: number): void {
-    const session = this.sessions.get(id);
-    if (!session || !Number.isInteger(seq) || seq <= session.chat.lastSeq) {
-      return;
-    }
-    session.chat.lastSeq = seq;
-    this.options.requestPersist();
-  }
-
   /** The account ids a live chat tab pins, for the idle-account refresher. */
   liveAccountIds(): Set<string> {
     const ids = new Set<string>();
@@ -320,13 +305,18 @@ export class ChatSessionManager {
     return { ...summary };
   }
 
+  /** A setter changed the tab: announced, written out, and answered as a copy. */
+  private changed(session: ChatSession): SessionSummary {
+    this.lifecycle.emit("updated", { ...session.summary });
+    this.options.requestPersist();
+    return { ...session.summary };
+  }
+
   rename(id: string, title: string, fallback: string): SessionSummary | undefined {
     const session = this.sessions.get(id);
     if (!session) return undefined;
     session.summary.title = title.trim() || fallback;
-    this.lifecycle.emit("updated", { ...session.summary });
-    this.options.requestPersist();
-    return { ...session.summary };
+    return this.changed(session);
   }
 
   /**
@@ -399,9 +389,7 @@ export class ChatSessionManager {
     // `undefined`, never `""`: the summary's account id is absent for the
     // system identity, which is the shape every client already renders.
     session.summary.accountId = input.accountId || undefined;
-    this.lifecycle.emit("updated", { ...session.summary });
-    this.options.requestPersist();
-    return { ...session.summary };
+    return this.changed(session);
   }
 
   /**
@@ -416,9 +404,7 @@ export class ChatSessionManager {
     if (profileId === null) delete session.chat.profileId;
     else session.chat.profileId = profileId;
     session.summary.profileId = profileId;
-    this.lifecycle.emit("updated", { ...session.summary });
-    this.options.requestPersist();
-    return { ...session.summary };
+    return this.changed(session);
   }
 
   /** The chat's Agent Profile, or null (Global); undefined for no such tab. */
@@ -457,9 +443,7 @@ export class ChatSessionManager {
       session.chat.usageLimit = next;
       session.summary.usageLimit = publicUsageLimit(next);
     }
-    this.lifecycle.emit("updated", { ...session.summary });
-    this.options.requestPersist();
-    return { ...session.summary };
+    return this.changed(session);
   }
 
   /** The "switched account after a usage limit" notice (`SessionSummary.limitFailover`), or null. */
@@ -483,9 +467,7 @@ export class ChatSessionManager {
       session.chat.limitFailover = next;
       session.summary.limitFailover = publicLimitFailover(next);
     }
-    this.lifecycle.emit("updated", { ...session.summary });
-    this.options.requestPersist();
-    return { ...session.summary };
+    return this.changed(session);
   }
 
   /** The busy account switch in flight on the chat (`SessionSummary.accountSwitch`), or null. */
@@ -518,9 +500,7 @@ export class ChatSessionManager {
       session.chat.accountSwitch = next;
       session.summary.accountSwitch = publicBusySwitch(next);
     }
-    this.lifecycle.emit("updated", { ...session.summary });
-    this.options.requestPersist();
-    return { ...session.summary };
+    return this.changed(session);
   }
 
   /** The chat's scheduled prompts, in send order (`[]` when none). */
@@ -545,9 +525,7 @@ export class ChatSessionManager {
     if (next.length === 0) delete session.chat.scheduledPrompts;
     else session.chat.scheduledPrompts = next;
     session.summary.scheduledPrompts = next.map((record) => scheduledPromptView(publicScheduledPrompt(record)));
-    this.lifecycle.emit("updated", { ...session.summary });
-    this.options.requestPersist();
-    return { ...session.summary };
+    return this.changed(session);
   }
 
   /**
@@ -561,9 +539,7 @@ export class ChatSessionManager {
     // The host's answer is in: the fork is confirmed, its thread exists.
     delete session.chat.forkUnconfirmed;
     if (session.summary.chatPending === true) session.summary.chatPending = false;
-    this.lifecycle.emit("updated", { ...session.summary });
-    this.options.requestPersist();
-    return { ...session.summary };
+    return this.changed(session);
   }
 
   /**
@@ -610,7 +586,7 @@ export class ChatSessionManager {
   }
 
   /**
-   * Merge the seven fields onto a tab and publish "updated" only when
+   * Replace the derived fields of a tab and publish "updated" only when
    * something actually changed — the summary service runs off a live stream and
    * must not turn every heartbeat into a broadcast.
    */
@@ -695,7 +671,7 @@ export class ChatSessionManager {
         // The tolerant parse already dropped a malformed owner (never the record).
         ...(record.owner ? { owner: { ...record.owner } } : {}),
         // …and a malformed lineage, or a fork point that did not read on its own.
-        ...(record.lineage ? { lineage: lineageFromRecord(record.lineage) } : {}),
+        ...(record.lineage ? { lineage: cloneLineage(record.lineage) } : {}),
         // A fork or a create whose host answer never came: still being reconciled.
         ...(record.chat.forkUnconfirmed === true || record.chat.createUnconfirmed === true ? { chatPending: true } : {}),
         profileId: record.chat.profileId ?? null,
@@ -743,23 +719,6 @@ function cloneLineage(lineage: ThreadLineage): ThreadLineage {
     ...(lineage.workflowOwned === true ? { workflowOwned: true as const } : {}),
     ...(lineage.sourceAgent !== undefined ? { sourceAgent: lineage.sourceAgent } : {}),
     ...(lineage.sourceModel !== undefined ? { sourceModel: lineage.sourceModel } : {})
-  };
-}
-
-function lineageFromRecord(record: NonNullable<SessionRecord["lineage"]>): ThreadLineage {
-  return {
-    parentThreadId: record.parentThreadId,
-    relation: record.relation,
-    ...(record.forkedFrom ? { forkedFrom: { ...record.forkedFrom } } : {}),
-    createdAt: record.createdAt,
-    ...(record.delegationDepth !== undefined ? { delegationDepth: record.delegationDepth } : {}),
-    // Only a child a chat tool created is its parent agent's.
-    ...(record.agentCreated === true ? { agentCreated: true as const } : {}),
-    // Inherited workflow ownership, stamped at creation; survives the creator's tab closing.
-    ...(record.workflowOwned === true ? { workflowOwned: true as const } : {}),
-    // A continuation in another agent or account: the parent's adapter and model at the fork.
-    ...(record.sourceAgent !== undefined ? { sourceAgent: record.sourceAgent } : {}),
-    ...(record.sourceModel !== undefined ? { sourceModel: record.sourceModel } : {})
   };
 }
 

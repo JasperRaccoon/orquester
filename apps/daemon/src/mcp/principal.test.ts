@@ -196,8 +196,7 @@ test("through createServer's real routes: the remote app strips trusted turn, me
       {
         client: { json: async (_method: string, _path: string, body: unknown) => { forwarded.push(body); return { status: 200, body: { seq: 1 } }; } },
         isHostHealthy: () => true,
-        chatSession: () => chatSummary({ id: "s1" }),
-        noteSeq: () => {}
+        chatSession: () => chatSummary({ id: "s1" })
       } as Record<string, unknown>,
       { get: (target, key) => (key in target ? target[key as string] : () => undefined) }
     );

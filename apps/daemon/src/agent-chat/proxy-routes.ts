@@ -81,8 +81,6 @@ export interface AgentChatRouteDeps {
    * handover brings another id, and the host is asked afresh. Absent: nothing is remembered.
    */
   hostInstanceId?(): string | null;
-  /** Remember the sequence a client has been served to (`lastSeq`). */
-  noteSeq(id: string, seq: number): void;
   /**
    * boxes: why a command that runs the agent CLI (a turn, a compaction) cannot run in this chat
    * now — its project's box was destroyed — or null. Optional: route tests build partial deps.
@@ -386,7 +384,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
       const { id } = request.params;
       if (!deps.chatSession(id)) return reply.code(404).send(THREAD_NOT_FOUND);
       if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
-      const value = await forwardJson(
+      return forwardJson(
         deps,
         reply,
         "GET",
@@ -397,8 +395,6 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
           [AGENT_ROWS_QUERY_PARAM]: agentRowsModeOf(request.query.agentRows)
         })
       );
-      noteSeqFrom(deps, id, value);
-      return value;
     }
   );
 
@@ -435,7 +431,6 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
           if (response.value === null) {
             return reply.code(502).send(chatError("HOST_UNAVAILABLE", "The agent host returned an unreadable response."));
           }
-          if (response.status < 400) noteHeadSeq(deps, id, response.value);
           return reply.code(response.status).send(response.value);
         }
         // Kept only when the same instance was adopted before and after the answer: a host swapped
@@ -443,7 +438,6 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
         if (instance !== null && (deps.hostInstanceId?.() ?? null) === instance) headRouteMissingOn = instance;
       }
       const value = await forwardJson(deps, reply, "GET", agentHostRoutes.read(id));
-      noteSeqFrom(deps, id, value);
       if (isRecord(value) && value.kind === "snapshot" && isRecord(value.thread)) {
         return threadHeadOf(value.thread as unknown as ThreadSnapshotPayload, query);
       }
@@ -971,25 +965,6 @@ function isHostRouteMiss(response: HostJsonResponse<unknown>): boolean {
   if (response.status !== 404 || !isRecord(response.value) || !isRecord(response.value.error)) return false;
   const { code, message } = response.value.error;
   return code === "THREAD_NOT_FOUND" && typeof message === "string" && message.startsWith("No route for");
-}
-
-/** A head names the thread's sequence as a snapshot does: noted alike ({@link noteSeqFrom}). */
-function noteHeadSeq(deps: AgentChatRouteDeps, id: string, value: unknown): void {
-  if (isRecord(value) && typeof value.seq === "number") deps.noteSeq(id, value.seq);
-}
-
-/** Remember the sequence a read served, so a reconnect resumes from it. */
-function noteSeqFrom(deps: AgentChatRouteDeps, id: string, value: unknown): void {
-  if (!value || typeof value !== "object") return;
-  const row = value as Record<string, unknown>;
-  if (row.kind === "snapshot" && row.thread && typeof row.thread === "object") {
-    const seq = (row.thread as Record<string, unknown>).seq;
-    if (typeof seq === "number") deps.noteSeq(id, seq);
-    return;
-  }
-  if (row.kind === "events" && typeof row.seq === "number") {
-    deps.noteSeq(id, row.seq);
-  }
 }
 
 /**
