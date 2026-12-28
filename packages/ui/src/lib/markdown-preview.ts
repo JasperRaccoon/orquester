@@ -11,12 +11,14 @@
 
 import { Marked } from "marked";
 
-/** GitHub-flavoured slug: lowercase, drop punctuation, each space -> a hyphen
+/** GitHub-flavoured slug of rendered inline HTML: lowercase, drop tags, entities
+ *  (`&amp;`, `&#39;`: punctuation) and punctuation, each space -> a hyphen
  *  (deliberately NOT collapsed — GitHub keeps one hyphen per removed char run,
  *  so hand-copied GitHub TOC links resolve here too). */
 function slugify(text: string): string {
   return text
     .replace(/<[^>]*>/g, "")
+    .replace(/&#?\w+;/g, "")
     .toLowerCase()
     .trim()
     .replace(/[^\p{L}\p{N} _-]/gu, "")
