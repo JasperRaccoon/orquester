@@ -1,6 +1,6 @@
 //! `normalize.ts` 348–409, 2178–2209, 2829–3130, 3480–3712 and 4878–4917: tasks, subagents and background shells.
 use super::events::EventExtra;
-use super::state::TaskAgentState;
+use super::state::{TaskAgentState, ToolInFlight};
 use super::{BackgroundShellChange, ClaudeNormalizer, background_shell_item_id, parse_background_shell_exit_code};
 use claude_sdk::SDKMessage;
 use indexmap::IndexSet;
@@ -123,12 +123,23 @@ pub(super) struct ShellItemEnd<'a> {
 }
 
 impl ClaudeNormalizer {
-    /// Remember (and hand over) the output file a background shell just named. Silent for every other tool_result. The `run_in_background`
-    /// placeholder is the ONLY place that path is reported while the command runs.
-    pub(super) fn note_background_shell_launch(&self, text: &str) {
+    /// Remember (and hand over) the output file a background shell just named. Silent for every other tool_result: a file, a page or a
+    /// command's output can quote the CLI's sentence, and the path it names must not be read. The sentence is the CLI's own when the frame
+    /// names the same task as moved to the background, or when the call asked for the background.
+    pub(super) fn note_background_shell_launch(&self, tool: &ToolInFlight, text: &str, tool_use_result: Option<&Map<String, Value>>) {
+        if tool.item_type != CanonicalItemType::CommandExecution {
+            return;
+        }
         let Some(BackgroundShellLaunch { task_id, output_file }) = parse_background_shell_launch(text) else {
             return;
         };
+        let is_launch = match tool_use_result.and_then(|result| result.get("backgroundTaskId")).and_then(Value::as_str) {
+            Some(reported) => reported == task_id,
+            None => tool.input.get("run_in_background") == Some(&Value::Bool(true)),
+        };
+        if !is_launch {
+            return;
+        }
         {
             // The path is worth keeping even if the start edge has not arrived: the linkage on every later row carries it.
             let mut agents = self.task_agents.borrow_mut();

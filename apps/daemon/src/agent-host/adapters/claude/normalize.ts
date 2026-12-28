@@ -2047,14 +2047,6 @@ export class ClaudeNormalizer {
       const text = extractTextContent(block.content);
       const isError = block.is_error === true;
 
-      // A `run_in_background` Bash answers with a placeholder naming the file
-      // the CLI writes the command's output to. It is the only frame that
-      // carries that path while the command is still running, so the tail
-      // starts from here. The normaliser never opens the file itself.
-      if (!workflowAgent) {
-        this.noteBackgroundShellLaunch(text);
-      }
-
       const found = this.inFlightEntry(toolUseId);
       if (!found) {
         // The CLI can deny a tool the adapter never saw start (a gate that
@@ -2074,6 +2066,13 @@ export class ClaudeNormalizer {
         continue;
       }
       const [index, tool] = found;
+      // A `run_in_background` Bash answers with a placeholder naming the file
+      // the CLI writes the command's output to. It is the only frame that
+      // carries that path while the command is still running, so the tail
+      // starts from here. The normaliser never opens the file itself.
+      if (!workflowAgent) {
+        this.noteBackgroundShellLaunch(tool, text, readToolUseResult(message));
+      }
       const toolData = { toolName: tool.toolName, input: tool.input, result: block };
 
       events.push({
@@ -2177,14 +2176,29 @@ export class ClaudeNormalizer {
 
   /**
    * Remember (and hand over) the output file a background shell just named.
-   * Silent for every other tool_result.
+   * Silent for every other tool_result: a file, a page or a command's output
+   * can quote the CLI's sentence, and the path it names must not be read. The
+   * sentence is the CLI's own when the frame names the same task as moved to
+   * the background, or when the call asked for the background.
    */
-  private noteBackgroundShellLaunch(text: string): void {
-    if (text.length === 0) {
+  private noteBackgroundShellLaunch(
+    tool: ToolInFlight,
+    text: string,
+    toolUseResult: Record<string, unknown> | undefined
+  ): void {
+    if (tool.itemType !== "command_execution") {
       return;
     }
     const launch = parseBackgroundShellLaunch(text);
     if (launch === undefined) {
+      return;
+    }
+    const reportedTaskId = toolUseResult?.backgroundTaskId;
+    const isLaunch =
+      typeof reportedTaskId === "string"
+        ? reportedTaskId === launch.taskId
+        : tool.input.run_in_background === true;
+    if (!isLaunch) {
       return;
     }
     const agent = this.taskAgents.get(launch.taskId);

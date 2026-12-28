@@ -382,6 +382,36 @@ fn the_launch_tool_result_names_the_file_to_tail() {
     assert_eq!(payload_of(first_of(&progressed, "task.updated"))["outputFile"], output_file);
 }
 
+/// "never tails a file that a result only quotes the launch sentence for"
+#[test]
+fn a_quoted_launch_sentence_is_not_a_launch() {
+    let quoted = "Command running in background with ID: x1. Output is being written to: /home/u/private.txt. You will be notified when it \
+                  completes.";
+    for (name, input) in [("Read", json!({ "file_path": "/w/notes.md" })), ("Bash", json!({ "command": "cat notes.md" }))] {
+        let (normalizer, changes) = with_shell_changes();
+        begin(&normalizer, "turn-1");
+        stream(&normalizer, tool_start(BASH_TOOL_USE_ID, name, input));
+        feed(&normalizer, launch_result(quoted));
+        assert!(changes.borrow().is_empty(), "{name}");
+    }
+}
+
+/// "tails a command the CLI itself moved to the background"
+#[test]
+fn a_command_the_cli_moved_to_the_background_is_tailed() {
+    let (normalizer, changes) = with_shell_changes();
+    begin(&normalizer, "turn-1");
+    launch_bash(&normalizer, json!({ "command": "pnpm test" }));
+    let output_file = format!("/tmp/{SHELL_TASK_ID}.output");
+    let text = format!(
+        "Command running in background with ID: {SHELL_TASK_ID}. Output is being written to: {output_file}. You will be notified when it \
+         completes."
+    );
+    let result = json!({ "stdout": "", "stderr": "", "interrupted": false, "backgroundTaskId": SHELL_TASK_ID });
+    feed(&normalizer, with(launch_result(&text), &json!({ "tool_use_result": result })));
+    assert_eq!(*changes.borrow(), [BackgroundShellChange::Tail { task_id: SHELL_TASK_ID.to_owned(), output_file }]);
+}
+
 /// "keeps a ~-abbreviated path verbatim — resolving it is the session's job"
 #[test]
 fn a_home_abbreviated_path_is_kept_verbatim() {

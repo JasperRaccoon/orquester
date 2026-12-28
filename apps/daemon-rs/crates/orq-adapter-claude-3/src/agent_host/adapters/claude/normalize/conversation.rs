@@ -85,12 +85,6 @@ impl ClaudeNormalizer {
             let text = extract_text_content(block.get("content"));
             let is_error = block.get("is_error") == Some(&Value::Bool(true));
 
-            // A `run_in_background` Bash answers with a placeholder naming the file the CLI writes the command's output to. It is the only frame
-            // that carries that path while the command is still running, so the tail starts from here.
-            if !workflow_agent {
-                self.note_background_shell_launch(&text);
-            }
-
             let declined = is_cli_denial_result(is_error, &text);
             let Some((index, tool)) = self.in_flight_entry(tool_use_id) else {
                 // The CLI can deny a tool the adapter never saw start (a gate that fired before any content block reached us). A subagent's
@@ -107,6 +101,11 @@ impl ClaudeNormalizer {
                 }
                 continue;
             };
+            // A `run_in_background` Bash answers with a placeholder naming the file the CLI writes the command's output to. It is the only frame
+            // that carries that path while the command is still running, so the tail starts from here.
+            if !workflow_agent {
+                self.note_background_shell_launch(&tool, &text, read_tool_use_result(message));
+            }
             let payload = |status: RuntimeItemStatus| {
                 let data = json!({ "toolName": tool.tool_name, "input": tool.input, "result": block });
                 ItemLifecyclePayload { data: Some(data), ..tool_item_payload(&tool, status) }

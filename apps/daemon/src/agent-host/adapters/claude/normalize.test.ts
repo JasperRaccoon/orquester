@@ -1424,6 +1424,48 @@ describe("claude normaliser — a background shell carries its command and its o
     );
   });
 
+  it("never tails a file that a result only quotes the launch sentence for", () => {
+    const quoted =
+      "Command running in background with ID: x1. Output is being written to: /home/u/private.txt. You will be notified when it completes.";
+    for (const [name, input] of [
+      ["Read", { file_path: "/w/notes.md" }],
+      ["Bash", { command: "cat notes.md" }]
+    ] as const) {
+      const changes: BackgroundShellChange[] = [];
+      const { normalizer, feed } = feedable({ onBackgroundShell: (change) => changes.push(change) });
+      normalizer.beginTurn({ turnId: "turn-1" });
+      feed({
+        type: "stream_event",
+        uuid: "u",
+        session_id: "s",
+        parent_tool_use_id: null,
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "tool_use", id: BASH_TOOL_USE_ID, name, input }
+        }
+      });
+      feed(launchToolResultFrame(quoted));
+      assert.deepEqual(changes, [], name);
+    }
+  });
+
+  it("tails a command the CLI itself moved to the background", () => {
+    const changes: BackgroundShellChange[] = [];
+    const { normalizer, feed } = feedable({ onBackgroundShell: (change) => changes.push(change) });
+    normalizer.beginTurn({ turnId: "turn-1" });
+    feed(bashLaunchFrame({ command: "pnpm test" }));
+    feed({
+      ...launchToolResultFrame(
+        `Command running in background with ID: ${SHELL_TASK_ID}. Output is being written to: /tmp/${SHELL_TASK_ID}.output. You will be notified when it completes.`
+      ),
+      tool_use_result: { stdout: "", stderr: "", interrupted: false, backgroundTaskId: SHELL_TASK_ID }
+    });
+    assert.deepEqual(changes, [
+      { kind: "tail", taskId: SHELL_TASK_ID, outputFile: `/tmp/${SHELL_TASK_ID}.output` }
+    ]);
+  });
+
   it("keeps a ~-abbreviated path verbatim — resolving it is the session's job", () => {
     const changes: BackgroundShellChange[] = [];
     const { normalizer, feed } = feedable({ onBackgroundShell: (change) => changes.push(change) });
