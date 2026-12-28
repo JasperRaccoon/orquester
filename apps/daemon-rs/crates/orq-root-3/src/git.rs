@@ -1186,8 +1186,8 @@ impl UntrackedFs for HostUntrackedFs {
 ///
 /// SECURITY: this is the one place the daemon reads a file by path with no git process in between, so it must not follow links out of
 /// the repo. An untracked SYMLINK is rendered from its TARGET STRING (what `git diff` shows for a 120000-mode blob) and never opened;
-/// otherwise `ln -s /etc/shadow x` would paste any daemon-readable host file into the patch. A regular file is additionally
-/// realpath-checked to still be inside the project (`cwd`), since a symlinked PARENT directory would escape the same way. `file` is
+/// otherwise `ln -s /etc/shadow x` would paste any daemon-readable host file into the patch. Nothing outside the project
+/// (`cwd`) is read; a regular file is additionally realpath-checked, since a symlinked PARENT directory would escape too. `file` is
 /// relative to `base`, itself relative to `cwd`.
 async fn untracked_diff(cwd: &str, base: &str, file: &str, fs: &dyn UntrackedFs) -> GitDiffResponse {
     let placeholder = |reason: &str| GitDiffResponse {
@@ -1196,6 +1196,9 @@ async fn untracked_diff(cwd: &str, base: &str, file: &str, fs: &dyn UntrackedFs)
     };
 
     let full = fs.join(&fs.join(cwd, base), file);
+    if !full.starts_with(&fs.join(cwd, "/")) {
+        return GitDiffResponse::default();
+    }
     let Ok(info) = fs.lstat(&full).await else { return GitDiffResponse::default() };
 
     if info.is_symbolic_link {

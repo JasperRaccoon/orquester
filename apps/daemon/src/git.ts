@@ -1226,16 +1226,19 @@ const HOST_UNTRACKED_FS: UntrackedFs = {
  * process in between, so it must not follow links out of the repo. An untracked
  * SYMLINK is rendered from its TARGET STRING (what `git diff` shows for a
  * 120000-mode blob) and never opened — otherwise `ln -s /etc/shadow x` would
- * paste any daemon-readable host file into the patch. A regular file is
- * additionally realpath-checked to still be inside the project (`cwd`), since a
- * symlinked PARENT directory would escape the same way. `file` is relative to
- * `base`, itself relative to `cwd`.
+ * paste any daemon-readable host file into the patch. Nothing outside the
+ * project (`cwd`) is read; a regular file is additionally realpath-checked, since
+ * a symlinked PARENT directory would escape too. `file` is relative to `base`,
+ * itself relative to `cwd`.
  */
 async function untrackedDiff(cwd: string, base: string, file: string, fs: UntrackedFs): Promise<GitDiffResponse> {
   const placeholder = (reason: string) =>
     `diff --git a/${file} b/${file}\nnew file mode 100644\nBinary files /dev/null and b/${file} differ\n${reason}\n`;
 
   const full = fs.join(fs.join(cwd, base), file);
+  if (!full.startsWith(fs.join(cwd, "/"))) {
+    return { diff: "", binary: false };
+  }
   let info;
   try {
     info = await fs.lstat(full);

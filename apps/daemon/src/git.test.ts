@@ -253,6 +253,9 @@ test("a project below the repo's top directory: stage, unstage, diff and discard
 
   await git.discard(site, ["kept.txt", "site/[ab].txt", "site/new.txt"]);
   assert.equal(await run("status", "--porcelain"), " M site/a.txt\n M site/kept.txt\n");
+
+  await symlink("/etc/hostname", join(dir, "link"));
+  assert.equal((await git.diff(site, "link", {})).diff, "", "an untracked entry outside the project is not read");
 });
 
 test("log carries parent hashes for the commit graph", async (t) => {

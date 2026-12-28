@@ -270,6 +270,10 @@ async fn a_project_below_the_top_directory() {
 
     git.discard(site, &files(&["kept.txt", "site/[ab].txt", "site/new.txt"])).await.unwrap();
     assert_eq!(run(&dir, &["status", "--porcelain"]).await, "M site/a.txt\n M site/kept.txt");
+
+    symlink("/etc/hostname", &dir.join("link")).await.unwrap();
+    let outside = git.diff(site, "link", GitDiffOptions::default()).await.unwrap().diff;
+    assert_eq!(outside, "", "an untracked entry outside the project is not read");
 }
 
 /// log carries parent hashes for the commit graph
