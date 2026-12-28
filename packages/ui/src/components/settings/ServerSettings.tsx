@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, type DaemonConfig } from "@orquester/config";
+import { apiErrorText } from "../../lib/api-client";
 import { cn } from "../../lib/cn";
 import { Button, Input } from "../ui";
 import { useApi } from "../../context/orquester-context";
@@ -36,9 +37,10 @@ const validPort = (value: string): boolean => {
   return Number.isInteger(n) && n >= 1 && n <= 65535;
 };
 
-const serverMessage = (err: unknown): string | null => {
-  const message = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  return typeof message === "string" && message ? message : null;
+/** The daemon's own message where it sent one, else the connection error. */
+const errorText = (err: unknown): string => {
+  const message = err instanceof Error && err.message ? err.message : "The server did not answer.";
+  return apiErrorText(err, message);
 };
 
 type SaveResult = { tone: "ok" | "danger"; title: string; detail?: string };
@@ -142,11 +144,10 @@ export const ServerSettings: React.FC = () => {
       });
       // Adopt what the daemon actually stored (normalised port, etc.) so the
       // form is clean against it.
-      const stored = next?.transports?.http ? draftFrom(next) : draft;
+      const stored = draftFrom(next);
       setSaved(stored);
       setDraft(stored);
-      if (next?.transports?.http) setPasswordSet(passwordSetIn(next));
-      else if (password) setPasswordSet(true);
+      setPasswordSet(passwordSetIn(next));
       setPassword("");
       setResult({
         tone: "ok",
@@ -158,7 +159,7 @@ export const ServerSettings: React.FC = () => {
       setResult({
         tone: "danger",
         title: "Could not save",
-        detail: serverMessage(err) ?? "Daemon config is editable only over the local socket."
+        detail: errorText(err)
       });
     } finally {
       setBusy(false);
