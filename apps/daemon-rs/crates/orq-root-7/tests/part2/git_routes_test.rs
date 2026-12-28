@@ -132,6 +132,9 @@ async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
     asked.borrow_mut().clear();
     call(&app, "GET", &format!("/api/git/diff?path={path}&file=x&file=y")).await;
     assert_eq!(asked.borrow()[0], "-- :(top,literal)x,y");
+    asked.borrow_mut().clear();
+    call(&app, "GET", &format!("/api/git/diff?path={path}&file=x&relativeTo=project")).await;
+    assert_eq!(asked.borrow()[0], "-- :(literal)x");
     assert_eq!(send(&app, "PUT", "/api/sessions/none", json!({ "title": 5 })).await.status_code, 404);
     let refused = send(&app, "PUT", "/api/agent-accounts/defaults", json!(5)).await;
     assert_eq!(body(&refused)["message"], "Cannot use 'in' operator to search for 'claude' in 5");
