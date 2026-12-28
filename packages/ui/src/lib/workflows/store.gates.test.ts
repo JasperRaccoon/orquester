@@ -270,9 +270,13 @@ describe("the cross-project gate list", () => {
 
   it("a daemon without the route: an error, quietly", async () => {
     const api = new GateApi();
-    const without = Object.assign(Object.create(Object.getPrototypeOf(api)), api, { listWorkflowGates: undefined }) as WorkflowsApi;
-    await loadWorkflowGates(without);
-    assert.equal(workflowsStore.getState().gatesLoad.status, "error");
+    api.listWorkflowGates = async () => {
+      throw Object.assign(new Error("Not found"), { status: 404 });
+    };
+    await loadWorkflowGates(api);
+    const load = workflowsStore.getState().gatesLoad;
+    assert.equal(load.status, "error");
+    assert.match(load.error ?? "", /update it/);
   });
 
   it("a top-level run that counts more gates waiting for the user than held asks the list again", async () => {
@@ -328,13 +332,6 @@ describe("deciding", () => {
     assert.deepEqual(result, { ok: false, error: "No such gate", code: "GATE_NOT_FOUND" });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(loads, 1);
-  });
-
-  it("a daemon that cannot decide says so", async () => {
-    const api = new GateApi();
-    const without = Object.assign(Object.create(Object.getPrototypeOf(api)), api, { decideWorkflowGate: undefined }) as WorkflowsApi;
-    const result = await decideWorkflowGate(without, "r1", "g1", { choice: "approve" });
-    assert.equal(result.ok, false);
   });
 });
 

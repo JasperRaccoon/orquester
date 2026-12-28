@@ -55,6 +55,8 @@ import {
 } from "@orquester/api";
 import { isGateWaiting, isGateWaitingForPerson, isTriggerType, workflowSummaryErrors } from "@orquester/api";
 
+import { errorStatus } from "../error-text";
+import { byNewest, runTime } from "./format";
 import { resetGateFocus } from "./gate-focus";
 import { cancelledWithRun, mergeGate, sanitizeDecideAnswer, sanitizeGateList, type GatesByRun } from "./gates";
 
@@ -96,9 +98,8 @@ export interface WorkflowsApi {
   listWorkflowSecrets(workflowId?: string | null, signal?: AbortSignal): Promise<ListWorkflowSecretsResponse>;
   setWorkflowSecret(name: string, value: string, workflowId?: string | null): Promise<void>;
   deleteWorkflowSecret(name: string, workflowId?: string | null): Promise<void>;
-  /** Gates. Optional: a fake without them reads as a daemon without gates. */
-  listWorkflowGates?(query?: ListWorkflowGatesQuery, signal?: AbortSignal): Promise<ListWorkflowGatesResponse>;
-  decideWorkflowGate?(runId: string, gateId: string, req: DecideWorkflowGateRequest): Promise<DecideWorkflowGateResponse>;
+  listWorkflowGates(query?: ListWorkflowGatesQuery, signal?: AbortSignal): Promise<ListWorkflowGatesResponse>;
+  decideWorkflowGate(runId: string, gateId: string, req: DecideWorkflowGateRequest): Promise<DecideWorkflowGateResponse>;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,6 +175,8 @@ export interface WorkflowsState {
   recentRuns: Readonly<Record<string, WorkflowRunsList>>;
   /** Per run id. */
   runs: Readonly<Record<string, WorkflowRunEntry>>;
+  /** Per run id without an entry in `runs`: why its last load failed. */
+  runErrors: Readonly<Record<string, string>>;
   /** Per secrets scope: `"global"` or a workflow id. */
   secrets: Readonly<Record<string, WorkflowSecretsList>>;
   notice: WorkflowsNotice | null;
@@ -194,6 +197,7 @@ const INITIAL: WorkflowsState = {
   enabledOverrides: new Map(),
   recentRuns: {},
   runs: {},
+  runErrors: {},
   secrets: {},
   notice: null,
   gates: {},
@@ -240,7 +244,7 @@ const enabledTokens = new Map<string, number>();
 
 const getState = workflowsStore.getState;
 
-function errorText(error: unknown, fallback = "Something went wrong."): string {
+export function errorText(error: unknown, fallback = "Something went wrong."): string {
   if (typeof error === "object" && error !== null) {
     const server = (error as { serverMessage?: unknown }).serverMessage;
     if (typeof server === "string" && server.trim().length > 0) return server.trim();
@@ -250,12 +254,7 @@ function errorText(error: unknown, fallback = "Something went wrong."): string {
   return fallback;
 }
 
-function errorStatus(error: unknown): number | null {
-  const status = typeof error === "object" && error !== null ? (error as { status?: unknown }).status : null;
-  return typeof status === "number" ? status : null;
-}
-
-function errorCode(error: unknown): string | null {
+export function errorCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
   const code = (error as { code?: unknown }).code;
   if (typeof code === "string") return code;
@@ -272,7 +271,8 @@ function errorInputErrors(error: unknown): WorkflowInputError[] {
 }
 
 function loadFailureText(error: unknown): string {
-  if (errorStatus(error) === 404) return "This daemon does not support automated workflows yet — update it.";
+  // A run that is gone is a 404 too; any other means the route itself is missing.
+  if (errorStatus(error) === 404 && errorCode(error) !== "RUN_NOT_FOUND") return "This daemon does not support automated workflows yet — update it.";
   return errorText(error, "The daemon did not answer.");
 }
 
@@ -363,16 +363,6 @@ function withTouchedEdges(loaded: readonly string[], touched: ReadonlyMap<string
   return [...set];
 }
 
-function runTime(run: WorkflowRunSummary): number {
-  const time = Date.parse(run.startedAt ?? run.queuedAt);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
-}
-
-/** Newest first; ties by id so the order is stable. */
-function byNewest(a: WorkflowRunSummary, b: WorkflowRunSummary): number {
-  return runTime(b) - runTime(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
-}
-
 /** Fold one run into a workflow's row: its active runs and its last run. */
 function foldRunIntoSummary(summary: WorkflowSummary, run: WorkflowRunSummary): WorkflowSummary {
   const held = summary.activeRuns.find((entry) => entry.id === run.id);
@@ -446,7 +436,7 @@ function applyRunSummary(run: WorkflowRunSummary): void {
     ...state.runs,
     [run.id]: entry
       ? { ...entry, summary }
-      : { summary, detail: null, blocks: {}, takenEdges: [], deadEdges: [], error: null }
+      : { summary, detail: null, blocks: {}, takenEdges: [], deadEdges: [], error: state.runErrors[run.id] ?? null }
   };
   const patch: Partial<WorkflowsState> = { runs };
   const row = state.summaries.get(run.workflowId);
@@ -696,11 +686,11 @@ function applyLoadedList(fresh: readonly WorkflowSummary[], touched: ReadonlySet
   }
 }
 
-/** A workflow's most recent runs (`limit` 10 by default), newest first. */
+/** A workflow's most recent runs (`RECENT_RUNS_LIMIT`), newest first. */
 export function loadWorkflowRuns(
   api: WorkflowsApi,
   workflowId: string,
-  options?: { force?: boolean; limit?: number }
+  options?: { force?: boolean }
 ): Promise<void> {
   bindConnection(api);
   const pending = runsInFlight.get(workflowId);
@@ -720,7 +710,7 @@ export function loadWorkflowRuns(
   const promise: Promise<void> = Promise.resolve().then(async () => {
     try {
       if (gen !== generation) return;
-      const response = await api.listWorkflowRuns(workflowId, { limit: options?.limit ?? RECENT_RUNS_LIMIT });
+      const response = await api.listWorkflowRuns(workflowId, { limit: RECENT_RUNS_LIMIT });
       if (gen !== generation || tombstones.has(workflowId)) return;
       if (!isRecord(response) || !Array.isArray(response.runs)) {
         throw new Error("The daemon answered the run list in an unexpected shape.");
@@ -772,8 +762,14 @@ export function loadWorkflowRun(api: WorkflowsApi, runId: string, options?: { fo
   if (pending !== undefined) return pending;
   if (!options?.force && getState().runs[runId]?.detail) return Promise.resolve();
   const gen = generation;
+  const epoch = staleEpoch;
   const touched = { taken: new Map<string, boolean>(), dead: new Map<string, boolean>() };
   runEdgesTouched.set(runId, touched);
+  if (getState().runErrors[runId] !== undefined) {
+    const runErrors = { ...getState().runErrors };
+    delete runErrors[runId];
+    workflowsStore.setState({ runErrors });
+  }
   const promise: Promise<void> = Promise.resolve().then(async () => {
     try {
       if (gen !== generation) return;
@@ -812,7 +808,7 @@ export function loadWorkflowRun(api: WorkflowsApi, runId: string, options?: { fo
             deadEdges: withTouchedEdges(deadEdges, touched.dead),
             ...loopCountsOf(run, entry),
             error: null,
-            stale: false
+            stale: epoch !== staleEpoch
           }
         }
       });
@@ -821,13 +817,17 @@ export function loadWorkflowRun(api: WorkflowsApi, runId: string, options?: { fo
       const message = loadFailureText(error);
       const state = getState();
       const entry = state.runs[runId];
-      if (entry !== undefined) {
-        workflowsStore.setState({ runs: { ...state.runs, [runId]: { ...entry, error: message } } });
-      }
+      workflowsStore.setState(
+        entry !== undefined
+          ? { runs: { ...state.runs, [runId]: { ...entry, error: message } } }
+          : { runErrors: { ...state.runErrors, [runId]: message } }
+      );
     } finally {
       if (runEdgesTouched.get(runId) === touched) runEdgesTouched.delete(runId);
       if (runInFlight.get(runId) === promise) runInFlight.delete(runId);
     }
+    // A reconnect while this was in flight: the answer may miss what the event stream did.
+    if (gen === generation && epoch !== staleEpoch) void loadWorkflowRun(api, runId, { force: true });
   });
   runInFlight.set(runId, promise);
   return promise;
@@ -901,10 +901,6 @@ export function loadWorkflowGates(api: WorkflowsApi, options?: { force?: boolean
   if (gatesInFlight !== null) return gatesInFlight;
   const held = getState().gatesLoad;
   if (!options?.force && held.status === "loaded" && !held.stale) return Promise.resolve();
-  if (typeof api.listWorkflowGates !== "function") {
-    workflowsStore.setState({ gatesLoad: { status: "error", error: "Gates are not available.", refreshing: false, stale: false } });
-    return Promise.resolve();
-  }
   const gen = generation;
   const touched = new Set<string>();
   gatesTouched = touched;
@@ -915,7 +911,7 @@ export function loadWorkflowGates(api: WorkflowsApi, options?: { force?: boolean
   const promise: Promise<void> = Promise.resolve().then(async () => {
     try {
       if (gen !== generation) return;
-      const response = await api.listWorkflowGates!({});
+      const response = await api.listWorkflowGates({});
       if (gen !== generation) return;
       if (!isRecord(response) || !Array.isArray(response.gates)) {
         throw new Error("The daemon answered the gate list in an unexpected shape.");
@@ -1141,14 +1137,8 @@ export async function duplicateWorkflow(api: WorkflowsApi, id: string): Promise<
 
 export async function deleteWorkflow(api: WorkflowsApi, id: string): Promise<WorkflowMutationResult<null>> {
   const result = await mutate(api, () => api.deleteWorkflow(id), "Couldn't delete the workflow");
-  if (!result.ok) {
-    // Already gone is what was asked.
-    if (result.code === "WORKFLOW_NOT_FOUND") {
-      removeWorkflowLocal(id);
-      return { ok: true, value: null };
-    }
-    return result;
-  }
+  // Already gone is what was asked.
+  if (!result.ok && result.code !== "WORKFLOW_NOT_FOUND") return result;
   removeWorkflowLocal(id);
   return { ok: true, value: null };
 }
@@ -1259,10 +1249,7 @@ export async function decideWorkflowGate(
   gateId: string,
   request: DecideWorkflowGateRequest
 ): Promise<WorkflowMutationResult<DecideWorkflowGateResponse>> {
-  if (typeof api.decideWorkflowGate !== "function") {
-    return { ok: false, error: "This daemon cannot decide gates yet — update it.", code: null };
-  }
-  const result = await mutate(api, () => api.decideWorkflowGate!(runId, gateId, request), null);
+  const result = await mutate(api, () => api.decideWorkflowGate(runId, gateId, request), null);
   if (!result.ok) {
     // Gone or no longer waiting: what this client shows is out of date.
     if (result.code === "GATE_NOT_FOUND" || result.code === "RUN_NOT_FOUND" || result.code === "RUN_NOT_ACTIVE") {

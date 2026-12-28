@@ -199,6 +199,10 @@ class FakeApi implements WorkflowsApi {
       ]
     };
   }
+  listWorkflowGates = async () => ({ gates: [] });
+  decideWorkflowGate = async () => {
+    throw new Error("unused");
+  };
   async setWorkflowSecret(): Promise<void> {}
   async deleteWorkflowSecret(): Promise<void> {}
 }
@@ -598,6 +602,27 @@ describe("runs", () => {
     assert.equal(state().runs.r3?.summary.status, "failed");
   });
 
+  it("a run whose load crossed a reconnect is asked again", async () => {
+    const api = new FakeApi();
+    const loaded = (overrides: Partial<WorkflowRunSummary>, blocks: Record<string, WorkflowBlockRun>) =>
+      ({
+        run: { ...run({ id: "r7", workflowId: "a", ...overrides }), definition: record({ id: "a" }), triggerPayload: null, blocks, takenEdges: [], deadEdges: [] }
+      }) as unknown as GetWorkflowRunResponse;
+    const answer = deferred<GetWorkflowRunResponse>();
+    api.nextRunDetail = answer;
+    const loading = loadWorkflowRun(api, "r7");
+    await settle();
+    // The daemon answered while the run went; its end was announced while the stream was down.
+    markWorkflowsStale();
+    api.runDetail = loaded({ status: "succeeded", endedAt: T0 }, { n1: block({ nodeId: "n1", status: "succeeded" }) });
+    answer.resolve(loaded({}, { n1: block({ nodeId: "n1", status: "running" }) }));
+    await loading;
+    await settle();
+    assert.equal(state().runs.r7?.summary.status, "succeeded");
+    assert.equal(state().runs.r7?.blocks.n1?.status, "succeeded");
+    assert.equal(state().runs.r7?.stale, false);
+  });
+
   it("a loaded run carries its loop counters and its blocks' earlier passes", async () => {
     const api = new FakeApi();
     api.runDetail = {
@@ -655,6 +680,7 @@ describe("runs", () => {
     } };
     await assert.doesNotReject(loadWorkflowRun(api, "r2"));
     assert.equal(state().runs.r2, undefined);
+    assert.match(state().runErrors.r2 ?? "", /unexpected shape/);
   });
 });
 

@@ -1,6 +1,7 @@
 /**
  * The Runs mode, mounted: a gate that waits opens on the pass it waits on,
- * whatever pass of another step was on screen.
+ * whatever pass of another step was on screen; a run that cannot be loaded
+ * says why and is asked again.
  */
 
 import assert from "node:assert/strict";
@@ -20,6 +21,7 @@ let PhoneLayoutContext: typeof import("./phone/phone-context").PhoneLayoutContex
 let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
 let requestGateFocus: typeof import("../../lib/workflows/gate-focus").requestGateFocus;
 let store: typeof import("../../lib/workflows/store");
+let useAppStore: typeof import("../../store/app").useAppStore;
 
 let dom: JSDOM;
 const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "requestAnimationFrame", "cancelAnimationFrame"] as const;
@@ -46,6 +48,7 @@ before(async () => {
   ({ OrquesterProvider } = await import("../../context/orquester-context"));
   ({ requestGateFocus } = await import("../../lib/workflows/gate-focus"));
   store = await import("../../lib/workflows/store");
+  ({ useAppStore } = await import("../../store/app"));
 });
 
 after(() => {
@@ -122,12 +125,12 @@ const api = {
   listWorkflowRuns: async () => ({ runs: [], before: null })
 };
 
-async function open(phone: boolean): Promise<void> {
+async function open(phone: boolean, client: unknown = api): Promise<void> {
   await act(async () => {
     root.render(
       createElement(OrquesterProvider, {
         runtime: "web" as never,
-        api: api as never,
+        api: client as never,
         useTitlebar: false,
         children: createElement(
           PhoneLayoutContext.Provider,
@@ -189,4 +192,32 @@ describe("a waiting gate, asked for after an earlier pass of another step was op
     act(() => requestGateFocus({ runId: "r1", gateId: "g1" }));
     assert.match(passShown() ?? "", /^#2/);
   });
+});
+
+describe("a run that was picked and cannot be loaded", () => {
+  before(() => useAppStore.setState({ connectionStatus: "connected" }));
+  after(() => useAppStore.setState(useAppStore.getInitialState(), true));
+
+  for (const phone of [false, true]) {
+    it(`says why, and Try again loads it${phone ? " (phone)" : ""}`, async () => {
+      store.resetWorkflows();
+      const gone = Object.assign(new Error("No workflow run with id r1."), { status: 404, code: "RUN_NOT_FOUND" });
+      let failing = true;
+      const { definition: _definition, blocks: _blocks, gates: _gates, ...row } = run;
+      await open(phone, {
+        ...api,
+        listWorkflowRuns: async () => ({ runs: [{ ...row, status: "succeeded" }], before: null }),
+        getWorkflowRun: async () => {
+          if (failing) throw gone;
+          return { run };
+        }
+      });
+      assert.match(mount.textContent ?? "", /No workflow run with id r1\./);
+      failing = false;
+      const again = [...mount.querySelectorAll("button")].find((button) => button.textContent === "Try again");
+      assert.ok(again);
+      await act(async () => again.click());
+      assert.ok(mount.querySelector('ol[aria-label="Steps"]'));
+    });
+  }
 });
