@@ -17,7 +17,7 @@
  * retry selects the run it started.
  */
 
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, History, ListTree, Network, PanelLeftClose, PencilRuler } from "lucide-react";
 
 import { isGateWaiting, isRunActive, type WorkflowRunSummary } from "@orquester/api";
@@ -79,7 +79,13 @@ function useRunsView(context: WorkflowRunsModeProps) {
   useRunOnScreen(entry ? runId : null, context.show, entry !== null && !isRunActive(entry.summary.status));
   const now = useNow(live);
   const [picked, setPicked] = useState<string | null>(null);
-  useEffect(() => setPicked(null), [runId]);
+  /** The pass a step's pass chip asked for (null: the latest). */
+  const [pass, setPass] = useState<number | null>(null);
+  const pick = useCallback((nodeId: string | null, nodePass?: number): void => {
+    setPicked(nodeId);
+    setPass(nodePass ?? null);
+  }, []);
+  useEffect(() => pick(null), [runId, pick]);
 
   const definition = entry?.detail?.definition ?? null;
   const status = entry?.summary.status;
@@ -119,9 +125,9 @@ function useRunsView(context: WorkflowRunsModeProps) {
     const gate = gates[focusGateId];
     if (!gate) return;
     takeGateFocus(runId);
-    setPicked(gate.nodeId);
+    pick(gate.nodeId);
     setFocused((current) => ({ nodeId: gate.nodeId, seq: (current?.seq ?? 0) + 1 }));
-  }, [runId, focusGateId, gates, context.show]);
+  }, [runId, focusGateId, gates, context.show, pick]);
 
   const gateCanvas = useMemo<GateCanvasValue | null>(
     () => (runId ? { runId, definition, loopLimits: loopLimits ?? null, now } : null),
@@ -135,7 +141,7 @@ function useRunsView(context: WorkflowRunsModeProps) {
         .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt)),
     [gates]
   );
-  return { api, history, runId, entry, now, definition, items, overlay, blockId, setPicked, actions, filter, setFilter, focused, gateCanvas, waiting };
+  return { api, history, runId, entry, now, definition, items, overlay, blockId, pick, pass, actions, filter, setFilter, focused, gateCanvas, waiting };
 }
 
 const RUN_PANES: ReadonlyArray<SegmentedOption<PhoneRunPane>> = [
@@ -172,9 +178,6 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   const folded = density === "narrow";
   // Nothing to list, and nothing wrong with the list: one empty screen, not two.
   const empty = !entry && !history.loading && !history.error && history.runs.length === 0;
-  /** The pass a step's pass chip asked for (null: the latest). */
-  const [pass, setPass] = useState<number | null>(null);
-  useEffect(() => setPass(null), [runId]);
   // Folded, the list opens over the run; picking a run (or Escape, or a click beside it) closes it.
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => {
@@ -228,7 +231,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
 
   // The decision is already on screen when its step is the one shown.
   const gateNode = waiting[0]?.nodeId ?? null;
-  const decide = gateNode && gateNode !== blockId ? () => view.setPicked(gateNode) : undefined;
+  const decide = gateNode && gateNode !== blockId ? () => view.pick(gateNode) : undefined;
 
   return (
     <div ref={measure} className="relative flex min-h-0 min-w-0 flex-1">
@@ -291,10 +294,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                     entry={entry}
                     now={now}
                     selectedNodeId={blockId}
-                    onSelectBlock={(nodeId, pass) => {
-                      view.setPicked(nodeId);
-                      setPass(pass ?? null);
-                    }}
+                    onSelectBlock={view.pick}
                     className="mx-auto max-w-3xl pt-2"
                   />
                 </div>
@@ -308,8 +308,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                     selection={{ nodeIds: blockId ? [blockId] : [], edgeIds: [] }}
                     onSelectionChange={(next) => {
                       if (next.nodeIds.length === 0) return;
-                      view.setPicked(next.nodeIds[next.nodeIds.length - 1]!);
-                      setPass(null);
+                      view.pick(next.nodeIds[next.nodeIds.length - 1]!);
                     }}
                     summaryContext={context.summaryContext}
                     minimap={false}
@@ -334,7 +333,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             entry={entry}
             nodeId={blockId}
             now={now}
-            {...(pass !== null ? { initialPass: pass } : {})}
+            {...(view.pass !== null ? { initialPass: view.pass } : {})}
             onEdit={() => context.openEditor(blockId)}
             onOpenRun={(id) => context.selectRun(id)}
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -410,8 +409,6 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   const [pane, setPane] = useState<PhoneRunPane>("timeline");
   const [listOpen, setListOpen] = useState(false);
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
-  /** The pass a timeline pass chip opened the step on (null: the latest). */
-  const [detailsPass, setDetailsPass] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     setDetailsFor(null);
@@ -427,8 +424,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   }, [context.show]);
 
   const openStep = (nodeId: string, pass?: number): void => {
-    view.setPicked(nodeId);
-    setDetailsPass(pass ?? null);
+    view.pick(nodeId, pass);
     setDetailsFor(nodeId);
   };
 
@@ -560,7 +556,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             nodeId={detailsFor}
             now={now}
             variant="sheet"
-            {...(detailsPass !== null ? { initialPass: detailsPass } : {})}
+            {...(view.pass !== null ? { initialPass: view.pass } : {})}
             onOpenSession={openSession}
             onOpenRun={(id) => {
               setDetailsFor(null);
