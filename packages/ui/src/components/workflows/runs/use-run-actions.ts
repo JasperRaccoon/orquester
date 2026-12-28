@@ -27,6 +27,9 @@ export interface RunActionsState {
   deleteTempProject: () => void;
 }
 
+type RunAction = Pick<RunActionsState, "busy" | "error">;
+const IDLE: RunAction = { busy: null, error: null };
+
 export function useRunActions(
   api: WorkflowRunsApi,
   run: WorkflowRunSummary | null,
@@ -36,39 +39,32 @@ export function useRunActions(
     onStarted?: (runId: string) => void;
   } = {}
 ): RunActionsState {
-  const [busy, setBusy] = useState<RunActionKind | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  // Kept per run: an answer that comes after another run was selected belongs to the run it was asked for.
+  const [actions, setActions] = useState<Readonly<Record<string, RunAction>>>({});
   const onStarted = useRef(options.onStarted);
   onStarted.current = options.onStarted;
 
-  // Another run: its own state.
   const runId = run?.id ?? null;
-  useEffect(() => {
-    setBusy(null);
-    setError(null);
-  }, [runId]);
+  const { busy, error } = (runId !== null ? actions[runId] : undefined) ?? IDLE;
+  const patch = useCallback((id: string, change: Partial<RunAction>) => {
+    setActions((current) => ({ ...current, [id]: { ...IDLE, ...current[id], ...change } }));
+  }, []);
+  const dismissError = useCallback(() => {
+    if (runId !== null) patch(runId, { error: null });
+  }, [runId, patch]);
+  // A failure shown is done with once its run is left.
+  useEffect(() => dismissError, [dismissError]);
 
   const act = useCallback(
     (kind: RunActionKind, work: () => Promise<void>) => {
-      if (busy !== null) return;
-      setBusy(kind);
-      setError(null);
-      work()
-        .catch((reason: unknown) => {
-          if (mounted.current) setError(errorText(reason));
-        })
-        .finally(() => {
-          if (mounted.current) setBusy(null);
-        });
+      if (runId === null || busy !== null) return;
+      patch(runId, { busy: kind, error: null });
+      work().then(
+        () => patch(runId, { busy: null }),
+        (reason: unknown) => patch(runId, { busy: null, error: errorText(reason) })
+      );
     },
-    [busy]
+    [runId, busy, patch]
   );
 
   const start = useCallback(
@@ -85,7 +81,7 @@ export function useRunActions(
   return {
     busy,
     error,
-    dismissError: () => setError(null),
+    dismissError,
     cancel: () =>
       act("cancel", async () => {
         if (!run) return;
