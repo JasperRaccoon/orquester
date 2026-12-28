@@ -36,8 +36,8 @@ import { SearchPanel } from "./SearchPanel";
 import { useApi } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
 import { usePollWhileActive, useIsDesktop, noteFileRenamed } from "../../hooks";
-import { useAppStore, type FileReveal } from "../../store/app";
-import { PANE_DEFAULTS, PANE_FLEX_RESERVE, clampPaneWidth } from "../../lib/panel-sizes";
+import { paneSeam, useAppStore, type FileReveal } from "../../store/app";
+import { PANE_DEFAULTS, PANE_FLEX_RESERVE } from "../../lib/panel-sizes";
 import { gatherFromDataTransfer, gatherFromInput } from "../../lib/files";
 import { downloadPath } from "../../lib/download";
 import { copyText } from "../../lib/clipboard";
@@ -116,8 +116,6 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
     [measureRow]
   );
   const treeWidth = useAppStore((s) => s.paneSizesByProject[rootPath]?.fileTree) ?? PANE_DEFAULTS.fileTree;
-  const setPaneSize = useAppStore((s) => s.setPaneSize);
-  const resetPaneSize = useAppStore((s) => s.resetPaneSize);
   const [childrenByPath, setChildrenByPath] = useState<Record<string, FsEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -807,11 +805,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
           // Disabled when stacked (the handle is display:none there but stays
           // mounted) and when there is no project to key the size by.
           disabled={!split || !rootPath}
-          getCurrent={() => useAppStore.getState().paneSizesByProject[rootPath]?.fileTree ?? PANE_DEFAULTS.fileTree}
-          clamp={(px) => clampPaneWidth(px, rowRef.current)}
-          onResize={(px) => setPaneSize(rootPath, "fileTree", px, false)}
-          onCommit={(px) => setPaneSize(rootPath, "fileTree", px)}
-          onReset={() => resetPaneSize(rootPath, "fileTree")}
+          {...paneSeam(rootPath, "fileTree", rowRef)}
         />
 
         {/* Content pane (full width when stacked and a file is selected) */}

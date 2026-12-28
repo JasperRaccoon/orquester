@@ -98,6 +98,7 @@ import {
 } from "../lib/theme";
 import {
   clampPaneSize,
+  clampPaneWidth,
   clampSidebarWidth,
   loadGridTracks,
   loadPaneSizes,
@@ -110,6 +111,7 @@ import {
   saveGridTracks,
   savePaneSizes,
   saveSidebarWidth,
+  PANE_DEFAULTS,
   SIDEBAR_DEFAULT,
   type GridTracks,
   type PaneSizeKey,
@@ -5029,6 +5031,18 @@ export function usePaneSizes(): PaneSizes {
   return useAppStore((s) =>
     s.currentProject ? (s.paneSizesByProject[s.currentProject.path] ?? EMPTY_PANE_SIZES) : EMPTY_PANE_SIZES
   );
+}
+
+/** What a `ResizeHandle` needs to size a project's `key` pane, `row` being the flex row the pane is in. */
+export function paneSeam(projectPath: string, key: PaneSizeKey, row: { readonly current: HTMLElement | null }) {
+  const store = useAppStore.getState;
+  return {
+    getCurrent: () => store().paneSizesByProject[projectPath]?.[key] ?? PANE_DEFAULTS[key],
+    clamp: (px: number) => clampPaneWidth(px, row.current),
+    onResize: (px: number) => store().setPaneSize(projectPath, key, px, false),
+    onCommit: (px: number) => store().setPaneSize(projectPath, key, px),
+    onReset: () => store().resetPaneSize(projectPath, key)
+  };
 }
 
 /** The active project's grid tracks, or `null` when absent/no project open. */
