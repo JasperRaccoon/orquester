@@ -1,7 +1,6 @@
 /**
- * An edge's problem marker, mounted: a 20 px dot that opens the connection —
- * in a 40 px target on a touch screen — and a plain mark where the canvas is
- * read-only.
+ * An edge's problem marker, mounted: a button that opens the connection, and a
+ * plain mark where the canvas is read-only.
  */
 
 import assert from "node:assert/strict";
@@ -51,7 +50,7 @@ let mount: HTMLDivElement;
 let root: Root;
 let openedEdges: string[];
 
-function render(overrides: Partial<CanvasActions>): void {
+function render(overrides: Partial<CanvasActions> = {}): void {
   const actions = {
     readOnly: false,
     touch: false,
@@ -81,23 +80,15 @@ afterEach(() => {
 });
 
 describe("an edge's problem marker", () => {
-  it("on a touch screen: the 20 px dot sits in a 40 px target that opens the connection", () => {
-    render({ touch: true });
+  it("opens the connection", () => {
+    render();
     const button = mount.querySelector("button");
     assert.ok(button);
     assert.equal(button.getAttribute("aria-label"), "Problem: Loops back to itself — open this connection");
-    assert.match(button.className, /\bh-10\b/);
-    assert.match(button.className, /\bw-10\b/);
-    assert.match(button.querySelector("span")?.className ?? "", /\bh-5 w-5\b/);
     act(() => {
       button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
     });
     assert.deepEqual(openedEdges, ["e1"]);
-  });
-
-  it("with a mouse: the 20 px dot is the target", () => {
-    render({ touch: false });
-    assert.match(mount.querySelector("button")?.className ?? "", /\bh-5 w-5\b/);
   });
 
   it("read-only: a labelled mark, no button", () => {

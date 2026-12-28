@@ -50,7 +50,7 @@ export interface GateDecisionCardProps {
   title: string;
   /** Where each choice leads, by choice id (`gateChoiceDestinations`); a missing one shows no destination. */
   destinations: Readonly<Record<string, ChoiceDestination>>;
-  /** Names the workflow (the rail card and the sheet, where the run is not on screen). */
+  /** The gate's block name, where the block is not on screen (rail card, sheet, runs mode). */
   context?: string;
   variant: GateCardVariant;
   now: number;

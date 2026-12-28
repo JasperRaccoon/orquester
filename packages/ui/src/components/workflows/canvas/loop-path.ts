@@ -74,11 +74,10 @@ export function loopEdgePath(
   source: Point,
   target: Point,
   laneY: number,
-  options: { radius?: number; stub?: number } = {}
+  options: { radius?: number } = {}
 ): { path: string; labelX: number; labelY: number } {
-  const stub = options.stub ?? LOOP_STUB;
-  const outX = source.x + stub;
-  const inX = target.x - stub;
+  const outX = source.x + LOOP_STUB;
+  const inX = target.x - LOOP_STUB;
   const points: Point[] = [source, { x: outX, y: source.y }, { x: outX, y: laneY }, { x: inX, y: laneY }, { x: inX, y: target.y }, target];
   return { path: roundedPolyline(points, options.radius ?? 14), labelX: (outX + inX) / 2, labelY: laneY };
 }

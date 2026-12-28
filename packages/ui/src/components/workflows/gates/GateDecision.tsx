@@ -86,7 +86,7 @@ export interface GateDecisionProps {
   loopLimits?: Readonly<Record<string, number>> | null;
   variant: GateCardVariant;
   now: number;
-  /** The workflow's name, where the run is not on screen. */
+  /** The gate's block name, shown where the block itself is not on screen. */
   context?: string;
   className?: string;
 }

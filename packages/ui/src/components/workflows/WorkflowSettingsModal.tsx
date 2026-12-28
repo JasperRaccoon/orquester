@@ -23,8 +23,6 @@ import { Field, FOCUS_RING, INPUT_CLASS, NumberInput, Section, Segmented, Select
 import { ProjectSelect } from "./ui/ProjectSelect";
 import { usePhoneLayout } from "./phone/phone-context";
 
-export { browserTimeZone };
-
 /** Every IANA zone this runtime knows (a short list when it cannot say). */
 export function timeZones(): string[] {
   const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };

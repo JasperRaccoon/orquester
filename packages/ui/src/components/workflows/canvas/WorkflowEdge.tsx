@@ -142,6 +142,21 @@ export const ProblemMarker: React.FC<{ id: string; problem: NonNullable<EdgeData
   );
 };
 
+/** Keeps an edge hovered while the pointer is on its label and tools, and a moment after it leaves them. */
+function useEdgeHover(id: string): { hold: () => void; release: () => void } {
+  const actions = useCanvasActions();
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hold = (): void => {
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    actions.setHoveredEdgeId(id);
+  };
+  const release = (): void => {
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    leaveTimer.current = setTimeout(() => actions.clearHoveredEdge(id), 160);
+  };
+  return { hold, release };
+}
+
 function WorkflowEdgeView(props: EdgeProps<WorkflowFlowEdge>): React.ReactElement {
   return props.data?.loop ? <LoopEdgeView {...props} /> : <ForwardEdgeView {...props} />;
 }
@@ -158,7 +173,7 @@ function ForwardEdgeView({
   selected
 }: EdgeProps<WorkflowFlowEdge>): React.ReactElement {
   const actions = useCanvasActions();
-  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { hold, release } = useEdgeHover(id);
   const fromX = sourceX - (sourcePosition === Position.Right ? INSET : 0);
   const toX = targetX + (targetPosition === Position.Left ? INSET : 0);
   // A failure edge to a block further right on another row turns right away,
@@ -185,15 +200,6 @@ function ForwardEdgeView({
   // Watched, an edge the run takes fills; opened on a run already past it, it is simply there.
   const openedOn = useRef(overlay);
   const arrived = openedOn.current === null && overlay !== null;
-
-  const hold = (): void => {
-    if (leaveTimer.current) clearTimeout(leaveTimer.current);
-    actions.setHoveredEdgeId(id);
-  };
-  const release = (): void => {
-    if (leaveTimer.current) clearTimeout(leaveTimer.current);
-    leaveTimer.current = setTimeout(() => actions.clearHoveredEdge(id), 160);
-  };
 
   return (
     <>
@@ -251,7 +257,7 @@ function LoopEdgeView({
   selected
 }: EdgeProps<WorkflowFlowEdge>): React.ReactElement {
   const actions = useCanvasActions();
-  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { hold, release } = useEdgeHover(id);
   const loop = data!.loop!;
   const from = { x: sourceX - (sourcePosition === Position.Right ? INSET : 0), y: sourceY };
   const to = { x: targetX + (targetPosition === Position.Left ? INSET : 0), y: targetY };
@@ -291,15 +297,6 @@ function LoopEdgeView({
     selected && "border-accent ring-1 ring-accent"
   );
   const describe = problem ? `${loop.description}. ${problem.message}` : loop.description;
-
-  const hold = (): void => {
-    if (leaveTimer.current) clearTimeout(leaveTimer.current);
-    actions.setHoveredEdgeId(id);
-  };
-  const release = (): void => {
-    if (leaveTimer.current) clearTimeout(leaveTimer.current);
-    leaveTimer.current = setTimeout(() => actions.clearHoveredEdge(id), 160);
-  };
 
   return (
     <>
