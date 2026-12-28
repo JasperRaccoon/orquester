@@ -20,6 +20,21 @@ fn reads_owner_repo_from_any_clone_url() {
     }
 }
 
+/// names a repository as the git poller does: no user in the scp form, subgroups, browse suffixes
+#[test]
+fn names_a_repository_as_the_git_poller_does() {
+    for (url, name) in [
+        ("github.com:o/r.git", "o/r"),
+        ("https://gitlab.com/group/sub/repo.git", "group/sub/repo"),
+        ("git@gitlab.com:group/sub/repo.git", "group/sub/repo"),
+        ("https://github.com/o/r/tree/main?tab=readme", "o/r"),
+        ("https://bb.example.com/ctx/projects/PRJ/repos/api/browse", "PRJ/api"),
+        ("https://bb.example.com/users/ann/repos/api", "~ann/api"),
+    ] {
+        assert_eq!(repo_display_name(url), name);
+    }
+}
+
 const NOW: &str = "2026-09-28T12:00:00.000Z";
 
 /// Not in the TS suite: the time today, the weekday within six days, the date otherwise; an unknown zone falls back to the runtime's.

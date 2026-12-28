@@ -16,15 +16,28 @@ export interface TriggerSummaryOptions {
   now?: Date;
 }
 
-/** "owner/repo" from a clone URL (https, ssh, scp-style; Bitbucket Server's `/scm/PROJ/repo`). */
+/** Forges whose repository path is always `owner/repo`; anything after it is a browse suffix. */
+const TWO_SEGMENT_HOST = /^(?:(?:www|ssh)\.github\.com|github\.com|(?:(?:www|ssh|altssh)\.)?bitbucket\.org)$/i;
+
+/**
+ * "owner/repo" from any clone URL a git trigger accepts (`scheme://`, `[user@]host:path`), with every
+ * GitLab subgroup ("group/sub/repo"); Bitbucket Server's `/scm/PROJ/repo` and
+ * `/projects/PROJ/repos/repo` read "PROJ/repo". The same name the daemon's git poller uses.
+ */
 export function repoDisplayName(url: string): string {
-  const trimmed = url.trim().replace(/\/+$/, "").replace(/\.git$/i, "");
-  // scp-style: git@host:owner/repo
-  const scp = /^[^/@\s]+@[^:/\s]+:(.+)$/.exec(trimmed);
-  const path = scp ? scp[1]! : trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, "");
-  const segments = path.split("/").filter((segment) => segment.length > 0);
-  if (segments.length >= 2) return `${segments[segments.length - 2]}/${segments[segments.length - 1]}`;
-  return segments[0] ?? trimmed;
+  const trimmed = url.trim();
+  const remote =
+    /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#]*@)?([^/?#]*?)(?::\d*)?(\/[^?#]*)?(?:[?#].*)?$/i.exec(trimmed) ??
+    /^(?:[^@/:\s]+@)?([^:/\s]+):(.+)$/.exec(trimmed);
+  const path = remote ? (remote[2] ?? "") : trimmed;
+  let segments = path.split("/").filter((segment) => segment.length > 0);
+  if (remote && TWO_SEGMENT_HOST.test(remote[1]!)) segments = segments.slice(0, 2);
+  const name = segments.join("/").replace(/\.git$/i, "");
+  const scm = /(?:^|\/)scm\/([^/]+\/[^/]+)$/.exec(name);
+  if (scm) return scm[1]!;
+  const browsed = /(?:^|\/)(projects|users)\/([^/]+)\/repos\/([^/]+)/.exec(name);
+  if (browsed) return `${browsed[1] === "users" ? "~" : ""}${browsed[2]}/${browsed[3]}`;
+  return name || trimmed;
 }
 
 function part(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
