@@ -36,7 +36,7 @@ const (
 // nicVirtualName matches interfaces that are never a machine's own LAN port:
 // tunnels (Tailscale, WireGuard, utun), container and VM bridges and their
 // veths, Apple's peer-to-peer links, and Windows' Hyper-V switches.
-var nicVirtualName = regexp.MustCompile(`(?i)^(lo|tailscale|utun|wg|tun|tap|zt|docker|br-|bridge|veth|virbr|vnet|vmnet|vboxnet|cni|flannel|cali|kube|lxc|lxd|podman|awdl|llw|anpi|gif|stf|ap\d|ipsec|ppp|isatap|teredo|vethernet|bluetooth)`)
+var nicVirtualName = regexp.MustCompile(`(?i)^(lo\d*$|tailscale|utun|wg|tun|tap|zt|docker|br-|bridge|veth|virbr|vnet|vmnet|vboxnet|cni|flannel|cali|kube|lxc|lxd|podman|awdl|llw|anpi|gif|stf|ap\d|ipsec|ppp|isatap|teredo|vethernet|bluetooth)`)
 
 // nicWirelessName: interface or hardware-port names that say Wi-Fi.
 var nicWirelessName = regexp.MustCompile(`(?i)(wi-?fi|wlan|wireless|airport|802\.11)`)
@@ -77,7 +77,7 @@ func listNicCandidates() []nicCandidate {
 
 // buildNics turns candidates and probe details into the report, sorted by name.
 func buildNics(candidates []nicCandidate, details map[string]nicDetail) []wire.Nic {
-	nics := []wire.Nic{}
+	nics := []wire.Nic{} // never nil: the daemon expects a list, not null
 	for _, c := range candidates {
 		mac := c.iface.HardwareAddr.String()
 		detail := details[mac]
@@ -310,9 +310,6 @@ func (m *nicMonitor) refresh(ctx context.Context) {
 
 // watchNics keeps the list current and tells the daemon when it changes.
 func (a *Agent) watchNics() {
-	if a.nics == nil {
-		return
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -333,9 +330,6 @@ func (a *Agent) watchNics() {
 // publishNics sends `sys.nics` on the live link when its list differs from
 // what that link's daemon last heard.
 func (a *Agent) publishNics() {
-	if a.nics == nil {
-		return
-	}
 	if link := a.currentLink(); link != nil {
 		link.syncNics(a.nics.snapshot())
 	}
@@ -346,9 +340,6 @@ func (l *Link) syncNics(nics []wire.Nic) {
 	defer l.nicsMu.Unlock()
 	if len(nics) == 0 && len(l.sentNics) == 0 || reflect.DeepEqual(nics, l.sentNics) {
 		return
-	}
-	if nics == nil {
-		nics = []wire.Nic{}
 	}
 	if err := l.SendEvent(wire.NicsEventName, wire.NicsEvent{Nics: nics}); err == nil {
 		l.sentNics = nics
