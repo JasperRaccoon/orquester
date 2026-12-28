@@ -233,7 +233,7 @@ export function parseThreadGoal(value: unknown): ThreadGoal | null {
  * cut to this many characters, the last one an ellipsis. The payload
  * keeps the whole text; the summary is a row label and must stay one.
  */
-export const GOAL_SUMMARY_TEXT_CHARS = 200;
+const GOAL_SUMMARY_TEXT_CHARS = 200;
 
 /** Cut to {@link GOAL_SUMMARY_TEXT_CHARS}, never splitting a surrogate pair. */
 export function clipGoalText(text: string): string {

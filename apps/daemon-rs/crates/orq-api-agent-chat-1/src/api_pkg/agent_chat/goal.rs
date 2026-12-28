@@ -290,9 +290,9 @@ deserialize_by_parser! {
 
 /// Free text a goal row's summary quotes (the objective, the last check) is cut to this many UTF-16 units, the last one
 /// an ellipsis. The payload keeps the whole text; the summary is a row label and must stay one.
-pub const GOAL_SUMMARY_TEXT_CHARS: usize = 200;
+const GOAL_SUMMARY_TEXT_CHARS: usize = 200;
 
-/// Cut to [`GOAL_SUMMARY_TEXT_CHARS`], never splitting a surrogate pair.
+/// Cut to `GOAL_SUMMARY_TEXT_CHARS`, never splitting a surrogate pair.
 pub fn clip_goal_text(text: &str) -> String {
     if str16::len(text) <= GOAL_SUMMARY_TEXT_CHARS {
         return text.to_owned();
@@ -306,7 +306,7 @@ pub fn clip_goal_text(text: &str) -> String {
 
 /// The summary of a `goal.updated` row. It reads the current goal, or, on the achieved/failed/cleared rows whose
 /// goal is null, the one that ended; a row naming neither still gets its bare label. The text it quotes is cut to
-/// [`GOAL_SUMMARY_TEXT_CHARS`].
+/// `GOAL_SUMMARY_TEXT_CHARS`.
 pub fn goal_activity_summary(payload: &GoalUpdatedPayload) -> String {
     let subject = payload.goal.as_ref().or(payload.previous.as_ref());
     let naming = |label: &str, source: Option<&AgentGoal>| match source {
