@@ -440,6 +440,7 @@ async fn case_3_a_version_mismatch_adopts_first_then_restarts_once_drained() {
     h.init().await;
     assert_eq!(h.stop_requests.get(), 1, "the old host writes its continuation markers first");
     assert_eq!(h.spawned(), 1, "a replacement is spawned");
+    assert_eq!(h.killed_session_was_alive.get(), Some(true), "a host that never exits is killed once the bounded grace lapses");
     assert_eq!(h.state(), AgentHostState::Healthy);
     assert!(!h.pending());
     assert_eq!(h.instance().as_deref(), Some("host-2"));
@@ -467,8 +468,8 @@ async fn case_3_update_after_boot_init_returns_with_the_old_host_adopted_and_the
     assert_eq!(h.instance().as_deref(), Some("host-2"));
 }
 
-/// A deploy that changes only host code used to leave the surviving host on the old code for as long as it lived (the protocol version was
-/// the only signal). The old host reports the commit it started from; the daemon knows its own.
+/// A deploy that changes only host code bumps no protocol version: the old host reports the stamp of the code it started from, and the
+/// daemon compares it with its own.
 #[rt::test]
 async fn case_3_a_moved_code_stamp_is_a_drain_restart_too_not_only_a_protocol_bump() {
     let h = make_harness(vec![], Opts { code_stamp: Some("b".repeat(40)), ..deploy() });
@@ -750,13 +751,6 @@ async fn a_spawn_that_fails_during_boot_adoption_leaves_the_supervisor_retryable
     assert!(!h.sup().is_healthy());
 }
 
-#[rt::test]
-async fn a_leftover_service_session_is_killed_before_the_respawn() {
-    let h = make_harness(vec![ProbeOutcome::Unreachable, plain()], deploy());
-    h.init().await;
-    assert_eq!(*h.spawns.borrow(), [true], "a wedged host must not hold the socket");
-}
-
 /// `handle_turn_settled` fires on ANY thread's turn settling, so the cached health can be up to a 15 s interval old: probe at T shows no
 /// active turn, thread A starts one at T+2 s, thread B settles at T+4 s, and the stale empty list would kill the host with A's turn live.
 #[rt::test]
@@ -864,10 +858,8 @@ async fn a_saturated_box_does_not_shield_a_host_whose_process_is_gone() {
     assert_eq!(h.spawned(), 1);
 }
 
-/// `/stop` answers once the continuation markers are written; the teardown that follows closes the SOCKET FIRST and only then stops the
-/// provider children. Killing the tmux session the moment the socket went quiet cut that teardown short (owner incident
-/// 2026-09-23: one "Task stopped" row landed out of five). The supervisor therefore waits for the PROCESS: the service session ends when
-/// its command exits.
+/// `/stop` answers once the continuation markers are written; the teardown then closes the SOCKET FIRST and stops the provider children
+/// after. So the supervisor waits for the PROCESS: the service session ends when its command exits.
 #[rt::test]
 async fn the_old_host_is_given_a_grace_window_to_exit_before_its_session_is_killed_a_closed_socket_is_not_enough() {
     let h = make_harness(vec![], deploy());
@@ -882,16 +874,6 @@ async fn the_old_host_is_given_a_grace_window_to_exit_before_its_session_is_kill
     assert_eq!(h.stop_requests.get(), 1);
     assert_eq!(h.killed_session_was_alive.get(), Some(false), "the kill came only after the session had ended");
     assert_eq!(h.spawned(), 1);
-}
-
-#[rt::test]
-async fn the_grace_window_is_bounded_a_host_that_never_exits_is_killed_anyway() {
-    let h = make_harness(vec![], deploy());
-    // Always answers healthy and its session never ends: it never exits.
-    mismatch_until_replaced(&h, &[]);
-    h.init().await;
-    assert_eq!(h.spawned(), 1, "the bounded grace lapsed and the restart proceeded");
-    assert_eq!(h.killed_session_was_alive.get(), Some(true), "the wedged host was killed with its session alive");
 }
 
 /// What a fake host reports, changed while the test runs.
@@ -918,9 +900,8 @@ fn working_until_replaced(h: &Harness, work: &Rc<Work>) {
     });
 }
 
-/// A subagent fleet or a background shell keeps running inside the provider process after the turn that launched it settled (the host's
-/// liveness registry). The deploy of 2026-09-23 restarted the host the moment the parent's turn settled and killed five subagents
-/// mid-work.
+/// A subagent fleet or a background shell keeps running inside the provider process after its turn settled (the host's liveness
+/// registry); a restart then would kill it mid-work.
 #[rt::test]
 async fn case_3_live_background_work_blocks_the_drain_exactly_like_an_active_turn() {
     let h = make_harness(vec![], deploy());

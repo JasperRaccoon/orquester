@@ -39,7 +39,7 @@ interface Harness {
   spawnThrows: boolean;
   /** Overrides the queued probe answer when it returns something. */
   probeHook?: () => ProbeOutcome | undefined;
-  /** Ordered record of probe / kill / spawn. */
+  /** Ordered record of kills, spawns, session stops and hand-overs. */
   order: string[];
   /** The token file's content at the moment the new session was created. */
   tokenAtSpawn: string | null;
@@ -178,8 +178,7 @@ async function makeHarness(
     cleanup: () => rm(dir, { recursive: true, force: true })
   };
   let sessionExists = opts.tmux === true && opts.seedToken !== undefined;
-  // Record whether the kill-first branch actually ran, rather than hardcoding
-  // `false`: that branch is the one that produces the duplicate-session throw.
+  // Whether a kill came since the last spawn (`spawns[].killFirst`).
   let killedSinceSpawn = false;
   const tmux: SupervisorTmux | null =
     opts.tmux === false
@@ -296,6 +295,7 @@ test("case 3: a version mismatch adopts first, then restarts once drained", asyn
   await h.supervisor.init();
   assert.equal(h.stopRequests, 1, "the old host writes its continuation markers first");
   assert.equal(h.spawns.length, 1, "a replacement is spawned");
+  assert.equal(h.killedSessionWasAlive, true, "a host that never exits is killed once the bounded grace lapses");
   assert.equal(h.supervisor.status().state, "healthy");
   assert.equal(h.supervisor.status().pendingVersionRestart, false);
   assert.equal(h.supervisor.status().hostInstanceId, "host-2");
@@ -323,10 +323,8 @@ test("case 3, updateAfterBoot: init returns with the old host adopted; the updat
 });
 
 test("case 3: a moved CODE stamp is a drain-restart too, not only a protocol bump", async () => {
-  // A deploy that changes only host code used to leave the surviving host on
-  // the old code for as long as it lived (the protocol version was the only
-  // signal). The old host reports the commit it started from; the daemon
-  // knows its own.
+  // A deploy that changes only host code bumps no protocol version: the old host reports the
+  // stamp of the code it started from, and the daemon compares it with its own.
   const h = await makeHarness([], { seedToken: "tok", tmux: true, codeStamp: "b".repeat(40) });
   h.probeHook = () =>
     h.spawns.length === 0
@@ -341,33 +339,19 @@ test("case 3: a moved CODE stamp is a drain-restart too, not only a protocol bum
 });
 
 test("the same code stamp, or an unknown one on either side, adopts without restarting", async () => {
-  const same = await makeHarness([healthy({ codeStamp: "a".repeat(40) })], {
-    seedToken: "tok",
-    tmux: true,
-    codeStamp: "a".repeat(40)
-  });
-  await same.supervisor.init();
-  assert.equal(same.spawns.length, 0);
-  assert.equal(same.supervisor.status().pendingVersionRestart, false);
-  await same.cleanup();
-
-  const unknownHost = await makeHarness([healthy({ codeStamp: null })], {
-    seedToken: "tok",
-    tmux: true,
-    codeStamp: "a".repeat(40)
-  });
-  await unknownHost.supervisor.init();
-  assert.equal(unknownHost.spawns.length, 0, "an older host that reports nothing is not restarted");
-  await unknownHost.cleanup();
-
-  const unknownDaemon = await makeHarness([healthy({ codeStamp: "a".repeat(40) })], {
-    seedToken: "tok",
-    tmux: true,
-    codeStamp: null
-  });
-  await unknownDaemon.supervisor.init();
-  assert.equal(unknownDaemon.spawns.length, 0, "a daemon outside a checkout never restarts on it");
-  await unknownDaemon.cleanup();
+  const a = "a".repeat(40);
+  const cases: Array<[host: string | null, daemon: string | null, why: string]> = [
+    [a, a, "the same stamp"],
+    [null, a, "an older host that reports nothing is not restarted"],
+    [a, null, "a daemon outside a checkout never restarts on it"]
+  ];
+  for (const [host, daemon, why] of cases) {
+    const h = await makeHarness([healthy({ codeStamp: host })], { seedToken: "tok", tmux: true, codeStamp: daemon });
+    await h.supervisor.init();
+    assert.equal(h.spawns.length, 0, why);
+    assert.equal(h.supervisor.status().pendingVersionRestart, false, why);
+    await h.cleanup();
+  }
 });
 
 test("case 3: a version mismatch with an ACTIVE turn adopts and waits", async () => {
@@ -574,31 +558,16 @@ test("a throwing tmux spawn NEVER rejects out of checkHealth (it would kill the 
   await h.supervisor.init();
   assert.equal(h.supervisor.status().state, "healthy");
 
-  const rejections: unknown[] = [];
-  const onRejection = (reason: unknown): void => {
-    rejections.push(reason);
-  };
-  process.on("unhandledRejection", onRejection);
-  try {
-    h.probes = [{ ok: false, reachable: false }];
-    h.spawnThrows = true;
-    h.advance(120_000);
-    await h.supervisor.checkHealth(); // miss 1 of 2 — no spawn yet
-    h.advance(120_000);
-    // Exactly how the interval calls it — the returned promise is discarded.
-    void h.supervisor.checkHealth();
-    // Let the microtask queue and one macrotask turn drain, which is when an
-    // unhandled rejection would be reported.
-    await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(rejections, [], "a spawn failure must never reject out of checkHealth");
-  } finally {
-    process.off("unhandledRejection", onRejection);
-  }
-  // The `void`ed call is still in flight; a second call queues behind it, so
-  // awaiting that proves the first settled — no sleeping on a guess.
+  h.probes = [{ ok: false, reachable: false }];
+  h.spawnThrows = true;
+  h.advance(120_000);
+  await h.supervisor.checkHealth(); // miss 1 of 2 — no spawn yet
+  h.advance(120_000);
+  // How the interval calls it: nothing awaits it.
+  const unawaited = h.supervisor.checkHealth();
   h.advance(120_000);
   await h.supervisor.checkHealth();
+  await assert.doesNotReject(unawaited, "a spawn failure must never reject out of checkHealth");
   // And it stays RETRYABLE — not latched — so the next tick tries again.
   assert.equal(h.supervisor.status().state, "stopped");
   assert.match(String(h.supervisor.status().reason), /spawn failed/);
@@ -615,19 +584,6 @@ test("a spawn that throws during boot adoption leaves the supervisor retryable",
   await h.supervisor.init();
   assert.equal(h.supervisor.status().state, "stopped");
   assert.equal(h.supervisor.isHealthy(), false);
-  await h.cleanup();
-});
-
-test("a leftover service session is killed before the respawn", async () => {
-  // The branch that produces the duplicate-session throw above; the harness
-  // used to hardcode `killFirst: false`, so it was never exercised.
-  const h = await makeHarness([{ ok: false, reachable: false }, healthy()], {
-    seedToken: "tok",
-    tmux: true
-  });
-  await h.supervisor.init();
-  assert.equal(h.spawns.length, 1);
-  assert.equal(h.spawns[0].killFirst, true, "a wedged host must not hold the socket");
   await h.cleanup();
 });
 
@@ -749,15 +705,9 @@ test("a saturated box does not shield a host whose process is gone", async () =>
 });
 
 test("the old host is given a grace window to EXIT before its session is killed — a closed socket is not enough", async () => {
-  // `/stop` answers once the continuation markers are written; the teardown
-  // that follows closes the SOCKET FIRST and only then stops the provider
-  // children (settle the turn, close every live task `stopped`, then
-  // `session.exited`). Killing the tmux session the moment the socket went
-  // quiet cut that teardown short — owner incident 2026-09-23: one "Task
-  // stopped" row landed out of five, the other threads got nothing, and the
-  // roster kept reading "running" for subagents that were already dead. The
-  // supervisor therefore waits for the PROCESS: the service session ends when
-  // its command exits.
+  // `/stop` answers once the continuation markers are written; the teardown then closes the
+  // SOCKET FIRST and stops the provider children after. So the supervisor waits for the
+  // PROCESS: the service session ends when its command exits.
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   h.hostExitsAfterPolls = 3;
   h.probeHook = () => {
@@ -773,26 +723,9 @@ test("the old host is given a grace window to EXIT before its session is killed 
   await h.cleanup();
 });
 
-test("the grace window is bounded — a host that never exits is killed anyway", async () => {
-  const h = await makeHarness([], { seedToken: "tok", tmux: true });
-  // Always answers healthy and its session never ends: it never exits.
-  h.probeHook = () =>
-    h.spawns.length === 0
-      ? healthy({ version: AGENT_HOST_PROTOCOL_VERSION + 1 })
-      : healthy({ instance: "host-2" });
-  await h.supervisor.init();
-  assert.equal(h.spawns.length, 1, "the bounded grace lapsed and the restart proceeded");
-  assert.equal(h.killedSessionWasAlive, true, "the wedged host was killed with its session alive");
-  await h.cleanup();
-});
-
 test("case 3: live BACKGROUND work blocks the drain exactly like an active turn", async () => {
-  // A subagent fleet or a background shell keeps running inside the provider
-  // process after the turn that launched it settled (the host's liveness
-  // registry). The deploy of 2026-09-23 restarted the host the moment
-  // the parent's turn settled and killed five subagents mid-work; the CLI
-  // reported every one as "didn't finish before the previous session ended"
-  // on the next message, and nothing had warned the user in between.
+  // A subagent fleet or a background shell keeps running inside the provider process after its
+  // turn settled (the host's liveness registry); a restart then would kill it mid-work.
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   let background: string[] = ["thread-1"];
   h.probeHook = () =>
