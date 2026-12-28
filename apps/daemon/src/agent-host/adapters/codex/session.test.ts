@@ -2311,7 +2311,7 @@ describe("codex session — /goal is mapped onto thread/goal/*", () => {
 
   it("edit with no goal says so and changes nothing — never a set", async () => {
     // A bare `set {objective}` would CREATE an active goal here, which is not
-    // what "edit" asked for (ruling 1).
+    // what "edit" asked for.
     const r = rig({ turns: [{ kind: "silent" }] });
     await r.session.start();
     assert.deepEqual(await r.session.goalCommand({ kind: "edit", objective: "Ship it" }), {

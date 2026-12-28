@@ -1211,8 +1211,8 @@ async fn untracked_diff(cwd: &str, file: &str, fs: &dyn UntrackedFs) -> GitDiffR
 }
 
 /// True when a diff is git's "binary" placeholder rather than text hunks. Both markers are matched as WHOLE LINES: an unanchored
-/// substring check false-positives whenever the diffed file's own text contains the phrase (e.g. this source file, or the design spec
-/// that documents this very check).
+/// substring check false-positives whenever the diffed file's own text contains the
+/// phrase (e.g. this source file).
 fn is_binary_diff(diff: &str) -> bool {
     rt::re!(r"^Binary files .* differ$", "m").test(diff) || rt::re!(r"^GIT binary patch$", "m").test(diff)
 }

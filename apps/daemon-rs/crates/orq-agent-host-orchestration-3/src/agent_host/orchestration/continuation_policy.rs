@@ -24,7 +24,7 @@ use rt::{Error, Regex, date, str16};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-/// R2b: background commands alone revive a thread only this soon after its last turn ended.
+/// Background commands alone revive a thread only this soon after its last turn ended.
 pub const REVIVAL_BACKGROUND_FRESH_MS: i64 = 6 * 60 * 60_000;
 
 /// The waits before the first and the second retry of a continuation that failed to start.

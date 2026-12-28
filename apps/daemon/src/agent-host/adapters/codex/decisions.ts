@@ -13,8 +13,8 @@
  *   So we render from it and never gate on it.
  * - The structured `{acceptWithExecpolicyAmendment}` arm is the nearest thing
  *   Codex has to the `acceptAlways`, and the server offers it first-class
- *   paired with `proposedExecpolicyAmendment`. The spec's "Codex downgrades
- *   `acceptAlways` to `acceptForSession`" would lose that, so `acceptAlways`
+ *   paired with `proposedExecpolicyAmendment`. Always downgrading `acceptAlways` to
+ *   `acceptForSession` would lose that, so `acceptAlways`
  *   takes the amendment when one is proposed and only then falls back to the
  *   documented downgrade.
  * - `item/fileChange/requestApproval` carries **no** `availableDecisions` and
@@ -46,7 +46,7 @@ export const DEFAULT_APPROVAL_OPTIONS: readonly ApprovalOption[] = [
  *
  * `acceptAlways` takes `{acceptWithExecpolicyAmendment}` when the server
  * proposed one ("allow this command shape permanently"), otherwise it is
- * downgraded to `acceptForSession` exactly as the spec says.
+ * downgraded to `acceptForSession`.
  */
 export function toCommandDecision(
   decision: ApprovalDecision,
@@ -99,8 +99,8 @@ export function toFileChangeDecision(decision: ApprovalDecision): FileChangeDeci
 }
 
 /**
- * MCP elicitation answers `{action, content, _meta}` — richer than the
- * `{decision}` the spec describes (fixtures README observation 12). Only
+ * MCP elicitation answers `{action, content, _meta}` — richer than a plain `{decision}`
+ * (fixtures README observation 12). Only
  * `accept` runs the tool; everything else is a refusal, and `cancel` is the
  * one the host issues when it settles an open request.
  */

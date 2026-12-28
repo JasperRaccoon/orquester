@@ -207,7 +207,7 @@ fn cloned_tree(dest: &str) -> rt::Result<()> {
     write("commands/deploy.md", "---\ndescription: Deploy\n---\nship it\n".into())
 }
 
-// Fix round follow-up: a batch writes in order, so a keep-both later in the batch finds the names earlier changes write taken. The card shows
+// A batch writes in order, so a keep-both later in the batch finds the names earlier changes write taken. The card shows
 // exactly the names the writes land on.
 /// "chat: one batch writing the same name twice — two picks, two creates — shows and writes the same suffixes; fail is refused before the card"
 #[rt::test]

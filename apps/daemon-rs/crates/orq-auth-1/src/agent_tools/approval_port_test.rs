@@ -445,7 +445,7 @@ fn workflow_card(workflow_id: Option<&str>) -> ApprovalRequest {
     }
 }
 
-/// workflows grants (ruling): a create joins the chat's grant and the card says so; approving a run once never widens it
+/// workflows grants: a create joins the chat's grant and the card says so; approving a run once never widens it
 #[rt::test]
 async fn workflows_grants() {
     let h = harness().await;

@@ -227,7 +227,7 @@ describe("ingestion output folded by the real fold", () => {
   ];
   for (const [type, turnState] of interruptCases) {
     const label = turnState === undefined ? type : `${type} {state:"${turnState}"}`;
-    it(`a user Stop via${label} settles the turn INTERRUPTED`, async () => {
+    it(`a user Stop via ${label} settles the turn INTERRUPTED`, async () => {
       const { ingestion, sink } = harness();
       await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
       await ingestion.ingest(

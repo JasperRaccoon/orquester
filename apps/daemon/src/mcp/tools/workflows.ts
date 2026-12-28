@@ -2019,7 +2019,7 @@ const setSecret = defineTool({
   }
 });
 
-/** This family in the catalog (`../catalog/index.ts`), in spec order. */
+/** This family in the catalog (`../catalog/index.ts`), in catalog order. */
 export const workflowsFamily: readonly AnyOrquesterTool[] = [
   listBlockTypes, listWorkflows, getWorkflow, createWorkflow, updateWorkflow, deleteWorkflow,
   previewExpression, runWorkflow, getWorkflowRuns, cancelRun, decideGate, listGates, listSecrets, setSecret

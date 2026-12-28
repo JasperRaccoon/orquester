@@ -1,4 +1,4 @@
-//! Port of apps/daemon/src/mcp/tools/workflows-grants.test.ts: the `workflows` chat grant end to end (rulings):
+//! Port of apps/daemon/src/mcp/tools/workflows-grants.test.ts: the `workflows` chat grant end to end:
 //! the REAL catalog tools, the executor and the REAL approval port, registry and `agent-tools.json` store (`connect_executor`,
 //! as the daemon wires them), over a fake workflow backend. A person answers each card on the registry.
 //!

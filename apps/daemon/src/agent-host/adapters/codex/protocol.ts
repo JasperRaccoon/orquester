@@ -1,6 +1,6 @@
 /**
- * Codex adapter — the `codex app-server` NDJSON peer (Codex
- * "Transport").
+ * Codex adapter — the `codex app-server`
+ * NDJSON peer.
  *
  * Ported from T3 Code (MIT): `packages/effect-codex-app-server/src/protocol.ts`
  * and `packages/effect-codex-app-server/src/client.ts`, reimplemented in plain

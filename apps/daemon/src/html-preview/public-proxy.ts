@@ -13,7 +13,7 @@
  * rebinding) still never reaches this machine or its networks. It carries
  * bytes only: HTTP, TLS and WebSockets pass through unchanged.
  *
- * Limit (S-M3): "this machine" is the local ranges below plus the addresses
+ * Limit: "this machine" is the local ranges below plus the addresses
  * its interfaces hold. A host whose public address is NOT on an interface —
  * behind NAT, or with a cloud provider's elastic/floating IP — is reachable
  * by a preview through that public address like any public server: a page can

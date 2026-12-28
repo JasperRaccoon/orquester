@@ -291,7 +291,7 @@ const GOAL_ACTION_LABEL: Readonly<Record<GoalAction, string>> = {
   clear: "Clear goal"
 };
 
-/** The spec's order, whatever order an adapter lists its actions in. */
+/** One order, whatever order an adapter lists its actions in. */
 const ACTION_ORDER: readonly GoalAction[] = ["continue", "pause", "resume", "clear"];
 
 /** A stopped goal a `resume` can restart — never a spent budget. */

@@ -479,7 +479,7 @@ fn a_goal_cleared_for_a_goal_never_shown_emits_nothing() {
 /// a status change with no new event is named by the status it moved to
 #[test]
 fn a_status_change_with_no_new_event_is_named_by_its_status() {
-    // The spec's event list names no event for `blocked` or `failed`; the status alone is the news, and a status change is never a hidden
+    // The event list names no event for `blocked` or `failed`; the status alone is the news, and a status change is never a hidden
     // `progress` row.
     let r = rig(None);
     let changes = r.run([
@@ -792,7 +792,7 @@ fn after_a_load_the_same_goal_in_another_status_is_restored_in_it() {
 /// after a load that replayed NO goal row, the goal the thread shows is left alone — absence is not a clear
 #[test]
 fn after_a_load_that_replayed_no_goal_row_the_goal_is_left_alone() {
-    // Ruling: 1.0.34 persisting `goal_updated` rows is unverified live, so a load with no goal row proves nothing, and a false `cleared`
+    // 1.0.34 persisting `goal_updated` rows is unverified live, so a load with no goal row proves nothing, and a false `cleared`
     // would hide a paused or blocked goal after every restart.
     for status in UNFINISHED {
         let r = rig(Some(round_one_goal(status)));
@@ -955,7 +955,7 @@ fn a_live_frame_during_the_load_leaves_the_comparison_nothing_to_add() {
 /// a FRESH session (session/new) has no goal by definition: an unfinished goal the thread shows is cleared
 #[test]
 fn a_fresh_session_clears_an_unfinished_goal_the_thread_shows() {
-    // Ruling: unlike a load, whose replay may simply not carry goal rows, a brand-new Grok session is known to have no goal, as the Claude
+    // Unlike a load, whose replay may simply not carry goal rows, a brand-new Grok session is known to have no goal, as the Claude
     // adapter treats a cursor-less new session.
     for status in UNFINISHED {
         let known = round_one_goal(status);

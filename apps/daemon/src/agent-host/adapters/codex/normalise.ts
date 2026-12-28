@@ -473,7 +473,7 @@ export class CodexNormaliser {
   }
 
   /**
-   * Close every item still `inProgress` and forget it (Q1 19).
+   * Close every item still `inProgress` and forget it.
    *
    * `turn/interrupt` **silently abandons** in-progress items — no
    * `item/completed` ever arrives for them (fixtures README obs. 5), and a
@@ -668,7 +668,7 @@ export class CodexNormaliser {
         // to "waiting is never emitted". `waiting` has no arm in
         // `RuntimeThreadState`, so the flag is carried as state `active` — the
         // host still derives "waiting on you" from the open request, and this
-        // must not choke (SEAMS, Codex cross-cutting note).
+        // must not choke.
         return [{ type: "thread.state.changed", payload: { state: threadState(p.status) }, raw: raw() }];
       }
       case "thread/archived":
@@ -1374,8 +1374,8 @@ export class CodexNormaliser {
   /**
    * A notification about a collab CHILD thread.
    *
-   * Three routes, and the default is deliberately `"parent"`:
-   * records that *two shipped bugs came from a catch-all*, so an unknown method
+   * Three routes, and the default is deliberately `"parent"`: two shipped bugs came from a
+   * catch-all, so an unknown method
    * is forwarded and surfaced rather than swallowed.
    */
   private childNotification(

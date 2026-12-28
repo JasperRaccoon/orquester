@@ -89,8 +89,8 @@ const EVENT_CHANGES: ReadonlyMap<string, AgentGoalChange> = new Map<string, Agen
 ]);
 
 /**
- * The change a status move names when no new event does. The spec's event
- * list has none for `blocked` or `failed`, and a status change is never a
+ * The change a status move names when no new event does. The event list
+ * has none for `blocked` or `failed`, and a status change is never a
  * hidden `progress` row.
  */
 function statusChange(to: AgentGoalStatus): AgentGoalChange {
@@ -358,7 +358,7 @@ export class GrokGoalTracker {
    * - a FRESH session (`"new"`) has no goal by definition, so the provider's
    *   goal is none — as the Claude adapter treats a cursor-less new session;
    * - a LOAD (`"load"`) speaks only on evidence: a replay without goal rows
-   *   proves nothing (ruling: 1.0.34 persisting `goal_updated` is unverified
+   *   proves nothing (1.0.34 persisting `goal_updated` is unverified
    *   live, and a false `cleared` would hide a paused or blocked goal after
    *   every restart), so that is no update; the provider's next goal frame
    *   corrects the thread.
@@ -466,7 +466,7 @@ export class GrokGoalTracker {
         : this.check !== undefined && this.check.event === eventKey && this.check.verdict === verdictKey
           ? this.check
           : undefined;
-    // The ruling on check rows: the verdict's own text while it stands, the
+    // Check rows: the verdict's own text while it stands, the
     // worker's `last_event_detail` otherwise (progress, blocked, …).
     const lastCheck =
       check?.text ??

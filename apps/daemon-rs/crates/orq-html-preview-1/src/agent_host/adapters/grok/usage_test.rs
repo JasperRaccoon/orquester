@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/usage.test.ts
 //!
-//! Token usage and cost: the spec says Grok emits none; the CLI emits it in four places. These tests pin the captured prompt result and fallback
+//! Token usage and cost: the CLI emits it in four places. These tests pin the captured prompt result and fallback
 //! sources that contribute to the user-visible usage meter.
 use super::fixtures::{prompt_results, read_capture};
 use orq_adapter_grok_1::agent_host::adapters::grok::usage::{

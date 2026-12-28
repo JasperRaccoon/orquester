@@ -57,8 +57,8 @@ function sanitizeSource(value: unknown): ProfileItemSource {
 }
 
 /**
- * The warnings of an item or the instruction file. A bare string (the spec's
- * first draft) is taken as a warning with no code; anything else malformed is
+ * The warnings of an item or the instruction file. A bare string (an early form)
+ * is taken as a warning with no code; anything else malformed is
  * dropped.
  */
 function sanitizeWarnings(value: unknown): ProfileItemWarning[] {
@@ -138,7 +138,7 @@ export function sanitizeInstructions(value: unknown): ProfileInstructionsInfo {
     revision: str(record.revision) ?? "",
     warnings: sanitizeWarnings(record.warnings)
   };
-  // The spec's first draft named it `warning` (one string).
+  // An early form named it `warning` (one string).
   if (info.warnings.length === 0 && nonEmpty(record.warning) !== undefined) {
     info.warnings = [{ code: "warning", message: record.warning as string }];
   }

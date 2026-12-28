@@ -52,7 +52,7 @@ test("ffmpeg libopus encoder: the native opus encoder is not enough", () => {
   assert.equal(parseFfmpegOpusEncoder(""), false);
 });
 
-test("install hint lists only the missing packages, in the spec's order", () => {
+test("install hint lists only the missing packages, in list order", () => {
   assert.equal(buildInstallHint([]), null);
   assert.equal(
     buildInstallHint(["ffmpeg", "openbox", "tigervnc-standalone-server"]),

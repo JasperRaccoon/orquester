@@ -21,7 +21,7 @@ import { BOX_TOOLS_LOCK, lockPins, NPM_CI_SCRIPT } from "../../toolchain/npm-too
 export const HUB_PROC_ID = "orq-devices-hub";
 /** The hub's ring buffer in `orq-agent` (stderr only: stdout goes to /dev/null). */
 export const HUB_BUFFER_BYTES = 256 * 1024;
-/** Spike: serve-sim H.264 fails in Apple VMs; MJPEG at this size and quality is ~2 Mbit/s at 5–7 fps. */
+/** Measured: serve-sim H.264 fails in Apple VMs; MJPEG at this size and quality is ~2 Mbit/s at 5–7 fps. */
 export const IOS_VM_STREAM_FLAGS: readonly string[] = ["--transport", "mjpeg", "--max-dimension", "1000", "--mjpeg-quality", "0.6"];
 /** Physical Macs encode H.264 in hardware. */
 export const IOS_HARDWARE_STREAM_FLAGS: readonly string[] = ["--transport", "h264"];

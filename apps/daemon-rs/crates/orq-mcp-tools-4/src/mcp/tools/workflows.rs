@@ -3086,7 +3086,7 @@ thread_local! {
     ]);
 }
 
-/// This family in the catalog (`catalog/mod.rs`), in spec order: every call returns the same tools.
+/// This family in the catalog (`catalog/mod.rs`), in catalog order: every call returns the same tools.
 pub fn workflows_family() -> Rc<[AnyOrquesterTool]> {
     FAMILY.with(Rc::clone)
 }

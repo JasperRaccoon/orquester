@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/concept-summaries.ts
 //!
-//! Neutral, attributed concept summaries (quality round 4, `KnowledgeConceptDetail::summary`). myKG describes a concept from the one entry it was
+//! Neutral, attributed concept summaries (`KnowledgeConceptDetail::summary`). myKG describes a concept from the one entry it was
 //! extracted from first, so a generic concept carries one author's claim: "TikTok account warm-up" said "… first video after 1–2 days" while five
 //! guides say 48 hours, 1–2, 3, 3–5 and 5–7 days; "NordVPN" said "Shared-IP VPN the author advises against". So a concept with
 //! [`CONCEPT_SUMMARY_MIN_ENTRIES`]+ entries is asked about once per member set: one or two neutral sentences on what it is, and each entry's own
@@ -21,7 +21,7 @@
 //! - Persisted in `concept-summaries.json` (`knowledge_concept_summaries_path`; tolerant: `knowledge_concept_summaries.rs` of the config package) by
 //!   concept id, with every member entry's content hash: a summary is asked for again only when its entries change (an edit, a new entry, a merge
 //!   folding in another concept's), and served meanwhile while it still holds.
-//! - Attributed entries (quality round 5, `concept_attribution.rs`): the own entry of a Person the graph links as recommending the concept, though not
+//! - Attributed entries (`concept_attribution.rs`): the own entry of a Person the graph links as recommending the concept, though not
 //!   behind it ("Use Gmail only" ← Alex's post), is read as a source too (first among the non-surveys, marked [`ATTRIBUTED_NOTE`]) and counts towards
 //!   the entries a summary needs; it and the entries the link comes from are members, so a change to them asks again and a caller must see them as
 //!   well.

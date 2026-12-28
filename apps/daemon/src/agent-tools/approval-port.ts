@@ -93,7 +93,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
   /**
    * After an approved `create_workflow` ran: add its id to the chat's `workflows` grant named by
    * `grantId` — the one the approval created (`grant: "chat"`) or the one the card said the create
-   * would join. Without `grantId` nothing joins (ruling: approving once never widens a grant).
+   * would join. Without `grantId` nothing joins (approving once never widens a grant).
    */
   async recordWorkflowInGrant(input: { threadId: string; callerProjectPath: string; workflowId: string; grantId: string }): Promise<void> {
     if (!input.grantId || this.deps.workflowOwned(input.threadId)) return;
@@ -107,7 +107,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
 
   private open(card: ApprovalRequest, signal: AbortSignal, traits: CallerTraits): Promise<ApprovalOutcome> {
     const grantOptions = this.allowedGrantOptions(card, traits);
-    // A create in a chat that holds a `workflows` grant: the new workflow joins it (ruling) —
+    // A create in a chat that holds a `workflows` grant: the new workflow joins it —
     // and the card says so. Re-decided with the caller's traits when the answer arrives.
     const joinable = this.joinableWorkflowGrant(card, grantOptions);
     const sections: ApprovalPreviewSection[] = joinable
@@ -229,7 +229,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
       const id = this.deps.tools.plannedGrantId(input);
       return { result: { grantId: id, grantScope: answer.grant }, chosen: { input, id } };
     }
-    // Ruling: approving ONCE never widens a standing grant. Only a create the card said would join
+    // Approving ONCE never widens a standing grant. Only a create the card said would join
     // (decided at answer time) returns the grant; the executor adds the new id after the create ran
     // (`recordWorkflowInGrant`). A plain approval of a run/update/delete joins nothing.
     return { result: joinGrantId !== undefined ? { grantId: joinGrantId, grantScope: "chat" } : {} };

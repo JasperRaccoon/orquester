@@ -26,7 +26,7 @@ pub enum AgentGoalStatus {
     Failed,
 }
 
-/// Every [`AgentGoalStatus`], in the spec's order: what the parsers accept.
+/// Every [`AgentGoalStatus`]: what the parsers accept.
 pub const AGENT_GOAL_STATUSES: [AgentGoalStatus; 7] = [
     AgentGoalStatus::Active,
     AgentGoalStatus::Paused,
@@ -135,7 +135,7 @@ pub enum AgentGoalChange {
     Cleared,
 }
 
-/// Every [`AgentGoalChange`], in the spec's order: what the parsers accept.
+/// Every [`AgentGoalChange`]: what the parsers accept.
 pub const AGENT_GOAL_CHANGES: [AgentGoalChange; 12] = [
     AgentGoalChange::Set,
     AgentGoalChange::Replaced,

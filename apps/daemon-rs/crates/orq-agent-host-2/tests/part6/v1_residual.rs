@@ -2,7 +2,7 @@
 //!
 //! What the first round of fixes left over in the orchestrator.
 //!
-//! Every case here pins a behaviour the fix wave *claimed* and the verification found missing, so each one must fail against the pre-fix code, not
+//! Every case here pins a behaviour a first fix *claimed* and did not have, so each one must fail against the pre-fix code, not
 //! merely exercise the neighbourhood of the fix.
 use crate::common::*;
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::is_agent_chat_command_error;

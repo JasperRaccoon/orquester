@@ -610,7 +610,7 @@ describe("a drill-in holds its disclosure sets only while their members stay the
   });
 });
 
-describe("the drill-in's agent row outlives the roster's cap (M2 and r1 m1)", () => {
+describe("the drill-in's agent row outlives the roster's cap", () => {
   const row = (id: string, overrides: Record<string, unknown> = {}) =>
     ({ id, kind: "subagent", agentKind: "background", title: id, status: "completed", ...overrides }) as never;
 

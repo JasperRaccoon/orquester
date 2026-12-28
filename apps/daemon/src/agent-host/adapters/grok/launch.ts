@@ -26,7 +26,7 @@ import type { ModelSelection, RuntimeMode } from "@orquester/api/agent-chat";
  * 6): measured against a file write with `support_permission = true`,
  * `default` asks, `auto` does not, `agent --always-approve` does not — and
  * `acceptEdits` **still asks**, i.e. the flag is a no-op for the ACP edit
- * gate. The argv below is still the spec's, because it is what the CLI
+ * gate. The argv below is kept, because it is what the CLI
  * documents and a later release may honour; the *behaviour* the mode promises
  * is delivered by {@link autoApprovesEdits} instead, which makes the adapter
  * answer edit approvals itself. Without that compensation the mode would be a
@@ -275,8 +275,8 @@ function grokReasoningEffort(selection: ModelSelection | undefined): string | nu
  *   a file write under `--permission-mode default` produces **no
  *   `session/request_permission` at all` — the agent resolves the interaction
  *   itself, 6 ms apart, and the whole approvals surface silently never
- *   fires while the UI claims the thread is supervised. Neither the spec nor
- *   T3 mentions the setting.
+ *   fires while the UI claims the thread is supervised. T3
+ *   does not mention the setting.
  * - `[cli] auto_update = false`. The stock home ships `auto_update = true` and
  *   the binary replaced itself *mid-capture* (1.0.3 → 1.0.34), changing the
  *   model list, the auth methods and the effort catalog between two spawns of
@@ -342,8 +342,8 @@ export const GROK_CONFIG_PATH_ENV = "GROK_CONFIG_PATH";
 
 /**
  * boxes: the box's Grok gets its login from `orq-agent token grok`, never a
- * credential file. The command is written as `[auth] auth_provider_command` into the overlay,
- * as the spec prescribes — and ALSO set as `GROK_AUTH_PROVIDER_COMMAND`, because grok 1.0.46
+ * credential file. The command is written as `[auth] auth_provider_command` into the overlay and
+ * ALSO set as `GROK_AUTH_PROVIDER_COMMAND`, because grok 1.0.46
  * keeps only `[features]` of a `GROK_CONFIG_PATH` overlay (`grok inspect --json` reports
  * `sections: features` for an overlay holding `[features]` + `[auth]`, measured 2026-10-20); its
  * own config reference documents the variable as the same setting ("Also

@@ -310,7 +310,7 @@ export interface AdapterGoalSupport {
   continuesAcrossTurns: boolean;
 }
 
-/** Every {@link GoalAction}, in the spec's order — what {@link parseGoalSupport} keeps. */
+/** Every {@link GoalAction} — what {@link parseGoalSupport} keeps. */
 export const GOAL_ACTIONS = [
   "continue",
   "pause",

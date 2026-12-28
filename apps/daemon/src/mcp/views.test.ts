@@ -143,7 +143,7 @@ test("a turn with no answer at all ends on its last commentary, as the GUI's tim
   assert.equal(sessionDetail(chatSummary(), snapshot({ items: [message("assistant", "Fixed.", { turnId: "t1" }), message("assistant", "Checking once more.", { turnId: "t1", messageKind: "commentary" })] }), ctx).lastReply?.text, "Fixed.");
 });
 
-// ---- Late fixes (M3): one rule decides whether a plan is actionable, judged on the snapshot. ----
+// ---- One rule decides whether a plan is actionable, judged on the snapshot. ----
 
 test("plan.actionable is judged on the snapshot with the host's own rule, never on the summary flag one poll behind", () => {
   const plan = (id: string) => activity("turn.proposed.completed", { planId: id, planMarkdown: `# ${id}` });
@@ -214,7 +214,7 @@ test("a session detail keeps within the result cap: 100 long subagents beside a 
   assert.deepEqual(keptLive, ids.slice(ids.length - keptLive.length), "the newest live rows");
 });
 
-// ---- Late fixes, round 2: a plan and a reply too wide for one result are cut by bytes. ----
+// ---- A plan and a reply too wide for one result are cut by bytes. ----
 
 /** Whether `cut` is a head of `whole` ending on a code-point boundary: no lone high surrogate at its end. */
 const headOf = (cut: string, whole: string) => whole.startsWith(cut) && !/[\uD800-\uDBFF]$/.test(cut);

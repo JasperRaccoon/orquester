@@ -120,7 +120,7 @@ pub struct AgentChatRouteDeps {
     /// The managed accounts, for the auth overlay on every provider snapshot that leaves the daemon: a probe run under the host identity
     /// must not report "sign in again" while a managed account of that family is valid.
     pub managed_accounts: Option<Rc<dyn Fn() -> AgentAccountsResponse>>,
-    /// `(session_id, attachment_id)`. read-back: the host resolves an attachment id to an absolute path.
+    /// `(session_id, attachment_id)`. Read-back: the host resolves an attachment id to an absolute path.
     pub attachment_path: Rc<dyn Fn(String, String) -> LocalBoxFuture<'static, Result<Option<String>>>>,
     /// Stream the file at this path to the client (`index.ts` owns the download headers).
     pub send_attachment: Rc<dyn Fn(Reply, String) -> LocalBoxFuture<'static, Result<Payload>>>,

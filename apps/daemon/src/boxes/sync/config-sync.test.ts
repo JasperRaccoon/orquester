@@ -548,7 +548,7 @@ test("box-only credential files are invisible to sync: never sent, deleted, list
   await sync.close();
 });
 
-test("C15: a host dir or file that cannot be read is never taken for a deletion", async (t) => {
+test("a host dir or file that cannot be read is never taken for a deletion", async (t) => {
   const f = await fixture(t);
   const sync = f.make();
   await sync.ensureSynced("b1", f.scope, signal());

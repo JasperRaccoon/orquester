@@ -1,6 +1,6 @@
 /**
- * Regression tests for the fix wave. Each one fails against the code as it was
- * before its fix; the finding id is named so the pairing stays legible.
+ * Regression tests. Each one fails against the code as it was
+ * before its fix.
  */
 
 import assert from "node:assert/strict";
@@ -360,7 +360,7 @@ describe("the image cap is re-checked against the stat'd file at dispatch", () =
   });
 });
 
-describe("on every path: a queued turn and a message-mode answer are re-checked too", () => {
+describe("the image cap on every path: a queued turn and a message-mode answer are re-checked too", () => {
   // The re-check used to live in `decide("turn")`'s direct path only, so a
   // turn queued behind a compaction and a message-mode answer's steer reached
   // the provider with a "small image" the file itself contradicted.

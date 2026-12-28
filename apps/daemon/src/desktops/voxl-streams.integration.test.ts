@@ -22,7 +22,7 @@ import { registerDesktopWsRoutes } from "./ws-routes.ts";
 // A real desktop (Xvnc, Openbox) with `video: voxl` and a real voxl, in a temp appdir on a throwaway
 // `tmux -S` server — never the daemon's: a viewer through the relay starts voxl, gets its `hello`
 // and a key frame; switching to RFB stops voxl; stopping the desktop leaves nothing behind.
-// voxl: ORQUESTER_VOXL_BIN, else the spike's build at /tmp/voxl-spike/voxl, else the host's.
+// voxl: ORQUESTER_VOXL_BIN, else the build at /tmp/voxl-spike/voxl, else the host's.
 
 const SPIKE_VOXL = "/tmp/voxl-spike/voxl";
 const REQUIRED = ["Xvnc", "openbox", "dbus-daemon", "tmux"];

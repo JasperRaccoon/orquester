@@ -13,8 +13,8 @@
  *    toolset while it is true.
  * 6. `stop()` at shutdown: the service stops (devices keep running; a restart reattaches).
  *
- * The host factories and the action executor are built here from the seams their work packages
- * own (`hosts/`, `toolchain/`, `agent-device.ts`, `actions.ts`, `hub-proxy.ts`).
+ * The host factories and the action executor are built here from the seams of their modules
+ * (`hosts/`, `toolchain/`, `agent-device.ts`, `actions.ts`, `hub-proxy.ts`).
  */
 
 import { mkdir } from "node:fs/promises";

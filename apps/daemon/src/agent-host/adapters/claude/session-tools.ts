@@ -42,7 +42,7 @@ import { buildSessionToolsMcpServer, type SessionToolsMcpServer } from "../../se
 import { sessionMentionHint } from "../../session-tools/mention-hint.ts";
 
 /**
- * How long a live apply waits for the CLI's own `tools/list` after the notification(measured:
+ * How long a live apply waits for the CLI's own `tools/list` after the notification (measured:
  * 2.1.285 re-lists within ~70 ms). Past it the apply answers truthfully that only a restart is
  * certain (`next-idle`), and the host restarts the session at its next idle point.
  */

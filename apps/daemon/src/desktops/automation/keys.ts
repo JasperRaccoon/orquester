@@ -39,7 +39,7 @@ const MODIFIER_NAMES: Readonly<Record<string, DesktopModifier>> = {
   win: "super"
 };
 
-/** The spec's friendly names (matched case-insensitively). */
+/** The friendly names (matched case-insensitively). */
 const NAMED_KEYS: Readonly<Record<string, number>> = {
   enter: Keysym.Return,
   return: Keysym.Return,

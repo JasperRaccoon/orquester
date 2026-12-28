@@ -467,7 +467,7 @@ pub trait ApprovalPort {
     /// After an approved `create_workflow` ran, or, for the sub-workflows a card named, once the grant the user chose on it was
     /// recorded (after the post-card re-gate): add the workflow's id to the chat's `workflows` grant named by `grant_id`, the
     /// approved outcome's (the grant the approval created with `grant: "chat"`, or the one the card said the create would join).
-    /// Called ONLY with that id: approving once never widens a standing grant (ruling). A no-op when `grant_id` is not that chat's
+    /// Called ONLY with that id: approving once never widens a standing grant. A no-op when `grant_id` is not that chat's
     /// `workflows` chat grant in `caller_project_path`, or when the caller is no longer `full-access`.
     async fn record_workflow_in_grant(&self, input: WorkflowInGrant) -> Result<()>;
 }

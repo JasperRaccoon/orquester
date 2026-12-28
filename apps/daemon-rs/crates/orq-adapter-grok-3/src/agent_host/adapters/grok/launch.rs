@@ -214,7 +214,7 @@ const GROK_MANAGED_CONFIG: [ManagedKey; 2] = [
 pub const GROK_CONFIG_PATH_ENV: &str = "GROK_CONFIG_PATH";
 
 /// boxes: the box's Grok gets its login from `orq-agent token grok`, never a credential file. The command is written as
-/// `[auth] auth_provider_command` into the overlay, as the spec prescribes, and ALSO set as this variable, because grok 1.0.46 keeps only
+/// `[auth] auth_provider_command` into the overlay and ALSO set as this variable, because grok 1.0.46 keeps only
 /// `[features]` of a `GROK_CONFIG_PATH` overlay (measured 2026-10-20); its own config reference documents the variable as the same setting.
 /// The command runs through `sh -c` / `cmd /C`.
 pub const GROK_AUTH_PROVIDER_COMMAND_ENV: &str = "GROK_AUTH_PROVIDER_COMMAND";

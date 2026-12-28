@@ -2200,7 +2200,7 @@ async fn a_cli_below_the_minimum_is_degraded_and_not_probed() {
     h.close().await;
 }
 
-// claude adapter — fix-wave regressions
+// claude adapter — regressions
 
 /// "a session-scoped Stop with no running turn stops the background work"
 #[rt::test(paused)]

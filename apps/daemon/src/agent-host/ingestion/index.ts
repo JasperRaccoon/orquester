@@ -113,7 +113,7 @@ export interface IngestionOptions {
    * facts** — they update the provider snapshot and surface.
    * Ingestion writes nothing for them and hands them here instead, so the
    * "which runtime event becomes what" decision still lives in exactly one
-   * place. they go to `ProviderSnapshotRegistry.applyUsageLimits`.
+   * place. They go to `ProviderSnapshotRegistry.applyUsageLimits`.
    */
   onAccountEvent?: (
     event: Extract<RuntimeEvent, { type: "auth.status" | "account.rate-limits.updated" }>

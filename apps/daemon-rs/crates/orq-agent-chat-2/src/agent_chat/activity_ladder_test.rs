@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/activity-ladder.test.ts
 //!
-//! The ONE ladder. Every rung, in priority order, plus the two race fallbacks the spec calls non-optional: each of these
+//! The ONE ladder. Every rung, in priority order, plus the two race fallbacks: each of these
 //! encodes a bug T3 hit.
 use super::*;
 use serde_json::{Value, json};

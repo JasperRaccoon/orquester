@@ -480,7 +480,7 @@ describe("claude resume cursor — a bad cursor means no resume, never an error"
       turnStartMessageIds: ["t1"]
     });
     // "one live session per thread, a resume cursor must never be advanced by
-    // two processes"is what this guard protects.
+    // two processes" is what this guard protects.
     assert.equal(readClaudeResumeCursor(cursor, "thread-2"), undefined);
     assert.ok(readClaudeResumeCursor(cursor, "thread-1"));
     // A cursor that names no thread is still usable — the minimal form

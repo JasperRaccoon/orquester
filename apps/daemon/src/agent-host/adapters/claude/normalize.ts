@@ -3519,8 +3519,8 @@ export class ClaudeNormalizer {
         : undefined;
     // The provider does NOT repeat the linkage on this row — it carries only
     // `{task_id, patch}` (fixtures README observation 4) — so the adapter
-    // carries the identity forward from its own map, which is what
-    // actually requires of us.
+    // carries the identity forward from its own map: every task
+    // row must carry it.
     const linkage = this.taskLinkageFor(message.task_id);
     events.push({
       ...this.base({

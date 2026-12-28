@@ -610,7 +610,7 @@ async fn a_cancel_kills_a_launch_that_hangs_at_once_and_frees_its_slot() {
     nothing_in(&scratch);
 }
 
-/// launches Chromium with every connection through the proxy, loopback and QUIC included (S-M3)
+/// launches Chromium with every connection through the proxy, loopback and QUIC included
 #[rt::test]
 async fn launches_chromium_with_every_connection_through_the_proxy_loopback_and_quic_included() {
     let dir = temp_dir("orq-args-chromium-");

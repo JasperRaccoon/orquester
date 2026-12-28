@@ -14,7 +14,7 @@
  * | marketplace | `[[marketplace.sources]]` | `extraKnownMarketplaces` in `settings.json` (read-only) | — |
  * | hook | handlers in `hooks/*.json`; new ones in `hooks/profile.json` | — | stash (Grok has no per-hook off in its files) |
  *
- * Deliberate deviations from the spec's "through `grok …`", each observed
+ * Deliberately not done through `grok …`, each observed
  * against the real CLI on a temp `GROK_HOME`:
  * - MCP create/edit/delete and every on/off write `config.toml` through
  *   `toml-patch.ts`, never `grok mcp add|remove|enable|disable`: `grok mcp

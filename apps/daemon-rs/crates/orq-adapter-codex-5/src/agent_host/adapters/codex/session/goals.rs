@@ -131,7 +131,7 @@ impl CodexSession {
                 said("")
             }
             HostGoalCommand::Edit { objective } => {
-                // `set {objective}` with no goal would CREATE one, active: not what an edit asked for (ruling 1).
+                // `set {objective}` with no goal would CREATE one, active: not what an edit asked for.
                 if self.read_goal(peer, thread_id, &budget).await?.is_none() {
                     return Ok(said(NO_GOAL_TO_EDIT_SUMMARY));
                 }

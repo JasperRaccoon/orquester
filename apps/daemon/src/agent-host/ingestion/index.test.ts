@@ -1099,7 +1099,7 @@ describe("the placeholder checkpoint", () => {
   });
 });
 
-describe("fix-wave regressions", () => {
+describe("regressions", () => {
   it("the placeholder checkpoint never synthesises an assistantMessageId", async () => {
     const { ingestion, sink } = harness({ placeholderCheckpoint: () => ({ turnCount: 4 }) });
     // The `itemId` on a turn.diff.updated frame names the DIFF item, so

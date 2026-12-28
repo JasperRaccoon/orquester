@@ -5117,8 +5117,8 @@ export function createServer(
   }
 
   if (options.mode === "local") {
-    // Managed agent hooks report lifecycle events here (see the agent-status
-    // design doc). Socket-only: sessions always run on the daemon's host, and
+    // Managed agent hooks report lifecycle events here.
+    // Socket-only: sessions always run on the daemon's host, and
     // the unix socket is the single-user trust boundary — the HTTP transport
     // never exposes this surface. 204 fail-open on unknown events so a hook
     // can never break an agent.
@@ -5143,7 +5143,7 @@ export function createServer(
 
   // Accept a file dropped/pasted onto a terminal, persist it to a daemon-private
   // dir, and return the absolute on-disk path (the client injects that path into
-  // the session so the running agent can read it — see the file-drop design doc).
+  // the session so the running agent can read it).
   // The client supplies only bytes + a name hint; the daemon fully controls the
   // directory and final name (random-prefixed, sanitized), so there is no
   // path-traversal surface. Inherits the bearer-auth hook (it lives under /api).

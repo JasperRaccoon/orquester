@@ -257,7 +257,7 @@ test("an image path swapped for a symlink after its realpath was checked cannot 
   assert.equal(await openInsideRoot(secret, project), null);
 });
 
-test("a FIFO in an image's place never blocks the open: refused at once, not waited on (S-M2)", { skip: process.platform === "win32" }, async (t) => {
+test("a FIFO in an image's place never blocks the open: refused at once, not waited on", { skip: process.platform === "win32" }, async (t) => {
   const project = await mkdtemp(join(tmpdir(), "orq-html-fifo-"));
   t.after(() => rm(project, { recursive: true, force: true }));
   const fifo = join(project, "chart.png");

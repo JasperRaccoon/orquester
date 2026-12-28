@@ -119,8 +119,8 @@ pub const KNOWLEDGE_PROFILES_CACHE_MS: i64 = 60_000;
 /// What [`KnowledgeLinking::without_runs`] runs; it keeps its own result (TS's `T`).
 pub type KnowledgeWithoutRunsTask = Box<dyn FnOnce() -> LocalBoxFuture<'static, Result<()>>>;
 
-/// What the service runs of the linking module ([`KnowledgeLinkingService`] is it). `pair_checks` and `gap_queued` are phase 2's seams for insights (the spec's
-/// "Shared seams"). `status` and `entries_changed` are its [`KnowledgeLinkingPort`].
+/// What the service runs of the linking module ([`KnowledgeLinkingService`] is it). `pair_checks` and `gap_queued` are phase 2's seams for insights.
+/// `status` and `entries_changed` are its [`KnowledgeLinkingPort`].
 #[async_trait(?Send)]
 pub trait KnowledgeLinking: KnowledgeLinkingRouteService + KnowledgeLinkingPort {
     async fn start(&self) -> Result<()>;

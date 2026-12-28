@@ -13,7 +13,7 @@
  *    `windowHasDropped`) and the agent did real tool work, which leaves rows
  *    ({@link didToolWork}) — whether it is live or settled: a fleet agent
  *    still at work can lose every row to the cross-agent ceiling, and "not
- *    reported anything yet" was then untrue (fix round 2's amended ruling);
+ *    reported anything yet" was then untrue;
  *  - otherwise a LIVE agent has not reported anything yet (its live rows sit
  *    under the line);
  *  - and a settled one reads a neutral line that is true whatever happened.

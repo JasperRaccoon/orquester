@@ -31,7 +31,7 @@ export const DESKTOP_TOOLS: readonly DesktopToolSpec[] = [
 /** Ubuntu package of Mesa's software OpenGL driver (recommended, not required). */
 const MESA_DRI_PACKAGE = "libgl1-mesa-dri";
 
-/** Package order in the hint (the spec's list). */
+/** Package order in the hint. */
 const PACKAGE_ORDER = [
   "tigervnc-standalone-server",
   "openbox",
@@ -88,7 +88,7 @@ function orderPackages(missingPackages: Iterable<string>): string[] {
   return [...PACKAGE_ORDER.filter((pkg) => missing.has(pkg)), ...[...missing].filter((pkg) => !PACKAGE_ORDER.includes(pkg))];
 }
 
-/** The apt command for the missing packages in the spec's order, or null when nothing is missing. */
+/** The apt command for the missing packages in list order, or null when nothing is missing. */
 export function buildInstallHint(missingPackages: Iterable<string>): string | null {
   const ordered = orderPackages(missingPackages);
   return ordered.length === 0 ? null : `sudo apt-get install -y ${ordered.join(" ")}`;

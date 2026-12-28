@@ -200,7 +200,7 @@ export class BrowserManager {
     tab.sinks.clear();
     await tab.page?.close().catch(() => undefined);
     // Last tab of the project → kill its Chromium (the "no open browser tab →
-    // no Chromium running" rule from the spec).
+    // no Chromium running" rule).
     const project = tab.record.projectPath;
     if (![...this.tabs.values()].some((t) => t.record.projectPath === project)) {
       const pending = this.chromes.get(project);
@@ -403,7 +403,7 @@ export class BrowserManager {
    *  stable tab id and resolved at WS-upgrade time so the iframe URL survives
    *  tab relaunches (Chrome's target id changes; ours doesn't). Rejects unless
    *  the tab is already running — an authenticated WS must not spawn Chromium
-   *  (matches devtoolsPort + the spec; the DevTools toggle is only offered on a
+   *  (matches devtoolsPort; the DevTools toggle is only offered on a
    *  running tab, and the asset route would 409 first regardless). */
   async devtoolsEndpoint(id: string): Promise<{ port: number; targetId: string }> {
     const tab = this.mustGet(id);

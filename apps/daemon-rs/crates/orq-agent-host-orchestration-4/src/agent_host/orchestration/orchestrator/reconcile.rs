@@ -590,7 +590,7 @@ pub(crate) fn continues_settled_turn(head: &ThreadHead, turns: Option<&[Turn]>) 
     let Some(turns) = turns else { return true };
     marker.marked_at.is_some()
         && turns.last().is_some_and(|latest| {
-            // Host updates R2b: a revival names the turn that had ENDED when the stop killed its subagents, still the latest, so nothing came after it.
+            // Host updates: a revival names the turn that had ENDED when the stop killed its subagents, still the latest, so nothing came after it.
             latest.turn_id.as_ref() == Some(&marker.turn_id) && (latest.state == TurnState::Interrupted || marker.revival)
         })
 }

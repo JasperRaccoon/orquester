@@ -594,7 +594,7 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
   // Names an earlier change deletes or renames (from and to). The agents' naming reads the disk,
   // which cannot know a name will be freed or taken half-way through the batch: a later change
   // landing on one of them is refused before the card rather than shown under a name it would
-  // not get (ruling: refuse, not predict).
+  // not get (refuse, not predict).
   const moved = new Map<Agent, Required<ProfileTakenNames>>();
   const movedOf = (target: Agent): Required<ProfileTakenNames> => {
     let names = moved.get(target);

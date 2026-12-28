@@ -492,7 +492,7 @@ struct Passed {
     family: ApprovalFamily,
     frozen_args: ToolArgs,
     reference: ToolApprovalReference,
-    /// The user chose a grant on this card (T10: sub-workflows join that grant).
+    /// The user chose a grant on this card (sub-workflows join that grant).
     grant_chosen: bool,
     /// Records the chosen grant (the real port defers it until the post-card gate re-run passed).
     commit_grant: Option<CommitGrant>,
@@ -796,7 +796,7 @@ fn stricter_family(computed: ApprovalFamily, asked: Option<AdminFamily>) -> Appr
 
 /// After an APPROVED Admin call of the `workflows` family that created a workflow (no `preview.workflow_id`; the result names `workflowId`)
 /// whose outcome named a grant (`grant_id`: the one the user chose on the card, or the one the card said the create joins): add the new id to
-/// that grant, so its later updates, runs and deletes are covered. Without the outcome's `grant_id` nothing joins (ruling: approving
+/// that grant, so its later updates, runs and deletes are covered. Without the outcome's `grant_id` nothing joins (approving
 /// once never widens a standing grant).
 async fn after_approved_run(deps: &ExecutorDeps, caller: &ThreadCaller, card: &PassedCard, approval: &CallApproval, result: &ToolRunResult) {
     let named = json::non_empty(card.preview.as_ref().and_then(|preview| preview.workflow_id.as_deref())).is_some();

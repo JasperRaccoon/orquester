@@ -753,7 +753,7 @@ async fn read_item_serves_the_full_payload() {
     assert_eq!(store.read_item("t1", "never-written").unwrap().await.unwrap(), None);
 }
 
-// --- fix-wave regressions ---
+// --- regressions ---
 
 /// an unusable thread id is refused before it reaches path.join or rm -rf
 #[rt::test]

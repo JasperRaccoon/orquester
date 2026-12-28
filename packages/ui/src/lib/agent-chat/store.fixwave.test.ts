@@ -10,9 +10,9 @@ async function loadPage(): Promise<void> {
 beforeEach(loadPage);
 afterEach(async () => { await page.dispose(); });
 /**
- * Fix-wave regressions for the per-thread store.
+ * Regressions of the per-thread store.
  *
- * Each block fails without the matching fix; the finding id is in the title.
+ * Each block fails without the matching fix.
  * Kept beside `store.test.ts` rather than inside it so the reviewer's
  * reproduction and the pre-existing coverage stay legible apart.
  */

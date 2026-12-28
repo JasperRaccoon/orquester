@@ -280,7 +280,7 @@ describe("merge back", () => {
     now.world.threads.set("parent", planning(false));
     await now.service.mergeBack("child", { text: "Plain." });
     assert.equal(now.world.turns.at(-1)!.body.interactionMode, "plan", "the parent's own mode, not default");
-    // Marked as Orquester's merge, never a header the user typed (T6-M3).
+    // Marked as Orquester's merge, never a header the user typed.
     assert.deepEqual(now.world.turns.at(-1)!.body.context, [mergeBackContext(now.world.turns.at(-1)!.body.commandId as string)]);
     await now.cleanup();
 

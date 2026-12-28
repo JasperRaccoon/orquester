@@ -94,7 +94,7 @@ export function readClaudeResumeCursor(
   /**
    * The thread this cursor is about to be used for. A cursor that names a
    * DIFFERENT thread is rejected: "one live session per thread, a resume cursor
-   * must never be advanced by two processes"depends on it, and the
+   * must never be advanced by two processes" depends on it, and the
    * field's whole purpose is to catch a cursor copied onto the wrong thread.
    * Optional so a caller that is only validating a shape need not have one.
    */

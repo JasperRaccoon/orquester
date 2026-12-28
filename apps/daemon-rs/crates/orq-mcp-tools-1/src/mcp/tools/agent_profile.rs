@@ -53,7 +53,7 @@ const MAX_TEXT_CHARS: usize = 4 * 1024 * 1024;
 /// Changes one edit_agent_profile call may carry (one card).
 pub const MAX_PROFILE_CHANGES: usize = 10;
 
-/// Agent profiles are global: no project, no session (row).
+/// Agent profiles are global: no project, no session.
 fn global_scope(writes: bool) -> ScopeClaim {
     ScopeClaim { reads: if writes { ScopeReads::None } else { ScopeReads::Metadata }, writes, ..Default::default() }
 }

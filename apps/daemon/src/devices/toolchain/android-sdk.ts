@@ -17,7 +17,7 @@ import { type ExecFn, lastLine } from "../android/exec.ts";
 import { type DeviceExecutor, LOCAL_EXECUTOR } from "../android/executor.ts";
 import type { DownloadFn, PinnedDownload } from "./download.ts";
 
-/** cmdline-tools 15859902 (rev 22.0), the build the spike measured; SHA-256 of Google's archive. */
+/** cmdline-tools 15859902 (rev 22.0), the build that was measured; SHA-256 of Google's archive. */
 export const CMDLINE_TOOLS: PinnedDownload & { revision: string } = {
   url: "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip",
   sha256: "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583",

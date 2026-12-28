@@ -84,7 +84,7 @@ export const GOAL_AT_BUDGET_SUMMARY = "This goal already stopped at its token bu
 
 /**
  * The `/goal edit` answer when there is no goal to edit. A bare `set
- * {objective}` would CREATE an active goal instead (ruling 1).
+ * {objective}` would CREATE an active goal instead.
  */
 export const NO_GOAL_TO_EDIT_SUMMARY = "No goal is set. Use /goal <objective> to set one.";
 

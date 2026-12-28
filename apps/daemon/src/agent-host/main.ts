@@ -610,7 +610,7 @@ export async function startAgentHost(
   // logs. The orchestrator is built with a stand-in the real file is plugged
   // into only AFTER the gate (`openThreadIndex`): opening it runs SQLite's
   // `quick_check` over every page, and that cost grows with the history it
-  // indexes — nothing new may block readiness (invariant 2).
+  // indexes — nothing new may block readiness.
   const threadIndex = deferredThreadIndex();
 
   // ---- orchestration -----------------------------------------------------
@@ -835,7 +835,7 @@ export async function startAgentHost(
 
   /**
    * Bring the index up to every log on disk, one thread at a time, AFTER the
-   * gate and never awaited by it (invariant 2): the index is written strictly
+   * gate and never awaited by it: the index is written strictly
    * after the log, so after a crash or a first boot it is behind, and each
    * thread's catch-up reads only the tail past the index's own cursor. A
    * thread that fails is logged and skipped — it is caught up by the next

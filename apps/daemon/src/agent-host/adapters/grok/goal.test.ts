@@ -463,7 +463,7 @@ test("a goal_cleared for a goal the thread never showed emits nothing", () => {
 });
 
 test("a status change with no new event is named by the status it moved to", () => {
-  // The spec's event list names no event for `blocked` or `failed`; the status
+  // The event list names no event for `blocked` or `failed`; the status
   // alone is the news, and a status change is never a hidden `progress` row.
   const r = rig();
   const changes = runLive(r, [
@@ -791,7 +791,7 @@ test("after a load, the same goal in another status is restored in that status",
 });
 
 test("after a load that replayed NO goal row, the goal the thread shows is left alone — absence is not a clear", () => {
-  // Ruling: 1.0.34 persisting `goal_updated` rows is unverified live, so a
+  // 1.0.34 persisting `goal_updated` rows is unverified live, so a
   // load with no goal row proves nothing — and a false `cleared` would hide a
   // paused or blocked goal after every restart.
   for (const status of ["active", "paused", "blocked", "budget-limited"] as const) {
@@ -940,7 +940,7 @@ test("a live frame during the load leaves the comparison nothing to add", () => 
 });
 
 test("a FRESH session (session/new) has no goal by definition: an unfinished goal the thread shows is cleared", () => {
-  // Ruling: unlike a load — whose replay may simply not carry goal rows — a
+  // Unlike a load — whose replay may simply not carry goal rows — a
   // brand-new Grok session is known to have no goal, as the Claude adapter
   // treats a cursor-less new session.
   for (const status of ["active", "paused", "blocked", "budget-limited"] as const) {

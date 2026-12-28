@@ -3,8 +3,8 @@
  *
  * Plain `fetch`, not `@opencode-ai/sdk`: the SDK in this workspace is 1.18.31
  * while the CLI on this host is **1.18.5**, and the SDK additionally offers
- * `POST /session/{id}/permissions/{permissionID}` — the route the spec names
- * as the trap. Every call the adapter makes is one of ~20 routes captured
+ * `POST /session/{id}/permissions/{permissionID}` — a trap.
+ * Every call the adapter makes is one of ~20 routes captured
  * verbatim in `apps/daemon/test/fixtures/opencode/`, so a hand-rolled client
  * is both smaller and pinned to what the server actually answers.
  *

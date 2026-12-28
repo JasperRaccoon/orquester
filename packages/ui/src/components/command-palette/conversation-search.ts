@@ -22,7 +22,7 @@ export type PaletteMode = "go" | "search";
 /** Typed first in the input, it switches the palette into search mode. */
 export const CONVERSATION_SEARCH_PREFIX = "?";
 
-/** The design's debounce: one request per pause, not one per keystroke. */
+/** Debounce: one request per pause, not one per keystroke. */
 export const CONVERSATION_SEARCH_DEBOUNCE_MS = 250;
 
 /** Hits asked for per search. */

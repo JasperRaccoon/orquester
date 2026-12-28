@@ -80,7 +80,7 @@ pub fn concept_thresholds_for(model_id: &str) -> Option<ConceptMergeThresholds> 
 const STOPWORDS: &[&str] = &["the", "a", "an", "of", "for", "to", "and", "or", "with", "by", "at", "from", "as", "is", "your", "you", "its", "it"];
 /// Words that turn a name around ("Do not offer a free trial"): both names need the same ones.
 const NEGATIONS: &[&str] = &["not", "no", "never", "avoid", "without", "dont", "don", "cannot", "cant", "stop", "against", "non", "nor"];
-/// Lexical guard bars (stricter than the spec's "one contains the other, or Jaccard ≥ 0.5", which passes "Vercel citations on Gemini" ~ "Replit citations
+/// Lexical guard bars (stricter than "one contains the other, or Jaccard ≥ 0.5", which passes "Vercel citations on Gemini" ~ "Replit citations
 /// on Gemini" 0.967, "App Store" ~ "Mac App Store" 0.927, "TikTok" ~ "TikTok slideshows" 0.969): when one name's tokens contain the other's the overlap
 /// must still be ≥ 0.75; otherwise ≥ 0.7, and never when each name has just one word the other lacks (a swap: "Utah age assurance law" ~ "Louisiana age
 /// assurance law").

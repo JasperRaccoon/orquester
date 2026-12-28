@@ -288,7 +288,7 @@ function childRunIdFor(parentRunId: string, nodeId: string, attempt: number): st
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
 }
 
-/** `report_step_result` from any chat that is not a reporting step's, in the spec's words. */
+/** `report_step_result` from any chat that is not a reporting step's. */
 const NOT_A_REPORTING_STEP = "This chat is not a workflow step that reports a result.";
 
 /**

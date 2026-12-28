@@ -2,7 +2,7 @@
  * Agent host — the text of every continue prompt the host sends on its own:
  * the continuation of a turn a restart cut short,
  * the revival of a thread whose subagents a restart stopped after its turn had
- * ended (R2b), the resume after an unexpected stop, and the closing of a
+ * ended, the resume after an unexpected stop, and the closing of a
  * pending wake's delivery (`pending-wake.ts`).
  *
  * The agent is told what was cut and what was stopped, by name, so it can
@@ -25,7 +25,7 @@ export const CONTINUATION_PROMPT_MAX_LISTED = 12;
 export interface ContinuationPromptInput {
   cause: ContinuationCause;
   /**
-   * R2b: no turn was cut — the turn had ended, but subagents or background
+   * No turn was cut — the turn had ended, but subagents or background
    * commands it started were still running. Ignored for a wake.
    */
   revival?: boolean;

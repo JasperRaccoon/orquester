@@ -1530,7 +1530,7 @@ impl BoxDeviceHost {
         }
     }
 
-    /// Stop the hub's capture of the device (before `simctl shutdown`: spike), then shut it down.
+    /// Stop the hub's capture of the device (before `simctl shutdown`), then shut it down.
     async fn stop_device(&self, link: &dyn BoxConnection, udid: &str, signal: &AbortSignal) -> rt::Result<()> {
         if self.hub.borrow().is_some() {
             let _ = self.hub_post("/vendor/serve-sim/grid/api/shutdown", udid, signal, TIMING.command_ms).await;

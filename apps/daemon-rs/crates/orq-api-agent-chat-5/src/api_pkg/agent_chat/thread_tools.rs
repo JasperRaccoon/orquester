@@ -200,7 +200,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// The title as the header quotes it: one line, `\` and `"` escaped, then cut to [`QUOTED_TITLE_MAX_CHARS`]. The cut comes
-/// after escaping (T6-M1), so a title of quotes or backslashes can never make the header longer than
+/// after escaping, so a title of quotes or backslashes can never make the header longer than
 /// [`THREAD_MESSAGE_OVERHEAD_CHARS`] allows, and is never inside an escape or a surrogate pair.
 fn quote_thread_title(title: &str) -> String {
     let line = one_line(title);
@@ -412,7 +412,7 @@ pub fn parse_caused_by(value: &Value) -> Option<CausedBy> {
     Some(CausedBy { thread_id: thread_id.to_owned(), exchange_id: exchange_id.to_owned(), hop, origin: rt::Origin::new() })
 }
 
-// --- Which messages Orquester authored (T6-M3) ---
+// --- Which messages Orquester authored ---
 
 /// The context chip (`TurnCommandBody.context`, re-render only: the agent never sees it) on a turn another chat caused:
 /// `send_message` / `create_session` (and the old `thread_send` / `thread_create` / `delegate_task`). Only a message that

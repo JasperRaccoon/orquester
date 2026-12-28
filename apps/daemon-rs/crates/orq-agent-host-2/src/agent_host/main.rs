@@ -434,7 +434,7 @@ impl Running {
         rt::spawn(async move { running.catch_up_thread_index().await }).detach();
     }
 
-    /// Bring the index up to every log on disk, one thread at a time, AFTER the gate and never awaited by it (invariant 2): the index is written
+    /// Bring the index up to every log on disk, one thread at a time, AFTER the gate and never awaited by it: the index is written
     /// strictly after the log, so after a crash or a first boot it is behind, and each thread's catch-up reads only the tail past the index's own
     /// cursor. A thread that fails is logged and skipped: it is caught up by the next boot. A stop waits for at most one step of it:
     /// `ThreadIndex::stop` ends the thread in flight at its next check (after its current read, or at its next chunk boundary), its cursor left
@@ -795,7 +795,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
     // Thread index A disposable cache of turn boundaries and full text, derived from the logs.
     // The orchestrator is built with a stand-in the real file is plugged into only AFTER the gate
     // (`Running::open_thread_index`): opening it runs SQLite's `quick_check` over every page, and
-    // that cost grows with the history it indexes: nothing new may block readiness (invariant 2).
+    // that cost grows with the history it indexes: nothing new may block readiness.
     let thread_index = Rc::new(DeferredThreadIndex::new());
 
     // Orchestration

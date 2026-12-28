@@ -92,7 +92,7 @@ async fn grok_in_a_box() {
     events.wait_for_type(RuntimeEventType::TurnCompleted).await.unwrap();
 
     let received = frames_of(&peer.log_path);
-    // Spikes doc (c): `authenticate` with `grok.com` runs the auth provider before `session/new`.
+    // `authenticate` with `grok.com` runs the auth provider before `session/new`.
     assert_eq!(methods_of(&received)[..3], ["initialize", "authenticate", "session/new"]);
     assert_eq!(received[1]["params"], json!({ "methodId": "grok.com" }));
     let servers = received[2]["params"]["mcpServers"].as_array().unwrap();

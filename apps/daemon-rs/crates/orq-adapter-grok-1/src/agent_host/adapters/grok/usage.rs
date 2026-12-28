@@ -2,7 +2,7 @@
 //!
 //! Grok adapter: token usage and cost (`TurnTokenUsage`, `thread.token-usage.updated`).
 //!
-//! CLI 1.0.34 emits usage in four independent places (fixtures observation 14), against the spec's claim that it reports none:
+//! CLI 1.0.34 emits usage in four independent places (fixtures observation 14):
 //! - **every streamed chunk** carries `_meta.totalTokens`, the running context size;
 //! - the **`session/prompt` result** carries a complete per-turn block including `costUsdTicks`;
 //! - `_x.ai/session_notification` `turn_completed` repeats the same `usage` object; and

@@ -49,7 +49,7 @@ pub const GOAL_BUDGET_REACHED_SUMMARY: &str =
 pub const GOAL_AT_BUDGET_SUMMARY: &str = "This goal already stopped at its token budget.";
 
 /// The `/goal edit` answer when there is no goal to edit. A bare
-/// `set {objective}` would CREATE an active goal instead (ruling 1).
+/// `set {objective}` would CREATE an active goal instead.
 pub const NO_GOAL_TO_EDIT_SUMMARY: &str = "No goal is set. Use /goal <objective> to set one.";
 
 // --- Mapping ---

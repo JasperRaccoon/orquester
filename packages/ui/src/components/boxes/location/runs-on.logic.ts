@@ -1,5 +1,5 @@
 /**
- * The New project dialog's "Runs on"row: where
+ * The New project dialog's "Runs on" row: where
  * the new project runs — this host (the default) or a new box of one kind —
  * and, for a box, its provider, size, region / OS image and (macOS) lifetime.
  *

@@ -391,7 +391,7 @@ function FoldedThreadMessage({
 }
 
 /**
- * The user's filled bubble (of the design reference) — the one filled
+ * The user's filled bubble — the one filled
  * bubble in the timeline, which an agent's launch prompt reuses in its drill-in
  * ({@link AgentPromptRow}): to the agent the prompt is its user turn.
  *
@@ -415,7 +415,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
   const revertTurnCount = row.revertTurnCount;
   // A fork's result sent back to this thread: its header
   // becomes a caption, and the bubble holds the result alone.
-  // Only a message Orquester marked as such (its context chip, T6-M3) — the same header typed by
+  // Only a message Orquester marked as such (its context chip) — the same header typed by
   // the user is the user's own text, never another chat's.
   const markedMerge = isMergeBackMessage(row.message);
   const markedThread = isThreadAuthoredMessage(row.message);

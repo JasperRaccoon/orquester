@@ -2,7 +2,7 @@
  * Agent host — bounded
  * waits.
  *
- * This is the one place the design deliberately departs from T3: its Codex
+ * This is the one place the agent host deliberately departs from T3: its Codex
  * handshake is an unbounded await, unblocked only by the child exiting, which
  * turns a provider that starts but never answers into a permanently
  * `starting` thread. Every spawn-to-handshake window, resume/load call, cancel

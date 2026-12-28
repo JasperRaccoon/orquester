@@ -22,7 +22,7 @@ impl CodexSession {
     /// A turn waiting on a human is not a stalled turn, and a watchdog that ignored that would cancel every request the user left open over lunch.
     /// While the thread's goal is active, the HOST's turn watchdog owns its turns: a 60-minute window, and an interrupt that pauses the goal.
     /// This one's interrupt pauses nothing, so firing it would only make Codex continue the goal in a new turn: it stands down entirely, and takes the
-    /// turn back the moment the goal is no longer active (ruling 2).
+    /// turn back the moment the goal is no longer active.
     fn liveness_stands_down(&self) -> bool {
         self.active_turn_id.borrow().is_none() || self.has_liveness_pause() || self.goal_status() == Some(AgentGoalStatus::Active)
     }

@@ -25,7 +25,7 @@ pub struct CmdlineTools {
     pub revision: &'static str,
 }
 
-/// cmdline-tools 15859902 (rev 22.0), the build the spike measured; SHA-256 of Google's archive.
+/// cmdline-tools 15859902 (rev 22.0), the build that was measured; SHA-256 of Google's archive.
 pub const CMDLINE_TOOLS: CmdlineTools = CmdlineTools {
     download: PinnedDownload {
         url: Cow::Borrowed("https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip"),

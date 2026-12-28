@@ -368,8 +368,8 @@ export interface ThreadMessageItem {
   agentId?: string;
   /**
    * Only on a `reasoning` message: whether the provider sent raw reasoning or a
-   * summary of it (`reasoning_text` vs `reasoning_summary_text`). the
-   * collapsed row is to be **labelled "summary"** in the second case, and
+   * summary of it (`reasoning_text` vs `reasoning_summary_text`). The collapsed row
+   * is to be **labelled "summary"** in the second case, and
    * the distinction is not recoverable from the text — so it is carried here.
    * Absent means unknown, and the row then shows no badge rather than guessing.
    */
@@ -540,7 +540,7 @@ export interface Turn {
    * `messageId`, when the host had one. Absent on a turn the host never saw a
    * command for (a compaction, a continuation after a restart, a
    * provider-initiated turn) and on a replayed turn whose prompt could not be
-   * identified. "Rewind to here"maps a user message to its turn
+   * identified. "Rewind to here" maps a user message to its turn
    * through this and the turn's ORDER — never through the checkpoint list,
    * which a non-git project, a failed capture or a resumed history leaves
    * sparse (`turns.ts`).

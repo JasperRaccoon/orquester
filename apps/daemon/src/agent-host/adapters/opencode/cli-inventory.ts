@@ -13,8 +13,8 @@
  * opens. This is the machine-level answer: three CLI probes, no server, no
  * port, no session.
  *
- * **Sequential, not concurrent** — and this is the whole reason the spec says
- * so: every OpenCode CLI command opens the same shared SQLite database, and
+ * **Sequential, not concurrent** — and for one reason: every
+ * OpenCode CLI command opens the same shared SQLite database, and
  * running them together fails with `database is locked`. A non-zero exit gets
  * one retry after a second, for the same reason.
  *

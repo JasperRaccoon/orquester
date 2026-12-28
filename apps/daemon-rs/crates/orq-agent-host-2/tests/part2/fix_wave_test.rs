@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/fix-wave.test.ts
 //!
-//! Regression tests for the fix wave. Each one fails against the code as it was before its fix; the finding id is named so the pairing stays legible.
+//! Regression tests. Each one fails against the code as it was before its fix.
 use crate::assert_matches_re;
 use crate::support::{activities, command, count_calls, head_of, ingest, runtime_event, text};
 use orq_agent_host_1::agent_host::services::{AttachmentPutInput, ThreadStore};

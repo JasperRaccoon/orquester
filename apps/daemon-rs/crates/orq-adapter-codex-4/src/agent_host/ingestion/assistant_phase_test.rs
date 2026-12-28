@@ -223,7 +223,7 @@ async fn every_capture_bubble_is_one_message() {
             let phase = phases.get(item_id).unwrap_or_else(|| panic!("{name}: {} is not a recorded agentMessage", bubble.id));
             let expected = if phase.as_deref() == Some("commentary") { "commentary" } else { "answer" };
             assert_eq!(json!(bubble.message_kind), expected, "{name} {}", bubble.id);
-            // …and never becomes its text, nor does another item's (D4). A completed item reads exactly what its `item/completed` recorded;
+            // …and never becomes its text, nor does another item's. A completed item reads exactly what its `item/completed` recorded;
             // the one item the corpus abandons (05) reads exactly the deltas it streamed before its re-sample opened a bubble of its own.
             let text = completed_texts.get(item_id).or_else(|| streamed_texts.get(item_id));
             assert_eq!(Some(&bubble.text), text, "{name} {}", bubble.id);
@@ -237,7 +237,7 @@ async fn every_capture_bubble_is_one_message() {
     }
 }
 
-// (D4) An abandoned assistant message is closed before the next one starts
+// An abandoned assistant message is closed before the next one starts
 
 /// An `item.*` payload of an `agentMessage` whose phase is as Codex's live normaliser reports it: in `detail` AND in `data.phase`.
 fn codex_live(phase: &str) -> Value {
@@ -409,7 +409,7 @@ async fn a_parents_item_leaves_a_subagents_message() {
     assert_closed_once(&domain, "assistant:agent:task-1:msg-s");
 }
 
-// (D4) The completion drops a phase-marker `detail`, never `data.text`
+// The completion drops a phase-marker `detail`, never `data.text`
 
 /// A completion whose `data.text` rides beside the phase marker.
 fn completion_with_text() -> Value {

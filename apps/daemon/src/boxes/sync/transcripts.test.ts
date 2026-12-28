@@ -487,7 +487,7 @@ test("box agent temp files (.orq-tmp) never mirror", async (t) => {
   assert.deepEqual(await readdir(join(f.shared, claudeProjectDirName(f.cwd), "s1", "tool-results")), ["r1.txt"]);
 });
 
-test("C9: a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead", async (t) => {
+test("a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead", async (t) => {
   const f = await fixture(t);
   const hostFile = join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl");
   const boxFile = f.box.local(join(f.home, "projects", claudeProjectDirName(f.cwd), "s1.jsonl"));
@@ -520,7 +520,7 @@ test("C9: a resume never overwrites a box transcript that is ahead of the host; 
   );
 });
 
-test("C9: a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced", async (t) => {
+test("a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced", async (t) => {
   const f = await fixture(t);
   const grokHome = join(f.base, "app", "agent-accounts", "grok", "g1", "home");
   const dir = join(grokHome, "sessions", encodeURIComponent(f.cwd), "g-1");

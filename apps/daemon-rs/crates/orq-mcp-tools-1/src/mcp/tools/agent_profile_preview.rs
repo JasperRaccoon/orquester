@@ -1056,7 +1056,7 @@ struct BatchReader<'a> {
     claimed: BatchNames,
     /// Names an earlier change deletes or renames (from and to). The agents' naming reads the disk, which cannot know a name will be
     /// freed or taken half-way through the batch: a later change landing on one of them is refused before the card rather than shown
-    /// under a name it would not get (ruling: refuse, not predict).
+    /// under a name it would not get (refuse, not predict).
     moved: BatchNames,
     pins: IndexMap<String, String>,
 }

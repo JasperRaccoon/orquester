@@ -132,7 +132,7 @@ fn a_lineage_keeps_workflow_owned_only_as_true() {
     }
 }
 
-/// the provenance header never outgrows its budget, whatever the title — quotes and backslashes included (T6-M1)
+/// the provenance header never outgrows its budget, whatever the title — quotes and backslashes included
 #[test]
 fn the_header_never_outgrows_its_budget() {
     let titles = ["\"".repeat(3000), "\\".repeat(3000), format!("{}\"tail", "x".repeat(199)), "😀".repeat(150), "a\\\"b".repeat(80)];
@@ -147,7 +147,7 @@ fn the_header_never_outgrows_its_budget() {
     }
 }
 
-/// only a marked message is another chat's; recalled prompts lose Orquester's header (T6-M3)
+/// only a marked message is another chat's; recalled prompts lose Orquester's header
 #[test]
 fn only_a_marked_message_is_another_chats() {
     let text = new_message(ThreadMessageOrigin::Sent, "Main", "Run the tests.");
@@ -193,7 +193,7 @@ fn first_line(text: &str) -> &str {
     text.split('\n').next().unwrap()
 }
 
-/// the v2 header is the spec's: session and project on the first line, a mode-dependent second line
+/// the v2 header: session and project on the first line, a mode-dependent second line
 #[test]
 fn the_v2_header_is_the_specs() {
     let sent = build_thread_message(BuildThreadMessageInput {

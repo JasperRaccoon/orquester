@@ -56,7 +56,7 @@ fn starts(host: &TestHost) -> usize {
 
 /// "never answers a pending message-mode question: the /goal passes the card, which stays pending"
 ///
-/// Merge ruling (2026-09-27): only text the provider receives can answer an async question; a host-run `/goal` reaches no provider turn, so the card it
+/// Only text the provider receives can answer an async question; a host-run `/goal` reaches no provider turn, so the card it
 /// was let past stays open for a later message.
 #[rt::test(paused)]
 async fn a_goal_command_never_answers_a_pending_message_mode_question() {

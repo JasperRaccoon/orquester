@@ -1268,7 +1268,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * The log is the only authority — a snapshot that is
    * missing, corrupt, another version, another thread's, or no longer a
    * prefix of the log is discarded and the log is folded from the top. Either
-   * way the fold yields to the event loop every 500 events (invariant 7).
+   * way the fold yields to the event loop every 500 events.
    */
   const foldFromDisk = async (
     threadId: string
@@ -1658,7 +1658,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   /**
    * C: hand the index what just landed, with the byte positions the store
    * wrote it at. Strictly after the append returned — the index is a cache of
-   * the log and may lag it after a crash, never lead it (invariant 4) — and
+   * the log and may lag it after a crash, never lead it — and
    * never allowed to fail the command whose events are already on disk.
    */
   const observeIndex = (runtime: ThreadRuntime, result: AppendResult): void => {
@@ -4038,7 +4038,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
               // running turn (Claude/Grok switch the live session, Codex and
               // OpenCode send it with the steered prompt), so a default turn
               // steered into plan now plans — `currentInteractionMode` reads
-              // it off this message (T6-M2). A new turn's mode is on its
+              // it off this message. A new turn's mode is on its
               // `turn-start-requested` instead. A subagent's answer steers
               // nothing, so it carries none.
               ...(session.activeTurnId !== null && !feedbackOnly ? { interactionMode } : {})
@@ -9795,8 +9795,8 @@ function isLiveOrphan(head: ThreadHead): boolean {
 /**
  * The intentional stop's handover, after the host's teardown wrote what it
  * did: `/stop` marked a running turn (`{turnId}`, not yet prepared),
- * and the teardown — which waits for every adapter's rows since the Grok fix
- * wave — settled that turn `interrupted` and the session `stopped`. The head
+ * and the teardown — which waits for every adapter's rows
+ * — settled that turn `interrupted` and the session `stopped`. The head
  * then reads settled, and without this the next host left the turn
  * interrupted and the marker on the head for good.
  * The marked turn must still be the thread's LATEST turn (positional, as
@@ -9826,7 +9826,7 @@ function continuesSettledTurn(head: ThreadHead, turns: readonly Turn[] | undefin
     marker.markedAt !== undefined &&
     latest !== undefined &&
     latest.turnId === marker.turnId &&
-    // Host updates R2b: a revival names the turn that had ENDED when the stop
+    // Host updates: a revival names the turn that had ENDED when the stop
     // killed its subagents — still the latest, so nothing came after it.
     (latest.state === "interrupted" || marker.revival === true)
   );

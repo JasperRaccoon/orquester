@@ -2062,7 +2062,7 @@ async fn edit_changes_the_objective_in_place_replaced_status_kept() {
 /// edit with no goal says so and changes nothing — never a set
 #[rt::test]
 async fn edit_with_no_goal_says_so_and_changes_nothing() {
-    // A bare `set {objective}` would CREATE an active goal here, which is not what "edit" asked for (ruling 1).
+    // A bare `set {objective}` would CREATE an active goal here, which is not what "edit" asked for.
     let r = rig(silent());
     r.start().await;
     assert_eq!(r.goal(edit("Ship it")).await, said("No goal is set. Use /goal <objective> to set one."));

@@ -37,7 +37,7 @@ import { AUTO_CONTINUE_LOOP_MAX, AUTO_CONTINUE_LOOP_WINDOW_MS } from "../host-pr
 import type { LiveBackgroundTask } from "../services.ts";
 import { DeadlineExceededError } from "../support/deadline.ts";
 
-/** R2b: background commands alone revive a thread only this soon after its last turn ended. */
+/** Background commands alone revive a thread only this soon after its last turn ended. */
 export const REVIVAL_BACKGROUND_FRESH_MS = 6 * 60 * 60_000;
 
 /** The waits before the first and the second retry of a continuation that failed to start. */

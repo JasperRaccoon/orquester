@@ -3,7 +3,7 @@
 //! Grok adapter: approvals. Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts` and
 //! `packages/shared/src/relaySigning.ts:5-17` (`stableStringify`).
 //!
-//! **Reality correction to the spec and to T3** (fixtures observation 8): CLI 1.0.34 advertises **all three** options, and `allow_always` is
+//! **Reality correction to T3** (fixtures observation 8): CLI 1.0.34 advertises **all three** options, and `allow_always` is
 //! **`options[0]`**:
 //!
 //! ```json

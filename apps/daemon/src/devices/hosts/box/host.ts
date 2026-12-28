@@ -1046,7 +1046,7 @@ export class BoxDeviceHost implements DeviceHost {
     await this.stopDevice(link, deviceId, signal ?? AbortSignal.timeout(this.timing.commandMs));
   }
 
-  /** Stop the hub's capture of the device (before `simctl shutdown`: spike), then shut it down. */
+  /** Stop the hub's capture of the device (before `simctl shutdown`), then shut it down. */
   private async stopDevice(link: BoxConnection, udid: string, signal: AbortSignal): Promise<void> {
     if (this.hub) await this.hubPost("/vendor/serve-sim/grid/api/shutdown", { udid }, signal, this.timing.commandMs).catch(() => undefined);
     const result = await this.simctl(link, ["shutdown", udid], signal, this.timing.commandMs, true);

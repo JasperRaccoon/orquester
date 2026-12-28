@@ -138,7 +138,7 @@ export interface KnowledgePublisher {
 
 /**
  * What the service runs of the linking module. `KnowledgeLinkingService` is it. `pairChecks` and
- * `gapQueued` are phase 2's seams for insights (the spec's "Shared seams").
+ * `gapQueued` are phase 2's seams for insights.
  */
 export type KnowledgeLinking = KnowledgeLinkingRouteService &
   Pick<KnowledgeLinkingService, "start" | "stop" | "status" | "entriesChanged" | "events" | "gapQueued"> & {

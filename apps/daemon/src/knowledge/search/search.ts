@@ -1110,7 +1110,7 @@ function mmr<T extends { id: string; rank: number }>(ranked: readonly T[], vecto
 }
 
 /**
- * The spec's match bands. s = best-chunk cosine (meaning) or cosine to the example target
+ * The match bands. s = best-chunk cosine (meaning) or cosine to the example target
  * (similar), null without embeddings; c = share of the query's distinct tokens in the entry.
  */
 function matchBand(

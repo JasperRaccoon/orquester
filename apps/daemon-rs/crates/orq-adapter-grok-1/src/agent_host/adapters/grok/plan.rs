@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/plan.ts
 //!
-//! Grok adapter: plan mode and proposed plans (plan row). Ported from T3 Code (MIT):
+//! Grok adapter: plan mode and proposed plans. Ported from T3 Code (MIT):
 //! `apps/server/src/provider/acp/XAiAcpExtension.ts:269-408` and `apps/server/src/provider/Layers/GrokAdapter.ts:233-272`.
 //!
 //! CLI 1.0.34 **declares** plan mode on every tool call (`"_meta":{"x.ai/tool":{"name":"enter_plan_mode","kind":"enter_plan",…}}`,

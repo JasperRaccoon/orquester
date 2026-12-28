@@ -3,8 +3,8 @@ import { test } from "node:test";
 import type { AgentChatSessionSummaryFields, LatestTurnSummary, TurnState } from "@orquester/api";
 import { pushTypeForFields, resolveChatActivity } from "./activity-ladder.ts";
 
-// The ONE ladder. Every rung, in priority order, plus the two race
-// fallbacks the spec calls non-optional — each of these encodes a bug T3 hit.
+// The ONE ladder. Every rung, in priority order, plus the two race fallbacks
+// — each of these encodes a bug T3 hit.
 
 const turn = (state: TurnState, completedAt: string | null = null): LatestTurnSummary => ({
   turnId: "t1",

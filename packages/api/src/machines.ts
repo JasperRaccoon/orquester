@@ -169,7 +169,7 @@ export interface MachineSummary {
 // ---------------------------------------------------------------------------
 
 /**
- * Stable classification of every failure in the spec. The member doc says what it means; the
+ * Stable classification of every machine failure. The member doc says what it means; the
  * {@link MachineProblem} carrying it names the machine and the exact fix.
  */
 export type MachineProblemCode =

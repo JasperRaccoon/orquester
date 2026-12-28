@@ -3,7 +3,7 @@
  * graph file changes in a copy and what was changed in the copy,
  * per choice, and the plan the update applies (`update-plan.ts`).
  *
- * Every entry id falls in one row of the spec's table: in the file only (new in the file, or with a
+ * Every entry id falls in one row of this table: in the file only (new in the file, or with a
  * baseline that has it, deleted here), in both (changed in the file, here, or both, by fingerprint
  * against the baseline; `unknown` without one), in the copy only (removed in the file when the
  * baseline has it, else the copy's own). Lists carry at most {@link KNOWLEDGE_GRAPH_UPDATE_LIST_MAX}

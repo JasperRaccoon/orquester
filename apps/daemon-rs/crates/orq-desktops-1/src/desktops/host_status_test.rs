@@ -45,7 +45,7 @@ fn ffmpeg_libopus_encoder_the_native_one_is_not_enough() {
     assert!(!parse_ffmpeg_opus_encoder(""));
 }
 
-/// "install hint lists only the missing packages, in the spec's order"
+/// "install hint lists only the missing packages, in list order"
 #[test]
 fn install_hint_lists_only_the_missing_packages_in_order() {
     assert_eq!(build_install_hint(&[] as &[&str]), None);

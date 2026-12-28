@@ -98,7 +98,7 @@ fn unknown_model_yields_no_cost() {
     assert!(estimate_cost_parts("made-up-model", &SliceTokens { input: 1, output: 1, ..NONE }).is_none());
 }
 
-/// versioned model ids stay priced (F1)
+/// versioned model ids stay priced
 #[test]
 fn versioned_model_ids_stay_priced() {
     let tokens = SliceTokens { input: 1_000_000, ..NONE };
@@ -163,7 +163,7 @@ fn opus_turn(message: &str, request: &str, input: i64, output: i64) -> Value {
     json!({ "timestamp": "2026-07-07T00:00:00Z", "requestId": request, "message": { "id": message, "model": "claude-opus-4-8", "usage": { "input_tokens": input, "output_tokens": output } } })
 }
 
-/// scanClaude dedupes repeated message.id+requestId across files (F2)
+/// scanClaude dedupes repeated message.id+requestId across files
 #[rt::test]
 async fn scan_claude_dedupes_across_files() {
     let w = World::new();
@@ -177,7 +177,7 @@ async fn scan_claude_dedupes_across_files() {
     assert_eq!((row.input_tokens, row.output_tokens), (10, 4), "counted once, not 20");
 }
 
-/// recompute caches unchanged files and stays correct on partial rescan (F5)
+/// recompute caches unchanged files and stays correct on partial rescan
 #[rt::test]
 async fn recompute_stays_correct_on_partial_rescan() {
     let w = World::new();

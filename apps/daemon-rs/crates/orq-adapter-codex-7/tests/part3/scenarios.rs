@@ -655,7 +655,7 @@ async fn a_repository_prompt_whose_checkout_was_deleted_is_shown_in_full() {
     w.close().await.unwrap();
 }
 
-// (d) Workflows under one chat grant (revisions, grants, rulings)
+// (d) Workflows under one chat grant (revisions, grants)
 
 /// "the grant made on the create card covers every later call in that chat; a user-made sub-workflow it does not cover forces a card"
 #[rt::test]

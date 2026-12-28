@@ -177,7 +177,7 @@ test("insertion: provider commands and skills insert text, host commands insert 
 });
 
 // ---------------------------------------------------------------------------
-// Fix wave
+// Regressions
 // ---------------------------------------------------------------------------
 
 test("a synthesised provider /effort never duplicates the host row", () => {

@@ -31,7 +31,7 @@ export type AgentGoalStatus =
   | "complete"
   | "failed";
 
-/** Every {@link AgentGoalStatus}, in the spec's order — what the parsers accept. */
+/** Every {@link AgentGoalStatus} — what the parsers accept. */
 export const AGENT_GOAL_STATUSES = [
   "active",
   "paused",
@@ -80,7 +80,7 @@ export type AgentGoalChange =
   | "failed"
   | "cleared";
 
-/** Every {@link AgentGoalChange}, in the spec's order — what the parsers accept. */
+/** Every {@link AgentGoalChange} — what the parsers accept. */
 export const AGENT_GOAL_CHANGES = [
   "set",
   "replaced",

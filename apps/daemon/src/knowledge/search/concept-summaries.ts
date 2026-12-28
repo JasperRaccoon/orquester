@@ -1,5 +1,5 @@
 /**
- * Neutral, attributed concept summaries (quality round 4, `KnowledgeConceptDetail.summary`). myKG
+ * Neutral, attributed concept summaries (`KnowledgeConceptDetail.summary`). myKG
  * describes a concept from the one entry it was extracted from first, so a generic concept carries
  * one author's claim: "TikTok account warm-up" said "… first video after 1–2 days" while five guides
  * say 48 hours, 1–2, 3, 3–5 and 5–7 days; "NordVPN" said "Shared-IP VPN the author advises against".
@@ -29,7 +29,7 @@
  *   is asked for again only when its entries change (an edit, a new entry, a merge folding in
  *   another concept's), and served meanwhile while it still holds.
  *
- * - Attributed entries (quality round 5, `concept-attribution.ts`): the own entry of a Person the graph
+ * - Attributed entries (`concept-attribution.ts`): the own entry of a Person the graph
  *   links as recommending the concept, though not behind it ("Use Gmail only" ← Alex's post), is read
  *   as a source too (first among the non-surveys, marked {@link ATTRIBUTED_NOTE}) and counts towards
  *   the entries a summary needs; it and the entries the link comes from are members, so a change

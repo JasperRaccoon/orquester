@@ -1095,7 +1095,7 @@ test("readItem serves the FULL payload, even for a row past the fold's window", 
   assert.equal(await store.readItem("t1", "never-written"), null);
 });
 
-// --- fix-wave regressions ---------------------------------------------------
+// --- regressions ---------------------------------------------------
 
 test("an unusable thread id is refused before it reaches path.join or rm -rf", async (t) => {
   // the host is a separate process with its own trust boundary; one

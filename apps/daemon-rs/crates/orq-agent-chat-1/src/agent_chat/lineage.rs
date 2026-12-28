@@ -1031,7 +1031,7 @@ impl LineageService {
         } else if let Some(mode) = head.get("interactionMode") {
             body.insert("interactionMode".into(), mode.clone());
         }
-        // The marker that Orquester delivered it (T6-M3): a merge's own chip, else the one the entry carries (the thread-message or
+        // The marker that Orquester delivered it: a merge's own chip, else the one the entry carries (the thread-message or
         // reply chip).
         let context = match &entry.context {
             Some(context) => json::to_value(context),

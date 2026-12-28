@@ -112,8 +112,8 @@ export function subscribeProjectGit(
  * The chat GUI's own reason to refresh a project's git view.
  *
  * When an open chat tab's thread stream delivers `thread.turn-diff-completed`,
- * the agent has just finished writing files — the Git tab must catch up. The
- * spec is explicit that **no new bus event is introduced for it**: the
+ * the agent has just finished writing files — the Git tab must catch up. **No new
+ * bus event is introduced for it**: the
  * signal already arrived, on a stream this module knows nothing about, so it is
  * relayed in-process instead of asking the daemon to broadcast it again.
  *

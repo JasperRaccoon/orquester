@@ -22,7 +22,7 @@ test("the running turn's mode, else the latest unsettled, else the latest; defau
   );
 });
 
-test("a steer that switched the running turn's mode is the latest word (T6-M2)", () => {
+test("a steer that switched the running turn's mode is the latest word", () => {
   const snap = {
     head: { session: { activeTurnId: "t1" } },
     turns: [turn("t1", "running", "default")],

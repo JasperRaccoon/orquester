@@ -133,7 +133,7 @@ async function bbRequestOnce(
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${API}${pathOrUrl}`;
   // A page's `next` link (and any absolute URL) is followed only on the API's own origin, over
   // https, under its path: the credentials ride in Authorization and must never reach another host
-  // a response names (S-M4).
+  // a response names.
   if (!isApiUrl(url)) {
     throw new GitRemoteError(502, "Bitbucket answered with a link outside its API; it was not followed.", "upstream");
   }

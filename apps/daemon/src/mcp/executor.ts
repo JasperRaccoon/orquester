@@ -395,7 +395,7 @@ type CardOutcome =
       family: string;
       frozenArgs: Record<string, unknown>;
       reference: ToolApprovalReference;
-      /** The user chose a grant on this card (T10: sub-workflows join that grant). */
+      /** The user chose a grant on this card (sub-workflows join that grant). */
       grantChosen?: boolean;
       /** Records the chosen grant (the real port defers it until the post-card gate re-run passed). */
       commitGrant?: () => Promise<{ grantId: string; grantScope: "chat" | "project" } | null>;
@@ -629,7 +629,7 @@ function stricterFamily(computed: ApprovalFamily, asked: AdminFamily | undefined
  * `preview.workflowId`; the result names `workflowId`) whose outcome named a grant (`grantId`: the
  * one the user chose on the card, or the one the card said the create joins): add the new id to
  * that grant, so its later updates, runs and deletes are covered. Without the outcome's
- * `grantId` nothing joins (ruling: approving once never widens a standing grant).
+ * `grantId` nothing joins (approving once never widens a standing grant).
  */
 async function afterApprovedRun(
   deps: ExecutorDeps,

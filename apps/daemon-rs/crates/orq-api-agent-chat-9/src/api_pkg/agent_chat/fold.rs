@@ -1145,7 +1145,7 @@ fn keys_added_last(message: &mut ThreadMessageItem, had: [(&'static str, bool); 
     }
 }
 
-/// The turn's `assistant_message_id` is what "rewind to here"and the diff card anchor on. First assistant message of
+/// The turn's `assistant_message_id` is what "rewind to here" and the diff card anchor on. First assistant message of
 /// the turn wins; a checkpoint may overwrite it with the provider's own answer.
 fn stamp_assistant_message(turns: &mut Rc<Vec<Turn>>, message: MessageStamp) {
     if message.role != ThreadMessageRole::Assistant || message.agent_id.is_some() {

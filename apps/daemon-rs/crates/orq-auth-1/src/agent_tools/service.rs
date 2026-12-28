@@ -366,7 +366,7 @@ impl AgentToolsService {
     }
 
     /// Add `workflow_id` to the chat's `workflows` grant `grant_id`, only when `grant_id` IS that chat's `workflows` chat grant in that
-    /// project. Returns the grant id, or `None` (a no-op): there is no fallback to "the chat's grant" (ruling: approving once never widens a
+    /// project. Returns the grant id, or `None` (a no-op): there is no fallback to "the chat's grant" (approving once never widens a
     /// standing grant). Fails with an [`AgentToolsError`] 503 while the store is read-only.
     pub fn record_workflow_in_grant(&self, input: &WorkflowInGrant) -> Result<Option<String>> {
         let Some(grant) = self.grant_where(|grant| {

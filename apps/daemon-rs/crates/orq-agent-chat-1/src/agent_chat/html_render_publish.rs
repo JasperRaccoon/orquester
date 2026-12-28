@@ -257,7 +257,7 @@ fn is_inside(root: &str, child: &str) -> bool {
 /// inside `root`. Elsewhere, the path is resolved again and must name the very file the descriptor holds (same device and inode).
 /// `None` when it does not: the image is then treated as outside the project.
 pub async fn open_inside_root(real: &str, root: &str) -> Option<FileHandle> {
-    // O_NONBLOCK: a FIFO swapped in for the image must not block a pool thread on open waiting for a writer (S-M2); a regular file
+    // O_NONBLOCK: a FIFO swapped in for the image must not block a pool thread on open waiting for a writer; a regular file
     // reads the same either way, and anything that is not one is refused by the stat below.
     let handle = fs::open(real, constants::O_RDONLY | constants::O_NOFOLLOW | constants::O_NONBLOCK).await.ok()?;
     if holds_file_inside(&handle, real, root).await.unwrap_or(false) {

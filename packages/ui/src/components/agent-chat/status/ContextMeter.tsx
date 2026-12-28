@@ -8,7 +8,7 @@
  * it turns destructive — the one place in the chat UI where a colour change is
  * a *threshold* rather than a state, so it is abrupt by design.
  *
- * The popover carries the four things the spec names: used/total, the total
+ * The popover carries four things: used/total, the total
  * processed across the thread, the auto-compaction sentence, and a **Compact**
  * button — always present, because the adapters
  * synthesise `/compact` on all four adapters.

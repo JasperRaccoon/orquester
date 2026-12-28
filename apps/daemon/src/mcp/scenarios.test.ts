@@ -500,7 +500,7 @@ describe("saved prompts shared by a repository's checkouts, on workflow cards", 
 });
 
 // ---------------------------------------------------------------------------
-// (d) Workflows under one chat grant (revisions, grants, rulings)
+// (d) Workflows under one chat grant (revisions, grants)
 // ---------------------------------------------------------------------------
 
 describe("acceptance (d) / workflows: create → modify → enable → run (revision pinned) → watch → debug → fix → disable → enable → delete under one chat grant", () => {

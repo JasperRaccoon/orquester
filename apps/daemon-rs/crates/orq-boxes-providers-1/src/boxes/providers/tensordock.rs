@@ -6,7 +6,7 @@
 //! Linux + GPU only. TensorDock's one Windows image (`windows10`) runs no
 //! first-boot script: `cloud_init` is Linux cloud-config only, the Windows deploy
 //! takes nothing but an administrator password, and there is no snapshot API to
-//! build a prepared image (spike 6). Without an unattended way to
+//! build a prepared image. Without an unattended way to
 //! start `orq-agent`, Windows + GPU stays with OVHcloud.
 //!
 //! Sizes: one per GPU model (`v0Name`, e.g. `geforcertx4090-pcie-24gb`), always

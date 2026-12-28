@@ -165,8 +165,8 @@ function providerCommandsForSlashMenu(
   return commands.filter((command) => !taken.has(command.name.trim().toLowerCase()));
 }
 
-// It replaces `lib/agent-chat/slash-commands.logic.ts`, which this
-// module replaces.
+// This module replaces
+// `lib/agent-chat/slash-commands.logic.ts`.
 /**
  * **Grok's `/always-approve` is refused** with a pointer at the permission
  * chip, because a provider-side permission change would desynchronise the

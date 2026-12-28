@@ -70,7 +70,7 @@ impl CodexSession {
         rt::spawn(async move { session.start_or_steer(input).await })
     }
 
-    /// Stop. Order matters and is the spec's, not the server's: settle approvals, settle user inputs, interrupt every live child, then the
+    /// Stop. Order matters and is ours, not the server's: settle approvals, settle user inputs, interrupt every live child, then the
     /// parent's `turn/interrupt`.
     ///
     /// **Two shapes of Stop**, and the difference matters:

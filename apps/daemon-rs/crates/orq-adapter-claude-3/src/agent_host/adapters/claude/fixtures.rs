@@ -4,7 +4,7 @@
 //!
 //! `apps/daemon/test/fixtures/claude/*.ndjson` is real traffic captured from the CLI. This module replays one of those files through
 //! [`ClaudeNormalizer`] exactly as the live session would drive it, so a replay test asserts the normalised `RuntimeEvent` sequence
-//! against reality rather than against the design's guesses. Shared by the adapter replay and lifecycle tests; it panics on a bad fixture.
+//! against reality rather than against guesses. Shared by the adapter replay and lifecycle tests; it panics on a bad fixture.
 use super::normalize::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
 use claude_sdk::SDKMessage;
 use orq_agent_host_boxes_1::agent_host::adapter::{Clock, IdGen};

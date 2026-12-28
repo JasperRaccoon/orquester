@@ -675,7 +675,7 @@ async fn box_credentials_invisible() {
     sync.close().await.unwrap();
 }
 
-/// C15: a host dir or file that cannot be read is never taken for a deletion
+/// a host dir or file that cannot be read is never taken for a deletion
 #[rt::test]
 async fn unreadable_host_is_no_deletion() {
     let f = fixture();

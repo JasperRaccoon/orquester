@@ -205,7 +205,7 @@ test("chat: add a skill to Claude Code through edit_agent_profile with a card, t
   assert.match(diff?.kind === "diff" ? diff.unifiedDiff : "", /\+New steps\./);
 });
 
-// Fix round follow-up: a batch writes in order, so a keep-both later in the batch finds the names
+// A batch writes in order, so a keep-both later in the batch finds the names
 // earlier changes write taken. The card shows exactly the names the writes land on.
 test("chat: one batch writing the same name twice — two picks, two creates — shows and writes the same suffixes; fail is refused before the card", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-profile-batch-names-")));

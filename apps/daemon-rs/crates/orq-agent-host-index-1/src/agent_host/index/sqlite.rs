@@ -6,9 +6,9 @@
 //! TS resolves better-sqlite3 once, when the module loads, and runs without an index when its native binding cannot load. Here SQLite is
 //! linked in, so [`DEFAULT_SQLITE_DRIVER`] is always there.
 //!
-//! The file is a cache (invariant 1): whatever is wrong with it (another schema version, a failed `quick_check`, not a database at all) is
+//! The file is a cache: whatever is wrong with it (another schema version, a failed `quick_check`, not a database at all) is
 //! fixed by deleting it (plus `-wal`/`-shm`) and starting empty; the boot catch-up then re-derives every thread from its log. It holds the
-//! full text of every conversation, so it is created 0600 and chmodded 0600 on every open (invariant 8). SQLite gives the `-wal`/`-shm`
+//! full text of every conversation, so it is created 0600 and chmodded 0600 on every open. SQLite gives the `-wal`/`-shm`
 //! siblings the main file's mode.
 use super::schema::{INDEX_SCHEMA_VERSION, INDEX_TABLES, SCHEMA_STATEMENTS, SCHEMA_VERSION_KEY};
 use ::sqlite::Value as SqlValue;

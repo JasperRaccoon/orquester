@@ -2,7 +2,7 @@
 //!
 //! Bounded waits.
 //!
-//! The one place the design deliberately departs from T3, whose Codex handshake is an unbounded await: a provider that starts
+//! The one place the agent host deliberately departs from T3, whose Codex handshake is an unbounded await: a provider that starts
 //! but never answers would leave a thread `starting` for good. Every spawn-to-handshake window, resume/load call, cancel and
 //! interrupt in this host goes through [`with_deadline`].
 use rt::abort::AbortSignal;

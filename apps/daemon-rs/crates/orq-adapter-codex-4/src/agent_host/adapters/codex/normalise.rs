@@ -363,7 +363,7 @@ impl CodexNormaliser {
         self.open_items.borrow().keys().chain(self.open_child_items.borrow().keys()).cloned().collect()
     }
 
-    /// Close every item still `inProgress` and forget it (Q1 19). `status` is `Completed` or `Failed`.
+    /// Close every item still `inProgress` and forget it. `status` is `Completed` or `Failed`.
     ///
     /// `turn/interrupt` **silently abandons** in-progress items: no `item/completed` ever arrives for them (fixtures README obs. 5), and a
     /// SIGTERM'd child stops mid-item too (obs. 16). Without this the timeline keeps a permanently spinning command row after every Stop, and
@@ -1047,7 +1047,7 @@ impl CodexNormaliser {
 
     /// A notification about a collab CHILD thread.
     ///
-    /// Three routes, and the default is deliberately `Parent`: records that *two shipped bugs came from a catch-all*, so an
+    /// Three routes, and the default is deliberately `Parent`: two shipped bugs came from a catch-all, so an
     /// unknown method is forwarded and surfaced rather than swallowed.
     fn child_notification(&self, method: &str, child_thread_id: &str, params: &Value) -> Result<Vec<RuntimeEventDraft>> {
         match route_codex_child_notification(method) {

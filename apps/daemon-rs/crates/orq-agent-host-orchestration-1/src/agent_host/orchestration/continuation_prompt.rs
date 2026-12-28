@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/agent-host/orchestration/continuation-prompt.ts
 //!
 //! The text of every continue prompt the host sends on its own: the continuation of a turn a restart cut
-//! short, the revival of a thread whose subagents a restart stopped after its turn had ended (R2b), the resume after an unexpected stop,
+//! short, the revival of a thread whose subagents a restart stopped after its turn had ended, the resume after an unexpected stop,
 //! and the closing of a pending wake's delivery (`pending_wake.rs`).
 //!
 //! The agent is told what was cut and what was stopped, by name, so it can relaunch the subagents and background commands whose results
@@ -23,7 +23,7 @@ pub const CONTINUATION_PROMPT_MAX_LISTED: usize = 12;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContinuationPromptInput<'a> {
     pub cause: ContinuationCause,
-    /// R2b: no turn was cut: the turn had ended, but subagents or background commands it started were still running. Ignored for a wake.
+    /// No turn was cut: the turn had ended, but subagents or background commands it started were still running. Ignored for a wake.
     pub revival: bool,
     /// What the restart stopped, in order. Past [`CONTINUATION_PROMPT_MAX_LISTED`] it is counted.
     pub stopped: &'a [ContinuationStoppedWork],

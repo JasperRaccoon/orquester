@@ -1,4 +1,4 @@
-// Usage from Orquester's own agent-chat threads (unified MCP final review, ruling: "Grok weekly usage").
+// Usage from Orquester's own agent-chat threads.
 //
 // Grok has no transcript the Cost tab's scanner (`usage-tokens.ts`) can read, but every Orquester chat
 // records, per settled turn, the provider's reported cost and tokens in the thread's durable log:

@@ -67,8 +67,8 @@ import { truncateDetail } from "./text-boundary.ts";
  * Deliberately NOT `requestKindFromRequestType` from
  * `@orquester/api/agent-chat`: that one is the *client-side* reader, which
  * additionally folds `dynamic_tool_call` into `command` so older rows
- * classify. At ingestion T3 keeps `dynamic_tool_call` unmapped, and the spec's
- * rewrite list does too.
+ * classify. At ingestion T3 keeps `dynamic_tool_call` unmapped, and
+ * so does this table.
  *
  * *T3: `ProviderRuntimeIngestion.ts:400-419` vs
  * `packages/client-runtime/src/pendingRequests.ts:48-65`.*

@@ -1325,7 +1325,7 @@ fn mmr(ranked: Vec<Ranked>, vector_of: impl Fn(&str) -> Option<Rc<[f32]>>) -> Ve
     out
 }
 
-/// The spec's match bands. s = best-chunk cosine (meaning) or cosine to the example target (similar), `None` without embeddings; c = share of the query's
+/// The match bands. s = best-chunk cosine (meaning) or cosine to the example target (similar), `None` without embeddings; c = share of the query's
 /// distinct tokens in the entry.
 fn match_band(s: Option<f64>, c: f64, via: &[KnowledgeMatchSignal], thresholds: Option<KnowledgeVectorThresholds>) -> KnowledgeMatchBand {
     let close = |bar: fn(&KnowledgeVectorThresholds) -> f64| s.zip(thresholds).is_some_and(|(s, thresholds)| s >= bar(&thresholds));

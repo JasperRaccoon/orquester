@@ -2,8 +2,8 @@
  * Codex adapter — collab-child notification routing.
  *
  * No capture spawns a child, so these drive the normaliser directly with
- * synthetic child frames. The property under test is the one the spec's "Trap"
- * states: a child must never touch the parent's turn, usage baseline or thread
+ * synthetic child frames. The property under test: a
+ * child must never touch the parent's turn, usage baseline or thread
  * state, and an UNKNOWN child method is passed to the parent rather than
  * dropped ("two shipped bugs came from a catch-all").
  */

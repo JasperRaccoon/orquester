@@ -430,7 +430,7 @@ fn child_run_id_for(parent_run_id: &str, node_id: &str, attempt: i64) -> String 
     format!("{}-{}-{}-{}-{}", part(0, 8), part(8, 12), part(12, 16), part(16, 20), part(20, 32))
 }
 
-/// `report_step_result` from any chat that is not a reporting step's, in the spec's words.
+/// `report_step_result` from any chat that is not a reporting step's.
 const NOT_A_REPORTING_STEP: &str = "This chat is not a workflow step that reports a result.";
 
 /// False for failures a retry cannot fix: every account of the chain is burnt, a hard limit was hit, a loop edge reached its limit (a retry would

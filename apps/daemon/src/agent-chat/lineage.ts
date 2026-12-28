@@ -611,7 +611,7 @@ export class LineageService {
           commandId,
           input: entry.input,
           interactionMode,
-          // The marker that Orquester delivered it (T6-M3): a merge's own chip, else the one the
+          // The marker that Orquester delivered it: a merge's own chip, else the one the
           // entry carries (the thread-message or reply chip).
           context: entry.context ?? [mergeBackContext(entry.mergeId)],
           ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),

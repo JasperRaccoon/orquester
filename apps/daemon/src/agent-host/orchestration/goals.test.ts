@@ -164,7 +164,7 @@ const file: AttachmentRef = { type: "file", id: "att-1", name: "notes.txt", size
 
 describe("Codex's /goal is a host command", () => {
   it("never answers a pending message-mode question: the /goal passes the card, which stays pending", async () => {
-    // Merge ruling (2026-09-27): only text the provider receives can answer an
+    // Only text the provider receives can answer an
     // async question; a host-run `/goal` reaches no provider turn, so the card
     // it was let past stays open for a later message.
     const host = codexHost();
@@ -1547,10 +1547,10 @@ describe("the boot resume", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Final fix wave
+// Regressions
 // ---------------------------------------------------------------------------
 
-describe("final fix wave — `continuing`, the switch, Stop at a boundary, the model, /compact", () => {
+describe("`continuing`, the switch, Stop at a boundary, the model, /compact", () => {
   /** A Codex thread between two goal turns: live session, cursor, active goal. */
   async function liveGoal(
     goalCommand?: (threadId: string, command: HostGoalCommand) => Promise<GoalCommandResult>

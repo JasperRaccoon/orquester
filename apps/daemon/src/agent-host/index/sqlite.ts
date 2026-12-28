@@ -10,12 +10,12 @@
  * and the index runs unavailable (history 503, search `indexed: false`) rather
  * than failing anything else.
  *
- * The file is a cache (invariant 1): whatever is wrong with it — another
+ * The file is a cache: whatever is wrong with it — another
  * schema version, a failed `quick_check`, not a database at all — is fixed by
  * deleting it (plus `-wal`/`-shm`) and starting empty; the boot catch-up then
  * re-derives every thread from its log. It holds the full text of every
- * conversation, so it is created 0600 and chmodded 0600 on every open
- * (invariant 8). SQLite gives the `-wal`/`-shm` siblings the main file's mode.
+ * conversation, so it is created 0600 and chmodded 0600 on every open.
+ * SQLite gives the `-wal`/`-shm` siblings the main file's mode.
  */
 
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";

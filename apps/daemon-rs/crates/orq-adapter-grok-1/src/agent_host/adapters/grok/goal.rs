@@ -57,7 +57,7 @@ fn event_change(event: &str) -> Option<AgentGoalChange> {
     }
 }
 
-/// The change a status move names when no new event does. The spec's event list has none for `blocked` or `failed`, and a status
+/// The change a status move names when no new event does. The event list has none for `blocked` or `failed`, and a status
 /// change is never a hidden `progress` row.
 fn status_change(to: AgentGoalStatus) -> AgentGoalChange {
     match to {
@@ -404,7 +404,7 @@ impl GrokGoalTracker {
             Some(verdict) if fresh_verdict => Some(StandingCheck { event: event_key.clone(), verdict: verdict.clone(), text: verification_check(frame) }),
             _ => standing.filter(|check| check.event == event_key && Some(&check.verdict) == verdict_key.as_ref()),
         };
-        // The ruling on check rows: the verdict's own text while it stands, the worker's `last_event_detail` otherwise (progress,
+        // Check rows: the verdict's own text while it stands, the worker's `last_event_detail` otherwise (progress,
         // blocked, …).
         let last_check = check
             .as_ref()

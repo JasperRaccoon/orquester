@@ -684,7 +684,7 @@ fn a_stored_goal_that_is_neither_null_nor_a_valid_thread_goal_rejects_the_snapsh
     }
 }
 
-/// a user message's own interaction mode is folded and survives the snapshot (T6-M2)
+/// a user message's own interaction mode is folded and survives the snapshot
 #[test]
 fn a_user_message_s_own_interaction_mode_is_folded_and_survives_the_snapshot_t6_m2() {
     reset();

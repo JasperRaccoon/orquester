@@ -1,5 +1,5 @@
 /**
- * Fix-wave regressions for the provider-snapshot cache (and the
+ * Regressions of the provider-snapshot cache (and the
  * `auth.status {error}` toast the arbitration routes here).
  */
 

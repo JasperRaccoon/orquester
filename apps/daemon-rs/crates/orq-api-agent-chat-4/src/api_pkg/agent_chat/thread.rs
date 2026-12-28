@@ -909,7 +909,7 @@ pub struct Turn {
     pub assistant_message_id: Option<String>,
     /// The user message that opened this turn, when the host had one. Absent on a turn the host never saw a command for (a
     /// compaction, a continuation after a restart, a provider-initiated turn) and on a replayed turn whose prompt could not
-    /// be identified. "Rewind to here"maps a user message to its turn through this and the turn's ORDER, never
+    /// be identified. "Rewind to here" maps a user message to its turn through this and the turn's ORDER, never
     /// through the checkpoint list, which a non-git project, a failed capture or a resumed history leaves sparse.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub user_message_id: Option<String>,

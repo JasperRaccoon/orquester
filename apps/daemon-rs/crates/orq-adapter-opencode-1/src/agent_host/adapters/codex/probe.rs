@@ -331,7 +331,7 @@ pub fn skills_from_list(response: &CodexProtocol::v2::SkillsListResponse, cwd: O
         .collect()
 }
 
-/// Codex's scopes are `user|repo|system|admin`; the are `user|project|plugin|bundled`.
+/// Codex's scopes are `user|repo|system|admin`; ours are `user|project|plugin|bundled`.
 fn map_skill_scope(scope: &CodexProtocol::v2::SkillScope) -> SkillScope {
     use CodexProtocol::v2::SkillScope as Codex;
     match scope {

@@ -403,7 +403,7 @@ impl Core {
             attachments: Some(attachments.clone()).filter(|attachments| !attachments.is_empty()),
             context,
             // A steer carries its own mode: every adapter applies it to the running turn (Claude/Grok switch the live session, Codex and OpenCode send it
-            // with the steered prompt), so a default turn steered into plan now plans: `current_interaction_mode` reads it off this message (T6-M2). A new
+            // with the steered prompt), so a default turn steered into plan now plans: `current_interaction_mode` reads it off this message. A new
             // turn's mode is on its `turn-start-requested` instead. A subagent's answer steers nothing, so it carries none.
             interaction_mode: (session.active_turn_id.is_some() && !feedback_only).then_some(interaction_mode),
             ..ThreadMessageSentPayload::new(message_id.clone(), ThreadMessageRole::User, input.clone())

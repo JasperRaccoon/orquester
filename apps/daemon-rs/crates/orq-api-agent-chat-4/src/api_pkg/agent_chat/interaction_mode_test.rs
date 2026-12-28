@@ -30,7 +30,7 @@ fn the_running_turns_mode_else_the_latest() {
     );
 }
 
-/// a steer that switched the running turn's mode is the latest word (T6-M2)
+/// a steer that switched the running turn's mode is the latest word
 #[test]
 fn a_steer_that_switched_the_running_turns_mode_is_the_latest_word() {
     let turns = [turn("t1", Running, Some(Default))];

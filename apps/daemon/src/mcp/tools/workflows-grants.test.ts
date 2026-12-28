@@ -1,5 +1,5 @@
 /**
- * The `workflows` chat grant end to end (rulings): the REAL catalog tools,
+ * The `workflows` chat grant end to end: the REAL catalog tools,
  * the executor and the REAL approval port, registry and `agent-tools.json`
  * store (`connectExecutor`, as `index.ts` wires them), over a fake
  * workflow backend. A person answers each card on the registry.

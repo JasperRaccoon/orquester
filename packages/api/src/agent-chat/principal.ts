@@ -1,6 +1,6 @@
 /**
- * Who is acting on a daemon route (coordinator rulings on the agent
- * principal, rounds 1 and 2).
+ * Who is acting on a
+ * daemon route.
  *
  * Several routes behave differently when the caller is an in-chat AGENT acting through an
  * Orquester tool, or an EXTERNAL MCP client: what an agent creates is stamped `agentCreated` /

@@ -806,12 +806,12 @@ export class GrokSession {
   /**
    * `session/load`, never `session/resume`.
    *
-   * The spec says `resume` is "gated on an agent capability Grok does not
-   * declare"; 1.0.34 **does** declare `sessionCapabilities.resume`, so the
+   * `resume` needs an agent capability Grok was thought not to declare; 1.0.34
+   * **does** declare `sessionCapabilities.resume`, so the
    * capability check no longer distinguishes the two and the choice has to be
    * explicit. `load` is the documented path and it works — it answered in
-   * 266 ms after five replayed notifications, so the spec's 2 s replay-idle
-   * race and its synthetic response are no longer the design centre. The
+   * 266 ms after five replayed notifications, so no 2 s replay-idle race with a synthetic response
+   * is needed. The
    * overall 90 s cap stays.
    */
   private async loadSession(sessionId: string): Promise<LoadSessionResponse> {

@@ -660,7 +660,7 @@ test("a stored goal that is neither null nor a valid ThreadGoal rejects the snap
   }
 });
 
-test("a user message's own interaction mode is folded and survives the snapshot (T6-M2)", () => {
+test("a user message's own interaction mode is folded and survives the snapshot", () => {
   const state = foldThread([
     created(),
     ev("thread.message-sent", { messageId: "u1", role: "user", text: "plan this", streaming: false, turnId: "t1", interactionMode: "plan" })

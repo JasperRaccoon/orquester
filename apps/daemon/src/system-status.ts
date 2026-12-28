@@ -102,7 +102,7 @@ export interface SystemStatusOptions {
    * panes — today the agent host. It runs in the `orqsvc-agent-host`
    * service session, which `panePids()` deliberately excludes, so
    * without this neither it nor any provider child it spawned descends
-   * from a root and the spec's "provider children remain legal kill
+   * from a root and "provider children remain legal kill
    * targets" would be false on every tmux host. The host pid itself
    * stays in `protectedPids`; only its descendants become reachable.
    */

@@ -502,7 +502,7 @@ async fn assert_rollback_supported_refuses_without_rewind() {
     }
 }
 
-// Fix-wave regressions
+// Regressions
 
 /// a turn whose baseline is missing diffs against HEAD, not 404
 #[rt::test]
@@ -521,7 +521,7 @@ async fn r5_10_a_missing_baseline_diffs_against_head() {
     assert!(diff.contains("tracked.txt"), "the HEAD fallback produced a real patch");
     assert!(rt::re!(r"^\+second line$", "m").test(&diff));
 
-    // A turn ABOVE the highest checkpoint is still a 404: that is the one case the spec reserves it for.
+    // A turn ABOVE the highest checkpoint is still a 404: that is the one case it is for.
     let error = service.read_turn_diff(diff_of(&repo.dir, 1, 2)).await.unwrap_err();
     assert_eq!(error.downcast_ref::<CheckpointTurnRangeError>(), Some(&CheckpointTurnRangeError::new(2, 1)));
 }

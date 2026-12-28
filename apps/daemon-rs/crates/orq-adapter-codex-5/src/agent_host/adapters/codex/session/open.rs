@@ -252,8 +252,8 @@ impl CodexSession {
                 return Err(error);
             }
             // A resume that fails falls back to a FRESH thread rather than failing the session. T3 decides this with an English-substring
-            // matcher over the error message; that matcher was never exercised on this CLI (fixtures README observation 17) and the brief forbids
-            // copying it, so the fallback is unconditional and the user is told. `runtime.error`, NOT a warning: a warning renders tone `info` and
+            // matcher over the error message; that matcher was never exercised on this CLI (fixtures README observation 17) and is not copied, so
+            // the fallback is unconditional and the user is told. `runtime.error`, NOT a warning: a warning renders tone `info` and
             // this row got buried among the host's bubblewrap notices while the user believed they had reopened their conversation.
             // Losing the conversation is the loudest thing this adapter can say short of refusing, and refusing is the host's call, since the usual
             // cause is another LIVE session still holding that provider thread.

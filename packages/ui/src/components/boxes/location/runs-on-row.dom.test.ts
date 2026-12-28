@@ -1,5 +1,5 @@
 /**
- * The New project dialog's "Runs on"row: shown
+ * The New project dialog's "Runs on" row: shown
  * only while the plugin is on, a box choice loads its offers, and every tab
  * submits its usual request plus the box `location` through the server-side
  * create — the typed `git clone` path included.

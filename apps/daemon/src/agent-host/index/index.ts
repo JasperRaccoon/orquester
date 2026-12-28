@@ -5,8 +5,8 @@
  * One host-wide SQLite file of rows DERIVED from the per-thread logs: turn
  * boundaries with the byte range each turn owns, activity positions, markers
  * and full text. It serves paged history and cross-thread search. It is a
- * cache (invariant 1): deleted and rebuilt on any doubt, written strictly
- * after the log (invariant 4), and never on the readiness path (invariant 2).
+ * cache: deleted and rebuilt on any doubt, written strictly
+ * after the log, and never on the readiness path.
  *
  * - `sqlite.ts` — driver resolution (once, at load) and the file lifecycle;
  * - `schema.ts` — the tables;

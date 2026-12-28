@@ -13,7 +13,7 @@
 // field a newer build added survives this build's rewrite; a collection this build cannot read (a
 // hand edit, a newer shape, a repeated id) is kept VERBATIM in `rejected` and written back
 // unchanged; the outer shape THROWS, so the daemon moves the file aside rather than writing an
-// empty store over it. A bare array (the spec's first sketch of the file) is read as version 1.
+// empty store over it. A bare array (the first form of the file) is read as version 1.
 //
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
@@ -129,7 +129,7 @@ const nullableText = z
   .transform((value) => (typeof value === "string" && value.length > 0 ? value : null));
 
 /**
- * `savedFrom`: the object the contract describes, or a bare session id (the spec's sketch). Its
+ * `savedFrom`: the object the contract describes, or a bare session id (an early form). Its
  * unknown keys pass through, and `by` is any non-empty string: a value this build does not know (a
  * newer build's) still reads — the daemon shows a fallback and writes the stored value back.
  */

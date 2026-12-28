@@ -5,7 +5,7 @@
 //!
 //! - `POST https://chatgpt.com/backend-api/codex/images/generations` without reference images, `…/images/edits` with 1–5
 //!   (`images: [{image_url: "data:…;base64,…"}]`).
-//! - Body: `{prompt, model: "gpt-image-2", background, quality: "auto", size: "auto"}`. The spike found `size` and `quality` are not honored, so they are
+//! - Body: `{prompt, model: "gpt-image-2", background, quality: "auto", size: "auto"}`. Tests found `size` and `quality` are not honored, so they are
 //!   always `auto` (as Codex sends them).
 //! - Answer: `{data: [{b64_json, generation_id}], background, output_format, quality, size, usage}`.
 //!
@@ -53,7 +53,7 @@ pub struct ImageRequestInput {
 #[derive(Clone, PartialEq, Eq)]
 pub struct UpstreamCredentials {
     pub access_token: String,
-    /// The ChatGPT workspace (`ChatGPT-Account-Id`); the spike found it optional for a one-workspace login.
+    /// The ChatGPT workspace (`ChatGPT-Account-Id`); tests found it optional for a one-workspace login.
     pub chatgpt_account_id: Option<String>,
 }
 

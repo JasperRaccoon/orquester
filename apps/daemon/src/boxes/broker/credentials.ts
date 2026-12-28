@@ -44,7 +44,7 @@ function nonEmptyString(value: unknown): string | null {
  * - Claude: `claudeAiOauth.accessToken` and `expiresAt`; `extra` carries `subscriptionType`,
  *   `rateLimitTier` and `scopes` (space-separated). They are not secrets: with them the box can
  *   write a `.credentials.json` holding no refresh token that still selects the subscription's
- *   default model (the spike found a bare `CLAUDE_CODE_OAUTH_TOKEN` falls back to Sonnet).
+ *   default model (tests found a bare `CLAUDE_CODE_OAUTH_TOKEN` falls back to Sonnet).
  * - Codex: `tokens.access_token`, its JWT `exp`; `extra.chatgptAccountId` from `tokens.account_id`
  *   (else the token's `chatgpt_account_id` claim). `app-server`'s `chatgptAuthTokens` login needs
  *   nothing else — no id token.

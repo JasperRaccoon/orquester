@@ -260,11 +260,11 @@ export interface ChatComposerExtraProps {
 /**
  * The composer.
  *
- * **A `<textarea>`, not a rich-text editor** (and the spec's "differs"
- * note): T3's Tiptap document buys inline atom chips and costs three cursor
+ * **A `<textarea>`, not a rich-text editor**:
+ * T3's Tiptap document buys inline atom chips and costs three cursor
  * coordinate spaces. A textarea plus a token overlay buys `@` and `/` for a
- * fraction of that, at the cost of chips being plain text — which is exactly
- * the trade the spec takes.
+ * fraction of that, at the cost of chips being plain text — which
+ * is exactly the trade taken here.
  *
  * It is an overlay pinned to the bottom of the timeline and **it publishes its
  * measured height**, so the list uses it as a bottom content inset

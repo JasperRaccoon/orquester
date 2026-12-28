@@ -264,7 +264,7 @@ export interface ApprovalPort {
    * the user chose on it was recorded (after the post-card re-gate): add the workflow's id to the chat's `workflows`
    * grant named by `grantId` — the approved outcome's `grantId` (the grant the approval created with
    * `grant: "chat"`, or the one the card said the create would join). Called ONLY with that id:
-   * approving once never widens a standing grant (ruling). A no-op when `grantId` is not that chat's
+   * approving once never widens a standing grant. A no-op when `grantId` is not that chat's
    * `workflows` chat grant in `callerProjectPath`, or when the caller is no longer `full-access`.
    */
   recordWorkflowInGrant(input: { threadId: string; callerProjectPath: string; workflowId: string; grantId: string }): Promise<void>;

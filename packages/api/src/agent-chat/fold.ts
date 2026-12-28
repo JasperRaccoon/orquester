@@ -1488,7 +1488,7 @@ function reduceMessageSent(
 }
 
 /**
- * The turn's `assistantMessageId` is what "rewind to here"and the
+ * The turn's `assistantMessageId` is what "rewind to here" and the
  * diff card anchor on. First assistant message of the turn wins; a
  * checkpoint may overwrite it with the provider's own answer.
  */

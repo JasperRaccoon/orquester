@@ -329,7 +329,7 @@ test("large attachment batches fit up to the per-message limit", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix wave
+// Regressions
 // ---------------------------------------------------------------------------
 
 /**
@@ -428,7 +428,7 @@ test("goals: a chip action is refused for exactly what refuses the composer's ow
 // More cases
 // ---------------------------------------------------------------------------
 
-test("fix round 1 (7): a typed host /goal is never queued — the host applies it at once", () => {
+test("a typed host /goal is never queued — the host applies it at once", () => {
   for (const followUpBehavior of ["queue", "steer"] as const) {
     for (const intent of ["foreground", "alternate"] as const) {
       assert.equal(
@@ -455,7 +455,7 @@ test("fix round 1 (7): a typed host /goal is never queued — the host applies i
 });
 
 // ---------------------------------------------------------------------------
-// Final fix wave
+// Regressions
 // ---------------------------------------------------------------------------
 
 test("final wave (4): an open card never holds back a goal command the HOST applies", () => {
@@ -727,7 +727,7 @@ test("a send that went out, a refusal and a failed Implement all leave the draft
     }),
     null
   );
-  // Wave D1: Implement's prompt is the composer's, and it never carries a chip.
+  // Implement's prompt is the composer's, and it never carries a chip.
   assert.equal(draftAfterSend({ outcome: failedWith(null), sent: [], draft: typedSince }), null);
 });
 

@@ -1269,7 +1269,7 @@ async function untrackedDiff(cwd: string, file: string, fs: UntrackedFs = HOST_U
  * True when a diff is git's "binary" placeholder rather than text hunks. Both
  * markers are matched as WHOLE LINES — an unanchored substring check
  * false-positives whenever the diffed file's own text contains the phrase
- * (e.g. this source file, or the design spec that documents this very check).
+ * (e.g. this source file).
  */
 function isBinaryDiff(diff: string): boolean {
   return /^Binary files .* differ$/m.test(diff) || /^GIT binary patch$/m.test(diff);

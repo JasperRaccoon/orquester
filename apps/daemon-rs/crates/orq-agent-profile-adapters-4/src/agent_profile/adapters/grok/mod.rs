@@ -14,7 +14,7 @@
 //! | marketplace | `[[marketplace.sources]]` | `extraKnownMarketplaces` in `settings.json` (read-only) | none |
 //! | hook | handlers in `hooks/*.json`; new ones in `hooks/profile.json` | none | stash (Grok has no per-hook off in its files) |
 //!
-//! Deliberate deviations from the spec's "through `grok …`", each observed against the real CLI on a temp `GROK_HOME`:
+//! Deliberately not done through `grok …`, each observed against the real CLI on a temp `GROK_HOME`:
 //! - MCP create/edit/delete and every on/off write `config.toml` through `toml_patch.rs`, never `grok mcp add|remove|enable|disable`:
 //!   `grok mcp add` takes env values and headers on argv (credentials must stay out of process arguments), and every `grok` config write
 //!   rewrites the whole file, dropping its comments. Plugin on/off is the same `[plugins]` list edit `grok plugin enable|disable` makes,

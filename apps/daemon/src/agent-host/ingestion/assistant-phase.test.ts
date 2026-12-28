@@ -368,7 +368,7 @@ describe("(c) Codex live items carry the phase in detail AND data.phase: unchang
         assert.ok(phases.has(itemId), `${name}: ${bubble.id} is not a recorded agentMessage`);
         const expected = phases.get(itemId) === "commentary" ? "commentary" : "answer";
         assert.equal(bubble.messageKind, expected, `${name} ${bubble.id}`);
-        // …and never becomes its text — nor does another item's (D4). A
+        // …and never becomes its text — nor does another item's. A
         // completed item reads exactly what its `item/completed` recorded; the
         // one item the corpus abandons (05) reads exactly the deltas it
         // streamed before its re-sample opened a bubble of its own.
@@ -386,15 +386,15 @@ describe("(c) Codex live items carry the phase in detail AND data.phase: unchang
         }
       }
     }
-    // The corpus really exercises both phases. 14 commentary bubbles where D3
-    // counted 13: 05's abandoned agentMessage (…0bfd06c10b98) and its re-sample
+    // The corpus really exercises both phases. 14 commentary bubbles where an earlier count had 13:
+    // 05's abandoned agentMessage (…0bfd06c10b98) and its re-sample
     // (…2840b954d7ce) are two bubbles now — the re-sample used to be glued onto
     // the abandoned one and was never counted on its own.
   });
 });
 
 // ---------------------------------------------------------------------------
-// (D4) An abandoned assistant message is closed before the next one starts
+// An abandoned assistant message is closed before the next one starts
 // ---------------------------------------------------------------------------
 
 /** An `agentMessage` phase exactly as Codex's live normaliser reports it: in `detail` AND in `data.phase`. */
@@ -414,7 +414,7 @@ function messageRows(
   );
 }
 
-describe("(D4) a live assistant item.started closes the abandoned message of its turn and owner", () => {
+describe("a live assistant item.started closes the abandoned message of its turn and owner", () => {
   it("(a) abandoned commentary, then the final answer: two messages, and lastReply reads the answer alone", async () => {
     const at = { threadId: "codex-thread", turnId: "turn-1" };
     const fragment = "I'll keep the plan self-contained and mark the one repo-derived";
@@ -558,10 +558,10 @@ describe("(D4) a live assistant item.started closes the abandoned message of its
 });
 
 // ---------------------------------------------------------------------------
-// (D4) The completion drops a phase-marker `detail`, never `data.text`
+// The completion drops a phase-marker `detail`, never `data.text`
 // ---------------------------------------------------------------------------
 
-describe("(D4) a phase-marker detail is dropped from the completion, never data.text", () => {
+describe("a phase-marker detail is dropped from the completion, never data.text", () => {
   it("data.text stands in for deltas that never arrived, even beside a marker detail", async () => {
     // Codex does not forward `item.text` today; the day it does, it rides
     // `data.text` next to the marker, and the marker must not take it along.

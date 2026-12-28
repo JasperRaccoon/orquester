@@ -859,7 +859,7 @@ export class CodexSession {
   }
 
   /**
-   * Stop. Order matters and is the spec's, not the server's: settle
+   * Stop. Order matters and is ours, not the server's: settle
    * approvals, settle user inputs, interrupt every live child, then the
    * parent's `turn/interrupt`.
    *
@@ -1256,7 +1256,7 @@ export class CodexSession {
         }
         case "edit":
           // `set {objective}` with no goal would CREATE one, active — not what
-          // an edit asked for (ruling 1).
+          // an edit asked for.
           if ((await this.readGoal(peer, threadId, budget)) === null) {
             return { summary: NO_GOAL_TO_EDIT_SUMMARY };
           }
@@ -1941,8 +1941,8 @@ export class CodexSession {
         // A resume that fails falls back to a FRESH thread rather than failing
         // the session. T3 decides this with an English-substring
         // matcher over the error message; that matcher was never exercised on
-        // this CLI (fixtures README observation 17) and the brief forbids
-        // copying it, so the fallback is unconditional and the user is told.
+        // this CLI (fixtures README observation 17) and is not copied, so
+        // the fallback is unconditional and the user is told.
         // `runtime.error`, NOT a warning: a warning renders tone `info` and
         // this row got buried among the host's bubblewrap notices while the
         // user believed they had reopened their conversation.
@@ -2994,7 +2994,7 @@ export class CodexSession {
    * — a 60-minute window, and an interrupt that pauses the goal. This one's
    * interrupt pauses nothing, so firing it would only make Codex continue the
    * goal in a new turn: it stands down entirely, and takes the turn back the
-   * moment the goal is no longer active (ruling 2).
+   * moment the goal is no longer active.
    */
   private goalOwnsLiveness(): boolean {
     return this.goals.current?.status === "active";

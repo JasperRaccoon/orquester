@@ -89,7 +89,7 @@ impl AgentToolsApprovalPort {
 impl ApprovalPortDeps {
     fn open(&self, card: ApprovalRequest, signal: AbortSignal, traits: CallerTraits) -> LocalBoxFuture<'static, Result<ApprovalOutcome>> {
         let grant_options = self.allowed_grant_options(&card, &traits);
-        // A create in a chat that holds a `workflows` grant: the new workflow joins it (ruling), and the card says so. Re-decided with the
+        // A create in a chat that holds a `workflows` grant: the new workflow joins it, and the card says so. Re-decided with the
         // caller's traits when the answer arrives.
         let joinable = self.joinable_workflow_grant(&card, &grant_options);
         let notice = joinable.then(|| ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Caution, text: WORKFLOW_GRANT_NOTICE.into() });
@@ -238,7 +238,7 @@ impl ApprovalPortDeps {
     /// What the answer names, and the grant it chose.
     fn commit(&self, card: &ApprovalRequest, answer: &ToolApprovalAnswer, join_grant_id: Option<String>) -> (ToolApprovalCommit, Option<PlannedGrant>) {
         let Some(scope) = answer.grant else {
-            // Ruling: approving ONCE never widens a standing grant. Only a create the card said would join (decided at answer time) returns the
+            // Approving ONCE never widens a standing grant. Only a create the card said would join (decided at answer time) returns the
             // grant; the executor adds the new id after the create ran (`record_workflow_in_grant`). A plain approval of a run/update/delete joins
             // nothing.
             let grant_scope = join_grant_id.is_some().then_some(GrantScope::Chat);
@@ -291,7 +291,7 @@ impl ApprovalPort for AgentToolsApprovalPort {
     }
 
     /// Adds the created workflow's id to the chat's `workflows` grant named by `grant_id`: the one the approval created (`grant: "chat"`) or the
-    /// one the card said the create would join. Without `grant_id` nothing joins (ruling: approving once never widens a grant).
+    /// one the card said the create would join. Without `grant_id` nothing joins (approving once never widens a grant).
     async fn record_workflow_in_grant(&self, input: WorkflowInGrant) -> Result<()> {
         if input.grant_id.is_empty() || (self.deps.workflow_owned)(&input.thread_id) {
             return Ok(());

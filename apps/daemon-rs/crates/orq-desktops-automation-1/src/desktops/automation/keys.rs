@@ -32,7 +32,7 @@ pub mod keysym {
     pub const SUPER_R: u32 = 0xffec;
 }
 
-/// The spec's friendly names (matched case-insensitively).
+/// The friendly names (matched case-insensitively).
 const NAMED_KEYS: &[(&str, u32)] = &[
     ("enter", 0xff0d), ("return", 0xff0d), ("esc", 0xff1b), ("escape", 0xff1b), ("tab", 0xff09), ("space", 0x20), ("backspace", 0xff08),
     ("delete", 0xffff), ("del", 0xffff), ("insert", 0xff63), ("home", 0xff50), ("end", 0xff57), ("pageup", 0xff55), ("page_up", 0xff55),

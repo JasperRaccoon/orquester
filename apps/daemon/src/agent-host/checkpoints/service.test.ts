@@ -558,7 +558,7 @@ test("assertRollbackSupported refuses adapters without conversation rewind", () 
 });
 
 // ---------------------------------------------------------------------------
-// Fix-wave regressions
+// Regressions
 // ---------------------------------------------------------------------------
 
 test("a turn whose baseline is missing diffs against HEAD, not 404", async (t) => {
@@ -589,8 +589,8 @@ test("a turn whose baseline is missing diffs against HEAD, not 404", async (t) =
   assert.match(diff, /tracked\.txt/, "the HEAD fallback produced a real patch");
   assert.match(diff, /^\+second line$/m);
 
-  // A turn ABOVE the highest checkpoint is still a 404 — that is the one case
-  // the spec reserves it for.
+  // A turn ABOVE the highest checkpoint is still a 404 — that is
+  // the one case it is for.
   await assert.rejects(
     service.readTurnDiff({ threadId: THREAD, cwd: repo.dir, fromTurnCount: 1, toTurnCount: 2 }),
     (error: unknown) => {

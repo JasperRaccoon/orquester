@@ -52,7 +52,7 @@ export function repairsReEmittedAssistantCopies(adapter: AgentAdapterId | string
  * purpose: a message a dead host left flagged `streaming` reads as settled to
  * every other reader, but here it only makes the repair skip it — the rule
  * can then fail to drop a copy, never drop a message that might still be
- * live (merge ruling, 2026-09-27).
+ * live.
  */
 export function reEmittedAssistantCopies(items: readonly ThreadItem[], ownerAgentId?: string): Set<string> {
   const firstFinished = new Map<string, ThreadMessageItem>();

@@ -3,7 +3,7 @@
 //! Knowledge Graph plugin: an update's preview: what a newer graph file changes in a copy and what
 //! was changed in the copy, per choice, and the plan the update applies (`update_plan.rs`).
 //!
-//! Every entry id falls in one row of the spec's table: in the file only (new in the file, or with a baseline that has it, deleted here), in
+//! Every entry id falls in one row of this table: in the file only (new in the file, or with a baseline that has it, deleted here), in
 //! both (changed in the file, here, or both, by fingerprint against the baseline; `Unknown` without one), in the copy only (removed in the
 //! file when the baseline has it, else the copy's own). Lists carry at most `KNOWLEDGE_GRAPH_UPDATE_LIST_MAX` items by title; body diffs are
 //! computed for the listed items only.

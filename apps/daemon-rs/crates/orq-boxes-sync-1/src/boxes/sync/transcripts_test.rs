@@ -672,7 +672,7 @@ async fn box_temp_files_skipped() {
     assert_eq!(fs::readdir(&join(&[&f.host_dir(), "s1", "tool-results"])).unwrap(), ["r1.txt"]);
 }
 
-/// C9: a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead
+/// a resume never overwrites a box transcript that is ahead of the host; the tail comes back instead
 #[rt::test]
 async fn resume_keeps_box_ahead() {
     let f = fixture();
@@ -704,7 +704,7 @@ async fn resume_keeps_box_ahead() {
     assert!(f.warned("diverged"), "{:?}", f.warnings.0);
 }
 
-/// C9: a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced
+/// a whole-file transcript the box changed since its last sync is kept; one it did not change is replaced
 #[rt::test]
 async fn resume_keeps_changed_whole_file() {
     let f = fixture();

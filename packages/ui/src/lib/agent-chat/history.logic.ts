@@ -92,8 +92,8 @@ import {
 import { AgentChatCommandError } from "./transport";
 
 /**
- * How many older pages a reveal may pull in before it gives up (the design's
- * "bounded at 25 pages" — 500 turns at the default page size).
+ * How many older pages a reveal may pull in before it gives up (25 pages:
+ * 500 turns at the default page size).
  */
 export const HISTORY_REVEAL_PAGE_CAP = 25;
 

@@ -384,7 +384,7 @@ async fn a_merge_keeps_a_planning_parent_in_plan_mode() {
     now.merge(json!({ "text": "Plain." })).await.unwrap();
     let body = now.world.last_body();
     assert_eq!(body["interactionMode"], "plan", "the parent's own mode, not default");
-    // Marked as Orquester's merge, never a header the user typed (T6-M3).
+    // Marked as Orquester's merge, never a header the user typed.
     assert_eq!(body["context"], json::to_value(&[merge_back_context(body["commandId"].as_str().unwrap())]));
     now.cleanup().await;
 

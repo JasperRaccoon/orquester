@@ -1,5 +1,5 @@
 /**
- * Concept families (quality round 5, `KnowledgeConceptDetail.family`). myKG splits one question
+ * Concept families (`KnowledgeConceptDetail.family`). myKG splits one question
  * across many concepts of one type, each one guide's answer: "Warm up the account for 48 hours
  * before posting" (jason), "Warm up each account for 3 days" (yanme), "3-5 days of warming up"
  * (Evgeniy), "Warm up the TikTok account for 5-7 days" (Ema). They are not duplicates (merges keep

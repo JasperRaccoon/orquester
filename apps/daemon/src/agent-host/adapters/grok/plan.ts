@@ -7,8 +7,8 @@
  * and the plan-markdown extractor) and
  * `apps/server/src/provider/Layers/GrokAdapter.ts:233-272` (the mode machine).
  *
- * **Reality correction** (fixtures observation 15): the spec and T3 both
- * *infer* plan mode from tool titles. CLI 1.0.34 **declares** it on every tool
+ * **Reality correction** (fixtures observation 15): T3 *infers* plan mode
+ * from tool titles. CLI 1.0.34 **declares** it on every tool
  * call:
  *
  * ```json

@@ -14,7 +14,7 @@
  * `thread/compacted` / `thread/archived` / repeat `thread/started` would
  * rewrite the parent's thread state.
  *
- * The spec's own warning is why the default is `"parent"` and not `"drop"`:
+ * A known trap is why the default is `"parent"` and not `"drop"`:
  *
  * > *Unknown child methods default to "pass to parent", not "drop" — two
  * > shipped bugs came from a catch-all.*

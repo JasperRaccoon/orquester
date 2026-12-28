@@ -166,7 +166,7 @@ const HEADER_PROJECT_MAX_CHARS = 120;
 
 /**
  * The title as the header quotes it: one line, `\\` and `"` escaped, then cut to
- * {@link QUOTED_TITLE_MAX_CHARS} — after escaping (T6-M1), so a title of quotes or backslashes
+ * {@link QUOTED_TITLE_MAX_CHARS} — after escaping, so a title of quotes or backslashes
  * can never make the header longer than {@link THREAD_MESSAGE_OVERHEAD_CHARS} allows — never
  * inside an escape or a surrogate pair.
  */
@@ -350,7 +350,7 @@ export function parseCausedBy(value: unknown): CausedBy | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Which messages Orquester authored (T6-M3)
+// Which messages Orquester authored
 // ---------------------------------------------------------------------------
 
 /**

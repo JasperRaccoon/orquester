@@ -80,7 +80,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Agent profiles are global: no project, no session (row). */
+/** Agent profiles are global: no project, no session. */
 const GLOBAL_SCOPE = (writes: boolean): ScopeClaim => ({ projects: [], sessions: [], reads: writes ? "none" : "metadata", writes, causesTurnIn: [] });
 
 // ---------------------------------------------------------------------------

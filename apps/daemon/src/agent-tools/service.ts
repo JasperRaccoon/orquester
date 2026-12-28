@@ -298,7 +298,7 @@ export class AgentToolsService {
   /**
    * Add `workflowId` to the chat's `workflows` grant `grantId` — only when `grantId` IS that
    * chat's `workflows` chat grant in that project. Returns the grant id, or null (a no-op): there is
-   * no fallback to "the chat's grant" (ruling: approving once never widens a standing grant).
+   * no fallback to "the chat's grant" (approving once never widens a standing grant).
    */
   recordWorkflowInGrant(input: { threadId: string; callerProjectPath: string; workflowId: string; grantId: string }): string | null {
     const grant = this.state.grants.find(

@@ -728,7 +728,7 @@ impl<'de> Deserialize<'de> for AdapterGoalSupport {
     }
 }
 
-/// Every [`GoalAction`], in the spec's order: what [`parse_goal_support`] keeps.
+/// Every [`GoalAction`]: what [`parse_goal_support`] keeps.
 pub const GOAL_ACTIONS: &[GoalAction] = GoalAction::ALL;
 
 /// `capabilities.goals` read field-wise (additive rule, from the reading side): `None` when it is absent

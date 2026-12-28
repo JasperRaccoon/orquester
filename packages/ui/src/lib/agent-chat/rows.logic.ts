@@ -411,7 +411,7 @@ export const EMPTY_TIMELINE_FOLD_KEYS: TimelineFoldKeys = { entries: [], keys: [
  * `entries`' fold keys, reusing `previous`'s when every one of them holds.
  * A key after a launch prompt is a string built per turn-bearing entry, so
  * deriving them on every streamed token cost a prompted agent's drill-in a
- * third of its time per token (content review Minor 1). The held keys are
+ * third of its time per token. The held keys are
  * kept exactly when each position keeps its key ({@link keepsFoldKeys}) —
  * what the streamed-text path produces, and nothing a real change does.
  */

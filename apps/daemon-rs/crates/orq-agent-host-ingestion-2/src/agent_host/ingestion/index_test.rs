@@ -815,7 +815,7 @@ async fn emits_no_placeholder_when_the_host_declines_or_no_hook_is_wired() {
     }
 }
 
-// fix-wave regressions
+// regressions
 
 /// "the placeholder checkpoint never synthesises an assistantMessageId"
 #[rt::test(paused)]

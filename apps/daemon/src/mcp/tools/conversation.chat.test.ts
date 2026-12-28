@@ -891,7 +891,7 @@ test("a failed wait is worded by why: a message follows only for WAIT_CYCLE / HO
 });
 
 // ---------------------------------------------------------------------------
-// A chat that would give a box an account it does not use yet (G3)
+// A chat that would give a box an account it does not use yet
 // ---------------------------------------------------------------------------
 
 /** OWN is a project box; a chat on it has token.get for what a session there uses, as `boxUsesAccount` says. */

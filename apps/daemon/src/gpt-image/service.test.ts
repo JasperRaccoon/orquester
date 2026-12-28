@@ -1,6 +1,6 @@
 /**
  * The GPT Image service through its one operation and its settings: account choice, the login
- * path, upstream answers (the spike's redacted fixtures, `./fixtures/README.md`), the request it
+ * path, upstream answers (the redacted fixtures, `./fixtures/README.md`), the request it
  * builds, and the settings routes. The network is a fake `fetch`; logins are a fake accounts port.
  */
 
@@ -205,7 +205,7 @@ test("a token near expiry is renewed through refreshNow only; nothing but the im
   for (const request of h.requests) assert.equal(JSON.stringify(request.body).includes("refresh"), false);
 });
 
-test("a refused token is renewed once; refused again, the account is flagged as needing sign-in (spike 401 fixture)", async () => {
+test("a refused token is renewed once; refused again, the account is flagged as needing sign-in (401 fixture)", async () => {
   const h = harness([{ id: "a" }]);
   await h.service.start();
   h.answer(() => respond(fixture("error-401-invalid-token.json")));

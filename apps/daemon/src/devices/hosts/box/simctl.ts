@@ -191,7 +191,7 @@ export function simDeviceSummary(hostId: string, device: SimDevice, profileOf: (
 
 /**
  * Whether a screenshot is the home screen rather than the boot logo. `bootstatus -b` returns while
- * the Apple logo still shows (spike: 31 s vs 37.7 s to the home screen). A PNG of the black logo
+ * the Apple logo still shows (measured: 31 s vs 37.7 s to the home screen). A PNG of the black logo
  * screen is tens of KB; the wallpaper and icons of a rendered home screen are well over a MB at the
  * simulators' native sizes. A frame above this size counts as real.
  */

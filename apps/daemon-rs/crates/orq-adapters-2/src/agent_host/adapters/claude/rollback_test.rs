@@ -415,7 +415,7 @@ fn rejects_a_cursor_of_a_different_thread() {
         turn_start_message_ids: &known(&["t1"]),
         ..Default::default()
     }));
-    // "one live session per thread, a resume cursor must never be advanced by two processes"is what this guard protects.
+    // "one live session per thread, a resume cursor must never be advanced by two processes" is what this guard protects.
     assert_eq!(read_claude_resume_cursor(Some(&cursor), Some("thread-2")), None);
     assert!(read_claude_resume_cursor(Some(&cursor), Some("thread-1")).is_some());
     // A cursor that names no thread is still usable: the minimal form may omit it.

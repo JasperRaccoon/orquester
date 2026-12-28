@@ -418,7 +418,7 @@ export function skillsFromList(response: CodexProtocol.v2.SkillsListResponse, cw
   return skills;
 }
 
-/** Codex's scopes are `user|repo|system|admin`; the are `user|project|plugin|bundled`. */
+/** Codex's scopes are `user|repo|system|admin`; ours are `user|project|plugin|bundled`. */
 function mapSkillScope(scope: CodexProtocol.v2.SkillScope): Skill["scope"] {
   switch (scope) {
     case "user":

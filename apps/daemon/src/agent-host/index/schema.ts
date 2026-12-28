@@ -3,7 +3,7 @@
  * schema.
  *
  * Every row here is DERIVED from the per-thread `events.ndjson` logs, which
- * stay the only authority (invariant 1). So there is no migration path at
+ * stay the only authority. So there is no migration path at
  * all: a file whose `meta.schema_version` is not {@link INDEX_SCHEMA_VERSION},
  * or that fails `PRAGMA quick_check`, is deleted and rebuilt from the logs
  * (`sqlite.ts`). Bump the version for ANY change to the statements below —
@@ -11,7 +11,7 @@
  * written by the old rule fits every statement, so only the version keeps
  * its rows from being trusted.
  *
- * Beyond the design's table list, four things are deliberate:
+ * Four things are deliberate:
  * - `threads.open_turn_id` names the started turn whose byte range still grows
  *   with every event, and `threads.revert_seq` the latest `thread.reverted`:
  *   a range that began before it is sealed, because a revert must never be

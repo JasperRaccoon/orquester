@@ -7,7 +7,7 @@
  * what the host's own fold and `/revert` count) plus the byte range each
  * started turn owns in `events.ndjson`. Everything a batch changes is written
  * in ONE transaction together with the thread's cursor, so the rows are
- * always exactly "the log up to `threads.last_seq`" (invariant 4).
+ * always exactly "the log up to `threads.last_seq`".
  *
  * **Byte ranges tile the log.** A started turn owns everything from its
  * opening prompt up to the first event of the next started turn; the latest
@@ -107,7 +107,7 @@ const MAX_OPEN_STREAMS = 256;
 const MAX_LATE_REFERENCE_BYTES = 2 * 1024 * 1024;
 /**
  * Threads whose turn fold stays in memory. The index grows with the log ON
- * DISK (invariant 3): a quiet thread beyond this is dropped, least recently
+ * DISK: a quiet thread beyond this is dropped, least recently
  * used first, and reloaded from its rows on its next batch. A thread with
  * something in flight that exists nowhere else — a message mid-stream, a
  * turn not started yet — is never dropped by count (`isQuiescent`).

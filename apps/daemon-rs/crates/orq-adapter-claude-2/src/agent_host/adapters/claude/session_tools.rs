@@ -42,7 +42,7 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// How long a live apply waits for the CLI's own `tools/list` after the notification(measured: 2.1.285 re-lists within ~70 ms). Past it
+/// How long a live apply waits for the CLI's own `tools/list` after the notification (measured: 2.1.285 re-lists within ~70 ms). Past it
 /// the apply answers truthfully that only a restart is certain (`next-idle`), and the host restarts the session at its next idle point.
 const CLAUDE_RELIST_TIMEOUT_MS: i64 = 5_000;
 

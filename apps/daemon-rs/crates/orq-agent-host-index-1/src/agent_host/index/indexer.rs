@@ -5,7 +5,7 @@
 //! Per thread it keeps a tiny TURN fold (`apply_turn_event`, the turn half of the shared fold, so turn rows and their ordinals can never
 //! disagree with what the host's own fold and `/revert` count) plus the byte range each started turn owns in `events.ndjson`. Everything a
 //! batch changes is written in ONE transaction together with the thread's cursor, so the rows are always exactly "the log up to
-//! `threads.last_seq`" (invariant 4).
+//! `threads.last_seq`".
 //!
 //! **Byte ranges tile the log.** A started turn owns everything from its opening prompt up to the first event of the next started turn; the
 //! latest one grows with every event. Two rules make that true on real logs:
@@ -75,7 +75,7 @@ const MAX_OPEN_STREAMS: usize = 256;
 /// How far past the NEXT turn's first byte a late event naming an earlier turn may still extend it. A turn-end capture lands within
 /// moments; a background task naming its launching turn for an hour must not turn that turn's page into a read of everything since.
 const MAX_LATE_REFERENCE_BYTES: i64 = 2 * 1024 * 1024;
-/// Threads whose turn fold stays in memory. The index grows with the log ON DISK (invariant 3): a quiet thread beyond this is dropped,
+/// Threads whose turn fold stays in memory. The index grows with the log ON DISK: a quiet thread beyond this is dropped,
 /// least recently used first, and reloaded from its rows on its next batch. A thread with something in flight that exists nowhere else (a
 /// message mid-stream, a turn not started yet) is never dropped by count (`is_quiescent`).
 const MAX_RESIDENT_THREADS: usize = 16;

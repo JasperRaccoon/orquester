@@ -1372,7 +1372,7 @@ async fn a_failed_wait_is_worded_by_why() {
 }
 
 // ---------------------------------------------------------------------------
-// A chat that would give a box an account it does not use yet (G3)
+// A chat that would give a box an account it does not use yet
 // ---------------------------------------------------------------------------
 
 /// The own project is a project box; a chat on it has token.get for what a session there uses, as `boxUsesAccount` says.

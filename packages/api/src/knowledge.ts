@@ -628,13 +628,13 @@ export interface KnowledgeConceptDetail {
    */
   entryIds?: string[];
   /**
-   * A neutral summary written from every visible entry behind the concept (quality round 4): what
+   * A neutral summary written from every visible entry behind the concept: what
    * the concept is, and each entry's own position on it, attributed. Absent from an older daemon,
    * for a concept with one entry, or before it is written.
    */
   summary?: KnowledgeConceptSummary;
   /**
-   * The concept family this concept belongs to (quality round 5): concepts of one type that answer
+   * The concept family this concept belongs to: concepts of one type that answer
    * the same question in different ways ("Warm up for 48 hours", "… 5-7 days"), with one neutral
    * summary of every member's positions. Absent from an older daemon or for a concept with no family.
    */

@@ -2379,10 +2379,10 @@ describe("claude adapter — snapshot", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fix-wave regressions
+// Regressions
 // ---------------------------------------------------------------------------
 
-describe("claude adapter — fix-wave regressions", () => {
+describe("claude adapter — regressions", () => {
   it("a session-scoped Stop with no running turn stops the background work", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);
