@@ -16,35 +16,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// process is a started child, with pipes or a ConPTY.
-type process interface {
-	pid() int
-	stdin() io.WriteCloser
-	stdout() io.Reader
-	stderr() io.Reader
-	wait() (*int, *string)
-	signal(name string) error
-	resize(cols, rows int) error
-	kill()
-	closeOutput()
-	release()
-}
-
 func startProcess(s *startSpec) (process, error) {
 	if s.pty != nil {
 		return startConPTY(s)
 	}
 	return startPiped(s)
-}
-
-func spawnError(err error) error {
-	if errors.Is(err, os.ErrNotExist) {
-		return rpcErr("ENOENT", err.Error())
-	}
-	if errors.Is(err, os.ErrPermission) {
-		return rpcErr("EACCES", err.Error())
-	}
-	return rpcErr("SPAWN_FAILED", err.Error())
 }
 
 func clampSize(cols, rows int) (int16, int16) {
@@ -293,8 +269,8 @@ type conptyProcess struct {
 	pidNum  int
 	in      *os.File
 	out     *os.File
-	closeMu sync.Mutex
-	closed  bool
+	closeMu sync.Mutex // guards closed; held while hpc is used
+	closed  bool       // hpc is closed or closing
 
 	waitMu sync.Mutex
 	waited bool
@@ -405,11 +381,14 @@ func (p *conptyProcess) stderr() io.Reader     { return nil }
 
 func (p *conptyProcess) closeConsole() {
 	p.closeMu.Lock()
-	defer p.closeMu.Unlock()
-	if p.closed {
+	closed := p.closed
+	p.closed = true
+	p.closeMu.Unlock()
+	if closed {
 		return
 	}
-	p.closed = true
+	// Outside the lock: this blocks until the output is read, and a resize waiting for it would
+	// stall the link that lets the output through.
 	// Flushes the last output into the pipe, then ends it (our reader sees EOF).
 	windows.ClosePseudoConsole(p.hpc)
 }
@@ -444,6 +423,11 @@ func (p *conptyProcess) signal(name string) error {
 
 func (p *conptyProcess) resize(cols, rows int) error {
 	c, r := clampSize(cols, rows)
+	p.closeMu.Lock()
+	defer p.closeMu.Unlock()
+	if p.closed {
+		return os.ErrClosed
+	}
 	return windows.ResizePseudoConsole(p.hpc, windows.Coord{X: c, Y: r})
 }
 

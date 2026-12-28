@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -56,5 +57,19 @@ func TestConPTYProcessUsesItsConsoleWhenOrqAgentsOutputIsRedirected(t *testing.T
 	leaked, _ := io.ReadAll(ownOutR)
 	if code == nil || *code != 0 || !strings.Contains(out.String(), "conpty-out") {
 		t.Fatalf("console output %q; written to orq-agent's own stdout: %q", out.String(), leaked)
+	}
+}
+
+func TestConPTYResizeAfterItsConsoleClosedIsRefused(t *testing.T) {
+	cmd := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+	proc, err := startProcess(&startSpec{path: cmd, args: []string{cmd, "/c", "exit 0"}, env: os.Environ(), pty: &wire.PtySpec{Cols: 80, Rows: 24}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, proc.stdout()) }()
+	proc.wait()
+	proc.release()
+	if err := proc.resize(90, 20); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("resize after release = %v; want %v", err, os.ErrClosed)
 	}
 }

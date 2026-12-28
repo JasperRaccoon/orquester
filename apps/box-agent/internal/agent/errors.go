@@ -45,6 +45,17 @@ func errnoCode(err error) string {
 	return "INTERNAL"
 }
 
+// spawnError maps a failed process start to a protocol error.
+func spawnError(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return rpcErr("ENOENT", err.Error())
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return rpcErr("EACCES", err.Error())
+	}
+	return rpcErr("SPAWN_FAILED", err.Error())
+}
+
 func rpcErr(code, message string) *wire.RPCError {
 	return &wire.RPCError{Code: code, Message: message}
 }

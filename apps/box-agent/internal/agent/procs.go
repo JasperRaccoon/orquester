@@ -103,6 +103,23 @@ func (r *ring) read(offset int64, limit int) (stream byte, data []byte, next int
 	return chunk.stream, out, offset + int64(len(out)), false, nil, false
 }
 
+// process is a started child, with pipes or a PTY.
+type process interface {
+	pid() int
+	stdin() io.WriteCloser
+	stdout() io.Reader
+	stderr() io.Reader
+	// wait blocks until the process exits: (code, nil) or (nil, signal name).
+	wait() (*int, *string)
+	signal(name string) error
+	resize(cols, rows int) error
+	kill()
+	// closeOutput aborts output reads (pipes held open by a background child).
+	closeOutput()
+	// release frees the PTY / stdin after the output was drained.
+	release()
+}
+
 // detachedProc is a process started with `detach`: it keeps running and
 // buffering when the link drops; viewers (exec/attach channels) come and go.
 type detachedProc struct {
