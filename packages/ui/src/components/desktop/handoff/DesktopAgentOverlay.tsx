@@ -15,8 +15,9 @@ import { Keyboard, TextCursorInput } from "lucide-react";
 
 import type { DesktopActionEntry } from "@orquester/api";
 
+import { useTransientMarks } from "../../../hooks/use-transient-marks";
 import { cn } from "../../../lib/cn";
-import { DESKTOP_MARK_MS, desktopOverlayMark, newDesktopEntries, type DesktopOverlayMark, type MapDisplayPoint } from "./overlay.logic";
+import { DESKTOP_MARK_MS, desktopOverlayMark, type DesktopOverlayMark, type MapDisplayPoint } from "./overlay.logic";
 
 function reducedMotion(): boolean {
   try {
@@ -183,7 +184,7 @@ function Mark({ mark }: { mark: DesktopOverlayMark }) {
 }
 
 /** At most this many marks at once (a burst of moves must not pile up). */
-const MAX_MARKS = 8;
+const MARK_LIMITS = { fresh: 8, kept: 8, ttlMs: DESKTOP_MARK_MS };
 
 export interface DesktopAgentOverlayProps {
   entries: readonly DesktopActionEntry[];
@@ -194,46 +195,7 @@ export interface DesktopAgentOverlayProps {
 }
 
 export function DesktopAgentOverlay({ entries, mapPoint, active }: DesktopAgentOverlayProps): React.ReactElement | null {
-  const seen = React.useRef<Set<string> | null>(null);
-  const [marks, setMarks] = React.useState<DesktopOverlayMark[]>([]);
-  const mapRef = React.useRef(mapPoint);
-  mapRef.current = mapPoint;
-  const timers = React.useRef(new Set<ReturnType<typeof setTimeout>>());
-
-  React.useEffect(() => {
-    // The first look (and every look while inactive) only records what is there.
-    if (seen.current === null || !active) {
-      seen.current = new Set(entries.map((entry) => entry.id));
-      return;
-    }
-    const fresh = newDesktopEntries(entries, seen.current);
-    if (fresh.length === 0) return;
-    for (const entry of fresh) seen.current.add(entry.id);
-    const next = fresh
-      .slice(-MAX_MARKS)
-      .map((entry) => desktopOverlayMark(entry, mapRef.current))
-      .filter((mark): mark is DesktopOverlayMark => mark !== null);
-    if (next.length === 0) return;
-    setMarks((current) => [...current, ...next].slice(-MAX_MARKS));
-    const ids = new Set(next.map((mark) => mark.id));
-    const timer = setTimeout(() => {
-      timers.current.delete(timer);
-      setMarks((current) => current.filter((mark) => !ids.has(mark.id)));
-    }, DESKTOP_MARK_MS);
-    timers.current.add(timer);
-  }, [entries, active]);
-
-  React.useEffect(() => {
-    if (!active) setMarks([]);
-  }, [active]);
-
-  React.useEffect(
-    () => () => {
-      for (const timer of timers.current) clearTimeout(timer);
-      timers.current.clear();
-    },
-    []
-  );
+  const marks = useTransientMarks(entries, active, (entry) => desktopOverlayMark(entry, mapPoint), MARK_LIMITS);
 
   if (marks.length === 0) return null;
   return (

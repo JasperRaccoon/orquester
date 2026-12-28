@@ -286,6 +286,7 @@ describe("DevicePanel", () => {
     const old = action("old", "Old action");
     const fresh = action("fresh", "New action");
     const hidden = action("hidden", "Hidden action");
+    const cut = action("cut", "Cut action");
     const renderOverlay = async (entries: DeviceActionEntry[], active: boolean) => {
       await act(async () => root.render(createElement(DeviceAgentOverlay, {
         entries, active, screen: { width: 400, height: 800 }, orientation: "portrait", project: (x: number, y: number) => ({ x, y })
@@ -302,8 +303,11 @@ describe("DevicePanel", () => {
       assert.match(text(), /New action/);
       await act(async () => mock.timers.tick(1));
       assert.equal(text(), "", "the spec's 1200ms lifetime elapsed");
-      await renderOverlay([old, fresh, hidden], false);
-      await renderOverlay([old, fresh, hidden], true);
+      await renderOverlay([old, fresh, cut], true);
+      assert.match(text(), /Cut action/);
+      await renderOverlay([old, fresh, cut, hidden], false);
+      assert.equal(text(), "", "a mark does not outlive the screen it was drawn on");
+      await renderOverlay([old, fresh, cut, hidden], true);
       assert.equal(text(), "", "hidden history is not replayed on return");
     } finally {
       mock.timers.reset();

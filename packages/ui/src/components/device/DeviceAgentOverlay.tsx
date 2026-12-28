@@ -14,13 +14,16 @@ import { CircleDot, TextCursorInput } from "lucide-react";
 
 import type { DeviceActionEntry, DeviceScreen } from "@orquester/api";
 
+import { useTransientMarks } from "../../hooks/use-transient-marks";
 import { cn } from "../../lib/cn";
-import { newOverlayEntries, OVERLAY_MARK_MS, overlayMarkOf, type NormalizedPoint, type OverlayMark } from "./overlay.logic";
+import { OVERLAY_MARK_MS, overlayMarkOf, type NormalizedPoint, type OverlayMark } from "./overlay.logic";
 import type { DeviceOrientation } from "./stream";
 
 type Project = (x: number, y: number) => { x: number; y: number } | null;
 
 interface Placed {
+  /** The mark's id. */
+  id: string;
   mark: OverlayMark;
   /** Pixels in the overlay box; null: the label alone, at the top. */
   at: { x: number; y: number } | null;
@@ -140,7 +143,16 @@ function BubbleMark({ placed, text, icon }: { placed: Placed; text: string; icon
   );
 }
 
-export function DeviceAgentOverlay(props: {
+/** At most this many marks at once, and of one burst. */
+const MARK_LIMITS = { fresh: 4, kept: 6, ttlMs: OVERLAY_MARK_MS };
+
+export function DeviceAgentOverlay({
+  entries,
+  screen,
+  orientation,
+  project,
+  active
+}: {
   entries: readonly DeviceActionEntry[];
   screen: Pick<DeviceScreen, "width" | "height"> | undefined;
   orientation: DeviceOrientation;
@@ -148,47 +160,19 @@ export function DeviceAgentOverlay(props: {
   /** Off while nothing is on screen: entries seen then never animate. */
   active: boolean;
 }): React.ReactElement {
-  const seen = React.useRef<Set<string> | null>(null);
-  const [placed, setPlaced] = React.useState<Placed[]>([]);
-  const latest = React.useRef(props);
-  latest.current = props;
-  const timers = React.useRef(new Set<ReturnType<typeof setTimeout>>());
-
-  React.useEffect(() => {
-    // The first look (and every look while hidden) only records what is there.
-    if (seen.current === null || !props.active) {
-      seen.current = new Set(props.entries.map((entry) => entry.id));
-      return;
-    }
-    const fresh = newOverlayEntries(props.entries, seen.current);
-    if (fresh.length === 0) return;
-    for (const entry of fresh) seen.current.add(entry.id);
-    const { screen, orientation, project } = latest.current;
-    const place = (point: NormalizedPoint | null) => (point ? project(point.x, point.y) : null);
-    const next: Placed[] = [];
-    for (const entry of fresh.slice(-4)) {
+  const placed = useTransientMarks(
+    entries,
+    active,
+    (entry): Placed | null => {
       const mark = overlayMarkOf(entry, screen, orientation);
-      if (!mark) continue;
-      if (mark.kind === "swipe") next.push({ mark, at: place(mark.from), to: place(mark.to) });
-      else if (mark.kind === "key") next.push({ mark, at: null, to: null });
-      else next.push({ mark, at: place(mark.at), to: null });
-    }
-    if (next.length === 0) return;
-    setPlaced((current) => [...current, ...next].slice(-6));
-    const ids = new Set(next.map((item) => item.mark.id));
-    const timer = setTimeout(() => {
-      timers.current.delete(timer);
-      setPlaced((current) => current.filter((item) => !ids.has(item.mark.id)));
-    }, OVERLAY_MARK_MS);
-    timers.current.add(timer);
-  }, [props.entries, props.active]);
-
-  React.useEffect(
-    () => () => {
-      for (const timer of timers.current) clearTimeout(timer);
-      timers.current.clear();
+      if (!mark) return null;
+      const { id } = mark;
+      const place = (point: NormalizedPoint | null) => (point ? project(point.x, point.y) : null);
+      if (mark.kind === "swipe") return { id, mark, at: place(mark.from), to: place(mark.to) };
+      if (mark.kind === "key") return { id, mark, at: null, to: null };
+      return { id, mark, at: place(mark.at), to: null };
     },
-    []
+    MARK_LIMITS
   );
 
   return (

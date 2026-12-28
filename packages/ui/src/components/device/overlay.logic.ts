@@ -127,11 +127,3 @@ export function overlayMarkOf(entry: DeviceActionEntry, screen: Pick<DeviceScree
       return null;
   }
 }
-
-/**
- * The rows that arrived since the overlay last looked (`seen` ids), oldest first: only actions that
- * happen while the device is on screen animate, never the history a load brings.
- */
-export function newOverlayEntries(entries: readonly DeviceActionEntry[], seen: ReadonlySet<string>): DeviceActionEntry[] {
-  return entries.filter((entry) => !seen.has(entry.id));
-}
