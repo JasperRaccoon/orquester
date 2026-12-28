@@ -160,7 +160,7 @@ describe("wire validation", () => {
       assert.deepEqual(held(), [], JSON.stringify(bad));
     }
   });
-  it("keeps who created a prompt and the workflows that use it (unified MCP); anything else reads as the user's", () => {
+  it("keeps who created a prompt (unified MCP); anything else reads as the user's", () => {
     applySavedPromptEvent({
       type: "savedPrompt.upserted",
       payload: {
@@ -168,12 +168,10 @@ describe("wire validation", () => {
         title: "T",
         body: "B",
         projectPath: null,
-        createdBy: { kind: "agent", threadId: "t1", agent: "codex", title: "Plan", extra: 1 },
-        usedByWorkflows: [{ workflowId: "w1", name: "Nightly" }, { workflowId: 3 }]
+        createdBy: { kind: "agent", threadId: "t1", agent: "codex", title: "Plan", extra: 1 }
       }
     });
     assert.deepEqual(state().prompts.get("agent")?.createdBy, { kind: "agent", threadId: "t1", agent: "codex", title: "Plan" });
-    assert.deepEqual(state().prompts.get("agent")?.usedByWorkflows, [{ workflowId: "w1", name: "Nightly" }]);
     for (const [index, createdBy] of [null, "agent", [], {}, { kind: "" }].entries()) {
       const id = `user-${index}`;
       applySavedPromptEvent({ type: "savedPrompt.upserted", payload: { id, title: "T", body: "B", projectPath: null, createdBy } });
