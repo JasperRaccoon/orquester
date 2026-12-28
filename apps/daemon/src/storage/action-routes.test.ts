@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -199,6 +199,11 @@ test("rename takes a plain name, never overwrites, and keeps the saved scan in s
   assert.equal(conflict.json().code, "STORAGE_EXISTS");
   assert.ok(existsSync(source));
   assert.equal((await readFile(join(h.root, "data", "foo", "b.bin"))).length, 4);
+
+  // rename(2) does nothing for two hard links of one file, so the other name is a conflict too.
+  const linked = join(h.root, "data", "foo", "linked.bin");
+  await link(join(h.root, "data", "foo", "b.bin"), linked);
+  assert.equal((await ren(h, { path: linked, newName: "b.bin" })).json().code, "STORAGE_EXISTS");
 
   const forbidden = await ren(h, { path: join(h.appdir, ".ssh"), newName: "ssh-old" });
   assert.equal(forbidden.statusCode, 403);

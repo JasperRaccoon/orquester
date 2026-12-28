@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use fastify::{Inject, InjectResponse};
 use orq_root_2::zip::resolve_zip_tool;
 use rt::fs::MkdirOptions;
-use rt::fs::sync::{chmod, exists, mkdir, read_file, read_file_to_string, realpath, symlink, write_file};
+use rt::fs::sync::{chmod, exists, link, mkdir, read_file, read_file_to_string, realpath, symlink, write_file};
 use rt::testing::{TempDir, temp_dir};
 
 type Calls = Rc<RefCell<Vec<String>>>;
@@ -262,6 +262,11 @@ async fn rename_takes_a_plain_name_and_never_overwrites() {
     assert_eq!((conflict.status_code, &*code(&conflict)), (409, "STORAGE_EXISTS"));
     assert!(exists(&source));
     assert_eq!(read_file(&h.p("data/foo/b.bin")).unwrap().len(), 4);
+
+    // rename(2) does nothing for two hard links of one file, so the other name is a conflict too.
+    let linked = h.p("data/foo/linked.bin");
+    link(&h.p("data/foo/b.bin"), &linked).unwrap();
+    assert_eq!(code(&h.ren(&linked, "b.bin").await), "STORAGE_EXISTS");
 
     let ssh = join(&[&h.appdir, ".ssh"]);
     assert_eq!(h.ren(&ssh, "ssh-old").await.status_code, 403);

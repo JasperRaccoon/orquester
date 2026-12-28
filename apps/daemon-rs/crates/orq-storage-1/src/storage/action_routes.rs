@@ -10,6 +10,7 @@ use super::guard::{StorageAction, StorageGuard, StorageGuardCheck};
 use super::types::{PathExists, StorageTreeMutations};
 use fastify::{Fastify, Fields, Logger, Payload, Reply, Request};
 use orq_api_5::api_pkg::{StorageDeleteResponse, StorageErrorCode, StorageNodeKind, StorageRenameResponse, storage_routes};
+use orq_config_3::config_pkg::fs::rename_target_taken;
 use orq_root_2::download::{send_file_download, send_folder_zip};
 use orq_root_5::fs_path_query::fs_path_from_query;
 use rt::fs::{self, FileHandle, ReadStreamOptions, RmOptions, constants};
@@ -122,7 +123,7 @@ async fn delete(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply)
 }
 
 /// Same parent only (not a move), never onto an existing entry. Like /api/fs/rename the leaf stays literal (renaming a symlink renames the
-/// link), a case-only rename of the same inode goes through, and sessions inside a renamed dir are left alone (their cwd follows the
+/// link), a case-only rename of the same entry goes through, and sessions inside a renamed dir are left alone (their cwd follows the
 /// inode).
 async fn rename(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply) -> Result<Payload> {
     let body = request.body();
@@ -153,9 +154,7 @@ async fn rename(deps: &StorageActionRouteDeps, request: &Request, reply: &Reply)
         let message = format!("Can't rename it to \"{new_name}\": that would make it downloadable. {reason}");
         return fail(reply, 403, StorageErrorCode::StorageForbidden, &message);
     }
-    if let Ok(existing) = fs::lstat(&target).await
-        && !(existing.dev == stats.dev && existing.ino == stats.ino)
-    {
+    if rename_target_taken(&source, &target).await? {
         return fail(reply, 409, StorageErrorCode::StorageExists, &format!("A file or folder named \"{new_name}\" already exists."));
     }
     fs::rename(&source, &target).await?;

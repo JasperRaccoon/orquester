@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
@@ -348,6 +348,22 @@ test("write, create, rename and delete act in the box", async (t) => {
   assert.equal(rootDelete.statusCode, 400);
   assert.ok(existsSync(h.local()), "the box project's folder is never deleted through the file browser");
   await hostStubIsEmpty(h);
+});
+
+test("a rename onto another hard link of the same file is refused, in the box and on the host", async (t) => {
+  const h = await harness(t);
+  const host = join(h.workspacesDir, "acme", "host");
+  await mkdir(host, { recursive: true });
+  for (const [dir, path] of [
+    [h.local(), h.projectPath],
+    [host, host]
+  ] as const) {
+    await writeFile(join(dir, "a.bin"), "same");
+    await link(join(dir, "a.bin"), join(dir, "b.bin"));
+    const res = await h.inject({ method: "POST", url: "/api/fs/rename", payload: { path: join(path, "a.bin"), newName: "b.bin" } });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "FS_EXISTS");
+  }
 });
 
 test("deleting a symlink removes the link, never what it points to", async (t) => {

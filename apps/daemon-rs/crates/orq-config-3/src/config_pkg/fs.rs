@@ -1,5 +1,5 @@
-//! Port of packages/config/src/fs.ts: the filesystem-sandbox helpers (`@orquester/config/fs`; not in the barrel).
-use rt::fs::realpath;
+//! Port of packages/config/src/fs.ts: the filesystem helpers (`@orquester/config/fs`; not in the barrel).
+use rt::fs::{lstat, readdir, realpath};
 use rt::{ErrorClass, path};
 use std::borrow::Cow;
 
@@ -52,6 +52,18 @@ pub async fn assert_inside_fs_root(root: &str, target: &str) -> rt::Result<Strin
         return Err(FsSandboxError::new(format!("Path is outside the sandbox: {target}")).into());
     }
     Ok(final_path)
+}
+
+/// Whether renaming `source` to `target` (same directory) would land on another entry. On a case-insensitive filesystem `target` can be
+/// `source` itself under another spelling, which is free; another hard link of the same file is not. Only the directory's listing tells the
+/// two apart, and rename(2) does nothing for two links of one file. Fails when `source` is missing.
+pub async fn rename_target_taken(source: &str, target: &str) -> rt::Result<bool> {
+    let from = lstat(source).await?;
+    let Ok(existing) = lstat(target).await else { return Ok(false) };
+    if existing.dev != from.dev || existing.ino != from.ino {
+        return Ok(true);
+    }
+    Ok(readdir(&path::dirname(target)).await?.contains(&path::basename(target)))
 }
 
 #[cfg(test)]

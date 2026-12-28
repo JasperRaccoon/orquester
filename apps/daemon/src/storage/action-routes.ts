@@ -21,6 +21,7 @@ import {
   type StorageRenameRequest,
   type StorageRenameResponse
 } from "@orquester/api";
+import { renameTargetTaken } from "@orquester/config/fs";
 
 import { sendFileDownload, sendFolderZip } from "../download";
 import { fsPathFromQuery } from "../fs-path-query";
@@ -101,7 +102,7 @@ export function registerStorageActionRoutes(app: FastifyInstance, deps: StorageA
 
   // Same parent only (not a move), never onto an existing entry. Like
   // /api/fs/rename the leaf stays literal (renaming a symlink renames the link),
-  // a case-only rename of the same inode goes through, and sessions inside a
+  // a case-only rename of the same entry goes through, and sessions inside a
   // renamed dir are left alone (their cwd follows the inode).
   app.post(storageRoutes.rename, async (request, reply): Promise<StorageRenameResponse | void> => {
     if (!deps.supported) return unsupported(reply);
@@ -129,8 +130,7 @@ export function registerStorageActionRoutes(app: FastifyInstance, deps: StorageA
       if (checked.actions.download && !targetActions.download) {
         return fail(reply, 403, "STORAGE_FORBIDDEN", `Can't rename it to "${newName}": that would make it downloadable. ${checked.actions.download}`);
       }
-      const existing = await lstat(target).catch(() => null);
-      if (existing && !(existing.dev === checked.stats.dev && existing.ino === checked.stats.ino)) {
+      if (await renameTargetTaken(source, target)) {
         return fail(reply, 409, "STORAGE_EXISTS", `A file or folder named "${newName}" already exists.`);
       }
       await rename(source, target);

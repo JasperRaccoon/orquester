@@ -402,6 +402,22 @@ async fn write_create_rename_and_delete_act_in_the_box() {
     h.app.close().await.unwrap();
 }
 
+/// a rename onto another hard link of the same file is refused, in the box and on the host
+#[rt::test]
+async fn a_rename_onto_another_hard_link_of_the_same_file_is_refused() {
+    let h = harness(Options::default()).await;
+    let host = join(&[&h.workspaces_dir, "acme", "host"]);
+    fs::mkdir(&host, MkdirOptions::RECURSIVE).await.unwrap();
+    for (dir, path) in [(&h.box_project, &h.project_path), (&host, &host)] {
+        fs::write_file(&join(&[dir, "a.bin"]), "same").await.unwrap();
+        fs::link(&join(&[dir, "a.bin"]), &join(&[dir, "b.bin"])).await.unwrap();
+        let res = send(&h.app, "POST", "/api/fs/rename", &json!({ "path": join(&[path, "a.bin"]), "newName": "b.bin" })).await;
+        assert_eq!(res.status_code, 409, "{}", res.body());
+        assert_eq!(code_of(&res), "FS_EXISTS");
+    }
+    h.app.close().await.unwrap();
+}
+
 /// deleting a symlink removes the link, never what it points to
 #[rt::test]
 async fn deleting_a_symlink_removes_the_link_never_what_it_points_to() {

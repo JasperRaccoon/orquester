@@ -1,9 +1,9 @@
-// Node-only filesystem-sandbox helpers. Kept OUT of index.ts because that module
+// Node-only filesystem helpers (sandbox, rename). Kept OUT of index.ts because that module
 // is imported by the browser packages (@orquester/ui, @orquester/web), whose
 // tsconfig has no Node types — a `node:fs`/`node:path` import there breaks
 // `pnpm check`. The daemon imports this from `@orquester/config/fs`.
-import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join as pathJoin, relative, resolve, sep } from "node:path";
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join as pathJoin, relative, resolve, sep } from "node:path";
 
 /** Thrown when a path escapes its sandbox root. */
 export class FsSandboxError extends Error {}
@@ -38,4 +38,18 @@ export async function assertInsideFsRoot(root: string, target: string): Promise<
     throw new FsSandboxError(`Path is outside the sandbox: ${target}`);
   }
   return finalPath;
+}
+
+/**
+ * Whether renaming `source` to `target` (same directory) would land on another entry. On a
+ * case-insensitive filesystem `target` can be `source` itself under another spelling, which is
+ * free; another hard link of the same file is not. Only the directory's listing tells the two
+ * apart, and rename(2) does nothing for two links of one file. Throws when `source` is missing.
+ */
+export async function renameTargetTaken(source: string, target: string): Promise<boolean> {
+  const from = await lstat(source);
+  const existing = await lstat(target).catch(() => null);
+  if (!existing) return false;
+  if (existing.dev !== from.dev || existing.ino !== from.ino) return true;
+  return (await readdir(dirname(target))).includes(basename(target));
 }
