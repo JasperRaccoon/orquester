@@ -214,7 +214,7 @@ export const UsageView: React.FC = () => {
   }, [prices.open]);
 
   const content = !metricTab ? (
-    <UsageLimitsPanel active />
+    <UsageLimitsPanel />
   ) : error === "too-old" ? (
     <Notice kind="too-old">This daemon is too old to report usage history. Update it to see this view.</Notice>
   ) : (

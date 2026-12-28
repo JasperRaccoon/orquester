@@ -1,8 +1,3 @@
-/**
- * The Usage view's header in the top bar (in the project's place while it shows). The ways in are
- * the activity bar and, on a phone, the drawer.
- */
-
 import React from "react";
 import { ChartNoAxesColumn, X } from "lucide-react";
 

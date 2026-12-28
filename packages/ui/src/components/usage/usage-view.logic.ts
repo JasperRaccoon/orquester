@@ -60,7 +60,6 @@ export interface UsageAgentRow {
   sessions: number;
   processed: number;
   costUsd: number | null;
-  unpricedTokens: number;
   /** Share of the window's known cost; null when this agent's cost is unknown. */
   costShare: number | null;
   tokenShare: number;
@@ -82,7 +81,6 @@ export interface UsageModelRow {
   sessions: number;
   processed: number;
   costUsd: number | null;
-  unpricedTokens: number;
   costShare: number | null;
   tokenShare: number;
   /** The row's figure in the metric (unknown cost counts 0), for the share underline. */
@@ -108,7 +106,6 @@ export interface UsageProjectRow {
   sessions: number;
   processed: number;
   costUsd: number | null;
-  unpricedTokens: number;
   /** Share in the metric; null on Cost when the project's cost is unknown. */
   share: number | null;
 }
@@ -314,7 +311,6 @@ export function deriveUsageView(
       sessions: data.sessions.byAgent[agent] ?? 0,
       processed: s.processed,
       costUsd: s.costUsd,
-      unpricedTokens: s.unpricedTokens,
       costShare: share(s.costUsd, summary.costUsd),
       tokenShare: share(s.processed, summary.processed) ?? 0
     };
@@ -337,7 +333,6 @@ export function deriveUsageView(
       sessions: data.sessions.byModel[key] ?? 0,
       processed: s.processed,
       costUsd: s.costUsd,
-      unpricedTokens: s.unpricedTokens,
       costShare: share(s.costUsd, summary.costUsd),
       tokenShare: share(s.processed, summary.processed) ?? 0,
       value: metric === "cost" ? (s.costUsd ?? 0) : s.processed
@@ -391,12 +386,10 @@ function deriveProjects(data: UsageHistoryResponse, metric: UsageMetric, hidden:
   for (const [project, list] of groupBy(visible, (b) => b.project)) {
     const tokens = emptyTokens();
     const cost = new CostSum();
-    let unpricedTokens = 0;
     for (const b of list) {
       addTokens(tokens, b.tokens);
       cost.add(b.costUsd, processedTokens(b.tokens));
       total.add(b.costUsd, processedTokens(b.tokens));
-      unpricedTokens += b.unpricedTokens;
     }
     const processed = processedTokens(tokens);
     if (processed <= 0 && (cost.value ?? 0) <= 0) continue;
@@ -408,8 +401,7 @@ function deriveProjects(data: UsageHistoryResponse, metric: UsageMetric, hidden:
       name: slash > 0 ? project.slice(slash + 1) : project,
       sessions: sessions[project] ?? 0,
       processed,
-      costUsd: cost.value,
-      unpricedTokens
+      costUsd: cost.value
     });
   }
   const totalCost = total.value;

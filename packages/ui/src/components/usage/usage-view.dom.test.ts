@@ -15,6 +15,7 @@ import { JSDOM } from "jsdom";
 import type { SessionSummary, UsageHistoryResponse, UsagePricesResponse, UsageResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
+import { bucket, historyResponse, tokens } from "./fixtures.test-helpers";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
@@ -72,25 +73,8 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 /** A closed Modal decides where focus goes a tick after it closes: let that tick run. */
 const modalTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-function answer(range: string, over: Partial<UsageHistoryResponse> = {}): UsageHistoryResponse {
-  return {
-    range,
-    resolution: range === "24h" ? "hour" : "day",
-    timeZone: "UTC",
-    since: "2026-10-04T00:00:00.000Z",
-    until: "2026-11-03T00:00:00.000Z",
-    periods: ["2026-11-01", "2026-11-02"],
-    buckets: [],
-    projectBuckets: [],
-    sessions: { total: 0, byAgent: {}, byModel: {}, byProject: {}, byProjectAgent: {} },
-    sources: [],
-    recordedSince: null,
-    scanning: false,
-    asOf: new Date().toISOString(),
-    costSource: "api_equivalent",
-    ...over
-  };
-}
+const answer = (range: string, over: Partial<UsageHistoryResponse> = {}): UsageHistoryResponse =>
+  historyResponse({ range, resolution: range === "24h" ? "hour" : "day", asOf: new Date().toISOString(), ...over });
 
 interface FakeApi {
   /** `${range}:${force}` per history request. */
@@ -306,19 +290,15 @@ describe("the Usage view", () => {
   });
 
   it("Set price moves focus into the price editor while it loads, and its close lands on the model's row", async () => {
-    const unpriced = {
+    const unpriced = bucket({
       period: 1,
       agent: "codex",
       model: "gpt-6-mystery",
-      speed: "standard" as const,
-      tokens: { input: 5000, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0, reasoning: 0 },
-      requests: 1,
+      tokens: tokens({ input: 5000 }),
       costUsd: null,
-      cost: null,
-      costSource: "unpriced" as const,
-      cacheSavingsUsd: 0,
+      costSource: "unpriced",
       unpricedTokens: 5000
-    };
+    });
     const api = fakeApi([answer("30d", { buckets: [unpriced] })]);
     useAppStore.setState({ api, activeConnectionId: "c1" });
     await render(createElement(UsageView));

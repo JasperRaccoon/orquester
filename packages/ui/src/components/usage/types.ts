@@ -23,12 +23,6 @@ export interface UsageOverviewPanelProps {
   onOpenLimits?: () => void;
 }
 
-/** The Limits tab's content. */
-export interface UsageLimitsPanelProps {
-  /** The tab shows: refresh the quota snapshot on entering it. */
-  active: boolean;
-}
-
 /** The "Model prices" editor. */
 export interface UsagePricesDialogProps {
   open: boolean;
