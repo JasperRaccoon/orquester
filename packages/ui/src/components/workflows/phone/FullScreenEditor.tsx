@@ -44,15 +44,21 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
   const box = useVisualViewportBox(true);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const frameRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       closeRef.current();
     };
+    // The editor keeps its keys from React's handlers, and with them from `document`; the frame hears them
+    // first, after the editor itself (whose completion list takes its own Escape).
+    const frame = frameRef.current;
+    frame?.addEventListener("keydown", onKey);
     document.addEventListener("keydown", onKey);
     const release = pushBackClose(() => closeRef.current());
     return () => {
+      frame?.removeEventListener("keydown", onKey);
       document.removeEventListener("keydown", onKey);
       release();
     };
@@ -62,6 +68,7 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
   const editorHeight = Math.max(120, box.height - HEADER - KEYBAR - (box.keyboard ? 0 : 34));
   return (
     <div
+      ref={frameRef}
       role="dialog"
       aria-modal="true"
       aria-label={title}
