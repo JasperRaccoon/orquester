@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 fn is_inside(root: &str, child: &str) -> bool {
     let relative = posix::relative(root, child);
-    relative.is_empty() || (!relative.starts_with("..") && !posix::is_absolute(&relative))
+    relative.is_empty() || (relative != ".." && !relative.starts_with("../") && !posix::is_absolute(&relative))
 }
 
 fn same_file(a: Option<&ProjectFsStat>, b: &ProjectFsStat) -> bool {

@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     HTML_RENDER_MAX_HTML_CHARS, HTML_RENDER_MAX_TITLE_LENGTH, HtmlRenderReference, clamp_html_render_height, html_render_file_name,
-    inject_html_render_bootstrap, is_html_render_attachment_id, read_html_render_reference,
+    inject_html_render_bootstrap, read_html_render_reference,
 };
 use rt::abort::AbortSignal;
 use rt::fs::{self, FileHandle, constants};
@@ -117,12 +117,9 @@ pub struct PublishHtmlRenderInput {
     pub thread_id: String,
     pub html: String,
     pub title: String,
-    /// The agent's frame height; clamped to 80..2000. Not finite: `InvalidInput`.
+    /// The agent's frame height; clamped to 80..2000.
     pub height: f64,
-    /// `(width, content height)` pairs already measured (the preview service).
-    pub heights: Option<HtmlRenderHeights>,
-    /// Measures the PREPARED page (bootstrap in, images inlined) at the client widths. Used only when `heights` is absent; an error
-    /// publishes without heights.
+    /// Measures the PREPARED page (bootstrap in, images inlined) at the client widths; an error publishes without heights.
     pub measure: Option<HtmlRenderMeasure>,
     /// The call's own: once aborted, nothing is stored (no page nobody will reference).
     pub signal: Option<AbortSignal>,
@@ -248,7 +245,7 @@ fn is_image_bytes(bytes: &[u8]) -> bool {
 /// Whether `child` is `root` or inside it (both already realpaths).
 fn is_inside(root: &str, child: &str) -> bool {
     let relative = path::relative(root, child);
-    relative.is_empty() || (!relative.starts_with("..") && !path::is_absolute(&relative))
+    relative.is_empty() || (relative != ".." && !relative.starts_with("../") && !path::is_absolute(&relative))
 }
 
 /// Open `real` (a realpath already checked to sit inside `root`) for reading, and prove the descriptor is still that file inside
@@ -476,9 +473,6 @@ pub async fn prepare_html_render(html: &str, sandbox_root: Option<&str>, images:
 /// leaves nothing behind; a page stored and then never referenced (the call's result lost) is collected by the host's attachment
 /// sweep. Refusals are [`HtmlRenderPublishError`]s.
 pub async fn publish_html_render(deps: &dyn HtmlRenderPublishDeps, input: PublishHtmlRenderInput) -> rt::Result<HtmlRenderReference> {
-    if !input.height.is_finite() {
-        return Err(HtmlRenderPublishError::new(HtmlRenderPublishErrorCode::InvalidInput, "A page needs a title and a height.").into());
-    }
     let title = str16::slice(str16::trim(&input.title), 0, HTML_RENDER_MAX_TITLE_LENGTH as i64);
     let title = if title.is_empty() { "HTML" } else { &*title };
     let root = deps.sandbox_root(&input.thread_id).await?;
@@ -493,10 +487,10 @@ pub async fn publish_html_render(deps: &dyn HtmlRenderPublishDeps, input: Publis
         (Some(root), None) => fs::realpath(root).await.ok(),
     };
     let html = prepare_html_render(&input.html, sandbox_root.as_deref(), images.as_deref()).await?;
-    let mut heights = input.heights;
-    if let (None, Some(measure)) = (&heights, &input.measure) {
-        heights = measure(html.clone()).await.ok().flatten();
-    }
+    let heights = match &input.measure {
+        Some(measure) => measure(html.clone()).await.ok().flatten(),
+        None => None,
+    };
     if input.signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err(HtmlRenderPublishError::new(HtmlRenderPublishErrorCode::Cancelled, "The call was cancelled.").into());
     }
@@ -507,9 +501,6 @@ pub async fn publish_html_render(deps: &dyn HtmlRenderPublishDeps, input: Publis
         }
         HtmlRenderPublishError::new(HtmlRenderPublishErrorCode::StoreFailed, format!("The page could not be saved: {}", error.message()))
     })?;
-    if !is_html_render_attachment_id(&attachment_id) {
-        return Err(not_saved().into());
-    }
     // Through the shared reader, so the reference is exactly what every client will read back: clamped, sorted, and heights dropped
     // whole if any is bad.
     let reference = HtmlRenderReference { attachment_id, title: title.to_owned(), height: clamp_html_render_height(input.height), heights };

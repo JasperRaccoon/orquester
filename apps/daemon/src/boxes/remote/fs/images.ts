@@ -17,7 +17,7 @@ import { locateProjectFs, type BoxProjectFs, type ProjectFsStat } from "./projec
 
 function isInside(root: string, child: string): boolean {
   const relative = posix.relative(root, child);
-  return relative === "" || (!relative.startsWith("..") && !posix.isAbsolute(relative));
+  return relative === "" || (relative !== ".." && !relative.startsWith("../") && !posix.isAbsolute(relative));
 }
 
 function sameFile(a: ProjectFsStat | null, b: ProjectFsStat): boolean {

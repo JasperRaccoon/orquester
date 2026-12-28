@@ -45,6 +45,15 @@ test("box images inside the project are inlined; links out, missing files and no
   await assert.rejects(prepareHtmlRender(html, root, reader), (error: unknown) => error instanceof HtmlRenderPublishError && error.code === "images-outside-project");
 });
 
+test("a project entry whose name starts with two dots is inside the project", async (t) => {
+  const { registry, connection } = await setup(t);
+  const image = `${PROJECT}/..assets/logo.png`;
+  await mkdir(connection.local(`${PROJECT}/..assets`));
+  await writeFile(connection.local(image), PNG);
+  const result = await inlineLocalImages(`<img src="${image}">`, PROJECT, boxImageReader(registry, PROJECT)!);
+  assert.deepEqual([result.outside, result.missing], [[], []]);
+});
+
 test("a Windows box's agent names images by box paths; they map to the project", async (t) => {
   const { registry, boxPath } = await setup(t, true);
   const reader = boxImageReader(registry, PROJECT)!;

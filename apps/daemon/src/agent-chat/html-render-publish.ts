@@ -25,7 +25,6 @@ import {
   clampHtmlRenderHeight,
   htmlRenderFileName,
   injectHtmlRenderBootstrap,
-  isHtmlRenderAttachmentId,
   readHtmlRenderReference,
   type HtmlRenderReference
 } from "@orquester/api/agent-chat";
@@ -103,12 +102,10 @@ export interface PublishHtmlRenderInput {
   title: string;
   /** The agent's frame height; clamped to 80..2000. */
   height: number;
-  /** `[width, contentHeight]` pairs already measured (the preview service). */
-  heights?: HtmlRenderHeights;
   /**
    * Measures the PREPARED page (bootstrap in, images inlined) at the client
-   * widths, or answers undefined (no browser). Used only when `heights` is
-   * absent; a throw publishes without heights.
+   * widths, or answers undefined (no browser); a throw publishes without
+   * heights.
    */
   measure?: (preparedHtml: string) => Promise<HtmlRenderHeights | undefined>;
   /** The call's own: once aborted, nothing is stored (no page nobody will reference). */
@@ -230,7 +227,7 @@ function isImageBytes(bytes: Uint8Array): boolean {
 /** Whether `child` is `root` or inside it (both already realpaths). */
 function isInside(root: string, child: string): boolean {
   const relative = path.relative(root, child);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 /**
@@ -446,19 +443,13 @@ export async function publishHtmlRender(
   deps: HtmlRenderPublishDeps,
   input: PublishHtmlRenderInput
 ): Promise<HtmlRenderReference> {
-  if (typeof input.title !== "string" || !Number.isFinite(input.height)) {
-    throw new HtmlRenderPublishError("invalid-input", "A page needs a title and a height.");
-  }
   const title = input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML";
   const root = await deps.sandboxRoot(input.threadId);
   const images = root === null ? undefined : deps.images?.(root);
   // Compared against each image's realpath, so it must be one too (taken where the images are).
   const sandboxRoot = root === null ? null : images ? await images.realpath(root) : await realpath(root).catch(() => null);
   const html = await prepareHtmlRender(input.html, sandboxRoot, images);
-  let heights = input.heights;
-  if (heights === undefined && input.measure !== undefined) {
-    heights = await input.measure(html).catch(() => undefined);
-  }
+  const heights = await input.measure?.(html).catch(() => undefined);
   if (input.signal?.aborted) {
     throw new HtmlRenderPublishError("cancelled", "The call was cancelled.");
   }
@@ -470,9 +461,6 @@ export async function publishHtmlRender(
       "store-failed",
       `The page could not be saved${error instanceof Error && error.message ? `: ${error.message}` : "."}`
     );
-  }
-  if (!isHtmlRenderAttachmentId(attachmentId)) {
-    throw new HtmlRenderPublishError("store-failed", "The page could not be saved.");
   }
   // Through the shared reader, so the reference is exactly what every client
   // will read back: clamped, sorted, and heights dropped whole if any is bad.
