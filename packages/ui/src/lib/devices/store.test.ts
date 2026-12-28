@@ -13,6 +13,8 @@ import {
   type DeviceActionEntry,
   type DeviceHostSummary,
   type DeviceLeaseSummary,
+  type DevicePlatform,
+  type DeviceSetupJob,
   type DevicesStateResponse
 } from "@orquester/api";
 
@@ -135,6 +137,20 @@ describe("devices store", () => {
     await pending;
     assert.deepEqual(devicesStore.getState().leases?.map((l) => l.id), ["late"]);
     assert.equal(devicesStore.getState().hosts?.[0]?.label, "From the load");
+  });
+
+  it("a load keeps the leases and setup jobs no event touched while it was in flight", async () => {
+    const job = (platform: DevicePlatform, percent: number): DeviceSetupJob => ({ id: `j-${platform}`, platform, hostId: "local", state: "running", steps: [], percent, logLine: null, error: null, startedAt: "s", finishedAt: null });
+    let answer!: (value: DevicesStateResponse) => void;
+    const pending = loadDevices(fakeApi({ devicesState: () => new Promise((resolve) => (answer = resolve)) }));
+    applyDevicesEvent({ type: DEVICES_LEASE_EVENT, payload: { lease: lease("bb") } });
+    applyDevicesEvent({ type: DEVICES_LEASE_CLOSED_EVENT, payload: { leaseId: "ccc", threadId: "t1", reason: "agent" } });
+    applyDevicesEvent({ type: DEVICES_SETUP_EVENT, payload: { job: job("ios", 50) } });
+    answer(state({ leases: [lease("a"), lease("bb", { state: "starting" }), lease("ccc")], setupJobs: [job("android", 10), job("ios", 5)] }));
+    await pending;
+    const { leases, setupJobs } = devicesStore.getState();
+    assert.deepEqual(leases?.map((l) => [l.id, l.state]), [["a", "ready"], ["bb", "ready"]]);
+    assert.deepEqual([setupJobs.android?.percent, setupJobs.ios?.percent], [10, 50]);
   });
 
   it("settings and setup answers update the store; action loads preserve events across a connection", async () => {
