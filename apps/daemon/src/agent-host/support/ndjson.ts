@@ -14,7 +14,7 @@ const BOM = "﻿";
  * that writes megabytes with no newline would otherwise grow the buffer
  * without limit; the reader resyncs at the next newline.
  */
-const NDJSON_MAX_LINE_BYTES = 8 * 1024 * 1024;
+const NDJSON_MAX_LINE_CHARS = 8 * 1024 * 1024;
 
 /** Carries partial lines and UTF-8 across chunks, strips CRLF and a leading BOM. */
 export class NdjsonLineReader {
@@ -32,11 +32,9 @@ export class NdjsonLineReader {
     }
     this.buffer += text;
     if (this.atStart) {
+      this.atStart = false;
       if (this.buffer.startsWith(BOM)) {
         this.buffer = this.buffer.slice(BOM.length);
-        this.atStart = false;
-      } else if (this.buffer.length > 0) {
-        this.atStart = false;
       }
     }
 
@@ -61,7 +59,7 @@ export class NdjsonLineReader {
     }
     this.buffer = this.buffer.slice(start);
 
-    if (this.buffer.length > NDJSON_MAX_LINE_BYTES) {
+    if (this.buffer.length > NDJSON_MAX_LINE_CHARS) {
       this.buffer = "";
       this.skipping = true;
     }
@@ -108,7 +106,7 @@ export interface NdjsonSink {
 /**
  * A backpressure-aware NDJSON writer.
  *
- * `write()` never returns a promise the caller has to await — diagnostics must
+ * `writeLine()` never returns a promise the caller has to await — diagnostics must
  * never block a turn — but it does honour `drain`: once the sink says
  * it is full, later records queue in memory instead of piling into the socket.
  * Past the 4 MiB queued-byte budget, records are **dropped**: an unbounded
@@ -119,30 +117,11 @@ export class NdjsonWriter {
   private queue: string[] = [];
   private queuedBytes = 0;
   private draining = false;
-  private closed = false;
 
   constructor(private readonly sink: NdjsonSink) {}
 
-  /** Serialise and enqueue one record. Returns false when it was dropped. */
-  write(record: unknown): boolean {
-    if (this.closed) {
-      return false;
-    }
-    let line: string;
-    try {
-      line = `${JSON.stringify(record)}\n`;
-    } catch {
-      // A cyclic or non-serialisable payload must not take the writer down.
-      return false;
-    }
-    return this.writeLine(line);
-  }
-
-  /** Enqueue an already-serialised line (a `\n` is appended when missing). */
+  /** Enqueue an already-serialised line (a `\n` is appended when missing). Returns false when it was dropped. */
   writeLine(line: string): boolean {
-    if (this.closed) {
-      return false;
-    }
     const payload = line.endsWith("\n") ? line : `${line}\n`;
     const bytes = Buffer.byteLength(payload);
 
@@ -160,13 +139,6 @@ export class NdjsonWriter {
       this.sink.once("drain", () => this.onDrain());
     }
     return true;
-  }
-
-  /** Stop accepting records and forget the queue. */
-  close(): void {
-    this.closed = true;
-    this.queue = [];
-    this.queuedBytes = 0;
   }
 
   private onDrain(): void {

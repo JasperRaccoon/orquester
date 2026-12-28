@@ -168,7 +168,7 @@ interface JsonlFileTailRead {
  * total cap: the reader turns records into items, not text, so the log grows
  * by what the agent did, and a transcript's bulk (the CLI's own context
  * attachments) is parsed and dropped. A partial last line waits for its
- * newline; a single line past `NDJSON_MAX_LINE_BYTES` is abandoned.
+ * newline; a single line past `NDJSON_MAX_LINE_CHARS` is abandoned.
  *
  * A missing file is not an error: the CLI creates it on the agent's first
  * write, which can come after the agent is named. Never throws.
