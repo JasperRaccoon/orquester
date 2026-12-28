@@ -18,6 +18,7 @@ import {
 
 import { shortAccountLabel } from "../../lib/account-label";
 import { parseKnowledgeSettings, type KnowledgeSettingsAnswer } from "../../lib/knowledge/validate";
+import { plural } from "./knowledge.logic";
 import { formatDuration } from "../../lib/workflows/format";
 import { compactCount } from "../topbar/usage-format";
 
@@ -160,8 +161,6 @@ export function knowledgeTokensText(tokens: { in: number; out: number }): string
   return `${compactCount(Math.max(0, tokens.in))} in · ${compactCount(Math.max(0, tokens.out))} out`;
 }
 
-const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-
 const RUN_OUTCOME: Record<KnowledgeRunSummary["outcome"], string> = {
   running: "running",
   ok: "finished",
@@ -181,7 +180,7 @@ export interface KnowledgeRunLine {
   title: string;
   /** When it started, e.g. "3h ago" ("" when the time does not parse). */
   when: string;
-  /** "4m 12s"-style, "" while running or unknown. */
+  /** "4m" or "1h 5m"; "" while running or unknown. */
   took: string;
   /** "12 entries · 48 tasks · 1.2M in · 340k out". */
   detail: string;
