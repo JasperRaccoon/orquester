@@ -4,6 +4,7 @@ import type { UsagePricesResponse } from "@orquester/api";
 
 import { getRegistryIcon } from "../../icons";
 import { ApiError } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
 import { cn } from "../../lib/cn";
 import { formatTokens } from "../../lib/usage-history-format";
 import { emitUsagePricesChanged } from "../../lib/usage-prices-events";
@@ -47,11 +48,6 @@ const PhoneLabel: React.FC<{ children: string }> = ({ children }) => (
     {children}
   </span>
 );
-
-function errorText(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return error.serverMessage ?? fallback;
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 /** "Model prices": the user's per-model price overrides and "map to" aliases on the connected daemon. */
 export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onClose, initialModel }) => {

@@ -4,7 +4,7 @@ import { normalizeRepoLabel, repoLabelProblem } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import { copyText } from "../../lib/clipboard";
-import { ApiError } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
 import { useApi } from "../../context/orquester-context";
 import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { setRepoLabel } from "../../lib/repo-identities/store";
@@ -22,12 +22,6 @@ import { Unfold } from "./unfold";
 
 // Loads with its first opening.
 const SecretFilesDialog = lazyDialog(lazyNamed(() => import("../secret-files/SecretFilesDialog"), "SecretFilesDialog"));
-
-/** The daemon's wording when it sent one. */
-function describeError(err: unknown, fallback: string): string {
-  if (err instanceof ApiError) return err.serverMessage ?? fallback;
-  return err instanceof Error ? err.message : fallback;
-}
 
 /**
  * Inline label editor, like `NewItemInput`: Enter or leaving the field saves,
@@ -71,7 +65,7 @@ const RepoLabelInput: React.FC<{
       onDone();
     } catch (err) {
       settled.current = false;
-      setProblem(describeError(err, "Could not rename the repo."));
+      setProblem(errorText(err, "Could not rename the repo."));
     }
   };
 
@@ -159,7 +153,7 @@ export const RepoGroupSection: React.FC<{
             icon: <RotateCcw size={13} />,
             onClick: () => {
               setError(null);
-              saveLabel(null).catch((err: unknown) => setError(describeError(err, "Could not reset the label.")));
+              saveLabel(null).catch((err: unknown) => setError(errorText(err, "Could not reset the label.")));
             }
           }
         ]
