@@ -2,10 +2,10 @@
 //!
 //! Catalog family module `files` (read_file): a file (paged) or a directory listing, through
 //! `DaemonApi::read_file_range` / `list_directory`.
-use super::{object, object_of, set, tool_error};
+use super::{object, object_of, set, spread, tool_error};
 use orq_api_5::api_pkg::ToolsetId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonApiOptional, ListFilesResult, ReadFileWindowOptions, ReadFileWindowResult};
-use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, result_bytes};
+use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, fitting_rows, result_bytes};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_3::mcp::fs_tools::{DEFAULT_READ_BYTES, FsDirectoryError, MAX_FS_ENTRIES, MAX_READ_BYTES};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
@@ -19,24 +19,23 @@ use serde_json::json;
 use std::rc::Rc;
 use zod::z;
 
-/// A listing that fits one result (`ok()` cuts anything over `MAX_RESULT_BYTES` and loses its fields): over budget, the entries after
-/// the last one that fits are dropped and `truncated` is set.
-fn fit_listing(mut listing: ListFilesResult) -> ListFilesResult {
-    if result_bytes(&listing) <= MAX_RESULT_BYTES {
-        return listing;
+/// The directory result, in one result (`ok()` cuts anything over `MAX_RESULT_BYTES` and loses its fields): over budget, the entries
+/// after the last one that fits are dropped and `truncated` is set.
+fn directory_result(mut listing: ListFilesResult) -> Map<String, Value> {
+    let result = |listing: &ListFilesResult| {
+        let mut result = object(json!({ "kind": "directory" }));
+        spread(&mut result, object_of(listing));
+        result
+    };
+    let whole = result(&listing);
+    if result_bytes(&whole) <= MAX_RESULT_BYTES {
+        return whole;
     }
-    let entries = std::mem::take(&mut listing.entries);
+    let mut entries = std::mem::take(&mut listing.entries);
     listing.truncated = true;
-    let mut used = result_bytes(&listing);
-    for entry in entries {
-        let cost = result_bytes(&entry) + i64::from(!listing.entries.is_empty()); // the separating comma
-        if used + cost > MAX_RESULT_BYTES {
-            break;
-        }
-        used += cost;
-        listing.entries.push(entry);
-    }
-    listing
+    entries.truncate(fitting_rows(&entries, MAX_RESULT_BYTES - result_bytes(&result(&listing))));
+    listing.entries = entries;
+    result(&listing)
 }
 
 /// The path a call reads: a chat caller's relative path is taken from its working directory (the one the gate classified), an
@@ -79,9 +78,7 @@ async fn run_read_file(args: ReadFileArgs, ctx: CallContext) -> Result<Map<Strin
         let read = match read_file_range(path.clone(), ReadFileWindowOptions { offset: Some(args.offset), max_bytes: Some(window) }).await {
             Ok(read) => read,
             Err(error) if error.is::<FsDirectoryError>() => {
-                let mut result = object(json!({ "kind": "directory" }));
-                super::spread(&mut result, object_of(&fit_listing(list_directory(path).await?)));
-                return Ok(result);
+                return Ok(directory_result(list_directory(path).await?));
             }
             Err(error) => return Err(error),
         };

@@ -5,7 +5,7 @@ use mcp_sdk::types::CallToolResult;
 use orq_api_5::api_pkg::{BoxOs, box_path_map_for, host_to_box_path};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_config_3::config_pkg::fs::FsSandboxError;
-use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, ListFilesEntry, ListFilesEntryKind, ListFilesResult};
 use orq_mcp_3::mcp::fs_tools::{DEFAULT_READ_BYTES, FsTools, FsToolsOptions, MAX_READ_BYTES};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, ThreadCaller};
@@ -113,6 +113,20 @@ async fn a_directory_is_listed_inside_one_result() {
     assert!(!kept.is_empty() && kept.len() < all.len(), "{} entries kept", kept.len());
     assert_eq!(kept, all[..kept.len()]);
     assert!(bytes(&listing) <= 60_000, "{} bytes", bytes(&listing));
+}
+
+/// read_file on a directory: the listing's other fields count against the one result too, whatever the length of the names
+#[rt::test]
+async fn a_listings_other_fields_count_too() {
+    let h = Harness::new();
+    for length in 85..=130 {
+        h.api.optional.borrow_mut().list_directory = Some(Rc::new(move |path| {
+            let entry = ListFilesEntry { name: "n".repeat(length), kind: ListFilesEntryKind::File, size: 0 };
+            Box::pin(async move { Ok(ListFilesResult { path, entries: vec![entry; 500], truncated: false }) })
+        }));
+        let listing = h.call(json!({ "path": "acme" })).await;
+        assert!((59_001..=60_000).contains(&bytes(&listing)), "names of {length}: {} bytes", bytes(&listing));
+    }
 }
 
 /// read_file shortens a default window that would not fit one result, and paging from nextOffset reads the file exactly

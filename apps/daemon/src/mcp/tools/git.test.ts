@@ -80,6 +80,30 @@ test("get_git_state diff: the working diff cut to one result with untracked file
   await assert.rejects(run({ project: "acme/api", view: "status", path: "src/a.ts" }), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
 });
 
+test("get_git_state: long paths and names are cut to one result, with how many were left out", async (t) => {
+  const { api, run } = await rig(t);
+  const long = (i: number) => `packages/feature/${String(i).padStart(3, "0")}-${"d".repeat(180)}`;
+  const names = Array.from({ length: 200 }, (_, i) => long(i));
+  const files = Array.from({ length: 300 }, (_, i) => ({ path: `new/${long(i)}`, oldPath: `old/${long(i)}`, status: "renamed", staged: true, unstaged: false }));
+  api.on("GET", "/api/git/status", { status: 200, body: { isRepo: true, branch: "main", files } });
+  const status = await run({ project: "acme/api", view: "status" });
+  assert.ok(bytes(status) <= 60_000 && bytes(status) > 59_000, `${bytes(status)} bytes`);
+  assert.deepEqual([status.branch, status.filesTruncated, status.omittedFiles], ["main", true, 300 - status.files.length]);
+  assert.deepEqual(status.files, files.slice(0, status.files.length));
+
+  const local = names.map((name) => ({ name, upstream: `origin/${name}`, current: false, ahead: 0, behind: 0 }));
+  api.on("GET", "/api/git/branches", { status: 200, body: { current: "main", local, remote: names } });
+  const branches = await run({ project: "acme/api", view: "branches" });
+  assert.ok(bytes(branches) <= 60_000, `${bytes(branches)} bytes`);
+  assert.ok(branches.local.length > 0); assert.equal(branches.omittedLocal, 200 - branches.local.length); assert.equal(branches.omittedRemote, 200 - branches.remote.length);
+
+  api.on("GET", "/api/git/working-diff", { status: 200, body: { isRepo: true, diff: "+".repeat(200_000), truncated: false, untracked: names.map((name) => name.repeat(2)) } });
+  const working = await run({ project: "acme/api", view: "diff" });
+  assert.ok(bytes(working) <= 60_000, `${bytes(working)} bytes`);
+  assert.ok(working.untracked.length > 0); assert.equal(working.omittedUntracked, 200 - working.untracked.length);
+  assert.ok(working.diff.length > 29_000, "the diff keeps half of the result");
+});
+
 test("get_git_state defaults to the chat project, requires an external project, and rejects ignored arguments before approval", async (t) => {
   const { api, chat, execute } = await rig(t);
   api.on("GET", "/api/git/status", { status: 200, body: { isRepo: false, files: [] } });

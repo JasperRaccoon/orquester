@@ -68,6 +68,16 @@ test("read_file on a directory lists it (list_files' successor) inside one resul
   assert.ok(bytes(r) <= 60_000, `${bytes(r)} bytes`);
 });
 
+test("read_file on a directory: the listing's other fields count against the one result too, whatever the length of the names", async (t) => {
+  const { ctx } = await harness(t);
+  for (let length = 85; length <= 130; length += 1) {
+    const entries = Array.from({ length: 500 }, () => ({ name: "n".repeat(length), kind: "file" as const, size: 0 }));
+    ctx.api.listDirectory = async (path) => ({ path, entries, truncated: false });
+    const r = await call(ctx, { path: "acme" });
+    assert.ok(bytes(r) <= 60_000 && bytes(r) > 59_000, `names of ${length}: ${bytes(r)} bytes`);
+  }
+});
+
 test("read_file shortens a default window that would not fit one result, and paging from nextOffset reads the file exactly", async (t) => {
   const { sandbox, ctx } = await harness(t);
   // ~200 KB of source-like text: a 64 KiB window of it is well over one result once JSON-escaped.

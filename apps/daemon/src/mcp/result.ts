@@ -45,6 +45,18 @@ export const resultBytes = (value: unknown): number => Buffer.byteLength(JSON.st
 /** A string's size inside a JSON result: escaped, UTF-8, without its quotes. */
 export const jsonBytes = (text: string): number => Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
 
+/** How many of the first `rows` fit `budget` bytes of a JSON list, its brackets not counted. */
+export function fittingRows(rows: readonly unknown[], budget: number): number {
+  let used = 0;
+  let kept = 0;
+  for (const row of rows) {
+    used += resultBytes(row) + (kept > 0 ? 1 : 0); // the separating comma
+    if (used > budget) break;
+    kept += 1;
+  }
+  return kept;
+}
+
 /** The longest prefix of `text` (never splitting a character) whose JSON size fits `budget` bytes. */
 export function fitJsonBytes(text: string, budget: number): { text: string; truncated: boolean } {
   if (jsonBytes(text) <= budget) return { text, truncated: false };

@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 use orq_api_5::api_pkg::{GitDiffResponse, GitWorkingDiffResponse, ToolsetId};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::expect_ok;
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
+use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, fitting_rows, result_bytes};
 use orq_mcp_2::mcp::addressing::{ProjectRef, caller_host_path};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller, ToolResultKind, ToolSpec,
@@ -62,18 +62,16 @@ fn file_in_project(project_path: &str, path: &str, caller: &ToolCaller) -> Resul
     Ok(ProjectFile { absolute, relative: rel })
 }
 
-/// The first `max` rows and, when some were left out, how many.
-fn capped(mut rows: Vec<Value>, max: usize, key: &str) -> Map<String, Value> {
-    let omitted = rows.len().saturating_sub(max);
-    rows.truncate(max);
-    let mut result = Map::new();
-    set(&mut result, key, rows);
-    if omitted > 0 {
-        let (first, rest) = key.split_at(1);
-        set(&mut result, &format!("{key}Truncated"), true);
-        set(&mut result, &format!("omitted{}{rest}", first.to_uppercase()), omitted);
+/// `{ [key]: rows }` in at most `budget` bytes: the first `max` rows that fit and, when some were left out, how many.
+fn capped(rows: &[Value], max: usize, key: &str, budget: i64) -> Map<String, Value> {
+    let whole = object(json!({ (key): rows }));
+    if rows.len() <= max && result_bytes(&whole) <= budget {
+        return whole;
     }
-    result
+    let (first, rest) = key.split_at(1);
+    let omitted = format!("omitted{}{rest}", first.to_uppercase());
+    let cut = |kept: usize| object(json!({ (key): rows[..kept], (format!("{key}Truncated")): true, (omitted.as_str()): rows.len() - kept }));
+    cut(fitting_rows(rows, budget - result_bytes(&cut(0))).min(max))
 }
 
 /// A diff text cut to what the rest of the result leaves of one result (as get_turn_diff fits its diff).
@@ -131,7 +129,8 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
             let files = take_rows(&mut status, "files")?;
             let mut result = object(json!({ "project": label }));
             spread(&mut result, status);
-            spread(&mut result, capped(files, MAX_GIT_FILES, "files"));
+            let budget = MAX_RESULT_BYTES - result_bytes(&result);
+            spread(&mut result, capped(&files, MAX_GIT_FILES, "files", budget));
             Ok(result)
         }
         GitView::Branches => {
@@ -140,8 +139,13 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
             if let Some(current) = branches.get("current") {
                 set(&mut result, "current", current);
             }
-            spread(&mut result, capped(take_rows(&mut branches, "local")?, MAX_GIT_BRANCHES, "local"));
-            spread(&mut result, capped(take_rows(&mut branches, "remote")?, MAX_GIT_BRANCHES, "remote"));
+            let (local, remote) = (take_rows(&mut branches, "local")?, take_rows(&mut branches, "remote")?);
+            let budget = MAX_RESULT_BYTES - result_bytes(&result);
+            // The local branches leave room for what the remote list takes at least: that it was cut, and by how many.
+            let local = capped(&local, MAX_GIT_BRANCHES, "local", budget - result_bytes(&capped(&remote, 0, "remote", 0)));
+            let remote = capped(&remote, MAX_GIT_BRANCHES, "remote", budget - result_bytes(&local));
+            spread(&mut result, local);
+            spread(&mut result, remote);
             Ok(result)
         }
         GitView::Log => {
@@ -169,7 +173,9 @@ async fn run_git_state(args: GitArgs, ctx: CallContext) -> Result<Map<String, Va
             let query = [("maxBytes", MAX_RESULT_BYTES.to_string())];
             let res: GitWorkingDiffResponse = git_read(&ctx, &project, "/api/git/working-diff", &query).await?;
             let mut frame = object(json!({ "project": label, "isRepo": res.is_repo }));
-            spread(&mut frame, capped(res.untracked.into_iter().map(Value::from).collect(), MAX_GIT_UNTRACKED, "untracked"));
+            let untracked: Vec<Value> = res.untracked.into_iter().map(Value::from).collect();
+            // The untracked files take at most half of the result: the rest is the diff's.
+            spread(&mut frame, capped(&untracked, MAX_GIT_UNTRACKED, "untracked", MAX_RESULT_BYTES / 2));
             Ok(with_diff(frame, &res.diff, res.truncated))
         }
     }

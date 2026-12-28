@@ -6,7 +6,7 @@ import type { GitBranchesResponse, GitDiffResponse, GitLogEntry, GitStatusRespon
 import { callerHostPath, resolveProject, type ProjectRef } from "../addressing.ts";
 import { defineTool, READ_ONLY, type AnyOrquesterTool, type ScopeContext, type ToolCaller } from "../catalog/contract.ts";
 import { expectOk, ToolError } from "../errors.ts";
-import { clipText, fitJsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
+import { clipText, fitJsonBytes, fittingRows, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 
 /** Rows a list view keeps before it says `truncated` (each a short record). */
 const MAX_GIT_FILES = 300;
@@ -36,9 +36,12 @@ function fileInProject(projectPath: string, path: string, caller: ToolCaller): {
   return { absolute, relative: rel.split(sep).join("/") };
 }
 
-/** The first `max` rows and, when some were left out, how many. */
-function capped<T>(rows: readonly T[], max: number, key: string): Record<string, unknown> {
-  return rows.length > max ? { [key]: rows.slice(0, max), [`${key}Truncated`]: true, [`omitted${key[0]!.toUpperCase()}${key.slice(1)}`]: rows.length - max } : { [key]: [...rows] };
+/** `{ [key]: rows }` in at most `budget` bytes: the first `max` rows that fit and, when some were left out, how many. */
+function capped(rows: readonly unknown[], max: number, key: string, budget: number): Record<string, unknown> {
+  const whole = { [key]: rows };
+  if (rows.length <= max && resultBytes(whole) <= budget) return whole;
+  const cut = (kept: number) => ({ [key]: rows.slice(0, kept), [`${key}Truncated`]: true, [`omitted${key[0]!.toUpperCase()}${key.slice(1)}`]: rows.length - kept });
+  return cut(Math.min(max, fittingRows(rows, budget - resultBytes(cut(0)))));
 }
 
 /** A diff text cut to what the rest of the result leaves of one result (as get_turn_diff fits its diff). */
@@ -85,11 +88,16 @@ const getGitState = defineTool({
       case "status": {
         const status = expectOk<GitStatusResponse>(await api.request("GET", "/api/git/status", { query: where }));
         const { files, ...rest } = status;
-        return { project: label, ...rest, ...capped(files, MAX_GIT_FILES, "files") };
+        const frame = { project: label, ...rest };
+        return { ...frame, ...capped(files, MAX_GIT_FILES, "files", MAX_RESULT_BYTES - resultBytes(frame)) };
       }
       case "branches": {
         const branches = expectOk<GitBranchesResponse>(await api.request("GET", "/api/git/branches", { query: where }));
-        return { project: label, current: branches.current, ...capped(branches.local, MAX_GIT_BRANCHES, "local"), ...capped(branches.remote, MAX_GIT_BRANCHES, "remote") };
+        const frame = { project: label, current: branches.current };
+        const budget = MAX_RESULT_BYTES - resultBytes(frame);
+        // The local branches leave room for what the remote list takes at least: that it was cut, and by how many.
+        const local = capped(branches.local, MAX_GIT_BRANCHES, "local", budget - resultBytes(capped(branches.remote, 0, "remote", 0)));
+        return { ...frame, ...local, ...capped(branches.remote, MAX_GIT_BRANCHES, "remote", budget - resultBytes(local)) };
       }
       case "log": {
         const log = expectOk<GitLogEntry[]>(await api.request("GET", "/api/git/log", { query: { ...where, limit: String(args.limit) } }));
@@ -106,7 +114,8 @@ const getGitState = defineTool({
           return withDiff({ project: label, file: file.relative, staged: args.staged, binary: res.binary }, res.diff, false);
         }
         const res = expectOk<GitWorkingDiffResponse>(await api.request("GET", "/api/git/working-diff", { query: { ...where, maxBytes: String(MAX_RESULT_BYTES) } }));
-        const frame = { project: label, isRepo: res.isRepo, ...capped(res.untracked, MAX_GIT_UNTRACKED, "untracked") };
+        // The untracked files take at most half of the result: the rest is the diff's.
+        const frame = { project: label, isRepo: res.isRepo, ...capped(res.untracked, MAX_GIT_UNTRACKED, "untracked", MAX_RESULT_BYTES / 2) };
         return withDiff(frame, res.diff, res.truncated);
       }
     }

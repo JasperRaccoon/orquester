@@ -6,23 +6,17 @@ import { defineTool, READ_ONLY, type AnyOrquesterTool, type ToolCaller } from ".
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
 import { DEFAULT_READ_BYTES, FsDirectoryError, MAX_FS_ENTRIES, MAX_READ_BYTES, type ListFilesResult } from "../fs-tools.ts";
-import { MAX_RESULT_BYTES, resultBytes } from "../result.ts";
+import { fittingRows, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 
 /**
- * A listing that fits one result (ok() cuts anything over MAX_RESULT_BYTES and loses its fields):
- * over budget, the entries after the last one that fits are dropped and truncated is set.
+ * The directory result, in one result (ok() cuts anything over MAX_RESULT_BYTES and loses its
+ * fields): over budget, the entries after the last one that fits are dropped and truncated is set.
  */
-function fitListing(listing: ListFilesResult): ListFilesResult {
-  if (resultBytes(listing) <= MAX_RESULT_BYTES) return listing;
-  let used = resultBytes({ ...listing, entries: [], truncated: true });
-  let kept = 0;
-  for (const entry of listing.entries) {
-    const cost = resultBytes(entry) + (kept > 0 ? 1 : 0); // the separating comma
-    if (used + cost > MAX_RESULT_BYTES) break;
-    used += cost;
-    kept += 1;
-  }
-  return { ...listing, entries: listing.entries.slice(0, kept), truncated: true };
+function directoryResult(listing: ListFilesResult): Record<string, unknown> {
+  const result = { kind: "directory", ...listing };
+  if (resultBytes(result) <= MAX_RESULT_BYTES) return result;
+  const room = MAX_RESULT_BYTES - resultBytes({ ...result, entries: [], truncated: true });
+  return { ...result, entries: listing.entries.slice(0, fittingRows(listing.entries, room)), truncated: true };
 }
 
 /**
@@ -73,7 +67,7 @@ const readFile = defineTool({
       try {
         read = await files.readFileRange(path, { offset: args.offset, maxBytes: window });
       } catch (error) {
-        if (error instanceof FsDirectoryError) return { kind: "directory", ...fitListing(await files.listDirectory(path)) };
+        if (error instanceof FsDirectoryError) return directoryResult(await files.listDirectory(path));
         throw error;
       }
       // A window ends on a character boundary, so it can cover fewer bytes than asked: the next one starts right after

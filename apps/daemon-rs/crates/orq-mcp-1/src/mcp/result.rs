@@ -58,6 +58,18 @@ pub fn json_bytes(text: &str) -> i64 {
     json::quote(text).len() as i64 - 2
 }
 
+/// How many of the first `rows` fit `budget` bytes of a JSON list, its brackets not counted.
+pub fn fitting_rows<T: Serialize>(rows: &[T], budget: i64) -> usize {
+    let mut used = 0;
+    for (kept, row) in rows.iter().enumerate() {
+        used += result_bytes(row) + i64::from(kept > 0); // the separating comma
+        if used > budget {
+            return kept;
+        }
+    }
+    rows.len()
+}
+
 /// The longest prefix of `text` (never splitting a character) whose JSON size fits `budget` bytes.
 pub fn fit_json_bytes(text: &str, budget: i64) -> CappedText<'_> {
     if json_bytes(text) <= budget {
