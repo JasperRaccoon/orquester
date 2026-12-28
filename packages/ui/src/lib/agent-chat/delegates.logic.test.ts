@@ -124,6 +124,23 @@ describe("the subagent strip's grouping", () => {
     );
   });
 
+  it("keeps the strip of a delegating call right after another tool call, in a running and in an expanded turn", () => {
+    const items: ThreadItem[] = [
+      message("user", "Go", { turnId: "t1", createdAt: stamp(0) }),
+      activity("tool.completed", { itemType: "command_execution", command: "ls", status: "completed" }, { turnId: "t1", createdAt: stamp(1) }),
+      ...createCall("c1", 2, { threadId: "k1" })
+    ];
+    const running = rowsOf(items, { isWorking: true, runningTurnId: "t1", activeTurnStartedAt: stamp(0) });
+    const expanded = rowsOf(items, { expandedTurnIds: new Set(["t1"]) });
+    for (const rows of [running, expanded]) {
+      assert.equal(rows.filter((row) => row.kind === "work").length, 1, "the command keeps its own row");
+      assert.deepEqual(
+        groups(rows).map((group) => group.children.map((child) => child.threadId)),
+        [["k1"]]
+      );
+    }
+  });
+
   it("shows a delegating call still opening its chat as a starting child, and the same call once it opened it", () => {
     const running = { isWorking: true, runningTurnId: "t1", activeTurnStartedAt: stamp(0) } as const;
     const before = groups(rowsOf([message("user", "Go", { turnId: "t1", createdAt: stamp(0) }), ...createCall("c1", 1)], running));

@@ -1540,13 +1540,7 @@ function deriveRowsDetailed(input: TimelineRowsInput): {
         if (
           !nextEntry ||
           nextEntry.kind !== "work" ||
-          nextEntry.entry.agentSpawn !== undefined ||
-          nextEntry.entry.questionAnswer !== undefined ||
-          isCompactionEntry(nextEntry) ||
-          isGoalEntry(nextEntry) ||
-          isVisualEntry(nextEntry) ||
-          isImagePendingEntry(nextEntry) ||
-          nextEntry.entry.tone === "error" ||
+          !isGroupingEntry(nextEntry) ||
           activeWorkEntryIds.has(nextEntry.id) ||
           collapsedEntryIds.has(nextEntry.id) ||
           foldsByAnchorEntryId.has(nextEntry.id)
