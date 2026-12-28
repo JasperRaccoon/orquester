@@ -291,21 +291,29 @@ pub async fn claude_plugin_entry_ids(root: &str, plugin_name: &str, manifest: Op
     unique(command_names.iter().map(|name| format!("{plugin_name}:{name}")).chain(skill_ids))
 }
 
-/// The project's own skill and command names, as Claude would list them for a session in `cwd`: `.claude/skills` and
-/// `.claude/commands` of `cwd` and each ancestor, stopping BELOW `home` (whose `.claude` is the user scope). `fs`: where the project's
-/// files are (a box project's box).
-pub async fn claude_project_entry_names(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
-    let mut names = Vec::new();
+/// `cwd` and each ancestor, nearest first, stopping BELOW `home` (whose `.claude` is the user scope).
+pub fn claude_project_dirs(cwd: &str, home: &str) -> Vec<String> {
+    let mut dirs = Vec::new();
     let stop = resolve(&[home]);
     let mut dir = resolve(&[cwd]);
     while dir != stop {
-        names.extend(claude_command_names_in(&join(&[&dir, ".claude", "commands"]), None, fs).await);
-        names.extend(claude_skill_names_in(&join(&[&dir, ".claude", "skills"]), fs).await);
         let parent = dirname(&dir);
-        if parent == dir {
+        let is_root = parent == dir;
+        dirs.push(std::mem::replace(&mut dir, parent));
+        if is_root {
             break;
         }
-        dir = parent;
+    }
+    dirs
+}
+
+/// The project's own skill and command names, as Claude would list them for a session in `cwd`: `.claude/skills` and
+/// `.claude/commands` of each of its [`claude_project_dirs`]. `fs`: where the project's files are (a box project's box).
+pub async fn claude_project_entry_names(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
+    let mut names = Vec::new();
+    for dir in claude_project_dirs(cwd, home) {
+        names.extend(claude_command_names_in(&join(&[&dir, ".claude", "commands"]), None, fs).await);
+        names.extend(claude_skill_names_in(&join(&[&dir, ".claude", "skills"]), fs).await);
     }
     unique(names)
 }

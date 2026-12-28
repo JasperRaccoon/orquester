@@ -232,20 +232,28 @@ export async function claudePluginEntryIds(root: string, pluginName: string, man
   return unique([...commandNames.map((name) => `${pluginName}:${name}`), ...skillIds]);
 }
 
+/** `cwd` and each ancestor, nearest first, stopping BELOW `home` (whose `.claude` is the user scope). */
+export function claudeProjectDirs(cwd: string, home: string): string[] {
+  const dirs: string[] = [];
+  const stop = resolve(home);
+  for (let dir = resolve(cwd); dir !== stop; dir = dirname(dir)) {
+    dirs.push(dir);
+    if (dirname(dir) === dir) break;
+  }
+  return dirs;
+}
+
 /**
  * The project's own skill and command names, as Claude would list them for
- * a session in `cwd`: `.claude/skills` and `.claude/commands` of `cwd` and
- * each ancestor, stopping BELOW `home` (whose `.claude` is the user scope).
+ * a session in `cwd`: `.claude/skills` and `.claude/commands` of each of
+ * its {@link claudeProjectDirs}.
  * `fs`: where the project's files are (a box project's box).
  */
 export async function claudeProjectEntryNames(cwd: string, home: string, fs: ClaudeNamesFs = HOST_FS): Promise<string[]> {
   const names: string[] = [];
-  const stop = resolve(home);
-  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    if (dir === stop) break;
+  for (const dir of claudeProjectDirs(cwd, home)) {
     names.push(...(await claudeCommandNamesIn(join(dir, ".claude", "commands"), undefined, fs)));
     names.push(...(await claudeSkillNamesIn(join(dir, ".claude", "skills"), fs)));
-    if (dirname(dir) === dir) break;
   }
   return unique(names);
 }

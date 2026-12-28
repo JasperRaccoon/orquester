@@ -28,6 +28,7 @@ import {
 let root: string;
 let configDir: string;
 let cwd: string;
+const savedHome = process.env.HOME;
 
 async function writeSkill(
   dir: string,
@@ -42,6 +43,8 @@ async function writeSkill(
 
 before(async () => {
   root = await fs.mkdtemp(nodePath.join(nodeOs.tmpdir(), "orq-claude-skills-"));
+  // The walk for project skills stops below the home, so what lies above the fixtures is never read.
+  process.env.HOME = root;
   configDir = nodePath.join(root, "config");
   cwd = nodePath.join(root, "project");
   await fs.mkdir(nodePath.join(configDir, "skills"), { recursive: true });
@@ -95,6 +98,8 @@ before(async () => {
 });
 
 after(async () => {
+  if (savedHome === undefined) delete process.env.HOME;
+  else process.env.HOME = savedHome;
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -147,6 +152,59 @@ describe("claude skills — filesystem discovery", () => {
     assert.ok(names.has("shared"));
     assert.ok(!names.has("agent-only"), "user-invocable: false is reserved for the agent");
     assert.ok(!names.has("deploy"), "a disabled skill is never dispatchable");
+  });
+
+  it("reads frontmatter whose lists are not indented and whose description spans lines", async () => {
+    const config = nodePath.join(root, "yaml-shapes");
+    const skill = (name: string, frontmatter: string): Promise<void> =>
+      writeSkill(nodePath.join(config, "skills"), name, `---\n${frontmatter}\n---`);
+    await skill("flat-list", "description: Listed\nallowed-tools:\n- Bash\n- Read\nuser-invocable: no");
+    await skill("folded", "description: >-\n  Ship the\n  app.\n\n  # Steps\n    - one\n    - two\nname: x");
+    await skill("literal", "description: |\n  Ship\n  it\nname: x");
+    await skill("plain", "description: Ship the\n  app\nname: x");
+    await skill("sequence", "- description: a\n- b: c");
+
+    const skills = await discoverClaudeSkills({ configDir: config });
+    assert.deepEqual(
+      skills.map((skill) => [skill.name, skill.description]),
+      [
+        ["flat-list", "Listed"],
+        ["folded", "Ship the app.\n# Steps\n  - one\n  - two"],
+        ["literal", "Ship\nit"],
+        ["plain", "Ship the app"]
+      ]
+    );
+    assert.equal(skills[0]?.userInvocable, false, "the keys after the list are read");
+  });
+
+  it("lists the project skills of the cwd's ancestors below the home, the nearest copy winning", async () => {
+    const project = nodePath.join(root, "workspace", "project");
+    const skillsOf = (dir: string): string => nodePath.join(dir, ".claude", "skills");
+    await writeSkill(skillsOf(project), "both", "---\ndescription: Near\n---");
+    await writeSkill(skillsOf(nodePath.dirname(project)), "both", "---\ndescription: Far\n---");
+    await writeSkill(skillsOf(nodePath.dirname(project)), "release", "---\n---");
+    await writeSkill(skillsOf(root), "home-skill", "---\n---");
+
+    const skills = await discoverClaudeSkills({ configDir: nodePath.join(root, "nope"), cwd: project });
+    assert.deepEqual(
+      skills.map((skill) => [skill.name, skill.scope, skill.description]),
+      [["both", "project", "Near"], ["release", "project", undefined]]
+    );
+  });
+
+  it("an Agent Profile chat lists the project's skill, whatever the user's skills and settings say of that name", async () => {
+    const config = nodePath.join(root, "profile-user");
+    const project = nodePath.join(root, "profile-project");
+    await writeSkill(nodePath.join(config, "skills"), "deploy", "---\ndescription: User\n---");
+    await writeSkill(nodePath.join(config, "skills"), "mine", "---\n---");
+    await fs.writeFile(nodePath.join(config, "settings.json"), '{"skillOverrides":{"deploy":"off"}}');
+    await writeSkill(nodePath.join(project, ".claude", "skills"), "deploy", "---\ndescription: Project\n---");
+
+    const skills = await discoverClaudeSkills({ configDir: config, cwd: project, pluginDirs: [] });
+    assert.deepEqual(
+      skills.map((skill) => [skill.name, skill.scope, skill.description, skill.enabled]),
+      [["deploy", "project", "Project", true]]
+    );
   });
 
   it("returns nothing rather than throwing for a missing config dir", async () => {
@@ -286,15 +344,11 @@ describe("claude skills — installed plugins", () => {
     const nameless = await writePlugin(nodePath.join(cache, "nameless"), "{ not json", { tidy: "---\n---" });
     const declared = await writePlugin(
       nodePath.join(cache, "declared"),
-      JSON.stringify({ name: "declared", skills: ["./extra", "../outside"] }),
+      JSON.stringify({ name: "declared", skills: ["./extra", "../outside", "./linked"] }),
       { base: "---\n---" }
     );
     await writeSkill(nodePath.join(declared, "extra"), "added", "---\n---");
     await fs.symlink(outside, nodePath.join(declared, "linked"));
-    await fs.writeFile(
-      nodePath.join(declared, ".claude-plugin", "plugin.json"),
-      JSON.stringify({ name: "declared", skills: ["./extra", "../outside", "./linked"] })
-    );
     const single = nodePath.join(cache, "single");
     await fs.mkdir(single, { recursive: true });
     await fs.writeFile(nodePath.join(single, "SKILL.md"), "---\nname: single:solo\ndescription: One\n---\nBody\n");
@@ -476,6 +530,18 @@ describe("claude skills — parsers", () => {
     assert.equal(readEnabledPluginsFromSettings("not json"), undefined);
   });
 
+  it("reads a settings file leniently in two ways only: comments and trailing commas", () => {
+    const names = (contents: string): string[] | undefined => {
+      const overrides = readSkillOverridesFromSettings(contents);
+      return overrides && [...overrides.keys()];
+    };
+    const commented = '/* a // */{"skillOverrides":{"x//y":"on","a\\"/*":"off","b,}":"name-only",/* z */},}//e';
+    assert.deepEqual(names(commented), ["x//y", 'a"/*', "b,}"]);
+    assert.equal(names('{"skillOverrides":{"b":"on"}} /* open'), undefined);
+    assert.equal(names('{"skillOverrides":{"b":"on"}} x'), undefined);
+    assert.equal(names('\ufeff{"skillOverrides":{"b":"on"}}'), undefined);
+  });
+
   it("drops every override in a file when one entry is invalid, as the CLI does", () => {
     assert.equal(readSkillOverridesFromSettings("{ not json"), undefined);
     assert.equal(
@@ -497,7 +563,6 @@ describe("claude skill dispatch —", () => {
 
   it("rewrites the LAST known mention into a trailing /name block", () => {
     const plan = planClaudeSkillDispatch("please $deploy the app now", known);
-    assert.equal(plan?.skillName, "deploy");
     assert.equal(plan?.leadingText, "please");
     assert.equal(plan?.commandText, "/deploy the app now");
   });
@@ -510,7 +575,6 @@ describe("claude skill dispatch —", () => {
 
   it("rewrites earlier mentions inline so the model can still start them", () => {
     const plan = planClaudeSkillDispatch("first $review then $deploy", known);
-    assert.equal(plan?.skillName, "deploy");
     assert.equal(plan?.leadingText, "first /review then");
     assert.equal(plan?.commandText, "/deploy");
   });

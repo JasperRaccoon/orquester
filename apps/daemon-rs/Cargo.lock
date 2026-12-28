@@ -1303,6 +1303,7 @@ version = "0.0.0"
 dependencies = [
  "claude-sdk",
  "indexmap",
+ "jsonc",
  "orq-agent-host-support-1",
  "orq-agent-isolation-1",
  "orq-api-agent-chat-13",
@@ -2049,6 +2050,7 @@ dependencies = [
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-auth-1",
+ "orq-boxes-1",
  "orq-boxes-client-1",
  "orq-config-3",
  "orq-contracts-1",
