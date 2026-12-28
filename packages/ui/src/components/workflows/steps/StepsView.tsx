@@ -310,6 +310,8 @@ const StepCard: React.FC<{
         aria-current={selected ? "true" : undefined}
         onClick={() => onOpen(row.nodeId)}
         onKeyDown={(event) => {
+          // A button inside the card answers its own keys.
+          if (event.target !== event.currentTarget) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             onOpen(row.nodeId);
