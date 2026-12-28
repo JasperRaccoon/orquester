@@ -173,7 +173,7 @@ function SessionHistory({
   // A composer send in flight holds a rewind back, as the composer's picker does.
   const sending = useComposerSending(sessionId);
   const busyReason = rewindBusyReason({ ...model.thread.busy, isSending: sending });
-  const indexView = indexViewOf(model.index, { searching });
+  const indexView = indexViewOf(model.index, searching);
   const threadLoading = !model.thread.hasHead;
   const gitRepo = useIsGitRepo(
     model.thread.cwd ?? projectPath,

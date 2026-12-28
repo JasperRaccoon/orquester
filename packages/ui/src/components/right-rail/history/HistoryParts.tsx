@@ -2,16 +2,16 @@
  * The History panel's small shared pieces: the timeline, the diff counts,
  * the Insert / Send pair (styled as the Saved prompts panel's), the card's
  * secondary actions, its one feedback line, and the inline rewind confirm.
- * Presentational only — every piece takes props, so the render check needs no
- * live store.
+ * Presentational only: every piece takes props.
  */
 
 import React from "react";
 import { ArrowUpRight, Check, LoaderCircle, Undo2 } from "lucide-react";
 
 import type { DiffSummary } from "../../../lib/prompt-history/checkpoints.logic";
+import type { RewindOutcome, RewindPrompt } from "../../../lib/prompt-history/rewind.logic";
 import { cn } from "../../../lib/cn";
-import { RewindConfirmPanel } from "../../agent-chat/composer/RewindControl";
+import { rewindDroppedTurnCount, RewindConfirmPanel } from "../../agent-chat/composer/RewindControl";
 import { Button } from "../../ui";
 import { RailSectionLabel, railCardClass } from "../primitives";
 import { dayLabel, diffSummaryTitle, filesLabel, previewText, rewindCost, type Feedback } from "./history-format";
@@ -291,7 +291,7 @@ export function FeedbackLine({ feedback }: { feedback: Feedback | null }): React
 }
 
 /** Where a card's "Rewind to here" stands. */
-export type RewindPhase = "idle" | "confirm" | "running";
+type RewindPhase = "idle" | "confirm" | "running";
 
 export interface RewindView {
   /** Turns the rewind removes, the prompt's own included. */
@@ -306,7 +306,7 @@ export interface RewindView {
   onConfirm: () => void;
 }
 
-export interface RewindPhaseControls {
+interface RewindPhaseControls {
   phase: RewindPhase;
   /** For {@link RewindView.buttonRef}. */
   buttonRef: React.RefObject<HTMLButtonElement>;
@@ -329,7 +329,7 @@ export interface RewindPhaseControls {
  * ref, focused again whenever the confirm closes without the card leaving —
  * Back, Escape, a failure — so the keyboard stays where the user was.
  */
-export function useRewindPhase(): RewindPhaseControls {
+function useRewindPhase(): RewindPhaseControls {
   const [phase, setPhase] = React.useState<RewindPhase>("idle");
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const refocus = React.useRef(false);
@@ -357,6 +357,85 @@ export function useRewindPhase(): RewindPhaseControls {
     []
   );
   return { phase, buttonRef, ...transitions };
+}
+
+/**
+ * A card's rewind to `prompt`, its confirm included; `rewind` is null when there
+ * is no prompt to go back to or it is not offered. The card opens clean — no
+ * feedback left from a request that answered while it was closed — and closes
+ * forgetting any open confirm. `alive` is false once the card is unmounted.
+ */
+export function useCardRewind(input: {
+  prompt: RewindPrompt | null;
+  /** The turns the rewind keeps; null when it is not offered. */
+  targetTurnCount: number | null;
+  startedTurnCount: number;
+  /** Why it must wait right now; null when it may go. */
+  busyReason: string | null;
+  expanded: boolean;
+  showFeedback: (next: Feedback | null) => void;
+  /** {@link useCardFocus}'s. */
+  noteToggle: () => void;
+  rewind: (prompt: RewindPrompt) => Promise<RewindOutcome>;
+  onRewound: (messageId: string) => void;
+  onLeave?: () => void;
+}): { rewind: RewindView | null; alive: React.RefObject<boolean> } {
+  const { prompt, targetTurnCount, expanded, showFeedback } = input;
+  const { phase, buttonRef, confirm, cancel, run, fail, land, reset } = useRewindPhase();
+  // Set in the effect, not only at creation: StrictMode's rehearsal unmount
+  // would otherwise leave it false for the card's whole life.
+  const alive = React.useRef(false);
+  React.useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  React.useEffect(() => {
+    showFeedback(null);
+    if (!expanded) reset();
+  }, [expanded, showFeedback, reset]);
+
+  if (prompt === null || targetTurnCount === null) return { rewind: null, alive };
+  return {
+    alive,
+    rewind: {
+      droppedTurnCount: rewindDroppedTurnCount({ startedTurnCount: input.startedTurnCount, targetTurnCount }),
+      buttonRef,
+      // While its own rewind runs the thread reads busy (`reverting`); the
+      // action then shows its spinner, not the wait reason.
+      busyReason: phase === "running" ? null : input.busyReason,
+      phase,
+      onStart: () => {
+        showFeedback(null);
+        confirm();
+      },
+      onCancel: cancel,
+      onConfirm: () => {
+        run();
+        input
+          .rewind(prompt)
+          .then((outcome) => {
+            // A rewind that landed took this prompt out of the thread, and
+            // usually this card with it: the list and the sheet still hear.
+            if (outcome.ok) {
+              // Should the card stay, the keyboard lands on its header.
+              input.noteToggle();
+              input.onRewound(prompt.messageId);
+              input.onLeave?.();
+            }
+            if (!alive.current) return;
+            if (outcome.ok) {
+              land();
+            } else {
+              fail();
+              showFeedback({ tone: "error", text: outcome.reason });
+            }
+          })
+          .catch(() => undefined);
+      }
+    }
+  };
 }
 
 /**
