@@ -13,6 +13,7 @@ import {
   X
 } from "lucide-react";
 import type { AccountSummary, CreateAccountRequest, GitProviderId } from "@orquester/api";
+import { copyText } from "../../lib/clipboard";
 import { cn } from "../../lib/cn";
 import { Button, ConfirmDialog, IconButton, Input, Modal, ModalCloseButton } from "../ui";
 import { BitbucketIcon } from "../../icons";
@@ -126,6 +127,9 @@ const REPO_TOKEN_HINT: Record<GitProviderId, React.ReactNode> = {
   )
 };
 
+/** When a token expires. A date from the form's date field has no time: it means that day here, not UTC midnight. */
+const expiryDate = (value: string): Date => new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
+
 /**
  * Whole days until a token expires, or null when the account carries no expiry
  * (GitHub PATs may be non-expiring; Bitbucket tokens always expire). Unparsable
@@ -133,7 +137,7 @@ const REPO_TOKEN_HINT: Record<GitProviderId, React.ReactNode> = {
  */
 const daysUntilExpiry = (iso?: string): number | null => {
   if (!iso) return null;
-  const at = Date.parse(iso);
+  const at = expiryDate(iso).getTime();
   return Number.isFinite(at) ? Math.ceil((at - Date.now()) / 86_400_000) : null;
 };
 
@@ -317,7 +321,7 @@ const AccountRow: React.FC<{
 }) => {
   const days = daysUntilExpiry(account.tokenExpiresAt);
   const expiryTitle = account.tokenExpiresAt
-    ? `Token expires ${new Date(account.tokenExpiresAt).toLocaleDateString()}`
+    ? `Token expires ${expiryDate(account.tokenExpiresAt).toLocaleDateString()}`
     : undefined;
   const meta = [
     `@${account.login}`,
@@ -677,12 +681,8 @@ const ManualKeyModal: React.FC<{ account: AccountSummary; onClose: () => void }>
   const [error, setError] = useState<string | null>(null);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(account.publicKey);
-      setCopied(true);
-    } catch {
-      setError("Could not copy. Select the key above and copy it manually.");
-    }
+    if (await copyText(account.publicKey)) setCopied(true);
+    else setError("Could not copy. Select the key above and copy it manually.");
   };
 
   const confirm = async () => {
