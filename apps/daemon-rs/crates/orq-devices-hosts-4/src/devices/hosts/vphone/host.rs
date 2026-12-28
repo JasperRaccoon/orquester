@@ -5,7 +5,8 @@
 //! - Each lease gets its own machine `orq-<leaseId>`, cloned from the template with a new identity, launched headless and detached with
 //!   `--api-listen 127.0.0.1:0` and a host-made `VPHONE_API_TOKEN` in its environment (never argv, never logged), its API port forwarded to
 //!   this machine's loopback, and released by `vm stop` + `vm delete --force`.
-//! - The token and port of each running machine live in a 0600 file under the devices runtime dir, so a restarted daemon reattaches.
+//! - The token and port of each running machine live in a 0600 file under the devices runtime dir, so a restarted daemon reattaches,
+//!   and deletes the machine of a boot it did not finish.
 //! - Video and input go through the [`VphoneBridge`] (serve-sim endpoints the panel speaks); agent actions and installs map onto vphoned RPCs
 //!   (`agent_actions.rs`).
 use super::agent_actions::{VphoneActionTarget, VphoneScreenSize, perform_vphone_action};
@@ -111,7 +112,9 @@ pub struct VphoneDeviceHost {
     disposed: Cell<bool>,
     unsubscribe_link: RefCell<Option<Subscription>>,
     watched_link: RefCell<Option<Rc<VphoneBoxLink>>>,
-    reattached: Cell<bool>,
+    reattaching: RefCell<Option<Promise<()>>>,
+    /// Machines a boot of this process is making or giving up: a sweep leaves them alone.
+    booting: RefCell<HashSet<String>>,
     sweeping: RefCell<Option<Promise<rt::Result<()>>>>,
     sweep_again: Cell<bool>,
 }
@@ -180,7 +183,8 @@ impl VphoneDeviceHost {
                 disposed: Cell::new(false),
                 unsubscribe_link: RefCell::default(),
                 watched_link: RefCell::default(),
-                reattached: Cell::new(false),
+                reattaching: RefCell::default(),
+                booting: RefCell::default(),
                 sweeping: RefCell::default(),
                 sweep_again: Cell::new(false),
             }
@@ -275,10 +279,7 @@ impl VphoneDeviceHost {
         self.checked_at.replace(Some(rt::date::now_iso()));
         self.emit();
         if let Some(cli) = &probe.cli {
-            if !self.reattached.replace(true) {
-                let this = self.rc();
-                rt::spawn(async move { this.reattach().await }).detach();
-            }
+            self.reattach().detach();
             let (this, sweep) = (self.rc(), self.sweep_released(link.clone(), VphoneCli::new(link, cli.clone())));
             rt::spawn(async move {
                 if let Err(error) = sweep.await {
@@ -340,13 +341,13 @@ impl VphoneDeviceHost {
         built
     }
 
-    /// The steps of a boot. `created`: its machine may exist, so a failure deletes it.
+    /// The steps of a boot. `may_exist`: its machine may exist, so a failure deletes it.
     async fn boot_machine(
         &self,
         link: &Rc<VphoneBoxLink>,
         cli: &VphoneCli,
         record: &Rc<VphoneMachineRecord>,
-        created: &Cell<bool>,
+        may_exist: &Cell<bool>,
         signal: &AbortSignal,
         progress: impl Fn(&str, &str),
     ) -> rt::Result<DeviceBootResult> {
@@ -361,13 +362,15 @@ impl VphoneDeviceHost {
         let Some(source) = choose_clone_source(&templates, &machines) else {
             return Err(not_ready(format!("{} has no vphone template to clone. Open Settings → Devices to set one up.", self.deps.machine_name)));
         };
+        // Remembered first: a daemon that dies during the boot deletes the machine after its restart.
+        self.save_record(record, true).await?;
+        may_exist.set(true);
         let options = RunOptions { signal: Some(signal.clone()), ..Default::default() };
         let cloned = match source {
             VphoneCloneSource::Template { id, .. } => cli.create_from_template(name, &id, options),
             VphoneCloneSource::Machine { name: base } => cli.clone_machine(&base, name, options),
         };
         let cloned = cloned.await?;
-        created.set(true);
         if cloned.exit_code != 0 {
             return Err(unavailable(format!("Cloning the research iPhone failed: {}", last_line(&cloned))));
         }
@@ -380,7 +383,6 @@ impl VphoneDeviceHost {
         record.forward.replace(Some(forward));
         record.client.replace(Some(client.clone()));
         self.machines.borrow_mut().insert(name.clone(), record.clone());
-        self.save_record(record).await?;
 
         progress("boot", "Waiting for iOS to finish booting");
         self.wait_for_health(record, signal).await?;
@@ -388,7 +390,7 @@ impl VphoneDeviceHost {
         let info = cli.machine_info(name, Some(signal)).await.ok().flatten();
         let os_version = info.and_then(|info| info.ios_version).map_or_else(|| "iOS".to_owned(), |version| format!("iOS {version}"));
         record.os_version.replace(os_version);
-        self.save_record(record).await?;
+        self.save_record(record, false).await?;
         self.emit();
         Ok(boot_result(record))
     }
@@ -473,7 +475,7 @@ impl VphoneDeviceHost {
         }
     }
 
-    async fn teardown(&self, link: &Rc<VphoneBoxLink>, cli: Option<&VphoneCli>, record: &VphoneMachineRecord, created: bool) {
+    async fn teardown(&self, link: &Rc<VphoneBoxLink>, cli: Option<&VphoneCli>, record: &VphoneMachineRecord, may_exist: bool) {
         let name = &record.name;
         if let Some(cli) = cli {
             let _ = cli.stop(name, RunOptions::default()).await;
@@ -490,8 +492,8 @@ impl VphoneDeviceHost {
         }
         let _ = link.request(box_methods::ProcRelease, BoxProcReleaseParams { proc_id: record.proc_id.clone() }, Default::default()).await;
         record.close_forward().await;
-        let mut gone = !created;
-        if let Some(cli) = cli.filter(|_| created) {
+        let mut gone = !may_exist;
+        if let Some(cli) = cli.filter(|_| may_exist) {
             let failed = |error: Error| DeviceCommandResult { exit_code: -1, stdout: String::new(), stderr: error.message().to_owned() };
             let deleted = cli.delete(name, RunOptions::default()).await.unwrap_or_else(failed);
             // A failed delete of a machine that is not there (any more) is done too.
@@ -519,24 +521,14 @@ impl VphoneDeviceHost {
             record.close_forward().await;
         }
         self.machines.borrow_mut().shift_remove(name);
-        let written: rt::Result<()> = async {
-            fs::mkdir(&self.deps.state_dir, MkdirOptions { recursive: true, mode: 0o700 }).await?;
-            // Written whole (a sweep may read it at any time).
-            let path = self.record_path(name);
-            let temp = format!("{path}.{}.tmp", random_uuid());
-            let tombstone = json::stringify(&json!({ "name": name, "procId": proc_id, "released": true }));
-            fs::write_file_with(&temp, tombstone, WriteFileOptions { mode: 0o600, ..Default::default() }).await?;
-            fs::rename(&temp, &path).await
-        }
-        .await;
-        if let Err(error) = written {
+        if let Err(error) = self.write_record(name, &json!({ "name": name, "procId": proc_id, "released": true })).await {
             self.warn(format!("[devices] remembering released research iPhone {name} failed"), error.message());
         }
         self.emit();
     }
 
-    /// Delete the clones of released leases that could not be deleted then (offline, not probed, a failed delete). One sweep at a time; a
-    /// probe during a sweep runs one more after it.
+    /// Delete the clones of released leases that could not be deleted then (offline, not probed, a failed delete), and of boots
+    /// an earlier daemon did not finish. One sweep at a time; a probe during a sweep runs one more after it.
     fn sweep_released(&self, link: Rc<VphoneBoxLink>, cli: VphoneCli) -> Promise<rt::Result<()>> {
         if let Some(sweeping) = &*self.sweeping.borrow() {
             self.sweep_again.set(true);
@@ -565,12 +557,17 @@ impl VphoneDeviceHost {
         let leased: HashSet<Option<String>> = (self.deps.active_leases)().into_iter().map(|lease| lease.device_id).collect();
         for file in files {
             let Some(name) = file.strip_suffix(".json") else { continue };
-            if !is_ours(name) || self.machines.borrow().contains_key(name) || leased.contains(&Some(name.to_owned())) {
+            let in_use = self.machines.borrow().contains_key(name) || self.booting.borrow().contains(name) || leased.contains(&Some(name.to_owned()));
+            if !is_ours(name) || in_use {
                 continue;
             }
             let text = fs::read_file_to_string(&self.record_path(name)).await.unwrap_or_else(|_| "null".to_owned());
-            let raw = json::parse(&text)?;
-            if raw.get("released") != Some(&Value::Bool(true)) {
+            let Ok(raw) = json::parse(&text) else {
+                // Without the parser's message: TypeScript's quotes the file, which holds a token.
+                self.deps.logger.warn(&format!("[devices] the record of research iPhone {name} is not JSON"));
+                continue;
+            };
+            if !["released", "booting"].iter().any(|key| raw.get(key) == Some(&Value::Bool(true))) {
                 continue;
             }
             let proc_id = raw.get("procId").and_then(Value::as_str).map_or_else(|| format!("vphone-{name}"), str::to_owned);
@@ -587,13 +584,29 @@ impl VphoneDeviceHost {
             .ok_or_else(|| DeviceError::new(DeviceErrorCodeOrGeneric::DeviceLost, "This research iPhone is gone. Call open_device again.").into())
     }
 
-    /// After a daemon restart: find each active lease's machine record and forward its API again.
-    async fn reattach(&self) {
-        let Some(link) = (self.deps.link)() else { return };
+    /// After a daemon restart: find each active lease's machine record and forward its API again. Each probe and each device list tries the
+    /// ones still missing; one attempt at a time.
+    fn reattach(&self) -> Promise<()> {
+        if let Some(reattaching) = &*self.reattaching.borrow() {
+            return reattaching.clone();
+        }
+        let this = self.rc();
+        let reattaching = rt::spawn(async move {
+            this.reattach_once().await;
+            this.reattaching.replace(None);
+        });
+        if !reattaching.is_settled() {
+            self.reattaching.replace(Some(reattaching.clone()));
+        }
+        reattaching
+    }
+
+    async fn reattach_once(&self) {
+        let Some(link) = (self.deps.link)().filter(|link| link.connected()) else { return };
         for lease in (self.deps.active_leases)() {
             let Some(name) = lease.device_id.filter(|name| !name.is_empty() && !self.machines.borrow().contains_key(name) && is_ours(name)) else { continue };
             let Some(record) = self.load_record(&name).await else { continue };
-            record.lease_id.replace(lease.id);
+            record.lease_id.replace(lease.id.clone());
             let attached: rt::Result<()> = async {
                 let forward = link.forward_to_host(record.box_port.get(), Default::default()).await?;
                 let client = Rc::new(VphoneGuestClient::new(VphoneGuestEndpoint { port: forward.host_port(), token: record.token.clone() }));
@@ -609,6 +622,10 @@ impl VphoneDeviceHost {
                 self.warn(format!("[devices] research iPhone {name} did not answer after a restart"), error.message());
                 continue;
             }
+            if self.disposed.get() || !(self.deps.active_leases)().iter().any(|active| active.id == lease.id) {
+                record.close_forward().await;
+                continue;
+            }
             if !lease.os_version.is_empty() {
                 record.os_version.replace(lease.os_version);
             }
@@ -621,20 +638,29 @@ impl VphoneDeviceHost {
         join(&[&self.deps.state_dir, &format!("{name}.json")])
     }
 
-    async fn save_record(&self, record: &VphoneMachineRecord) -> rt::Result<()> {
-        fs::mkdir(&self.deps.state_dir, MkdirOptions { recursive: true, mode: 0o700 }).await?;
-        let path = self.record_path(&record.name);
-        let text = json::stringify(&json!({
+    /// `booting`: its boot is not done, so a restarted daemon deletes the machine.
+    async fn save_record(&self, record: &VphoneMachineRecord, booting: bool) -> rt::Result<()> {
+        let mut saved = json!({
             "name": record.name,
             "leaseId": *record.lease_id.borrow(),
             "boxPort": record.box_port.get(),
             "token": record.token,
             "procId": record.proc_id,
             "osVersion": *record.os_version.borrow(),
-        }));
-        fs::write_file_with(&path, text, WriteFileOptions { mode: 0o600, ..Default::default() }).await?;
-        let _ = fs::chmod(&path, 0o600).await;
-        Ok(())
+        });
+        if booting {
+            saved["booting"] = Value::Bool(true);
+        }
+        self.write_record(&record.name, &saved).await
+    }
+
+    /// Written whole: a sweep or a restarted daemon may read it at any time.
+    async fn write_record(&self, name: &str, record: &Value) -> rt::Result<()> {
+        fs::mkdir(&self.deps.state_dir, MkdirOptions { recursive: true, mode: 0o700 }).await?;
+        let path = self.record_path(name);
+        let temp = format!("{path}.{}.tmp", random_uuid());
+        fs::write_file_with(&temp, json::stringify(record), WriteFileOptions { mode: 0o600, ..Default::default() }).await?;
+        fs::rename(&temp, &path).await
     }
 
     async fn load_record(&self, name: &str) -> Option<Rc<VphoneMachineRecord>> {
@@ -766,7 +792,9 @@ impl DeviceHost for VphoneDeviceHost {
     fn agent_device_config_path(&self) -> Option<String> {
         None
     }
+    /// Leases whose VM is not attached yet are tried first: a device missing here ends its lease.
     async fn list_devices(&self, _signal: Option<&AbortSignal>) -> rt::Result<Vec<DeviceSummary>> {
+        self.reattach().await;
         let summary = |machine: &Rc<VphoneMachineRecord>| DeviceSummary {
             key: device_key(&self.id, &machine.name),
             host_id: self.id.clone(),
@@ -799,17 +827,22 @@ impl DeviceHost for VphoneDeviceHost {
         let name = machine_name_for_lease(&request.lease_id);
         let proc_id = format!("vphone-{name}");
         let record = VphoneMachineRecord::new(name, request.lease_id, 0, rt::crypto::random_hex(32), proc_id, "iOS".to_owned());
-        let created = Cell::new(false);
+        let may_exist = Cell::new(false);
         let progress = |step: &str, label: &str| {
             if let Some(on_progress) = &on_progress {
                 on_progress(DeviceHostProgress::new(step, label, DeviceHostProgressState::Running));
             }
         };
-        let error = match self.boot_machine(&link, &cli, &record, &created, signal, progress).await {
+        self.booting.borrow_mut().insert(record.name.clone());
+        let booted = self.boot_machine(&link, &cli, &record, &may_exist, signal, progress).await;
+        if booted.is_err() {
+            self.teardown(&link, Some(&cli), &record, may_exist.get()).await;
+        }
+        self.booting.borrow_mut().remove(&record.name);
+        let error = match booted {
             Ok(booted) => return Ok(booted),
             Err(error) => error,
         };
-        self.teardown(&link, Some(&cli), &record, created.get()).await;
         throw_if_aborted(signal)?;
         if is_device_error(&error) {
             return Err(error);

@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/devices/hosts/vphone/host.test.ts
-use super::super::testing::{FIXTURE_JPEG, FakeAnswer, FakeMacLink, FakeMacOptions, FakeRpc, FakeVphonedOptions, FakeVphonedVia, VPHONE_CLI_PATH, start_fake_vphoned};
+use super::super::testing::{FakeAnswer, FakeMacLink, FakeMacOptions, FakeRpc, FakeVphonedOptions, FakeVphonedVia, VPHONE_CLI_PATH, start_fake_vphoned};
 use super::*;
 use orq_api_5::api_pkg::device_profile;
 use orq_boxes_client_1::boxes::testing::BoxSysInfoOverrides;
@@ -13,10 +13,6 @@ fn rpc() -> IndexMap<String, FakeRpc> {
     IndexMap::from([
         ("device.screen".to_owned(), json!({ "width": 1206, "height": 2622, "scale": 3 }).into()),
         ("ui.tree".to_owned(), json!({ "count": 1, "elements": [about] }).into()),
-        (
-            "screen.screenshot".to_owned(),
-            json!({ "mime_type": "image/jpeg", "width": 1290, "height": 2796, "data": rt::base64::encode(FIXTURE_JPEG) }).into(),
-        ),
         ("apps.install".to_owned(), FakeRpc::Call(Rc::new(install))),
         ("input.tap".to_owned(), json!({}).into()),
     ])
@@ -342,6 +338,86 @@ async fn released_while_the_mac_is_offline_or_a_delete_that_failed_a_tombstone_u
     w.close().await;
 }
 
+/// "a boot cancelled while it clones deletes the clone"
+#[rt::test]
+async fn a_boot_cancelled_while_it_clones_deletes_the_clone() {
+    let released = Rc::new(AbortController::new());
+    let abort = released.clone();
+    let mac = answering(move |command, args| {
+        if command != VPHONE_CLI_PATH || args.split(' ').nth(1) != Some("create") {
+            return None;
+        }
+        let abort = abort.clone();
+        rt::spawn(async move {
+            rt::promise::after_microtasks(20).await;
+            abort.abort();
+        })
+        .detach();
+        Some(FakeAnswer { hangs: true, ..Default::default() })
+    });
+    let w = setup(SetupOptions { mac, ..Default::default() }).await;
+    let before = w.exec_count();
+    assert_eq!(refusal(w.host.boot(boot_request("lease5"), &released.signal(), None).await).0, "CANCELLED");
+    let calls = w.cli_calls(before);
+    assert!(calls.contains(&"vm delete orq-lease5 --force".to_owned()), "{calls:?}");
+    w.close().await;
+}
+
+/// "a daemon that died during a boot deletes its VM after the restart"
+#[rt::test]
+async fn a_daemon_that_died_during_a_boot_deletes_its_vm_after_the_restart() {
+    let dir = temp_dir("orq-vphone-");
+    let deleted = "vm delete orq-lease6 --force".to_owned();
+    let vphoned = FakeVphonedOptions { unhealthy_first: i64::MAX, ..Default::default() };
+    let died = setup(SetupOptions { mac: FakeMacOptions { vphoned, ..Default::default() }, dir: Some(dir), ..Default::default() }).await;
+    let (boot, waiting) = (AbortController::new(), Deferred::<()>::new());
+    let (host, stop, told) = (died.host.clone(), boot.signal(), waiting.clone());
+    let on_progress: ProgressFn = Rc::new(move |step| {
+        if step.step == "boot" {
+            told.resolve(());
+        }
+    });
+    let booting = rt::spawn(async move { host.boot(boot_request("lease6"), &stop, Some(on_progress)).await });
+    waiting.promise().await;
+    died.host.refresh_readiness(None).await.unwrap();
+    assert!(!died.cli_calls(0).contains(&deleted), "a boot still running is left alone");
+
+    let record = died.dir.join("state/orq-lease6.json");
+    assert_eq!(mode_of(&record).await, 0o600);
+    // The restarted daemon has its own copy of what the dead one left.
+    let dir = temp_dir("orq-vphone-");
+    dir.write("state/orq-lease6.json", fs::read_file_to_string(&record).await.unwrap());
+    let left = dir.join("state/orq-lease6.json");
+    let w = setup(SetupOptions { dir: Some(dir), ..Default::default() }).await;
+    until(w.host.clone(), async || !fs::exists(&left).await).await;
+    assert!(w.cli_calls(0).contains(&deleted));
+    boot.abort();
+    booting.await.unwrap_err();
+    w.close().await;
+    died.close().await;
+}
+
+/// "a state file that is not JSON does not keep the released clones after it"
+#[rt::test]
+async fn a_state_file_that_is_not_json_does_not_keep_the_released_clones_after_it() {
+    let dir = temp_dir("orq-vphone-");
+    let bad = dir.write("state/orq-a.json", format!(r#"{{"name":"orq-a","token":"{}"#, "s".repeat(64)));
+    let released = ["orq-b", "orq-c", "orq-d"].map(|name| dir.write(&format!("state/{name}.json"), r#"{"released":true}"#));
+    let w = setup(SetupOptions { dir: Some(dir), ..Default::default() }).await;
+    let gone = async || {
+        for path in &released {
+            if fs::exists(path).await {
+                return false;
+            }
+        }
+        true
+    };
+    until(w.host.clone(), gone).await;
+    assert!(fs::exists(&bad).await);
+    assert!(!w.logs.text().contains("ssss"), "the log does not quote the file");
+    w.close().await;
+}
+
 /// "a failed clone is deleted and reports the CLI reason"
 #[rt::test]
 async fn a_failed_clone_is_deleted_and_reports_the_cli_reason() {
@@ -460,6 +536,24 @@ async fn after_a_restart_the_host_reattaches_to_a_running_vm_from_its_record() {
     assert!(snapshot.text.unwrap().contains("About"));
     assert!(snapshot.refs.unwrap().contains_key("e1"));
     assert!(!w.launched());
+    w.close().await;
+    vphoned.close().await;
+}
+
+/// "a VM that did not answer once after a restart is attached the next time the devices are listed"
+#[rt::test]
+async fn a_vm_that_did_not_answer_once_after_a_restart_is_attached_the_next_time_the_devices_are_listed() {
+    let dir = temp_dir("orq-vphone-");
+    let token = "a".repeat(64);
+    let options = FakeVphonedOptions { token: token.clone(), rpc: rpc(), unhealthy_first: 1, ..Default::default() };
+    let vphoned = start_fake_vphoned(options).await.unwrap();
+    write_record(&dir, "lease10", vphoned.port, &token);
+    let w = setup(SetupOptions { leases: vec![lease("lease10", "orq-lease10")], dir: Some(dir), ..Default::default() }).await;
+    // The first attempt may still be running: this joins it.
+    w.host.list_devices(None).await.unwrap();
+    let devices = w.host.list_devices(None).await.unwrap();
+    assert_eq!(devices.iter().map(|device| (device.id.as_str(), device.booted)).collect::<Vec<_>>(), [("orq-lease10", true)]);
+    assert!(w.logs.text().contains("did not answer after a restart"));
     w.close().await;
     vphoned.close().await;
 }

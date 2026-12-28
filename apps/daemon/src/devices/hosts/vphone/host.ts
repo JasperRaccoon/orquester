@@ -9,7 +9,7 @@
  *   `VPHONE_API_TOKEN` in its environment (never argv, never logged), its API port forwarded to
  *   this machine's loopback, and released by `vm stop` + `vm delete --force`.
  * - The token and port of each running machine live in a 0600 file under the devices runtime dir,
- *   so a restarted daemon reattaches.
+ *   so a restarted daemon reattaches, and deletes the machine of a boot it did not finish.
  * - Video and input go through the {@link VphoneBridge} (serve-sim endpoints the panel speaks);
  *   agent actions and installs map onto vphoned RPCs (`agent-actions.ts`).
  */
@@ -17,7 +17,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createReadStream, createWriteStream } from "node:fs";
-import { chmod, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -123,7 +123,9 @@ export class VphoneDeviceHost implements DeviceHost {
   private disposed = false;
   private unsubscribeLink: (() => void) | null = null;
   private watchedLink: VphoneBoxLink | null = null;
-  private reattached = false;
+  private reattaching: Promise<void> | null = null;
+  /** Machines a boot of this process is making or giving up: a sweep leaves them alone. */
+  private readonly booting = new Set<string>();
   private sweeping: Promise<void> | null = null;
   private sweepAgain = false;
 
@@ -202,11 +204,8 @@ export class VphoneDeviceHost implements DeviceHost {
     });
     this.checkedAt = new Date().toISOString();
     this.emit();
-    if (!this.reattached && probe.cli) {
-      this.reattached = true;
-      void this.reattach().catch((error) => this.deps.logger.warn(`[devices] reattaching research iPhones on ${this.deps.machineName} failed`, errorText(error)));
-    }
     if (probe.cli) {
+      void this.reattach();
       void this.sweepReleased(link, new VphoneCli(link, probe.cli)).catch((error) =>
         this.deps.logger.warn(`[devices] deleting released research iPhones on ${this.deps.machineName} failed`, errorText(error))
       );
@@ -301,7 +300,9 @@ export class VphoneDeviceHost implements DeviceHost {
     return null;
   }
 
+  /** Leases whose VM is not attached yet are tried first: a device missing here ends its lease. */
   async listDevices(): Promise<DeviceSummary[]> {
+    await this.reattach();
     return [...this.machines.values()].map((machine) => ({
       key: deviceKey(this.id, machine.name),
       hostId: this.id,
@@ -327,7 +328,7 @@ export class VphoneDeviceHost implements DeviceHost {
     const cli = this.requireCli(link);
     const name = machineNameForLease(request.leaseId);
     const progress = (step: string, label: string) => onProgress?.({ step, label, state: "running" });
-    let created = false;
+    let mayExist = false;
     const record: VphoneMachineRecord = {
       name,
       leaseId: request.leaseId,
@@ -341,13 +342,16 @@ export class VphoneDeviceHost implements DeviceHost {
       process: null,
       snapshot: null
     };
+    this.booting.add(name);
     try {
       progress("clone", "Cloning the research iPhone");
       const [templates, machines] = await Promise.all([cli.listTemplates(signal), cli.listMachines(signal)]);
       const source = chooseCloneSource({ templates, machines });
       if (!source) throw new DeviceError("PLATFORM_NOT_READY", `${this.deps.machineName} has no vphone template to clone. Open Settings → Devices to set one up.`);
+      // Remembered first: a daemon that dies during the boot deletes the machine after its restart.
+      await this.saveRecord(record, true);
+      mayExist = true;
       const cloned = source.kind === "template" ? await cli.createFromTemplate(name, source.id, { signal }) : await cli.cloneMachine(source.name, name, { signal });
-      created = true;
       if (cloned.exitCode !== 0) throw new DeviceError("UNAVAILABLE", `Cloning the research iPhone failed: ${lastLine(cloned)}`);
       this.throwIfAborted(signal);
 
@@ -356,22 +360,23 @@ export class VphoneDeviceHost implements DeviceHost {
       record.forward = await link.forwardToHost(record.boxPort);
       record.client = new VphoneGuestClient({ port: record.forward.hostPort, token: record.token });
       this.machines.set(name, record);
-      await this.saveRecord(record);
 
       progress("boot", "Waiting for iOS to finish booting");
       await this.waitForHealth(record, signal);
       record.screen = await readScreen(record.client, signal);
       const info = await cli.machineInfo(name, signal).catch(() => null);
       record.osVersion = info?.iosVersion ? `iOS ${info.iosVersion}` : "iOS";
-      await this.saveRecord(record);
+      await this.saveRecord(record, false);
       this.emit();
       return this.bootResult(record);
     } catch (error) {
-      await this.teardown(link, cli, record, created).catch(() => undefined);
+      await this.teardown(link, cli, record, mayExist).catch(() => undefined);
       if (signal.aborted) throw new DeviceError("CANCELLED", "The research iPhone was released before it finished starting.");
       if (isDeviceError(error)) throw error;
       this.deps.logger.error(`[devices] starting a research iPhone on ${this.deps.machineName} failed`, errorText(error));
       throw new DeviceError("UNAVAILABLE", `The research iPhone did not start: ${errorText(error)}`);
+    } finally {
+      this.booting.delete(name);
     }
   }
 
@@ -487,7 +492,7 @@ export class VphoneDeviceHost implements DeviceHost {
     link: VphoneBoxLink,
     cli: VphoneCli | null,
     record: Pick<VphoneMachineRecord, "name" | "procId" | "forward" | "process">,
-    created: boolean
+    mayExist: boolean
   ): Promise<void> {
     const name = record.name;
     if (cli) await cli.stop(name).catch(() => undefined);
@@ -495,8 +500,8 @@ export class VphoneDeviceHost implements DeviceHost {
     else await link.request("proc.signal", { procId: record.procId, signal: "SIGTERM" }).catch(() => undefined);
     await link.request("proc.release", { procId: record.procId }).catch(() => undefined);
     await record.forward?.close().catch(() => undefined);
-    let gone = !created;
-    if (cli && created) {
+    let gone = !mayExist;
+    if (cli && mayExist) {
       const deleted = await cli.delete(name).catch((error: unknown) => ({ exitCode: -1, stdout: "", stderr: errorText(error) }) satisfies DeviceCommandResult);
       // A failed delete of a machine that is not there (any more) is done too.
       gone = deleted.exitCode === 0 || (await cli.machineInfo(name).catch(() => undefined)) === null;
@@ -517,12 +522,7 @@ export class VphoneDeviceHost implements DeviceHost {
     await record?.forward?.close().catch(() => undefined);
     this.machines.delete(name);
     try {
-      await mkdir(this.deps.stateDir, { recursive: true, mode: 0o700 });
-      // Written whole (a sweep may read it at any time).
-      const path = this.recordPath(name);
-      const temp = `${path}.${randomUUID()}.tmp`;
-      await writeFile(temp, JSON.stringify({ name, procId, released: true }), { mode: 0o600 });
-      await rename(temp, path);
+      await this.writeRecord(name, { name, procId, released: true });
     } catch (error) {
       this.deps.logger.warn(`[devices] remembering released research iPhone ${name} failed`, errorText(error));
     }
@@ -531,7 +531,8 @@ export class VphoneDeviceHost implements DeviceHost {
 
   /**
    * Delete the clones of released leases that could not be deleted then (offline, not probed, a
-   * failed delete). One sweep at a time; a probe during a sweep runs one more after it.
+   * failed delete), and of boots an earlier daemon did not finish. One sweep at a time; a probe
+   * during a sweep runs one more after it.
    */
   private sweepReleased(link: VphoneBoxLink, cli: VphoneCli): Promise<void> {
     if (this.sweeping) {
@@ -555,9 +556,17 @@ export class VphoneDeviceHost implements DeviceHost {
     for (const file of files) {
       if (!file.endsWith(".json")) continue;
       const name = file.slice(0, -".json".length);
-      if (!this.isOurs(name) || this.machines.has(name) || leased.has(name)) continue;
-      const raw = asRecord(JSON.parse(await readFile(this.recordPath(name), "utf8").catch(() => "null")) as unknown);
-      if (raw?.released !== true) continue;
+      if (!this.isOurs(name) || this.machines.has(name) || this.booting.has(name) || leased.has(name)) continue;
+      const text = await readFile(this.recordPath(name), "utf8").catch(() => "null");
+      let raw: Record<string, unknown> | null;
+      try {
+        raw = asRecord(JSON.parse(text));
+      } catch {
+        // Without the parser's message: it quotes the file, which holds a token.
+        this.deps.logger.warn(`[devices] the record of research iPhone ${name} is not JSON`);
+        continue;
+      }
+      if (raw?.released !== true && raw?.booting !== true) continue;
       const procId = typeof raw.procId === "string" ? raw.procId : `vphone-${name}`;
       await this.teardown(link, cli, { name, procId, forward: null, process: null }, true);
     }
@@ -629,10 +638,22 @@ export class VphoneDeviceHost implements DeviceHost {
     }
   }
 
-  /** After a daemon restart: find each active lease's machine record and forward its API again. */
-  private async reattach(): Promise<void> {
+  /**
+   * After a daemon restart: find each active lease's machine record and forward its API again. Each
+   * probe and each device list tries the ones still missing; one attempt at a time.
+   */
+  private reattach(): Promise<void> {
+    this.reattaching ??= this.reattachOnce()
+      .catch((error) => this.deps.logger.warn(`[devices] reattaching research iPhones on ${this.deps.machineName} failed`, errorText(error)))
+      .finally(() => {
+        this.reattaching = null;
+      });
+    return this.reattaching;
+  }
+
+  private async reattachOnce(): Promise<void> {
     const link = this.deps.link();
-    if (!link) return;
+    if (!link?.connected) return;
     for (const lease of this.deps.activeLeases()) {
       const name = lease.deviceId;
       if (!name || this.machines.has(name) || !this.isOurs(name)) continue;
@@ -644,6 +665,10 @@ export class VphoneDeviceHost implements DeviceHost {
         record.client = new VphoneGuestClient({ port: record.forward.hostPort, token: record.token });
         await record.client.health({ timeoutMs: 10_000 });
         record.screen = await readScreen(record.client);
+        if (this.disposed || !this.deps.activeLeases().some((active) => active.id === lease.id)) {
+          await record.forward.close().catch(() => undefined);
+          continue;
+        }
         record.osVersion = lease.osVersion || record.osVersion;
         this.machines.set(name, record);
         this.emit();
@@ -658,11 +683,19 @@ export class VphoneDeviceHost implements DeviceHost {
     return join(this.deps.stateDir, `${name}.json`);
   }
 
-  private async saveRecord(record: VphoneMachineRecord): Promise<void> {
+  /** `booting`: its boot is not done, so a restarted daemon deletes the machine. */
+  private async saveRecord(record: VphoneMachineRecord, booting: boolean): Promise<void> {
+    const { name, leaseId, boxPort, token, procId, osVersion } = record;
+    await this.writeRecord(name, { name, leaseId, boxPort, token, procId, osVersion, ...(booting ? { booting } : {}) });
+  }
+
+  /** Written whole: a sweep or a restarted daemon may read it at any time. */
+  private async writeRecord(name: string, record: Record<string, unknown>): Promise<void> {
     await mkdir(this.deps.stateDir, { recursive: true, mode: 0o700 });
-    const path = this.recordPath(record.name);
-    await writeFile(path, JSON.stringify({ name: record.name, leaseId: record.leaseId, boxPort: record.boxPort, token: record.token, procId: record.procId, osVersion: record.osVersion }), { mode: 0o600 });
-    await chmod(path, 0o600).catch(() => undefined);
+    const path = this.recordPath(name);
+    const temp = `${path}.${randomUUID()}.tmp`;
+    await writeFile(temp, JSON.stringify(record), { mode: 0o600 });
+    await rename(temp, path);
   }
 
   private async loadRecord(name: string): Promise<VphoneMachineRecord | null> {

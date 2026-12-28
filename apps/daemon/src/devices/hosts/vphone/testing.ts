@@ -309,10 +309,18 @@ export class FakeProcess extends EventEmitter implements BoxProcess {
   }
 }
 
+/** What a command prints and how it ends; `hangs`: it runs on, printing nothing, until it is killed. */
+interface FakeAnswer {
+  stdout?: string;
+  stderr?: string;
+  exitCode?: number;
+  hangs?: boolean;
+}
+
 export interface FakeMacOptions {
   sys?: Partial<BoxSysInfo>;
   /** Answers for probe and vphone-cli commands: return undefined to fall back to the defaults. */
-  answer?: (command: string, args: string[]) => { stdout?: string; stderr?: string; exitCode?: number } | undefined;
+  answer?: (command: string, args: string[]) => FakeAnswer | undefined;
   /** vphoned options for machines `vm launch` starts (the token comes from the launch's env). */
   vphoned?: Omit<FakeVphonedOptions, "token">;
 }
@@ -320,7 +328,7 @@ export interface FakeMacOptions {
 export const VPHONE_CLI_PATH = "/opt/homebrew/bin/vphone-cli";
 
 /** What a ready Mac answers (captured shapes). */
-function defaultMacAnswer(command: string, args: string[]): { stdout?: string; stderr?: string; exitCode?: number } {
+function defaultMacAnswer(command: string, args: string[]): FakeAnswer {
   const joined = [command, ...args].join(" ");
   if (command === "/usr/bin/printenv") return { exitCode: 1 };
   if (joined === "/usr/bin/which vphone-cli") return { stdout: `${VPHONE_CLI_PATH}\n` };
@@ -375,7 +383,8 @@ export class FakeMacLink implements VphoneBoxLink {
       });
       return process;
     }
-    process.answer(this.options.answer?.(options.command, args) ?? defaultMacAnswer(options.command, args));
+    const answer = this.options.answer?.(options.command, args) ?? defaultMacAnswer(options.command, args);
+    if (!answer.hangs) process.answer(answer);
     return process;
   }
 

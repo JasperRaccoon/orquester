@@ -13,7 +13,7 @@ import { isDeviceError } from "../../errors.ts";
 import { deviceHostSummary, type DeviceHostProgress } from "../../host.ts";
 import { VphoneDeviceHost } from "./host.ts";
 import { VphoneGuestClient } from "./guest-client.ts";
-import { FakeMacLink, FIXTURE_JPEG, startFakeVphoned, VPHONE_CLI_PATH, type FakeMacOptions } from "./testing.ts";
+import { FakeMacLink, startFakeVphoned, VPHONE_CLI_PATH, type FakeMacOptions } from "./testing.ts";
 
 const dirs: string[] = [];
 const cleanups: (() => Promise<void>)[] = [];
@@ -25,7 +25,6 @@ after(async () => {
 const RPC = {
   "device.screen": { width: 1206, height: 2622, scale: 3 },
   "ui.tree": { count: 1, elements: [{ label: "About", identifier: "", role: "button", value: "", enabled: true, clickable: true, frame: { x: 20, y: 380, width: 390, height: 52 } }] },
-  "screen.screenshot": { mime_type: "image/jpeg", width: 1290, height: 2796, data: FIXTURE_JPEG.toString("base64") },
   "apps.install": (params: Record<string, unknown>) => ({ bundle_id: "com.example.app", path: params.path, msg: "Installed com.example.app as a User app." }),
   "input.tap": {}
 };
@@ -243,6 +242,58 @@ test("released while the Mac is offline, or a delete that failed: a tombstone (n
   await deleted;
 });
 
+test("a boot cancelled while it clones deletes the clone", async () => {
+  const released = new AbortController();
+  const { host, mac } = await setup({
+    answer: (command, args) => {
+      if (command !== VPHONE_CLI_PATH || args[1] !== "create") return undefined;
+      setImmediate(() => released.abort());
+      return { hangs: true };
+    }
+  });
+  const before = mac.execs.length;
+  await assert.rejects(host.boot({ leaseId: "lease5", profile: deviceProfile("iphone-17-pro")!, fresh: true }, released.signal), (error) => isDeviceError(error) && error.code === "CANCELLED");
+  assert.ok(cliCalls(mac, before).includes("vm delete orq-lease5 --force"));
+});
+
+test("a daemon that died during a boot deletes its VM after the restart", async () => {
+  const { host: died, mac: before, dir } = await setup({ vphoned: { unhealthyFirst: Number.MAX_SAFE_INTEGER } });
+  const boot = new AbortController();
+  let waiting = () => undefined as void;
+  const launched = new Promise<void>((resolve) => { waiting = resolve; });
+  const booting = died.boot({ leaseId: "lease6", profile: deviceProfile("iphone-17-pro")!, fresh: true }, boot.signal, (step) => { if (step.step === "boot") waiting(); });
+  await Promise.race([launched, booting]);
+  await died.refreshReadiness();
+  assert.ok(!cliCalls(before).includes("vm delete orq-lease6 --force"), "a boot still running is left alone");
+
+  const record = join(dir, "state", "orq-lease6.json");
+  assert.equal((await stat(record)).mode & 0o777, 0o600);
+  // The restarted daemon has its own copy of what the dead one left.
+  const copy = await mkdtemp(join(tmpdir(), "orq-vphone-"));
+  await mkdir(join(copy, "state"));
+  const left = join(copy, "state", "orq-lease6.json");
+  await writeFile(left, await readFile(record));
+  const { host, mac } = await setup({}, {}, [], copy);
+  await until(host, async () => !(await stat(left).then(() => true, () => false)));
+  assert.ok(cliCalls(mac).includes("vm delete orq-lease6 --force"));
+  boot.abort();
+  await assert.rejects(booting);
+});
+
+test("a state file that is not JSON does not keep the released clones after it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-vphone-"));
+  await mkdir(join(dir, "state"), { recursive: true });
+  const secret = "s".repeat(64);
+  const bad = join(dir, "state", "orq-a.json");
+  await writeFile(bad, `{"name":"orq-a","token":"${secret}`);
+  const released = ["orq-b", "orq-c", "orq-d"].map((name) => join(dir, "state", `${name}.json`));
+  for (const path of released) await writeFile(path, JSON.stringify({ released: true }));
+  const { host, logs } = await setup({}, {}, [], dir);
+  await until(host, async () => (await Promise.all(released.map((path) => stat(path).then(() => false, () => true)))).every(Boolean));
+  await stat(bad);
+  assert.ok(!logs.join("\n").includes("ssss"), "the log does not quote the file");
+});
+
 test("a failed clone is deleted and reports the CLI reason", async () => {
   const { host, mac } = await setup({
     answer: (command, args) => (command === VPHONE_CLI_PATH && args[1] === "create" ? { exitCode: 1, stderr: "error: template 3f2a91c0d4e7 is busy\n" } : undefined)
@@ -335,16 +386,22 @@ test("after a restart the host reattaches to a running VM from its record", asyn
   await writeFile(join(dir, "state", "orq-lease9.json"), JSON.stringify({ name: "orq-lease9", leaseId: "lease9", boxPort: vphoned.port, token, procId: "vphone-orq-lease9", osVersion: "iOS 26.1" }));
   const active = lease("lease9", "orq-lease9");
   const { host, mac } = await setup({}, {}, [active], dir);
-  const attached = new Promise<void>((resolve) => {
-    const check = async () => {
-      if ((await host.listDevices()).some((device) => device.id === "orq-lease9" && device.booted)) resolve();
-    };
-    host.onChange(() => void check());
-    void check();
-  });
-  await attached;
+  await until(host, async () => (await host.listDevices()).some((device) => device.id === "orq-lease9" && device.booted));
   const snapshot = await host.performAction(active, { action: "snapshot" }, new AbortController().signal);
   assert.ok(snapshot.text?.includes("About"));
   assert.ok(snapshot.refs?.e1);
   assert.ok(!mac.execs.some((exec) => exec.args[1] === "launch"));
+});
+
+test("a VM that did not answer once after a restart is attached the next time the devices are listed", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-vphone-"));
+  const token = "a".repeat(64);
+  const vphoned = await startFakeVphoned({ token, rpc: RPC, unhealthyFirst: 1 });
+  cleanups.push(() => vphoned.close());
+  await mkdir(join(dir, "state"), { recursive: true });
+  await writeFile(join(dir, "state", "orq-lease10.json"), JSON.stringify({ name: "orq-lease10", leaseId: "lease10", boxPort: vphoned.port, token, procId: "vphone-orq-lease10", osVersion: "iOS 26.1" }));
+  const { host, logs } = await setup({}, {}, [lease("lease10", "orq-lease10")], dir);
+  await host.listDevices(); // the first attempt may still be running: this joins it
+  assert.deepEqual((await host.listDevices()).map((device) => [device.id, device.booted]), [["orq-lease10", true]]);
+  assert.ok(logs.some((line) => line.includes("did not answer after a restart")));
 });
