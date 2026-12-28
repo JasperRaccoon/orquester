@@ -2,27 +2,12 @@ import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 
 /**
- * Auto-dismiss for a toast that only *tells* the user something.
+ * Auto-dismiss: the toast column floats over the tabs and the timeline, so no toast stays forever.
+ * One with an action gets longer; what its action does can be reached elsewhere too. A timed-out
+ * auth toast counts as dismissed: it does not come back for the same failure.
  *
- * The toast column floats over the main area, so a toast that never leaves
- * covers the top of whatever is behind it — an end-to-end pass
- * found launch-failure and sign-in toasts still sitting over the timeline and
- * the tab strip after twenty-five minutes.
- *
- * A toast carrying an action (a refused resume offering "Start fresh", an auth
- * failure offering "Open Settings") gets the longer {@link ACTION_TOAST_AUTO_DISMISS_MS}
- * rather than no timer at all: the affordance survives the toast — the thread
- * keeps its own auth banner and the usage overview its auth state, and a fresh
- * launch is one "+" away — while a card that never leaves covers the tab strip
- * and the top of every timeline (T3's notices are transient, `sonner` defaults).
- * The remembered auth dismissal still applies, so a timed-out auth toast does
- * not come back for the same failure.
- *
- * The timer restarts whenever `key` changes, so a second notice arriving while
- * the first is up gets its own full reading time rather than inheriting the
- * remains of the previous one. It also stops while the toast is pointed at or
- * holds focus (the returned handlers go on the card) and starts over after:
- * nothing leaves while it is being read.
+ * A new `key` restarts the timer. Pointing at or focusing the card (the returned handlers go on it)
+ * pauses the timer, which then starts over.
  */
 export const TOAST_AUTO_DISMISS_MS = 12_000;
 export const ACTION_TOAST_AUTO_DISMISS_MS = 20_000;

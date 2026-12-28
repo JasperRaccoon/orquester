@@ -9,7 +9,7 @@ import { useOpenProjectPath } from "../right-rail/RightRailFrame";
 import type { SidebarView } from "./sidebar-view";
 
 /**
- * A rail panel shown in the desktop sidebar — workflows —
+ * A rail panel shown in the desktop sidebar — workflows or Agent Profiles —
  * under a header with its icon and title. It keeps the dock's contract
  * (`RightRailDock.tsx`): the panel fills the body and scrolls itself, keys
  * typed in it stay in it, and an Escape nothing in it handled goes back to

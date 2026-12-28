@@ -99,7 +99,7 @@ function useSwipeToClose(onClose: () => void) {
 
 /**
  * Left navigation. Desktop: the activity bar, then the resizable panel it
- * picks — the projects tree (opened agents, workspaces) or workflows —
+ * picks — the projects tree (opened agents, workspaces), workflows or Agent Profiles —
  * over the server footer. Clicking the showing view's activity button hides
  * the panel (and brings it back). Where a docked panel would eat half the
  * screen — a touch screen under `lg`, a phone in landscape — the panel starts
