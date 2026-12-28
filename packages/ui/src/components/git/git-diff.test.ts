@@ -75,7 +75,7 @@ describe("parseDiffFiles", () => {
     assert.equal(files[2]?.oldPath, "src/gone.ts");
   });
 
-  it("reads renamed and copied paths and similarity, with or without content changes", () => {
+  it("reads renamed and copied paths, with or without content changes", () => {
     const pure = lines(
       "diff --git a/old/name.ts b/new/name.ts",
       "similarity index 100%",
@@ -105,16 +105,14 @@ describe("parseDiffFiles", () => {
     assert.equal(first?.oldPath, "old/name.ts");
     assert.equal(first?.newPath, "new/name.ts");
     assert.equal(first?.path, "new/name.ts");
-    assert.equal(first?.similarity, 100);
     assert.equal(first?.hunks.length, 0);
     assert.equal(second?.change, "renamed");
     assert.equal(second?.oldPath, "lib/x.ts");
     assert.equal(second?.path, "lib/y.ts");
-    assert.equal(second?.similarity, 87);
     assert.deepEqual([second?.additions, second?.deletions], [1, 1]);
     assert.deepEqual(
-      [third?.change, third?.oldPath, third?.newPath, third?.path, third?.similarity],
-      ["copied", "source.ts", "copy.ts", "copy.ts", 100]
+      [third?.change, third?.oldPath, third?.newPath, third?.path],
+      ["copied", "source.ts", "copy.ts", "copy.ts"]
     );
   });
 
@@ -323,7 +321,6 @@ describe("CRLF patches", () => {
       ]
     );
     assert.deepEqual([files[2]?.oldMode, files[2]?.newMode], ["100644", "100755"]);
-    assert.equal(files[3]?.similarity, 90);
     assert.equal(classifyChangedFile(files[4]!.path), "generated");
   });
 
@@ -406,6 +403,12 @@ describe("parseUnifiedDiff", () => {
 it("fileSection takes one file's patch out of many, conflict markers and all", () => {
   const conflicted = ["diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts", "@@ -1 +1,5 @@", "+<<<<<<< HEAD", " mine", "+=======", "+theirs", "+>>>>>>> other", ""].join("\n");
   const patch = `* Unmerged path b.ts\ndiff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-1\n+2\n${conflicted}`;
-  assert.equal(fileSection(patch, "b.ts"), conflicted);
-  assert.equal(fileSection(patch, "c.ts"), "");
+  const whole = { diff: patch, truncated: false };
+  assert.deepEqual(fileSection(whole, "b.ts"), { diff: conflicted, cut: false });
+  assert.deepEqual(fileSection(whole, "c.ts"), { diff: "", cut: false });
+
+  const truncated = { diff: patch, truncated: true };
+  assert.equal(fileSection(truncated, "a.ts").cut, false);
+  assert.deepEqual(fileSection(truncated, "b.ts"), { diff: conflicted, cut: true }, "the cut lands in the last file");
+  assert.equal(fileSection(truncated, "c.ts").cut, true, "it may be past the cut");
 });

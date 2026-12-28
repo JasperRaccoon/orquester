@@ -44,8 +44,6 @@ export interface DiffFile {
   oldMode: string | null;
   /** `new mode` / `new file mode`; null when the header names none. */
   newMode: string | null;
-  /** `similarity index` of a rename or copy, in percent. */
-  similarity: number | null;
   /** git printed a binary marker for THIS file instead of hunks. */
   binary: boolean;
   hunks: DiffHunk[];
@@ -190,18 +188,7 @@ function headerPaths(rest: string): { oldPath: string; newPath: string } | null 
   };
 }
 
-interface FileBuilder {
-  oldPath: string | null;
-  newPath: string | null;
-  change: DiffFileChange;
-  oldMode: string | null;
-  newMode: string | null;
-  similarity: number | null;
-  binary: boolean;
-  hunks: DiffHunk[];
-  additions: number;
-  deletions: number;
-}
+type FileBuilder = Omit<DiffFile, "path">;
 
 function newFile(): FileBuilder {
   return {
@@ -210,7 +197,6 @@ function newFile(): FileBuilder {
     change: "modified",
     oldMode: null,
     newMode: null,
-    similarity: null,
     binary: false,
     hunks: [],
     additions: 0,
@@ -267,10 +253,11 @@ export function parseDiffFiles(diff: string): DiffFile[] {
     const raw = lines[index]!;
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
 
-    // Inside a hunk by its counts — or past them on a +/-/context line, which
-    // git never writes there but a hand-made patch with understated counts
-    // does: its lines are kept rather than dropped.
-    const overrun = /^[+\- ]/.test(raw) && !isBareHeader(index);
+    // Inside a hunk by its counts — or past them on the "\ No newline" note of
+    // its last line, or on a +/-/context line, which git never writes there but
+    // a hand-made patch with understated counts does: its lines are kept rather
+    // than dropped.
+    const overrun = /^[+\- \\]/.test(raw) && !isBareHeader(index);
     if (file !== null && hunk !== null && (oldLeft > 0 || newLeft > 0 || overrun)) {
       const marker = raw[0];
       const current: FileBuilder = file;
@@ -303,14 +290,6 @@ export function parseDiffFiles(diff: string): DiffFile[] {
       // Anything else ends a hunk whose counts lied; read it as a header line.
       oldLeft = 0;
       newLeft = 0;
-    }
-
-    if (line.startsWith("\\")) {
-      // "\ No newline at end of file" after a hunk's last line.
-      const rows: DiffRow[] | undefined = (hunk as DiffHunk | null)?.rows;
-      const last = rows?.[rows.length - 1];
-      if (last && last.type !== "hunk") last.noNewline = true;
-      continue;
     }
 
     if (line.startsWith(DIFF_GIT)) {
@@ -367,22 +346,24 @@ export function parseDiffFiles(diff: string): DiffFile[] {
     } else if (line.startsWith("rename to ") || line.startsWith("copy to ")) {
       current.change = line.startsWith("rename") ? "renamed" : "copied";
       current.newPath = plainPathOf(line.slice(line.indexOf(" to ") + 4));
-    } else if (line.startsWith("similarity index ")) {
-      const percent = Number.parseInt(line.slice("similarity index ".length), 10);
-      current.similarity = Number.isFinite(percent) ? percent : null;
     } else if (BINARY_MARKER.test(line)) {
       current.binary = true;
     }
-    // Anything else outside a hunk (`index`, `dissimilarity index`, a binary
+    // Anything else outside a hunk (`index`, `similarity index`, a binary
     // patch's base85 body, a truncation marker) carries nothing to show.
   }
   flush();
   return files;
 }
 
-/** One file's own part of a patch of many files; "" when the patch does not touch it. */
-export function fileSection(diff: string, path: string): string {
-  return diff.split(/^(?=diff --git )/m).find((part) => parseDiffFiles(part)[0]?.path === path) ?? "";
+/**
+ * One file's own part of a patch of many files; "" when the patch does not
+ * touch it. `cut` when a truncated patch may end before that part does.
+ */
+export function fileSection(patch: { diff: string; truncated: boolean }, path: string): { diff: string; cut: boolean } {
+  const parts = patch.diff.split(/^(?=diff --git )/m);
+  const index = parts.findIndex((part) => parseDiffFiles(part)[0]?.path === path);
+  return { diff: parts[index] ?? "", cut: patch.truncated && (index < 0 || index === parts.length - 1) };
 }
 
 /**

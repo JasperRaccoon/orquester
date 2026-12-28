@@ -16,8 +16,8 @@ import { commitRefs, unpushedCommits, type CommitRef } from "./sync";
 import { useApi } from "../../context/orquester-context";
 import { useIsDesktop } from "../../hooks";
 import { useElementWidth } from "../../hooks/use-element-width";
-import { useAppStore, usePaneSizes } from "../../store/app";
-import { PANE_DEFAULTS, PANE_FLEX_RESERVE, clampPaneWidth } from "../../lib/panel-sizes";
+import { paneSeam, usePaneSizes } from "../../store/app";
+import { PANE_DEFAULTS, PANE_FLEX_RESERVE } from "../../lib/panel-sizes";
 
 const PAGE = 50;
 
@@ -43,11 +43,8 @@ interface HistoryPanelProps {
   status: GitStatusResponse | null;
   branches: GitBranchesResponse | null;
   /**
-   * Bumped by GitView after anything that can change the commit graph (pull,
-   * commit, checkout, fetch) and on tab activation / window focus. A change
-   * reloads the commit list in place. Without it the log only ever loaded once
-   * on mount, so freshly pulled commits stayed hidden until the Git tab was
-   * closed and reopened (which remounts this panel).
+   * Bumped by GitView after anything that can change the commit graph and on
+   * tab activation or focus: a change reloads the commit list.
    */
   reloadToken?: number;
 }
@@ -66,8 +63,6 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
   // phone's commits → files → diff stack.
   const [measureRow, roomy] = useElementWidth<HTMLDivElement, boolean>(fitsThreePanes);
   const split = roomy ?? isDesktop;
-  const setPaneSize = useAppStore((s) => s.setPaneSize);
-  const resetPaneSize = useAppStore((s) => s.resetPaneSize);
   const paneSizes = usePaneSizes();
   const commitsWidth = paneSizes.gitHistoryCommits ?? PANE_DEFAULTS.gitHistoryCommits;
   const filesWidth = paneSizes.gitHistoryFiles ?? PANE_DEFAULTS.gitHistoryFiles;
@@ -86,7 +81,8 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
   const [loadingLog, setLoadingLog] = useState(true);
   const [logError, setLogError] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  // How many commits are read: "Load older commits" asks for a page more, a reload for all of them again.
+  const [wanted, setWanted] = useState(PAGE);
   const [done, setDone] = useState(false);
 
   // Lane layout for the graph gutter. `parents` is what makes it a DAG rather
@@ -104,7 +100,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
 
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   // Kept with what it belongs to, so an answer that arrives late never shows under another file.
-  const [shown, setShown] = useState<{ key: string; diff: string; binary: boolean } | null>(null);
+  const [shown, setShown] = useState<{ key: string; diff: string; binary: boolean; failed?: boolean } | null>(null);
 
   // Commit-wide +/- totals, summed from the per-file numstat the daemon already
   // returns. Binary files report 0/0, so this equals git's own shortstat.
@@ -118,59 +114,26 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
     return { additions, deletions };
   }, [detail]);
 
-  // Clear the selection when the repo (project) changes — but NOT on a plain
-  // reload, so a pull/commit/refresh keeps whatever commit the user was viewing.
+  // The list is refreshed in place: the rows read before stay while it is read
+  // again, and when that fails.
   useEffect(() => {
-    setSelectedSha(null);
-    setDetail(null);
-    setSelectedFile(null);
-    setShown(null);
-  }, [projectPath]);
-
-  // (Re)load the first page of commits: on mount, on repo change, and whenever
-  // GitView bumps `reloadToken` (after a pull/commit/fetch/checkout, or on tab
-  // activation / window focus). The list is refreshed in place — existing rows
-  // stay visible while reloading, so there's no flash on a routine refresh.
-  useEffect(() => {
-    setDone(false);
     setLoadingLog(true);
     let active = true;
     api
-      .gitLog(projectPath, { limit: PAGE })
+      .gitLog(projectPath, { limit: wanted })
       .then((entries) => {
         if (!active) return;
         setCommits(entries);
         setLogError(false);
-        setDone(entries.length < PAGE);
+        setDone(entries.length < wanted);
       })
-      .catch(() => {
-        if (!active) return;
-        setCommits([]);
-        setLogError(true);
-      })
+      .catch(() => active && setLogError(true))
       .finally(() => active && setLoadingLog(false));
     return () => {
       active = false;
     };
-  }, [api, projectPath, reloadToken]);
-
-  const loadMore = useCallback(async () => {
-    if (loadingMore || done) {
-      return;
-    }
-    setLoadingMore(true);
-    try {
-      const next = await api.gitLog(projectPath, { skip: commits.length, limit: PAGE });
-      setCommits((prev) => [...prev, ...next]);
-      if (next.length < PAGE) {
-        setDone(true);
-      }
-    } catch {
-      /* keep what we have */
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [api, projectPath, commits.length, loadingMore, done]);
+  }, [api, projectPath, reloadToken, wanted]);
+  const loadingMore = loadingLog && commits.length < wanted;
 
   const selectCommit = useCallback((sha: string) => {
     setSelectedSha(sha);
@@ -218,7 +181,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
     api
       .gitDiff(projectPath, file.path, { commit: detail.sha })
       .then((res) => active && setShown({ key: diffKey, diff: res.diff, binary: res.binary }))
-      .catch(() => active && setShown({ key: diffKey, diff: "", binary: false }));
+      .catch(() => active && setShown({ key: diffKey, diff: "", binary: false, failed: true }));
     return () => {
       active = false;
     };
@@ -259,7 +222,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
         <div data-rows="" aria-busy={loadingLog} className="min-h-0 flex-1 overflow-auto py-1.5">
           {loadingLog && commits.length === 0 ? (
             <SkeletonRows rows={8} label="Loading history" className="px-2" />
-          ) : logError ? (
+          ) : logError && commits.length === 0 ? (
             <p role="alert" className="px-4 py-2 text-ui text-danger">
               Could not read the commit history. It is retried when you come back to this tab.
             </p>
@@ -284,7 +247,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
                     variant="secondary"
                     className="w-full"
                     disabled={loadingMore}
-                    onClick={() => void loadMore()}
+                    onClick={() => setWanted((count) => count + PAGE)}
                   >
                     {loadingMore ? "Loading…" : "Load older commits"}
                   </Button>
@@ -301,14 +264,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
         className={split ? undefined : "hidden"}
         aria-label="Resize commit list"
         disabled={!split}
-        getCurrent={() =>
-          useAppStore.getState().paneSizesByProject[projectPath]?.gitHistoryCommits ??
-          PANE_DEFAULTS.gitHistoryCommits
-        }
-        clamp={(px) => clampPaneWidth(px, outerRowRef.current)}
-        onResize={(px) => setPaneSize(projectPath, "gitHistoryCommits", px, false)}
-        onCommit={(px) => setPaneSize(projectPath, "gitHistoryCommits", px)}
-        onReset={() => resetPaneSize(projectPath, "gitHistoryCommits")}
+        {...paneSeam(projectPath, "gitHistoryCommits", outerRowRef)}
       />
 
       {/* Right area: commit-detail band above the files + diff row */}
@@ -428,14 +384,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
             className={split ? undefined : "hidden"}
             aria-label="Resize changed-files list"
             disabled={!split}
-            getCurrent={() =>
-              useAppStore.getState().paneSizesByProject[projectPath]?.gitHistoryFiles ??
-              PANE_DEFAULTS.gitHistoryFiles
-            }
-            clamp={(px) => clampPaneWidth(px, filesRowRef.current)}
-            onResize={(px) => setPaneSize(projectPath, "gitHistoryFiles", px, false)}
-            onCommit={(px) => setPaneSize(projectPath, "gitHistoryFiles", px)}
-            onReset={() => resetPaneSize(projectPath, "gitHistoryFiles")}
+            {...paneSeam(projectPath, "gitHistoryFiles", filesRowRef)}
           />
 
           {/* Diff pane (full width on mobile when a file is selected) */}
@@ -456,6 +405,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
                   diff={shown?.diff ?? ""}
                   path={selectedFile}
                   binary={shown?.binary}
+                  failed={shown?.failed}
                   loading={shown?.key !== diffKey}
                   emptyLabel={file?.status === "renamed" ? "Renamed, its lines are the same" : undefined}
                 />

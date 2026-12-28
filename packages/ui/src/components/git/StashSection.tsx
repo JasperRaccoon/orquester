@@ -51,18 +51,13 @@ export const StashSection: React.FC<StashSectionProps> = ({
     api
       .gitStashes(projectPath)
       .then((entries) => active && setStashes(entries))
-      .catch(() => active && setStashes([]));
+      .catch(() => {
+        /* the stashes are still there: keep the list read last */
+      });
     return () => {
       active = false;
     };
   }, [api, projectPath, reloadToken, localToken]);
-
-  // Collapse + drop a half-typed message when switching repos.
-  useEffect(() => {
-    setOpen(false);
-    setCreating(false);
-    setMessage("");
-  }, [projectPath]);
 
   const run = useCallback(
     async (op: () => Promise<unknown>) => {

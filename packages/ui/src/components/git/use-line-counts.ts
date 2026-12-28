@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import type { GitFileChange } from "@orquester/api";
+import { GIT_WORKING_DIFF_MAX_BYTES, type GitFileChange } from "@orquester/api";
 import { useApi } from "../../context/orquester-context";
 import { parseDiffFiles } from "./git-diff";
-
-/** The most the daemon gives in one read. */
-export const MAX_WORKING_DIFF_BYTES = 512 * 1024;
 
 export type LineCount = { additions: number; deletions: number };
 
@@ -28,7 +25,7 @@ export function useLineCounts(
     }
     const abort = new AbortController();
     api
-      .gitWorkingDiff(projectPath, MAX_WORKING_DIFF_BYTES, abort.signal)
+      .gitWorkingDiff(projectPath, GIT_WORKING_DIFF_MAX_BYTES, abort.signal)
       .then((res) => {
         if (abort.signal.aborted) return;
         const changed = parseDiffFiles(res.diff);

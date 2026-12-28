@@ -5,14 +5,8 @@
  */
 
 /**
- * Stable per-lane color cycle (blue, emerald, amber, pink, violet, cyan,
- * orange, lime).
- *
- * The eight hues live as per-mode CSS variables (`--lane-1…8` in
- * `styles/globals.css`) rather than as literals: the original values are
- * dark-background pastels that wash out on a near-white gutter, and the light
- * mode needs each hue darkened. Resolving through `var()` keeps the palette a
- * pure-data lookup here and lets a mode flip repaint without re-rendering.
+ * Stable per-lane colour cycle. The hues are per-mode CSS variables (`--lane-1..8`,
+ * styles/globals.css), darker in light mode, so a mode flip repaints without re-rendering.
  */
 export const LANE_COLORS = [
   "rgb(var(--lane-1))",
@@ -41,13 +35,11 @@ export interface GraphCommit {
 /** A drawable instruction for one row's local SVG (coordinates resolved at render time from `col`/half). */
 export type GraphSegment =
   | { kind: "line"; col: number; colorIndex: number; half: "top" | "bottom" | "full" }
-  | { kind: "curve"; fromCol: number; toCol: number; colorIndex: number; half: "bottom" }
-  | { kind: "dot"; col: number; colorIndex: number; isMerge: boolean; isRoot: boolean; isTip: boolean };
+  | { kind: "curve"; fromCol: number; toCol: number; colorIndex: number }
+  | { kind: "dot"; col: number; colorIndex: number; isMerge: boolean };
 
 export interface GraphRow<T extends GraphCommit> {
   commit: T;
-  col: number;
-  colorIndex: number;
   segments: GraphSegment[];
 }
 
@@ -79,10 +71,7 @@ interface GraphEdge {
  * one for *every* parent (first or merge), so forks converge into one lane instead of
  * leaving a stale, never-consumed duplicate.
  *
- * The input must be in `git log` order (a child before its parents). A list whose
- * parent links are broken (a filtered view) still lays out — every commit is a
- * fresh tip in its own lane — but the caller should render bare dots instead,
- * since the lanes then mean nothing.
+ * The input must be in `git log` order (a child before its parents).
  */
 export function layoutGraph<T extends GraphCommit>(commits: T[]): GraphLayout<T> {
   const lanes: LaneState[] = [];
@@ -165,22 +154,14 @@ export function layoutGraph<T extends GraphCommit>(commits: T[]): GraphLayout<T>
           kind: "curve",
           fromCol: edge.fromCol,
           toCol: edge.toCol,
-          colorIndex: edge.colorIndex,
-          half: "bottom"
+          colorIndex: edge.colorIndex
         });
       }
     }
 
-    segments.push({
-      kind: "dot",
-      col,
-      colorIndex,
-      isMerge: parents.length > 1,
-      isRoot: parents.length === 0,
-      isTip
-    });
+    segments.push({ kind: "dot", col, colorIndex, isMerge: parents.length > 1 });
 
-    rows.push({ commit, col, colorIndex, segments });
+    rows.push({ commit, segments });
   }
 
   const maxLanes = rows.reduce((max, row) => {

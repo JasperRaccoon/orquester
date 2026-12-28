@@ -1,0 +1,147 @@
+/**
+ * The Git tab's panels in a DOM: what stays on screen while the repository is read again, page by
+ * page or after a failure.
+ */
+
+import assert from "node:assert/strict";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { createElement, type ReactElement } from "react";
+import type { Root } from "react-dom/client";
+import { JSDOM } from "jsdom";
+import type { GitCommitDetail, GitLogEntry, GitStashEntry } from "@orquester/api";
+
+import type { ApiClient } from "../../lib/api-client";
+
+let act: typeof import("react-dom/test-utils").act;
+let createRoot: typeof import("react-dom/client").createRoot;
+let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
+let HistoryPanel: typeof import("./HistoryPanel").HistoryPanel;
+let StashSection: typeof import("./StashSection").StashSection;
+
+let dom: JSDOM;
+const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "FocusEvent", "Event"] as const;
+const saved = new Map<string, PropertyDescriptor | undefined>();
+
+before(async () => {
+  dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", pretendToBeVisual: true });
+  for (const name of globals) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { value: (dom.window as unknown as Record<string, unknown>)[name], configurable: true, writable: true });
+  }
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  ({ act } = await import("react-dom/test-utils"));
+  ({ createRoot } = await import("react-dom/client"));
+  ({ OrquesterProvider } = await import("../../context/orquester-context"));
+  ({ HistoryPanel } = await import("./HistoryPanel"));
+  ({ StashSection } = await import("./StashSection"));
+});
+
+after(() => {
+  dom.window.close();
+  for (const name of globals) {
+    const descriptor = saved.get(name);
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+    else delete (globalThis as Record<string, unknown>)[name];
+  }
+  delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+});
+
+let root: Root;
+beforeEach(() => {
+  const mount = document.createElement("div");
+  document.body.replaceChildren(mount);
+  root = createRoot(mount);
+});
+afterEach(() => act(() => root.unmount()));
+
+const render = (api: object, children: ReactElement) =>
+  act(async () => root.render(createElement(OrquesterProvider, { runtime: "web", api: api as ApiClient, useTitlebar: false, children })));
+const click = (text: string) =>
+  act(async () => {
+    const found = [...document.querySelectorAll<HTMLElement>("button, [data-row]")].find((node) => node.textContent?.includes(text));
+    assert.ok(found, `nothing to press says ${text}`);
+    found.click();
+  });
+
+describe("HistoryPanel", () => {
+  const log = Array.from({ length: 170 }, (_, index): GitLogEntry => ({
+    sha: `sha-${index}`,
+    shortSha: `s${index}`,
+    parents: index < 169 ? [`sha-${index + 1}`] : [],
+    subject: `commit #${index}.`,
+    body: "",
+    authorName: "Ada",
+    authorEmail: "ada@example.com",
+    date: "2026-08-16T10:00:00.000Z",
+    refs: []
+  }));
+  const page = (opts: { skip?: number; limit: number }) => log.slice(opts.skip ?? 0, (opts.skip ?? 0) + opts.limit);
+  const panel = (reloadToken: number) => createElement(HistoryPanel, { projectPath: "/repo", status: null, branches: null, reloadToken });
+  const listed = () => [...document.querySelectorAll('[title^="commit #"]')].map((node) => node.getAttribute("title"));
+  const newest = (count: number) => log.slice(0, count).map((commit) => commit.subject);
+
+  it("keeps the older commits the reader loaded through a reload, also one that overtakes the next page", async () => {
+    const answers: (() => void)[] = [];
+    let held = false;
+    const api = {
+      gitLog: (_path: string, opts: { skip?: number; limit: number }) =>
+        held
+          ? new Promise<GitLogEntry[]>((resolve) => answers.push(() => resolve(page(opts))))
+          : Promise.resolve(page(opts))
+    };
+    await render(api, panel(0));
+    assert.deepEqual(listed(), newest(50));
+    await click("Load older commits");
+    assert.deepEqual(listed(), newest(100));
+    await render(api, panel(1));
+    assert.deepEqual(listed(), newest(100));
+
+    held = true;
+    await click("Load older commits");
+    await render(api, panel(2));
+    for (const answer of answers.reverse()) await act(async () => answer());
+    assert.deepEqual(listed(), newest(150));
+
+    held = false;
+    await click("Load older commits");
+    assert.deepEqual(listed(), newest(170));
+    assert.doesNotMatch(document.body.textContent ?? "", /Load older commits/);
+  });
+
+  it("says that a diff could not be read instead of showing no changes", async () => {
+    const detail: GitCommitDetail = {
+      ...log[0]!,
+      files: [{ path: "a.txt", status: "modified", additions: 1, deletions: 0, binary: false }]
+    };
+    const api = {
+      gitLog: async (_path: string, opts: { limit: number }) => page(opts),
+      gitCommitDetail: async () => detail,
+      gitDiff: async () => {
+        throw new Error("offline");
+      }
+    };
+    await render(api, panel(0));
+    await click("commit #0.");
+    await click("a.txt");
+    assert.match(document.body.textContent ?? "", /Could not read this diff/);
+  });
+});
+
+describe("StashSection", () => {
+  it("keeps the stashes when a later read of them fails", async () => {
+    const stash: GitStashEntry = { index: 0, sha: "abc", branch: "main", message: "wip", date: "2026-08-16T10:00:00.000Z" };
+    let offline = false;
+    const api = {
+      gitStashes: async () => {
+        if (offline) throw new Error("offline");
+        return [stash];
+      }
+    };
+    const strip = (reloadToken: number) =>
+      createElement(StashSection, { projectPath: "/repo", hasChanges: false, reloadToken, onChanged: () => {}, onError: () => {} });
+    await render(api, strip(0));
+    offline = true;
+    await render(api, strip(1));
+    assert.match(document.body.textContent ?? "", /Stashes1/);
+  });
+});
