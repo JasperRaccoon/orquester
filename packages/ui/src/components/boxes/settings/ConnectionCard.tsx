@@ -7,8 +7,8 @@ import { boxesErrorText } from "../../../lib/boxes/errors";
 import { relativeTime } from "../../../lib/relative-time";
 import { saveBoxConnection, setupBoxTailscaleServe, testBoxConnection, useBoxConnection } from "../../../lib/boxes/store";
 import { cn } from "../../../lib/cn";
-import { Button, ConfirmDialog, Input } from "../../ui";
-import { Badge, FormField, Notice, RowsSkeleton, SegmentedControl, SettingRow, SettingsFold, SettingsSection } from "../../settings/primitives";
+import { Button, ConfirmDialog, Input, Segmented } from "../../ui";
+import { Badge, FormField, Notice, RowsSkeleton, SettingRow, SettingsFold, SettingsSection } from "../../settings/primitives";
 import { CopyBlock } from "./bits";
 import {
   connectionDraft,
@@ -153,8 +153,9 @@ export const ConnectionCard: React.FC = () => {
       description="How boxes reach this Orquester server. Each box connects out to it; nothing is opened on the box."
     >
       <SettingRow label="Boxes connect through" description="Use the public URL on a server; Tailscale on a desktop or a private network.">
-        <SegmentedControl
-          ariaLabel="Connection mode"
+        <Segmented
+          wrap
+          label="Connection mode"
           value={draft.mode}
           options={MODES}
           onChange={(mode) => edit({ mode })}
@@ -166,9 +167,10 @@ export const ConnectionCard: React.FC = () => {
       ) : (
         <div className="space-y-3 px-4 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <SegmentedControl
-              size="xs"
-              ariaLabel="Tailscale credentials"
+            <Segmented
+              size="sm"
+              wrap
+              label="Tailscale credentials"
               value={draft.credentialKind}
               options={CREDENTIAL_KINDS}
               onChange={(credentialKind) => edit({ credentialKind })}

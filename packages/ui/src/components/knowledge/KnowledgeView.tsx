@@ -17,11 +17,10 @@ import {
   type KnowledgeItemResponse
 } from "@orquester/api";
 
-import { Button } from "../ui";
+import { Button, Segmented } from "../ui";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { EmptyState } from "../main/EmptyState";
 import { cn } from "../../lib/cn";
-import { SegmentedControl } from "../settings/primitives";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useIsDesktop } from "../../hooks/use-media-query";
 import { useElementWidth } from "../../hooks/use-element-width";
@@ -446,7 +445,7 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
     if (insightsSupported === false) setView((v) => (v === "insights" ? "graph" : v));
   }, [insightsSupported]);
   const viewOptions = insightsSupported === true || view === "insights" ? VIEW_OPTIONS : GRAPH_LIST_OPTIONS;
-  const toggle = <SegmentedControl value={view} options={viewOptions} onChange={setView} size="xs" ariaLabel="View" className={TOOLBAR_SEGMENTED} />;
+  const toggle = <Segmented value={view} options={viewOptions} onChange={setView} size="sm" label="View" className={TOOLBAR_SEGMENTED} />;
   const openPlugins = () => openSettings("plugins");
 
   let body: React.ReactNode;

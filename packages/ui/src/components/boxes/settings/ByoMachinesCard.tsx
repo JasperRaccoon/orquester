@@ -6,8 +6,8 @@ import { useAppStore } from "../../../store/app";
 import { boxesErrorText } from "../../../lib/boxes/errors";
 import { useNow } from "../../../lib/boxes/hooks";
 import { addByoMachine, newByoPairing, removeByoMachine, useBoxes, useBoxesLoaded } from "../../../lib/boxes/store";
-import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton } from "../../ui";
-import { EmptyState, FormField, Notice, RowsSkeleton, SegmentedControl, SettingsSection } from "../../settings/primitives";
+import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton, Segmented } from "../../ui";
+import { EmptyState, FormField, Notice, RowsSkeleton, SettingsSection } from "../../settings/primitives";
 import { CopyBlock, StateBadge } from "./bits";
 import {
   byoKindOf,
@@ -244,7 +244,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
           {!pairing ? (
             <>
               <FormField label="Kind">
-                <SegmentedControl ariaLabel="Machine kind" value={kind} options={KINDS} onChange={setKind} />
+                <Segmented wrap label="Machine kind" value={kind} options={KINDS} onChange={setKind} />
               </FormField>
               <FormField
                 label="Name"

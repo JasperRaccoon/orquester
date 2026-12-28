@@ -23,10 +23,9 @@ import type {
   KnowledgeStatus
 } from "@orquester/api";
 
-import { Button } from "../ui";
+import { Button, Segmented } from "../ui";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
-import { SegmentedControl } from "../settings/primitives";
 import { isMissingRoute } from "../../lib/knowledge/store";
 import { useAppStore } from "../../store/app";
 import { useElementWidth } from "../../hooks/use-element-width";
@@ -543,7 +542,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         <span aria-hidden className="order-5 h-0 basis-full [@container(width<40rem)]:hidden" />
         <span aria-hidden className="order-4 hidden h-0 basis-full [@container(width<40rem)]:block" />
         {showLayerSwitch && (
-          <SegmentedControl value={layer} options={LAYER_OPTIONS} onChange={chooseLayer} size="xs" ariaLabel="Layer" className={cn("order-6 self-start", TOOLBAR_SEGMENTED)} />
+          <Segmented value={layer} options={LAYER_OPTIONS} onChange={chooseLayer} size="sm" label="Layer" className={cn("order-6 self-start", TOOLBAR_SEGMENTED)} />
         )}
         {/* Never narrower than its widest chip (a flex-1 group may otherwise share a line squeezed
             to nothing, its chips spilling under the controls after it). Where narrow: its own last

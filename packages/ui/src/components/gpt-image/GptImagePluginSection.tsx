@@ -14,8 +14,8 @@ import { cn } from "../../lib/cn";
 import { useNow } from "../../lib/boxes/hooks";
 import { accountUsageRows, formatResetIn, usageTone, type UsageBar } from "../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../store/app";
-import { Button, Input, SkeletonRows } from "../ui";
-import { Badge, EmptyState, InfoRow, Notice, SegmentedControl, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
+import { Button, Input, Segmented, SkeletonRows } from "../ui";
+import { Badge, EmptyState, InfoRow, Notice, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
 import {
   GPT_IMAGE_AUTO_ACCOUNT,
   gptImageAccountOptions,
@@ -202,8 +202,9 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
             description="Every image stays with the chat that made it. A project folder gets a copy too."
           >
             <div className="space-y-2.5">
-              <SegmentedControl
-                ariaLabel="Save images to"
+              <Segmented
+                wrap
+                label="Save images to"
                 value={form.saveKind}
                 options={SAVE_OPTIONS}
                 onChange={(saveKind) => {

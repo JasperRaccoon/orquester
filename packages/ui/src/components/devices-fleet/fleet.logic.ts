@@ -249,7 +249,7 @@ export function costSharers(leases: readonly Pick<DeviceLeaseSummary, "state">[]
 // The pool header
 // ---------------------------------------------------------------------------
 
-const PLACEMENT_LABELS: Readonly<Record<DevicePlacementMode, string>> = {
+export const PLACEMENT_LABELS: Readonly<Record<DevicePlacementMode, string>> = {
   "local-only": "This host only",
   "prefer-local": "This host first",
   "pool-only": "Pool only"

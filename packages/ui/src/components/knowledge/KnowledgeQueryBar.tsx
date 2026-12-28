@@ -8,8 +8,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import type { KnowledgeFacetCount, KnowledgeFacetsRequest, KnowledgeFacetsResponse, KnowledgeSearchSort } from "@orquester/api";
 
-import { AdaptiveMenu, Button, Input, Skeleton } from "../ui";
-import { SegmentedControl } from "../settings/primitives";
+import { AdaptiveMenu, Button, Input, Segmented, Skeleton } from "../ui";
 import { cn } from "../../lib/cn";
 import { useKnowledgeState } from "../../lib/knowledge/store";
 import { ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
@@ -366,12 +365,12 @@ export const KnowledgeFilters: React.FC<KnowledgeFiltersProps> = ({ api, collect
         ))}
       </div>
       {sortOptions.length > 1 && (
-        <SegmentedControl<KnowledgeSearchSort>
+        <Segmented<KnowledgeSearchSort>
           value={shownSort(shown)}
           options={sortOptions}
           onChange={(sort) => onQueryChange({ ...words.current(), sort })}
-          size="xs"
-          ariaLabel="Sort"
+          size="sm"
+          label="Sort"
           className={cn("ml-1", TOOLBAR_SEGMENTED)}
         />
       )}

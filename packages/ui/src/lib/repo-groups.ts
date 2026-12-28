@@ -42,12 +42,12 @@ export interface GroupProjectsInput {
 /** Project order: by name, as the daemon lists them. */
 const byName = (a: ProjectSummary, b: ProjectSummary): number => a.name.localeCompare(b.name);
 
-/** Group order: natural, case-insensitive. */
-const naturally = (a: string, b: string): number =>
+/** Label order: natural, case-insensitive. */
+export const naturally = (a: string, b: string): number =>
   a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
 /** `github.com/owner/repo` → `owner/repo`. */
-function withoutHost(repoKey: string): string {
+export function withoutHost(repoKey: string): string {
   const slash = repoKey.indexOf("/");
   return slash === -1 ? repoKey : repoKey.slice(slash + 1);
 }

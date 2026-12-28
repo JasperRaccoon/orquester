@@ -75,8 +75,8 @@ export const CollectionChip: React.FC<{
  */
 export const KNOWLEDGE_CONTAINER = "[container-type:inline-size]";
 
-/** A toolbar's segmented control (layer, view, sort): one line that never wraps its options or shrinks below them. */
-export const TOOLBAR_SEGMENTED = "shrink-0 flex-nowrap";
+/** A toolbar's segmented control (layer, view, sort): narrower pills under a finger, so two of them share a phone's line. */
+export const TOOLBAR_SEGMENTED = "coarse:[&>button]:px-2.5 coarse:[&>button]:text-xs";
 
 /**
  * A row of chips that scrolls sideways where the view is narrow instead of wrapping: no
