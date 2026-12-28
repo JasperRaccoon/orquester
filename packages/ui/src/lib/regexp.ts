@@ -1,7 +1,5 @@
 /**
- * Escape a string for literal use inside `new RegExp(...)`. One spelling for
- * the whole package: the composer's path removal, the timeline's skill-mention
- * splitter and the HTML preview's self-link rewrite each carried their own.
+ * Escape a string for literal use inside `new RegExp(...)`.
  *
  * The output is safe only outside a character class (`-` is deliberately not
  * escaped). The set it escapes is exactly ECMAScript's SyntaxCharacter set,
