@@ -48,6 +48,16 @@ rt::string_enum! {
 /// Every [`ChatImageMimeType`], in the TS order.
 pub const CHAT_IMAGE_MIME_TYPES: &[ChatImageMimeType] = ChatImageMimeType::ALL;
 
+/// The file extension of a type, without its dot; TS's `CHAT_IMAGE_EXTENSIONS`.
+pub const fn chat_image_extension(mime_type: ChatImageMimeType) -> &'static str {
+    match mime_type {
+        ChatImageMimeType::Png => "png",
+        ChatImageMimeType::Jpeg => "jpg",
+        ChatImageMimeType::Webp => "webp",
+        ChatImageMimeType::Gif => "gif",
+    }
+}
+
 const ATTACHMENT_ID_MAX_LENGTH: usize = 256;
 
 /// Whether a string is shaped like a stored attachment id (letters, digits, `_` and `-` only, never a path; the host

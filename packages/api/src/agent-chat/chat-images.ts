@@ -37,6 +37,13 @@ const IMAGE_PATH_MAX_LENGTH = 1024;
 /** The image MIME types an inline image may have. */
 export const CHAT_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type ChatImageMimeType = (typeof CHAT_IMAGE_MIME_TYPES)[number];
+/** The file extension of each type, without its dot. */
+export const CHAT_IMAGE_EXTENSIONS: Readonly<Record<ChatImageMimeType, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif"
+};
 
 /**
  * A stored attachment id (`<thread segment>-<uuid>[-<ext>]`, the host's

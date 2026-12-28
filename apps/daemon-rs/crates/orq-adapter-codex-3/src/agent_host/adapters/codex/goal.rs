@@ -15,10 +15,10 @@
 //! Pure over its own state and an injected clock, like the normaliser, so a test drives it without a child.
 use super::generated::protocol::v2::ThreadGoalStatus;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GOAL_SUMMARY_TEXT_CHARS, GoalUpdatedPayload, is_unfinished_goal, parse_agent_goal, same_goal_state,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, clip_goal_text, is_unfinished_goal, parse_agent_goal, same_goal_state,
 };
 use rt::date::Date;
-use rt::{json, num, str16};
+use rt::{json, num};
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -363,7 +363,7 @@ pub fn codex_goal_status_summary(goal: Option<&AgentGoal>) -> String {
     if let Some(elapsed_ms) = goal.elapsed_ms {
         parts.push(format_goal_elapsed(elapsed_ms));
     }
-    let head = format!("Goal {}: {}", goal.status, clip(&goal.objective));
+    let head = format!("Goal {}: {}", goal.status, clip_goal_text(&goal.objective));
     if parts.is_empty() { head } else { format!("{head} — {}", parts.join(", ")) }
 }
 
@@ -388,17 +388,4 @@ fn format_goal_elapsed(ms: f64) -> String {
 /// `12345` → `12,345`.
 fn group_digits(value: f64) -> String {
     rt::re!(r"\B(?=(\d{3})+(?!\d))", "g").replace(&num::to_string(num::round(value)), ",")
-}
-
-/// At most [`GOAL_SUMMARY_TEXT_CHARS`], the last an ellipsis, never splitting a surrogate pair: the same cut a goal row's summary
-/// makes.
-fn clip(text: &str) -> String {
-    if str16::len(text) <= GOAL_SUMMARY_TEXT_CHARS {
-        return text.to_owned();
-    }
-    let mut end = GOAL_SUMMARY_TEXT_CHARS - 1;
-    if str16::char_code_at(text, end - 1).is_some_and(|last| (0xd800..=0xdbff).contains(&last)) {
-        end -= 1;
-    }
-    format!("{}…", str16::trim_end(&str16::slice(text, 0, end as i64)))
 }

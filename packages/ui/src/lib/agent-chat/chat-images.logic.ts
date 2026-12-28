@@ -7,7 +7,7 @@
  * No React import.
  */
 
-import type { ChatImageMimeType } from "@orquester/api/agent-chat";
+import { CHAT_IMAGE_EXTENSIONS, type ChatImageMimeType } from "@orquester/api/agent-chat";
 
 /** Where "Save to project…" proposes to put an image, relative to the project. */
 export const SAVED_IMAGE_DIRECTORY = "assets/generated";
@@ -18,16 +18,9 @@ export const SAVED_IMAGE_DIRECTORY = "assets/generated";
  */
 export const SAVE_IMAGE_MAX_ATTEMPTS = 20;
 
-const EXTENSIONS: Readonly<Record<ChatImageMimeType, string>> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif"
-};
-
 /** The file extension for an image type; PNG when the type is not known. */
 export function imageFileExtension(mimeType: string | undefined): string {
-  return (mimeType !== undefined && EXTENSIONS[mimeType as ChatImageMimeType]) || "png";
+  return (mimeType !== undefined && CHAT_IMAGE_EXTENSIONS[mimeType as ChatImageMimeType]) || "png";
 }
 
 /** The image type a file's leading bytes name (PNG, JPEG, WebP or GIF), or null. */

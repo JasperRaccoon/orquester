@@ -23,8 +23,10 @@
  * surface.
  */
 
+import { isDeepStrictEqual } from "node:util";
+
 import {
-  GOAL_SUMMARY_TEXT_CHARS,
+  clipGoalText,
   isUnfinishedGoal,
   parseAgentGoal,
   sameGoalState,
@@ -217,22 +219,6 @@ function codexGoalChange(previous: AgentGoal | null, next: AgentGoal): AgentGoal
  */
 function sameGoalRow(a: AgentGoal, b: AgentGoal): boolean {
   return a.setAt === undefined || b.setAt === undefined || a.setAt === b.setAt;
-}
-
-/** Every field equal — counters included. What a `progress` row is compared on. */
-function sameGoalSnapshot(a: AgentGoal, b: AgentGoal): boolean {
-  return (
-    a.objective === b.objective &&
-    a.status === b.status &&
-    a.goalId === b.goalId &&
-    a.phase === b.phase &&
-    a.rounds === b.rounds &&
-    a.lastCheck === b.lastCheck &&
-    a.tokensUsed === b.tokensUsed &&
-    a.tokenBudget === b.tokenBudget &&
-    a.elapsedMs === b.elapsedMs &&
-    a.setAt === b.setAt
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -440,7 +426,7 @@ export class CodexGoalTracker {
 
   /** A counters-only update is a row only when it is news and the window has passed. */
   private progress(next: AgentGoal): GoalUpdatedPayload | null {
-    if (this.told !== null && sameGoalSnapshot(this.told, next)) {
+    if (this.told !== null && isDeepStrictEqual(this.told, next)) {
       return null;
     }
     if (this.lastRowAt !== null && this.now() - this.lastRowAt < CODEX_GOAL_PROGRESS_INTERVAL_MS) {
@@ -503,7 +489,7 @@ export function codexGoalStatusSummary(goal: AgentGoal | null): string {
   if (goal.elapsedMs !== undefined) {
     parts.push(formatGoalElapsed(goal.elapsedMs));
   }
-  const head = `Goal ${goal.status}: ${clip(goal.objective)}`;
+  const head = `Goal ${goal.status}: ${clipGoalText(goal.objective)}`;
   return parts.length > 0 ? `${head} — ${parts.join(", ")}` : head;
 }
 
@@ -531,20 +517,4 @@ function formatGoalElapsed(ms: number): string {
 /** `12345` → `12,345`, without depending on the host's ICU data. */
 function groupDigits(value: number): string {
   return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
-/**
- * At most {@link GOAL_SUMMARY_TEXT_CHARS}, the last an ellipsis, never
- * splitting a surrogate pair — the same cut a goal row's summary makes.
- */
-function clip(text: string): string {
-  if (text.length <= GOAL_SUMMARY_TEXT_CHARS) {
-    return text;
-  }
-  let end = GOAL_SUMMARY_TEXT_CHARS - 1;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) {
-    end -= 1;
-  }
-  return `${text.slice(0, end).trimEnd()}…`;
 }

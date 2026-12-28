@@ -27,6 +27,7 @@ import { Readable } from "node:stream";
 import { agentChatPendingAttachmentsDir, agentChatThreadsDir } from "@orquester/config";
 import {
   agentChatRoutes,
+  CHAT_IMAGE_EXTENSIONS,
   imageToolReferenceOfActivityPayload,
   MAX_TURN_IMAGE_BYTES,
   parseChatImageSource,
@@ -64,7 +65,6 @@ export interface ResolvedChatImage {
 /** How many pages of older history `recent:N` reads past the retained window before giving up. */
 const RECENT_HISTORY_PAGES = 5;
 const CAP_MIB = MAX_TURN_IMAGE_BYTES / (1024 * 1024);
-const EXTENSION: Readonly<Record<ChatImageMimeType, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 
 const NOT_ALLOWED = (): ToolError =>
   new ToolError("PATH_NOT_ALLOWED", "path is not allowed: only the workspaces, this chat's attachments and the temp folders.");
@@ -97,7 +97,7 @@ function asImage(bytes: Buffer, name: string, extra: Pick<ResolvedChatImage, "at
   const sniffed = sniffImage(bytes);
   if (sniffed === null) throw NOT_AN_IMAGE();
   const stem = basename(name, extname(name)).replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim().slice(0, 100) || "image";
-  return { bytes, name: `${stem}.${EXTENSION[sniffed.mimeType]}`, ...sniffed, ...extra };
+  return { bytes, name: `${stem}.${CHAT_IMAGE_EXTENSIONS[sniffed.mimeType]}`, ...sniffed, ...extra };
 }
 
 // ---------------------------------------------------------------------------

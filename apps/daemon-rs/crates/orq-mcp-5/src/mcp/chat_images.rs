@@ -20,7 +20,7 @@
 use indexmap::{IndexMap, IndexSet};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatImageMimeType, ChatImageSource, MAX_TURN_IMAGE_BYTES, THREAD_HISTORY_MAX_TURNS, ThreadItem, ThreadMessageRole, agent_chat_routes,
-    image_tool_reference_of_activity_payload, parse_chat_image_source,
+    chat_image_extension, image_tool_reference_of_activity_payload, parse_chat_image_source,
 };
 use orq_config_3::config_pkg::{agent_chat_pending_attachments_dir, agent_chat_threads_dir};
 use orq_contracts_1::mcp::daemon_api_contract::{
@@ -79,15 +79,6 @@ pub struct ResolvedChatImage {
 const RECENT_HISTORY_PAGES: usize = 5;
 const CAP_MIB: i64 = MAX_TURN_IMAGE_BYTES / (1024 * 1024);
 
-fn extension(mime_type: ChatImageMimeType) -> &'static str {
-    match mime_type {
-        ChatImageMimeType::Png => "png",
-        ChatImageMimeType::Jpeg => "jpg",
-        ChatImageMimeType::Webp => "webp",
-        ChatImageMimeType::Gif => "gif",
-    }
-}
-
 fn invalid(message: impl Into<String>) -> Error {
     ToolError::new("INVALID_ARGUMENT", message).into()
 }
@@ -134,7 +125,7 @@ fn as_image(bytes: Bytes, name: &str, origin: Origin) -> Result<ResolvedChatImag
     let stem = if stem.is_empty() { "image" } else { &*stem };
     Ok(ResolvedChatImage {
         bytes,
-        name: format!("{stem}.{}", extension(sniffed.mime_type)),
+        name: format!("{stem}.{}", chat_image_extension(sniffed.mime_type)),
         mime_type: sniffed.mime_type,
         width: sniffed.width,
         height: sniffed.height,

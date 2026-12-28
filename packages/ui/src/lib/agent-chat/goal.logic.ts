@@ -21,7 +21,7 @@
 import {
   AGENT_GOAL_STATUSES,
   GOAL_ACTIVITY_KIND,
-  GOAL_SUMMARY_TEXT_CHARS,
+  clipGoalText,
   isHiddenGoalChange,
   isUnfinishedGoal,
   parseGoalUpdatedPayload,
@@ -86,29 +86,6 @@ export function goalMarkerOf(update: GoalUpdatedPayload): NonNullable<WorkLogEnt
     ...(subject?.elapsedMs !== undefined ? { elapsedMs: subject.elapsedMs } : {}),
     ...(subject?.tokensUsed !== undefined ? { tokensUsed: subject.tokensUsed } : {})
   };
-}
-
-// ---------------------------------------------------------------------------
-// Accessible names
-// ---------------------------------------------------------------------------
-
-/**
- * An objective as an accessible name or a tooltip quotes it: at most
- * {@link GOAL_SUMMARY_TEXT_CHARS} (200) characters, the last an ellipsis,
- * never splitting a surrogate pair — the rule the host's goal-row summary
- * cuts by (`goal.ts`). Objectives run to 4000 characters, and a name that
- * long is read out whole; the popover is where the uncut text lives.
- */
-export function clipGoalText(text: string): string {
-  if (text.length <= GOAL_SUMMARY_TEXT_CHARS) {
-    return text;
-  }
-  let end = GOAL_SUMMARY_TEXT_CHARS - 1;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) {
-    end -= 1;
-  }
-  return `${text.slice(0, end).trimEnd()}…`;
 }
 
 // ---------------------------------------------------------------------------

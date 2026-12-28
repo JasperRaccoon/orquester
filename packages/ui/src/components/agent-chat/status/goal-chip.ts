@@ -20,6 +20,7 @@
  */
 
 import {
+  clipGoalText,
   isUnfinishedGoal,
   type AdapterGoalSupport,
   type AgentGoal,
@@ -27,7 +28,7 @@ import {
   type GoalAction
 } from "@orquester/api/agent-chat";
 
-import { clipGoalText, GOAL_HELD_FOR_UPDATE_TEXT } from "../../../lib/agent-chat/goal.logic";
+import { GOAL_HELD_FOR_UPDATE_TEXT } from "../../../lib/agent-chat/goal.logic";
 import { formatWorkDuration } from "../../../lib/agent-chat/rows.logic";
 import { formatRowTimestamp, formatRowTimestampTooltip } from "../timeline/timestamp-format";
 import { formatContextTokens } from "./context-meter";

@@ -1,8 +1,9 @@
 import React from "react";
 import { ClipboardList, Download, Minimize2, Target } from "lucide-react";
 
+import { clipGoalText } from "@orquester/api/agent-chat";
+
 import { cn } from "../../../../lib/cn";
-import { clipGoalText } from "../../../../lib/agent-chat/goal.logic";
 import type { AgentChatTimelineRow } from "../../../../lib/agent-chat/contracts";
 import { wholePlanMarkdown } from "../../../../lib/agent-chat/plan.logic";
 import {

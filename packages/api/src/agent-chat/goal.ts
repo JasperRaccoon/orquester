@@ -236,7 +236,7 @@ export function parseThreadGoal(value: unknown): ThreadGoal | null {
 export const GOAL_SUMMARY_TEXT_CHARS = 200;
 
 /** Cut to {@link GOAL_SUMMARY_TEXT_CHARS}, never splitting a surrogate pair. */
-function clip(text: string): string {
+export function clipGoalText(text: string): string {
   if (text.length <= GOAL_SUMMARY_TEXT_CHARS) {
     return text;
   }
@@ -257,8 +257,8 @@ function clip(text: string): string {
 export function goalActivitySummary(payload: GoalUpdatedPayload): string {
   const subject = payload.goal ?? payload.previous ?? null;
   const naming = (label: string, source: AgentGoal | null | undefined): string =>
-    source === null || source === undefined ? label : `${label}: ${clip(source.objective)}`;
-  const lastCheck = subject?.lastCheck !== undefined ? clip(subject.lastCheck) : undefined;
+    source === null || source === undefined ? label : `${label}: ${clipGoalText(source.objective)}`;
+  const lastCheck = subject?.lastCheck !== undefined ? clipGoalText(subject.lastCheck) : undefined;
   switch (payload.change) {
     case "set":
       return naming("Goal set", subject);

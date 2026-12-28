@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe,it } from "node:test";
 
 import {
-clipGoalText,
 goalSummaryMarker,
 isGoalHeldForUpdate
 } from "./goal.logic";
@@ -31,15 +30,6 @@ describe("goalSummaryMarker — the tab marker, off `SessionSummary.goal`", () =
     }
     // An older host's summary may omit `continuing`; the marker never read it.
     assert.ok(goalSummaryMarker({ objective: "Make CI green", status: "active" }));
-  });
-});
-
-describe("final wave (5): an objective in an accessible name is capped at 200 characters", () => {
-
-  it("never splits a surrogate pair", () => {
-    const text = `${"a".repeat(198)}😀tail`;
-    const cut = clipGoalText(text);
-    assert.equal(cut, `${"a".repeat(198)}…`);
   });
 });
 

@@ -293,7 +293,7 @@ deserialize_by_parser! {
 pub const GOAL_SUMMARY_TEXT_CHARS: usize = 200;
 
 /// Cut to [`GOAL_SUMMARY_TEXT_CHARS`], never splitting a surrogate pair.
-fn clip(text: &str) -> String {
+pub fn clip_goal_text(text: &str) -> String {
     if str16::len(text) <= GOAL_SUMMARY_TEXT_CHARS {
         return text.to_owned();
     }
@@ -311,9 +311,9 @@ pub fn goal_activity_summary(payload: &GoalUpdatedPayload) -> String {
     let subject = payload.goal.as_ref().or(payload.previous.as_ref());
     let naming = |label: &str, source: Option<&AgentGoal>| match source {
         None => label.to_owned(),
-        Some(source) => format!("{label}: {}", clip(&source.objective)),
+        Some(source) => format!("{label}: {}", clip_goal_text(&source.objective)),
     };
-    let last_check = subject.and_then(|goal| goal.last_check.as_deref()).map(clip);
+    let last_check = subject.and_then(|goal| goal.last_check.as_deref()).map(clip_goal_text);
     match payload.change {
         AgentGoalChange::Set => naming("Goal set", subject),
         AgentGoalChange::Replaced => naming("Goal replaced", subject),
