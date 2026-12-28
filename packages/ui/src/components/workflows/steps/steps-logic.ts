@@ -28,7 +28,6 @@ import {
   withoutLoopEdges,
   workflowHandleLabel,
   type Workflow,
-  type WorkflowEdgeLoop,
   type WorkflowNode,
   type WorkflowNodeType,
   type WorkflowProblem
@@ -61,12 +60,8 @@ export interface StepOutput {
 /** A loop edge leaving a step: its row under the step. */
 export interface StepLoop {
   edgeId: string;
-  handle: string;
   /** The output's label, when the step has several ("changes", "false"). */
   handleLabel: string | null;
-  targetId: string;
-  targetName: string;
-  loop: WorkflowEdgeLoop;
   /** "↺ back to Fix (max 2, same chat)". */
   text: string;
   /** The validator's words about this loop edge, errors first. */
@@ -216,11 +211,7 @@ function stepLoops(workflow: Graph, node: WorkflowNode, problems: ReadonlyMap<st
       const problem = problems.get(edge.id);
       return {
         edgeId: edge.id,
-        handle: edge.sourceHandle,
         handleLabel: several ? workflowHandleLabel(node, edge.sourceHandle) : null,
-        targetId: edge.target,
-        targetName,
-        loop: edge.loop!,
         text: loopRowText(targetName, edge.loop!),
         problem: problem ? { severity: problem.severity === "error" ? "error" : "warning", message: problem.message } : null
       };

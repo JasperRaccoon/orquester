@@ -16,6 +16,7 @@ import { ArrowDown, Download, Loader2 } from "lucide-react";
 
 import { cn } from "../../../lib/cn";
 import { downloadBlob } from "../../../lib/files";
+import { formatBytes } from "../../system/system-format";
 import { ActivityPulse } from "../../ui/activity-pulse";
 import { Glide } from "../../ui/glide";
 import { IconButton } from "../../ui/icon-button";
@@ -24,7 +25,6 @@ import {
   appendLog,
   droppedLinesText,
   EMPTY_LOG,
-  formatBytes,
   logFileName,
   visibleLogLines,
   type LogBufferState

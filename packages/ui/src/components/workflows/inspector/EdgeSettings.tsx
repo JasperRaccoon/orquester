@@ -28,7 +28,7 @@ import {
   loopResetSet,
   setLoopSettings
 } from "../../../lib/workflows/loops";
-import { listWords } from "../steps/StepsView";
+import { listWords } from "../../../lib/workflows/trigger-text";
 import { Button } from "../../ui/button";
 import { Callout, FOCUS_RING, IconButton, ReadOnlyFieldset, Segmented } from "../ui/controls";
 import { GroupLabel, Hint } from "./form";

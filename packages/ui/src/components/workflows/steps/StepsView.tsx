@@ -25,6 +25,7 @@ import type { Workflow, WorkflowNodeType, WorkflowProblem } from "@orquester/api
 import { cn } from "../../../lib/cn";
 import { nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
 import type { WorkflowTemplateId } from "../../../lib/workflows/templates";
+import { listWords } from "../../../lib/workflows/trigger-text";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { BlockTile } from "../AddBlockMenu";
@@ -214,12 +215,6 @@ const StarterList: React.FC<{ onPick: (id: WorkflowTemplateId) => void }> = ({ o
     </div>
   </>
 );
-
-/** "A, B or C". */
-export function listWords(names: readonly string[], conjunction: "and" | "or"): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} ${conjunction} ${names[names.length - 1]}`;
-}
 
 const Guides: React.FC<{ depth: number }> = ({ depth }) => (
   <>

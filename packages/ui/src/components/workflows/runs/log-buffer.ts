@@ -132,14 +132,6 @@ export function droppedLinesText(dropped: number): string | null {
   return `${dropped.toLocaleString("en-US")} earlier ${dropped === 1 ? "line is" : "lines are"} not shown here.`;
 }
 
-/** A human size: "812 B", "14.2 KB", "3.1 MB". */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /** A file name for a downloaded log: "Build-stdout.log". */
 export function logFileName(blockName: string, stream: "stdout" | "stderr"): string {
   const base =

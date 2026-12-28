@@ -142,7 +142,7 @@ export const PR_ACTION_TEXT: Readonly<Record<GitPullRequestAction, { label: stri
 };
 
 /** "a, b and c". */
-function listWords(items: readonly string[], last = "and"): string {
+export function listWords(items: readonly string[], last: "and" | "or" = "and"): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} ${last} ${items[items.length - 1]}`;
 }
