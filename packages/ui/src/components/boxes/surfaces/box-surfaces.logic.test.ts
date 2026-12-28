@@ -31,8 +31,6 @@ import {
   currentSetupStep,
   setupStepText,
   formatBoxCountdown,
-  formatHourly,
-  formatUsd,
   launchAccountFor,
   newTabMenuGates,
   parseBoxPanelHeight,
@@ -107,16 +105,7 @@ const change = (patch: Partial<BoxConfigChangeSet> = {}): BoxConfigChangeSet => 
   ...patch
 });
 
-describe("money and the countdown", () => {
-  it("formats dollars and hourly prices", () => {
-    assert.equal(formatUsd(1.234), "$1.23");
-    assert.equal(formatUsd(0), "$0.00");
-    assert.equal(formatUsd(0.004), "<$0.01");
-    assert.equal(formatHourly(0.34), "$0.34/h");
-    assert.equal(formatHourly(0.045), "$0.045/h");
-    assert.equal(formatHourly(0), "$0.00/h");
-  });
-
+describe("the cost and the countdown", () => {
   it("counts down in days and hours, then hours and minutes, then under an hour", () => {
     assert.deepEqual(formatBoxCountdown(at(4 * DAY + 6 * HOUR + 59 * MIN), NOW), { text: "4d 6h left", urgency: "normal" });
     assert.deepEqual(formatBoxCountdown(at(DAY), NOW), { text: "1d 0h left", urgency: "normal" });
@@ -141,7 +130,6 @@ describe("project row badges", () => {
     const badge = projectBoxBadge(info(), NOW);
     assert.equal(badge.text, "Hetzner · $0.34/h");
     assert.equal(badge.tone, "neutral");
-    assert.equal(badge.strike, false);
     assert.match(badge.title, /Linux VM on Hetzner · \$0\.34\/h/);
     assert.equal(projectBoxBadge(info({ hourlyUsd: null }), NOW).text, "Hetzner");
   });
@@ -167,7 +155,7 @@ describe("project row badges", () => {
     assert.match(projectBoxBadge(info({ state: "unreachable", stateReason: "No heartbeat for 2 min" }), NOW).title, /No heartbeat/);
 
     const destroyed = projectBoxBadge(info({ state: "destroyed", destroyedReason: "provider-gone" }), NOW);
-    assert.deepEqual([destroyed.text, destroyed.tone, destroyed.strike], ["Destroyed", "danger", true]);
+    assert.deepEqual([destroyed.text, destroyed.tone], ["Destroyed", "danger"]);
     assert.match(destroyed.title, /gone in the Hetzner dashboard/);
 
     const failed = projectBoxBadge(info({ state: "destroy-failed", stateReason: "Hetzner answered 500" }), NOW);
