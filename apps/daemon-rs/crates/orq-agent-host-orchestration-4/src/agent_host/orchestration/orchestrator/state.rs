@@ -105,6 +105,21 @@ pub(crate) struct QueuedTurn {
     pub model_selection: Option<ModelSelection>,
 }
 
+/// What a Stop needs of the compaction it ends ([`Core::enqueue_stop`]).
+pub(crate) struct RunningCompaction {
+    /// Settles once the provider was asked to compact, or will not be.
+    pub asked: rt::Deferred<()>,
+    /// The Stops running beside the compaction's effect, which ends after them.
+    pub stops: SerialQueue,
+    pub stopped: Cell<bool>,
+}
+
+impl RunningCompaction {
+    pub fn new() -> Self {
+        RunningCompaction { asked: rt::Deferred::new(), stops: create_serial_queue(), stopped: Cell::new(false) }
+    }
+}
+
 /// [`ThreadRuntime::log_derived`]: the two derivations a fold snapshot carries in `extras`. The default is TS's `EMPTY_LOG_DERIVED`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LogDerived {
@@ -173,11 +188,9 @@ pub(crate) struct ThreadRuntime {
     /// carry the old value and a restart would lose the manual title or the late-capture guard. A reload from snapshot + tail must equal a reload from
     /// the whole log, and this is the value the whole log gives.
     pub log_derived: Cell<LogDerived>,
-    pub compacting: Cell<bool>,
+    /// The compaction in flight, from its command until its effect has ended.
+    pub compacting: RefCell<Option<Rc<RunningCompaction>>>,
     pub queued_turns: RefCell<Vec<QueuedTurn>>,
-    /// The interaction mode of the last `/turn` (client-local, re-sent with every turn). A message-mode answer starts or steers a turn without a
-    /// body of its own, so it inherits this rather than inventing a mode.
-    pub last_interaction_mode: Cell<InteractionMode>,
     pub bound: RefCell<Option<BoundSessionShape>>,
     pub watchdog: RefCell<Option<Rc<TurnWatchdog>>>,
     /// In subscription order; one is removed by `Rc::ptr_eq`. Copied out before they are told.

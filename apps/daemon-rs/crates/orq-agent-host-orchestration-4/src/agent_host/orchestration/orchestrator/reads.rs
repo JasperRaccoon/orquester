@@ -281,7 +281,7 @@ impl Core {
             };
             // The live facts a busy account switch decides by, which no snapshot holds: a running compaction refuses it up front, and
             // on an adapter that continues goals by itself the Stop pauses an active goal the switch must resume.
-            read.compacting = runtime.compacting.get() || !runtime.queued_turns.borrow().is_empty();
+            read.compacting = runtime.compacting.borrow().is_some() || !runtime.queued_turns.borrow().is_empty();
             read.goal_continues_across_turns = core
                 .adapter(head.adapter)
                 .and_then(|adapter| adapter.capabilities().goals.as_ref().map(|goals| goals.continues_across_turns))

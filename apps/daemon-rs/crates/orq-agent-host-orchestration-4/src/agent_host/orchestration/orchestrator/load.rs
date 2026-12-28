@@ -282,9 +282,8 @@ impl Core {
             // Nothing written yet by this runtime: the first write is never delayed.
             last_snapshot_at: Cell::new(0),
             log_derived: Cell::new(derived),
-            compacting: Cell::new(false),
+            compacting: RefCell::default(),
             queued_turns: RefCell::default(),
-            last_interaction_mode: Cell::new(InteractionMode::Default),
             bound: RefCell::default(),
             watchdog: RefCell::default(),
             subscribers: RefCell::default(),

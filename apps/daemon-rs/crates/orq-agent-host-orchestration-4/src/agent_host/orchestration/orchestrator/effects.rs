@@ -108,25 +108,53 @@ impl Core {
 
     /// Run `task` on the thread's effect queue, counted in flight. Dropped for a runtime this host no longer serves; a failure is logged.
     pub(crate) fn run_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, task: EffectTask) -> Promise<()> {
-        let run = {
-            let (core, runtime) = (self.clone(), runtime.clone());
-            let effects = runtime.effects.clone();
-            effects.run(move || async move {
-                // A timer or a late answer still holding a runtime this host let go of (released, deleted, replaced) runs nothing: no provider work
-                // for a thread it does not serve.
-                if !core.serves_runtime(&runtime) {
-                    core.logger.info(
-                        "agent-host: dropping provider work of a thread this host no longer serves",
-                        Some(json!({ "threadId": runtime.id }).into()),
-                    );
-                    return Ok(());
-                }
-                task().await
-            })
+        self.track_effect(runtime, runtime.effects.run(self.while_served(runtime, task)))
+    }
+
+    /// The user's Stop, an interrupt or the session's end: [`Self::enqueue_stop`], as an effect.
+    pub(crate) fn run_stop_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, stop: EffectTask) -> Promise<()> {
+        self.track_effect(runtime, self.enqueue_stop(runtime, self.while_served(runtime, stop)))
+    }
+
+    fn while_served(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, task: EffectTask) -> EffectTask {
+        let (core, runtime) = (self.clone(), runtime.clone());
+        effect(move || async move {
+            // A timer or a late answer still holding a runtime this host let go of (released, deleted, replaced) runs nothing: no provider work
+            // for a thread it does not serve.
+            if !core.serves_runtime(&runtime) {
+                core.logger.info(
+                    "agent-host: dropping provider work of a thread this host no longer serves",
+                    Some(json!({ "threadId": runtime.id }).into()),
+                );
+                return Ok(());
+            }
+            task().await
+        })
+    }
+
+    /// A compaction holds the effect queue until the provider is done, minutes later, so a Stop runs beside it as soon as the provider was asked;
+    /// without one it takes its turn on the queue. What the user queued before the Stop is cancelled; a message sent after it waits for both.
+    pub(crate) fn enqueue_stop(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, stop: EffectTask) -> Promise<Result<()>> {
+        let queued = runtime.queued_turns.take();
+        let (core, on) = (self.clone(), runtime.clone());
+        let stopping = move || async move {
+            core.cancel_turns(&on, queued, "Context compaction was interrupted. Send this message again to continue.").await?;
+            stop().await
         };
+        let compaction = runtime.compacting.borrow().clone();
+        let Some(compaction) = compaction else { return runtime.effects.run(stopping) };
+        compaction.stopped.set(true);
+        let asked = compaction.asked.promise();
+        compaction.stops.run(move || async move {
+            asked.await;
+            stopping().await
+        })
+    }
+
+    fn track_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, running: Promise<Result<()>>) -> Promise<()> {
         let (core, thread_id) = (self.clone(), runtime.id.clone());
         let settled = rt::spawn(async move {
-            if let Err(error) = run.await {
+            if let Err(error) = running.await {
                 core.logger.error(&format!("agent-host: effect failed for {thread_id}"), Some((&error).into()));
             }
         });
@@ -316,10 +344,9 @@ impl Core {
         Ok(())
     }
 
-    /// The messages queued behind a compaction are not sent; one row says why.
-    pub(crate) async fn cancel_queued_turns(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, detail: &str) -> Result<()> {
-        let queued = runtime.queued_turns.take();
-        for turn in queued {
+    /// These messages queued behind a compaction are not sent; one row each says why.
+    async fn cancel_turns(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, turns: Vec<QueuedTurn>, detail: &str) -> Result<()> {
+        for turn in turns {
             let unsent = ActivityInput {
                 kind: "provider.turn.start.failed".to_owned(),
                 summary: "Queued message was not sent".to_owned(),
@@ -335,7 +362,7 @@ impl Core {
     /// Send what queued behind the compaction, in order.
     pub(crate) async fn drain_queued_turns(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<()> {
         // Ordered replay, one awaited at a time (*T3: `ProviderCommandReactor.ts:327-370`*).
-        while !runtime.compacting.get() {
+        while runtime.compacting.borrow().is_none() {
             let next = {
                 let mut queued = runtime.queued_turns.borrow_mut();
                 if queued.is_empty() { None } else { Some(queued.remove(0)) }
@@ -347,18 +374,24 @@ impl Core {
     }
 
     /// `/compact`, then the messages that queued behind it.
-    pub(crate) async fn compact_effect(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, message_id: String) -> Result<()> {
-        let compacted: Result<()> = async {
+    pub(crate) async fn compact_effect(
+        self: &Rc<Self>,
+        runtime: &Rc<ThreadRuntime>,
+        message_id: String,
+        compaction: &RunningCompaction,
+    ) -> Result<()> {
+        let mut compacted: Result<()> = async {
             self.ensure_session(runtime, EnsureSessionOptions { pending_turn_start: true, rewind: None }).await?;
-            let head = self.require_head(runtime)?;
-            let compacting = self.adapter_for(head.adapter)?.compact(&runtime.id);
-            compacting.await?;
-            runtime.compacting.set(false);
-            self.drain_queued_turns(runtime).await
+            self.compact_unless_stopped(runtime, compaction).await
         }
         .await;
+        compaction.asked.resolve(());
+        compaction.stops.drain().await;
+        *runtime.compacting.borrow_mut() = None;
+        if compacted.is_ok() {
+            compacted = self.drain_queued_turns(runtime).await;
+        }
         let Err(error) = compacted else { return Ok(()) };
-        runtime.compacting.set(false);
         let failed = ActivityInput {
             kind: "provider.turn.start.failed".to_owned(),
             summary: "Context compaction failed".to_owned(),
@@ -368,7 +401,32 @@ impl Core {
         };
         self.append_activity(runtime, failed).await?;
         // A queued message is never silently dropped and never sent into a conversation that was not compacted.
-        self.cancel_queued_turns(runtime, COMPACTION_FAILED_MESSAGE).await
+        let queued = runtime.queued_turns.take();
+        self.cancel_turns(runtime, queued, COMPACTION_FAILED_MESSAGE).await
+    }
+
+    async fn compact_unless_stopped(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, compaction: &RunningCompaction) -> Result<()> {
+        if compaction.stopped.get() {
+            // The provider is asked nothing, so no frame of its own settles the `starting` that `ensure_session` persisted.
+            let session = self.current_session(runtime);
+            if session.status == ThreadSessionStatus::Starting {
+                let ready = ThreadSessionState { status: ThreadSessionStatus::Ready, ..session };
+                self.persist_session(runtime, ready, PersistSessionOptions::default()).await?;
+            }
+            return Ok(());
+        }
+        let head = self.require_head(runtime)?;
+        let compacting = self.adapter_for(head.adapter)?.compact(&runtime.id);
+        compaction.asked.resolve(());
+        match compacting.await {
+            // How the provider reports the Stop, not a failure of the compaction.
+            Err(error) if compaction.stopped.get() => {
+                let detail = json!({ "threadId": runtime.id, "error": describe_failure(&error) });
+                self.logger.info("agent-host: a stopped compaction ended", Some(detail.into()));
+                Ok(())
+            }
+            answer => answer,
+        }
     }
 
     /// `/goal …` through the provider's goal command; its words, or its failure, become a row.
@@ -531,7 +589,6 @@ impl Core {
         if self.release_goal_hold_for_user(runtime) {
             self.save_head_now(runtime).await;
         }
-        self.cancel_queued_turns(runtime, "Context compaction was interrupted. Send this message again to continue.").await?;
         // Host updates: a continuation waiting to retry its start runs nothing to interrupt: the Stop takes it back instead.
         if self.cancel_waiting_continuation(runtime).await? {
             return Ok(());

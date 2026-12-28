@@ -28,7 +28,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ThreadActivityTone, ThreadApprovalResponseRequestedPayload, ThreadCheckpointRevertRequestedPayload, ThreadItem, ThreadMessageRole,
     ThreadMessageSentBy, ThreadMessageSentPayload, ThreadMetaUpdatedPayload, ThreadRuntimeModeSetPayload, ThreadSessionSetPayload,
     ThreadSessionState, ThreadSessionStatus, ThreadTurnInterruptRequestedPayload, ThreadTurnStartRequestedPayload,
-    ThreadUserInputResponseRequestedPayload, TurnState, UserInputResponseMode, is_plan_implementation_message, parse_caused_by, parse_interrupt_cause,
+    ThreadUserInputResponseRequestedPayload, TurnState, UserInputResponseMode, current_interaction_mode, is_plan_implementation_message, parse_caused_by, parse_interrupt_cause,
     started_turns, stop_cascaded_summary, task_stop_refusal,
 };
 use serde_json::{Map, json};
@@ -138,7 +138,7 @@ impl Core {
 
     /// A compaction runs, or turns are queued behind one.
     fn compaction_in_the_way(&self, runtime: &ThreadRuntime) -> bool {
-        runtime.compacting.get() || !runtime.queued_turns.borrow().is_empty()
+        runtime.compacting.borrow().is_some() || !runtime.queued_turns.borrow().is_empty()
     }
 
     /// Idle compaction: the daemon's own `/compact`, sent before the chat's prompt cache expires. Refused before anything is committed, and so with no
@@ -207,9 +207,10 @@ impl Core {
             events: vec![self.build_event.build(&runtime.id, message, under(command_id, Some(&occurred_at)))],
             schedule: Some(Box::new(move || {
                 // Claimed synchronously, so a `/turn` committed a moment later is queued rather than dispatched into an uncompacted conversation.
-                runtime.compacting.set(true);
+                let compaction = Rc::new(RunningCompaction::new());
+                *runtime.compacting.borrow_mut() = Some(compaction.clone());
                 let (doer, on) = (core.clone(), runtime.clone());
-                core.run_effect(&runtime, effect(move || async move { doer.compact_effect(&on, message_id).await })).detach();
+                core.run_effect(&runtime, effect(move || async move { doer.compact_effect(&on, message_id, &compaction).await })).detach();
             })),
             effect: None,
         })
@@ -309,8 +310,11 @@ impl Core {
                 let (core, on) = (self.clone(), runtime.clone());
                 Ok(Decision {
                     events: vec![self.build_event.build(&runtime.id, ThreadSessionSetPayload { session: stopped, turn: None, origin: rt::Origin::new() }, under(command_id, None))],
-                    effect: Some(effect(move || async move { core.stop_session_internal(&on).await })),
-                    schedule: None,
+                    schedule: Some(Box::new(move || {
+                        let (doer, stopping) = (core.clone(), on.clone());
+                        core.run_stop_effect(&on, effect(move || async move { doer.stop_session_internal(&stopping).await })).detach();
+                    })),
+                    effect: None,
                 })
             }
         }
@@ -341,7 +345,6 @@ impl Core {
         if (is_true("ifIdle") || allow_steer) && !self.thread_ready_for_delivery(runtime, allow_steer) {
             return Err(turn_not_idle_refusal().into());
         }
-        runtime.last_interaction_mode.set(interaction_mode);
         let model_selection = match body.get("modelSelection") {
             None => None,
             selection => Some(parse_model_selection(selection, None)?),
@@ -489,7 +492,17 @@ impl Core {
         }
         let housekeeping = body.get("cascade") == Some(&Value::Bool(false));
         let (core, on) = (self.clone(), runtime.clone());
-        Ok(Decision { events, effect: Some(effect(move || async move { core.interrupt_effect(&on, turn_id, housekeeping).await })), schedule: None })
+        Ok(Decision {
+            events,
+            schedule: Some(Box::new(move || {
+                // A Stop aimed at a turn that is over ends no compaction and cancels no message.
+                let stale = turn_id.is_some() && turn_id != core.current_session(&on).active_turn_id;
+                let (doer, interrupted) = (core.clone(), on.clone());
+                let interrupt = effect(move || async move { doer.interrupt_effect(&interrupted, turn_id, housekeeping).await });
+                if stale { core.run_effect(&on, interrupt) } else { core.run_stop_effect(&on, interrupt) }.detach();
+            })),
+            effect: None,
+        })
     }
 
     fn decide_approval(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, body: &Map<String, Value>, command_id: &str) -> Result<Decision> {
@@ -592,7 +605,11 @@ impl Core {
             self.build_event.build(&runtime.id, resolved, answering(command_id, Some(&occurred_at), &request_id)),
             self.build_event.build(&runtime.id, message, under(command_id, Some(&occurred_at))),
         ];
-        let interaction_mode = runtime.last_interaction_mode.get();
+        // An answer has no mode of its own: it keeps the thread in the mode the log says it is in.
+        let interaction_mode = {
+            let state = runtime.state.borrow();
+            current_interaction_mode(session.active_turn_id.as_deref(), &state.turns, &state.items)
+        };
         if session.active_turn_id.is_none() {
             let start = ThreadTurnStartRequestedPayload::new(None, message_id.clone(), interaction_mode);
             events.push(self.build_event.build(&runtime.id, start, under(command_id, Some(&occurred_at))));

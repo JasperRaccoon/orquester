@@ -34,7 +34,7 @@ impl Core {
         }
         if self.turn_is_active(runtime)
             || matches!(self.current_session(runtime).status, ThreadSessionStatus::Starting | ThreadSessionStatus::Running)
-            || runtime.compacting.get()
+            || runtime.compacting.borrow().is_some()
             || !runtime.queued_turns.borrow().is_empty()
             || runtime.history_buffer.borrow().is_some()
             // An approval or a question waits for the user (`continuation_policy`).

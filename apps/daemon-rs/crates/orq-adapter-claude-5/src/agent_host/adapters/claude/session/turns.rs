@@ -139,6 +139,10 @@ impl ClaudeSession {
         // Skills are re-scanned on EVERY send: they are added and switched off mid-session and the scan is a few directory reads.
         let skills = self.discover_skills().await;
         let message = self.build_user_message(&input.text, &input.attachments, &skills).await?;
+        // A Stop beside this send may have closed the session meanwhile: a turn opened on it never settles.
+        if self.closed.get() {
+            return Err(Error::new("The Claude session is no longer running."));
+        }
 
         let turn_id = if let Some(turn_id) = steering {
             self.prompt_queue.push(message);

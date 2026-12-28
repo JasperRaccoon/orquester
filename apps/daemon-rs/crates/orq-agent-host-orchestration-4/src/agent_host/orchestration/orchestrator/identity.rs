@@ -127,7 +127,7 @@ impl Core {
             has_unsettled_turn: self.turn_is_active(runtime),
             pending_request_count,
             queued_turn_count: runtime.queued_turns.borrow().len(),
-            compacting: runtime.compacting.get(),
+            compacting: runtime.compacting.borrow().is_some(),
             background_live: self.liveness.liveness(&runtime.id).is_some(),
             // In the summary's sense: only a goal continuing NOW blocks the switch. A stopped or errored session may switch (pausing a stopped
             // Codex session would itself resume it and start a goal turn) and `carry_goal` re-creates the goal on the new account; except one whose resume
@@ -289,7 +289,7 @@ impl Core {
         // The host settles pending requests, stops the provider child, prunes every checkpoint ref under the thread's prefix and removes the directory. A
         // closed tab whose record is gone is gone.
         let (core, on) = (self.clone(), runtime.clone());
-        runtime.effects.run(move || async move { core.stop_session_internal(&on).await }).await?;
+        self.enqueue_stop(&runtime, effect(move || async move { core.stop_session_internal(&on).await })).await?;
         if let Some(head) = head {
             // One last frame for anything still watching this thread, before the log it would replay from stops existing.
             let deleted = ThreadDeletedPayload { deleted_at: self.clock.now_iso(), origin: rt::Origin::new() };
