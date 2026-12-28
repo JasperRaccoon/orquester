@@ -64,6 +64,7 @@ import { noteSize } from "./note-size";
 import { openingViewport, panIntoView, runOpeningViewport } from "./opening";
 import { GRID, moveNodes, removeElements, updateNode } from "./ops";
 import { useLongPress } from "../../../hooks/use-long-press";
+import { prefersReducedMotion } from "../../sidebar/unfold";
 import type { TapConnectEvent, TapConnectState } from "./tap-connect";
 import { WorkflowConnectionLine, WorkflowEdgeComponent, type WorkflowFlowEdge } from "./WorkflowEdge";
 
@@ -119,7 +120,6 @@ export interface WorkflowCanvasProps {
   triggerErrors?: ReadonlyMap<string, string>;
   /** A loop's label (or an edge's problem marker) was clicked: open its settings. Default: select the edge. */
   onOpenEdge?: (edgeId: string) => void;
-  className?: string;
 }
 
 interface CachedNode {
@@ -194,11 +194,6 @@ function alignmentGuides(
 const isCoarsePointer = (): boolean =>
   typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 
-const prefersReducedMotion = (): boolean =>
-  typeof window !== "undefined" &&
-  typeof window.matchMedia === "function" &&
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
 export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasProps>(function WorkflowCanvas(
   {
     workflow,
@@ -224,8 +219,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     tapConnect,
     onTapConnect,
     triggerErrors,
-    onOpenEdge,
-    className
+    onOpenEdge
   },
   ref
 ) {
@@ -243,6 +237,14 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
   const cache = useRef(new Map<string, CachedNode>());
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  /** One click changes blocks and connections in two calls with no render between them: the second starts from the first's result. */
+  const select = useCallback(
+    (next: EditorSelection) => {
+      selectionRef.current = next;
+      onSelectionChange?.(next);
+    },
+    [onSelectionChange]
+  );
   const workflowRef = useRef(workflow);
   workflowRef.current = workflow;
   const animation = useRef<number | null>(null);
@@ -493,11 +495,9 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
         setDragPositions(null);
         change((draft) => moveNodes(draft, positions));
       }
-      if (selectionChanged && onSelectionChange) {
-        onSelectionChange({ nodeIds: [...nodeIds], edgeIds: selectionRef.current.edgeIds as string[] });
-      }
+      if (selectionChanged) select({ nodeIds: [...nodeIds], edgeIds: selectionRef.current.edgeIds });
     },
-    [change, editable, onSelectionChange]
+    [change, editable, select]
   );
 
   const onEdgesChange = useCallback(
@@ -510,11 +510,9 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
         if (c.selected) edgeIds.add(c.id);
         else edgeIds.delete(c.id);
       }
-      if (changed && onSelectionChange) {
-        onSelectionChange({ nodeIds: selectionRef.current.nodeIds as string[], edgeIds: [...edgeIds] });
-      }
+      if (changed) select({ nodeIds: selectionRef.current.nodeIds, edgeIds: [...edgeIds] });
     },
-    [onSelectionChange]
+    [select]
   );
 
   const isValidConnection = useCallback(
@@ -728,7 +726,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     <CanvasActionsContext.Provider value={actions}>
       <div
         ref={wrapperRef}
-        className={cn("wf-canvas relative h-full w-full", picking && "wf-connecting", className)}
+        className={cn("wf-canvas relative h-full w-full", picking && "wf-connecting")}
         onMouseMove={(event) => onPointerMove?.({ x: event.clientX, y: event.clientY })}
         {...(onLongPressNode || onLongPressPane ? longPress : {})}
         onDoubleClick={(event) => {
@@ -874,12 +872,10 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
 });
 
 /** The canvas with a React Flow provider of its own (a run view that has no toolbar of its own). */
-export const StandaloneWorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasProps>(
-  function StandaloneWorkflowCanvas(props, ref) {
-    return (
-      <ReactFlowProvider>
-        <WorkflowCanvas ref={ref} {...props} />
-      </ReactFlowProvider>
-    );
-  }
-);
+export function StandaloneWorkflowCanvas(props: WorkflowCanvasProps): React.ReactElement {
+  return (
+    <ReactFlowProvider>
+      <WorkflowCanvas {...props} />
+    </ReactFlowProvider>
+  );
+}

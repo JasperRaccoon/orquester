@@ -2,7 +2,8 @@
  * A sticky note on the canvas: tinted by its colour, resizable while
  * selected, edited in place on double-click. Notes never run and never
  * connect — no handles at all. Its size rides the node record as `size`
- * (nodes are passthrough on disk), 240 × 160 by default.
+ * (nodes are passthrough on disk), 240 × 160 by default; it fills the flow
+ * node, which the canvas sizes, live while it is being resized.
  */
 
 import React, { memo, useEffect, useRef, useState } from "react";
@@ -10,7 +11,6 @@ import { NodeResizer, type Node, type NodeProps } from "@xyflow/react";
 
 import { cn } from "../../../lib/cn";
 import { useCanvasActions, type BlockNodeData } from "./canvas-context";
-import { noteSize } from "./note-size";
 
 export type NoteFlowNode = Node<BlockNodeData, "note">;
 
@@ -21,7 +21,6 @@ function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.Re
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(config.text);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
-  const size = noteSize(node);
 
   useEffect(() => {
     if (!editing) setDraft(config.text);
@@ -44,7 +43,6 @@ function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.Re
         "border-[rgb(var(--wf-note)/0.35)] bg-[rgb(var(--wf-note)/var(--wf-note-alpha))]",
         selected && "outline outline-2 outline-offset-[3px] outline-accent"
       )}
-      style={{ width: size.width, height: size.height }}
       onDoubleClick={(event) => {
         if (actions.readOnly) return;
         event.stopPropagation();
