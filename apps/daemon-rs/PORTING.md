@@ -5,14 +5,17 @@ wire, same child processes, same log lines, same error strings. It must read wha
 the TS daemon must be able to read what it wrote. This is a literal port, not a redesign. When unsure,
 the TypeScript source is the spec: read it, never guess from a name. An odd behaviour is kept.
 
+Both daemons stay in use, so a change of behaviour goes into both, with its tests, in the same change.
+
 ## Where things are
 - Time zones: `rt::date`/`rt::intl` (or `node-tz` under them, Node 24's own tzdata). Never chrono-tz.
 - `plan/PORTMAP.tsv`: every TS file → its crate and Rust module. One TS module = one Rust module, path mirrored
   (`src/boxes/hub/hub.ts` → `crates/orq-…/src/boxes/hub/hub.rs`; `index.ts` → `mod.rs`; `-`/`.` → `_`;
   packages live under `api_pkg/`, `config_pkg/`, `registry_pkg/`). First line of each module: `//! Port of <ts path>`.
-- `plan/units.json`: per crate, its TS files, TS tests, and dependency crates. The crate graph is acyclic; never add an
-  edge that closes a cycle. A type an *upstream* TS file only `import type`s from downstream (the `DaemonApi` family)
-  is declared in the contracts crate (`mcp/daemon_api_contract.rs`) and re-exported by the module that owned it in TS.
+- `plan/units.json`: per crate, its TS files and TS tests; `typescript-only` lists what has no Rust side (benchmarks, evals, hand-run
+  integration checks, `fixture-redaction.test.ts`, which checks the shared fixtures). A new, moved or deleted TS file changes this
+  file and `PORTMAP.tsv`. The crate graph is acyclic; never add an edge that closes a cycle. A type an *upstream* TS file
+  only `import type`s from downstream (the `DaemonApi` family) is declared in the contracts crate (`mcp/daemon_api_contract.rs`) and re-exported by the module that owned it in TS.
 - `crates/rt*`: Node/JS semantics. `crates/{zod,fastify,mcp-sdk,claude-sdk,toml-patch,jsonc,yaml-js,croner-js,…}`: ports
   of the npm libraries. Use them; do not reach for another crate that behaves "about the same", and do not
   re-implement a helper that is there. Missing something? Add it there, additively, with a test.
@@ -83,11 +86,8 @@ Keep comments that state an invariant, a reason or a protocol fact, shortened wh
 - Tests never touch the live daemon, its appdir (`/var/lib/orquester/daemon`, `~/.claude`, …), its tmux socket, ports or the network: temp dirs only.
 
 ## Rules of work
-- For daemon crates the ported TS tests are the check: do not write fuzzers, oracle generators or golden corpora. Spend the effort on reading the TS closely.
-- Commands: keep each under a couple of minutes. Run independent test groups at the same time (`scripts/x` gives each its own lane), and filter while iterating.
-- Edit only your own crate, plus additive changes to `rt*`/library crates or a dependency's missing `pub`. Those must compile before you leave them: others are building against them right now.
+- The ported TS tests are the check for the daemon crates: no fuzzers, oracle generators or golden corpora there.
 - Build ONLY through `scripts/x` (a pool of shared target dirs): `scripts/x check -p <crate>`, `scripts/x test -p <crate> [filter]`. Never bare `cargo`, never a full-workspace build.
-- Commit your crate with `scripts/commit <crate> "<message>"` (add extra crate names you touched after `--`). Never `git add`, `git commit`, `git stash`, `git checkout` or `git restore` yourself: the working tree is shared.
-- No `todo!()`, `unimplemented!()`, stub, "simplified", or "not supported in Rust port" may remain when a crate is declared done. If something truly cannot be done, put it in `BLOCKED.md` in the crate with the exact reason and return it in your report. Never fake it.
-- Do not modify anything under `apps/daemon`, `packages`, or `deploy`.
+- `node scripts/parity.mjs --all` finds TS files, exports and tests without a Rust side, `node scripts/titles.mjs -v` the TS test titles no Rust test names. Both exit 0 when nothing is missing.
+- No `todo!()`, `unimplemented!()`, stub, "simplified", or "not supported in Rust port". Say so when something truly cannot be done; never fake it.
 - Proprietary code: `@anthropic-ai/claude-agent-sdk` is not open source. Do not transliterate its bundled `.mjs`. Work from its published types (`sdk.d.ts`), the MIT Python SDK, our own TS usage, the recorded fixtures and what the CLI is observed to receive.
