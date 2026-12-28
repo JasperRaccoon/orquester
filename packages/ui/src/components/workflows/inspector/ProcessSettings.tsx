@@ -337,7 +337,7 @@ export const CodeSettings: React.FC = () => {
   );
 };
 
-/** A single-line template value with a secret picker beside it. */
+/** A single-line template value, in the block's completion scope. */
 const TemplateValue: React.FC<{ value: string; onChange: (value: string) => void; ariaLabel: string; placeholder?: string; invalid?: boolean }> = ({
   value,
   onChange,
@@ -672,9 +672,7 @@ const JSON_BODY_HELP = (
   </>
 );
 
-type BodyKind = HttpBodyKind;
-
-const BODY_OPTIONS: { id: BodyKind; label: string; description: string }[] = [
+const BODY_OPTIONS: { id: HttpBodyKind; label: string; description: string }[] = [
   { id: "none", label: "None", description: "Nothing is sent." },
   { id: "json", label: "JSON", description: "Sent as application/json." },
   { id: "text", label: "Text", description: "Sent as written, with the content type below." },
@@ -720,7 +718,7 @@ export const HttpSettings: React.FC = () => {
   // The latest explicit list, so switching to "Any 2xx" and back restores it.
   const lastList = useRef<number[]>([200]);
   if (config.successStatuses !== "2xx" && config.successStatuses.length > 0) lastList.current = config.successStatuses;
-  const bodyKind: BodyKind = config.body?.kind ?? "none";
+  const bodyKind: HttpBodyKind = config.body?.kind ?? "none";
   const sends = methodSendsBody(config.method);
   const effectiveTimeout = httpTimeout(config.timeoutSeconds, node.timeoutMinutes);
   const jsonProblem = config.body?.kind === "json" && bodyValue.error === null ? jsonBodyProblem(config.body.value) : null;

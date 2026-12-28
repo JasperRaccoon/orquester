@@ -50,17 +50,13 @@ export interface TemplateEditorProps {
   invalid?: boolean;
   monospace?: boolean;
   className?: string;
-  onBlur?: () => void;
   autoFocus?: boolean;
-  /** The editable content's id; defaults to the enclosing Field's (its label points here). */
-  id?: string;
 }
 
 /** What a TemplateEditor's ref can do. */
 export interface TemplateEditorHandle {
   /** Type `{{  }}` at the caret (replacing a selection) and open the completion list inside it. */
   insertData: () => void;
-  focus: () => void;
 }
 
 /**
@@ -245,14 +241,12 @@ export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEdi
   invalid,
   monospace,
   className,
-  onBlur,
-  autoFocus,
-  id
+  autoFocus
 }, ref) {
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const viewRef = useRef<EditorView | null>(null);
-  const control = useFieldControl(id);
+  const control = useFieldControl();
   // Inside a read-only form: a disabled fieldset doesn't reach a contenteditable, so say it here.
   const readOnly = useReadOnly();
 
@@ -266,8 +260,7 @@ export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEdi
         const { from, to } = view.state.selection.main;
         // "input.type" is what makes CodeMirror's completion start, as if typed.
         view.dispatch({ changes: { from, to, insert: "{{  }}" }, selection: { anchor: from + 3 }, userEvent: "input.type", scrollIntoView: true });
-      },
-      focus: () => viewRef.current?.focus()
+      }
     }),
     [readOnly]
   );
@@ -333,7 +326,6 @@ export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEdi
       <CodeMirror
         value={value}
         onChange={onChange}
-        onBlur={onBlur}
         autoFocus={autoFocus}
         onCreateEditor={(view) => {
           viewRef.current = view;

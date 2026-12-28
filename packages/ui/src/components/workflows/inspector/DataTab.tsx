@@ -119,7 +119,6 @@ const UseItsData: React.FC = () => {
   );
 };
 
-/** A run's or a block's state: running work moves the way it does everywhere, the rest is its glyph. */
 /** How the block (or the run) went, as the run views say it. */
 const State: React.FC<{ view: StatusView; asks: boolean }> = ({ view, asks }) => (
   <span className="inline-flex items-center gap-1.5">
