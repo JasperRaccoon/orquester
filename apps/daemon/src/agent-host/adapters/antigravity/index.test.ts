@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 
 import { defaultRuntimeModeFor, findReasoningDescriptor, type RuntimeEvent } from "@orquester/api/agent-chat";
 import { adapterFactory } from "../index.ts";
+import { pendingAntigravitySnapshot } from "./index.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
 import { buildProviderEnv } from "../../support/env.ts";
 
@@ -84,6 +85,7 @@ lines.on("line", line => {
 });`;
 
 async function setup(t: TestContext, loggedIn = true) {
+  const login = { valid: loggedIn };
   const cwd = await mkdtemp(join(tmpdir(), "orq-agy-test-"));
   const bin = join(cwd, "agy.cjs");
   await writeFile(bin, mockCli, { mode: 0o700 });
@@ -97,11 +99,11 @@ async function setup(t: TestContext, loggedIn = true) {
     resolveBin: async refId => refId === "agy" ? bin : null,
     buildEnv: () => buildProviderEnv({
       adapter: "antigravity", sessionPath: process.env.PATH!, tmpDir: cwd, homeDir: cwd,
-      extraEnv: { GEMINI_API_KEY: "ambient", NO_LOGIN: loggedIn ? undefined : "1" },
+      extraEnv: { GEMINI_API_KEY: "ambient", NO_LOGIN: login.valid ? undefined : "1" },
       sessionId: "t", launchId: randomUUID()
     }),
     signal: new AbortController().signal,
-    sessionPath: () => process.env.PATH!, tmpDir: () => cwd, attachmentsDir: () => cwd,
+    tmpDir: () => cwd, attachmentsDir: () => cwd,
     resolveAttachmentPath: async () => join(cwd, "image"), logRawFrame: noop
   });
   t.after(async () => { await adapter.stopAll(); await rm(cwd, { recursive: true, force: true }); });
@@ -116,7 +118,7 @@ async function setup(t: TestContext, loggedIn = true) {
   };
   const start = { threadId: "t", cwd, home: { kind: "system" as const, path: "" },
     runtimeMode: defaultRuntimeModeFor("agy"), modelSelection: { model: "first" } };
-  return { adapter, start, next, tools };
+  return { adapter, start, next, tools, login };
 }
 
 test("a missing Google login stays in the CLI and does not expose RPC error details", async t => {
@@ -130,7 +132,7 @@ test("a missing Google login stays in the CLI and does not expose RPC error deta
 
 test("ACP catalog, live model and plan, attachments, one-time approval, resume and stop with a pending card", async t => {
   const { adapter, start, next, tools } = await setup(t);
-  const background = await adapter.refreshSnapshot({ background: adapter.pendingSnapshot("2026-01-01T00:00:00Z") });
+  const background = await adapter.refreshSnapshot({ background: pendingAntigravitySnapshot("2026-01-01T00:00:00Z") });
   assert.equal(background.auth.status, "authenticated");
   assert.equal(background.models[0]?.slug, "default", "automatic checks do not create a discovery session");
   const status = await adapter.refreshSnapshot();
@@ -162,6 +164,23 @@ test("ACP catalog, live model and plan, attachments, one-time approval, resume a
   await next("request.opened");
   await adapter.interruptTurn("t");
   assert.equal((await next("turn.completed")).payload.state, "interrupted");
+});
+
+test("a failed check keeps the models for the next good one", async t => {
+  const { adapter, login } = await setup(t);
+  const { models } = await adapter.refreshSnapshot();
+  assert.equal(models.length, 2);
+  for (const explicit of [false, true]) {
+    login.valid = false;
+    const failed = await adapter.refreshSnapshot(explicit ? undefined : { background: { ...pendingAntigravitySnapshot(""), version: "1.5.30", models } });
+    assert.equal(failed.status, "error");
+    assert.deepEqual(failed.models, models);
+    login.valid = true;
+    // What the registry stores after a turn-time auth error.
+    const again = await adapter.refreshSnapshot({ background: { ...failed, auth: { status: "unknown" } } });
+    assert.equal(again.status, "ready");
+    assert.deepEqual(again.models, models);
+  }
 });
 
 test("the selected model's autocompact limit is the CLI process's, in tokens", async t => {

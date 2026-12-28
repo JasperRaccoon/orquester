@@ -30,7 +30,10 @@ export function pendingAntigravitySnapshot(checkedAt: string): ProviderSnapshot 
   };
 }
 
-async function probe(context: AdapterContext, signal: AbortSignal, background?: ProviderSnapshot): Promise<ProviderSnapshot> {
+/** `previous` is the last snapshot known: a check that fails, or that does not `discover`, keeps its models while the CLI's version is the same. */
+async function probe(
+  context: AdapterContext, signal: AbortSignal, previous: ProviderSnapshot | undefined, discover: boolean
+): Promise<ProviderSnapshot> {
   const snapshot = pendingAntigravitySnapshot(context.clock.nowIso());
   const command = await context.resolveBin("agy");
   if (!command) return { ...snapshot, status: "error", message: "Install Antigravity CLI in Settings → Harnesses." };
@@ -54,13 +57,13 @@ async function probe(context: AdapterContext, signal: AbortSignal, background?: 
       connection.peer.onNotification("session/update", params => config.update((params as SessionNotification).update));
       const init = await initialize(connection);
       snapshot.version = init.version;
-      if (background) {
+      if (!discover) {
         // A periodic auth check never opens a conversation or changes Google's model selection.
         await connection.peer.request("session/list", { cwd }, { timeoutMs: AGENT_HOST_DEADLINES.authProbeMs });
-        const sameVersion = background.version === init.version && background.auth.status === "authenticated";
+        const same = previous?.version === init.version ? previous : undefined;
         return {
           ...snapshot, status: "ready", message: undefined, auth: { status: "authenticated", label: "Antigravity CLI" },
-          models: sameVersion ? background.models : [DEFAULT_MODEL], slashCommands: sameVersion ? background.slashCommands : []
+          models: same?.models ?? [DEFAULT_MODEL], slashCommands: same?.slashCommands ?? []
         };
       }
       const response = await connection.peer.request<NewSessionResponse>("session/new", { cwd, mcpServers: [] },
@@ -87,6 +90,9 @@ async function probe(context: AdapterContext, signal: AbortSignal, background?: 
     if (error instanceof AcpRpcError && error.code === -32000) {
       snapshot.auth = { status: "unauthenticated", label: SIGN_IN };
     }
+    // The next check compares the version, so one this check could not read stays with the models it belongs to.
+    snapshot.version ??= previous?.version ?? null;
+    if (previous?.version === snapshot.version) snapshot.models = previous.models;
     return { ...snapshot, status: "error", message: failureMessage(error) };
   } finally {
     await connection?.stop();
@@ -99,6 +105,7 @@ export const createAntigravityAdapter: AdapterFactory = async context => {
   const events = new AsyncEventQueue<RuntimeEvent>({ onDrop: count => context.logger.warn(`Antigravity dropped ${count} events`) });
   const shutdown = new AbortController();
   let refreshing: Promise<ProviderSnapshot> | undefined;
+  let last: ProviderSnapshot | undefined;
   const get = (threadId: string) => {
     const session = sessions.get(threadId);
     if (!session) throw new Error("Antigravity session is not running.");
@@ -114,10 +121,12 @@ export const createAntigravityAdapter: AdapterFactory = async context => {
   context.signal.addEventListener("abort", () => { void stopAll().catch(() => {}); }, { once: true });
 
   return {
-    id: "antigravity", capabilities, events, pendingSnapshot: pendingAntigravitySnapshot,
+    id: "antigravity", capabilities, events,
     refreshSnapshot(input) {
       const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(AGENT_HOST_DEADLINES.handshakeMs)]);
-      return refreshing ??= probe(context, signal, input?.background).finally(() => { refreshing = undefined; });
+      return refreshing ??= probe(context, signal, input?.background ?? last, !input?.background)
+        .then(snapshot => last = snapshot)
+        .finally(() => { refreshing = undefined; });
     },
     async startSession(input) {
       if (input.box || input.profile || input.home.kind !== "system") {
