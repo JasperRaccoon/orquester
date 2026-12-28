@@ -425,6 +425,40 @@ async fn goal_thread(host: &TestHost, thread_id: &str) -> String {
 
 // a retiring host hands a continuing goal over held
 
+/// "an unretire during the release waits for it, and resumes the held goal here"
+#[rt::test]
+async fn an_unretire_during_the_release_resumes_the_held_goal() {
+    let host = codex_host(TestHostOptions::default(), None);
+    let thread_id = goal_thread(&host, "goal").await;
+    host.orchestrator.retire().await.unwrap();
+    host.settle().await.unwrap();
+
+    let (close_session, reached) = (Deferred::<()>::new(), Deferred::<()>::new());
+    let (in_close, closing) = (reached.promise(), close_session.promise());
+    let original = host.adapter.original();
+    host.adapter.overrides.stop_session.set(Rc::new(move |thread_id, options| {
+        reached.resolve(());
+        let (thread_id, closing, original) = (thread_id.to_owned(), closing.clone(), original.clone());
+        rt::spawn(async move {
+            closing.await;
+            original.stop_session(&thread_id, options).await
+        })
+    }));
+    let ended = {
+        let (host, thread_id) = (host.clone(), thread_id.clone());
+        rt::spawn(async move { session_set(&host, &thread_id, "ready", None, None).await })
+    };
+    in_close.await;
+    let unretired = host.orchestrator.unretire();
+    close_session.resolve(());
+    assert_eq!(unretired.await.unwrap(), ["goal"]);
+    ended.await;
+    host.settle().await.unwrap();
+    assert_eq!(goal_calls(&host), ["pause", "resume"]);
+    assert!(!held_for_handover(&host, &thread_id), "the mark is consumed");
+    host.stop().await.unwrap();
+}
+
 /// "holds the goal at once, releases the thread at the turn's end, and the adopter resumes it"
 #[rt::test]
 async fn holds_the_goal_and_the_adopter_resumes_it() {

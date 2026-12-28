@@ -491,6 +491,12 @@ impl Core {
         effect(move || async move {
             let Err(error) = core.send_continuation(&runtime, &continuation).await else { return Ok(()) };
             let thread_id = &runtime.id;
+            // The stop itself most likely tore the start down: the prepared marker is the next host's.
+            let prepared = runtime.continue_after_restart.borrow().as_ref().is_some_and(|marker| marker.prepared == Some(true));
+            if core.host_stopping() && prepared {
+                core.logger.info(&format!("agent-host: stopping while continuing {thread_id}; the next host continues it"), None);
+                return Ok(());
+            }
             let retry_in_ms = if core.host_stopping() { None } else { continuation_retry_delay(&error, retries_done) };
             if let Some(retry_in_ms) = retry_in_ms {
                 core.logger.warn(
@@ -569,12 +575,14 @@ pub(crate) fn has_later_turn(turns: Option<&[Turn]>, turn_id: &str) -> bool {
     turns.iter().rposition(|turn| turn.turn_id.as_deref() == Some(turn_id)).is_some_and(|index| index + 1 < turns.len())
 }
 
-/// A turn was in flight, or a continuation was prepared and never sent.
+/// A turn was in flight, or a continuation was prepared and never sent: the session then reads `stopped` once a provider torn down during its start
+/// has written its exit.
 pub(crate) fn is_live_orphan(head: &ThreadHead) -> bool {
     let session = &head.session;
     matches!(session.status, ThreadSessionStatus::Starting | ThreadSessionStatus::Running)
         || session.active_turn_id.is_some()
-        || (session.status == ThreadSessionStatus::Ready && head.continue_after_restart.as_ref().is_some_and(|marker| marker.prepared == Some(true)))
+        || (matches!(session.status, ThreadSessionStatus::Ready | ThreadSessionStatus::Stopped)
+            && head.continue_after_restart.as_ref().is_some_and(|marker| marker.prepared == Some(true)))
 }
 
 /// The intentional stop's handover, after the host's teardown wrote what it did: `/stop` marked a running turn (not yet prepared), and the teardown

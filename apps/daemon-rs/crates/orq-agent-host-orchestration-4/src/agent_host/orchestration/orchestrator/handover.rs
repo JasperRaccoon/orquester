@@ -246,6 +246,8 @@ impl Core {
         self.when_ready(move || async move {
             let kept = core.ownership.owned_thread_ids().unwrap_or_default();
             core.retirement.unretire();
+            // A release already under way ends first: its thread is brought back in with the others.
+            core.retirement.drain().await;
             let taken = core.released_while_retiring.take();
             // Each released thread comes back as a thread from a stopped host does: a handover mark its release left (a held goal) is acted on again.
             let live = core.live_session_thread_ids();

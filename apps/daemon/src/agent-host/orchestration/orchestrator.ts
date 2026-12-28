@@ -7569,6 +7569,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         watchdogFor(runtime);
         await clearPendingWake(runtime);
       } catch (error) {
+        // The stop itself most likely tore the start down: the prepared wake is the next host's.
+        if (hostStopping() && runtime.pendingWake?.prepared === true) {
+          logger.info(`agent-host: stopping while handing ${threadId} its finished background work; the next host hands it over`);
+          return;
+        }
         logger.warn(`agent-host: failed to hand ${threadId} its finished background work`, error);
         await clearPendingWake(runtime);
         await settleAsError(runtime, CONTINUATION_SEND_FAILED_MESSAGE);
@@ -8673,6 +8678,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         runtime.autoContinues = withAutoContinue(chain, { turnId: result.turnId, at: clock.nowIso() });
         await writeMarker(runtime, undefined);
       } catch (error) {
+        // The stop itself most likely tore the start down: the prepared marker is the next host's.
+        if (hostStopping() && runtime.continueAfterRestart?.prepared === true) {
+          logger.info(`agent-host: stopping while continuing ${threadId}; the next host continues it`);
+          return;
+        }
         const retryInMs = hostStopping() ? null : continuationRetryDelay(error, retriesDone);
         if (retryInMs !== null) {
           logger.warn(`agent-host: could not continue ${threadId} after a restart yet; trying again in ${retryInMs} ms`, error);
@@ -9465,6 +9475,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     whenReady(async () => {
       const kept = ownership.ownedThreadIds() ?? [];
       retirement.unretire();
+      // A release already under way ends first: its thread is brought back in with the others.
+      await retirement.drain();
       const taken = [...releasedWhileRetiring];
       releasedWhileRetiring.clear();
       // Each released thread comes back as a thread from a stopped host does: a handover mark its
@@ -9683,14 +9695,18 @@ function hasLaterTurn(turns: readonly Turn[], turnId: string): boolean {
   return false;
 }
 
-/** A turn was in flight, or a continuation was prepared and never sent. */
+/**
+ * A turn was in flight, or a continuation was prepared and never sent: the session then reads
+ * `stopped` once a provider torn down during its start has written its exit.
+ */
 function isLiveOrphan(head: ThreadHead): boolean {
   const session = head.session;
   return (
     session.status === "starting" ||
     session.status === "running" ||
     session.activeTurnId !== null ||
-    (session.status === "ready" && head.continueAfterRestart?.prepared === true)
+    ((session.status === "ready" || session.status === "stopped") &&
+      head.continueAfterRestart?.prepared === true)
   );
 }
 

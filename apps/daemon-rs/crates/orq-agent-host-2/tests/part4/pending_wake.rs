@@ -437,6 +437,33 @@ async fn a_host_that_dies_before_sending_counts_on_bounded() {
     stop(&last).await;
 }
 
+/// "a restart that stops the agent while it starts leaves the delivery to the next host"
+#[rt::test]
+async fn a_restart_during_the_start_leaves_the_delivery_to_the_next_host() {
+    let scene = scene_before_the_end().await;
+    subagent_ends(&scene).await;
+    scene.end().await;
+    let second = next_host(&scene.host, 3, TestHostOptions::default());
+    let stopping = Rc::downgrade(&second.orchestrator);
+    second.adapter.overrides.start_session.set(Rc::new(move |_| {
+        let orchestrator = stopping.upgrade().unwrap();
+        rt::spawn(async move {
+            orchestrator.mark_threads_for_continuation().await.unwrap();
+            Err(Error::new("session stopped"))
+        })
+    }));
+    reconcile(&second).await;
+    stop(&second).await;
+    assert!(head(&second.store, THREAD)["session"]["lastError"].is_null(), "not settled as failed");
+
+    let third = next_host(&second, 4, TestHostOptions::default());
+    reconcile(&third).await;
+    let sends = sends_of(&third);
+    assert_eq!(sends.len(), 1);
+    assert!(sends[0].contains(RESULT));
+    stop(&third).await;
+}
+
 /// "a project that opted out: nothing is resumed, but the chat says what finished"
 #[rt::test]
 async fn a_project_that_opted_out_is_told_what_finished() {

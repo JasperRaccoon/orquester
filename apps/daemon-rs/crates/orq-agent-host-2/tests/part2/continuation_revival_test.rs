@@ -77,6 +77,9 @@ fn translate(host: &TestHost) {
                 let settled = json!({ "session": { "status": status, "activeTurnId": null }, "turn": { "turnId": event.turn_id } });
                 vec![envelope("thread.session-set", settled)]
             }
+            RuntimeEventBody::SessionExited(_) => {
+                vec![envelope("thread.session-set", json!({ "session": { "status": "stopped", "activeTurnId": null } }))]
+            }
             _ => {
                 let rows = runtime_event_to_activities(event, RuntimeEventToActivitiesOptions::default());
                 rows.iter().map(|activity| envelope("thread.activity-appended", json!({ "activity": json::to_value(activity) }))).collect()
@@ -553,6 +556,36 @@ async fn boot_failing(error: Error) -> (Scene, Vec<String>) {
     let provider = claude(2);
     provider.adapter.fail_next(ScriptedFailure::StartSession, error);
     boot(store, provider).await
+}
+
+/// a restart that stops the starting agent leaves the continuation to the next host
+#[rt::test]
+async fn a_restart_during_the_start_leaves_the_continuation_to_the_next_host() {
+    let first = serve(claude(1)).await;
+    first.working_turn(&[]).await;
+    let (_, store) = first.deploy().await;
+    let second = Rc::new(serve_with(claude(2), ServeOptions { store: Some(store), ..Default::default() }).await);
+    let stopping = Rc::downgrade(&second);
+    second.provider.adapter.overrides.start_session.set(Rc::new(move |_| {
+        let second = stopping.upgrade().unwrap();
+        rt::spawn(async move {
+            second.host.orchestrator.mark_threads_for_continuation().await.unwrap();
+            second.emit("session.exited", json!({ "recoverable": true, "exitKind": "graceful" }), None);
+            Err(Error::new("session stopped"))
+        })
+    }));
+    second.host.orchestrator.reconcile().await;
+    second.settle().await;
+    second.provider.adapter.close();
+    second.consumed.clone().await;
+    second.host.stop().await.unwrap();
+    assert_eq!(second.last_error(), None, "not settled as failed");
+    assert_eq!(second.head().continue_after_restart.unwrap().prepared, Some(true));
+
+    let (next, sends) = boot(second.host.store.clone(), claude(3)).await;
+    assert_eq!(sends.len(), 1);
+    assert_eq!(next.head().session.status, ThreadSessionStatus::Running);
+    next.shut_down().await;
 }
 
 /// the user's Stop while it waits to retry cancels it: nothing is started later

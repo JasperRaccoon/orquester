@@ -75,6 +75,9 @@ function translate(host: TestHost): void {
         }
       ];
     }
+    if (event.type === "session.exited") {
+      return [{ ...envelope, type: "thread.session-set", payload: { session: { status: "stopped", activeTurnId: null } } }];
+    }
     return runtimeEventToActivities(event).map((activity) => ({ ...envelope, type: "thread.activity-appended", payload: { activity } }));
   }) as never;
 }
@@ -472,6 +475,30 @@ describe("the loop cap", () => {
 });
 
 describe("a continuation whose start fails", () => {
+  it("a restart that stops the starting agent leaves the continuation to the next host", async () => {
+    const first = await serve(claude());
+    await workingTurn(first);
+    await deploy(first);
+    const adapter = claude(2);
+    const second = await serve(adapter, { store: first.host.store, create: false });
+    adapter.startSession = async () => {
+      await second.host.orchestrator.markThreadsForContinuation();
+      second.emit("session.exited", { recoverable: true, exitKind: "graceful" });
+      throw new Error("session stopped");
+    };
+    await second.host.orchestrator.reconcile();
+    await second.host.settle();
+    await shutDown(second);
+    const head = headOf(second.host.store);
+    assert.equal(head.session.lastError, undefined, "not settled as failed");
+    assert.equal(head.continueAfterRestart?.prepared, true);
+
+    const { next, sends } = await boot(second.host.store, claude(3));
+    assert.equal(sends.length, 1);
+    assert.equal(headOf(next.host.store).session.status, "running");
+    await shutDown(next);
+  });
+
   it("the user's Stop while it waits to retry cancels it: nothing is started later", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const first = await serve(claude());

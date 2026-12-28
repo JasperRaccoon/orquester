@@ -302,6 +302,15 @@ impl Core {
         let (core, thread, adapter_id) = (self.clone(), runtime.clone(), head.adapter);
         let deliver = effect(move || async move {
             if let Err(error) = core.send_wake_turn(&thread, adapter_id, input).await {
+                // The stop itself most likely tore the start down: the prepared wake is the next host's.
+                let prepared = thread.pending_wake.borrow().as_ref().is_some_and(|wake| wake.prepared == Some(true));
+                if core.host_stopping() && prepared {
+                    core.logger.info(
+                        &format!("agent-host: stopping while handing {} its finished background work; the next host hands it over", thread.id),
+                        None,
+                    );
+                    return Ok(());
+                }
                 core.logger.warn(&format!("agent-host: failed to hand {} its finished background work", thread.id), Some((&error).into()));
                 core.clear_pending_wake(&thread).await;
                 core.settle_as_error(&thread, CONTINUATION_SEND_FAILED_MESSAGE, None).await?;

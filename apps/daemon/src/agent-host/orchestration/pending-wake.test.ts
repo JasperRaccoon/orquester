@@ -391,6 +391,31 @@ describe("a host that stops on a pending wake: the next one hands the agent the 
     await last.host.stop();
   });
 
+  it("a restart that stops the agent while it starts leaves the delivery to the next host", async () => {
+    const scene = await sceneBeforeTheEnd();
+    await subagentEnds(scene);
+    scene.adapter.close();
+    await scene.consumed;
+    await scene.host.stop();
+    const second = nextHost(scene, { firstTurn: 3, continuationEnabled: () => true });
+    second.adapter.startSession = async () => {
+      await second.host.orchestrator.markThreadsForContinuation();
+      throw new Error("session stopped");
+    };
+    await second.host.orchestrator.reconcile();
+    await second.host.settle();
+    await second.host.stop();
+    assert.equal(second.host.store.heads.get(THREAD)?.session.lastError, undefined, "not settled as failed");
+
+    const third = nextHost({ ...scene, host: second.host }, { firstTurn: 4, continuationEnabled: () => true });
+    await third.host.orchestrator.reconcile();
+    await third.host.settle();
+    const sends = sendsOf(third.adapter);
+    assert.equal(sends.length, 1);
+    assert.ok(sends[0]!.includes(RESULT));
+    await third.host.stop();
+  });
+
   it("a project that opted out: nothing is resumed, but the chat says what finished", async () => {
     const scene = await sceneBeforeTheEnd();
     await subagentEnds(scene);

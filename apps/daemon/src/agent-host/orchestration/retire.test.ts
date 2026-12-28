@@ -383,6 +383,42 @@ function codexHost(options: Omit<TestHostOptions, "adapters"> & { store?: FakeTh
 }
 
 describe("a retiring host hands a continuing goal over held", () => {
+  it("an unretire during the release waits for it, and resumes the held goal here", async () => {
+    const host = codexHost();
+    const threadId = await host.createThread({ threadId: "goal", refId: "codex", homePath: "/homes/acc1" });
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
+    await host.settle();
+    await pushGoal(host, threadId, { goal: { objective: "ship it", status: "active" }, change: "set" });
+    await host.orchestrator.retire();
+    await host.settle();
+
+    let closeSession!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      closeSession = resolve;
+    });
+    const stopSession = host.adapter.stopSession.bind(host.adapter);
+    const inClose = new Promise<void>((resolve) => {
+      host.adapter.stopSession = async (id, options) => {
+        resolve();
+        await closing;
+        await stopSession(id, options);
+      };
+    });
+    const ended = sessionSet(host, threadId, "ready", null);
+    await inClose;
+    const unretired = host.orchestrator.unretire();
+    closeSession();
+    assert.deepEqual(await unretired, ["goal"]);
+    await ended;
+    await host.settle();
+    const goalCalls = host.adapter.calls
+      .filter((call) => call.kind === "goalCommand")
+      .map((call) => (call.detail as { kind: string }).kind);
+    assert.deepEqual(goalCalls, ["pause", "resume"]);
+    assert.equal(host.store.heads.get(threadId)?.goalHeldForHandover, undefined, "the mark is consumed");
+    await host.stop();
+  });
+
   it("holds the goal at once, releases the thread at the turn's end, and the adopter resumes it", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ threadId: "goal", refId: "codex", homePath: "/homes/acc1" });
