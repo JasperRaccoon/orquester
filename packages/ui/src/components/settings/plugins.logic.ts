@@ -1,6 +1,6 @@
 /**
- * Pure decisions behind Settings → Plugins: what the search shows,
- * when turning a plugin on needs a confirmation, and which controls are
+ * Pure decisions behind Settings → Plugins: when
+ * turning a plugin on needs a confirmation, and which controls are
  * usable. Every plugin is turned on once for the whole server. No React import.
  */
 
@@ -16,6 +16,7 @@ import {
 // boxes: per-box tooling installs.
 import { BOX_KIND_LABELS, type BoxSummary } from "@orquester/api";
 
+import { naturally, withoutHost } from "../../lib/repo-groups";
 import { boxOwner } from "../boxes/settings/boxes-list.logic";
 
 /**
@@ -32,13 +33,6 @@ const FIRST_ENABLE_MESSAGES: Partial<Record<PluginId, string>> = {
 /** The confirmation shown before `plugin` is turned on, or null when it turns on without one. */
 export function firstEnableMessage(plugin: Pick<PluginInfo, "id">): string | null {
   return FIRST_ENABLE_MESSAGES[plugin.id] ?? null;
-}
-
-/** Plugins whose name or description contains the query (case-insensitive). */
-export function filterPlugins(plugins: readonly PluginInfo[], query: string): PluginInfo[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [...plugins];
-  return plugins.filter((p) => p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q));
 }
 
 /**
@@ -145,14 +139,6 @@ export interface SecretVaultRow {
   clonesNeedingAttention: number;
 }
 
-/** `host/owner/repo` → `owner/repo`. */
-const repoKeyWithoutHost = (repoKey: string): string => {
-  const slash = repoKey.indexOf("/");
-  return slash === -1 ? repoKey : repoKey.slice(slash + 1);
-};
-
-const naturally = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-
 /** The Secret files plugin's vaults as listed: by workspace, then label. */
 export function secretVaultRows(
   vaults: Iterable<Pick<SecretVaultSummary, "workspace" | "repoKey" | "fileCount" | "clonesNeedingAttention">>,
@@ -162,7 +148,7 @@ export function secretVaultRows(
     .map((vault) => ({
       workspace: vault.workspace,
       repoKey: vault.repoKey,
-      label: identities.get(vault.repoKey)?.label ?? repoKeyWithoutHost(vault.repoKey),
+      label: identities.get(vault.repoKey)?.label ?? withoutHost(vault.repoKey),
       fileCount: vault.fileCount,
       clonesNeedingAttention: vault.clonesNeedingAttention
     }))

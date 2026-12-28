@@ -333,23 +333,7 @@ const SECTIONS: SectionDef[] = [
   }
 ];
 
-/**
- * Old section ids other code (or an older bookmark of the store) may still ask
- * for, mapped onto their new home. The agent profile (the per-agent global
- * config editor) was a rail panel before it became Agent config.
- */
-const SECTION_ALIASES: Record<string, SectionId> = {
-  app: "general",
-  daemon: "server",
-  profile: "agent-config",
-  "agent-profile": "agent-config"
-};
-
-const findSection = (id: string | null | undefined): SectionDef | undefined => {
-  if (!id) return undefined;
-  const resolved = SECTION_ALIASES[id] ?? id;
-  return SECTIONS.find((s) => s.id === resolved);
-};
+const findSection = (id: string | null | undefined): SectionDef | undefined => SECTIONS.find((s) => s.id === id);
 
 // ---------------------------------------------------------------------------
 // Search
@@ -583,11 +567,6 @@ export const SettingsModal: React.FC = () => {
   // Mobile resets to the category list each time it closes; the desktop keeps
   // the last page so reopening lands where the user left off. Managed accounts
   // are refreshed on open in case another client changed them.
-  //
-  // A caller may deep-link a section — the agent-auth toast opens Accounts
-  // — so an opening modal honours the request. The name is validated
-  // against the real list: it arrives as a plain string so the store stays
-  // free of this module's union.
   useEffect(() => {
     if (!open) {
       setQuery("");
@@ -599,7 +578,9 @@ export const SettingsModal: React.FC = () => {
   }, [open, loadAgentAccounts, isDesktop]);
 
   // Taken once: a later request for the same section, after the user moved on
-  // inside the open modal, must still change the page.
+  // inside the open modal, must still change the page. The section arrives as a
+  // plain string (the store stays free of this module's union), so it is checked
+  // against the list.
   useEffect(() => {
     if (!open || requestedSection === null) return;
     const requested = findSection(requestedSection);

@@ -5,7 +5,6 @@ import type { PluginInfo } from "@orquester/api";
 import { BOX_KIND_LABELS, type BoxSummary } from "@orquester/api";
 
 import {
-  filterPlugins,
   firstEnableMessage,
   pluginControls,
   pluginEngineChange,
@@ -41,16 +40,6 @@ function plugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
 
 const installed = { version: "0.7.0", integrity: "sha512-a", installedAt: "2026-10-14T10:00:00.000Z" };
 const older = { version: "0.6.0", integrity: "sha512-b", installedAt: "2026-10-01T10:00:00.000Z" };
-
-test("search matches name and description, case-insensitively", () => {
-  const ts = plugin();
-  assert.deepEqual(filterPlugins([ts], ""), [ts]);
-  assert.deepEqual(filterPlugins([ts], "   "), [ts]);
-  assert.deepEqual(filterPlugins([ts], "better ts"), [ts]);
-  assert.deepEqual(filterPlugins([ts], "TSC-RS"), [ts]);
-  assert.deepEqual(filterPlugins([ts], "  typecheck "), [ts]);
-  assert.deepEqual(filterPlugins([ts], "eslint"), []);
-});
 
 test("turning tsc-rs on asks first; turning it off, or another plugin on, goes ahead", () => {
   assert.equal(pluginToggleDecision(plugin(), true), "confirm");
