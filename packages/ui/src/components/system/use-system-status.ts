@@ -23,12 +23,13 @@ export interface SystemPoll<T> {
   error: string | null;
   /** True until the first read settles. */
   loading: boolean;
-  /** The daemon has no such route (older build) — polling has stopped for good. */
+  /** The daemon has no such route (older build) — polling has stopped. */
   unavailable: boolean;
   refresh: () => void;
 }
 
-function statusOf(error: unknown): number | null {
+/** HTTP status of a thrown API error, or null. */
+export function statusOf(error: unknown): number | null {
   const status = (error as { status?: unknown } | null | undefined)?.status;
   return typeof status === "number" ? status : null;
 }
@@ -43,32 +44,37 @@ function refusedCredential(error: unknown): boolean {
   return status === 429 && (error as { body?: { code?: unknown } | null }).body?.code === "TOO_MANY_ATTEMPTS";
 }
 
+/** What one daemon answered so far; `stopped` once asking it again is useless. */
+interface Reading<T> extends Pick<SystemPoll<T>, "data" | "error" | "unavailable"> {
+  api: ApiClient;
+  stopped: boolean;
+}
+
+function nothingRead<T>(api: ApiClient): Reading<T> {
+  return { api, data: null, error: null, unavailable: false, stopped: false };
+}
+
 /**
  * One visibility-gated poller. `load` is read through a ref so callers may pass
  * an inline lambda; an in-flight read suppresses the next tick, so a slow host
  * can never queue requests behind itself. `stopWhen` retires the timer for good
  * on a terminal answer — an off-Linux daemon answers `supported: false` forever,
  * and re-asking it every 3 s buys nothing. A refused credential (401/429) stops
- * it until `api` changes (a new sign-in or connection): re-sending a dead token
- * every 3 s only feeds the daemon's lockout. The store is told, so the owner is
- * asked to sign in.
+ * it too: re-sending a dead token every 3 s only feeds the daemon's lockout. The
+ * store is told, so the owner is asked to sign in. What was read, and why polling
+ * stopped, belongs to one `api`: a new sign-in or server starts over.
  */
 function usePolledResource<T>(
   api: ApiClient,
   active: boolean,
   load: (signal: AbortSignal) => Promise<T>,
-  stopWhen: (value: T) => boolean,
-  intervalMs = SYSTEM_POLL_MS
+  stopWhen: (value: T) => boolean
 ): SystemPoll<T> {
   const loadRef = useRef(load);
   loadRef.current = load;
 
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [reading, setReading] = useState<Reading<T>>(() => nothingRead(api));
   const [loading, setLoading] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const [stopped, setStopped] = useState(false);
-  const [refusedApi, setRefusedApi] = useState<ApiClient | null>(null);
   const apiRef = useRef(api);
   apiRef.current = api;
   const inFlight = useRef(false);
@@ -90,11 +96,7 @@ function usePolledResource<T>(
         if (ctl.signal.aborted) {
           return;
         }
-        setData(next);
-        setError(null);
-        if (stopWhenRef.current(next)) {
-          setStopped(true);
-        }
+        setReading({ ...nothingRead(requestApi), data: next, stopped: stopWhenRef.current(next) });
       })
       .catch((err: unknown) => {
         if (ctl.signal.aborted) {
@@ -102,24 +104,35 @@ function usePolledResource<T>(
         }
         // A 404 means this daemon predates the route: stop polling rather than
         // hammer it every 3 s for something it will never serve.
-        if (statusOf(err) === 404) {
-          setUnavailable(true);
-        }
-        if (refusedCredential(err)) {
-          setRefusedApi(requestApi);
+        const missing = statusOf(err) === 404;
+        const refused = refusedCredential(err);
+        if (refused) {
           useAppStore.getState().credentialRefused(requestApi, err);
         }
-        setError(errorText(err));
+        setReading((previous) => {
+          const base = previous.api === requestApi ? previous : nothingRead<T>(requestApi);
+          return {
+            ...base,
+            error: errorText(err),
+            unavailable: base.unavailable || missing,
+            stopped: base.stopped || missing || refused
+          };
+        });
       })
       .finally(() => {
+        // Another server's read has taken over: the flags are its own.
+        if (controller.current && controller.current !== ctl) {
+          return;
+        }
         inFlight.current = false;
-        // Unconditional: an abort that lands between the read settling and this
+        // Also after an abort: one that lands between the read settling and this
         // callback must not leave the spinner running forever.
         setLoading(false);
       });
   }, []);
 
-  const polling = active && !unavailable && !stopped && refusedApi !== api;
+  const { data, error, unavailable, stopped } = reading.api === api ? reading : nothingRead<T>(api);
+  const polling = active && !stopped;
 
   useEffect(() => {
     if (!polling) {
@@ -133,9 +146,9 @@ function usePolledResource<T>(
       controller.current = null;
       inFlight.current = false;
     };
-  }, [polling, run]);
+  }, [api, polling, run]);
 
-  usePollWhileActive(polling, run, intervalMs);
+  usePollWhileActive(polling, run, SYSTEM_POLL_MS);
 
   return { data, error, loading, unavailable, refresh: run };
 }

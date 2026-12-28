@@ -115,6 +115,34 @@ describe("the host chip in the phone drawer", () => {
     assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
   });
 
+  it("reads a server switched to after one that cannot report", async () => {
+    const show = (shown: object) =>
+      act(async () =>
+        root.render(
+          createElement(OrquesterProvider, {
+            runtime: "web",
+            api: shown as never,
+            useTitlebar: false,
+            children: createElement(SystemStatusChip)
+          })
+        )
+      );
+    useAppStore.setState({ sidebarDrawerOpen: true });
+    await show({ ...api, systemResources: async () => ({ ...resources, supported: false }) });
+    await flush();
+    assert.equal(chip(), null);
+    await show(api);
+    await flush();
+    assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
+
+    await show({ ...api, systemResources: async () => { throw Object.assign(new Error("not found"), { status: 404 }); } });
+    await flush();
+    assert.equal(chip(), null, "the other server's numbers are not shown for this one");
+    await show(api);
+    await flush();
+    assert.equal(chip()?.getAttribute("aria-label"), "Host: CPU 12%, memory 50%");
+  });
+
   it("stops reading once the daemon refuses the sign-in, instead of re-sending it every tick", async () => {
     mock.timers.enable({ apis: ["setInterval"] });
     try {
