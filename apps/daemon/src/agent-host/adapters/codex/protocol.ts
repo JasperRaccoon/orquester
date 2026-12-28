@@ -20,8 +20,7 @@
  * 3. **Inbound server requests must not block the read loop.** A handler is
  *    started and awaited off the loop, because an approval can be parked for
  *    minutes. The real bound is a **32 in-flight server-request cap**, beyond
- *    which the peer is answered `-32001` — T3's in-source "inline on the read
- *    loop" rationale is stale (brief).
+ *    which the peer is answered `-32001`.
  * 4. **There are no request timeouts at all.** Callers add their own deadlines
  *    (`support/deadline.ts`), and termination fails every pending request
  *    exactly once, after which later sends fail fast.
@@ -497,10 +496,8 @@ export class CodexPeer {
   }
 
   /**
-   * `AdapterContext.logRawFrame` is documented "best-effort and never
-   * blocking", but it runs on a stream event and inside the request-handler
-   * IIFE's `finally`. A throw there would be an uncaught exception that kills
-   * the host, so it is contained here.
+   * Best-effort diagnostics: this runs on a stream event and in the request
+   * handler, where a throw would be uncaught and kill the host.
    */
   private logFrame(direction: "send" | "recv", frame: unknown): void {
     try {

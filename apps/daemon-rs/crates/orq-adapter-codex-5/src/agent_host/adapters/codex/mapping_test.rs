@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/mapping.test.ts
 //!
-//! The two tables, every row of the Codex column (plus the capability row and the question filter).
+//! The decision and permission-mode tables, every row of the Codex column, plus the minimum-version gate.
 use super::{interaction_mode_to_collaboration_mode, runtime_mode_to_thread_config, runtime_mode_to_turn_sandbox_policy};
 use orq_adapter_codex_3::agent_host::adapters::codex::decisions::{
     approval_options_from_available_decisions, to_command_decision, to_elicitation_action, to_file_change_decision, to_permissions_response,

@@ -244,7 +244,7 @@ describe("codex — MCP Apps", () => {
     >;
     const data = completed.payload.data as Record<string, unknown>;
     assert.equal("mcpApp" in data, false);
-    // The rule stands: the session tool's result carries its reference.
+    // A session tool's result is kept: it carries the reference its row renders from.
     assert.deepEqual((data.result as { structuredContent?: unknown }).structuredContent, reference);
   });
 

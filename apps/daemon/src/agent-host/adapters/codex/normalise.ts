@@ -89,7 +89,6 @@ interface OpenChildItem {
   title?: string;
 }
 
-/** Per-session normalisation state. */
 /**
  * How many settled turn ids the normaliser remembers. The guard's only
  * question is whether the turn whose `turn/start` reply is arriving right now
@@ -120,6 +119,7 @@ const RUN_PROMPTING_COLLAB_TOOLS: ReadonlySet<CodexProtocol.v2.CollabAgentTool> 
  */
 const COLLAB_PROMPT_MEMORY = 256;
 
+/** Per-session normalisation state. */
 export class CodexNormaliser {
   private readonly usage: CodexUsageTracker;
   private readonly ownThreadId: () => string | null;
@@ -137,7 +137,7 @@ export class CodexNormaliser {
    * its `thread/closed`, or a Stop or the exit ({@link closeOpenItems}).
    */
   private readonly openChildItems = new Map<string, OpenChildItem>();
-  /** Set while a turn is live, so `turn.completed` can carry the usage. */
+  /** The parent turn live now: the turn a collab child's rows are filed under. */
   private activeTurnId: string | null = null;
   private turnModel: string | null = null;
   private turnEffort: string | null = null;
@@ -162,7 +162,7 @@ export class CodexNormaliser {
     string,
     { usedPercent: number; resetsAt: number | null }
   >();
-  /** Agent paths seen, so the `/root` trap never registers the root as a child. */
+  /** Agent paths engaged this turn with no end record yet: `hasSubagents` of its usage. */
   private readonly knownAgentPaths = new Set<string>();
   /** Child thread id → its live turn id, so Stop can reach the fleet. */
   private readonly childTurns = new Map<string, string>();
@@ -234,17 +234,10 @@ export class CodexNormaliser {
    */
   private readonly spentCalls = new Set<string>();
   /**
-   * Turns already settled by `turn/completed`. `turn/start`'s response can
-   * arrive AFTER the completion notification for the same turn — re-activating
-   * it would leave the session `running` forever.
-   *
-   * Bounded to the most recent {@link SETTLED_TURNS_CAP}: the guard only ever
-   * asks about the turn whose `turn/start` is still in flight, so an id older
-   * than that is dead weight — and `forgetAgents()` never clears this set, so
-   * unbounded it grew with every turn of the session. Insertion
-   * order is eviction order. The child bookkeeping above is never cleared
-   * either (`launchedChildren`, `settledChildren`), and needs no cap: it grows
-   * by one entry per child thread a session sees, not per turn.
+   * Turns settled by `turn/completed`. `turn/start`'s response can arrive AFTER
+   * that; re-activating the turn would leave the session `running` forever.
+   * Bounded by {@link SETTLED_TURNS_CAP}, oldest first. The child maps above
+   * need no cap: one entry per child thread.
    */
   private readonly settledTurns = new Set<string>();
 
@@ -347,18 +340,8 @@ export class CodexNormaliser {
     ];
   }
 
-  /**
-   * Record a settled turn, evicting the oldest past the cap. A re-add moves
-   * the id to the back, which is why the delete comes first.
-   */
   private rememberSettledTurn(turnId: string): void {
-    this.settledTurns.delete(turnId);
-    this.settledTurns.add(turnId);
-    while (this.settledTurns.size > SETTLED_TURNS_CAP) {
-      const oldest = this.settledTurns.values().next();
-      if (oldest.done === true) break;
-      this.settledTurns.delete(oldest.value);
-    }
+    remember(this.settledTurns, turnId, SETTLED_TURNS_CAP);
   }
 
   /** Live collab children as `[childThreadId, childTurnId]`. */
@@ -443,22 +426,10 @@ export class CodexNormaliser {
   }
 
   /**
-   * Forget the agents a SETTLED turn started, once its usage has been read
-   * (the orchestrator's report).
-   *
-   * `knownAgentPaths` answers one question — "did *this* turn have subagents?"
-   * — and is otherwise pruned only by a terminal `subAgentActivity`, which a
-   * turn whose fleet was interrupted, wedged or simply still running never
-   * sends. Left alone it makes `hasSubagents` true for every later turn in the
-   * session; cleared at interrupt time instead, it reports `false` for the very
-   * turn that HAD the subagents. So it is cleared here: after the read, at the
-   * only moment the answer is final.
-   *
-   * Deliberately NOT {@link forgetAgents}: `childTurns` must outlive its parent
-   * turn. A collab child keeps working after `turn/completed`,
-   * and it is the only thing the session-scoped
-   * Stop has left to reach the fleet with. Clearing it here silently
-   * un-fixes that blocker — verified by watching its regression test fail.
+   * Forget a SETTLED turn's agents, after its usage is read: an interrupted or
+   * still-running fleet never sends the record that prunes them. `childTurns`
+   * stays: a child outlives its parent turn, and a session-scoped Stop reaches
+   * the fleet through it.
    */
   forgetTurnAgents(): void {
     this.knownAgentPaths.clear();
@@ -964,34 +935,23 @@ export class CodexNormaliser {
           }
         ];
       }
-      case "warning": {
-        const p = params as CodexProtocol.v2.WarningNotification;
-        return [{ type: "runtime.warning", payload: { message: p.message }, raw: raw() }];
-      }
+      case "warning":
       case "guardianWarning": {
-        const p = params as CodexProtocol.v2.GuardianWarningNotification;
+        const p = params as
+          | CodexProtocol.v2.WarningNotification
+          | CodexProtocol.v2.GuardianWarningNotification;
         return [{ type: "runtime.warning", payload: { message: p.message }, raw: raw() }];
       }
-      case "configWarning": {
-        // There is deliberately no `config.warning` arm; surfacing it as a
+      case "configWarning":
+      case "deprecationNotice": {
+        // There is deliberately no `config.warning` event; surfacing it as a
         // runtime warning is what keeps "never dropped by a catch-all".
-        // It arrives BEFORE the first request, so the session must already be
+        // `configWarning` arrives BEFORE the first request, so the session must already be
         // listening (fixtures README observation 18) — on this host it is
         // always the bubblewrap notice.
-        const p = params as CodexProtocol.v2.ConfigWarningNotification;
-        return [
-          {
-            type: "runtime.warning",
-            payload: {
-              message: p.summary,
-              ...(p.details !== null ? { detail: p.details } : {})
-            },
-            raw: raw()
-          }
-        ];
-      }
-      case "deprecationNotice": {
-        const p = params as CodexProtocol.v2.DeprecationNoticeNotification;
+        const p = params as
+          | CodexProtocol.v2.ConfigWarningNotification
+          | CodexProtocol.v2.DeprecationNoticeNotification;
         return [
           {
             type: "runtime.warning",
@@ -1361,15 +1321,8 @@ export class CodexNormaliser {
     }
   }
 
-  /** Oldest first out, so the memory stays within {@link COLLAB_PROMPT_MEMORY}. */
   private rememberSpentCall(callId: string): void {
-    this.spentCalls.delete(callId);
-    this.spentCalls.add(callId);
-    while (this.spentCalls.size > COLLAB_PROMPT_MEMORY) {
-      const oldest = this.spentCalls.values().next();
-      if (oldest.done === true) break;
-      this.spentCalls.delete(oldest.value);
-    }
+    remember(this.spentCalls, callId, COLLAB_PROMPT_MEMORY);
   }
 
   /**
@@ -1463,7 +1416,6 @@ export class CodexNormaliser {
               description: launch?.title ?? `agent ${childThreadId}`,
               toolUseId: `codex-run:${p.turn.id}`,
               ...linkage,
-              ...(launch !== undefined ? { agentPath: launch.agentPath, title: launch.title } : {}),
               ...(prompt !== undefined ? { prompt } : {})
             },
             ...base
@@ -1709,8 +1661,8 @@ export class CodexNormaliser {
    * Only a call is a row. The child's text streams stay chatter
    * (`child-routing.ts`), so its message and reasoning items would be empty
    * rows, and the parent-only extras of {@link itemLifecycle} — a plan
-   * proposal, a compaction marker, an async question, a `subAgentActivity`
-   * task — would rewrite the PARENT's thread; those items stay roster ticks.
+   * proposal, a compaction marker, an async question — would rewrite the
+   * PARENT's thread; those items write no row and no tick.
    * The child's approvals stay the parent's to answer (`session.ts`).
    */
   private childItemEvents(
@@ -1802,12 +1754,7 @@ export class CodexNormaliser {
     if (this.seenAgentRecords.has(recordKey)) {
       return [];
     }
-    this.seenAgentRecords.add(recordKey);
-    while (this.seenAgentRecords.size > COLLAB_PROMPT_MEMORY) {
-      const oldest = this.seenAgentRecords.values().next();
-      if (oldest.done === true) break;
-      this.seenAgentRecords.delete(oldest.value);
-    }
+    remember(this.seenAgentRecords, recordKey, COLLAB_PROMPT_MEMORY);
     const linkage = {
       taskType: "subagent",
       agentKind: "agent" as const,
@@ -1866,44 +1813,31 @@ export class CodexNormaliser {
           }
         ];
       case "interrupted":
+      case "completed": {
         this.knownAgentPaths.delete(item.agentPath);
         this.settledChildren.add(item.agentThreadId);
         if (this.relaunchedTurns.has(item.agentThreadId)) {
           return []; // about the run before (`relaunchedTurns`)
         }
         this.endRecorded.add(item.agentThreadId);
-        this.childAnswers.delete(item.agentThreadId);
-        return [
-          {
-            type: "task.completed",
-            payload: { taskId: item.agentThreadId, status: "stopped", ...linkage },
-            ...base,
-            raw
-          }
-        ];
-      case "completed":
-        this.knownAgentPaths.delete(item.agentPath);
-        this.settledChildren.add(item.agentThreadId);
-        if (this.relaunchedTurns.has(item.agentThreadId)) {
-          return []; // about the run before (`relaunchedTurns`)
-        }
-        this.endRecorded.add(item.agentThreadId);
-        // The child's last message is its answer: the agent's result.
+        // The child's last message is its answer: a completed agent's result.
         const answer = this.childAnswers.get(item.agentThreadId);
         this.childAnswers.delete(item.agentThreadId);
+        const completed = item.kind === "completed";
         return [
           {
             type: "task.completed",
             payload: {
               taskId: item.agentThreadId,
-              status: "completed",
-              ...(answer !== undefined ? { summary: answer } : {}),
+              status: completed ? "completed" : "stopped",
+              ...(completed && answer !== undefined ? { summary: answer } : {}),
               ...linkage
             },
             ...base,
             raw
           }
         ];
+      }
       default: {
         const exhaustive: never = item.kind;
         return [
@@ -2296,6 +2230,17 @@ function hookOutcome(status: CodexProtocol.v2.HookRunStatus): "success" | "error
       void exhaustive;
       return "success";
     }
+  }
+}
+
+/** Put `id` at the back of `memory` (a re-add moves it there) and evict the oldest past `cap`. */
+function remember(memory: Set<string>, id: string, cap: number): void {
+  memory.delete(id);
+  memory.add(id);
+  while (memory.size > cap) {
+    const oldest = memory.values().next();
+    if (oldest.done === true) break;
+    memory.delete(oldest.value);
   }
 }
 

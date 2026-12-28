@@ -67,7 +67,7 @@ function inbound(lines: FixtureLine[]): {
 }
 
 function replay(name: string): {
-  events: { type: string; payload: unknown; turnId?: string; itemId?: string }[];
+  events: { type: string; payload: unknown; itemId?: string }[];
   notifications: { method: string; params: unknown }[];
 } {
   const lines = readFixture(name);
@@ -75,46 +75,23 @@ function replay(name: string): {
   const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
   const events: ReturnType<typeof replay>["events"] = [];
   for (const notification of notifications) {
-    for (const draft of normaliser.notification(
-      notification.method as never,
-      notification.params
-    )) {
-      events.push({
-        type: draft.type,
-        payload: draft.payload,
-        ...(draft.turnId !== undefined ? { turnId: draft.turnId } : {}),
-        ...(draft.itemId !== undefined ? { itemId: draft.itemId } : {})
-      });
-    }
+    events.push(...normaliser.notification(notification.method as never, notification.params));
   }
   return { events, notifications };
 }
 
 describe("codex replay — no item is left dangling inProgress", () => {
-  /**
-   * The reviewer's exact reproduction: replay each capture and pair
-   * `item.started` / `item.completed` by `itemId`. Before the fix, `06-…`,
-   * `14-…` and `05-…` each left one.
-   *
-   * `14-…` is SIGTERM with no `turn/completed`. The session exit regression
-   * owns that teardown; a notification replay cannot prove process cleanup.
-   */
+  /** Pairs `item.started` / `item.completed` by `itemId`: what stays open. */
   function danglingItems(name: string): string[] {
-    const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
-    const open = new Map<string, string>();
-    const apply = (drafts: ReturnType<CodexNormaliser["notification"]>): void => {
-      for (const draft of drafts) {
-        if (draft.type === "item.started") {
-          open.set(String(draft.itemId), draft.payload.itemType);
-        } else if (draft.type === "item.completed") {
-          open.delete(String(draft.itemId));
-        }
+    const open = new Set<string>();
+    for (const event of replay(name).events) {
+      if (event.type === "item.started") {
+        open.add(String(event.itemId));
+      } else if (event.type === "item.completed") {
+        open.delete(String(event.itemId));
       }
-    };
-    for (const notification of inbound(readFixture(name)).notifications) {
-      apply(normaliser.notification(notification.method as never, notification.params));
     }
-    return [...open.keys()];
+    return [...open];
   }
 
   it("every capture that ends with a settled turn closes all its items", () => {

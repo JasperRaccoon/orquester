@@ -1,9 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/probe-child.test.ts
 //!
-//! A probe whose child dies before it answers fails at once.
-//!
-//! A probe (`run_probe`, `mod.rs`) handshakes a short-lived `codex app-server`. One that exited before answering used to leave the probe waiting on
-//! `initialize` until the 30 s handshake deadline, and every session start forks a probe for its cwd.
+//! A probe whose child dies before it answers fails at once, not at the 30 s handshake deadline: every session start forks a probe for its cwd.
 use crate::support::{Cleanups, account_home, resolve_bin, start_input, system_home};
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{MockConfig, create_fake_context};
 use orq_agent_host_boxes_1::agent_host::adapter::RefreshSnapshotInput;

@@ -1,6 +1,6 @@
 /**
- * Codex adapter — the two tables, every row of the Codex column (plus the
- * capability row and the question filter).
+ * Codex adapter — the decision and permission-mode tables, every row of the
+ * Codex column, plus the minimum-version gate.
  */
 
 import assert from "node:assert/strict";

@@ -174,7 +174,7 @@ pub struct CodexNormaliser {
     /// so the parent's `turn/completed` must not close them; the child's own does, or its `thread/closed`, or a Stop or the exit
     /// ([`close_open_items`](Self::close_open_items)).
     open_child_items: RefCell<IndexMap<String, OpenChildItem>>,
-    /// Set while a turn is live, so `turn.completed` can carry the usage.
+    /// The parent turn live now: the turn a collab child's rows are filed under.
     active_turn_id: RefCell<Option<String>>,
     turn_model: RefCell<Option<String>>,
     turn_effort: RefCell<Option<String>>,
@@ -189,7 +189,7 @@ pub struct CodexNormaliser {
     /// terminal usage-limit error can say when the exhausted window resets. Sparse updates merge: a `null` window is "not
     /// reported", never "cleared".
     rate_limit_windows: RefCell<IndexMap<String, RememberedRateLimitWindow>>,
-    /// Agent paths seen, so the `/root` trap never registers the root as a child.
+    /// Agent paths engaged this turn with no end record yet: `has_subagents` of its usage.
     known_agent_paths: RefCell<IndexSet<String>>,
     /// Child thread id → its live turn id, so Stop can reach the fleet.
     child_turns: RefCell<IndexMap<String, String>>,
@@ -345,15 +345,8 @@ impl CodexNormaliser {
         }
     }
 
-    /// Forget the agents a SETTLED turn started, once its usage has been read (the orchestrator's report).
-    ///
-    /// The known agent paths answer one question, "did *this* turn have subagents?", and are otherwise pruned only by a terminal
-    /// `subAgentActivity`. Left alone they make `hasSubagents` true for every later turn in the session; cleared at interrupt time instead,
-    /// they report `false` for the very turn that HAD the subagents. So they are cleared here: after the read, at the only moment the answer
-    /// is final.
-    ///
-    /// Deliberately NOT [`forget_agents`](Self::forget_agents): the child turns must outlive their parent turn. A collab child keeps working
-    /// after `turn/completed`, and they are the only thing the session-scoped Stop has left to reach the fleet with.
+    /// Forget a SETTLED turn's agents, after its usage is read: an interrupted or still-running fleet never sends the record that prunes
+    /// them. The child turns stay: a child outlives its parent turn, and a session-scoped Stop reaches the fleet through them.
     pub fn forget_turn_agents(&self) {
         self.known_agent_paths.borrow_mut().clear();
     }
@@ -1297,8 +1290,8 @@ impl CodexNormaliser {
     /// child's namespaced id ([`child_item_id`]).
     ///
     /// Only a call is a row. The child's text streams stay chatter (`child_routing.rs`), so its message and reasoning items would be empty rows,
-    /// and the parent-only extras of `item_lifecycle` (a plan proposal, a compaction marker, an async question, a `subAgentActivity` task) would
-    /// rewrite the PARENT's thread; those items stay roster ticks. The child's approvals stay the parent's to answer.
+    /// and the parent-only extras of `item_lifecycle` (a plan proposal, a compaction marker, an async question) would rewrite the PARENT's
+    /// thread; those items write no row and no tick. The child's approvals stay the parent's to answer.
     fn child_item_events(
         &self,
         phase: Phase,

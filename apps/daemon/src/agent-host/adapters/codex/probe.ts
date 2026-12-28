@@ -372,10 +372,7 @@ export function skillsFromList(response: CodexProtocol.v2.SkillsListResponse, cw
   // every entry. With `cwds:[cwd]` there is normally exactly one, so this is
   // latent — but a server that answers for more than it was asked would
   // otherwise let another directory's skills win the dedupe.
-  const entries =
-    cwd !== undefined
-      ? (response.data.filter((entry) => entry.cwd === cwd) ?? [])
-      : [];
+  const entries = response.data.filter((entry) => entry.cwd === cwd);
   const source = entries.length > 0 ? entries : response.data;
 
   const skills: Skill[] = [];

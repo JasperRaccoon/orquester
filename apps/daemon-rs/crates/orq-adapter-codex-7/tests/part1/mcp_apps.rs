@@ -181,7 +181,7 @@ async fn a_session_tools_call_is_never_an_app() {
     assert!(r.stored.borrow().is_empty());
     let data = data_of(&r.seen(), "session-tool");
     assert_eq!(data.get("mcpApp"), None);
-    // The rule stands: the session tool's result carries its reference.
+    // A session tool's result is kept: it carries the reference its row renders from.
     assert_eq!(data["result"]["structuredContent"], reference);
     cleanups.run().await;
 }

@@ -1,14 +1,7 @@
 /**
- * Codex adapter — a probe whose child dies before it answers fails at once.
- *
- * A probe (`runProbe`, `index.ts`) handshakes a short-lived `codex app-server`
- * and never watched that child: one that exited before answering left the
- * probe waiting on `initialize` until the 30 s handshake deadline. That timer
- * is ref'd by design (`support/deadline.ts`), so every session start — which
- * forks a probe for its cwd — could hold the process half a minute after the
- * child was gone: the seam tests idled ~30 s after their last assertion
- * whenever their teardown removed the mock before the forked probe's child
- * had read it.
+ * Codex adapter — a probe whose child exits before answering fails at once, not
+ * at the 30 s handshake deadline. That timer is ref'd, and every session start
+ * forks a probe for its cwd.
  */
 
 import assert from "node:assert/strict";
