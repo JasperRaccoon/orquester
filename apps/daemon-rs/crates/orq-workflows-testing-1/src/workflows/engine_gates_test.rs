@@ -290,6 +290,7 @@ async fn timeout_fail_expires_the_gate() {
 
 /// without a timeout the person has 7 days, then gate_expired
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "7 days are 8 million turns of the event loop, over 15 minutes on GitHub's Intel Macs")]
 async fn without_a_timeout_the_person_has_7_days() {
     let e = env(vec![gate_flow(json!({}))]);
     let h = e.boot(execs![]);

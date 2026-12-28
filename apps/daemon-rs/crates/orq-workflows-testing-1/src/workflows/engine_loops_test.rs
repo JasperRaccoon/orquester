@@ -435,6 +435,7 @@ async fn allow_one_more_loop_raises_the_edges_limit() {
 
 /// a loop-limit gate nobody decides expires after 7 days: the pass fails loop_limit
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "7 days are 8 million turns of the event loop, over 15 minutes on GitHub's Intel Macs")]
 async fn a_loop_limit_gate_nobody_decides_expires() {
     let agent = scripted(Agent, [("Rev", reviewing("Rev", &["changes"]))]);
     let h = harness(vec![fix_review(1)], execs![agent]);
