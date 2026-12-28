@@ -24,7 +24,7 @@ use orq_agent_chat_2::agent_chat::secret_requests::SecretRequestRegistry;
 use orq_agent_chat_3::agent_chat::chat_sessions::ChatSessionManager;
 use orq_agent_host_server_1::agent_host::server::extra_routes::AgentHostPendingRequestKind;
 use orq_agent_host_server_1::agent_host::server::{AgentHostPendingRequest, AgentHostThreadUsageLimits, agent_host_extra_routes};
-use orq_api_5::api_pkg::{SessionActivity, SessionActivityEvent, SessionOwner, SessionSummary};
+use orq_api_5::api_pkg::{SessionActivity, SessionActivityEvent, SessionActivityState, SessionOwner, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, AgentChatGoalSummary, AgentChatPendingEventPayload, AgentChatPendingKind, AgentChatSessionSummaryFields,
     AgentChatTurnEventPayload, AgentGoalStatus, AgentProvidersChangedPayload, BackgroundLiveness, IdleCompactionCandidate, LatestTurnSummary,
@@ -172,9 +172,11 @@ struct ThreadState {
     /// The open requests as of the last poll, keyed by request id. Diffed against the next poll so `agentChat.pending` fires once per open
     /// and once per close, never once per tick (nothing higher-rate rides the bus).
     pending: IndexMap<String, AgentHostPendingRequest>,
-    /// The instant of the last poll folded in (the `now` behind its stamp). A settled turn whose `completed_at` is later settled since we last
-    /// looked.
+    /// The instant the last poll's read was SENT. The host builds its answer after it, so a settled turn the answer does not show has a later
+    /// `completed_at`, however long the answer took.
     polled_at: i64,
+    /// A "finished" push withheld because background work was still live; sent when that work ends.
+    push_held: bool,
 }
 
 /// One pending `request_secret` card as [`SummarySecretRequests::list`] answers it. Never its prompt or a value.
@@ -357,26 +359,34 @@ impl AgentChatSummaryService {
     pub fn secret_requests_changed(self: &Rc<Self>, thread_id: &str) {
         let state = self.threads.borrow().get(thread_id).map(|state| (state.host.clone(), state.polled_at));
         if let Some((host, polled_at)) = state {
-            self.apply_fields(thread_id, host, Some(polled_at));
+            self.apply_fields(thread_id, host, polled_at);
         }
     }
 
     /// Read one thread's summary and fold it in. A read that fails leaves the last known state alone rather than blanking the tab: a host
     /// restarting mid-poll must not make every tab flicker to "unknown".
     async fn refresh_thread(&self, thread_id: &str) {
+        let read_at = rt::time::now_ms();
         let path = agent_host_extra_routes::summary(thread_id);
         let Ok(response) = self.opts.client.json("GET", &path, None, HostJsonInit::timeout(SUMMARY_READ_TIMEOUT_MS)).await else {
             return;
         };
         if response.status == 404 {
             // The host has no such thread (deleted there, or never created). The TAB may still exist here, so close out every request we told
-            // clients about rather than leaving a card that can never be answered.
-            let open: Vec<AgentHostPendingRequest> =
-                self.threads.borrow().get(thread_id).map(|state| state.pending.values().cloned().collect()).unwrap_or_default();
-            for request in &open {
-                self.publish_pending(thread_id, request, false);
+            // clients about rather than leaving a card that can never be answered, and clear what the tab last said of the thread.
+            let gone = self.threads.borrow_mut().shift_remove(thread_id);
+            if let Some(state) = gone {
+                for request in state.pending.values() {
+                    self.publish_pending(thread_id, request, false);
+                }
+                let activity = SessionActivity {
+                    state: SessionActivityState::Idle,
+                    attention: None,
+                    last_output_at: state.activity.last_output_at,
+                    needs_attention_at: Some(None),
+                };
+                self.publish_tab(thread_id, &gone_thread_fields(), activity, None);
             }
-            self.threads.borrow_mut().shift_remove(thread_id);
             self.limit_notice_keys.borrow_mut().shift_remove(thread_id);
             return;
         }
@@ -384,7 +394,7 @@ impl AgentChatSummaryService {
             return;
         }
         let raw = response.value.unwrap_or(Value::Null);
-        self.apply_fields(thread_id, HostReading { fields: sanitize_fields(&raw), pending: sanitize_pending_requests(&raw) }, None);
+        self.apply_fields(thread_id, HostReading { fields: sanitize_fields(&raw), pending: sanitize_pending_requests(&raw) }, read_at);
         self.apply_usage_limits(thread_id, sanitize_usage_limits(&raw));
         self.apply_usage_limit_notice(thread_id, &raw);
         self.apply_idle_compaction(thread_id, &raw);
@@ -451,7 +461,7 @@ impl AgentChatSummaryService {
 
     /// Merge the seven fields onto the tab, resolve the ladder, broadcast what changed, and push. `read_at`: when the host fields were read;
     /// a re-resolve between polls keeps the poll's instant.
-    fn apply_fields(&self, thread_id: &str, host: HostReading, read_at: Option<i64>) {
+    fn apply_fields(&self, thread_id: &str, host: HostReading, read_at: i64) {
         if !self.opts.chat.has(thread_id) {
             // A thread the daemon has no tab for (closed here, still live there).
             self.threads.borrow_mut().shift_remove(thread_id);
@@ -504,7 +514,9 @@ impl AgentChatSummaryService {
         // stays settled, keeps its stamp; so does a rewind or a history replay, which move `latest_turn` onto turns that settled long ago.
         let restamp = attention_changed
             || pending.keys().any(|request_id| !previous_pending.contains_key(request_id))
-            || previous.as_ref().is_some_and(|state| settled_since(latest_turn.as_ref(), state.polled_at));
+            || previous.as_ref().is_some_and(|state| {
+                settled_since(latest_turn.as_ref(), state.polled_at) && !same_settled_turn(previous_turn.as_ref(), latest_turn.as_ref())
+            });
         let activity = SessionActivity {
             state: resolution.state,
             attention: resolution.attention,
@@ -515,8 +527,11 @@ impl AgentChatSummaryService {
                 kept.unwrap_or(now_iso)
             })),
         };
-        let state =
-            ThreadState { fields: fields.clone(), host, activity: activity.clone(), pending, polled_at: read_at.unwrap_or(now_ms) };
+        let push_type = push_type_for_fields(&fields);
+        let attention_to_push =
+            resolution.attention.is_some() && previous.as_ref().is_some_and(|state| attention_changed || state.push_held);
+        let push_held = attention_to_push && push_type.is_none();
+        let state = ThreadState { fields: fields.clone(), host, activity: activity.clone(), pending, polled_at: read_at, push_held };
         self.threads.borrow_mut().insert(thread_id.to_owned(), state);
         // Background work ending reopens the drain window exactly as a turn settling does: a deploy's handover otherwise waits for the
         // next 15 s health tick.
@@ -527,20 +542,7 @@ impl AgentChatSummaryService {
             listener(thread_id);
         }
 
-        // The tab's own copy of the seven fields (the tab strip reads them off the summary), published only when one actually moved.
-        self.opts.chat.apply_fields(thread_id, &fields);
-        self.opts.chat.set_activity(thread_id, Some(activity.clone()));
-
-        // The stamp is compared too: a restamp with nothing else moving is exactly what a waiter on the bus needs to hear.
-        let same_activity = previous.as_ref().is_some_and(|state| {
-            state.activity.state == activity.state
-                && state.activity.attention == activity.attention
-                && state.activity.needs_attention_at == activity.needs_attention_at
-        });
-        if !same_activity {
-            let event = SessionActivityEvent { id: thread_id.to_owned(), activity };
-            self.opts.broadcaster.publish("sessions", "session.activity", json::to_value(&event));
-        }
+        self.publish_tab(thread_id, &fields, activity, previous.as_ref().map(|state| &state.activity));
 
         self.publish_turn_transition(thread_id, previous_turn.as_ref(), latest_turn.as_ref());
 
@@ -556,10 +558,7 @@ impl AgentChatSummaryService {
         let approval_pushed = new_approval.is_some_and(|card| self.push_approval(thread_id, &card.title));
         // Gated on the attention VALUE, never on the stamp: a restamp alone (the next approval under a still-raised `needs-input`) must not
         // push again.
-        if previous.is_none() || !attention_changed || resolution.attention.is_none() {
-            return;
-        }
-        let Some(push_type) = push_type_for_fields(&fields) else { return };
+        let Some(push_type) = push_type.filter(|_| attention_to_push) else { return };
         // The card's own push already said it.
         if approval_pushed && push_type == ChatPushType::NeedsInput {
             return;
@@ -594,6 +593,28 @@ impl AgentChatSummaryService {
         })
         .detach();
         true
+    }
+
+    /// The tab's own copy of the fields and the activity (the tab strip reads them off the summary), announced where they moved.
+    fn publish_tab(
+        &self,
+        thread_id: &str,
+        fields: &AgentChatSessionSummaryFields,
+        activity: SessionActivity,
+        before: Option<&SessionActivity>,
+    ) {
+        self.opts.chat.apply_fields(thread_id, fields);
+        self.opts.chat.set_activity(thread_id, Some(activity.clone()));
+        // The stamp is compared too: a restamp with nothing else moving is exactly what a waiter on the bus needs to hear.
+        let same_activity = before.is_some_and(|before| {
+            before.state == activity.state
+                && before.attention == activity.attention
+                && before.needs_attention_at == activity.needs_attention_at
+        });
+        if !same_activity {
+            let event = SessionActivityEvent { id: thread_id.to_owned(), activity };
+            self.opts.broadcaster.publish("sessions", "session.activity", json::to_value(&event));
+        }
     }
 
     /// `agentChat.pending`: one event per request appearing and one per it disappearing, deduped by request id across polls.
@@ -646,6 +667,21 @@ impl AgentChatSummaryService {
     }
 }
 
+/// What a tab says once the host has no such thread. Explicit values, never absent ones: a client merges summaries field-wise, so an absent
+/// field keeps its old value there.
+fn gone_thread_fields() -> AgentChatSessionSummaryFields {
+    AgentChatSessionSummaryFields {
+        has_pending_approvals: Some(false),
+        has_pending_user_input: Some(false),
+        has_actionable_proposed_plan: Some(false),
+        background_liveness: Some(None),
+        latest_turn: Some(None),
+        chat_session_status: Some(ThreadSessionStatus::Stopped),
+        goal: Some(None),
+        ..Default::default()
+    }
+}
+
 /// The latest turn moved between two polls: a new turn id, or the same turn in a new state. What `agentChat.turn` reports: every move, a
 /// rewind's included.
 fn turn_moved(before: Option<&LatestTurnSummary>, after: &LatestTurnSummary) -> bool {
@@ -664,6 +700,13 @@ fn settled_since(turn: Option<&LatestTurnSummary>, since: i64) -> bool {
     let Some(turn) = turn.filter(|turn| turn.state.is_settled()) else { return false };
     // An unparseable stamp is NaN, and NaN is later than nothing: no restamp.
     turn.completed_at.as_deref().is_some_and(|completed_at| rt::date::parse(completed_at) > since as f64)
+}
+
+/// The last poll already showed this settle: its `completed_at` may lie between that read's start and its answer.
+fn same_settled_turn(before: Option<&LatestTurnSummary>, after: Option<&LatestTurnSummary>) -> bool {
+    before.is_some_and(|before| {
+        before.state.is_settled() && before.completed_at.as_deref() == after.and_then(|after| after.completed_at.as_deref())
+    })
 }
 
 /// The string at `key`; `None` for anything else.

@@ -7,7 +7,7 @@ use orq_agent_chat_2::agent_chat::host_client::{
 };
 use orq_agent_chat_2::agent_chat::host_directory::HostEndpoint;
 use orq_agent_chat_3::agent_chat::chat_sessions::{ChatSessionCreateInput, ChatSessionManagerOptions};
-use orq_api_5::api_pkg::{KnowledgeSessionOwner, SessionActivityState, SessionAttention};
+use orq_api_5::api_pkg::{KnowledgeSessionOwner, SessionAttention};
 use orq_config_3::config_pkg::AgentChatHome;
 use rt::date::iso;
 use rt::http::{Server, create_server};
@@ -86,6 +86,8 @@ struct Harness {
     push: Rc<Pushes>,
     /// `Date.now()` of the next read.
     clock: Cell<i64>,
+    /// Moves the clock while the host answers, as a slow read does.
+    answer_at: Rc<Cell<Option<i64>>>,
     responses: Rc<RefCell<IndexMap<String, (i64, Value)>>>,
     server: Server,
     _dir: TempDir,
@@ -101,8 +103,12 @@ async fn harness_with(approval_pushes: bool, listeners: impl FnOnce(&mut AgentCh
     let dir = temp_dir("orq-summary-");
     let socket_path = dir.join("host.sock");
     let responses: Rc<RefCell<IndexMap<String, (i64, Value)>>> = Rc::default();
-    let answers = responses.clone();
+    let answer_at: Rc<Cell<Option<i64>>> = Rc::default();
+    let (answers, answered) = (responses.clone(), answer_at.clone());
     let server = create_server(move |req, res| {
+        if let Some(at) = answered.get() {
+            rt::time::mock_now(at);
+        }
         let (status, body) = answers.borrow().get(&req.url().to_string()).cloned().unwrap_or((200, json!({})));
         res.write_head(status, [("content-type", "application/json")]).unwrap().end_with(json::stringify(&body));
     });
@@ -114,7 +120,7 @@ async fn harness_with(approval_pushes: bool, listeners: impl FnOnce(&mut AgentCh
     let mut opts = AgentChatSummaryOptions::new(Rc::new(client), chat.clone(), bus.clone(), push.clone());
     listeners(&mut opts);
     let service = AgentChatSummaryService::new(opts);
-    Harness { service, chat, bus, push, clock: Cell::new(1_000_000), responses, server, _dir: dir }
+    Harness { service, chat, bus, push, clock: Cell::new(1_000_000), answer_at, responses, server, _dir: dir }
 }
 
 impl Harness {
@@ -389,6 +395,31 @@ async fn the_same_turn_settling_under_a_still_open_question_restamps_too() {
     h.close().await;
 }
 
+/// a turn that settles while its summary is still being read restamps on the next poll, once
+#[rt::test(paused)]
+async fn a_turn_that_settles_while_its_summary_is_still_being_read_restamps_on_the_next_poll_once() {
+    let h = harness().await;
+    seed_tab(&h.chat, "c1");
+    let read = async |at: i64, state: &str, completed_at: Option<i64>| {
+        h.answer_at.set(Some(at + 3));
+        let fields = json!({
+            "chatSessionStatus": "ready",
+            "hasPendingUserInput": true,
+            "latestTurn": { "turnId": "t1", "state": state, "startedAt": iso(500), "completedAt": completed_at.map(iso) },
+            "pendingRequests": [{ "requestId": "q1", "kind": "question", "title": "Which branch?" }]
+        });
+        h.read_at(at, "c1", fields).await;
+        h.stamp("c1")
+    };
+    // The host answers with the turn running, the turn settles at 1_001, the daemon folds the answer at 1_003.
+    read(1_000, "running", None).await;
+    assert_eq!(read(2_500, "completed", Some(1_001)).await, Some(iso(2_503)));
+    // A settle inside a read whose answer already shows it is not news again.
+    assert_eq!(read(4_000, "completed", Some(4_001)).await, Some(iso(4_003)));
+    assert_eq!(read(5_500, "completed", Some(4_001)).await, Some(iso(4_003)));
+    h.close().await;
+}
+
 /// a request that stays open keeps its stamp; only a request id the last poll lacked restamps
 #[rt::test(paused)]
 async fn a_request_that_stays_open_keeps_its_stamp_only_a_new_request_id_restamps() {
@@ -430,6 +461,22 @@ async fn a_restamp_alone_never_pushes() {
 
     let expected = [pushed("c1", "needs-input"), pushed("c1", "finished")];
     assert_eq!(h.pushes(), expected, "one push per attention VALUE change; neither restamp pushed");
+    h.close().await;
+}
+
+/// a chat that fails while background work is live pushes finished once that work ends
+#[rt::test(paused)]
+async fn a_chat_that_fails_while_background_work_is_live_pushes_finished_once_that_work_ends() {
+    let h = harness().await;
+    seed_tab(&h.chat, "t1");
+    for status in ["running", "error", "error"] {
+        h.read("t1", json!({ "chatSessionStatus": status, "backgroundLiveness": "monitoring" })).await;
+    }
+    assert_eq!(h.pushes(), [], "work is still live in the thread");
+    for _ in 0..2 {
+        h.read("t1", json!({ "chatSessionStatus": "error", "backgroundLiveness": null })).await;
+    }
+    assert_eq!(h.pushes(), [pushed("t1", "finished")]);
     h.close().await;
 }
 
@@ -634,6 +681,24 @@ async fn a_thread_the_host_no_longer_has_closes_out_its_open_requests() {
     h.read_status("t1", json!({}), 404).await;
     let expected = json!({ "id": "t1", "requestId": "r1", "kind": "approval", "title": "Run tests?", "open": false });
     assert_eq!(h.events("agentChat.pending"), [expected]);
+    h.close().await;
+}
+
+/// a thread the host no longer has leaves nothing to answer on its tab
+#[rt::test(paused)]
+async fn a_thread_the_host_no_longer_has_leaves_nothing_to_answer_on_its_tab() {
+    let h = harness().await;
+    seed_tab(&h.chat, "t1");
+    h.read("t1", awaiting(&["r1"])).await;
+    h.bus.0.borrow_mut().clear();
+    h.read_status("t1", json!({}), 404).await;
+    h.read_status("t1", json!({}), 404).await;
+    let tab = h.tab("t1");
+    assert_eq!(tab.chat.has_pending_approvals, Some(false), "said, not left out: a client merges summaries field-wise");
+    assert_eq!(tab.chat.chat_session_status, Some(ThreadSessionStatus::Stopped));
+    let activity = json!({ "state": "idle", "attention": null, "lastOutputAt": null, "needsAttentionAt": null });
+    assert_eq!(json::to_value(&tab.activity), activity);
+    assert_eq!(h.events("session.activity"), [json!({ "id": "t1", "activity": activity })]);
     h.close().await;
 }
 

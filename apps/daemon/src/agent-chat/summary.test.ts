@@ -34,6 +34,8 @@ interface Harness {
   chat: ChatSessionManager;
   published: Published[];
   pushes: Array<{ id: string; type: string }>;
+  /** Moves the clock while the host answers, as a slow read does. */
+  answerAt: number | null;
   read(id: string, fields: unknown, pendingRequests?: unknown[], status?: number): Promise<void>;
 }
 
@@ -52,6 +54,7 @@ async function harness(
   const responses = new Map<string, { status: number; body: unknown }>();
   const server = createServer((req, res) => {
     const response = responses.get(req.url ?? "") ?? { status: 200, body: {} };
+    if (h.answerAt !== null) t.mock.timers.setTime(h.answerAt);
     res.writeHead(response.status, { "content-type": "application/json" }).end(JSON.stringify(response.body));
   });
   await new Promise<void>((resolve) => server.listen(socketPath, resolve));
@@ -77,8 +80,8 @@ async function harness(
     onUsageLimits,
     onUsageLimitNotice
   });
-  return {
-    service, chat, published, pushes,
+  const h: Harness = {
+    service, chat, published, pushes, answerAt: null,
     async read(id, fields, pendingRequests, status = 200) {
       t.mock.timers.setTime(now());
       responses.set(`/threads/${encodeURIComponent(id)}/summary`, {
@@ -88,6 +91,7 @@ async function harness(
       await service.refreshAll();
     }
   };
+  return h;
 }
 
 function seedTab(chat: ChatSessionManager, id: string): void {
@@ -312,6 +316,35 @@ test("the same turn settling under a still-open question restamps too", async (t
   assert.equal(h.chat.get("c1")?.activity?.needsAttentionAt, iso(2_500));
 });
 
+test("a turn that settles while its summary is still being read restamps on the next poll, once", async (t) => {
+  let clock = 1_000;
+  const h = await harness(t, () => clock);
+  seedTab(h.chat, "c1");
+  const question = [{ requestId: "q1", kind: "question" as const, title: "Which branch?" }];
+  const turn = (state: "running" | "completed", completedAt: string | null) => ({
+    chatSessionStatus: "ready",
+    hasPendingUserInput: true,
+    latestTurn: { turnId: "t1", state, startedAt: iso(500), completedAt }
+  });
+  // The host answers with the turn running, the turn settles at 1_001, the daemon folds the answer at 1_003.
+  h.answerAt = 1_003;
+  await h.read("c1", turn("running", null), question);
+  clock = 2_500;
+  h.answerAt = 2_503;
+  await h.read("c1", turn("completed", iso(1_001)), question);
+  assert.equal(h.chat.get("c1")?.activity?.needsAttentionAt, iso(2_503));
+
+  // A settle inside a read whose answer already shows it is not news again.
+  clock = 4_000;
+  h.answerAt = 4_003;
+  await h.read("c1", turn("completed", iso(4_001)), question);
+  assert.equal(h.chat.get("c1")?.activity?.needsAttentionAt, iso(4_003));
+  clock = 5_500;
+  h.answerAt = 5_503;
+  await h.read("c1", turn("completed", iso(4_001)), question);
+  assert.equal(h.chat.get("c1")?.activity?.needsAttentionAt, iso(4_003));
+});
+
 test("a request that stays open keeps its stamp; only a request id the last poll lacked restamps", async (t) => {
   let clock = 1_000;
   const h = await harness(t, () => clock);
@@ -365,6 +398,18 @@ test("a restamp alone never pushes: pushes stay gated on the attention VALUE cha
     ],
     "one push per attention VALUE change; neither restamp pushed"
   );
+});
+
+test("a chat that fails while background work is live pushes finished once that work ends", async (t) => {
+  const h = await harness(t);
+  seedTab(h.chat, "t1");
+  await h.read("t1", { chatSessionStatus: "running", backgroundLiveness: "monitoring" });
+  await h.read("t1", { chatSessionStatus: "error", backgroundLiveness: "monitoring" });
+  await h.read("t1", { chatSessionStatus: "error", backgroundLiveness: "monitoring" });
+  assert.deepEqual(h.pushes, [], "work is still live in the thread");
+  await h.read("t1", { chatSessionStatus: "error", backgroundLiveness: null });
+  await h.read("t1", { chatSessionStatus: "error", backgroundLiveness: null });
+  assert.deepEqual(h.pushes, [{ id: "t1", type: "finished" }]);
 });
 
 // A turn restamps only when it settled SINCE the last poll: its `completedAt`
@@ -600,6 +645,21 @@ test("a thread the host no longer has closes out its open requests", async (t) =
   assert.deepEqual(h.published.filter((event) => event.type === "agentChat.pending").map((event) => event.payload), [
     { id: "t1", requestId: "r1", kind: "approval", title: "Run tests?", open: false }
   ]);
+});
+
+test("a thread the host no longer has leaves nothing to answer on its tab", async (t) => {
+  const h = await harness(t);
+  seedTab(h.chat, "t1");
+  await h.read("t1", awaitingApproval, [approval("r1")]);
+  h.published.length = 0;
+  await h.read("t1", {}, undefined, 404);
+  await h.read("t1", {}, undefined, 404);
+  const tab = h.chat.get("t1");
+  assert.equal(tab?.hasPendingApprovals, false, "said, not left out: a client merges summaries field-wise");
+  assert.equal(tab?.chatSessionStatus, "stopped");
+  const activity = { state: "idle", attention: null, lastOutputAt: null, needsAttentionAt: null };
+  assert.deepEqual(tab?.activity, activity);
+  assert.deepEqual(activityEvents(h).map((event) => event.payload), [{ id: "t1", activity }]);
 });
 
 test("a failed read leaves the last known state alone rather than blanking the tab", async (t) => {

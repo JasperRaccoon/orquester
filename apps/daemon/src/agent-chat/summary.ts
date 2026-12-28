@@ -151,10 +151,12 @@ interface ThreadState {
    */
   pending: Map<string, AgentHostPendingRequest>;
   /**
-   * The instant of the last poll folded in (the `now` behind its stamp). A
-   * settled turn whose `completedAt` is later settled since we last looked.
+   * The instant the last poll's read was SENT. The host builds its answer after it, so a settled
+   * turn the answer does not show has a later `completedAt`, however long the answer took.
    */
   polledAt: number;
+  /** A "finished" push withheld because background work was still live; sent when that work ends. */
+  pushHeld: boolean;
 }
 
 /**
@@ -317,6 +319,7 @@ export class AgentChatSummaryService {
    * must not make every tab flicker to "unknown".
    */
   private async refreshThread(threadId: string): Promise<void> {
+    const readAt = Date.now();
     let raw: unknown;
     try {
       const response = await this.opts.client.json<unknown>(
@@ -328,12 +331,19 @@ export class AgentChatSummaryService {
       if (response.status === 404) {
         // The host has no such thread (deleted there, or never created). The
         // TAB may still exist here, so close out every request we told clients
-        // about rather than leaving a card that can never be answered.
+        // about rather than leaving a card that can never be answered, and clear
+        // what the tab last said of the thread.
         const state = this.threads.get(threadId);
         if (state) {
           for (const request of state.pending.values()) {
             this.publishPending(threadId, request, false);
           }
+          this.publishTab(threadId, GONE_THREAD_FIELDS, {
+            state: "idle",
+            attention: null,
+            lastOutputAt: state.activity.lastOutputAt,
+            needsAttentionAt: null
+          });
         }
         this.threads.delete(threadId);
         this.limitNoticeKeys.delete(threadId);
@@ -344,7 +354,7 @@ export class AgentChatSummaryService {
     } catch {
       return;
     }
-    this.applyFields(threadId, sanitizeFields(raw), sanitizePendingRequests(raw));
+    this.applyFields(threadId, sanitizeFields(raw), sanitizePendingRequests(raw), readAt);
     this.applyUsageLimits(threadId, sanitizeUsageLimits(raw));
     this.applyUsageLimitNotice(threadId, raw);
     this.applyIdleCompaction(threadId, raw);
@@ -403,7 +413,7 @@ export class AgentChatSummaryService {
     hostFields: AgentChatSessionSummaryFields,
     hostPending: readonly AgentHostPendingRequest[],
     /** When the host fields were read: a re-resolve between polls keeps the poll's instant. */
-    readAt?: number
+    readAt: number
   ): void {
     if (!this.opts.chat.has(threadId)) {
       // A thread the daemon has no tab for (closed here, still live there).
@@ -461,7 +471,7 @@ export class AgentChatSummaryService {
     const restamp =
       attentionChanged ||
       [...pending.keys()].some((requestId) => !previousPending.has(requestId)) ||
-      (previous !== undefined && settledSince(latestTurn, previous.polledAt));
+      (previous !== undefined && settledSince(latestTurn, previous.polledAt) && !sameSettledTurn(previousTurn, latestTurn));
     const activity: SessionActivity = {
       state: resolution.state,
       attention: resolution.attention,
@@ -475,7 +485,11 @@ export class AgentChatSummaryService {
             ? nowIso
             : (previous?.activity.needsAttentionAt ?? nowIso)
     };
-    this.threads.set(threadId, { fields, host, activity, pending, polledAt: readAt ?? nowMs });
+    const pushType = pushTypeForFields(fields);
+    const attentionToPush =
+      previous !== undefined && resolution.attention !== null && (attentionChanged || previous.pushHeld);
+    const pushHeld = attentionToPush && pushType === null;
+    this.threads.set(threadId, { fields, host, activity, pending, polledAt: readAt, pushHeld });
     // Background work ending reopens the drain window exactly as a turn
     // settling does: a deploy's handover otherwise waits for the next 15 s
     // health tick.
@@ -487,24 +501,7 @@ export class AgentChatSummaryService {
       this.opts.onBackgroundWorkEnded?.(threadId);
     }
 
-    // The tab's own copy of the seven fields (the tab strip reads them off the
-    // summary), published only when one actually moved.
-    this.opts.chat.applyFields(threadId, fields);
-    this.opts.chat.setActivity(threadId, activity);
-
-    // The stamp is compared too: a restamp with nothing else moving is exactly
-    // what a waiter on the bus needs to hear.
-    const sameActivity =
-      previous !== undefined &&
-      previous.activity.state === activity.state &&
-      previous.activity.attention === activity.attention &&
-      previous.activity.needsAttentionAt === activity.needsAttentionAt;
-    if (!sameActivity) {
-      this.opts.broadcaster.publish("sessions", "session.activity", {
-        id: threadId,
-        activity
-      } satisfies SessionActivityEvent);
-    }
+    this.publishTab(threadId, fields, activity, previous?.activity);
 
     this.publishTurnTransition(threadId, previousTurn, latestTurn);
 
@@ -524,16 +521,9 @@ export class AgentChatSummaryService {
     // restart), so a NEW one pushes its own "Approval needed: <title>" even on a thread seen for
     // the first time — one push per newly seen card, the oldest when several appear at once.
     const approvalPushed = newApproval !== undefined && this.pushApproval(threadId, newApproval.title);
-    if (previous === undefined) {
-      return;
-    }
     // Gated on the attention VALUE, never on the stamp: a restamp alone (the
     // next approval under a still-raised `needs-input`) must not push again.
-    if (!attentionChanged || resolution.attention === null) {
-      return;
-    }
-    const pushType = pushTypeForFields(fields);
-    if (!pushType) return;
+    if (!attentionToPush || pushType === null) return;
     // The card's own push already said it.
     if (approvalPushed && pushType === "needs-input") return;
     const summary = this.opts.chat.get(threadId);
@@ -560,6 +550,30 @@ export class AgentChatSummaryService {
       this.opts.logger?.warn?.("agent-chat: approval push failed", error instanceof Error ? error.name : typeof error);
     }
     return true;
+  }
+
+  /** The tab's own copy of the fields and the activity (the tab strip reads them off the summary), announced where they moved. */
+  private publishTab(
+    threadId: string,
+    fields: AgentChatSessionSummaryFields,
+    activity: SessionActivity,
+    before?: SessionActivity
+  ): void {
+    this.opts.chat.applyFields(threadId, fields);
+    this.opts.chat.setActivity(threadId, activity);
+    // The stamp is compared too: a restamp with nothing else moving is exactly
+    // what a waiter on the bus needs to hear.
+    const sameActivity =
+      before !== undefined &&
+      before.state === activity.state &&
+      before.attention === activity.attention &&
+      before.needsAttentionAt === activity.needsAttentionAt;
+    if (!sameActivity) {
+      this.opts.broadcaster.publish("sessions", "session.activity", {
+        id: threadId,
+        activity
+      } satisfies SessionActivityEvent);
+    }
   }
 
   /**
@@ -625,6 +639,20 @@ export class AgentChatSummaryService {
 }
 
 /**
+ * What a tab says once the host has no such thread. Explicit values, never absent
+ * ones: a client merges summaries field-wise, so an absent field keeps its old value there.
+ */
+const GONE_THREAD_FIELDS: AgentChatSessionSummaryFields = {
+  hasPendingApprovals: false,
+  hasPendingUserInput: false,
+  hasActionableProposedPlan: false,
+  backgroundLiveness: null,
+  latestTurn: null,
+  chatSessionStatus: "stopped",
+  goal: null
+};
+
+/**
  * The latest turn moved between two polls: a new turn id, or the same turn in
  * a new state. What `agentChat.turn` reports — every move, a rewind's included.
  */
@@ -652,6 +680,11 @@ function settledSince(turn: LatestTurnSummary | null, since: number): boolean {
   }
   // An unparseable stamp is NaN, and NaN is later than nothing: no restamp.
   return Date.parse(turn.completedAt) > since;
+}
+
+/** The last poll already showed this settle: its `completedAt` may lie between that read's start and its answer. */
+function sameSettledTurn(before: LatestTurnSummary | null, after: LatestTurnSummary | null): boolean {
+  return before !== null && SETTLED_TURN_STATES.has(before.state) && before.completedAt === after?.completedAt;
 }
 
 /**
