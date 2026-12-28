@@ -560,8 +560,9 @@ export function resolvePlanFollowUpSubmission(input: {
  *    with the chips the send carried ({@link draftAfterSend}); it is the only
  *    outcome that writes the draft. It holds the user's own words from a
  *    plain send or a Refine, and `null` from an Implement, whose prompt the
- *    composer generated. The draft is then left as it is and the plan stays
- *    actionable. It is `null` too for a message another surface handed over
+ *    composer generated: in the draft it would turn Implement into a Refine
+ *    that carries the implementation prefix. The draft is then left as it is
+ *    and the plan stays actionable. It is `null` too for a message another surface handed over
  *    (a goal chip action), which never came from the draft.
  */
 export type ComposerSendOutcome =
