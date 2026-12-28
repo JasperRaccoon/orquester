@@ -1716,8 +1716,12 @@ function ChatComposerView({
   submitRef.current = submit;
   const voice = useComposerVoice({
     // Not `sending`: a message from another surface must not cost the user a running dictation.
-    sessionId, active, shell: shellRef, disabled: reverting, submit, draft,
-    sendTarget: () => JSON.stringify([isTurnActive, hasPendingRequest, pendingRequests, planFollowUp?.id]),
+    sessionId, active, shell: shellRef, disabled: reverting, submit,
+    // An upload's progress is no edit of the draft; its end is.
+    sendTarget: () => JSON.stringify([
+      isTurnActive, hasPendingRequest, pendingRequests, planFollowUp?.id,
+      draft.text, draft.quotes, draft.attachments.map(({ key, status }) => [key, status])
+    ]),
     accept(transcript, intent) {
       const field = textareaRef.current;
       if (!field) return;

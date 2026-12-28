@@ -23,7 +23,7 @@ export function useComposerVoice(input: {
   active?: boolean;
   disabled: boolean;
   shell: React.RefObject<HTMLElement>;
-  draft: object;
+  /** What a Send would send and to what; a transcript is only sent if it still reads the same. */
   sendTarget(): string;
   submit(intent: Intent): void;
   accept(text: string, send?: Intent): void;
@@ -40,7 +40,7 @@ export function useComposerVoice(input: {
   const stream = React.useRef<ReturnType<typeof openSpeechStream>>();
   const warm = React.useRef<ReturnType<typeof openSpeechStream>>();
   const frames = React.useRef<Int16Array<ArrayBuffer>[]>([]);
-  const send = React.useRef<{ intent: Intent; draft: object; target: string }>();
+  const send = React.useRef<{ intent: Intent; target: string }>();
   const pressed = React.useRef<number>();
   const meter = React.useRef<HTMLCanvasElement>(null);
   const time = React.useRef<HTMLSpanElement>(null);
@@ -138,7 +138,7 @@ export function useComposerVoice(input: {
           const target = latest.current;
           if (target.disabled || !isChatTabListenerActive(target.active, target.shell.current)) return;
           // A newly arrived approval, question or draft edit was never part of the user's Send.
-          const unchanged = requested && requested.draft === target.draft && requested.target === target.sendTarget();
+          const unchanged = requested && requested.target === target.sendTarget();
           target.accept(text, unchanged ? requested.intent : undefined);
         }
       });
@@ -182,7 +182,7 @@ export function useComposerVoice(input: {
   const stop = React.useCallback((intent?: Intent) => {
     if (statusRef.current.phase === "starting") return cancel();
     if (statusRef.current.phase !== "recording") return;
-    send.current = intent ? { intent, draft: latest.current.draft, target: latest.current.sendTarget() } : undefined;
+    send.current = intent ? { intent, target: latest.current.sendTarget() } : undefined;
     update("finishing");
     capture.current?.stop();
   }, [cancel, update]);

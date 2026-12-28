@@ -13,6 +13,10 @@ const pending = (): Promise<never> => new Promise(() => {});
 
 let act: typeof import("react").act;
 let root: Root;
+/** The voice server's end of the open dictation. */
+let speech: { onmessage(event: { data: string }): void };
+/** Answers once a dictation of this composer is recording. */
+let recording: Promise<void>;
 /** The composer of `sessionId` on the page, its uploads waiting on `transport.upload`. */
 let mount: (sessionId: string, transport?: Record<string, unknown>) => Promise<HTMLElement>;
 
@@ -27,20 +31,43 @@ before(async () => {
     ResizeObserver: InertObserver,
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} })
   });
-  Object.defineProperty(dom.window.navigator, "mediaDevices", { value: { getUserMedia: pending } });
+  // jsdom lays nothing out; the composer reads its shell's boxes as "this tab is showing".
+  dom.window.Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
+  const tracks = () => [{ stop() {} }];
+  const getUserMedia = async () => ({ getTracks: tracks, getAudioTracks: tracks });
+  Object.defineProperty(dom.window.navigator, "mediaDevices", { value: { getUserMedia } });
+  let started = (): void => {};
   const window = dom.window as unknown as Record<string, unknown>;
   const globals: Record<string, unknown> = {
     window,
     IS_REACT_ACT_ENVIRONMENT: true,
-    AudioWorkletNode: class {},
+    AudioWorkletNode: class {
+      port = {
+        close() {},
+        onmessage(_event: { data: unknown }) {},
+        postMessage(message: string) {
+          if (message === "start") started();
+          else this.onmessage({ data: "stopped" });
+        }
+      };
+      disconnect() {}
+    },
     AudioWorkletProcessor: class {},
     registerProcessor: () => {},
     AudioContext: class {
-      audioWorklet = { addModule: pending };
-      resume = pending;
+      audioWorklet = { addModule: async () => {} };
+      async resume() {}
       async close() {}
+      createMediaStreamSource() {
+        return { connect() {} };
+      }
     },
     WebSocket: class {
+      constructor() {
+        speech = this;
+      }
+      onmessage(_event: { data: string }) {}
+      send() {}
       close() {}
     }
   };
@@ -64,6 +91,7 @@ before(async () => {
   });
 
   mount = async (sessionId, extra = {}) => {
+    recording = new Promise((resolve) => (started = resolve));
     const agentChat = {
       stream: () => ({ lastSeq: 0, hostInstanceId: null, retry: () => {}, close: () => {} }),
       command: pending,
@@ -167,4 +195,28 @@ it("a message sent from another surface leaves a running dictation alone", async
     assert.equal(composerHandle("dictation")!.sendText("/goal pause"), true);
   });
   assert.ok(discard(), "still dictating");
+});
+
+it("a dictation sent during an upload says it waits for the file, however far the bytes got", async () => {
+  let report: ((sent: number, total: number) => void) | undefined;
+  const page = await mount("dictation-upload", {
+    upload(_session: string, _file: Blob, _meta: unknown, onProgress?: typeof report) {
+      report = onProgress;
+      return pending();
+    }
+  });
+  await paste(page, { files: [new File(["x"], "notes.zip", { type: "application/zip" })] });
+  await act(async () => {
+    page.querySelector<HTMLElement>('[aria-label="Dictate message"]')!.click();
+    await recording;
+  });
+  const receive = (event: object) => act(async () => speech.onmessage({ data: JSON.stringify(event) }));
+  await receive({ type: "ready" });
+  await act(async () => {
+    page.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await act(async () => report?.(40, 100));
+  await receive({ type: "result", text: "hola" });
+  assert.equal(page.querySelector("textarea")!.value, "hola");
+  assert.match(page.textContent ?? "", /Waiting for attachments/);
 });

@@ -63,12 +63,11 @@ test("replacing the API client during dictation and transcription preserves audi
   const chatPrefs = useAppStore.getState().chatPrefs;
   useAppStore.setState({ chatPrefs: { ...chatPrefs, voice: { ...DEFAULT_VOICE, destination: JSON.stringify([endpoint, DEFAULT_VOICE.model]) } } });
   const accepted: unknown[] = [];
-  const draft = {};
   const shell = { current: { getClientRects: () => [{ width: 1 }] } as unknown as HTMLElement };
   let voice!: ReturnType<typeof useComposerVoice>;
   function Composer() {
     voice = useComposerVoice({
-      sessionId: "chat", active: true, disabled: false, shell, draft, sendTarget: () => "same",
+      sessionId: "chat", active: true, disabled: false, shell, sendTarget: () => "same",
       submit: assert.fail, accept: (...args) => accepted.push(args)
     });
     return null;
