@@ -17,15 +17,6 @@ import type { FollowUpBehavior } from "./agent-chat/queue.logic";
  * every deploy (see `lib/app-config.ts`, `lib/view-mode.ts`).
  */
 
-/**
- * Which of send/queue a plain Enter performs while a turn is running.
- *
- * Re-exported, not re-declared: the queue logic owns the union because it is
- * the module that acts on it, and the composer re-exports the same one. Three
- * structurally-identical copies is how they silently diverge.
- */
-export type { FollowUpBehavior } from "./agent-chat/queue.logic";
-
 export interface ChatPrefs {
   voice?: VoicePreferences;
   /**
@@ -104,6 +95,3 @@ export function saveChatPrefs(prefs: ChatPrefs): void {
 export function runtimeModeForAgent(prefs: ChatPrefs, agentId: string): AgentRuntimeMode {
   return prefs.runtimeModeByAgent[agentId] ?? defaultRuntimeModeFor(agentId);
 }
-
-/** Permission-mode labels and hints: shared with `list_agents` (`@orquester/api`, model-selection.ts). */
-export { RUNTIME_MODE_HINTS, RUNTIME_MODE_LABELS } from "@orquester/api";

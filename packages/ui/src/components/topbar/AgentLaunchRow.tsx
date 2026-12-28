@@ -1,6 +1,6 @@
 import React from "react";
 import { History, SlidersHorizontal } from "lucide-react";
-import { RUNTIME_MODES, SYSTEM_ACCOUNT_ID, type CreateAgentChatSessionFields, type RegistryEntry } from "@orquester/api";
+import { RUNTIME_MODE_HINTS, RUNTIME_MODE_LABELS, RUNTIME_MODES, SYSTEM_ACCOUNT_ID, type CreateAgentChatSessionFields, type RegistryEntry } from "@orquester/api";
 import { DropdownItem, IconButton, Input, SkeletonRows } from "../ui";
 import { getRegistryIcon } from "../../icons";
 import { useAppStore } from "../../store/app";
@@ -10,7 +10,7 @@ import { relativeTime } from "../../lib/relative-time";
 import { launchWithNotice } from "../../lib/launch-notice";
 import { resumeAccountId } from "../../lib/resume-account";
 import { isResumableByAgent } from "../../lib/session-kind";
-import { RUNTIME_MODE_HINTS, RUNTIME_MODE_LABELS, runtimeModeForAgent } from "../../lib/chat-prefs";
+import { runtimeModeForAgent } from "../../lib/chat-prefs";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
 import { launchModelList, resolveLaunchModel } from "../../lib/launch-models";
 // boxes:

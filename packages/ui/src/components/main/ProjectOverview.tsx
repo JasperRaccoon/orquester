@@ -1,6 +1,6 @@
 import React from "react";
 import { FolderTree, GitBranch, Globe, ListTodo, Monitor, PenTool } from "lucide-react";
-import { EXCALIDRAW_PLUGIN_ID, type AgentConversationSummary, type RegistryEntry } from "@orquester/api";
+import { EXCALIDRAW_PLUGIN_ID, RUNTIME_MODE_LABELS, type AgentConversationSummary, type RegistryEntry } from "@orquester/api";
 import { CHROMIUM_FAMILY_IDS } from "@orquester/registry";
 import { getRegistryIcon } from "../../icons";
 import { useProjectBox } from "../boxes/surfaces/box-data";
@@ -13,7 +13,7 @@ import { launchWithNotice } from "../../lib/launch-notice";
 import { relativeTime } from "../../lib/relative-time";
 import { resumeAccountId } from "../../lib/resume-account";
 import { canOpenChat, isResumableByInstalledAgent } from "../../lib/session-kind";
-import { RUNTIME_MODE_LABELS, runtimeModeForAgent } from "../../lib/chat-prefs";
+import { runtimeModeForAgent } from "../../lib/chat-prefs";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { resolveLaunchModel } from "../../lib/launch-models";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";

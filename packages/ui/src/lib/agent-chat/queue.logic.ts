@@ -269,8 +269,7 @@ export function nextDueQueuedMessage(
  *
  * Declared here — the module that acts on it — so it stays free of any
  * component import; `components/agent-chat/composer/composer-submission.ts`
- * and `lib/chat-prefs.ts` (the persisted setting) both re-export this
- * one. There is exactly one declaration; keep it that way.
+ * and `lib/chat-prefs.ts` (the persisted setting) import it.
  */
 export type FollowUpBehavior = "steer" | "queue";
 
