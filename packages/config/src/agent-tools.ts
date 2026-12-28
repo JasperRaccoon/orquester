@@ -111,11 +111,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Own entries only, built with `fromEntries` so a key such as `__proto__` stays an own key. */
-function entriesOf(value: unknown): [string, unknown][] {
-  return isPlainRecord(value) ? Object.entries(value) : [];
-}
-
 /**
  * Read `agent-tools.json`. Tolerant of what another build of the same version wrote; THROWS on
  * anything that is not a version-1 file (not an object, another `version`, `grants` not a list)
@@ -139,7 +134,8 @@ export function parseAgentToolsFile(raw: unknown): AgentToolsFile {
       unreadableGrants.push(entry);
     }
   }
-  const extra = Object.fromEntries(entriesOf(raw).filter(([key]) => !KNOWN_KEYS.has(key)));
+  // `fromEntries` keeps a key such as `__proto__` an own key.
+  const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => !KNOWN_KEYS.has(key)));
   return {
     version: 1,
     grants,
@@ -239,7 +235,7 @@ export function findGrant(file: AgentToolsFile, query: AgentToolGrantQuery): Age
 /** `record` without its own key `key`, or `record` itself when it has none (or is not an object). */
 function withoutKey(record: unknown, key: string): unknown {
   if (!isPlainRecord(record) || !Object.prototype.hasOwnProperty.call(record, key)) return record;
-  return Object.fromEntries(entriesOf(record).filter(([k]) => k !== key));
+  return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 }
 
 /**
