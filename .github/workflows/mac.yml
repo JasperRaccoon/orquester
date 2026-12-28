@@ -183,7 +183,9 @@ jobs:
           (cd apps/daemon-rs && cargo build --release --locked -p orq-root-8 --bin orquester-daemon)
           .github/scripts/cargo-cache.sh built
           wait "$install" || { cat "$RUNNER_TEMP/install.log"; exit 1; }
-      - if: steps.compiled.outputs.cache-hit != 'true'
+      # From main only: every branch can start from main's, and nothing but the branch from its own. Those
+      # would push main's out of the repository's 10 GB.
+      - if: steps.compiled.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -242,3 +244,22 @@ jobs:
           path: apps/desktop/release/*.dmg
           compression-level: 0
           retention-days: 30
+
+  # A run starts from the newest cache of its kind (a key without the hash at its end): the others only
+  # take up room. Apart from the jobs above, so no crate's build script runs where the write token is.
+  tidy:
+    needs: [test, app]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Drop the caches this run replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key mac- --limit 100 --json id,key,createdAt \
+            --jq 'group_by(.key | sub("-[0-9a-f]{40}$"; ""))[] | sort_by(.createdAt) | reverse | .[1:][].id' |
+            while read -r id; do gh cache delete "$id" || true; done
