@@ -13,28 +13,35 @@ import type { FileHandle } from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 
-/** Rewrite a file atomically: write a sibling temp, fsync, rename over. */
+/** Rewrite a file atomically, creating its directory first. */
 export async function atomicWriteFile(
   filePath: string,
   contents: string,
   mode = 0o600
 ): Promise<void> {
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await replaceFile(filePath, contents, mode);
+}
+
+/**
+ * Rewrite a file atomically in a directory that exists: write a sibling temp,
+ * fsync, rename over. Whatever fails, the temp is removed.
+ */
+export async function replaceFile(filePath: string, contents: string, mode = 0o600): Promise<void> {
   // `pid + Date.now()` collides for two writes in the same millisecond — the
   // second `rename` then throws ENOENT out of `saveHead`.
-  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
+  const tmp = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
   const handle = await fs.open(tmp, "w", mode);
   try {
-    await handle.writeFile(contents, "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
+    try {
+      await handle.writeFile(contents, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await fs.rename(tmp, filePath);
   } catch (error) {
-    await fs.rm(tmp, { force: true });
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
     throw error;
   }
 }

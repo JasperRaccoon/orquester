@@ -9,26 +9,34 @@ use rt::{Result, buffer, path};
 
 const WINDOW_BYTES: i64 = 64 * 1024;
 
-/// Rewrite a file atomically: write a sibling temp, fsync, rename over. `mode` is `0o600` by default.
+/// Rewrite a file atomically, creating its directory first. `mode` is `0o600` by default.
 pub async fn atomic_write_file(file_path: &str, contents: &str, mode: Option<u32>) -> Result<()> {
-    let dir = path::dirname(file_path);
-    fs::mkdir(&dir, MkdirOptions::RECURSIVE).await?;
+    fs::mkdir(&path::dirname(file_path), MkdirOptions::RECURSIVE).await?;
+    replace_file(file_path, contents, mode).await
+}
+
+/// Rewrite a file atomically in a directory that exists: write a sibling temp, fsync, rename over. Whatever fails, the temp
+/// is removed. `mode` is `0o600` by default.
+pub async fn replace_file(file_path: &str, contents: &str, mode: Option<u32>) -> Result<()> {
     // `pid + Date.now()` collides for two writes in the same millisecond: the second `rename` then fails with ENOENT.
     let name = format!(".{}.{}.{}.tmp", path::basename(file_path), rt::process::pid(), rt::crypto::random_uuid());
-    let tmp = path::join(&[&dir, &name]);
+    let tmp = path::join(&[&path::dirname(file_path), &name]);
     let handle = fs::open_with_mode(&tmp, "w", i64::from(mode.unwrap_or(0o600))).await?;
-    let written = async {
-        handle.write_file(contents).await?;
-        handle.sync().await
+    let replaced = async {
+        let written = async {
+            handle.write_file(contents).await?;
+            handle.sync().await
+        }
+        .await;
+        handle.close().await?;
+        written?;
+        fs::rename(&tmp, file_path).await
     }
     .await;
-    handle.close().await?;
-    written?;
-    if let Err(error) = fs::rename(&tmp, file_path).await {
-        fs::rm(&tmp, RmOptions::FORCE).await?;
-        return Err(error);
+    if replaced.is_err() {
+        let _ = fs::rm(&tmp, RmOptions::FORCE).await;
     }
-    Ok(())
+    replaced
 }
 
 /// Read a UTF-8 file, or `None` when it does not exist.
