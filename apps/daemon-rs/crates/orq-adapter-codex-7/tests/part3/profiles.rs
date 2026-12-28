@@ -116,7 +116,11 @@ impl DaemonMcpIdentity for Identity {
     }
 }
 /// What the detector reads: those homes, the managed homes of each agent, and the projects under `workspaces`.
-pub fn sources(homes: &AgentHomes, managed: impl IntoIterator<Item = (AgentProfileAgentId, Vec<(&str, &str)>)>, workspaces: &str) -> DaemonMcpSources {
+pub fn sources<'a>(
+    homes: &AgentHomes,
+    managed: impl IntoIterator<Item = (AgentProfileAgentId, Vec<(&'a str, &'a str)>)>,
+    workspaces: &str,
+) -> DaemonMcpSources {
     let managed = managed.into_iter().map(|(agent, homes)| {
         let homes = homes.into_iter().map(|(id, home)| DaemonMcpAccountHome { id: id.to_owned(), home: home.to_owned() });
         (agent, homes.collect())
