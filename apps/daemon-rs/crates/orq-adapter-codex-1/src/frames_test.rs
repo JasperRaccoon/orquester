@@ -1,6 +1,6 @@
 //! The generated types against the recorded app-server frames: what is read is written back, key for key.
 use crate::agent_host::adapters::codex::generated::protocol::v2::*;
-use crate::agent_host::adapters::codex::generated::protocol::{InitializeParams, RequestId, ServerRequest};
+use crate::agent_host::adapters::codex::generated::protocol::{InitializeParams, RequestId};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -83,12 +83,21 @@ fn recorded_frames_survive_the_types() {
             "account/rateLimits/updated" => drop(read::<RateLimitSnapshot>(&params["rateLimits"], method)),
             "hook/started" | "hook/completed" => drop(read::<HookRunSummary>(&params["run"], method)),
             "mcpServer/startupStatus/updated" => drop(read::<McpServerStatusUpdatedNotification>(params, method)),
-            _ if frame.get("id").is_some() && (method.contains("/request")) => {
-                let request: ServerRequest = read(&frame, method);
-                assert!(!matches!(request, ServerRequest::Unrecognized(_)), "{frame}");
-                if let ServerRequest::McpServerElicitationRequest { params, .. } = request {
-                    assert!(!matches!(params.mode, McpServerElicitationRequestParamsMode::Unrecognized(_)));
-                }
+            "item/commandExecution/requestApproval" => {
+                read::<CommandExecutionRequestApprovalParams>(params, method);
+                requests += 1;
+            }
+            "item/fileChange/requestApproval" => {
+                read::<FileChangeRequestApprovalParams>(params, method);
+                requests += 1;
+            }
+            "item/tool/requestUserInput" => {
+                read::<ToolRequestUserInputParams>(params, method);
+                requests += 1;
+            }
+            "mcpServer/elicitation/request" => {
+                let params: McpServerElicitationRequestParams = read(params, method);
+                assert!(!matches!(params.mode, McpServerElicitationRequestParamsMode::Unrecognized(_)));
                 requests += 1;
             }
             _ => {}

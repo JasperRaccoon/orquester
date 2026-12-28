@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // generate.mjs [crate] [dir]: rewrites the Rust modules of `codex app-server`'s generated protocol types that PORTMAP.tsv
 // gives to `crate` (default: this one) into `dir` (default: that crate), from apps/daemon/src/agent-host/adapters/codex/_generated/protocol.
-// Run it again after the TypeScript bindings are regenerated. The barrels (protocol/mod.rs, protocol/v2/mod.rs) of
+// Run it again for the three crates after the TypeScript bindings are regenerated, once PORTMAP.tsv has a line for every
+// file there and for no other. Modules that are not in PORTMAP.tsv are deleted. The barrels (protocol/mod.rs, protocol/v2/mod.rs) of
 // orq-adapter-codex-3 are the TS `index.ts` files; the other crates get one that lists their own modules.
 import fs from "node:fs"; import path from "node:path"; import { createRequire } from "node:module";
 const HERE = import.meta.dirname, RS = path.join(HERE, "../.."), REPO = path.join(RS, "../..");
@@ -220,16 +221,19 @@ function generate(rel) {
 }
 
 const mine = [...map].filter(([f, m]) => m.crate === crate && !f.endsWith("index.ts"));
-for (const [f, m] of mine) { const p = path.join(out, m.file); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, generate(f)); }
-// Barrels. A module cannot carry the name of the type it exports, hence `#[path]`.
 const base = path.join(out, "src/agent_host/adapters/codex/generated/protocol");
+const modules = mine.map(([f, m]) => [path.join(out, m.file), generate(f)]);
+fs.rmSync(base, { recursive: true, force: true });
+for (const [p, module] of modules) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, module); }
+// Barrels. A module cannot carry the name of the type it exports, hence `#[path]`.
 for (const dir of ["", "v2", "serde_json"]) {
   const list = mine.map(([f]) => f).filter(f => (path.dirname(f) === "." ? "" : path.dirname(f)) === dir).map(f => path.basename(f, ".ts")).sort();
-  if (!list.length) continue;
-  const subs = dir === "" ? ["serde_json", "v2"].filter(d => mine.some(([f]) => f.startsWith(d + "/"))) : [], others = [...new Set([...map.values()].map(m => m.crate))].sort();
-  const up = others.filter(c => c < crate).map(c => `pub use ${c.replaceAll("-", "_")}::${RUST}${dir ? "::" + dir : ""}::*;\n`).join("");
   const index = `${PROTOCOL}${dir ? dir + "/" : ""}index.ts`, whole = map.get(`${dir ? dir + "/" : ""}index.ts`)?.crate === crate;
-  fs.writeFileSync(path.join(base, dir, "mod.rs"), `//! ${whole ? `Port of ${index}` : `This crate's part of ${index}`}\n${subs.map(d => `pub mod ${d};\n`).join("")}${dir === "serde_json" ? "" : up}\n` +
+  if (!list.length && !whole) continue;
+  const subs = dir === "" ? ["serde_json", "v2"].filter(d => map.get(`${d}/index.ts`)?.crate === crate || mine.some(([f]) => f.startsWith(d + "/"))) : [], others = [...new Set([...map.values()].map(m => m.crate))].sort();
+  const up = others.filter(c => c < crate).map(c => `pub use ${c.replaceAll("-", "_")}::${RUST}${dir ? "::" + dir : ""}::*;\n`).join("");
+  fs.mkdirSync(path.join(base, dir), { recursive: true });
+  fs.writeFileSync(path.join(base, dir, "mod.rs"), `//! ${whole ? `Port of ${index}` : `This crate's part of ${index}`}\n${subs.map(d => `pub mod ${d};\n`).join("")}${dir === "serde_json" ? "" : up}${list.length ? "\n" : ""}` +
     list.map(t => `#[path = "${t}.rs"]\npub mod ${snake(t)};\npub use ${snake(t)}::${t === "JsonValue" ? "JsonValue" : "*"};\n`).join(""));
 }
 console.log(`${crate}: ${mine.length} modules`);

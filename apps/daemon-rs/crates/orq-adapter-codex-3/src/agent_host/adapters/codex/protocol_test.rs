@@ -366,10 +366,9 @@ async fn a_ready_answer_is_written_after_the_rest_of_its_chunk_was_read() {
 /// TS only casts what the server sends: an odd member costs itself, not the object that carries it.
 #[test]
 fn an_odd_member_of_a_wire_object_costs_only_itself() {
-    use crate::agent_host::adapters::codex::generated::protocol::{ServerNotification, v2::RemoteControlEnableResponse};
-    let reply = json!({ "status": null, "serverName": "host", "installationId": 7, "environmentId": "env" });
-    let reply: RemoteControlEnableResponse = json::from_value(reply).unwrap();
-    assert_eq!((reply.server_name.as_str(), reply.installation_id.as_str(), reply.environment_id.as_deref()), ("host", "", Some("env")));
-    let notification: ServerNotification = json::from_value(json!({ "method": "warning", "params": null })).unwrap();
-    assert!(matches!(notification, ServerNotification::Warning { .. }), "{notification:?}");
+    use crate::agent_host::adapters::codex::generated::protocol::v2::{McpServerStartupState, McpServerStatusUpdatedNotification};
+    let status = json!({ "threadId": "t", "name": 7, "status": null, "error": "refused" });
+    let status: McpServerStatusUpdatedNotification = json::from_value(status).unwrap();
+    assert_eq!((status.thread_id.as_deref(), status.name.as_str(), status.error.as_deref()), (Some("t"), "", Some("refused")));
+    assert_eq!(status.status, McpServerStartupState::default());
 }
