@@ -65,9 +65,6 @@ impl ISessionManager for HostDouble {
     async fn scrollback(&self, _id: &str) -> String {
         String::new()
     }
-    fn buffer(&self, _id: &str) -> String {
-        String::new()
-    }
     fn activity(&self, _id: &str) -> Option<SessionActivity> {
         None
     }
@@ -88,7 +85,6 @@ impl ISessionManager for HostDouble {
         Subscription::new(|| ())
     }
     fn shutdown(&self) {}
-    fn close_all(&self) {}
     async fn reattach(&self) -> Result<()> {
         Ok(())
     }
@@ -272,7 +268,7 @@ async fn a_box_projects_terminal_runs_a_detached_login_shell_in_the_box() {
     output.await;
     assert_eq!(control.input.borrow()[0], "npm run dev\n", "initialCommand is typed into the shell");
     assert!(sniffed.borrow().contains("echo:ls"), "the project's URL watcher hears its box terminals");
-    let buffer = r.sessions.buffer(id);
+    let buffer = r.box_.buffer(id);
     assert!(buffer.find("echo:npm run dev\n").is_some_and(|at| buffer[at..].contains("echo:ls\n")), "{buffer}");
 
     r.sessions.resize(id, 120, 40);
@@ -291,7 +287,7 @@ async fn a_shell_whose_exit_arrives_with_its_spawn_ends_the_tab() {
     let summary = r.sessions.create(shell(Some(PROJECT))).await.unwrap();
     let ended = exited.await;
     assert_eq!((ended.id.as_str(), ended.status, ended.exit_code), (summary.id.as_str(), SessionStatus::Exited, Some(3)));
-    assert_eq!(r.sessions.buffer(&summary.id), "bye\n");
+    assert_eq!(r.box_.buffer(&summary.id), "bye\n");
 }
 
 /// "with tmux in the box the shell is a private tmux session; close kills it"
@@ -382,7 +378,7 @@ async fn a_dropped_link_detaches_the_shell_and_reconnecting_reattaches_from_the_
     let live = next_output(&*r.sessions, &id, "echo:pwd\n");
     r.sessions.input(&id, "pwd\n");
     live.await;
-    assert_eq!(r.sessions.buffer(&id), "one\nwhile-away\necho:pwd\n");
+    assert_eq!(r.box_.buffer(&id), "one\nwhile-away\necho:pwd\n");
 }
 
 /// "a resize made while the box is away reaches the PTY once the shell is reattached"

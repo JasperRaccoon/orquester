@@ -156,9 +156,6 @@ impl ISessionManager for InertSessions {
     async fn scrollback(&self, _id: &str) -> String {
         String::new()
     }
-    fn buffer(&self, _id: &str) -> String {
-        String::new()
-    }
     fn activity(&self, _id: &str) -> Option<SessionActivity> {
         None
     }
@@ -179,7 +176,6 @@ impl ISessionManager for InertSessions {
         Subscription::new(|| ())
     }
     fn shutdown(&self) {}
-    fn close_all(&self) {}
     async fn reattach(&self) -> Result<()> {
         Ok(())
     }

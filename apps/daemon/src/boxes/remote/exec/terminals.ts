@@ -791,10 +791,6 @@ export class BoxAwareSessionManager implements ISessionManager {
     return this.box.has(id) ? this.box.scrollback(id) : this.host.scrollback(id);
   }
 
-  buffer(id: string): string {
-    return this.box.has(id) ? this.box.buffer(id) : this.host.buffer(id);
-  }
-
   activity(id: string): SessionActivity | undefined {
     return this.box.has(id) ? this.box.activity(id) : this.host.activity(id);
   }
@@ -846,11 +842,6 @@ export class BoxAwareSessionManager implements ISessionManager {
   shutdown(): void {
     this.box.shutdown();
     this.host.shutdown();
-  }
-
-  closeAll(): void {
-    this.box.closeAll();
-    this.host.closeAll();
   }
 
   /** Box records come back through the host's reattach (the composed index contributor). */

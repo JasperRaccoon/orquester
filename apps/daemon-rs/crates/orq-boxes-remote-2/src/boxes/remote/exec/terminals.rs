@@ -1086,9 +1086,6 @@ impl ISessionManager for BoxAwareSessionManager {
     async fn scrollback(&self, id: &str) -> String {
         if self.box_.has(id) { self.box_.scrollback(id).await } else { self.host.scrollback(id).await }
     }
-    fn buffer(&self, id: &str) -> String {
-        if self.box_.has(id) { self.box_.buffer(id) } else { self.host.buffer(id) }
-    }
     fn activity(&self, id: &str) -> Option<SessionActivity> {
         if self.box_.has(id) { self.box_.activity(id) } else { self.host.activity(id) }
     }
@@ -1132,10 +1129,6 @@ impl ISessionManager for BoxAwareSessionManager {
     fn shutdown(&self) {
         self.box_.shutdown();
         self.host.shutdown();
-    }
-    fn close_all(&self) {
-        self.box_.close_all();
-        self.host.close_all();
     }
     /// Box records come back through the host's reattach (the composed index contributor).
     async fn reattach(&self) -> Result<()> {

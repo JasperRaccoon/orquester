@@ -108,9 +108,6 @@ impl ISessionManager for FakeSessions {
             None => String::new(),
         }
     }
-    fn buffer(&self, _id: &str) -> String {
-        String::new()
-    }
     fn activity(&self, _id: &str) -> Option<SessionActivity> {
         None
     }
@@ -133,7 +130,6 @@ impl ISessionManager for FakeSessions {
         self.on_subscribe.as_ref().map_or_else(|| Subscription::new(|| ()), |subscribe| subscribe())
     }
     fn shutdown(&self) {}
-    fn close_all(&self) {}
     async fn reattach(&self) -> Result<()> {
         Ok(())
     }

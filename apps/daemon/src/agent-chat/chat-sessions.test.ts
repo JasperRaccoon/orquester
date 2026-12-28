@@ -247,9 +247,6 @@ class FakePty implements ISessionManager {
   async scrollback(): Promise<string> {
     return "pty";
   }
-  buffer(): string {
-    return "pty";
-  }
   activity(): undefined {
     return undefined;
   }
@@ -276,7 +273,6 @@ class FakePty implements ISessionManager {
     return () => undefined;
   }
   shutdown(): void {}
-  closeAll(): void {}
   async reattach(): Promise<void> {}
   liveAccountIds(): Set<string> {
     return new Set();
@@ -363,11 +359,10 @@ test("the PTY-only surface is inert for a chat tab", async () => {
   const { router, pty, chat } = makeRouter();
   seed(chat, "chat-1", 0);
   assert.equal(await router.scrollback("chat-1"), "");
-  assert.equal(router.buffer("chat-1"), "");
   router.subscribe("chat-1", () => undefined, () => undefined)();
   assert.deepEqual(pty.subscribed, []);
   // …and untouched for a terminal.
-  assert.equal(router.buffer("bash-1"), "pty");
+  assert.equal(await router.scrollback("bash-1"), "pty");
 });
 
 // --- account switch ---------------------------------------------------

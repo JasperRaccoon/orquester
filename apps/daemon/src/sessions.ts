@@ -103,8 +103,6 @@ export interface ISessionManager {
   get(id: string): SessionSummary | undefined;
   /** Durable (tmux) or hot-ring (local) scrollback for a (re)connecting client. */
   scrollback(id: string): Promise<string>;
-  /** Synchronous hot-ring snapshot (kept for callers that can't await). */
-  buffer(id: string): string;
   activity(id: string): SessionActivity | undefined;
   /** Apply a managed-hook event to a session's tracker. False = unknown session. */
   agentEvent(id: string, req: AgentEventRequest): boolean;
@@ -131,8 +129,6 @@ export interface ISessionManager {
   subscribe(id: string, onOutput: (data: string) => void, onExit: (code: number) => void): () => void;
   /** Daemon shutdown: detach (tmux) or terminate (local) without forgetting state. */
   shutdown(): void;
-  /** Kill everything (sessions included). Test/teardown helper. */
-  closeAll(): void;
   /** Reattach to surviving sessions on boot (no-op for the local backend). */
   reattach(): Promise<void>;
   /** Account ids currently in use by a running session (for the idle-account refresher). */
@@ -639,7 +635,7 @@ export class SessionManager implements ISessionManager {
     return session.buffer.value();
   }
 
-  /** Synchronous hot-ring snapshot (kept for callers that can't await). */
+  /** Synchronous hot-ring snapshot. */
   buffer(id: string): string {
     return this.sessions.get(id)?.buffer.value() ?? "";
   }

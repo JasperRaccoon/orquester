@@ -171,10 +171,6 @@ export class ChatAwareSessionManager implements ISessionManager {
     return this.chat.has(id) ? "" : this.pty.scrollback(id);
   }
 
-  buffer(id: string): string {
-    return this.chat.has(id) ? "" : this.pty.buffer(id);
-  }
-
   input(id: string, data: string): void {
     if (this.chat.has(id)) return;
     this.pty.input(id, data);
@@ -205,11 +201,6 @@ export class ChatAwareSessionManager implements ISessionManager {
     // Chat tabs are host-owned and survive a daemon restart exactly as the
     // threads do; there is nothing to detach.
     this.pty.shutdown();
-  }
-
-  closeAll(): void {
-    for (const id of this.chat.list().map((s) => s.id)) this.close(id);
-    this.pty.closeAll();
   }
 
   async reattach(): Promise<void> {

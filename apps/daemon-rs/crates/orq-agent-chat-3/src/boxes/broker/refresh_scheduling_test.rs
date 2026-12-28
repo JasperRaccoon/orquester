@@ -76,9 +76,6 @@ impl ISessionManager for PtyRows {
     async fn scrollback(&self, _: &str) -> String {
         unreachable!()
     }
-    fn buffer(&self, _: &str) -> String {
-        unreachable!()
-    }
     fn activity(&self, _: &str) -> Option<SessionActivity> {
         unreachable!()
     }
@@ -99,7 +96,6 @@ impl ISessionManager for PtyRows {
         unreachable!()
     }
     fn shutdown(&self) {}
-    fn close_all(&self) {}
     async fn reattach(&self) -> Result<()> {
         Ok(())
     }

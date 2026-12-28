@@ -250,9 +250,6 @@ impl ISessionManager for FakePty {
     async fn scrollback(&self, _: &str) -> String {
         "pty".into()
     }
-    fn buffer(&self, _: &str) -> String {
-        "pty".into()
-    }
     fn activity(&self, _: &str) -> Option<SessionActivity> {
         None
     }
@@ -281,7 +278,6 @@ impl ISessionManager for FakePty {
         Subscription::new(|| {})
     }
     fn shutdown(&self) {}
-    fn close_all(&self) {}
     async fn reattach(&self) -> Result<()> {
         Ok(())
     }
@@ -385,11 +381,10 @@ async fn the_pty_only_surface_is_inert_for_a_chat() {
     let (router, pty, chat, _) = make_router();
     seed(&chat, "chat-1", 0);
     assert_eq!(router.scrollback("chat-1").await, "");
-    assert_eq!(router.buffer("chat-1"), "");
     router.subscribe("chat-1", Rc::new(|_| {}), Rc::new(|_| {})).off();
     assert!(pty.subscribed.borrow().is_empty());
     // …and untouched for a terminal.
-    assert_eq!(router.buffer("bash-1"), "pty");
+    assert_eq!(router.scrollback("bash-1").await, "pty");
 }
 
 // --- account switch ---------------------------------------------------

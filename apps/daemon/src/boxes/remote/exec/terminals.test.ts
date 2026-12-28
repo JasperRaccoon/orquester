@@ -43,7 +43,6 @@ function hostDouble(): ISessionManager & { created: CreateSessionRequest[]; pers
     list: () => [],
     get: () => undefined,
     scrollback: async () => "",
-    buffer: () => "",
     activity: () => undefined,
     agentEvent: () => false,
     input: () => undefined,
@@ -54,7 +53,6 @@ function hostDouble(): ISessionManager & { created: CreateSessionRequest[]; pers
     closeByProjectPrefix: () => undefined,
     subscribe: () => () => undefined,
     shutdown: () => undefined,
-    closeAll: () => undefined,
     reattach: async () => undefined,
     liveAccountIds: () => new Set<string>(),
     persistIndexNow() {
@@ -158,7 +156,7 @@ test("a box project's terminal runs a detached login shell in the box; input, ou
     r.sessions.input(summary.id, "ls\n");
     assert.match(await output, /echo:ls\n/);
     assert.ok(sniffed.join("").includes("echo:ls"), "the project's URL watcher hears its box terminals");
-    assert.match(r.sessions.buffer(summary.id), /echo:npm run dev\n.*echo:ls\n/s);
+    assert.match(r.box.buffer(summary.id), /echo:npm run dev\n.*echo:ls\n/s);
 
     r.sessions.resize(summary.id, 120, 40);
     assert.deepEqual(control.resizes, [{ cols: 120, rows: 40 }]);
@@ -264,7 +262,7 @@ test("a dropped link detaches the shell; reconnecting reattaches from the last o
     const live = nextOutput(r.sessions, summary.id, /echo:pwd\n/);
     r.sessions.input(summary.id, "pwd\n");
     await live;
-    assert.equal(r.sessions.buffer(summary.id), "one\nwhile-away\necho:pwd\n");
+    assert.equal(r.box.buffer(summary.id), "one\nwhile-away\necho:pwd\n");
   } finally {
     r.box.dispose();
   }

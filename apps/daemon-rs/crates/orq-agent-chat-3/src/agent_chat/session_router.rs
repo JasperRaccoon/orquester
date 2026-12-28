@@ -115,9 +115,6 @@ impl ISessionManager for ChatAwareSessionManager {
     async fn scrollback(&self, id: &str) -> String {
         if self.chat.has(id) { String::new() } else { self.pty.scrollback(id).await }
     }
-    fn buffer(&self, id: &str) -> String {
-        if self.chat.has(id) { String::new() } else { self.pty.buffer(id) }
-    }
     fn activity(&self, id: &str) -> Option<SessionActivity> {
         if self.chat.has(id) { self.chat.get(id)?.activity } else { self.pty.activity(id) }
     }
@@ -197,12 +194,6 @@ impl ISessionManager for ChatAwareSessionManager {
     /// Chat tabs are host-owned and survive a daemon restart exactly as the threads do; there is nothing of theirs to detach.
     fn shutdown(&self) {
         self.pty.shutdown();
-    }
-    fn close_all(&self) {
-        for summary in self.chat.list(None) {
-            self.close(&summary.id);
-        }
-        self.pty.close_all();
     }
     async fn reattach(&self) -> Result<()> {
         self.pty.reattach().await

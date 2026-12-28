@@ -457,8 +457,6 @@ pub trait ISessionManager {
     fn get(&self, id: &str) -> Option<SessionSummary>;
     /// Durable (tmux) or hot-ring (local) scrollback for a (re)connecting client.
     async fn scrollback(&self, id: &str) -> String;
-    /// Synchronous hot-ring snapshot (kept for callers that can't await).
-    fn buffer(&self, id: &str) -> String;
     fn activity(&self, id: &str) -> Option<SessionActivity>;
     /// Apply a managed-hook event to a session's tracker. False = unknown session.
     fn agent_event(&self, id: &str, req: &AgentEventRequest) -> bool;
@@ -481,8 +479,6 @@ pub trait ISessionManager {
     fn subscribe(&self, id: &str, on_output: Rc<dyn Fn(&str)>, on_exit: Rc<dyn Fn(i64)>) -> Subscription;
     /// Daemon shutdown: detach (tmux) or terminate (local) without forgetting state.
     fn shutdown(&self);
-    /// Kill everything (sessions included). Test/teardown helper.
-    fn close_all(&self);
     /// Reattach to surviving sessions on boot (the local backend only hands the contributor its records back). A
     /// [`SessionsIndexUnreadableError`] when the tab records did not load.
     async fn reattach(&self) -> Result<()>;
@@ -935,6 +931,16 @@ impl SessionManager {
         let content = index_content(sessions, pending, &self.index_preserved.borrow());
         write_sessions_index(self.index_path.clone(), content).await;
     }
+    /// Synchronous hot-ring snapshot.
+    pub fn buffer(&self, id: &str) -> String {
+        self.sessions.buffer(id)
+    }
+    /// Kill everything (tmux sessions included). Test/teardown helper.
+    pub fn close_all(&self) {
+        for id in self.sessions.ids() {
+            self.close(&id);
+        }
+    }
 }
 #[async_trait(?Send)]
 impl ISessionManager for SessionManager {
@@ -961,9 +967,6 @@ impl ISessionManager for SessionManager {
             }
         }
         session.buffer.borrow_mut().value()
-    }
-    fn buffer(&self, id: &str) -> String {
-        self.sessions.buffer(id)
     }
     fn activity(&self, id: &str) -> Option<SessionActivity> {
         self.sessions.find(id).map(|session| session.tracker.snapshot())
@@ -1048,11 +1051,6 @@ impl ISessionManager for SessionManager {
         for session in self.sessions.all() {
             session.kill_pty();
             session.pty.take();
-        }
-    }
-    fn close_all(&self) {
-        for id in self.sessions.ids() {
-            self.close(&id);
         }
     }
     /// Reconciles live `orq-*` sessions against the on-disk index:
@@ -1326,6 +1324,16 @@ impl LocalSessionManager {
         self.lifecycle.created.emit(&session.with_activity());
         Ok(session.with_activity())
     }
+    /// Synchronous hot-ring snapshot.
+    pub fn buffer(&self, id: &str) -> String {
+        self.sessions.buffer(id)
+    }
+    /// Kill everything (daemon shutdown / teardown).
+    pub fn close_all(&self) {
+        for id in self.sessions.ids() {
+            self.close(&id);
+        }
+    }
 }
 #[async_trait(?Send)]
 impl ISessionManager for LocalSessionManager {
@@ -1346,9 +1354,6 @@ impl ISessionManager for LocalSessionManager {
     /// No durable store here; the hot in-memory ring is the only scrollback.
     async fn scrollback(&self, id: &str) -> String {
         self.buffer(id)
-    }
-    fn buffer(&self, id: &str) -> String {
-        self.sessions.buffer(id)
     }
     fn activity(&self, id: &str) -> Option<SessionActivity> {
         self.sessions.find(id).map(|session| session.tracker.snapshot())
@@ -1392,11 +1397,6 @@ impl ISessionManager for LocalSessionManager {
     /// These PTYs are children of the daemon, so they die with it regardless; kill them explicitly and forget so nothing is left headless.
     fn shutdown(&self) {
         self.close_all();
-    }
-    fn close_all(&self) {
-        for id in self.sessions.ids() {
-            self.close(&id);
-        }
     }
     /// Nothing of this backend's to reattach, but the agent-chat tabs in the same index are handed back to their contributor.
     async fn reattach(&self) -> Result<()> {
