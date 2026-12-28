@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { Folder } from "lucide-react";
 import type { FsArchiveResponse } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
-import { DOWNLOAD_MAX_BYTES } from "../../../lib/file-kind";
 import { BinaryCard } from "./BinaryCard";
 import { ViewerMessage } from "../FileHeader";
 import { FileTypeIcon } from "../../../icons/files";
@@ -12,11 +11,9 @@ export const ArchiveViewer: React.FC<{
   path: string;
   name: string;
   size: number;
-  mime: string;
-  fetchBytes: (path: string, signal?: AbortSignal) => Promise<ArrayBuffer>;
   /** boxes: false when the archive's box has no listing tool (7z/bsdtar): no listing is asked for. */
   previewable?: boolean;
-}> = ({ path, name, size, mime, fetchBytes, previewable = true }) => {
+}> = ({ path, name, size, previewable = true }) => {
   const api = useApi();
   const [state, setState] = useState<{ data: FsArchiveResponse | null; loading: boolean; error: boolean }>({
     data: null,
@@ -40,16 +37,12 @@ export const ArchiveViewer: React.FC<{
   }, [api, path, previewable]);
 
   if (!previewable) {
-    return (
-      <BinaryCard path={path} name={name} size={size} mime={mime} downloadable={size <= DOWNLOAD_MAX_BYTES} title="Archive, not listed: this VM has no 7z or bsdtar" fetchBytes={fetchBytes} />
-    );
+    return <BinaryCard path={path} name={name} size={size} title="Archive, not listed: this VM has no 7z or bsdtar" />;
   }
   if (state.loading) return <ViewerMessage>Reading archive…</ViewerMessage>;
   if (state.error || !state.data) return <ViewerMessage tone="error">Could not read this archive. It may be damaged or protected by a password.</ViewerMessage>;
   if (!state.data.supported) {
-    return (
-      <BinaryCard path={path} name={name} size={size} mime={mime} downloadable={size <= DOWNLOAD_MAX_BYTES} title="Archive, not listed: the server has no tool for it" fetchBytes={fetchBytes} />
-    );
+    return <BinaryCard path={path} name={name} size={size} title="Archive, not listed: the server has no tool for it" />;
   }
 
   const { entries, truncated } = state.data;

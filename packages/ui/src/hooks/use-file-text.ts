@@ -11,6 +11,18 @@ export function noteFileRenamed(oldPath: string, newPath: string): void {
   renameCarry.set(newPath, oldPath);
 }
 
+/** The same number for as long as one file stays open, renames included; another file gets a new one. */
+export function useOpenFileId(path: string): number {
+  const open = useRef({ path, id: 0 });
+  if (open.current.path !== path) {
+    const renamed = renameCarry.get(path) === open.current.path;
+    open.current = { path, id: open.current.id + (renamed ? 0 : 1) };
+  }
+  // A viewer that reads no text leaves the note behind; it must not match a later navigation.
+  useEffect(() => void renameCarry.delete(path), [path]);
+  return open.current.id;
+}
+
 export interface FileTextState {
   content: string;
   setContent: (value: string) => void;

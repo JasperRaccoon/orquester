@@ -6,6 +6,7 @@ import { cn } from "../../lib/cn";
 import { FileTypeIcon } from "../../icons/files";
 import { IconButton, Input } from "../ui";
 import { PANE_BAR } from "./pane-bar";
+import { baseName } from "./viewers/text-viewer";
 import { useApi } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
 import { loadSearchOptions, persistSearchOptions, type SearchOptions } from "../../lib/search-options";
@@ -44,10 +45,6 @@ const CONTENT_MAX_WAIT_MS = 600;
 const CONTENT_MIN_CHARS = 1;
 const CONTENT_MAX_RESULTS = 500;
 
-const baseName = (p: string) => {
-  const slash = p.lastIndexOf("/");
-  return slash >= 0 ? p.slice(slash + 1) : p;
-};
 const dirName = (p: string) => {
   const slash = p.lastIndexOf("/");
   return slash >= 0 ? p.slice(0, slash) : "";

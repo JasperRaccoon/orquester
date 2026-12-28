@@ -47,6 +47,8 @@ import { useFileUpload } from "./use-file-upload";
 import { FilePaneContext } from "./FileHeader";
 import { FileTree, type MenuTarget } from "./FileTree";
 import { useGitMarks } from "./use-git-marks";
+import { viewerOf } from "./viewer-of";
+import { baseName } from "./viewers/text-viewer";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { UploadConflictModal } from "./UploadConflictModal";
 import { EmptyState } from "../main/EmptyState";
@@ -56,7 +58,6 @@ const FilePreview = lazyNamed(() => import("./FilePreview"), "FilePreview");
 
 const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/"))) || p;
 const joinPath = (dir: string, name: string) => `${dir.replace(/\/$/, "")}/${name}`;
-const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 // Path of `path` relative to the explorer's project root `root` (e.g. "apps/daemon/src/index.ts").
 // Falls back to the absolute path when there is no root or `path` sits outside it. The trailing
@@ -384,8 +385,6 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
     };
   }, [api, rootPath, revealPath, revealNonce, revealLine, revealColumn, openFromSearch, loadDir]);
 
-  const onSearchActiveChange = useCallback((value: boolean) => setSearchActive(value), []);
-
   const startCreate = (dir: string, kind: "file" | "dir") => {
     setActiveDir(dir);
     setCreating({ dir, kind });
@@ -484,6 +483,16 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
     // cancel, even for a name with leading/trailing whitespace on disk.
     if (rawName === target.name || !newName || newName === target.name) {
       cancelRename();
+      return;
+    }
+    // Another kind of file opens in another view, which reads it from disk.
+    if (
+      unsavedRef.current &&
+      selectedFile === target.path &&
+      viewerOf(newName, whiteboardsOn).viewer !== viewerOf(target.name, whiteboardsOn).viewer
+    ) {
+      cancelRename();
+      setError(`Save “${target.name}” before renaming it to “${newName}”: its unsaved edits would be lost.`);
       return;
     }
     setError(null);
@@ -689,7 +698,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
               actions={treeActions}
               inputRef={searchFieldRef}
               onOpenFile={openFromSearch}
-              onActiveChange={onSearchActiveChange}
+              onActiveChange={setSearchActive}
             />
           </div>
 

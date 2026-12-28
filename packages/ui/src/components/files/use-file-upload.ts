@@ -77,19 +77,15 @@ export function useFileUpload(api: ApiClient, onUploaded: (destDir: string) => v
 
   const start = useCallback(
     async (destDir: string, items: UploadItem[]) => {
-      // Drop overlapping runs — the shared modal-await slots (bigFolderResolve /
-      // the conflict prompt) can't serve two at once; a second run would orphan
-      // the first's awaited promise. Serialize on a single in-flight upload, and
-      // tell the user rather than silently discarding the second batch.
+      // Tell the user rather than silently discarding the second batch (see isRunning).
       if (isRunning.current) {
         setStatus({ text: "An upload is already in progress…" });
         return;
       }
       isRunning.current = true;
       try {
-        const usable = items.filter((it) => it.file.size > 0);
-        const oversized = usable.filter((it) => it.file.size > MAX_UPLOAD_BYTES);
-        const toUpload = usable.filter((it) => it.file.size <= MAX_UPLOAD_BYTES);
+        const oversized = items.filter((it) => it.file.size > MAX_UPLOAD_BYTES);
+        const toUpload = items.filter((it) => it.file.size <= MAX_UPLOAD_BYTES);
         if (toUpload.length === 0) {
           setStatus(
             oversized.length > 0

@@ -170,19 +170,16 @@ const Level: React.FC<LevelProps> = (props) => {
               <span className="pl-1">Empty folder</span>
             </p>
           )}
-          {entries.map((entry) =>
-            props.renaming?.path === entry.path ? (
-              <React.Fragment key={entry.path}>
+          {entries.map((entry) => (
+            <React.Fragment key={entry.path}>
+              {props.renaming?.path === entry.path ? (
                 <RenameRow entry={entry} inset={inset} {...props} />
-                {entry.kind === "dir" && <Unfold {...props} dir={entry.path} depth={depth + 1} />}
-              </React.Fragment>
-            ) : (
-              <React.Fragment key={entry.path}>
+              ) : (
                 <Row {...props} entry={entry} />
-                {entry.kind === "dir" && <Unfold {...props} dir={entry.path} depth={depth + 1} />}
-              </React.Fragment>
-            )
-          )}
+              )}
+              {entry.kind === "dir" && <Unfold {...props} dir={entry.path} depth={depth + 1} />}
+            </React.Fragment>
+          ))}
         </>
       )}
     </>

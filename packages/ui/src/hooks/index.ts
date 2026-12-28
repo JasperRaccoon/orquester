@@ -3,7 +3,7 @@ export { useMediaQuery, useIsDesktop } from "./use-media-query";
 export { useViewportHeight } from "./use-viewport-height";
 export { usePollWhileActive } from "./use-poll-while-active";
 export { useObjectUrl, type ObjectUrlState } from "./use-object-url";
-export { useFileText, noteFileRenamed, type FileTextState } from "./use-file-text";
+export { useFileText, useOpenFileId, noteFileRenamed, type FileTextState } from "./use-file-text";
 export {
   useResizeDrag,
   type ResizeOrientation,

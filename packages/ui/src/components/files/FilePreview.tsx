@@ -12,12 +12,12 @@ import { ParquetViewer } from "./viewers/ParquetViewer";
 import { HtmlViewer } from "./viewers/HtmlViewer";
 import { MarkdownViewer } from "./viewers/MarkdownViewer";
 import { CsvViewer } from "./viewers/CsvViewer";
+import { viewerOf } from "./viewer-of";
 import { baseName, isBinaryText, type FileJump, type TextViewerProps } from "./viewers/text-viewer";
 import { useApi } from "../../context/orquester-context";
-import { useFileText } from "../../hooks";
-import { detectFileKind, extOf, PREVIEW_CAP_BY_KIND, DOWNLOAD_MAX_BYTES } from "../../lib/file-kind";
+import { useFileText, useOpenFileId } from "../../hooks";
+import { PREVIEW_CAP_BY_KIND } from "../../lib/file-kind";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
-import { isWhiteboardFile } from "../../lib/whiteboard";
 import { useAppStore } from "../../store/app";
 import { EmptyState } from "../main/EmptyState";
 import { LazyBoundary, lazyNamed } from "../ui/lazy";
@@ -44,15 +44,16 @@ export const FilePreview: React.FC<
   const whiteboardsOn = useAppStore((s) => isGlobalPluginEnabled(s.plugins, EXCALIDRAW_PLUGIN_ID));
 
   const name = baseName(path);
-  const { kind, mime } = detectFileKind(name);
+  const { kind, mime, viewer } = viewerOf(name, whiteboardsOn);
+  const openFileId = useOpenFileId(path);
 
   // An Excalidraw drawing, while the whiteboard plugin is on: offered in a whiteboard tab.
-  if (whiteboardsOn && isWhiteboardFile(name)) {
+  if (viewer === "whiteboard") {
     return (
       <WhiteboardFilePreview
-        key={path}
+        key={openFileId}
         path={path}
-        text={<TextPreview path={path} mime={mime} size={size} onBack={onBack} {...jump} />}
+        text={<TextPreview path={path} size={size} onBack={onBack} {...jump} />}
         onBack={onBack}
       />
     );
@@ -61,8 +62,8 @@ export const FilePreview: React.FC<
   // Each of these reads the file as text and owns its header: edits save, a
   // search jump lands on its line.
   const text = { path, onBack, ...jump };
-  if (kind === "text" && ["csv", "tsv"].includes(extOf(name))) return <CsvViewer key={path} {...text} mime={mime} size={size} fetchBytes={fetchBytes} />;
-  if (kind === "text") return <TextPreview {...text} mime={mime} size={size} />;
+  if (viewer === "table") return <CsvViewer key={openFileId} {...text} size={size} />;
+  if (kind === "text") return <TextPreview {...text} size={size} />;
   // HTML and Markdown render in a sandboxed iframe, with their source a switch away.
   if (kind === "html") return <HtmlViewer {...text} />;
   if (kind === "markdown") return <MarkdownViewer {...text} />;
@@ -73,7 +74,7 @@ export const FilePreview: React.FC<
       <>
         <FileHeader path={path} onBack={onBack} />
         <div className="min-h-0 flex-1 overflow-hidden">
-          <ParquetViewer path={path} name={name} size={size} mime={mime} fetchBytes={fetchBytes} />
+          <ParquetViewer path={path} name={name} size={size} />
         </div>
       </>
     );
@@ -84,28 +85,19 @@ export const FilePreview: React.FC<
   // fetches byte ranges as it plays and seeks, so no size cap applies. The
   // desktop socket has no such URL and keeps the in-memory path below.
   const streamUrl = isMedia ? api.buildDownloadUrl(path) : null;
-  const overCeiling = !streamUrl && size > DOWNLOAD_MAX_BYTES;
   const overPreview = !streamUrl && size > PREVIEW_CAP_BY_KIND[kind];
 
   let body: React.ReactNode;
   if (isMedia && streamUrl) {
     body = <MediaViewer kind={kind} name={name} src={streamUrl} />;
-  } else if (overCeiling) {
-    body = (
-      <BinaryCard path={path} name={name} size={size} mime={mime} downloadable={false} title="Too large to preview" fetchBytes={fetchBytes} />
-    );
   } else if (overPreview) {
-    body = (
-      <BinaryCard path={path} name={name} size={size} mime={mime} downloadable title="Too large to preview" fetchBytes={fetchBytes} />
-    );
+    body = <BinaryCard path={path} name={name} size={size} title="Too large to preview" />;
   } else if (kind === "image") {
     body = <ImageViewer path={path} mime={mime} size={size} fetchBytes={fetchBytes} />;
   } else if (isMedia) {
     body = <MediaViewer kind={kind} name={name} buffered={{ path, mime, fetchBytes }} />;
   } else if (kind === "archive") {
-    body = (
-      <ArchiveViewer path={path} name={name} size={size} mime={mime} fetchBytes={fetchBytes} previewable={archivePreview} />
-    );
+    body = <ArchiveViewer path={path} name={name} size={size} previewable={archivePreview} />;
   } else if (kind === "pdf") {
     body = (
       <LazyBoundary>
@@ -113,9 +105,7 @@ export const FilePreview: React.FC<
       </LazyBoundary>
     );
   } else {
-    body = (
-      <BinaryCard path={path} name={name} size={size} mime={mime} downloadable title="No preview for this kind of file" fetchBytes={fetchBytes} />
-    );
+    body = <BinaryCard path={path} name={name} size={size} title="No preview for this kind of file" />;
   }
 
   return (
@@ -155,9 +145,7 @@ const WhiteboardFilePreview: React.FC<{ path: string; text: React.ReactNode; onB
 
 /** Text files: CodeMirror editor with save — plus a null-byte -> binary card
  *  guard so an unknown-extension binary never renders as mojibake. */
-const TextPreview: React.FC<TextViewerProps & { mime: string; size: number }> = ({ path, mime, size, onBack, ...jump }) => {
-  const api = useApi();
-  const fetchBytes = useCallback((p: string, signal?: AbortSignal) => api.readFileBytes(p, signal), [api]);
+const TextPreview: React.FC<TextViewerProps & { size: number }> = ({ path, size, onBack, ...jump }) => {
   const file = useFileText(path);
   const { content, setContent, original, truncated, state, save } = file;
 
@@ -178,7 +166,7 @@ const TextPreview: React.FC<TextViewerProps & { mime: string; size: number }> = 
         {state === "loading" && <ViewerMessage>Loading…</ViewerMessage>}
         {state === "error" && <ViewerMessage tone="error">Could not read this file. It may have been moved or deleted.</ViewerMessage>}
         {state === "idle" && isBinary && (
-          <BinaryCard path={path} name={name} size={size} mime={mime} downloadable title="Binary file" fetchBytes={fetchBytes} />
+          <BinaryCard path={path} name={name} size={size} title="Binary file" />
         )}
         {state === "idle" && !isBinary && (
           <Editor filename={name} value={content} readOnly={readOnly} {...jump} onChange={setContent} onSave={() => void save()} />

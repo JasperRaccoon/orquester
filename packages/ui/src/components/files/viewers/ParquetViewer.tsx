@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { FsParquetResponse } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
-import { DOWNLOAD_MAX_BYTES } from "../../../lib/file-kind";
 import { BinaryCard } from "./BinaryCard";
 import { DataTable, type TableSort } from "./DataTable";
 import { formatBytes } from "../../system/system-format";
@@ -17,9 +16,7 @@ export const ParquetViewer: React.FC<{
   path: string;
   name: string;
   size: number;
-  mime: string;
-  fetchBytes: (path: string, signal?: AbortSignal) => Promise<ArrayBuffer>;
-}> = ({ path, name, size, mime, fetchBytes }) => {
+}> = ({ path, name, size }) => {
   const api = useApi();
   const [meta, setMeta] = useState<FsParquetResponse | null>(null);
   const [failed, setFailed] = useState(false);
@@ -129,15 +126,7 @@ export const ParquetViewer: React.FC<{
     return (
       <div className="flex h-full min-h-0 flex-col">
         <div className="min-h-0 flex-1">
-          <BinaryCard
-            path={path}
-            name={name}
-            size={size}
-            mime={mime}
-            downloadable={size <= DOWNLOAD_MAX_BYTES}
-            title="No preview for this Parquet file"
-            fetchBytes={fetchBytes}
-          />
+          <BinaryCard path={path} name={name} size={size} title="No preview for this Parquet file" />
         </div>
         {meta.reason && <p className="px-4 pb-4 text-center text-xs text-neutral-400">{meta.reason}</p>}
       </div>

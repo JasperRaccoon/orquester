@@ -12,24 +12,23 @@ export interface FileKindInfo {
   mime: string;
 }
 
-/** Mirror of the daemon's RAW_MAX_BYTES: the in-app download limit and absolute
- *  read cap. Files larger than this are neither previewed nor downloaded in-app. */
-export const DOWNLOAD_MAX_BYTES = 100 * 1024 * 1024;
+/** Mirror of the daemon's RAW_MAX_BYTES: a larger file is not previewed. */
+const RAW_MAX_BYTES = 100 * 1024 * 1024;
 
 /** Per-kind inline-preview cap. Video gets the full ceiling; everything else is
- *  capped lower to bound renderer memory. A renderable file above its cap (but
- *  <= DOWNLOAD_MAX_BYTES) falls back to the download card. */
+ *  capped lower to bound renderer memory. A renderable file above its cap
+ *  falls back to the download card. */
 export const PREVIEW_CAP_BY_KIND: Record<FileKind, number> = {
-  video: DOWNLOAD_MAX_BYTES,
+  video: RAW_MAX_BYTES,
   image: 25 * 1024 * 1024,
   pdf: 25 * 1024 * 1024,
   audio: 25 * 1024 * 1024,
   binary: 25 * 1024 * 1024,
   parquet: Number.POSITIVE_INFINITY, // windowed server-side, bytes never fetched
-  archive: DOWNLOAD_MAX_BYTES, // listed server-side, not byte-fetched
-  text: DOWNLOAD_MAX_BYTES, // text uses the separate 1 MB /api/fs/read route
-  html: DOWNLOAD_MAX_BYTES, // html also uses the text route (rendered in a sandboxed iframe)
-  markdown: DOWNLOAD_MAX_BYTES // markdown also uses the text route (rendered in a sandboxed iframe)
+  archive: RAW_MAX_BYTES, // listed server-side, not byte-fetched
+  text: RAW_MAX_BYTES, // text uses the separate 1 MB /api/fs/read route
+  html: RAW_MAX_BYTES, // html also uses the text route (rendered in a sandboxed iframe)
+  markdown: RAW_MAX_BYTES // markdown also uses the text route (rendered in a sandboxed iframe)
 };
 
 // extension (no dot, lowercased) -> [kind, mime]
