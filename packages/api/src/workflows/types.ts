@@ -118,7 +118,6 @@ export const WORKFLOW_LIMITS = {
   maxAgentHops: 12,
   runsPerWorkflow: 100,
   runRetentionDays: 30,
-  missedRunGraceMinutes: 15,
   /** A run summary's inline output preview; the whole output is `…/nodes/:nodeId/output`. */
   inlineOutputPreviewBytes: 64 * 1024,
   /** Agent handoff: previous agent's last messages / git status. */
@@ -458,23 +457,6 @@ export interface WorkflowStepReport {
   /** The chat that made the call. */
   sessionId: string;
   reportedAt: string;
-}
-
-/**
- * An agent block's output (`nodes.<Name>.output`). `outcome` / `summary` / `outputs` are set when
- * the block declared outcomes or outputs and the agent reported.
- */
-export interface WorkflowAgentBlockOutput {
-  text: string;
-  sessionId: string;
-  agent: string;
-  model: string;
-  accountId: string;
-  durationMs: number;
-  hops: AgentHop[];
-  outcome?: string;
-  summary?: string;
-  outputs?: Record<string, unknown>;
 }
 
 // ---------------------------------------------------------------------------
@@ -979,7 +961,10 @@ export interface ValidateWorkflowResponse {
 export interface RunWorkflowRequest {
   input?: unknown;
   test?: boolean;
-  /** Test/retry: start at this node, taking upstream outputs from pinned data or `sourceRunId`. */
+  /**
+   * Test/retry: start at this node, taking upstream outputs from the `retryOf` run when set, else from
+   * pinned data or recent runs.
+   */
   fromNodeId?: string;
   /** Retry: re-run this run's failed blocks, reusing its succeeded outputs. */
   retryOf?: string;

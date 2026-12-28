@@ -173,7 +173,6 @@ pub struct WorkflowLimits {
     pub max_agent_hops: usize,
     pub runs_per_workflow: usize,
     pub run_retention_days: i64,
-    pub missed_run_grace_minutes: i64,
     /// A run summary's inline output preview; the whole output is `…/nodes/:nodeId/output`.
     pub inline_output_preview_bytes: usize,
     /// Agent handoff: previous agent's last messages / git status.
@@ -238,7 +237,6 @@ pub const WORKFLOW_LIMITS: WorkflowLimits = WorkflowLimits {
     max_agent_hops: 12,
     runs_per_workflow: 100,
     run_retention_days: 30,
-    missed_run_grace_minutes: 15,
     inline_output_preview_bytes: 64 * 1024,
     handoff_messages_bytes: 32 * 1024,
     handoff_git_status_bytes: 8 * 1024,
@@ -1019,33 +1017,6 @@ pub struct WorkflowStepReport {
     pub origin: rt::Origin,
 }
 rt::as_read!(WorkflowStepReport);
-
-/// An agent block's output (`nodes.<Name>.output`). `outcome` / `summary` / `outputs` are set when the block declared outcomes
-/// or outputs and the agent reported.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowAgentBlockOutput {
-    #[serde(default, deserialize_with = "lenient")]
-    pub text: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub session_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub agent: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub model: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub account_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub duration_ms: i64,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub hops: Vec<AgentHop>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub outputs: Option<Map>,
-}
 
 // Gates
 
@@ -1996,7 +1967,7 @@ pub struct RunWorkflowRequest {
     pub input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test: Option<bool>,
-    /// Test/retry: start at this node, taking upstream outputs from pinned data or `sourceRunId`.
+    /// Test/retry: start at this node, taking upstream outputs from the `retryOf` run when set, else from pinned data or recent runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_node_id: Option<String>,
     /// Retry: re-run this run's failed blocks, reusing its succeeded outputs.
