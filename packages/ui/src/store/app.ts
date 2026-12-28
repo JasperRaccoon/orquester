@@ -15,6 +15,7 @@ import {
   resetConnectionLog
 } from "../lib/connection/connection-log";
 import { toRemoteConfig, toUiConnection } from "../lib/connections";
+import { errorStatus, errorText } from "../lib/error-text";
 import { notifyProvidersChanged, setProviderSideEffects } from "../lib/agent-chat/providers";
 import { applySavedPromptEvent, resetSavedPrompts } from "../lib/saved-prompts/store";
 import { applyRepoIdentityEvent, loadRepoIdentities, resetRepoIdentities } from "../lib/repo-identities/store";
@@ -54,7 +55,6 @@ import {
   whiteboardTitle,
   whiteboardsDirOf
 } from "../lib/whiteboard";
-import type { AgentAdapterId } from "@orquester/api/agent-chat";
 import { asSessionToken, clearStoredToken, loadStoredToken, storeToken, storeUsername } from "../lib/auth";
 import { loadViewModes, saveViewModes, type ViewMode } from "../lib/view-mode";
 import { loadPreferredAccounts, savePreferredAccounts } from "../lib/preferred-account";
@@ -135,7 +135,6 @@ import { ForkRetryKeys } from "../lib/agent-chat/lineage.logic";
 import type {
   AccountSummary,
   AccountTestResult,
-  ConnectionStatus,
   CreateAccountRequest,
   CreateProjectRequest,
   EventMessage,
@@ -145,9 +144,9 @@ import type {
   RegistryResponse,
   RepoSummary,
   SessionSummary,
-  UiConnection,
   WorkspaceSummary
-} from "../types";
+} from "@orquester/api";
+import type { ConnectionStatus, UiConnection } from "../types";
 import type {
   AgentAccountsResponse,
   AgentConversationSummary,
@@ -280,6 +279,15 @@ const DEFAULT_AGENT_PREFS: AgentPrefs = {
   autoCompactLimits: {},
   // Agent SSH: the `Include` line in ~/.ssh/config is opt-in (that file is the owner's).
   sshConfigInclude: false
+};
+
+const DEFAULT_APP_CONFIG: UiAppConfig = {
+  useTitlebar: false,
+  runInBackground: false,
+  confirmCloseSession: true,
+  desktopNotifications: true,
+  usage: DEFAULT_USAGE_PREFS,
+  agents: DEFAULT_AGENT_PREFS
 };
 
 /**
@@ -622,24 +630,37 @@ export interface UiAppConfig {
 /** Per app setting with a save on its way: the newest change to it, and the value to go back to if that one fails. */
 const appConfigEdits = new Map<keyof UiAppConfig, { newest: object; saved: unknown }>();
 
+/** The newest agent-settings save on its way, and the settings to go back to if it fails. */
+let agentPrefsEdit: { newest: object; saved: AgentPrefs } | null = null;
+
 /**
  * The client for the home daemon's remote-server list. While the home
  * connection is the active one that is the active client: it carries the sign-in, and `homeApi`
- * (built before auth) does not, so on web every request through it was refused. Otherwise
- * `homeApi`, but only on a local socket, which needs no sign-in; a remote home is left alone
- * rather than asked without a credential.
+ * (built before auth) does not. Otherwise `homeApi`: a local socket needs no sign-in, and a
+ * remote home is asked with its stored one, or left alone without it.
  */
 function homeClient(get: StoreApi<AppState>["getState"]): ApiClient | null {
   const active = get().api;
   if (active && setup && active.connection.id === setup.localConnection.id) return active;
-  return homeApi?.connection.kind === "local" ? homeApi : null;
+  if (!homeApi || homeApi.connection.kind === "local") return homeApi;
+  const token = loadStoredToken(homeApi.connection.endpoint);
+  return token ? apiWithCredential(homeApi, token) : null;
 }
 
-/** Persist the remote-server list to the home daemon (shared across clients). */
-async function persistRemotes(get: StoreApi<AppState>["getState"], connections: UiConnection[]): Promise<void> {
-  await homeClient(get)
-    ?.saveRemotes(connections.filter((c) => c.kind === "remote").map(toRemoteConfig))
-    .catch(() => undefined);
+/**
+ * Save the remote-server list on the home daemon (shared across clients), without the home
+ * connection itself. Answers whether it was saved; a failure raises a notice.
+ */
+async function persistRemotes(get: StoreApi<AppState>["getState"], connections: UiConnection[]): Promise<boolean> {
+  const remotes = connections.filter((c) => c.kind === "remote" && c.id !== setup?.localConnection.id);
+  try {
+    // A home without a stored sign-in may need none: asked once here, for the user's own change.
+    await (homeClient(get) ?? homeApi)?.saveRemotes(remotes.map(toRemoteConfig));
+    return true;
+  } catch (error) {
+    get().setNotice({ title: "Servers", message: `Could not save the server list: ${errorText(error)}` });
+    return false;
+  }
 }
 
 /**
@@ -666,6 +687,17 @@ function dropCredential(
     lockedUntil: null,
     authPrompt: { connectionId: api.connection.id }
   });
+}
+
+/** The daemon's browser tabs; a list that cannot be read gives `fallback`, or leaves them as they are. */
+async function loadBrowsers(
+  get: StoreApi<AppState>["getState"],
+  set: StoreApi<AppState>["setState"],
+  api: ApiClient,
+  fallback?: BrowserSummary[]
+): Promise<void> {
+  const browsers = await api.listBrowsers().catch(() => fallback);
+  if (browsers && get().api === api) set({ browsers });
 }
 
 /** A sign-in waiting for its authentication code (see `AppState.authPrompt`). */
@@ -792,20 +824,6 @@ export interface WhiteboardTab {
 }
 
 /**
- * A tab in the current project: a daemon session or a local tool tab.
- *
- * `agent-chat` is a SIXTH arm rather than a `kind` check inside the
- * `session` arm, for one concrete reason: every PTY-shaped surface already keys
- * off `tab.type === "session"` — the mobile key bar's mount guard most of all —
- * so a separate arm makes "the terminal key bar does not mount for chat tabs"
- * structural instead of a rule each surface has to remember.
- *
- * It still carries the whole `SessionSummary`, because the other half is that
- * the tab strip and every ambient surface read a **shell** (the six fields
- * on the summary) and never open a thread. Read it through {@link tabSession} so
- * a surface that treats both arms alike says so once.
- */
-/**
  * A client-local automated-workflow editor tab. Bound to
  * a workflow by `workflowId`, one per workflow per project; `title` mirrors
  * the workflow's name (kept in sync by `workflow.upserted`), and `runId` is the
@@ -853,6 +871,11 @@ export function serverViewOpen(state: Pick<AppState, "knowledgeView" | "devicesF
   return state.knowledgeView.open || state.devicesFleetOpen || state.usageViewOpen;
 }
 
+/**
+ * A tab in the current project. `agent-chat` is its own arm, not a `kind` check, because
+ * PTY-only surfaces (the mobile key bar) key off `type === "session"`. Chat tabs read the
+ * summary only, never the thread.
+ */
 export type ProjectTab =
   | { id: string; type: "session"; session: SessionSummary }
   | { id: string; type: "agent-chat"; sessionId: string; session: SessionSummary }
@@ -885,18 +908,12 @@ export function tabSession(tab: ProjectTab): SessionSummary | null {
 
 /**
  * Everything a launch collects, in one object (see `openTab`).
- *
- * `resumeConversationId` is the TERMINAL resume path — the daemon substitutes it
- * into the entry's `resumeArgs` — and applies only to `kind: "agent"`. A chat
- * launch resumes through `chat.resume` instead.
  */
 export interface OpenTabRequest {
   kind: SessionKind;
   refId: string;
   title?: string;
   accountId?: string;
-  /** Legacy-terminal resume only. Refused with 400 `RESUME_UNAVAILABLE`. */
-  resumeConversationId?: string;
   /**
    * A first line TYPED into the new session's PTY by the daemon right after
    * spawn (see `createProjectWithCommand`). Terminals only.
@@ -997,22 +1014,20 @@ function upsertTodo(todos: TodoListRecord[], next: TodoListRecord): TodoListReco
   return copy;
 }
 
-/** Retitle any open to-do tab bound to `todoId` (across every context). */
-function renameTodoTabs(
-  todoTabsByContext: Record<string, TodoTab[]>,
-  todoId: string,
+/** Retitle every open tab `isBound` picks (across every context); the same map when nothing changed, so `useProjectTabs`' memo holds. */
+function retitleTabs<T extends { title: string }>(
+  map: Record<string, T[]>,
+  isBound: (tab: T) => boolean,
   title: string
-): Record<string, TodoTab[]> {
+): Record<string, T[]> {
   let changed = false;
-  const next: Record<string, TodoTab[]> = {};
-  for (const [key, tabs] of Object.entries(todoTabsByContext)) {
-    const hit = tabs.some((t) => t.todoId === todoId && t.title !== title);
-    next[key] = hit ? tabs.map((t) => (t.todoId === todoId ? { ...t, title } : t)) : tabs;
+  const next: Record<string, T[]> = {};
+  for (const [key, tabs] of Object.entries(map)) {
+    const hit = tabs.some((t) => isBound(t) && t.title !== title);
+    next[key] = hit ? tabs.map((t) => (isBound(t) ? { ...t, title } : t)) : tabs;
     if (hit) changed = true;
   }
-  // Preserve object/array identity when nothing actually changed, so useProjectTabs' memo
-  // doesn't recompute on todo events for lists with no matching open tab (the common case).
-  return changed ? next : todoTabsByContext;
+  return changed ? next : map;
 }
 
 export interface CreateProjectWithCommandOptions {
@@ -1159,18 +1174,15 @@ export interface AppState {
     chat?: CreateAgentChatSessionFields;
   } | null;
   /**
-   * Transient notice for a chat provider's `auth.status` reporting an error:
-   * the agent's credential is gone or expired, so every turn on that
-   * thread will fail until it is fixed. Carries its own action — "Open Settings
-   * → Accounts" — rather than being folded into the plain `notice`, which has
-   * none. Advisory, dismissible, never persisted.
-   */
-  /**
    * Auth-error toasts the user has closed, as `sessionId\u0000message`. The
    * publisher re-fires on every coarse `agent.providers.changed` while a
    * provider stays signed out, so without this a dismissal never sticks.
    */
   dismissedAgentAuthErrors: string[];
+  /**
+   * Notice that a chat provider's credential is missing or expired. It carries its own
+   * "Open Settings → Accounts" action, so it is separate from `notice`. Dismissible, never persisted.
+   */
   agentAuthError: AgentAuthNotice | null;
   /**
    * Provider rate-limit windows harvested from the chat streams'
@@ -1275,7 +1287,9 @@ export interface AppState {
   // connection management
   initConnections: (setup: ConnectionSetup) => Promise<void>;
   selectConnection: (id: string) => Promise<void>;
-  addRemote: (input: { name: string; baseUrl: string }) => Promise<string>;
+  /** Add a server and answer its id, or null (with a notice) when the list could not be saved. */
+  addRemote: (input: { name: string; baseUrl: string }) => Promise<string | null>;
+  /** Remove a server (going home when it is the active one); it stays, with a notice, when the list could not be saved. */
   removeRemote: (id: string) => Promise<void>;
   loadRemotes: () => Promise<void>;
   /**
@@ -1446,8 +1460,6 @@ export interface AppState {
   openKnowledge: () => void;
   /** Show the Knowledge view like {@link openKnowledge}, with entry `entryId` selected in its side panel. */
   openKnowledgeEntry: (entryId: string) => void;
-  /** Show the Knowledge view like {@link openKnowledge}, with concept `conceptId` selected in its side panel. */
-  openKnowledgeConcept: (conceptId: string) => void;
   /** Leave the Knowledge view: the main area shows the current project (or landing view) again. */
   closeKnowledge: () => void;
   /**
@@ -1585,14 +1597,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lockedUntil: null,
   connections: [],
   activeConnectionId: null,
-  appConfig: {
-    useTitlebar: false,
-    runInBackground: false,
-    confirmCloseSession: true,
-    desktopNotifications: true,
-    usage: DEFAULT_USAGE_PREFS,
-    agents: DEFAULT_AGENT_PREFS
-  },
+  appConfig: DEFAULT_APP_CONFIG,
   settingsOpen: false,
   pendingCloseTabId: null,
   sidebarDrawerOpen: false,
@@ -1671,26 +1676,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     // untracked delay(); reset the locked-cycle counter so a fresh attempt
     // starts from a clean exponential fallback.
     stopReconnect();
+    const gen = reconnectGen;
     lockedCycles = 0;
     reconnectFailures = 0;
     set({ connectionStatus: "connecting", reconnectAttempt: 0, connectionError: null, lockedUntil: null });
 
     // The embedded daemon is spawned asynchronously: poll /health first.
     for (let attempt = 0; attempt < 60; attempt += 1) {
-      if (get().api !== initial) {
-        return;
-      }
       try {
-        noteServerHealth(checkHealth(await initial.health(connectTimeout())));
+        const health = await initial.health(connectTimeout());
+        // A late answer of a daemon the app has since left starts nothing.
+        if (gen !== reconnectGen) {
+          return;
+        }
+        noteServerHealth(checkHealth(health));
         break;
       } catch (error) {
+        if (gen !== reconnectGen) {
+          return;
+        }
         recordFailure(error);
         await delay(500);
+        if (gen !== reconnectGen) {
+          return;
+        }
         if (attempt === 59) {
           set({ connectionStatus: "error" });
           return;
         }
-        continue;
       }
     }
 
@@ -1700,6 +1713,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       // A network error during establish (after /health came back) is a
       // transient disconnect: hand off to the exponential-backoff reconnect.
       // 401/429 are handled inside establish() and never reach here.
+      if (gen !== reconnectGen) {
+        return;
+      }
       recordFailure(error);
       get().handleDisconnect();
     }
@@ -1757,8 +1773,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     // *before* the parallel fan-out. A bad/stale credential then yields a single
     // 401 (not five), and a locked-out client a single 429 — and we never enter
     // the reconnect loop on either. Only network errors fall through to retry.
+    let serverInfo: Awaited<ReturnType<ApiClient["info"]>>;
     try {
-      noteServerInfo(await active.info(connectTimeout()));
+      serverInfo = await active.info(connectTimeout());
     } catch (error) {
       // A newer flow preempted us while the pre-check was in flight: don't act on
       // this stale response (no creds-clear, no reschedule, no rethrow-to-retry).
@@ -1801,6 +1818,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (reconnectGenAtStart !== reconnectGen) {
       return;
     }
+    noteServerInfo(serverInfo);
     // Successful connect resets the consecutive-lockout counter.
     lockedCycles = 0;
     connectedAt = Date.now();
@@ -1866,6 +1884,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
       void current.health(connectTimeout()).catch((error: unknown) => {
+        if (get().api !== current) return;
         recordFailure(error);
         get().handleDisconnect();
       });
@@ -1882,12 +1901,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().loadProtectArchived(),
       get().loadSessions(),
       // Browser tabs are optional (older daemons return 404) — tolerate absence.
-      active.listBrowsers().then((browsers) => set({ browsers })).catch(() => set({ browsers: [] })),
+      loadBrowsers(get, set, active, []),
       // Desktops too (older daemons 404): tolerated the same way.
       active
         .listDesktops()
-        .then((desktops) => set({ desktops: parseDesktopList(desktops) }))
-        .catch(() => set({ desktops: [] })),
+        .then(parseDesktopList, () => [])
+        .then((desktops) => {
+          if (get().api === active) set({ desktops });
+        }),
       get().loadDesktopHost(),
       get().loadRegistry(),
       get().loadUsage(),
@@ -1896,14 +1917,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       // panel shows the value of the daemon that will actually launch the session
       // — including after a connection switch or a daemon restart.
       get().loadAgentPrefs(),
-      // Reload git accounts on every (re)connect too — otherwise a daemon
-      // restart leaves `accounts` stale (it was only filled by the one-time
-      // initConnections path), so the workspace/project pickers go empty until
-      // Settings → GitHub refills it. (project-repo-linking bug fix.)
+      // Git accounts: reloaded per connect, a restarted daemon has its own.
       get().loadAccounts(),
-      // App config + remotes moved here from initConnections' unauthenticated
-      // path (each pre-auth 401 burst counted against the login throttle);
-      // both are fail-soft and cheap, so per-connect is fine.
+      // Only after the pre-check: each unauthenticated 401 counts against the login throttle.
       get().loadAppConfig(),
       get().loadRemotes(),
       // Built-in plugins gate tools (the whiteboard) outside Settings too. Fail-soft:
@@ -2006,10 +2022,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         set({ connectionStatus: "connecting", reconnectAttempt: attempt, connectionError: null });
         try {
-          noteServerHealth(checkHealth(await current.health(connectTimeout())));
+          const health = await current.health(connectTimeout());
           if (gen !== reconnectGen) {
             return;
           }
+          noteServerHealth(checkHealth(health));
           // Daemon is back: rebuild the client so terminals + event streams
           // re-subscribe to the (intact) sessions, then re-establish. establish()
           // runs its own auth pre-check — a 401 re-prompts and a 429 reschedules
@@ -2080,6 +2097,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         get().handleDisconnect();
       } else {
         void api.health(connectTimeout()).catch((error: unknown) => {
+          if (get().api !== api) return;
           recordFailure(error);
           get().handleDisconnect();
         });
@@ -2105,26 +2123,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       connections: [nextSetup.localConnection],
       activeConnectionId: nextSetup.localConnection.id,
       preferredProfileByAgent: loadPreferredProfiles(nextSetup.localConnection.id),
-      appConfig: {
-        useTitlebar: nextSetup.defaultUseTitlebar,
-        runInBackground: false,
-        confirmCloseSession: true,
-        desktopNotifications: true,
-        usage: DEFAULT_USAGE_PREFS,
-        agents: DEFAULT_AGENT_PREFS
-      },
+      appConfig: { ...DEFAULT_APP_CONFIG, useTitlebar: nextSetup.defaultUseTitlebar },
       api: homeApi
     });
     await get().connect();
-    // App config + remote servers are shared (persisted on the home daemon) —
-    // but only fetch them once actually authenticated. Before sign-in these
-    // requests 401 and every 401 burst feeds the daemon's per-IP login
-    // throttle: enough unauthenticated page loads (e.g. the deploy smoke
-    // test's fixture sweep) lock the IP out for 15 minutes. The connect
-    // fan-out re-runs these loads after a successful sign-in.
-    if (get().connectionStatus === "connected") {
-      await Promise.all([get().loadAppConfig(), get().loadRemotes(), get().loadAccounts()]);
-    }
   },
 
   loadAppConfig: async () => {
@@ -2167,6 +2169,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const config = await api.getAppConfig();
+      if (get().api !== api) return;
       set((state) => ({
         appConfig: {
           ...state.appConfig,
@@ -2180,16 +2183,25 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   updateAgentPrefs: async (next) => {
     const api = get().api;
-    const previous = get().appConfig.agents;
+    const edit = {};
+    agentPrefsEdit = { newest: edit, saved: agentPrefsEdit?.saved ?? get().appConfig.agents };
     set((state) => ({ appConfig: { ...state.appConfig, agents: next } }));
     try {
       // The PUT merges `{...current, ...body}` server-side, so sending just this
       // group leaves every other app.json field untouched.
       await api?.updateAppConfig({ agents: next });
-    } catch {
+    } catch (error) {
+      // Every save carries the whole group: a newer one holds this change too, and speaks for both.
+      if (agentPrefsEdit?.newest !== edit) return;
+      const { saved } = agentPrefsEdit;
+      agentPrefsEdit = null;
       // Don't leave the UI showing a value the daemon never accepted.
-      set((state) => ({ appConfig: { ...state.appConfig, agents: previous } }));
+      set((state) => ({ appConfig: { ...state.appConfig, agents: saved } }));
+      // The control that made the change says so.
+      throw error;
     }
+    if (agentPrefsEdit?.newest === edit) agentPrefsEdit = null;
+    else if (agentPrefsEdit) agentPrefsEdit.saved = next;
   },
 
   loadRemotes: async () => {
@@ -2198,8 +2210,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     try {
-      const remotes = (await client.listRemotes()).map(toUiConnection);
-      set({ connections: [setup.localConnection, ...remotes] });
+      const home = setup.localConnection;
+      // A list saved by an older build may name the home connection too.
+      const remotes = (await client.listRemotes()).filter((remote) => remote.id !== home.id).map(toUiConnection);
+      set({ connections: [home, ...remotes] });
     } catch (error) {
       // A refused sign-in asks for a new one; anything else keeps local only.
       get().credentialRefused(client, error);
@@ -2289,6 +2303,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       token = answer.token;
     } catch (error) {
       // A login route's 401 is a wrong password, never a dead session: no credential is dropped.
+      if (get().api !== api) return;
       set({ authError: signInError(error) });
       return;
     }
@@ -2360,6 +2375,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     resetKnowledge();
     resetDevices();
     stopSetupFollows();
+    conversationScans.clear();
+    agentPrefsEdit = null;
     projectsLoadSeq += 1;
     resetSecretRequests();
     resetToolApprovals();
@@ -2378,7 +2395,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       currentWorkspace: null,
       currentProject: null,
       workspaces: [],
+      workspacesLoading: false,
       projects: [],
+      projectsLoading: false,
       recentProjects: [],
       agentConversationsByProject: {},
       // Transient per-daemon notices reference the previous
@@ -2397,9 +2416,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       // next one. connect() reloads it from the newly selected daemon.
       protectArchived: false,
       protectArchivedLoaded: false,
-      // Workflow editor tabs name the previous daemon's workflows, whiteboard
+      // Workflow editor and to-do tabs name the previous daemon's records, whiteboard
       // tabs its files, and the Knowledge view its knowledge base.
       ...withoutDaemonTabs(get()),
+      todos: [],
       sessions: [],
       browsers: [],
       desktops: [],
@@ -2424,19 +2444,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       endpoint: input.baseUrl.trim().replace(/\/$/, ""),
       status: "disconnected"
     };
-    const connections = [...get().connections, connection];
-    set({ connections });
-    await persistRemotes(get, connections);
+    if (!(await persistRemotes(get, [...get().connections, connection]))) return null;
+    set((state) => ({ connections: [...state.connections, connection] }));
     return connection.id;
   },
 
   removeRemote: async (id) => {
+    if (!(await persistRemotes(get, get().connections.filter((c) => c.id !== id)))) return;
     // The chats this device saved from that daemon go with it.
     const removed = get().connections.find((c) => c.id === id);
     if (removed) void clearThreadCache(threadCacheScopeFor(removed));
-    const connections = get().connections.filter((c) => c.id !== id);
-    set({ connections });
-    await persistRemotes(get, connections);
+    set((state) => ({ connections: state.connections.filter((c) => c.id !== id) }));
     if (get().activeConnectionId === id && setup) {
       await get().selectConnection(setup.localConnection.id);
     }
@@ -2448,7 +2466,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     try {
-      set({ accounts: await api.listAccounts() });
+      const accounts = await api.listAccounts();
+      if (get().api === api) set({ accounts });
     } catch {
       /* keep current (e.g. transport without the endpoint) */
     }
@@ -2524,10 +2543,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api) {
       return;
     }
+    const server = get().activeConnectionId;
     set({ workspacesLoading: true });
     try {
-      set({ workspaces: await api.listWorkspaces() });
+      const workspaces = await api.listWorkspaces();
+      if (get().api === api) set({ workspaces });
     } catch (error) {
+      // The credential of a daemon the app has since left is not this one's.
+      if (get().api !== api) return;
       // A wrong/stale token surfaces here — clear it and re-prompt. (Normally the
       // establish() pre-check catches this first; this is the defensive fallback
       // for a credential revoked mid-fan-out.)
@@ -2538,7 +2561,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         console.error("[orquester] failed to load workspaces", error);
       }
     } finally {
-      set({ workspacesLoading: false });
+      if (get().activeConnectionId === server) set({ workspacesLoading: false });
     }
   },
 
@@ -2650,11 +2673,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!shellId) {
         throw new Error("no shell is available on the server");
       }
-      // The command is TYPED, not executed: the user watches the scaffolder and
-      // answers its prompts. The daemon does the typing (`initialCommand`) right
-      // after the spawn — that removes the old client-side race entirely (a
-      // fixed sleep guessing when the shell has drawn its prompt, then an input
-      // frame the WS channel could drop on a reconnect).
+      // Typed, not executed: the user watches it and answers its prompts. The daemon types it
+      // (`initialCommand`) right after the spawn.
       // A typed clone: follow the project's git status from BEFORE the
       // command runs, so the daemon's watcher takes its baseline on the empty
       // folder and even a clone that finishes at once is announced as a
@@ -2769,6 +2789,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const config = await api.getDaemonConfig();
+      if (get().api !== api) return;
       // An older daemon simply omits the field — that (and only that) is the
       // documented default-off case.
       set({
@@ -2776,6 +2797,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         protectArchivedLoaded: true
       });
     } catch {
+      if (get().api !== api) return;
       // The request itself failed (throttle, 5xx, network blip). Leave the
       // value at the daemon default (off) so it can never drift ahead of
       // daemon.json — the Settings switch renders this value — but keep
@@ -2790,7 +2812,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api) {
       return;
     }
+    const server = get().activeConnectionId;
     const config = await api.setProtectArchived(enabled);
+    if (get().activeConnectionId !== server) return;
     set({
       protectArchived: config.protectArchivedData ?? enabled,
       protectArchivedLoaded: true
@@ -2804,17 +2828,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const alreadyOpen = get().currentProject?.path === project.path;
     set((state) => {
       const active = state.activeTabByProject[project.path];
-      const fallback = firstTabId(
-        state.sessions,
-        state.browsers,
-        state.desktops,
-        state.fileTabsByProject,
-        state.gitTabsByProject,
-        state.todoTabsByContext,
-        state.workflowTabsByProject,
-        state.whiteboardTabsByProject,
-        project.path
-      );
+      const fallback = firstTabId(state, project.path);
       return {
         currentProject: project,
         // Opening a project reveals the main view — close the mobile drawer,
@@ -2971,6 +2985,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const fetchStartSeq = activityEventSeq;
     try {
       const sessions = await api.listSessions();
+      if (get().api !== api) return;
       // REBUILD the activity map solely from the snapshots the daemon ships on
       // running sessions (dots correct on first paint / reload). Never copy the
       // old map wholesale: a session that exited while we were disconnected
@@ -3001,7 +3016,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     try {
-      set({ registry: await api.listRegistry() });
+      const registry = await api.listRegistry();
+      if (get().api === api) set({ registry });
     } catch {
       /* keep current */
     }
@@ -3046,7 +3062,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     try {
-      set({ agentAccounts: await api.getAgentAccounts() });
+      const agentAccounts = await api.getAgentAccounts();
+      if (get().api === api) set({ agentAccounts });
     } catch {
       /* keep current */
     }
@@ -3059,6 +3076,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const status = await api.getDeviceLink(agent);
+      if (get().api !== api) return;
       set((state) => ({ deviceLinks: { ...state.deviceLinks, [agent]: status } }));
     } catch {
       /* keep current */
@@ -3071,23 +3089,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     try {
-      set({ claudeOAuthLink: await api.getClaudeOAuthLink() });
+      const claudeOAuthLink = await api.getClaudeOAuthLink();
+      if (get().api === api) set({ claudeOAuthLink });
     } catch {
       /* keep current */
     }
   },
 
+  // Status (installing/installed/error) arrives via the "registry" event bus; a request the
+  // daemon refused starts nothing there, so it is told here.
   installAgent: async (id) => {
-    // Status (installing/installed/error) arrives via the "registry" event bus.
-    await get().api?.installRegistryEntry(id).catch(() => undefined);
+    await get().api?.installRegistryEntry(id).catch((error: unknown) =>
+      get().setNotice({ title: "Agents", message: `Could not start the install: ${errorText(error)}` })
+    );
   },
 
   updateAgent: async (id) => {
-    await get().api?.updateRegistryEntry(id).catch(() => undefined);
+    await get().api?.updateRegistryEntry(id).catch((error: unknown) =>
+      get().setNotice({ title: "Agents", message: `Could not start the update: ${errorText(error)}` })
+    );
   },
 
   openTab: async (request) => {
-    const { kind, refId, title, accountId, resumeConversationId, initialCommand } = request;
+    const { kind, refId, title, accountId, initialCommand } = request;
     // A new chat and a resumed conversation launch with the
     // agent's remembered profile (none = Global) unless the caller named one.
     const profileId = kind === "agent-chat" ? (request.chat?.profileId ?? get().preferredProfileByAgent[refId]) : undefined;
@@ -3119,6 +3143,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (opening) {
       set({ openingChat: opening });
     }
+    const server = get().activeConnectionId;
     try {
       let session: SessionSummary;
       try {
@@ -3129,7 +3154,6 @@ export const useAppStore = create<AppState>((set, get) => ({
           projectPath: project?.path ?? "",
           cwd: project?.path,
           accountId,
-          resumeConversationId,
           initialCommand,
           chat,
           ...(profileId !== undefined ? { profileId } : {}),
@@ -3137,6 +3161,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           ...(request.boxId !== undefined ? { boxId: request.boxId } : {})
         });
       } catch (error) {
+        if (get().activeConnectionId !== server) throw error;
         // A refused RESUME is the one create failure with a useful recovery ("open
         // a fresh one instead"), and the daemon guarantees no session was created,
         // so it becomes a toast rather than an unhandled rejection in the
@@ -3213,6 +3238,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         throw error;
       }
+      // Its tab belongs to the server it was opened on.
+      if (get().activeConnectionId !== server) return session;
       set((state) => ({
         sessions: upsertSession(state.sessions, session),
         activeTabByProject: project
@@ -3251,6 +3278,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
           `fork-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
       );
+    const server = get().activeConnectionId;
     let result: ForkSessionResponse;
     try {
       result = await api.forkSession(sessionId, { ...request, commandId });
@@ -3259,6 +3287,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       throw error;
     }
     forkRetryKeys.settle(retryKey, commandId, null);
+    if (get().activeConnectionId !== server) return result;
     const session = result.session;
     set((state) => ({
       sessions: upsertSession(state.sessions, session),
@@ -3468,9 +3497,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (error) {
       get().setNotice({
         title: "Whiteboard",
-        message: `Could not create a whiteboard: ${
-          error instanceof ApiError ? (error.serverMessage ?? error.message) : error instanceof Error ? error.message : String(error)
-        }`
+        message: `Could not create a whiteboard: ${errorText(error)}`
       });
     }
   },
@@ -3478,8 +3505,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   openKnowledge: () => set((state) => showKnowledge(state, null)),
 
   openKnowledgeEntry: (entryId) => set((state) => showKnowledge(state, { kind: "entry", id: entryId })),
-
-  openKnowledgeConcept: (conceptId) => set((state) => showKnowledge(state, { kind: "concept", id: conceptId })),
 
   closeKnowledge: () =>
     set((state) => (state.knowledgeView.open ? revealProject(state) : state)),
@@ -3554,8 +3579,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     // it (the desktop unix socket) would create a dead blank tab. Refuse rather
     // than open one with no way to render.
     if (!api.browserChannel()) return;
+    const server = get().activeConnectionId;
     try {
       const browser = await api.createBrowser({ projectPath: currentProject.path, url });
+      if (get().activeConnectionId !== server) return;
       set((state) => ({
         ...leaveServerViews(state),
         browsers: upsertBrowser(state.browsers, browser),
@@ -3594,9 +3621,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (get().api === api) set({ desktopHost: host, desktopHostInstall: { installing: false, error: null } });
     } catch (error) {
       if (get().api !== api) return;
-      const message =
-        error instanceof ApiError ? (error.serverMessage ?? error.message) : error instanceof Error ? error.message : String(error);
-      set({ desktopHostInstall: { installing: false, error: message } });
+      set({ desktopHostInstall: { installing: false, error: errorText(error) } });
       // The install may have got part of the way: show what is still missing.
       void get().loadDesktopHost();
     }
@@ -3628,7 +3653,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   createDesktopWithApp: async (request) => {
     const api = get().api;
     if (!api) throw new Error("Not connected");
+    const server = get().activeConnectionId;
     const desktop = await api.createDesktop(request);
+    if (get().activeConnectionId !== server) return desktop;
     set((state) => ({
       ...leaveServerViews(state),
       desktops: upsertDesktopIn(state.desktops, desktop),
@@ -3667,9 +3694,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!(error instanceof ApiError && error.status === 404)) {
           get().setNotice({
             title: "Desktop",
-            message: `Could not stop the desktop: ${
-              error instanceof ApiError ? (error.serverMessage ?? error.message) : String(error)
-            }`
+            message: `Could not stop the desktop: ${errorText(error)}`
           });
           return;
         }
@@ -3702,10 +3727,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return next;
     });
-    if (isSession) {
-      await api?.closeSession(id).catch(() => undefined);
-    } else if (isBrowser) {
-      await api?.closeBrowser(id).catch(() => undefined);
+    if (!api || (!isSession && !isBrowser)) return;
+    const server = get().activeConnectionId;
+    try {
+      await (isSession ? api.closeSession(id) : api.closeBrowser(id));
+    } catch (error) {
+      if (errorStatus(error) === 404 || get().activeConnectionId !== server) return;
+      // It may still be running: say so, and show it again if the daemon still has it.
+      get().setNotice({
+        title: isSession ? "Session" : "Browser",
+        message: `Could not close the ${isSession ? "session" : "browser"}: ${errorText(error)}`
+      });
+      await (isSession ? get().loadSessions() : loadBrowsers(get, set, api));
     }
   },
 
@@ -3944,9 +3977,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessions: state.sessions.map((s) => (s.id === id ? { ...s, title: trimmed } : s))
       }));
     }
+    const server = get().activeConnectionId;
     try {
       const updated = await get().api?.renameSession(id, trimmed, opts);
-      if (updated) {
+      if (updated && get().activeConnectionId === server) {
         set((state) => ({ sessions: upsertSession(state.sessions, updated) }));
       }
     } catch {
@@ -3980,6 +4014,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const fetched = await api.listTodos(scope, refKey);
+      if (get().api !== api) return;
       // Replace any cached records for this (scope, refKey); keep all others.
       set((state) => ({
         todos: [...state.todos.filter((t) => !(t.scope === scope && t.refKey === refKey)), ...fetched]
@@ -3994,7 +4029,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api) {
       return;
     }
+    const server = get().activeConnectionId;
     const rec = await api.createTodo({ scope, refKey, name });
+    if (get().activeConnectionId !== server) return;
     set((state) => ({ todos: upsertTodo(state.todos, rec) }));
     get().openTodo(rec);
   },
@@ -4040,7 +4077,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Optimistic: update the cached record's name + any open tab's title.
     set((state) => ({
       todos: state.todos.map((t) => (t.id === id ? { ...t, name: trimmed || "Untitled" } : t)),
-      todoTabsByContext: renameTodoTabs(state.todoTabsByContext, id, trimmed || "Untitled")
+      todoTabsByContext: retitleTabs(state.todoTabsByContext, (t) => t.todoId === id, trimmed || "Untitled")
     }));
     try {
       await api.updateTodo(id, { name });
@@ -4130,7 +4167,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Coarse by design: the payload names at most the adapter, and the
       // client re-reads `GET /api/agent/providers`. The snapshot cache is
       // process-wide, so one re-read serves every open chat tab.
-      notifyProvidersChanged(event.payload as { adapterId?: AgentAdapterId } | undefined);
+      notifyProvidersChanged();
       return;
     }
     if (event.channel === "todos") {
@@ -4205,7 +4242,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       // not enough — it stays set while the tab is in Editor mode.
       observeWorkflowRunEvent(event);
       if (effect?.kind === "upserted") {
-        set((state) => renameWorkflowTabs(state, effect.workflow.id, effect.workflow.name));
+        const { id, name } = effect.workflow;
+        set((state) => ({ workflowTabsByProject: retitleTabs(state.workflowTabsByProject, (t) => t.workflowId === id, name) }));
       } else if (effect?.kind === "deleted") {
         set((state) => closeWorkflowTabs(state, effect.id));
       }
@@ -4526,46 +4564,26 @@ setProviderSideEffects({
  * then file, then git, then to-do, then workflow, then whiteboard —
  * `useProjectTabs`' order).
  */
-function firstTabId(
-  sessions: SessionSummary[],
-  browsers: BrowserSummary[],
-  desktops: DesktopSummary[],
-  fileTabs: Record<string, FileTab[]>,
-  gitTabs: Record<string, GitTab[]>,
-  todoTabs: Record<string, TodoTab[]>,
-  workflowTabs: Record<string, WorkflowTab[]>,
-  whiteboardTabs: Record<string, WhiteboardTab[]>,
-  path: string
-): string | null {
+function firstTabId(state: AppState, path: string): string | null {
   return (
-    sessions.find((s) => s.projectPath === path)?.id ??
-    browsers.find((b) => b.projectPath === path)?.id ??
-    desktops.find((d) => d.projectPath === path)?.id ??
-    fileTabs[path]?.[0]?.id ??
-    gitTabs[path]?.[0]?.id ??
-    todoTabs[path]?.[0]?.id ??
-    workflowTabs[path]?.[0]?.id ??
-    whiteboardTabs[path]?.[0]?.id ??
+    state.sessions.find((s) => s.projectPath === path)?.id ??
+    state.browsers.find((b) => b.projectPath === path)?.id ??
+    state.desktops.find((d) => d.projectPath === path)?.id ??
+    state.fileTabsByProject[path]?.[0]?.id ??
+    state.gitTabsByProject[path]?.[0]?.id ??
+    state.todoTabsByContext[path]?.[0]?.id ??
+    state.workflowTabsByProject[path]?.[0]?.id ??
+    state.whiteboardTabsByProject[path]?.[0]?.id ??
     null
   );
 }
 
-function reassignActive(
-  activeTabByProject: Record<string, string | null>,
-  removedId: string,
-  sessions: SessionSummary[],
-  browsers: BrowserSummary[],
-  desktops: DesktopSummary[],
-  fileTabs: Record<string, FileTab[]>,
-  gitTabs: Record<string, GitTab[]>,
-  todoTabs: Record<string, TodoTab[]>,
-  workflowTabs: Record<string, WorkflowTab[]>,
-  whiteboardTabs: Record<string, WhiteboardTab[]>
-): Record<string, string | null> {
-  const next = { ...activeTabByProject };
+/** The active tabs with `removedId` replaced by the first tab left; `state` already lacks the removed tab. */
+function reassignActive(state: AppState, removedId: string): Record<string, string | null> {
+  const next = { ...state.activeTabByProject };
   for (const [path, activeId] of Object.entries(next)) {
     if (activeId === removedId) {
-      next[path] = firstTabId(sessions, browsers, desktops, fileTabs, gitTabs, todoTabs, workflowTabs, whiteboardTabs, path);
+      next[path] = firstTabId(state, path);
     }
   }
   return next;
@@ -4576,18 +4594,7 @@ function removeSession(state: AppState, id: string): Partial<AppState> {
   return {
     sessions,
     activityById: dropActivity(state.activityById, id),
-    activeTabByProject: reassignActive(
-      state.activeTabByProject,
-      id,
-      sessions,
-      state.browsers,
-      state.desktops,
-      state.fileTabsByProject,
-      state.gitTabsByProject,
-      state.todoTabsByContext,
-      state.workflowTabsByProject,
-      state.whiteboardTabsByProject
-    )
+    activeTabByProject: reassignActive({ ...state, sessions }, id)
   };
 }
 
@@ -4596,18 +4603,7 @@ function removeBrowser(state: AppState, id: string): Partial<AppState> {
   const browsers = state.browsers.filter((b) => b.id !== id);
   return {
     browsers,
-    activeTabByProject: reassignActive(
-      state.activeTabByProject,
-      id,
-      state.sessions,
-      browsers,
-      state.desktops,
-      state.fileTabsByProject,
-      state.gitTabsByProject,
-      state.todoTabsByContext,
-      state.workflowTabsByProject,
-      state.whiteboardTabsByProject
-    )
+    activeTabByProject: reassignActive({ ...state, browsers }, id)
   };
 }
 
@@ -4621,83 +4617,51 @@ function removeDesktopState(state: AppState, id: string): Partial<AppState> {
     desktops,
     pendingCloseTabId: state.pendingCloseTabId === id ? null : state.pendingCloseTabId,
     launchDialog: state.launchDialog?.targetDesktopId === id ? { ...state.launchDialog, targetDesktopId: null } : state.launchDialog,
-    activeTabByProject: reassignActive(
-      state.activeTabByProject,
-      id,
-      state.sessions,
-      state.browsers,
-      desktops,
-      state.fileTabsByProject,
-      state.gitTabsByProject,
-      state.todoTabsByContext,
-      state.workflowTabsByProject,
-      state.whiteboardTabsByProject
-    )
+    activeTabByProject: reassignActive({ ...state, desktops }, id)
   };
 }
 
 /** Drop a client-local (non-session) tab — file browser, git, to-do, workflow OR whiteboard — by id. */
 function removeLocalTab(state: AppState, id: string): Partial<AppState> {
-  const fileTabsByProject: Record<string, FileTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.fileTabsByProject)) {
-    fileTabsByProject[path] = tabs.filter((t) => t.id !== id);
-  }
-  const gitTabsByProject: Record<string, GitTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.gitTabsByProject)) {
-    gitTabsByProject[path] = tabs.filter((t) => t.id !== id);
-  }
-  const todoTabsByContext: Record<string, TodoTab[]> = {};
-  for (const [key, tabs] of Object.entries(state.todoTabsByContext)) {
-    todoTabsByContext[key] = tabs.filter((t) => t.id !== id);
-  }
-  const workflowTabsByProject: Record<string, WorkflowTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.workflowTabsByProject)) {
-    workflowTabsByProject[path] = tabs.filter((t) => t.id !== id);
-  }
-  const whiteboardTabsByProject: Record<string, WhiteboardTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.whiteboardTabsByProject)) {
-    whiteboardTabsByProject[path] = tabs.filter((t) => t.id !== id);
-  }
-  return {
-    fileTabsByProject,
-    gitTabsByProject,
-    todoTabsByContext,
-    workflowTabsByProject,
-    whiteboardTabsByProject,
-    activeTabByProject: reassignActive(
-      state.activeTabByProject,
-      id,
-      state.sessions,
-      state.browsers,
-      state.desktops,
-      fileTabsByProject,
-      gitTabsByProject,
-      todoTabsByContext,
-      workflowTabsByProject,
-      whiteboardTabsByProject
-    )
+  const tabs = {
+    fileTabsByProject: withoutTab(state.fileTabsByProject, id),
+    gitTabsByProject: withoutTab(state.gitTabsByProject, id),
+    todoTabsByContext: withoutTab(state.todoTabsByContext, id),
+    workflowTabsByProject: withoutTab(state.workflowTabsByProject, id),
+    whiteboardTabsByProject: withoutTab(state.whiteboardTabsByProject, id)
   };
+  return { ...tabs, activeTabByProject: reassignActive({ ...state, ...tabs }, id) };
+}
+
+function withoutTab<T extends { id: string }>(map: Record<string, T[]>, id: string): Record<string, T[]> {
+  return Object.fromEntries(Object.entries(map).map(([key, tabs]) => [key, tabs.filter((t) => t.id !== id)]));
 }
 
 /**
- * Drop the previous daemon's workflow editor and whiteboard tabs on a
+ * Drop the previous daemon's workflow editor, whiteboard and to-do tabs on a
  * connection switch, and any active-tab pointer at one. The Knowledge view
  * closes and forgets its focus too: it named the previous daemon's entries.
  */
 function withoutDaemonTabs(
-  state: Pick<AppState, "workflowTabsByProject" | "whiteboardTabsByProject" | "activeTabByProject">
+  state: Pick<AppState, "workflowTabsByProject" | "whiteboardTabsByProject" | "todoTabsByContext" | "activeTabByProject">
 ): Pick<
   AppState,
-  "workflowTabsByProject" | "whiteboardTabsByProject" | "activeTabByProject" | "knowledgeView" | "devicesFleetOpen" | "usageViewOpen"
+  | "workflowTabsByProject"
+  | "whiteboardTabsByProject"
+  | "todoTabsByContext"
+  | "activeTabByProject"
+  | "knowledgeView"
+  | "devicesFleetOpen"
+  | "usageViewOpen"
 > {
-  const ids = new Set<string>();
-  for (const tabs of Object.values(state.workflowTabsByProject)) for (const tab of tabs) ids.add(tab.id);
-  for (const tabs of Object.values(state.whiteboardTabsByProject)) for (const tab of tabs) ids.add(tab.id);
+  const tabs = [state.workflowTabsByProject, state.whiteboardTabsByProject, state.todoTabsByContext].flatMap((map) => Object.values(map).flat());
+  const ids = new Set(tabs.map((tab) => tab.id));
   const activeTabByProject: Record<string, string | null> = {};
   for (const [path, id] of Object.entries(state.activeTabByProject)) activeTabByProject[path] = id !== null && ids.has(id) ? null : id;
   return {
     workflowTabsByProject: {},
     whiteboardTabsByProject: {},
+    todoTabsByContext: {},
     activeTabByProject,
     knowledgeView: { open: false, focus: null },
     devicesFleetOpen: false,
@@ -4751,19 +4715,6 @@ function revealProject(state: AppState): Partial<AppState> {
   return { ...leaveServerViews(state), threadVisits };
 }
 
-/** Retitle every open editor tab of workflow `workflowId` (a `workflow.upserted` — a rename anywhere). */
-function renameWorkflowTabs(state: AppState, workflowId: string, title: string): Partial<AppState> {
-  let changed = false;
-  const next: Record<string, WorkflowTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.workflowTabsByProject)) {
-    const hit = tabs.some((t) => t.workflowId === workflowId && t.title !== title);
-    next[path] = hit ? tabs.map((t) => (t.workflowId === workflowId ? { ...t, title } : t)) : tabs;
-    if (hit) changed = true;
-  }
-  // Identity kept when nothing changed: most upserts are run progress, not renames.
-  return changed ? { workflowTabsByProject: next } : {};
-}
-
 /** Close every editor tab of a deleted workflow, reassigning the active tab where it was one. */
 function closeWorkflowTabs(state: AppState, workflowId: string): Partial<AppState> {
   let next: AppState = state;
@@ -4790,7 +4741,7 @@ function applyTodoUpsert(state: AppState, rec: TodoListRecord): Partial<AppState
   }
   return {
     todos: upsertTodo(state.todos, rec),
-    todoTabsByContext: renameTodoTabs(state.todoTabsByContext, rec.id, rec.name)
+    todoTabsByContext: retitleTabs(state.todoTabsByContext, (t) => t.todoId === rec.id, rec.name)
   };
 }
 
@@ -4816,6 +4767,10 @@ function removeTodoEverywhere(state: AppState, todoId: string): Partial<AppState
   return { ...removeLocalTab({ ...state, todos }, tabId), todos };
 }
 
+function omitMatching<T>(map: Record<string, T>, match: (key: string) => boolean): Record<string, T> {
+  return Object.fromEntries(Object.entries(map).filter(([key]) => !match(key)));
+}
+
 /**
  * Purge the client-local, path-keyed tab maps for project paths matching
  * `match` (used after a workspace/project is deleted — the daemon's
@@ -4825,61 +4780,16 @@ function clearProjectLocalState(
   state: AppState,
   match: (path: string) => boolean
 ): Partial<AppState> {
-  const fileTabsByProject: Record<string, FileTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.fileTabsByProject)) {
-    if (!match(path)) {
-      fileTabsByProject[path] = tabs;
-    }
-  }
-  const gitTabsByProject: Record<string, GitTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.gitTabsByProject)) {
-    if (!match(path)) {
-      gitTabsByProject[path] = tabs;
-    }
-  }
-  const activeTabByProject: Record<string, string | null> = {};
-  for (const [path, id] of Object.entries(state.activeTabByProject)) {
-    if (!match(path)) {
-      activeTabByProject[path] = id;
-    }
-  }
-  const viewModeByProject: Record<string, ViewMode> = {};
-  for (const [path, mode] of Object.entries(state.viewModeByProject)) {
-    if (!match(path)) {
-      viewModeByProject[path] = mode;
-    }
-  }
-  const paneSizesByProject: Record<string, PaneSizes> = {};
-  for (const [path, sizes] of Object.entries(state.paneSizesByProject)) {
-    if (!match(path)) {
-      paneSizesByProject[path] = sizes;
-    }
-  }
-  const gridTracksByProject: Record<string, GridTracks> = {};
-  for (const [path, tracks] of Object.entries(state.gridTracksByProject)) {
-    if (!match(path)) {
-      gridTracksByProject[path] = tracks;
-    }
-  }
-  const workflowTabsByProject: Record<string, WorkflowTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.workflowTabsByProject)) {
-    if (!match(path)) {
-      workflowTabsByProject[path] = tabs;
-    }
-  }
-  const whiteboardTabsByProject: Record<string, WhiteboardTab[]> = {};
-  for (const [path, tabs] of Object.entries(state.whiteboardTabsByProject)) {
-    if (!match(path)) {
-      whiteboardTabsByProject[path] = tabs;
-    }
-  }
+  const fileTabsByProject = omitMatching(state.fileTabsByProject, match);
+  const gitTabsByProject = omitMatching(state.gitTabsByProject, match);
+  const activeTabByProject = omitMatching(state.activeTabByProject, match);
+  const viewModeByProject = omitMatching(state.viewModeByProject, match);
+  const paneSizesByProject = omitMatching(state.paneSizesByProject, match);
+  const gridTracksByProject = omitMatching(state.gridTracksByProject, match);
+  const workflowTabsByProject = omitMatching(state.workflowTabsByProject, match);
+  const whiteboardTabsByProject = omitMatching(state.whiteboardTabsByProject, match);
   // To-do tabs are keyed by context key (project path here); drop matching keys.
-  const todoTabsByContext: Record<string, TodoTab[]> = {};
-  for (const [key, tabs] of Object.entries(state.todoTabsByContext)) {
-    if (!match(key)) {
-      todoTabsByContext[key] = tabs;
-    }
-  }
+  const todoTabsByContext = omitMatching(state.todoTabsByContext, match);
   // Drop cached records belonging to the removed scope(s) (project refKey = path).
   const todos = state.todos.filter((t) => !match(t.refKey));
   saveViewModes(viewModeByProject);

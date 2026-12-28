@@ -90,6 +90,9 @@ export const ServerSwitcher: React.FC = () => {
       return;
     }
     const id = await addRemote({ name, baseUrl: url });
+    if (id === null) {
+      return;
+    }
     setAdding(false);
     setName("");
     setUrl("");

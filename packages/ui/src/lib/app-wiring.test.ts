@@ -295,13 +295,10 @@ afterEach(async () => {
       assert.ok(second);
       assert.notEqual(second.nonce, first?.nonce, "the same citation clicked again asks again");
 
-      store().openKnowledgeConcept("tactic-alternatives");
-      assert.equal(store().knowledgeView.focus?.kind, "concept");
-      const concept = store().knowledgeView.focus;
       // Closing and opening again keeps what the view was showing (same request, same nonce).
       store().closeKnowledge();
       store().openKnowledge();
-      assert.deepEqual(store().knowledgeView.focus, concept);
+      assert.deepEqual(store().knowledgeView.focus, second);
     });
 
     it("going to the project, a tab or a tool leaves it, keeping its focus", () => {

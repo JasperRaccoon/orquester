@@ -1,0 +1,113 @@
+/**
+ * Switching servers: nothing the previous server still answers, and none of its to-do tabs,
+ * reaches the newly selected one.
+ */
+
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+
+import type { WorkspaceSummary } from "@orquester/api";
+
+import { ApiError, type ApiClient } from "../lib/api-client.ts";
+import type { UiConnection } from "../types";
+import { useAppStore } from "./app.ts";
+
+const connection = (id: string): UiConnection => ({ id, name: id, kind: "local", endpoint: "unix:/x", status: "disconnected" });
+const store = () => useAppStore.getState();
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+const connect = store().connect;
+
+/** The requests the previous server has not answered yet, by client method. */
+let pending: Map<string, { answer: (value: unknown) => void; fail: (error: unknown) => void }>;
+let api: ApiClient;
+
+beforeEach(async () => {
+  pending = new Map();
+  // Every request of the previous server's client waits for the test.
+  api = new Proxy({ connection: connection("previous") } as Record<string, unknown>, {
+    get: (target, method: string) =>
+      target[method] ??
+      (() => new Promise((answer, fail) => pending.set(method, { answer, fail })))
+  }) as unknown as ApiClient;
+  useAppStore.setState({ connect: async () => undefined, connectionStatus: "disconnected" });
+  await store().initConnections({
+    localConnection: connection("next"),
+    // The next server never answers either: only the switch itself changes the state.
+    localTransporter: { kind: "stub", request: () => new Promise(() => undefined) } as never,
+    defaultUseTitlebar: false
+  });
+  useAppStore.setState({
+    api,
+    activeConnectionId: "previous",
+    connections: [connection("next"), connection("previous")],
+    authPrompt: null,
+    todos: [],
+    todoTabsByContext: {},
+    activeTabByProject: {}
+  });
+});
+
+test("late answers of the previous server change nothing", async () => {
+  const loads = Promise.all([
+    store().loadWorkspaces(),
+    store().loadSessions(),
+    store().loadAccounts(),
+    store().loadRegistry(),
+    store().loadAgentAccounts(),
+    store().loadAgentPrefs(),
+    store().loadProtectArchived(),
+    store().loadTodos("workspace", "work")
+  ]);
+  await store().selectConnection("next");
+  const before = store();
+  pending.get("listWorkspaces")!.answer([{ name: "old", path: "/old" } as WorkspaceSummary]);
+  pending.get("listSessions")!.answer([{ id: "s-old" }]);
+  pending.get("listAccounts")!.answer([{ id: "a-old" }]);
+  pending.get("listRegistry")!.answer({ shells: [] });
+  pending.get("getAgentAccounts")!.answer({ agents: {} });
+  pending.get("getAppConfig")!.answer({ agents: { claudeTimeoutMinutes: 77 } });
+  pending.get("getDaemonConfig")!.answer({ protectArchivedData: true });
+  pending.get("listTodos")!.answer([{ id: "t-old", scope: "workspace", refKey: "work" }]);
+  await loads;
+  assert.deepEqual(store(), before);
+});
+
+test("a late refusal of the previous server asks for no sign-in", async () => {
+  const load = store().loadWorkspaces();
+  await store().selectConnection("next");
+  pending.get("listWorkspaces")!.fail(new ApiError(401, "GET", "/api/workspaces"));
+  await load;
+  assert.equal(store().authPrompt, null);
+  assert.notEqual(store().connectionStatus, "error");
+  assert.equal(store().workspacesLoading, false);
+});
+
+test("a connect the previous server answers late does not take the app back to it", async () => {
+  useAppStore.setState({ connect });
+  void store().connect();
+  void store().selectConnection("next");
+  pending.get("health")!.answer({ ok: true });
+  await settle();
+  assert.equal(pending.has("authInfo"), false);
+  assert.equal(store().api?.connection.id, "next");
+});
+
+test("a session created on the previous server gets no tab on the next one", async () => {
+  const opening = store().openTab({ kind: "shell", refId: "bash" });
+  await store().selectConnection("next");
+  pending.get("createSession")!.answer({ id: "s-old", projectPath: "/old" });
+  assert.equal((await opening)?.id, "s-old");
+  assert.deepEqual(store().sessions, []);
+});
+
+test("the previous server's to-do tabs and lists go with it", async () => {
+  useAppStore.setState({
+    todos: [{ id: "t1", scope: "workspace", refKey: "work", name: "List" }] as never,
+    todoTabsByContext: { work: [{ id: "tab-1", todoId: "t1", title: "List" }] },
+    activeTabByProject: { work: "tab-1" }
+  });
+  await store().selectConnection("next");
+  assert.deepEqual(store().todos, []);
+  assert.deepEqual(store().todoTabsByContext, {});
+  assert.equal(store().activeTabByProject.work, null);
+});

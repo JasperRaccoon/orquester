@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
 import type { AppConfigAdapter } from "../lib/app-config.ts";
+import type { ApiClient } from "../lib/api-client.ts";
 import { useAppStore } from "./app.ts";
 
 /** The saves on their way, oldest first. */
@@ -54,4 +55,21 @@ test("a failed save leaves a newer change to the same setting, which falls back 
   saves[2]!.fail();
   await assert.rejects(third);
   assert.equal(config().confirmCloseSession, true);
+});
+
+test("a failed agent-settings save leaves a newer one, which holds its change too", async () => {
+  const api = { updateAppConfig: () => adapter.save({} as never) } as unknown as ApiClient;
+  useAppStore.setState({ api });
+  const agents = () => config().agents;
+  const save = useAppStore.getState().updateAgentPrefs;
+  const before = agents();
+  const first = save({ ...agents(), claudeTimeoutMinutes: 45 });
+  const second = save({ ...agents(), autoResumeLimitedChats: false });
+  const both = agents();
+  saves[0]!.fail();
+  await first;
+  assert.equal(agents(), both);
+  saves[1]!.fail();
+  await assert.rejects(second);
+  assert.equal(agents(), before, "neither was taken");
 });

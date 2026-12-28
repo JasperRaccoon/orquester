@@ -241,3 +241,28 @@ describe("openTab — the agent's remembered Agent Profile", () => {
     assert.equal("profileId" in requests[0]!, false);
   });
 });
+
+describe("closeTab — a session", () => {
+  const closing = async (status: number) => {
+    const api = {
+      closeSession: async () => {
+        throw new ApiError(status, "DELETE", "/api/sessions/s1", undefined, { message: "tmux refused" });
+      },
+      listSessions: async () => [session("s1")]
+    };
+    useAppStore.setState({ api: api as unknown as ApiClient, sessions: [session("s1")] });
+    await store().closeTab("s1");
+  };
+
+  it("a failed close says why and shows the session again", async () => {
+    await closing(500);
+    assert.match(store().notice?.message ?? "", /tmux refused/);
+    assert.deepEqual(store().sessions.map((s) => s.id), ["s1"]);
+  });
+
+  it("a session already gone just closes", async () => {
+    await closing(404);
+    assert.equal(store().notice, null);
+    assert.deepEqual(store().sessions, []);
+  });
+});

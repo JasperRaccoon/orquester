@@ -342,4 +342,48 @@ describe("the remote list on a client whose home is the remote (web)", () => {
     assert.equal(storage.has(`orquester.session:${ENDPOINT}`), false);
     assert.deepEqual(store().authPrompt, { connectionId: CONNECTION.id });
   });
+
+  /** The web client on another server: `saved` gets each list its home daemon is sent, `status` is its answer. */
+  async function onAnotherServer(saved: unknown[], status = 200) {
+    useAppStore.setState({ connect: async () => undefined, connectionStatus: "disconnected" });
+    const httpClient = {
+      send: async (req: { url: string; method: string; headers?: Record<string, string>; body?: unknown }) => {
+        assert.equal(`${req.method} ${req.url}`, `PUT ${ENDPOINT}/api/config/remotes`);
+        assert.equal(req.headers?.Authorization, `Bearer ${TOKEN}`);
+        saved.push(JSON.parse(String(req.body)).map((remote: { id: string }) => remote.id));
+        return { status, ok: status === 200, headers: { "content-type": "application/json" }, text: async () => "[]" };
+      }
+    };
+    await store().initConnections({ localConnection: CONNECTION, httpClient: httpClient as never, defaultUseTitlebar: false });
+    storage.set(`orquester.session:${ENDPOINT}`, TOKEN);
+    const other = { ...CONNECTION, id: "other", endpoint: "https://other.example" };
+    useAppStore.setState({
+      api: { ...fakeApi(), connection: other } as unknown as ApiClient,
+      activeConnectionId: "other",
+      connections: [CONNECTION, other]
+    });
+  }
+
+  it("is saved from another server too, without the home itself", async () => {
+    const saved: unknown[] = [];
+    await onAnotherServer(saved);
+    const added = await store().addRemote({ name: "New", baseUrl: "https://new.example" });
+    await store().removeRemote("other");
+    assert.deepEqual(saved, [["other", added], [added]]);
+    assert.equal(store().activeConnectionId, CONNECTION.id);
+  });
+
+  it("stays as it was, with a notice, when it cannot be saved", async () => {
+    await onAnotherServer([], 500);
+    assert.equal(await store().addRemote({ name: "New", baseUrl: "https://new.example" }), null);
+    await store().removeRemote("other");
+    assert.deepEqual(store().connections.map((c) => c.id), [CONNECTION.id, "other"]);
+    assert.ok(store().notice);
+  });
+
+  it("names the home once when an older build saved it in the list", async () => {
+    await signedInHome(async () => [{ id: CONNECTION.id, name: "Remote", kind: "remote", baseUrl: ENDPOINT }, ...REMOTES]);
+    await store().loadRemotes();
+    assert.deepEqual(store().connections.map((c) => c.id), [CONNECTION.id, "other"]);
+  });
 });
