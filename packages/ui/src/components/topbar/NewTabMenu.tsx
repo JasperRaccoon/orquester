@@ -120,7 +120,7 @@ const DesktopHostGap: React.FC = () => {
           <code className="min-w-0 flex-1 break-all rounded bg-neutral-950 px-1.5 py-1 font-mono text-micro text-neutral-300">{hint}</code>
           <IconButton
             label={copied ? "Copied" : "Copy install command"}
-            onClick={() => void copyText(hint).then(() => setCopied(true))}
+            onClick={() => void copyText(hint).then(setCopied)}
           >
             <Copy size={13} />
           </IconButton>
