@@ -41,7 +41,6 @@ import {
   TOOL_APPROVAL_EVENT_TYPE,
   TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES,
   TOOL_APPROVAL_LIMIT,
-  TOOL_APPROVAL_REASON_MAX_CHARS,
   validateToolApprovalAnswer,
   type AgentChatToolApprovalEventPayload,
   type ApprovalFamily,
@@ -88,9 +87,7 @@ export interface ToolApprovalOpenInput {
 export class ToolApprovalAnswerRefusal extends Error {
   constructor(
     readonly code: ToolApprovalErrorCode,
-    message: string,
-    /** The HTTP status (default: 409 for `APPROVAL_NOT_PENDING`, 503 for `AGENT_TOOLS_UNAVAILABLE`, else 400). */
-    readonly status?: number
+    message: string
   ) {
     super(message);
     this.name = "ToolApprovalAnswerRefusal";
@@ -119,8 +116,6 @@ export interface ToolApprovalHooks {
    * (a grant planned). Returns the grant the answer created, if any.
    */
   commitApproval?(answer: ToolApprovalAnswer): { grantId?: string; grantScope?: "chat" | "project" };
-  /** A denial's side effects, if any. */
-  onDenied?(answer: ToolApprovalAnswer): void;
 }
 
 /** The registry's timer source: injected so tests drive the deadline without sleeping. */
@@ -165,7 +160,7 @@ interface Pending {
   readonly hooks: ToolApprovalHooks;
   /** An answer is being prepared: a second answer is 409, the deadline and signal still win. */
   answering: boolean;
-  settle(outcome: ApprovalOutcome, logExtra?: string): boolean;
+  settle(outcome: ApprovalOutcome, logExtra?: string): void;
 }
 
 /** How long a closed card's id is remembered so a late answer reads 409, not 404. */
@@ -257,7 +252,6 @@ export class ToolApprovalRegistry {
       ...full,
       kind: full.kind,
       family: full.family,
-      ...(full.reason !== undefined ? { reason: full.reason.slice(0, TOOL_APPROVAL_REASON_MAX_CHARS) } : {}),
       sections,
       fullPreview
     };
@@ -275,7 +269,7 @@ export class ToolApprovalRegistry {
         hooks,
         answering: false,
         settle: (outcome, logExtra) => {
-          if (settled) return false;
+          if (settled) return;
           settled = true;
           this.clock.clearTimer(timer);
           signal.removeEventListener("abort", onAbort);
@@ -288,7 +282,6 @@ export class ToolApprovalRegistry {
           // The secrets (on an approval) leave here, once, into the call that waits.
           resolve(outcome);
           if (outcome.outcome === "approved") this.watchDelivery(summary, approvalId, hooks.delivered);
-          return true;
         }
       };
       this.pending.set(approvalId, entry);
@@ -322,11 +315,6 @@ export class ToolApprovalRegistry {
     return this.list(threadId).map((summary) => ({ approvalId: summary.approvalId, title: summary.title }));
   }
 
-  /** Whether a card is still pending. */
-  isPending(approvalId: string): boolean {
-    return this.pending.has(approvalId);
-  }
-
   /**
    * Answer one card: validated against the card (`grant ∈ grantOptions`, every secret field, the
    * reason sanitised). 404 when the card is unknown (never existed, or dropped by a restart); 409
@@ -349,14 +337,7 @@ export class ToolApprovalRegistry {
     if (!check.ok) return { ok: false, status: 400, code: "INVALID_ARGUMENT", message: check.message };
     const answer = check.answer;
     if (answer.decision === "deny") {
-      if (!entry.settle({ outcome: "denied", approvalId, ...(answer.reason ? { reason: answer.reason } : {}) })) {
-        return notPending();
-      }
-      try {
-        entry.hooks.onDenied?.(answer);
-      } catch (error) {
-        this.opts.logger?.error?.("tool-approvals: a denial's follow-up failed", errorName(error));
-      }
+      entry.settle({ outcome: "denied", approvalId, ...(answer.reason ? { reason: answer.reason } : {}) });
       return { ok: true, response: { ok: true, outcome: "denied" } };
     }
     entry.answering = true;
@@ -365,7 +346,7 @@ export class ToolApprovalRegistry {
     } catch (error) {
       entry.answering = false;
       if (error instanceof ToolApprovalAnswerRefusal) {
-        const status = error.status ?? (error.code === "APPROVAL_NOT_PENDING" ? 409 : error.code === "AGENT_TOOLS_UNAVAILABLE" ? 503 : 400);
+        const status = error.code === "APPROVAL_NOT_PENDING" ? 409 : error.code === "AGENT_TOOLS_UNAVAILABLE" ? 503 : 400;
         return { ok: false, status, code: error.code, message: error.message };
       }
       if (isUnavailable(error)) return { ok: false, status: 503, code: "AGENT_TOOLS_UNAVAILABLE", message: READ_ONLY_MESSAGE };

@@ -130,7 +130,6 @@ impl ApprovalPortDeps {
             delivered: card.delivered.clone(),
             prepare_approval: Some(prepare_approval),
             commit_approval: Some(commit_approval),
-            on_denied: None,
         };
         let outcome = self.registry.open(input, signal, hooks);
         let deps = self.clone();
@@ -177,7 +176,7 @@ impl ApprovalPortDeps {
             return Err(ToolApprovalAnswerRefusal::new(ToolApprovalErrorCode::InvalidArgument, message).into());
         }
         if self.tools.is_read_only() {
-            return Err(ToolApprovalAnswerRefusal::with_status(ToolApprovalErrorCode::AgentToolsUnavailable, READ_ONLY_GRANT, 503).into());
+            return Err(ToolApprovalAnswerRefusal::new(ToolApprovalErrorCode::AgentToolsUnavailable, READ_ONLY_GRANT).into());
         }
         Ok(())
     }

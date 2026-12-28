@@ -68,7 +68,7 @@ function card(over: Partial<ToolApprovalOpenInput> = {}): ToolApprovalOpenInput 
   };
 }
 
-function harness(opts: { journalFile?: string; timeoutMs?: number } = {}) {
+function harness(opts: { journalFile?: string } = {}) {
   const clock = new FakeClock();
   const events: AgentChatToolApprovalEventPayload[] = [];
   const logs: string[] = [];
@@ -80,8 +80,7 @@ function harness(opts: { journalFile?: string; timeoutMs?: number } = {}) {
     log: (line) => logs.push(line),
     clock,
     newId: () => `a${++n}`,
-    ...(opts.journalFile ? { journalFile: opts.journalFile } : {}),
-    ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {})
+    ...(opts.journalFile ? { journalFile: opts.journalFile } : {})
   });
   return { registry, clock, events, logs, changes };
 }
@@ -419,7 +418,7 @@ test("remember: a card that offers it shows it and hands the choice to the waiti
   const plain = h.registry.open(card(), new AbortController().signal);
   const refused = await h.registry.answer("t1", "a2", { decision: "approve", remember: true });
   assert.equal(refused.ok, false);
-  assert.ok(h.registry.isPending("a2"));
+  assert.deepEqual(h.registry.list("t1").map((c) => c.approvalId), ["a2"]);
   await h.registry.answer("t1", "a2", { decision: "approve" });
   assert.deepEqual(await plain, { outcome: "approved", approvalId: "a2" });
 });

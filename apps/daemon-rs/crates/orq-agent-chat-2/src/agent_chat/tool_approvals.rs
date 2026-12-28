@@ -27,7 +27,7 @@ use orq_api_5::api_pkg::{
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::CallerPrincipal;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ADMIN_APPROVAL_TIMEOUT_MS, AgentChatToolApprovalEventPayload, ApprovalPreviewSummary, MAX_PENDING_TOOL_APPROVALS_PER_THREAD,
-    TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES, TOOL_APPROVAL_LIMIT, TOOL_APPROVAL_REASON_MAX_CHARS, ToolApprovalAnswer,
+    TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES, TOOL_APPROVAL_LIMIT, ToolApprovalAnswer,
     ToolApprovalAnswerOutcome, ToolApprovalAnswerResponse, ToolApprovalClosed, ToolApprovalDecision, ToolApprovalDetailResponse,
     ToolApprovalErrorCode, ToolApprovalListResponse, ToolApprovalOutcome, ToolApprovalSummary, agent_chat_routes, approval_preview_bytes,
     parse_tool_approval_summary, summarize_approval_preview, validate_tool_approval_answer,
@@ -42,7 +42,7 @@ use rt::promise::Deferred;
 use rt::time::{self, Timer};
 use rt::{Error, ErrorClass, LocalBoxFuture, Promise, fs, json, str16};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::any::Any;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -73,16 +73,10 @@ pub struct ToolApprovalOpenInput {
 pub struct ToolApprovalAnswerRefusal {
     pub code: ToolApprovalErrorCode,
     pub message: String,
-    /// The HTTP status (default: 409 for `APPROVAL_NOT_PENDING`, 503 for `AGENT_TOOLS_UNAVAILABLE`, else 400).
-    pub status: Option<i64>,
 }
 impl ToolApprovalAnswerRefusal {
     pub fn new(code: ToolApprovalErrorCode, message: impl Into<String>) -> Self {
-        Self { code, message: message.into(), status: None }
-    }
-    /// `new ToolApprovalAnswerRefusal(code, message, status)`.
-    pub fn with_status(code: ToolApprovalErrorCode, message: impl Into<String>, status: i64) -> Self {
-        Self { code, message: message.into(), status: Some(status) }
+        Self { code, message: message.into() }
     }
 }
 impl ErrorClass for ToolApprovalAnswerRefusal {
@@ -94,12 +88,6 @@ impl ErrorClass for ToolApprovalAnswerRefusal {
     }
     fn code(&self) -> Option<String> {
         Some(self.code.as_str().into())
-    }
-    fn props(&self) -> Map<String, Value> {
-        Map::from_iter(self.status.map(|status| ("status".to_owned(), status.into())))
-    }
-    fn own_keys(&self) -> &'static [&'static str] {
-        &["code", "status", "name"]
     }
 }
 
@@ -122,8 +110,6 @@ pub struct ToolApprovalHooks {
     pub prepare_approval: Option<Rc<dyn Fn(ToolApprovalAnswer) -> LocalBoxFuture<'static, rt::Result<()>>>>,
     /// The approval's side effects, synchronous and run only once the card is known to be settling (a grant planned).
     pub commit_approval: Option<Rc<dyn Fn(&ToolApprovalAnswer) -> rt::Result<ToolApprovalCommit>>>,
-    /// A denial's side effects, if any. A failure is logged by name.
-    pub on_denied: Option<Rc<dyn Fn(&ToolApprovalAnswer) -> rt::Result<()>>>,
 }
 
 /// A [`ToolApprovalClock`]'s own timer handle.
@@ -200,8 +186,8 @@ struct Pending {
     hooks: ToolApprovalHooks,
     /// An answer is being prepared: a second answer is 409, the deadline and signal still win.
     answering: Cell<bool>,
-    /// `(outcome, log_extra)`; false when the card had already settled.
-    settle: Rc<dyn Fn(ApprovalOutcome, Option<&str>) -> bool>,
+    /// `(outcome, log_extra)`; does nothing when the card had already settled.
+    settle: Rc<dyn Fn(ApprovalOutcome, Option<&str>)>,
 }
 
 /// An answered, expired or cancelled card.
@@ -313,8 +299,7 @@ impl ToolApprovalRegistry {
         };
         let ApprovalPreviewSummary { sections, full_preview } = summarize_approval_preview(&full.sections, None);
         let full_sections = full.sections.clone();
-        let reason = full.reason.as_deref().map(|reason| str16::slice(reason, 0, TOOL_APPROVAL_REASON_MAX_CHARS as i64).into_owned());
-        let summary = ToolApprovalSummary { reason, sections, full_preview, ..full };
+        let summary = ToolApprovalSummary { sections, full_preview, ..full };
 
         let answer = Deferred::<rt::Result<ApprovalOutcome>>::new();
         let settled = Cell::new(false);
@@ -325,7 +310,7 @@ impl ToolApprovalRegistry {
             let (answer, timer, on_abort, delivered) = (answer.clone(), timer.clone(), on_abort.clone(), hooks.delivered.clone());
             Rc::new(move |outcome: ApprovalOutcome, log_extra: Option<&str>| {
                 if settled.replace(true) {
-                    return false;
+                    return;
                 }
                 if let Some(timer) = timer.take() {
                     clock.clear_timer(&timer);
@@ -348,7 +333,6 @@ impl ToolApprovalRegistry {
                 if let (Some(me), ToolApprovalOutcome::Approved) = (me, ended) {
                     me.watch_delivery(&summary, delivered.clone());
                 }
-                true
             })
         };
         let entry =
@@ -426,12 +410,7 @@ impl ToolApprovalRegistry {
         let approval_id = approval_id.to_owned();
         if answer.decision == ToolApprovalDecision::Deny {
             let reason = answer.reason.clone().filter(|reason| !reason.is_empty());
-            if !(entry.settle)(ApprovalOutcome::Denied { approval_id, reason }, None) {
-                return Promise::resolved(Err(not_pending()));
-            }
-            if let Some(Err(error)) = entry.hooks.on_denied.as_ref().map(|on_denied| on_denied(&answer)) {
-                self.log_error("tool-approvals: a denial's follow-up failed", &error);
-            }
+            (entry.settle)(ApprovalOutcome::Denied { approval_id, reason }, None);
             let response = ToolApprovalAnswerResponse { ok: true, outcome: ToolApprovalAnswerOutcome::Denied, grant_id: None };
             return Promise::resolved(Ok(response));
         }
@@ -454,11 +433,11 @@ impl ToolApprovalRegistry {
         if let Err(error) = prepared {
             entry.answering.set(false);
             if let Some(refusal) = error.downcast_ref::<ToolApprovalAnswerRefusal>() {
-                let status = refusal.status.unwrap_or(match refusal.code {
+                let status = match refusal.code {
                     ToolApprovalErrorCode::ApprovalNotPending => 409,
                     ToolApprovalErrorCode::AgentToolsUnavailable => 503,
                     _ => 400,
-                });
+                };
                 return Err(failure(status, refusal.code, &refusal.message));
             }
             if is_unavailable(&error) {

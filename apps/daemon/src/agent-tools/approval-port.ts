@@ -149,7 +149,7 @@ export class AgentToolsApprovalPort implements ApprovalPort {
           if (!stillFull || !this.allowedGrantOptions(card, now!).includes(answer.grant)) {
             throw new ToolApprovalAnswerRefusal("INVALID_ARGUMENT", "This chat is no longer in Full access: approve without a grant.");
           }
-          if (this.deps.tools.isReadOnly()) throw new ToolApprovalAnswerRefusal("AGENT_TOOLS_UNAVAILABLE", READ_ONLY_GRANT, 503);
+          if (this.deps.tools.isReadOnly()) throw new ToolApprovalAnswerRefusal("AGENT_TOOLS_UNAVAILABLE", READ_ONLY_GRANT);
         },
         commitApproval: (answer) => {
           const committed = this.commit(card, answer, joinGrantId);
