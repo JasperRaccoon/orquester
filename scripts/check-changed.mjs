@@ -15,7 +15,7 @@
  * Changed files are those differing from the merge base with `main` (committed,
  * staged or not) plus untracked ones. A rerun on exactly the inputs of the last
  * passing run prints that run's summary instead (`--no-cache` runs anyway).
- * `pnpm test` stays the full gate.
+ * The full suite runs in CI, never locally.
  *
  *   node scripts/check-changed.mjs [--base <ref>] [--dry-run] [--no-cache]
  */
@@ -317,7 +317,7 @@ async function main(argv) {
   if (!typecheckCommand) summary.push("  typecheck skipped: no TypeScript, manifest or root config changed");
   if (testPlan.groups.length === 0) summary.push("  no tests: no changed or sibling test files");
   for (const file of testPlan.unrunnable) summary.push(`  not run (no node test runner in its package): ${file}`);
-  summary.push("  the full gate is still `pnpm test`");
+  summary.push("  CI runs the full suite (.github/workflows/ci.yml)");
   console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => !result.ok) || testPlan.unrunnable.length > 0) return 1;
