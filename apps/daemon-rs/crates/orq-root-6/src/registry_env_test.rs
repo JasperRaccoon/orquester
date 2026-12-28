@@ -38,7 +38,7 @@ NO_VALUE
 async fn applies_per_launcher_env_files_without_exposing_them() {
     let _sandbox = sandbox();
     let root = temp_dir("orquester-registry-env-");
-    root.write("agents.json", json!([{ "id": "opencode", "name": "OpenCode", "kind": "agent", "bin": ["/bin/true"] }]).to_string());
+    root.write("agents.json", json!([{ "id": "opencode", "name": "OpenCode", "kind": "agent", "bin": ["/usr/bin/true"] }]).to_string());
     root.write(
         "env/opencode.env",
         "HTTPS_PROXY=http://proxy.example:8080\nHTTP_PROXY=http://proxy.example:8080\nNO_PROXY=localhost,127.0.0.1,::1",

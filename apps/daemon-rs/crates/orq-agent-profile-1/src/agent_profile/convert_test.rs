@@ -188,6 +188,7 @@ fn the_skill_directory_may_be_a_symlink() {
 
 /// Not in the TS suite: folders nested as deep as a path can be are copied, not a stack overflow.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a path is at most 1024 bytes there")]
 fn a_deeply_nested_skill_is_copied() {
     let Scratch { root, convert, .. } = scratch();
     let dir = make_skill(&root, "deep", json!({ "name": "deep", "description": "D", "x-custom": 1 }));

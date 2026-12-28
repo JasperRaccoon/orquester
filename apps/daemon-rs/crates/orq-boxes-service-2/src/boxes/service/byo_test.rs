@@ -304,6 +304,7 @@ async fn with_the_plugin_off_a_code_stays_unspent() {
 
 /// first connect pairs the machine; it is offline while away and ready when back, never destroyed
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn first_connect_pairs_the_machine() {
     let setup = Setup::new().await;
     let with_kvm = |id: &str| {

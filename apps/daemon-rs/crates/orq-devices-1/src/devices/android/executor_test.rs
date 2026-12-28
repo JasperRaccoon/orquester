@@ -36,6 +36,7 @@ impl Drop for Reap {
 
 /// local executor: a detached process leads its own group and logs to its file; signals never reach kill(-1)
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_detached_process_leads_its_group_and_logs_to_its_file() {
     let x = local_executor();
     let dir = temp_dir("orq-exec-");

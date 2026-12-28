@@ -1,4 +1,6 @@
 //! What libuv does on macOS: FSEvents for directories, with everything below when asked, and kqueue for single files.
+//! Unlike libuv, which hears only what happens once its stream runs, some time after `fs.watch` returned, and nothing
+//! while the stream is made anew for another directory: here every change made after `watch` returned is told.
 use super::super::sys;
 use super::{Events, FsEvent, watch_error};
 use rt_core::Result;
@@ -66,15 +68,18 @@ unsafe extern "C" {
         latency: f64,
         flags: u32,
     ) -> Ref;
+    fn FSEventStreamFlushSync(stream: Ref);
     fn FSEventStreamInvalidate(stream: Ref);
     fn FSEventStreamRelease(stream: Ref);
     fn FSEventStreamScheduleWithRunLoop(stream: Ref, run_loop: Ref, mode: Ref);
     fn FSEventStreamStart(stream: Ref) -> u8;
     fn FSEventStreamStop(stream: Ref);
+    fn FSEventsGetCurrentEventId() -> u64;
 }
-const SINCE_NOW: u64 = u64::MAX;
 /// A burst is told after the latency instead of when it ends.
 const NO_DEFER: u32 = 0x2;
+/// All that happened before the stream was made is told.
+const HISTORY_DONE: u32 = 0x10;
 /// Files, not only the directories they are in.
 const FILE_EVENTS: u32 = 0x10;
 /// Dropped events, wrapped ids, the end of history, a changed root, mounts.
@@ -91,6 +96,10 @@ struct Watched {
     id: u64,
     realpath: CString,
     recursive: bool,
+    /// The last event that is not for it: the newest there was when the watch began, or when the stream before this one ended.
+    since: u64,
+    /// A stream was made for it.
+    streamed: bool,
 }
 impl Watched {
     /// What a watcher of this directory hears of an event at `path`.
@@ -145,6 +154,8 @@ struct Runner {
     shared: Arc<Shared>,
     run_loop: Ref,
     stream: Cell<Ref>,
+    /// The stream has told what happened before it was made.
+    caught_up: Cell<bool>,
 }
 impl Runner {
     // SAFETY, for this impl: it lives on the stack of the thread that runs its run loop, and every callback comes from
@@ -155,38 +166,59 @@ impl Runner {
         let mut wanted = this.shared.wanted();
         if wanted.over {
             unsafe { CFRunLoopStop(this.run_loop) };
-        } else if std::mem::take(&mut wanted.stale) {
+        } else if wanted.stale {
+            // `stop` calls `on_events`.
+            drop(wanted);
+            let told = this.stop();
+            let mut wanted = this.shared.wanted();
+            wanted.stale = false;
+            for d in &mut wanted.directories {
+                if std::mem::replace(&mut d.streamed, true) {
+                    d.since = told.unwrap_or(d.since);
+                }
+            }
+            let since = wanted.directories.iter().map(|d| d.since).min().unwrap_or_default();
             let paths = wanted.directories.iter().map(|d| d.realpath.clone()).collect::<Vec<_>>();
             drop(wanted);
-            this.stop();
-            if let Err(errno) = this.start(&paths) {
+            if let Err(errno) = this.start(&paths, since) {
                 for d in &this.shared.wanted().directories {
                     let _ = this.shared.tell.send((d.id, Told::Failed(errno)));
                 }
             }
         }
     }
-    unsafe extern "C" fn on_events(_: Ref, info: *mut c_void, n: usize, paths: *mut c_void, flags: *const u32, _: *const u64) {
+    unsafe extern "C" fn on_events(_: Ref, info: *mut c_void, n: usize, paths: *mut c_void, flags: *const u32, ids: *const u64) {
         let (this, paths) = unsafe { (&*info.cast::<Self>(), paths.cast::<*const c_char>()) };
-        let all: Vec<_> = (0..n).map(|i| unsafe { (CStr::from_ptr(*paths.add(i)).to_bytes(), *flags.add(i)) }).collect();
+        let all: Vec<_> = (0..n).map(|i| unsafe { (CStr::from_ptr(*paths.add(i)).to_bytes(), *flags.add(i), *ids.add(i)) }).collect();
+        if all.iter().any(|(_, flags, _)| flags & HISTORY_DONE != 0) {
+            this.caught_up.set(true);
+        }
         for d in &this.shared.wanted().directories {
-            let heard: Vec<_> = all.iter().filter_map(|(path, flags)| d.hears(path, *flags)).collect();
+            let new = all.iter().filter(|(.., id)| *id > d.since);
+            let heard: Vec<_> = new.filter_map(|(path, flags, _)| d.hears(path, *flags)).collect();
             if !heard.is_empty() {
                 let _ = this.shared.tell.send((d.id, Told::Events(heard)));
             }
         }
     }
-    fn stop(&self) {
+    /// Ends the stream, if there is one. The event up to which it has told everything; None: it was still at what
+    /// happened before it was made, and the next one has to begin where it did.
+    fn stop(&self) -> Option<u64> {
         let stream = self.stream.replace(null_mut());
-        if !stream.is_null() {
-            unsafe {
-                FSEventStreamStop(stream);
-                FSEventStreamInvalidate(stream);
-                FSEventStreamRelease(stream);
-            }
+        if stream.is_null() {
+            return None;
+        }
+        unsafe {
+            let newest = FSEventsGetCurrentEventId();
+            // Calls `on_events` with what still waits for the latency.
+            FSEventStreamFlushSync(stream);
+            FSEventStreamStop(stream);
+            FSEventStreamInvalidate(stream);
+            FSEventStreamRelease(stream);
+            self.caught_up.get().then_some(newest)
         }
     }
-    fn start(&self, paths: &[CString]) -> Result<(), i32> {
+    fn start(&self, paths: &[CString], since: u64) -> Result<(), i32> {
         if paths.is_empty() {
             return Ok(());
         }
@@ -200,11 +232,12 @@ impl Runner {
             }
             let info = (&raw const *self).cast_mut().cast();
             let context = StreamContext { version: 0, info, retain: null(), release: null(), copy_description: null() };
-            let stream = FSEventStreamCreate(null_mut(), Self::on_events, &context, array, SINCE_NOW, 0.05, NO_DEFER | FILE_EVENTS);
+            let stream = FSEventStreamCreate(null_mut(), Self::on_events, &context, array, since, 0.05, NO_DEFER | FILE_EVENTS);
             CFRelease(array);
             if stream.is_null() {
                 return Err(libc::ENOMEM);
             }
+            self.caught_up.set(false);
             FSEventStreamScheduleWithRunLoop(stream, self.run_loop, kCFRunLoopDefaultMode);
             if FSEventStreamStart(stream) == 0 {
                 FSEventStreamInvalidate(stream);
@@ -218,7 +251,7 @@ impl Runner {
     /// The thread's body. Tells its run loop and the source that wakes it.
     fn run(shared: Arc<Shared>, ready: &mpsc::Sender<RunLoop>) {
         unsafe {
-            let this = Self { shared, run_loop: CFRunLoopGetCurrent(), stream: Cell::new(null_mut()) };
+            let this = Self { shared, run_loop: CFRunLoopGetCurrent(), stream: Cell::new(null_mut()), caught_up: Cell::new(false) };
             let context = SourceContext {
                 version: 0,
                 info: (&raw const this).cast_mut().cast(),
@@ -425,8 +458,10 @@ impl Native {
                     Some(d) => d,
                     none => none.insert(Directories::new(hub.tell.clone())?),
                 };
+                // SAFETY: takes nothing.
+                let since = unsafe { FSEventsGetCurrentEventId() };
                 directories.change(|w| {
-                    w.directories.push(Watched { id, realpath, recursive });
+                    w.directories.push(Watched { id, realpath, recursive, since, streamed: false });
                     w.stale = true;
                 });
                 None
@@ -509,7 +544,7 @@ mod tests {
             ("/a/b", true, "/a/b/c", 0x40, None),
             ("/", true, "/a/b", created, Some(("rename", "/a/b"))),
         ] {
-            let watched = Watched { id: 1, realpath: CString::new(root).unwrap(), recursive };
+            let watched = Watched { id: 1, realpath: CString::new(root).unwrap(), recursive, since: 0, streamed: true };
             let got = watched.hears(path.as_bytes(), flags);
             assert_eq!(got.as_ref().map(|e| (e.event_type, e.filename.as_str())), want, "{root} {path} {flags:x}");
         }

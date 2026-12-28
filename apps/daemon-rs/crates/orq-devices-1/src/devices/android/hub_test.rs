@@ -42,6 +42,7 @@ fn without_counts_recycle_after_an_idle_minute() {
 /// Rust only (TS covers it in `integration.it.ts`, with the real hub): start, reattach and stop, over a hub that is a few lines
 /// of JavaScript run through the real launcher.
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn starts_reattaches_and_stops_a_hub() {
     let dir = rt::testing::temp_dir("orq-hub-");
     let cli = dir.write(

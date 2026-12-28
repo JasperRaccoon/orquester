@@ -108,8 +108,8 @@ if (what === "server") {
   console.log(front.address().port);
   process.stdin.resume().on("end", () => process.exit(0));
 } else if (what === "client") {
-  console.log(JSON.stringify(await client(kind, url)));
-  process.exit(0);
+  // A pipe takes it bit by bit on macOS.
+  process.stdout.write(JSON.stringify(await client(kind, url)), () => process.exit(0));
 } else {
   const out = {};
   for (const k of ["json", "sse", "legacy"]) {

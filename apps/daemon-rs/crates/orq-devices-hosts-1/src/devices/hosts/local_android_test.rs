@@ -251,6 +251,7 @@ async fn boot_is_refused_while_not_ready_and_for_ios() {
 
 /// restart: reattach to an emulator a live lease holds, reap one no lease holds and a stray; release stops it
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_restart_reattaches_and_reaps() {
     let h = harness(HarnessOptions::default()).await;
     let host = &h.host;
@@ -297,6 +298,7 @@ async fn a_restart_reattaches_and_reaps() {
 
 /// teardown (plugin off): every emulator stops, then the hub, agent-device and the adb server; no boot starts after
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn teardown_stops_everything() {
     let h = harness(HarnessOptions::default()).await;
     let host = &h.host;
@@ -321,6 +323,7 @@ async fn teardown_stops_everything() {
 
 /// teardown while hub health is pending leaves no hub or later agent daemon
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn teardown_while_hub_health_is_pending() {
     struct RestoreSpawn;
     impl Drop for RestoreSpawn {
@@ -435,6 +438,7 @@ async fn agent_device_is_the_pinned_cli() {
 
 /// Not in the TS suite: a caller that leaves while its lease is released does not keep the emulator running, or recorded.
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_release_ends_even_when_its_caller_leaves() {
     let h = harness(HarnessOptions::default()).await;
     let host = &h.host;

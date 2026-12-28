@@ -148,6 +148,7 @@ async fn run_git_client_script(stubs: &GitStubs) -> Ran {
 
 /// git and ssh missing: root installs them with apt (no recommends) and the script succeeds
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn root_installs_git_and_ssh_with_apt() {
     let stubs = git_stubs(GitStubsOptions { uid: 0, sudo: false, apt_get: true, install_fails: false }).await;
     let ran = run_git_client_script(&stubs).await;
@@ -158,6 +159,7 @@ async fn root_installs_git_and_ssh_with_apt() {
 
 /// a non-root user installs git through sudo -n; without sudo the script says why it cannot
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn a_non_root_user_installs_git_through_sudo() {
     let with_sudo = git_stubs(GitStubsOptions { uid: 1000, sudo: true, apt_get: true, install_fails: false }).await;
     assert_eq!(run_git_client_script(&with_sudo).await.code, 0);

@@ -185,6 +185,7 @@ fn used_and_total(host: &BoxAndroidHost) -> (i64, i64) {
 
 /// prepares a box the device caches restored: nothing installed, hub and agent-device forwarded, the token in no argv or env
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn prepares_a_restored_box() {
     let h = harness(FakeLinuxBoxOptions { mem_available_bytes: Some(4 * GIB), ..Default::default() }, json!({})).await;
     let host = h.make(DeviceHostKind::Box);
@@ -233,6 +234,7 @@ async fn prepares_a_restored_box() {
 
 /// boots read-only instances from orq-golden with its GPU mode; adb runs with the box's private env; release stops them
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn boots_read_only_instances_from_the_golden_snapshot() {
     let h = Rc::new(harness(FakeLinuxBoxOptions { cache_gpu: Some("swangle_indirect".to_owned()), ..Default::default() }, json!({})).await);
     let host = h.make(DeviceHostKind::Box);
@@ -279,6 +281,7 @@ async fn boots_read_only_instances_from_the_golden_snapshot() {
 
 /// boots cold when the snapshot does not load
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn boots_cold_when_the_snapshot_does_not_load() {
     let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
     let host = h.make(DeviceHostKind::Box);
@@ -295,6 +298,7 @@ async fn boots_cold_when_the_snapshot_does_not_load() {
 
 /// an own machine's -gpu host snapshot boots on the probed X display; when the renderer fails or the display goes, cold in software
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn a_host_gpu_snapshot_boots_on_the_display_else_cold_in_software() {
     let probe_lines = ["nvidia=595.99.02", "nvidia_dev=1", "x_display=:0"].map(str::to_owned).into();
     let h = harness(FakeLinuxBoxOptions { cache_gpu: Some("host".to_owned()), probe_lines, ..Default::default() }, own_machine()).await;
@@ -323,6 +327,7 @@ async fn a_host_gpu_snapshot_boots_on_the_display_else_cold_in_software() {
 
 /// reattaches after a daemon restart: the same hub and token, the leased emulator kept, an orphan stopped
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn reattaches_after_a_restart() {
     let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
     let first = h.make(DeviceHostKind::Box);
@@ -347,6 +352,7 @@ async fn reattaches_after_a_restart() {
 
 /// Not in the TS suite: a prepare of the host that booted it stops an emulator no lease holds; its record goes with the next prepare.
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn a_reaped_emulator_stays_listed_until_the_next_prepare() {
     let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
     let host = h.make(DeviceHostKind::Box);
@@ -391,6 +397,7 @@ async fn asks_the_owner_for_ffmpeg_without_sudo() {
 
 /// an own machine's capacity comes from its probe (CPUs, memory, disk), not a fixed setting; refuses boots while tearing down
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn an_own_machines_capacity_comes_from_its_probe() {
     let h = harness(FakeLinuxBoxOptions { cpus: Some(32), disk_free_bytes: Some(12 * GIB), ..Default::default() }, own_machine()).await;
     h.settings.borrow_mut().android.max_local_devices = 3;

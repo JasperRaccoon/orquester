@@ -35,7 +35,7 @@ async fn files_tars_and_requests() {
     connection.write_tar(&format!("{root}/watched"), tar, BoxWriteTarOptions::default()).await.unwrap();
     assert_eq!(rt::fs::read_file_to_string(&format!("{root}/watched/a/b/f.txt")).await.unwrap(), "hello box");
     let broken = connection.write_tar(&format!("{root}/c"), Readable::from_chunks(["not a tar"]), BoxWriteTarOptions::default()).await.unwrap_err();
-    assert_eq!(broken.message(), "tar exited 2");
+    assert_eq!(broken.message(), if cfg!(target_os = "macos") { "tar exited 1" } else { "tar exited 2" });
     let change = changed.promise().await;
     assert_eq!(change["changes"][0], json!({ "path": format!("{root}/watched/a"), "type": "update" }));
 

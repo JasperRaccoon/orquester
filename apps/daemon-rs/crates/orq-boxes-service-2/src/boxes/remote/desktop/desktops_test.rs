@@ -331,6 +331,7 @@ fn box_at(home: &str) -> Rc<LocalBoxConnection> {
 
 /// box host files: missing reads are null/empty, a tail is the end, a dir that is a symlink is refused
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn box_host_files() {
     let temp = temp_dir("orq-boxdesk-host-");
     let root = sync::realpath(temp.path()).unwrap();
@@ -453,6 +454,7 @@ async fn box_host_env_is_the_boxs_own() {
 
 /// box host signals: a group is hit only while its leader still carries the desktop's marker
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
 async fn box_host_signals_only_the_desktops_own_group() {
     let signals: Rc<RefCell<Vec<String>>> = Rc::default();
     let sent = signals.clone();

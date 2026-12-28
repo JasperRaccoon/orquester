@@ -14,6 +14,7 @@ fn parse_proc_stat_after_an_odd_comm() {
 
 /// readProcStat reads this process and returns null for a missing pid
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 fn read_proc_stat_of_this_process() {
     assert_eq!(read_proc_stat(rt::process::pid()).map(|stat| stat.ppid), Some(rt::process::ppid()));
     assert_eq!(read_proc_stat(0x7ffffffe), None);

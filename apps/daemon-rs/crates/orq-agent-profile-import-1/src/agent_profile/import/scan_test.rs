@@ -95,6 +95,7 @@ async fn a_skill_at_the_root_is_named_after_the_repository_and_only_500_items_ar
 
 /// A hostile tree as deep as a path can be must not exhaust the stack.
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "a path is at most 1024 bytes there")]
 async fn a_skill_nested_as_deep_as_paths_go_is_searched_for_symlinks() {
     let dir = temp_dir("orquester-import-scan-");
     dir.write("deep/SKILL.md", skill("deep", "Deep"));

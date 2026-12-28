@@ -1110,6 +1110,7 @@ async fn early_tar_too_large() {
     early_tar(EarlyTar::TooLarge).await;
 }
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "its tar waits for more than the source sends before it refuses")]
 async fn early_tar_tar_error() {
     early_tar(EarlyTar::TarError).await;
 }

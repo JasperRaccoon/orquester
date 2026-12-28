@@ -39,6 +39,7 @@ async fn a_dir_without_a_pid_is_held_while_young() {
 
 /// lock: a live owner holds it; a dead owner's lock is taken over
 #[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_dead_owners_lock_is_taken_over() {
     let dir = temp_dir("orq-lock-");
     let path = dir.join(".tool.lock");

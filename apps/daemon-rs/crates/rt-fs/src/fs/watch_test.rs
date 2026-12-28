@@ -180,3 +180,39 @@ fn directories_trees_and_files_are_watched() {
     });
     sync::rm(&base, RmOptions::RECURSIVE_FORCE).unwrap();
 }
+
+/// Whether it is made right after `watch` returned, or while the stream is made anew for another directory.
+#[cfg(target_os = "macos")]
+#[test]
+fn no_change_is_missed_while_a_watch_begins() {
+    let base = root("at-once");
+    run_test(false, async {
+        let missing = Rc::new(RefCell::new(std::collections::BTreeSet::new()));
+        let all_told = Rc::new(tokio::sync::Notify::new());
+        let mut watchers = Vec::new();
+        for n in 0..20 {
+            let dir = format!("{base}/{n}");
+            sync::mkdir(&dir, MkdirOptions::new()).unwrap();
+            let (m, a) = (missing.clone(), all_told.clone());
+            let told = move |e: &FsEvent| {
+                m.borrow_mut().remove(&(n, e.filename.clone()));
+                if m.borrow().is_empty() {
+                    a.notify_one();
+                }
+            };
+            watchers.push(watch(&dir, WatchOptions::default(), told).unwrap());
+            for watched in 0..=n {
+                missing.borrow_mut().insert((watched, n.to_string()));
+                sync::write_file(&format!("{base}/{watched}/{n}"), "x").unwrap();
+            }
+        }
+        tokio::select! {
+            () = all_told.notified() => {}
+            () = sleep(30_000) => panic!("not told: {:?}", missing.borrow()),
+        }
+        for w in &watchers {
+            w.close();
+        }
+    });
+    sync::rm(&base, RmOptions::RECURSIVE_FORCE).unwrap();
+}
