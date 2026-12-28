@@ -1439,8 +1439,7 @@ test("sendTurn refuses /always-approve with INVALID_COMMAND / 400", async () => 
 });
 
 // ---------------------------------------------------------------------------
-// What the CLI leaves behind (AGENTS.md, "What a Grok CLI starts outlives it";
-// Grok fixtures README observations 48 and 55)
+// What the CLI leaves behind (Grok fixtures README observations 48 and 55)
 // ---------------------------------------------------------------------------
 //
 // The real CLI starts its MCP servers and background shells in sessions of
