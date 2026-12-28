@@ -893,6 +893,8 @@ describe("the Knowledge view", () => {
       });
       const urls = mock.method(URL, "createObjectURL", () => "blob:x");
       const revoke = mock.method(URL, "revokeObjectURL", () => undefined);
+      // The download revokes its URL on a long timer, which would hold the test run open.
+      mock.timers.enable({ apis: ["setTimeout"] });
       let linking = false;
       let gone = false;
       let oldDaemon = false;
@@ -942,6 +944,7 @@ describe("the Knowledge view", () => {
         anchorClick.mock.restore();
         urls.mock.restore();
         revoke.mock.restore();
+        mock.timers.reset();
       }
     });
 
@@ -949,6 +952,8 @@ describe("the Knowledge view", () => {
       const anchorClick = mock.method(dom.window.HTMLAnchorElement.prototype, "click", () => undefined);
       const urls = mock.method(URL, "createObjectURL", () => "blob:x");
       const revoke = mock.method(URL, "revokeObjectURL", () => undefined);
+      // As above: the download's long timer.
+      mock.timers.enable({ apis: ["setTimeout"] });
       let report: ((received: number, total: number | null) => void) | undefined;
       let finish: (() => void) | undefined;
       try {
@@ -979,6 +984,7 @@ describe("the Knowledge view", () => {
         anchorClick.mock.restore();
         urls.mock.restore();
         revoke.mock.restore();
+        mock.timers.reset();
       }
     });
 

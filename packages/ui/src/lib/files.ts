@@ -106,7 +106,9 @@ function readEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry
 export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   downloadUrl(url, filename);
-  URL.revokeObjectURL(url);
+  // Long after the browser has read it: some start the download a task or more
+  // after the click, and a revoked URL saves nothing.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /**
