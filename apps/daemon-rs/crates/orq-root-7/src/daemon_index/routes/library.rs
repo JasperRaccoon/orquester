@@ -30,7 +30,7 @@ use orq_workflows_1::workflows::reference_index::WorkflowReferenceIndex;
 use orq_workflows_2::workflows::routes::{ProjectPathTarget, WorkflowRouteDeps, register_workflow_routes};
 use rt::json::Value;
 use rt::path::join;
-use rt::{Error, Result, console, env, json};
+use rt::{Error, Result, console, env, json, str16};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -254,8 +254,7 @@ impl DaemonMcpIdentity for ThisDaemon {
         Some(self.config.borrow().transports.http.port)
     }
     fn public_origins(&self) -> Vec<String> {
-        // No public origin is configured anywhere: a proxied URL is caught by its bearer.
-        Vec::new()
+        env::get("ORQUESTER_PUBLIC_URL").map(|url| str16::trim(&url).to_owned()).filter(|url| !url.is_empty()).into_iter().collect()
     }
     fn env(&self, name: &str) -> Option<String> {
         env::get(name)
