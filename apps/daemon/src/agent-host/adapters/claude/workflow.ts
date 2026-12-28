@@ -51,7 +51,6 @@ export interface WorkflowAgentEntry {
   resultPreview?: string;
   error?: string;
   skipped?: boolean;
-  blocked?: boolean;
 }
 
 interface WorkflowProgressSnapshot {
@@ -59,16 +58,19 @@ interface WorkflowProgressSnapshot {
   agents: WorkflowAgentEntry[];
 }
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+export const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
 
-const asText = (value: unknown): string | undefined =>
+export const asText = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value : undefined;
 
-const asCount = (value: unknown): number | undefined =>
+export const asCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+
+/** An attempt's id becomes a file name: nothing but the CLI's own id alphabet. */
+export const isSafeId = (id: string): boolean => /^[A-Za-z0-9_-]+$/.test(id);
 
 const asFinite = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -117,8 +119,7 @@ export function parseWorkflowProgress(message: unknown): WorkflowProgressSnapsho
     const phaseTitle = asText(entry.phaseTitle);
     if (phaseTitle !== undefined) parsed.phaseTitle = phaseTitle;
     const agentId = asText(entry.agentId);
-    // It becomes a file name: nothing but the CLI's own id alphabet.
-    if (agentId !== undefined && /^[A-Za-z0-9_-]+$/.test(agentId)) parsed.agentId = agentId;
+    if (agentId !== undefined && isSafeId(agentId)) parsed.agentId = agentId;
     const model = asText(entry.model);
     if (model !== undefined) parsed.model = model;
     const attempt = asCount(entry.attempt);
@@ -142,7 +143,6 @@ export function parseWorkflowProgress(message: unknown): WorkflowProgressSnapsho
     const error = asText(entry.error);
     if (error !== undefined) parsed.error = error;
     if (entry.skipped === true) parsed.skipped = true;
-    if (entry.blocked === true) parsed.blocked = true;
     agents.set(index, parsed);
   }
   return {

@@ -21,6 +21,10 @@ import * as nodePath from "node:path";
 import type { RuntimeTaskStatus, TaskRunHandles, TaskWorkflowPhase } from "@orquester/api/agent-chat";
 
 import {
+  asCount,
+  asRecord,
+  asText,
+  isSafeId,
   parseWorkflowProgress,
   workflowAgentPromptOf,
   workflowAgentStatus,
@@ -91,7 +95,7 @@ function parseWorkflowLaunchText(text: string): WorkflowLaunchText | undefined {
     new RegExp(`(?:^|\\s)${name}:[ \\t]*([^\\n]+)`).exec(text)?.[1]?.trim() || undefined;
   const taskId = field("Task ID");
   const runId = field("Run ID");
-  if (taskId === undefined || runId === undefined || !/^[A-Za-z0-9_-]+$/.test(runId)) {
+  if (taskId === undefined || runId === undefined || !isSafeId(runId)) {
     return undefined;
   }
   const summary = field("Summary");
@@ -152,14 +156,6 @@ function parseJsonLines(text: string): unknown[] {
   return records;
 }
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
-const asText = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value : undefined;
-
 /**
  * The journal's view of a run the CLI never finished writing a snapshot for
  * (it crashed, or its session was killed): each agent that started, keyed by
@@ -174,7 +170,7 @@ function agentsFromJournal(journal: unknown[]): WorkflowAgentEntry[] {
     const key = asText(entry?.key);
     const agentId = asText(entry?.agentId);
     // It becomes a file name, as on the live path (`parseWorkflowProgress`).
-    if (entry === undefined || key === undefined || agentId === undefined || !/^[A-Za-z0-9_-]+$/.test(agentId)) {
+    if (entry === undefined || key === undefined || agentId === undefined || !isSafeId(agentId)) {
       continue;
     }
     if (entry.type === "started") {
@@ -299,14 +295,12 @@ export async function readWorkflowHistoryRun(input: {
     });
   }
 
-  const count = (value: unknown): number | undefined =>
-    typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
   const workflowName = asText(snapshot?.workflowName);
   const description = asText(snapshot?.summary) ?? launch.summary;
   const script = asText(snapshot?.script);
-  const tokens = count(snapshot?.totalTokens);
-  const toolCalls = count(snapshot?.totalToolCalls);
-  const durationMs = count(snapshot?.durationMs);
+  const tokens = asCount(snapshot?.totalTokens);
+  const toolCalls = asCount(snapshot?.totalToolCalls);
+  const durationMs = asCount(snapshot?.durationMs);
   return {
     type: WORKFLOW_HISTORY_ITEM_TYPE,
     taskId: launch.taskId,

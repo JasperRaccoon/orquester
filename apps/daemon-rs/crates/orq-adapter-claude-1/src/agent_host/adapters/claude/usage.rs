@@ -7,8 +7,8 @@
 //!
 //! Two sources produce the same window ids so a turn-driven `rate_limit_event` lands on the row the probe's `get_usage` established:
 //! - `usage_EXPERIMENTAL…` (during the probe) reports every window at once as 0–100 percentages with ISO reset times.
-//! - `rate_limit_event` (streamed during a turn) names one window at a time, with an epoch-seconds reset and, on CLI 2.1.210, **no
-//!   percentage at all** (fixtures/claude README observation 16), which is why that path can only mark the cached snapshot stale.
+//! - `rate_limit_event` (streamed during a turn) carries both account windows as 0–1 fractions with epoch-seconds resets on CLI
+//!   2.1.280; a 2.1.210 frame has no percentage (fixtures/claude README observation 16) and only marks the cached snapshot stale.
 //!
 //! An `unknown` argument is an `Option<&Value>`: `None` is JS `undefined`, so `record.get("key")` passes as it is.
 use super::classify::non_negative_int;
@@ -91,7 +91,6 @@ struct SnapshotInput {
     active_tokens: i64,
     context_window: Option<i64>,
     total_processed_tokens: Option<i64>,
-    last_used_tokens: Option<i64>,
 }
 
 fn make_token_usage_snapshot(input: SnapshotInput) -> Option<ClaudeTokenUsageSnapshot> {
@@ -108,7 +107,7 @@ fn make_token_usage_snapshot(input: SnapshotInput) -> Option<ClaudeTokenUsageSna
             key_order: KeyOrder::of(&["usedTokens", "totalProcessedTokens", "maxTokens"]),
             ..Default::default()
         },
-        last_used_tokens: Some(input.last_used_tokens.unwrap_or(used_tokens)),
+        last_used_tokens: None,
     })
 }
 
@@ -120,7 +119,7 @@ pub fn normalize_active_token_usage(
 ) -> Option<ClaudeTokenUsageSnapshot> {
     let usage = json::record(value)?;
     let active_tokens = total_processed_tokens_of(last_claude_usage_iteration(usage).unwrap_or(usage))?;
-    make_token_usage_snapshot(SnapshotInput { active_tokens, context_window, total_processed_tokens, last_used_tokens: None })
+    make_token_usage_snapshot(SnapshotInput { active_tokens, context_window, total_processed_tokens })
 }
 
 const PROMPT_CACHE_1H_MS: i64 = 60 * 60_000;
@@ -199,7 +198,7 @@ pub fn context_usage_snapshot(
             key_order: KeyOrder::of(&["usedTokens", "compactsAutomatically", "maxTokens", "autoCompactAtTokens", "totalProcessedTokens"]),
             ..Default::default()
         },
-        last_used_tokens: Some(used_tokens),
+        last_used_tokens: None,
     })
 }
 
@@ -302,7 +301,6 @@ pub fn compact_boundary_snapshot(input: CompactBoundarySnapshotInput<'_>) -> Opt
     let pre_tokens = finite_non_negative_integer(metadata.get("pre_tokens"));
     let mut snapshot = make_token_usage_snapshot(SnapshotInput {
         active_tokens: finite_non_negative_integer(metadata.get("post_tokens"))?,
-        last_used_tokens: pre_tokens,
         context_window: input.context_window,
         total_processed_tokens: input.total_processed_tokens,
     })?;

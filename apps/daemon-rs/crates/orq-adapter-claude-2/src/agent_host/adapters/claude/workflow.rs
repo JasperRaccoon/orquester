@@ -47,7 +47,6 @@ pub struct WorkflowAgentEntry {
     pub result_preview: Option<String>,
     pub error: Option<String>,
     pub skipped: Option<bool>,
-    pub blocked: Option<bool>,
 }
 
 /// What [`parse_workflow_progress`] reads, each list by ascending index.
@@ -112,7 +111,6 @@ pub fn parse_workflow_progress(message: &Value) -> Option<WorkflowProgressSnapsh
                     result_preview: text("resultPreview"),
                     error: text("error"),
                     skipped: flag("skipped"),
-                    blocked: flag("blocked"),
                 };
                 agents.insert(index, parsed);
             }

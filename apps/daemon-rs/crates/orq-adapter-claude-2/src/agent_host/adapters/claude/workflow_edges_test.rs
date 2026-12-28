@@ -10,14 +10,14 @@ fn reads_odd_slots_field_by_field() {
         { "type": "workflow_phase", "index": 0, "title": "A" },
         {
             "type": "workflow_agent", "index": 3.0, "label": " ", "state": 7, "startedAt": 1.5, "tokens": -1, "attempt": 1.5,
-            "skipped": "yes", "blocked": true,
+            "skipped": true,
         },
         { "type": "workflow_agent", "index": -1 },
         { "type": "workflow_log", "index": 9 },
         "x",
     ] });
     let phase = |index: i64, title: &str| TaskWorkflowPhase { index, title: title.into(), origin: rt::Origin::new() };
-    let agent = WorkflowAgentEntry { index: 3, label: "agent 3".into(), started_at: Some(1.5), blocked: Some(true), ..Default::default() };
+    let agent = WorkflowAgentEntry { index: 3, label: "agent 3".into(), started_at: Some(1.5), skipped: Some(true), ..Default::default() };
     assert_eq!(
         parse_workflow_progress(&message),
         Some(WorkflowProgressSnapshot { phases: vec![phase(0, "A"), phase(2, "B")], agents: vec![agent] })

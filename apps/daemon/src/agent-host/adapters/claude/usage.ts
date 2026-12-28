@@ -12,10 +12,10 @@
  *
  * - `usage_EXPERIMENTAL…` (during the probe) reports every window at once as
  *   0–100 percentages with ISO reset times.
- * - `rate_limit_event` (streamed during a turn) names one window at a time,
- *   with an epoch-seconds reset — and, on CLI 2.1.210, **no percentage at
- *   all** (fixtures/claude README observation 16), which is why that path can
- *   only mark the cached snapshot stale.
+ * - `rate_limit_event` (streamed during a turn) carries both account windows as
+ *   0–1 fractions with epoch-seconds resets on CLI 2.1.280; a 2.1.210 frame
+ *   has no percentage (fixtures/claude README observation 16) and only marks
+ *   the cached snapshot stale.
  */
 
 import type {
@@ -101,19 +101,13 @@ function makeTokenUsageSnapshot(input: {
   activeTokens: number;
   contextWindow?: number;
   totalProcessedTokens?: number;
-  lastUsedTokens?: number;
-}): ClaudeTokenUsageSnapshot | undefined {
-  const activeTokens = finiteNonNegativeInteger(input.activeTokens);
-  if (activeTokens === undefined || activeTokens <= 0) {
-    return undefined;
-  }
+}): ClaudeTokenUsageSnapshot {
+  const { activeTokens } = input;
   const maxTokens = finitePositiveInteger(input.contextWindow);
   const usedTokens = maxTokens !== undefined ? Math.min(activeTokens, maxTokens) : activeTokens;
-  const lastUsedTokens = finiteNonNegativeInteger(input.lastUsedTokens) ?? usedTokens;
   const totalProcessedTokens = finiteNonNegativeInteger(input.totalProcessedTokens);
   return {
     usedTokens,
-    lastUsedTokens,
     ...(totalProcessedTokens !== undefined && totalProcessedTokens > usedTokens
       ? { totalProcessedTokens }
       : {}),
@@ -131,11 +125,8 @@ export function normalizeActiveTokenUsage(
     return undefined;
   }
   const usage = value as Record<string, unknown>;
-  const activeUsage = lastClaudeUsageIteration(usage) ?? usage;
-  const activeTokens =
-    claudeTotalProcessedTokens(activeUsage) ??
-    claudeUsageInputTokens(activeUsage) + claudeUsageOutputTokens(activeUsage);
-  if (activeTokens <= 0) {
+  const activeTokens = claudeTotalProcessedTokens(lastClaudeUsageIteration(usage) ?? usage);
+  if (activeTokens === undefined) {
     return undefined;
   }
   return makeTokenUsageSnapshot({
@@ -249,7 +240,6 @@ export function contextUsageSnapshot(
   const totalProcessedTokens = finiteNonNegativeInteger(lastKnownTotalProcessedTokens);
   return {
     usedTokens,
-    lastUsedTokens: usedTokens,
     compactsAutomatically,
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(autoCompactAtTokens !== undefined ? { autoCompactAtTokens } : {}),
@@ -395,17 +385,12 @@ export function compactBoundarySnapshot(input: {
   const preTokens = finiteNonNegativeInteger(metadata.pre_tokens);
   const snapshot = makeTokenUsageSnapshot({
     activeTokens: postTokens,
-    ...(preTokens !== undefined ? { lastUsedTokens: preTokens } : {}),
     ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
     ...(input.totalProcessedTokens !== undefined
       ? { totalProcessedTokens: input.totalProcessedTokens }
       : {})
   });
-  if (snapshot === undefined || preTokens !== undefined) {
-    return snapshot;
-  }
-  const { lastUsedTokens: _dropped, ...withoutBefore } = snapshot;
-  return withoutBefore;
+  return preTokens !== undefined ? { ...snapshot, lastUsedTokens: preTokens } : snapshot;
 }
 
 /**
@@ -472,6 +457,36 @@ function isoFromString(value: unknown): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
+/** Builds one usage window from its 0–100 percentage and its reset time. */
+type WindowBuilder = (percent: number, resetsAt: string | undefined) => ProviderUsageWindow;
+
+const usageWindow =
+  (
+    id: string,
+    kind: ProviderUsageWindow["kind"],
+    label: string,
+    windowDurationMins: number
+  ): WindowBuilder =>
+  (percent, resetsAt) => ({
+    id,
+    kind,
+    label,
+    windowDurationMins,
+    usedPercent: clampPercent(percent),
+    ...(resetsAt ? { resetsAt } : {})
+  });
+
+const sessionWindow = usageWindow(CLAUDE_SESSION_WINDOW_ID, "session", "Session", SESSION_MINS);
+const weeklyWindow = usageWindow(CLAUDE_WEEKLY_WINDOW_ID, "weekly", "Weekly", WEEK_MINS);
+const scopedWindow = (displayName: string): WindowBuilder =>
+  usageWindow(scopedWindowId(displayName), "weekly", `Weekly · ${displayName}`, WEEK_MINS);
+
+/** The two account-wide windows, by the key the CLI's window maps name them with. */
+const ACCOUNT_WINDOWS: ReadonlyArray<[string, WindowBuilder]> = [
+  ["five_hour", sessionWindow],
+  ["seven_day", weeklyWindow]
+];
+
 /** The scoped-bucket names the last probe saw, reused by the event mapper. */
 export interface ClaudeScopedLimitNames {
   overageIncluded?: string;
@@ -493,24 +508,10 @@ function windowFromLimitsRow(row: UsageLimitRow): ProviderUsageWindow | undefine
   }
   const resetsAt = isoFromString(row.resets_at);
   if (kind === "session") {
-    return {
-      id: CLAUDE_SESSION_WINDOW_ID,
-      kind: "session",
-      label: "Session",
-      windowDurationMins: SESSION_MINS,
-      usedPercent: clampPercent(percent),
-      ...(resetsAt ? { resetsAt } : {})
-    };
+    return sessionWindow(percent, resetsAt);
   }
   if (kind === "weekly_all") {
-    return {
-      id: CLAUDE_WEEKLY_WINDOW_ID,
-      kind: "weekly",
-      label: "Weekly",
-      windowDurationMins: WEEK_MINS,
-      usedPercent: clampPercent(percent),
-      ...(resetsAt ? { resetsAt } : {})
-    };
+    return weeklyWindow(percent, resetsAt);
   }
   if (kind === "weekly_scoped") {
     const displayName =
@@ -522,14 +523,7 @@ function windowFromLimitsRow(row: UsageLimitRow): ProviderUsageWindow | undefine
       // an unnamed scope is skipped rather than merged.
       return undefined;
     }
-    return {
-      id: scopedWindowId(displayName),
-      kind: "weekly",
-      label: `Weekly · ${displayName}`,
-      windowDurationMins: WEEK_MINS,
-      usedPercent: clampPercent(percent),
-      ...(resetsAt ? { resetsAt } : {})
-    };
+    return scopedWindow(displayName)(percent, resetsAt);
   }
   return undefined;
 }
@@ -588,11 +582,7 @@ export function usageResponseToLimits(input: {
       }
     }
   } else {
-    const legacy: Array<[string, ProviderUsageWindow["kind"], string, number]> = [
-      ["five_hour", "session", "Session", SESSION_MINS],
-      ["seven_day", "weekly", "Weekly", WEEK_MINS]
-    ];
-    for (const [key, kind, label, durationMins] of legacy) {
+    for (const [key, build] of ACCOUNT_WINDOWS) {
       const entry = rateLimits[key];
       if (entry === null || typeof entry !== "object") {
         continue;
@@ -601,15 +591,7 @@ export function usageResponseToLimits(input: {
       if (typeof utilization !== "number") {
         continue;
       }
-      const resetsAt = isoFromString((entry as { resets_at?: unknown }).resets_at);
-      windows.push({
-        id: key === "five_hour" ? CLAUDE_SESSION_WINDOW_ID : CLAUDE_WEEKLY_WINDOW_ID,
-        kind,
-        label,
-        windowDurationMins: durationMins,
-        usedPercent: clampPercent(utilization),
-        ...(resetsAt ? { resetsAt } : {})
-      });
+      windows.push(build(utilization, isoFromString((entry as { resets_at?: unknown }).resets_at)));
     }
     const modelScoped = Array.isArray(rateLimits.model_scoped) ? rateLimits.model_scoped : [];
     for (const entry of modelScoped) {
@@ -621,15 +603,7 @@ export function usageResponseToLimits(input: {
         continue;
       }
       const displayName = row.display_name.trim();
-      const resetsAt = isoFromString(row.resets_at);
-      windows.push({
-        id: scopedWindowId(displayName),
-        kind: "weekly",
-        label: `Weekly · ${displayName}`,
-        windowDurationMins: WEEK_MINS,
-        usedPercent: clampPercent(row.utilization),
-        ...(resetsAt ? { resetsAt } : {})
-      });
+      windows.push(scopedWindow(displayName)(row.utilization, isoFromString(row.resets_at)));
       names.overageIncluded ??= displayName;
     }
   }
@@ -652,11 +626,7 @@ function unifiedWindowsToUpdate(info: Record<string, unknown>): ProviderUsageWin
     return [];
   }
   const windows: ProviderUsageWindow[] = [];
-  const known: Array<[string, ProviderUsageWindow["kind"], string, string, number]> = [
-    ["five_hour", "session", CLAUDE_SESSION_WINDOW_ID, "Session", SESSION_MINS],
-    ["seven_day", "weekly", CLAUDE_WEEKLY_WINDOW_ID, "Weekly", WEEK_MINS]
-  ];
-  for (const [key, kind, id, label, durationMins] of known) {
+  for (const [key, build] of ACCOUNT_WINDOWS) {
     const entry = (unified as Record<string, unknown>)[key];
     if (entry === null || typeof entry !== "object") {
       continue;
@@ -665,15 +635,9 @@ function unifiedWindowsToUpdate(info: Record<string, unknown>): ProviderUsageWin
     if (typeof utilization !== "number" || !Number.isFinite(utilization)) {
       continue;
     }
-    const resetsAt = isoFromEpochSeconds((entry as { resetsAt?: unknown }).resetsAt);
-    windows.push({
-      id,
-      kind,
-      label,
-      windowDurationMins: durationMins,
-      usedPercent: clampPercent(utilization * 100),
-      ...(resetsAt ? { resetsAt } : {})
-    });
+    windows.push(
+      build(utilization * 100, isoFromEpochSeconds((entry as { resetsAt?: unknown }).resetsAt))
+    );
   }
   return windows;
 }
@@ -702,49 +666,16 @@ export function rateLimitEventToUpdate(
   if (type === undefined || typeof utilization !== "number") {
     return undefined;
   }
-  const usedPercent = clampPercent(utilization * 100);
+  const percent = utilization * 100;
   const resetsAt = isoFromEpochSeconds(record.resetsAt);
   if (type === "five_hour") {
-    return {
-      windows: [
-        {
-          id: CLAUDE_SESSION_WINDOW_ID,
-          kind: "session",
-          label: "Session",
-          windowDurationMins: SESSION_MINS,
-          usedPercent,
-          ...(resetsAt ? { resetsAt } : {})
-        }
-      ]
-    };
+    return { windows: [sessionWindow(percent, resetsAt)] };
   }
   if (type === "seven_day") {
-    return {
-      windows: [
-        {
-          id: CLAUDE_WEEKLY_WINDOW_ID,
-          kind: "weekly",
-          label: "Weekly",
-          windowDurationMins: WEEK_MINS,
-          usedPercent,
-          ...(resetsAt ? { resetsAt } : {})
-        }
-      ]
-    };
+    return { windows: [weeklyWindow(percent, resetsAt)] };
   }
   if (type === "seven_day_overage_included" && names.overageIncluded !== undefined) {
-    return {
-      windows: [
-        {
-          id: scopedWindowId(names.overageIncluded),
-          kind: "weekly",
-          label: `Weekly · ${names.overageIncluded}`,
-          windowDurationMins: WEEK_MINS,
-          usedPercent,
-          ...(resetsAt ? { resetsAt } : {})
-        }
-      ]
-    };
+    return { windows: [scopedWindow(names.overageIncluded)(percent, resetsAt)] };
   }
   // Guessing a name for a bucket no probe has drawn would open a row the next
   // probe cannot reconcile.
