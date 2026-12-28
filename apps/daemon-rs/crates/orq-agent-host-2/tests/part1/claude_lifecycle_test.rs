@@ -22,14 +22,21 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
     APPROVAL_REDIRECT_MESSAGE, AdapterContext, AgentAdapter, ApprovalResponseOptions, Clock, ForkConversationInput, ForkCut, RefreshSnapshotInput,
     RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput, StopSessionOptions,
 };
+use orq_agent_host_boxes_1::agent_host::boxes::connections::BoxConnector;
+use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxes, AgentHostBoxesOptions, create_agent_host_boxes};
+use orq_agent_host_index_1::agent_host::boxes::testing::{
+    recording_sync, recording_tokens, redirected_box_connection, rooted_reads_box_connection,
+};
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, ProviderChild};
 use orq_agent_host_session_tools_2::agent_host::session_tools::SessionToolsHost;
 use orq_agent_host_store_1::agent_host::orchestration::resume::resume_cursor_for;
-use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
+use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, ApprovalDecision, AttachmentRef, HISTORICAL_RAW_SOURCE, InteractionMode, ModelSelection,
     ProviderSessionStatus, RuntimeMode,
 };
+use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxConnection};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_config_3::config_pkg::IdleCompactionMode;
 use orq_mcp_7::session_profiles::preparers::claude_testing::{FIXTURE_SECRETS, FIXTURE_SETTINGS, make_claude_profile_fixture};
 use orq_session_profiles_3::session_profiles::manifest::{PreparedManifest, write_prepared_manifest};
@@ -371,6 +378,10 @@ struct HarnessOptions {
     tmp_dir: Option<String>,
     /// The NODE_OPTIONS `build_env` adds (the plugins' preload); default none.
     node_options: Option<&'static str>,
+    /// What launches a box thread's CLI; absent = no box is served.
+    boxes: Option<Rc<dyn AgentHostBoxes>>,
+    /// Where a thread's attachments live (made at a box start); default `/appdir/threads/<id>/attachments`.
+    attachments_dir: Option<String>,
 }
 
 /// The injected clock: 2026-09-21, moved by the harness alone.
@@ -408,6 +419,7 @@ async fn make_harness(options: HarnessOptions) -> Harness {
 
     let binary = (!options.no_binary).then(|| "/usr/local/bin/claude".to_owned());
     let attachments = options.attachments.clone().unwrap_or_else(|| "/attachments".to_owned());
+    let attachments_dir = options.attachments_dir.clone();
     let node_options = options.node_options;
     let tmp_dir = options.tmp_dir.clone().unwrap_or_else(|| "/tmp".to_owned());
     let context = AdapterContext {
@@ -418,7 +430,9 @@ async fn make_harness(options: HarnessOptions) -> Harness {
             let found = path::join(&[&attachments, id]);
             Box::pin(async move { Ok(found) })
         }),
-        attachments_dir: Rc::new(|thread_id| format!("/appdir/threads/{thread_id}/attachments")),
+        attachments_dir: Rc::new(move |thread_id| {
+            attachments_dir.clone().unwrap_or_else(|| format!("/appdir/threads/{thread_id}/attachments"))
+        }),
         store_attachment: None,
         log_raw_frame: Rc::new(|_, _| {}),
         // As production builds it: only a managed (non-system) home is bound through CLAUDE_CONFIG_DIR; a system home's path is the user's own
@@ -439,7 +453,7 @@ async fn make_harness(options: HarnessOptions) -> Harness {
         leftover_work_path: None,
         signal: options.signal.clone().unwrap_or_else(AbortSignal::never),
         session_tools: options.session_tools.clone(),
-        boxes: None,
+        boxes: options.boxes.clone(),
         idle_compaction_mode: options.idle_compaction_mode.clone().map(|mode| -> Rc<dyn Fn(&AccountHome) -> _> {
             Rc::new(move |home: &AccountHome| {
                 let mode = mode(home);
@@ -2561,10 +2575,59 @@ const SHELL_ITEM: &str = "bgshell:bvf4wz8g5";
 /// How often a tail polls its file.
 const POLL_MS: i64 = 750;
 
+/// A chat whose CLI runs in a box whose files are those below `root` (this machine's own at the same paths are not the box's).
+struct BoxChat {
+    options: HarnessOptions,
+    start: StartSessionInput,
+    local: Rc<LocalBoxConnection>,
+}
+/// Such a chat on the account home `config_dir`.
+fn box_chat(root: &str, config_dir: &str) -> BoxChat {
+    let home = path::join(&[root, "box-user"]);
+    let executable = |file: &str, text: &str| {
+        let file = path::join(&[&home, file]);
+        sync::mkdir(&path::dirname(&file), MkdirOptions::RECURSIVE).unwrap();
+        sync::write_file(&file, text).unwrap();
+        sync::chmod(&file, 0o755).unwrap();
+        file
+    };
+    let shell = executable("sh", "#!/bin/sh\nprintf \"%s\" \"/usr/bin:/bin\"\n");
+    executable(".local/bin/claude", "#!/bin/sh\necho \"9.9.9 (stand-in)\"\n");
+    let sys = BoxSysInfoOverrides { home: Some(home), shell: Some(shell), agent_path: Some("/opt/orq-agent".into()), ..Default::default() };
+    let local = local_box_connection(LocalBoxConnectionOptions { sys, ..Default::default() });
+    let connection = redirected_box_connection(rooted_reads_box_connection(local.clone(), root), &path::join(&[root, "writes"]));
+    let host_box = HostThreadBox {
+        box_id: connection.box_id().to_owned(),
+        socket_path: "/nonexistent/relay.sock".to_owned(),
+        sys: (*connection.sys()).clone(),
+        paths: connection.paths(),
+        ..Default::default()
+    };
+    let connector: BoxConnector = Rc::new(move |_, _| {
+        let connection = connection.clone();
+        Box::pin(async move { Ok(connection as Rc<dyn BoxConnection>) })
+    });
+    let tokens = recording_tokens(AgentTokenGrant { access_token: "t".to_owned(), expires_at: None, extra: None });
+    let appdir = path::join(&[root, "appdir"]);
+    let boxes = AgentHostBoxesOptions::new(&appdir, Some(connector), tokens, recording_sync(), Rc::new(DebugLines::default()));
+    BoxChat {
+        options: HarnessOptions {
+            boxes: Some(create_agent_host_boxes(boxes)),
+            attachments_dir: Some(path::join(&[root, "attachments"])),
+            ..Default::default()
+        },
+        start: StartSessionInput { home: account_home(config_dir), box_: Some(host_box), ..start() },
+        local,
+    }
+}
+
 /// What a turn that runs the suites in a background shell emits: the call, the task, and the placeholder result naming the output file.
 async fn background_shell(output_file: &str) -> (Harness, Rc<ScriptedQuery>) {
-    let h = harness().await;
-    let peer = h.start().await;
+    background_shell_of(output_file, HarnessOptions::default(), start()).await
+}
+async fn background_shell_of(output_file: &str, options: HarnessOptions, start: StartSessionInput) -> (Harness, Rc<ScriptedQuery>) {
+    let h = make_harness(options).await;
+    let peer = h.start_with(start).await;
     h.turn("run the suites in the background").await;
     peer.emit(json!({
         "type": "stream_event",
@@ -2779,6 +2842,37 @@ async fn a_poll_in_flight_when_the_shell_completes_lands_before_the_completion_o
     let kinds = types(&tail);
     let last_delta = kinds.iter().rposition(|kind| *kind == "content.delta");
     assert!(last_delta < kinds.iter().position(|kind| *kind == "item.completed"), "no chunk after the shell's bookend: {kinds:?}");
+    h.close().await;
+}
+
+/// "a box chat's output file is the box's, never this machine's at the same path"
+#[rt::test(paused)]
+async fn a_box_chats_output_file_is_the_boxs() {
+    let dir = temp_dir("orq-bgshell-");
+    let output = dir.write("bvf4wz8g5.output", "of this machine\n");
+    let root = dir.join("box");
+    let in_box = path::join(&[&root, &output]);
+    sync::mkdir(&path::dirname(&in_box), MkdirOptions::RECURSIVE).unwrap();
+    append(&in_box, "of the box\n");
+    let BoxChat { options, start, local } = box_chat(&root, &dir.join("account"));
+    let (h, peer) = background_shell_of(&output, options, start).await;
+
+    // A link that is down says nothing about the file: the tail goes on when it is back.
+    let seen = h.seen();
+    local.set_connected(false);
+    h.advance(POLL_MS).await;
+    drain().await;
+    assert_eq!(h.events.borrow()[seen..], [] as [Value; 0]);
+    local.set_connected(true);
+    h.advance(POLL_MS).await;
+    let polled = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(polled["payload"]["delta"], "of the box\n");
+
+    append(&in_box, "# pass 1\n");
+    let seen = h.seen();
+    peer.emit(shell_completed(&output));
+    h.wait_for_after("task.completed", seen).await;
+    assert_eq!(shell_deltas(&h.events.borrow()[seen..]), ["# pass 1\n"]);
     h.close().await;
 }
 
@@ -3458,17 +3552,8 @@ fn agent_said(uuid: &str, message_id: &str, block: Value) -> String {
     agent_row(json!({ "type": "assistant", "uuid": uuid, "message": { "id": message_id, "role": "assistant", "content": [block] } }))
 }
 
-/// "tails an agent's transcript into its member's drill-in, drained before the row that ends it"
-#[rt::test(paused)]
-async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
-    let config_dir = temp_dir("orq-workflow-");
-    let transcript_dir = config_dir.join("projects/-work-project/sess-1/subagents/workflows/wf_test");
-    sync::mkdir(&transcript_dir, MkdirOptions { recursive: true, ..Default::default() }).unwrap();
-    let transcript = path::join(&[&transcript_dir, "agent-a1b2c3.jsonl"]);
-    let h = harness().await;
-    let peer = h.start_with(StartSessionInput { home: account_home(config_dir.path()), ..start() }).await;
-    h.turn("run the workflow").await;
-
+/// The run's start edge, and the tool result that names where its transcripts are.
+fn launch_workflow(peer: &ScriptedQuery, transcript_dir: &str) {
     peer.emit(json!({
         "type": "system",
         "subtype": "task_started",
@@ -3499,6 +3584,41 @@ async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
         "session_id": "sess-1",
         "uuid": "u-wf-result"
     }));
+}
+/// Where the run's transcripts are in an account home.
+fn transcript_dir_of(config_dir: &str) -> String {
+    path::join(&[config_dir, "projects/-work-project/sess-1/subagents/workflows/wf_test"])
+}
+/// A turn that launched the workflow, whose transcript directory nobody made.
+async fn workflow_turn(config_dir: &str, options: HarnessOptions, start: StartSessionInput) -> (Harness, Rc<ScriptedQuery>) {
+    let h = make_harness(options).await;
+    let peer = h.start_with(start).await;
+    h.turn("run the workflow").await;
+    launch_workflow(&peer, &transcript_dir_of(config_dir));
+    h.wait_for("task.started").await;
+    (h, peer)
+}
+/// The transcript of the snapshot's agent below `root`: one call, unanswered.
+fn write_transcript(root: &str, config_dir: &str) -> String {
+    let dir = path::join(&[root, &transcript_dir_of(config_dir)]);
+    sync::mkdir(&dir, MkdirOptions::RECURSIVE).unwrap();
+    let transcript = path::join(&[&dir, "agent-a1b2c3.jsonl"]);
+    append(&transcript, &agent_said("r1", "m1", json!({ "type": "tool_use", "id": "toolu_read", "name": "Read", "input": { "file_path": "a.txt" } })));
+    transcript
+}
+
+/// "tails an agent's transcript into its member's drill-in, drained before the row that ends it"
+#[rt::test(paused)]
+async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
+    let config_dir = temp_dir("orq-workflow-");
+    let transcript_dir = transcript_dir_of(config_dir.path());
+    sync::mkdir(&transcript_dir, MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    let transcript = path::join(&[&transcript_dir, "agent-a1b2c3.jsonl"]);
+    let h = harness().await;
+    let peer = h.start_with(StartSessionInput { home: account_home(config_dir.path()), ..start() }).await;
+    h.turn("run the workflow").await;
+
+    launch_workflow(&peer, &transcript_dir);
     let after_event = |event: &Value| h.events.borrow().iter().position(|seen| seen == event).unwrap() + 1;
     let coordinator = h.wait_for("task.started").await;
     assert_eq!(coordinator["payload"]["taskId"], WF_TASK);
@@ -3580,6 +3700,64 @@ async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
     h.advance(POLL_MS).await;
     h.settle_files().await;
     assert_eq!(h.events.borrow()[after..], [] as [Value; 0]);
+    h.close().await;
+}
+
+/// "a transcript whose directory comes after the snapshot that names the agent is tailed once it is there"
+#[rt::test(paused)]
+async fn a_transcript_whose_directory_comes_later_is_tailed_once_it_is_there() {
+    let config_dir = temp_dir("orq-workflow-");
+    let on_account = StartSessionInput { home: account_home(config_dir.path()), ..start() };
+    let (h, peer) = workflow_turn(config_dir.path(), HarnessOptions::default(), on_account).await;
+    peer.emit(workflow_snapshot("progress", json!({})));
+    h.wait_for("task.progress").await;
+    h.settle_files().await;
+    h.advance(POLL_MS).await;
+    h.settle_files().await;
+
+    write_transcript("/", config_dir.path());
+    h.advance(POLL_MS).await;
+    let call = h.wait_for("item.started").await;
+    assert_eq!(call["itemId"], "toolu_read");
+    h.close().await;
+}
+
+/// "a box chat's transcripts are read in the box"
+#[rt::test(paused)]
+async fn a_box_chats_transcripts_are_read_in_the_box() {
+    let dir = temp_dir("orq-workflow-box-");
+    let (root, config_dir) = (dir.join("box"), dir.join("account"));
+    let BoxChat { options, start, .. } = box_chat(&root, &config_dir);
+    let (h, peer) = workflow_turn(&config_dir, options, start).await;
+    write_transcript(&root, &config_dir);
+    peer.emit(workflow_snapshot("progress", json!({})));
+    h.wait_for("task.progress").await;
+    h.advance(POLL_MS).await;
+    let call = h.wait_for("item.started").await;
+    assert_eq!(call["itemId"], "toolu_read");
+    assert_eq!(call["agentId"], WF_MEMBER);
+    h.close().await;
+}
+
+/// "an agent first named already finished has its transcript read once, and no call of it stays open"
+#[rt::test(paused)]
+async fn an_agent_first_named_already_finished_is_read_once() {
+    let config_dir = temp_dir("orq-workflow-");
+    let on_account = StartSessionInput { home: account_home(config_dir.path()), ..start() };
+    let (h, peer) = workflow_turn(config_dir.path(), HarnessOptions::default(), on_account).await;
+    let transcript = write_transcript("/", config_dir.path());
+    peer.emit(workflow_snapshot("done", json!({ "resultPreview": "alpha" })));
+    h.wait_for("item.started").await;
+    let closed = h.wait_for("item.completed").await;
+    assert_eq!(closed["itemId"], "toolu_read");
+    assert_eq!(closed["payload"]["status"], "failed");
+
+    append(&transcript, &agent_said("r2", "m2", json!({ "type": "text", "text": "late" })));
+    let seen = h.seen();
+    h.settle_files().await;
+    h.advance(POLL_MS).await;
+    h.settle_files().await;
+    assert_eq!(h.events.borrow()[seen..], [] as [Value; 0]);
     h.close().await;
 }
 

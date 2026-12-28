@@ -624,7 +624,7 @@ export class ClaudeNormalizer {
   }
 
   /** The envelope of a call's own event: its turn (never the active one), its item and its owner. */
-  private toolBase(tool: ToolInFlight, raw: RuntimeEventRaw) {
+  private toolBase(tool: ToolInFlight, raw?: RuntimeEventRaw) {
     return this.base({
       turnId: tool.turnId,
       itemId: tool.itemId,
@@ -1244,7 +1244,7 @@ export class ClaudeNormalizer {
   private forcedToolCompletion(
     tool: ToolInFlight,
     status: RuntimeItemStatus,
-    raw: RuntimeEventRaw
+    raw?: RuntimeEventRaw
   ): RuntimeEvent {
     return {
       ...this.toolBase(tool, raw),
@@ -3345,6 +3345,17 @@ export class ClaudeNormalizer {
     return events;
   }
 
+  /**
+   * Close what an ended member's transcript left unanswered, once the session
+   * has read it up: records that come after the member's end open calls that
+   * its `task.completed` no longer closes.
+   */
+  closeWorkflowAgentCalls(memberTaskId: string): RuntimeEvent[] {
+    return this.workflowMemberOf(memberTaskId)?.member.settled === true
+      ? this.closeInFlightToolsOf(memberTaskId)
+      : [];
+  }
+
   private handleTaskUpdated(
     message: Extract<SDKMessage, { type: "system"; subtype: "task_updated" }>,
     raw: RuntimeEventRaw
@@ -3541,7 +3552,7 @@ export class ClaudeNormalizer {
    * agent has ended nothing else would ever settle one whose result never
    * came.
    */
-  private closeInFlightToolsOf(taskId: string, raw: RuntimeEventRaw): RuntimeEvent[] {
+  private closeInFlightToolsOf(taskId: string, raw?: RuntimeEventRaw): RuntimeEvent[] {
     const events: RuntimeEvent[] = [];
     for (const [index, tool] of [...this.inFlightTools.entries()]) {
       if (tool.agentId !== taskId) {

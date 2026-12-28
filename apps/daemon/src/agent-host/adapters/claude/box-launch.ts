@@ -35,18 +35,44 @@
 import { readFile } from "node:fs/promises";
 
 import type { ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
-import { BoxProjectFs } from "../../../boxes/remote/fs/project-fs.ts";
+import type { BoxConnection } from "../../../boxes/contracts.ts";
+import { fsError, linkDownError } from "../../../boxes/remote/fs/errors.ts";
+import { BoxProjectFs, collect } from "../../../boxes/remote/fs/project-fs.ts";
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { claudeMcpSpec, expandEnvReferences, expandMcpSpec, type McpBridgePlan, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
 import { joinBoxPath } from "../../boxes/launch-info.ts";
+import type { TailSource } from "../../support/tail-file.ts";
 import { claudeBoxCredentials, isOwnBoxLogin, NOT_OURS, readOwnBoxFile } from "../../../boxes/broker/credentials.ts";
 import { claudeConfigDir, claudeJsonPath } from "./config-dir.ts";
 import { claudeVersionGateMessage, meetsMinimumClaudeVersion, parseClaudeVersion } from "./models.ts";
 import type { ClaudeProfileLaunch, ClaudeProfileLaunchFiles } from "./profile-launch.ts";
 
 type Doc = Record<string, unknown>;
+
+/** The files a box's CLI writes in its box: a background shell's output, a workflow agent's transcript. */
+export class BoxTailSource implements TailSource {
+  constructor(private readonly connection: BoxConnection) {}
+
+  /** `path` is a BOX path. */
+  async read(path: string, { offset, limit }: { offset: number; limit: number }): ReturnType<TailSource["read"]> {
+    const { connection } = this;
+    if (!connection.connected) return null;
+    try {
+      const found = await connection.request("fs.stat", { path });
+      if (found === null) throw fsError("ENOENT", `no such file or directory in the box, '${path}'`);
+      if (found.kind !== "file") throw fsError("EINVAL", `not a file in the box, '${path}'`);
+      const start = found.size < offset ? 0 : offset;
+      const length = Math.min(found.size - start, limit);
+      if (length <= 0) return { start, bytes: Buffer.alloc(0) };
+      return { start, bytes: await collect(await connection.readFile(path, { offset: start, length }), length) };
+    } catch (error) {
+      if (!connection.connected || linkDownError(error, connection.boxId) !== null) return null;
+      throw error;
+    }
+  }
+}
 
 /** Everything a box start hands `ClaudeSession`. */
 export interface ClaudeBoxSession {

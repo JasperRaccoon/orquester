@@ -33,15 +33,59 @@ use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{
 };
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_agent_isolation_1::agent_isolation::claude_names::{ClaudeNamesFs, Doc};
-use orq_api_1::api_pkg::box_protocol::{BoxFsMkdirParams, BoxFsRmParams, box_methods};
+use orq_agent_host_support_1::agent_host::support::tail_file::{TailChunk, TailReadOptions, TailSource};
+use orq_api_1::api_pkg::box_protocol::{BoxFsKind, BoxFsMkdirParams, BoxFsRmParams, BoxFsStatParams, box_methods};
 use orq_api_1::api_pkg::boxes::BoxOs;
-use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxRequestOptions, BoxWriteFileOptions};
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions};
 use orq_boxes_github_1::boxes::broker::credentials::{OwnBoxFile, claude_box_credentials, is_own_box_login, read_own_box_file};
-use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
+use orq_boxes_remote_1::boxes::remote::fs::errors::{fs_error, link_down_error};
+use orq_boxes_remote_1::boxes::remote::fs::project_fs::{BoxProjectFs, collect};
 use rt::{Env, LocalBoxFuture, Result, fs, json};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// The files a box's CLI writes in its box: a background shell's output, a workflow agent's transcript.
+pub struct BoxTailSource {
+    connection: Rc<dyn BoxConnection>,
+}
+impl BoxTailSource {
+    pub fn new(connection: Rc<dyn BoxConnection>) -> Self {
+        BoxTailSource { connection }
+    }
+}
+impl TailSource for BoxTailSource {
+    /// `path` is a BOX path.
+    fn read(&self, path: &str, options: TailReadOptions) -> LocalBoxFuture<'static, Result<Option<TailChunk>>> {
+        let (connection, path) = (self.connection.clone(), path.to_owned());
+        Box::pin(async move {
+            if !connection.connected() {
+                return Ok(None);
+            }
+            match read_box_chunk(&*connection, path, options).await {
+                Err(error) if !connection.connected() || link_down_error(&error, connection.box_id()).is_some() => Ok(None),
+                read => read.map(Some),
+            }
+        })
+    }
+}
+
+async fn read_box_chunk(connection: &dyn BoxConnection, path: String, options: TailReadOptions) -> Result<TailChunk> {
+    let params = BoxFsStatParams { path: path.clone(), ..Default::default() };
+    let Some(found) = connection.request(box_methods::FsStat, params, BoxRequestOptions::default()).await? else {
+        return Err(fs_error("ENOENT", &format!("no such file or directory in the box, '{path}'")));
+    };
+    if found.kind != BoxFsKind::File {
+        return Err(fs_error("EINVAL", &format!("not a file in the box, '{path}'")));
+    }
+    let start = if found.size < options.offset { 0 } else { options.offset };
+    let length = (found.size - start).min(options.limit);
+    if length <= 0 {
+        return Ok(TailChunk { start, ..Default::default() });
+    }
+    let range = BoxReadFileOptions { offset: Some(start), length: Some(length), ..Default::default() };
+    Ok(TailChunk { start, bytes: collect(connection.read_file(&path, range).await?, length).await? })
+}
 
 /// Everything a box start hands `ClaudeSession`. Holds SECRETS (`env`, `profile_launch`): no `Debug`.
 #[derive(Clone)]

@@ -176,7 +176,7 @@ fn assert_read_length(length: i64) -> Result<()> {
 }
 
 /// The stream's bytes; more than `length` (a box ignoring the range it was asked for) fails.
-async fn collect(stream: Readable, length: i64) -> Result<Bytes> {
+pub async fn collect(stream: Readable, length: i64) -> Result<Bytes> {
     let mut bytes = Vec::new();
     let mut chunks = stream.iter();
     while let Some(chunk) = chunks.next().await {

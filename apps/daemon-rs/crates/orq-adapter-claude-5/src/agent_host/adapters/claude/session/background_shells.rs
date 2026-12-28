@@ -1,11 +1,13 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 136-160, 916-1060): background shells' output files, tailed.
 use super::ClaudeSession;
+use super::super::box_launch::BoxTailSource;
 use super::state::BackgroundShellTail;
 use orq_adapter_claude_3::agent_host::adapters::claude::normalize::BackgroundShellChange;
 use orq_agent_host_support_1::agent_host::support::tail_file::{
-    FileTail, FileTailOptions, TAIL_MAX_READ_BYTES, TAIL_MAX_TOTAL_BYTES, resolve_tilde_path,
+    FileTail, FileTailOptions, TAIL_MAX_READ_BYTES, TAIL_MAX_TOTAL_BYTES, TailSource, resolve_tilde_path,
 };
 use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
+use orq_api_1::api_pkg::boxes::BoxOs;
 use rt::{Promise, os, time};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,11 +33,15 @@ impl ClaudeSession {
         if self.closed.get() || self.background_shells.borrow().contains_key(&task_id) {
             return;
         }
-        // The CLI abbreviates the path against ITS home, which is the managed account home this session launched with, not the daemon user's.
+        // The CLI abbreviates the path against ITS home: the box's, or the one this session launched with, not the daemon user's.
         let env = &self.options.env;
-        let home = env.get("HOME").or_else(|| env.get("USERPROFILE")).cloned().unwrap_or_else(os::homedir);
+        let home = match &self.options.box_ {
+            Some(box_) => box_.launch.sys().home.clone(),
+            None => env.get("HOME").or_else(|| env.get("USERPROFILE")).cloned().unwrap_or_else(os::homedir),
+        };
+        let path = resolve_tilde_path(&self.cli_path(&output_file), &self.cli_path(&home));
         let entry = Rc::new(BackgroundShellTail {
-            tail: FileTail::new(FileTailOptions { path: resolve_tilde_path(&output_file, &home) }),
+            tail: FileTail::new(FileTailOptions { path, source: self.cli_files() }),
             timer: RefCell::default(),
             stopped: Cell::new(false),
             polling: RefCell::default(),
@@ -43,6 +49,17 @@ impl ClaudeSession {
         });
         self.background_shells.borrow_mut().insert(task_id.clone(), entry.clone());
         self.schedule_background_shell_poll(task_id, &entry);
+    }
+
+    /// Where the files the CLI writes are: in the box it runs in, or here.
+    pub(super) fn cli_files(&self) -> Option<Rc<dyn TailSource>> {
+        self.options.box_.as_ref().map(|box_| Rc::new(BoxTailSource::new(box_.launch.connection.clone())) as _)
+    }
+
+    /// A path the CLI named, with `/` separators (a Windows box takes both).
+    pub(super) fn cli_path(&self, path: &str) -> String {
+        let windows = self.options.box_.as_ref().is_some_and(|box_| box_.launch.sys().os == BoxOs::Win32);
+        if windows { path.replace('\\', "/") } else { path.to_owned() }
     }
 
     fn schedule_background_shell_poll(&self, task_id: String, entry: &Rc<BackgroundShellTail>) {

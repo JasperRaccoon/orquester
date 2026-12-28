@@ -46,7 +46,7 @@ fn row_summary(event: &Value) -> String {
 }
 
 fn tail(path: &str) -> std::rc::Rc<JsonlFileTail> {
-    JsonlFileTail::new(FileTailOptions { path: path.to_owned() })
+    JsonlFileTail::new(FileTailOptions { path: path.to_owned(), ..Default::default() })
 }
 
 fn phases() -> [TaskWorkflowPhase; 2] {

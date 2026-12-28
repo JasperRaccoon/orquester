@@ -520,14 +520,15 @@ impl ClaudeNormalizer {
 
     /// A task's terminal edge closes whatever of its own calls is still open, `failed`, each on its own turn, BEFORE the task's row: a running
     /// state never outlives its owner.
-    pub(super) fn close_in_flight_tools_of(&self, task_id: &str, raw: &RuntimeEventRaw) -> Vec<RuntimeEvent> {
+    pub(super) fn close_in_flight_tools_of<'a>(&self, task_id: &str, raw: impl Into<Option<&'a RuntimeEventRaw>>) -> Vec<RuntimeEvent> {
+        let raw = raw.into();
         let open: Vec<_> = {
             let mut tools = self.in_flight_tools.borrow_mut();
             let keys: Vec<i64> =
                 tools.iter().filter(|(_, tool)| tool.agent_id.as_deref() == Some(task_id)).map(|(index, _)| *index).collect();
             keys.iter().filter_map(|index| tools.shift_remove(index)).collect()
         };
-        open.iter().map(|tool| self.forced_tool_completion(tool, RuntimeItemStatus::Failed, raw.clone())).collect()
+        open.iter().map(|tool| self.forced_tool_completion(tool, RuntimeItemStatus::Failed, raw.cloned())).collect()
     }
 
     /// A subagent this adapter put on the roster, never a shell or a suppressed task.

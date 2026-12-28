@@ -1224,22 +1224,29 @@ export class ClaudeSession {
       label: "claude/workflow-transcript-tail",
       timeoutMs: BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS
     };
+    const timedOut = (error: unknown): void =>
+      this.options.context.logger.warn(
+        `claude: reading a workflow transcript timed out: ${errorMessage(error)}`
+      );
+    if (!entry.inside) {
+      try {
+        const inside = await withDeadline(this.workflowTailInside(tail.path), deadline);
+        if (inside !== true) {
+          return inside === false;
+        }
+        entry.inside = true;
+      } catch (error) {
+        timedOut(error);
+        return false;
+      }
+    }
     for (let read = 0; read < maxReads && !this.closed; read += 1) {
       const before = tail.bytesRead;
       let result: Awaited<ReturnType<JsonlFileTail["read"]>>;
       try {
-        if (!entry.inside) {
-          const inside = await withDeadline(this.workflowTailInside(tail.path), deadline);
-          if (inside !== true) {
-            return inside === false;
-          }
-          entry.inside = true;
-        }
         result = await withDeadline(tail.read(), deadline);
       } catch (error) {
-        this.options.context.logger.warn(
-          `claude: reading a workflow transcript timed out: ${errorMessage(error)}`
-        );
+        timedOut(error);
         return false;
       }
       if (this.closed) {

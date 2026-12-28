@@ -133,13 +133,13 @@ impl ClaudeNormalizer {
     }
 
     /// The envelope of a call's own event: its turn (never the active one), its item and its owner.
-    pub(super) fn tool_base(&self, tool: &ToolInFlight, raw: RuntimeEventRaw) -> RuntimeEventBase {
+    pub(super) fn tool_base(&self, tool: &ToolInFlight, raw: impl Into<Option<RuntimeEventRaw>>) -> RuntimeEventBase {
         self.base(EventExtra {
             turn_id: tool.turn_id.clone(),
             item_id: Some(tool.item_id.clone()),
             provider_item_id: Some(tool.item_id.clone()),
             agent_id: tool.agent_id.clone(),
-            raw: Some(raw),
+            raw: raw.into(),
             ..Default::default()
         })
     }

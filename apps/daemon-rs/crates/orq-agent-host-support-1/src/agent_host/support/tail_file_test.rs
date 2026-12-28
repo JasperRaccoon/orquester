@@ -7,7 +7,7 @@ use rt::testing::temp_dir;
 use serde_json::json;
 
 fn tail(path: &str) -> Rc<FileTail> {
-    FileTail::new(FileTailOptions { path: path.to_owned() })
+    FileTail::new(FileTailOptions { path: path.to_owned(), ..Default::default() })
 }
 fn read(text: &str, done: bool) -> FileTailRead {
     FileTailRead { text: text.to_owned(), done }
@@ -127,7 +127,7 @@ fn resolves_a_leading_tilde_against_the_clis_own_home() {
 async fn a_jsonl_tail_waits_for_its_file_and_its_newlines_and_never_follows_a_link() {
     let dir = temp_dir("orq-tail-");
     let path = dir.join("agent.jsonl");
-    let tail = JsonlFileTail::new(FileTailOptions { path: path.clone() });
+    let tail = JsonlFileTail::new(FileTailOptions { path: path.clone(), ..Default::default() });
     assert_eq!(tail.read().await, JsonlFileTailRead::default(), "not written yet is not an end");
 
     sync::write_file(&path, "{\"n\":1}\nnot json\n\n{\"n\":").unwrap();
@@ -142,6 +142,6 @@ async fn a_jsonl_tail_waits_for_its_file_and_its_newlines_and_never_follows_a_li
 
     let link = dir.join("link.jsonl");
     sync::symlink(&path, &link).unwrap();
-    let linked = JsonlFileTail::new(FileTailOptions { path: link });
+    let linked = JsonlFileTail::new(FileTailOptions { path: link, ..Default::default() });
     assert_eq!(linked.read().await, JsonlFileTailRead { records: vec![], done: true });
 }

@@ -362,7 +362,12 @@ impl ClaudeNormalizer {
 
     /// `item.completed` for a call whose own result never came: its turn, its owner or its session ended first. Like every event of the call
     /// it rides the call's own turn and carries the call's owner.
-    pub(super) fn forced_tool_completion(&self, tool: &ToolInFlight, status: RuntimeItemStatus, raw: RuntimeEventRaw) -> RuntimeEvent {
+    pub(super) fn forced_tool_completion(
+        &self,
+        tool: &ToolInFlight,
+        status: RuntimeItemStatus,
+        raw: impl Into<Option<RuntimeEventRaw>>,
+    ) -> RuntimeEvent {
         RuntimeEvent::new(self.tool_base(tool, raw), RuntimeEventBody::ItemCompleted(tool_item_payload(tool, status)))
     }
 }

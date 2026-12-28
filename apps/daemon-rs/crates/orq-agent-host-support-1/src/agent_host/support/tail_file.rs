@@ -7,10 +7,11 @@
 //!   naming the file and then nothing;
 //! - a read failure is terminal and is reported as text, never as an error: this runs from a timer inside the host.
 use super::ndjson::NdjsonLineReader;
-use rt::fs::{self, FileHandle, constants};
+use rt::fs::{self, constants};
 use rt::promise::Deferred;
+use rt::stream::Bytes;
 use rt::string_decoder::StringDecoder;
-use rt::{Error, Promise, Result, json, str16};
+use rt::{Error, LocalBoxFuture, Promise, Result, json, str16};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -32,15 +33,69 @@ pub struct FileTailRead {
     pub done: bool,
 }
 
-/// What a [`FileTail`] or a [`JsonlFileTail`] is made with.
+/// What [`TailSource::read`] answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TailChunk {
+    /// Where `bytes` begins: the offset asked for, or 0 for a file that is shorter than that.
+    pub start: i64,
+    /// Empty when nothing was appended.
+    pub bytes: Bytes,
+}
+
+/// What one [`TailSource::read`] asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TailReadOptions {
+    pub offset: i64,
+    pub limit: i64,
+    /// False refuses a path that is a link.
+    pub follow_link: bool,
+}
+
+/// The machine a tailed file is on.
+pub trait TailSource {
+    /// At most `limit` bytes from `offset` on, or from the file's start when it was truncated or replaced below `offset`. `None`: the machine is
+    /// out of reach right now, which says nothing about the file. Fails when the file cannot be read.
+    fn read(&self, path: &str, options: TailReadOptions) -> LocalBoxFuture<'static, Result<Option<TailChunk>>>;
+}
+
+/// The files of this machine.
+struct HostTailSource;
+impl TailSource for HostTailSource {
+    fn read(&self, path: &str, options: TailReadOptions) -> LocalBoxFuture<'static, Result<Option<TailChunk>>> {
+        let path = path.to_owned();
+        Box::pin(async move {
+            let link = if options.follow_link { 0 } else { constants::O_NOFOLLOW };
+            let handle = fs::open(&path, constants::O_RDONLY | link).await?;
+            let read = async {
+                let size = handle.stat().await?.size;
+                let start = if size < options.offset { 0 } else { options.offset };
+                let length = (size - start).min(options.limit);
+                if length <= 0 {
+                    return Ok(Some(TailChunk { start, bytes: Bytes::new() }));
+                }
+                let bytes = handle.read_up_to(length as usize, Some(start)).await?;
+                Ok(Some(TailChunk { start, bytes: bytes.into() }))
+            }
+            .await;
+            // The read already produced its answer; a failing close is noise.
+            let _ = handle.close().await;
+            read
+        })
+    }
+}
+
+/// What a [`FileTail`] or a [`JsonlFileTail`] is made with.
+#[derive(Clone, Default)]
 pub struct FileTailOptions {
     pub path: String,
+    /// Where the file is; default: this machine.
+    pub source: Option<Rc<dyn TailSource>>,
 }
 
 /// A bounded tail of a text file.
 pub struct FileTail {
     pub path: String,
+    source: Rc<dyn TailSource>,
     decoder: RefCell<StringDecoder>,
     offset: Cell<i64>,
     consumed: Cell<i64>,
@@ -53,6 +108,7 @@ impl FileTail {
     pub fn new(options: FileTailOptions) -> Rc<Self> {
         Rc::new(FileTail {
             path: options.path,
+            source: options.source.unwrap_or_else(|| Rc::new(HostTailSource)),
             decoder: RefCell::new(StringDecoder::new()),
             offset: Cell::new(0),
             consumed: Cell::new(0),
@@ -89,36 +145,20 @@ impl FileTail {
         if self.done.get() {
             return FileTailRead { text: String::new(), done: true };
         }
-        let read = match fs::open(&self.path, "r").await {
-            Ok(handle) => {
-                let read = self.read_appended(&handle).await;
-                // The read already produced its answer; a failing close is noise.
-                let _ = handle.close().await;
-                read
-            }
-            Err(error) => Err(error),
-        };
-        read.unwrap_or_else(|error| {
+        self.read_appended().await.unwrap_or_else(|error| {
             self.done.set(true);
             FileTailRead { text: self.error_notice(&error), done: true }
         })
     }
 
-    async fn read_appended(&self, handle: &FileHandle) -> Result<FileTailRead> {
-        let size = handle.stat().await?.size;
-        if size < self.offset.get() {
-            // Truncated or replaced under us: the old offset would read nothing forever, so start over.
-            self.offset.set(0);
+    async fn read_appended(&self) -> Result<FileTailRead> {
+        let limit = TAIL_MAX_READ_BYTES.min(TAIL_MAX_TOTAL_BYTES - self.consumed.get());
+        let options = TailReadOptions { offset: self.offset.get(), limit, follow_link: true };
+        let Some(TailChunk { start, bytes }) = self.source.read(&self.path, options).await? else { return Ok(FileTailRead::default()) };
+        if start < self.offset.get() {
             self.decoder.replace(StringDecoder::new());
         }
-        let budget = TAIL_MAX_TOTAL_BYTES - self.consumed.get();
-        let available = size - self.offset.get();
-        if available <= 0 {
-            return Ok(FileTailRead::default());
-        }
-        let length = available.min(TAIL_MAX_READ_BYTES).min(budget);
-        let bytes = handle.read_up_to(length as usize, Some(self.offset.get())).await?;
-        self.offset.set(self.offset.get() + bytes.len() as i64);
+        self.offset.set(start + bytes.len() as i64);
         self.consumed.set(self.consumed.get() + bytes.len() as i64);
         let mut text = self.decoder.borrow_mut().write(&bytes);
         if self.consumed.get() >= TAIL_MAX_TOTAL_BYTES {
@@ -170,6 +210,7 @@ pub struct JsonlFileTailRead {
 /// creates it on the agent's first write. Never through a link.
 pub struct JsonlFileTail {
     pub path: String,
+    source: Rc<dyn TailSource>,
     offset: Cell<i64>,
     reader: RefCell<NdjsonLineReader>,
     done: Cell<bool>,
@@ -181,6 +222,7 @@ impl JsonlFileTail {
     pub fn new(options: FileTailOptions) -> Rc<Self> {
         Rc::new(JsonlFileTail {
             path: options.path,
+            source: options.source.unwrap_or_else(|| Rc::new(HostTailSource)),
             offset: Cell::new(0),
             reader: RefCell::default(),
             done: Cell::new(false),
@@ -216,17 +258,7 @@ impl JsonlFileTail {
         if self.done.get() {
             return JsonlFileTailRead { records: Vec::new(), done: true };
         }
-        // Never through a link: the file is the CLI's own, in its own tree.
-        let read = match fs::open(&self.path, constants::O_RDONLY | constants::O_NOFOLLOW).await {
-            Ok(handle) => {
-                let read = self.read_records(&handle).await;
-                // The read already produced its answer; a failing close is noise.
-                let _ = handle.close().await;
-                read
-            }
-            Err(error) => Err(error),
-        };
-        match read {
+        match self.read_records().await {
             Ok(records) => JsonlFileTailRead { records, done: false },
             Err(error) if error.code() == Some("ENOENT") => JsonlFileTailRead::default(),
             Err(_) => {
@@ -236,20 +268,15 @@ impl JsonlFileTail {
         }
     }
 
-    async fn read_records(&self, handle: &FileHandle) -> Result<Vec<Value>> {
-        let size = handle.stat().await?.size;
-        if size < self.offset.get() {
+    async fn read_records(&self) -> Result<Vec<Value>> {
+        // Never through a link: the file is the CLI's own, in its own tree.
+        let options = TailReadOptions { offset: self.offset.get(), limit: JSONL_TAIL_MAX_READ_BYTES, follow_link: false };
+        let Some(TailChunk { start, bytes }) = self.source.read(&self.path, options).await? else { return Ok(Vec::new()) };
+        if start < self.offset.get() {
             // Replaced under us: the caller skips records it already has.
-            self.offset.set(0);
             self.reader.replace(NdjsonLineReader::new());
         }
-        let available = size - self.offset.get();
-        if available <= 0 {
-            return Ok(Vec::new());
-        }
-        let length = available.min(JSONL_TAIL_MAX_READ_BYTES);
-        let bytes = handle.read_up_to(length as usize, Some(self.offset.get())).await?;
-        self.offset.set(self.offset.get() + bytes.len() as i64);
+        self.offset.set(start + bytes.len() as i64);
         let lines = self.reader.borrow().push(&bytes);
         // A torn or foreign line is skipped: the rest of the file is still good.
         Ok(lines.iter().filter(|line| !str16::trim(line).is_empty()).filter_map(|line| json::parse(line).ok()).collect())

@@ -4,9 +4,11 @@ use super::background_shells::{BACKGROUND_SHELL_TAIL_INTERVAL_MS, BACKGROUND_SHE
 use super::state::{WorkflowAgentTail, WorkflowRunTails};
 use orq_adapter_claude_3::agent_host::adapters::claude::normalize::WorkflowAgentChange;
 use orq_adapter_claude_4::agent_host::adapters::claude::config_dir::claude_config_dir;
+use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
 use orq_agent_host_support_1::agent_host::support::tail_file::{FileTailOptions, JsonlFileTail};
 use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
 use rt::{Promise, fs, path, time};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// A drain of one workflow's transcripts reads at most this many chunks per agent before the frame that settles it is handled (16 MiB), so an
@@ -17,12 +19,19 @@ impl ClaudeSession {
     pub(super) fn on_workflow_agent(self: &Rc<Self>, change: WorkflowAgentChange) {
         let (coordinator_task_id, member_task_id, transcript_path) = match change {
             WorkflowAgentChange::Stop { coordinator_task_id } => {
-                self.workflow_tails.borrow_mut().shift_remove(&coordinator_task_id);
+                let run = self.workflow_tails.borrow_mut().shift_remove(&coordinator_task_id);
+                for entry in run.map(|tails| tails.take()).unwrap_or_default().into_values() {
+                    self.finish_workflow_tail(entry);
+                }
                 return;
             }
             WorkflowAgentChange::Untail { coordinator_task_id, member_task_id } => {
-                if let Some(tails) = self.workflow_tails.borrow().get(&coordinator_task_id) {
-                    tails.borrow_mut().retain(|_, entry| entry.member_task_id != member_task_id);
+                let run = self.workflow_tails.borrow().get(&coordinator_task_id).cloned();
+                let Some(tails) = run else { return };
+                let ended: Vec<_> = tails.borrow().values().filter(|entry| entry.member_task_id == member_task_id).cloned().collect();
+                tails.borrow_mut().retain(|_, entry| entry.member_task_id != member_task_id);
+                for entry in ended {
+                    self.finish_workflow_tail(entry);
                 }
                 return;
             }
@@ -33,45 +42,57 @@ impl ClaudeSession {
         if self.closed.get() {
             return;
         }
-        // The path comes from the CLI's own tool result, and it is only ever one of its agent transcripts under this session's config dir.
-        let path = path::resolve(&[&transcript_path]);
-        let projects_dir = path::join(&[&claude_config_dir(&self.options.env), "projects"]);
-        let logger = self.options.context.logger.clone();
-        let outside = format!("claude: not tailing a workflow transcript outside {projects_dir}: {path}");
+        // The path comes from the CLI's own tool result, and it is only ever one of its agent transcripts under its config dir.
+        let box_ = self.options.box_.as_ref();
+        let path = path::normalize(&self.cli_path(&transcript_path));
+        let config_dir = claude_config_dir(box_.map_or(&self.options.env, |box_| &box_.env));
+        let projects_dir = path::join(&[&self.cli_path(&config_dir), "projects"]);
         if !path.starts_with(&format!("{projects_dir}{}", path::SEP))
             || !rt::re!(r"^agent-[A-Za-z0-9_-]+\.jsonl$").test(&path::basename(&path))
         {
-            logger.warn(&outside, None);
-            return;
-        }
-        // The lexical check above, again on real paths: `projects` may itself be a link, and nothing under it may lead out of it.
-        let this = self.clone();
-        rt::spawn(async move {
-            let dir = path::dirname(&path);
-            match futures::future::try_join(fs::realpath(&projects_dir), fs::realpath(&dir)).await {
-                Ok((real_projects, real_dir)) if real_dir.starts_with(&format!("{real_projects}{}", path::SEP)) => {
-                    this.register_workflow_agent(coordinator_task_id, member_task_id, path);
-                }
-                Ok(_) => logger.warn(&outside, None),
-                Err(error) => {
-                    let message = format!("claude: not tailing a workflow transcript it cannot resolve: {path}: {}", error.message());
-                    logger.warn(&message, None);
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn register_workflow_agent(&self, coordinator_task_id: String, member_task_id: String, path: String) {
-        if self.closed.get() {
+            self.options.context.logger.warn(&format!("claude: not tailing a workflow transcript outside {projects_dir}: {path}"), None);
             return;
         }
         let tails = self.workflow_tails.borrow_mut().entry(coordinator_task_id).or_default().clone();
-        tails
-            .borrow_mut()
-            .entry(path.clone())
-            .or_insert_with(|| WorkflowAgentTail { member_task_id, tail: JsonlFileTail::new(FileTailOptions { path }) });
+        tails.borrow_mut().entry(path.clone()).or_insert_with(|| {
+            Rc::new(WorkflowAgentTail {
+                member_task_id,
+                tail: JsonlFileTail::new(FileTailOptions { path, source: self.cli_files() }),
+                // A box's files are all the box's own: nothing of this machine is behind a link there.
+                inside: Cell::new(box_.is_some()),
+            })
+        });
         self.schedule_workflow_tail_poll();
+    }
+
+    /// An agent whose end was reported together with its start has a transcript nobody has read: it is read once, up to its end, and a call it
+    /// left unanswered is closed as the agent's end closed the others.
+    fn finish_workflow_tail(self: &Rc<Self>, entry: Rc<WorkflowAgentTail>) {
+        if entry.tail.bytes_read() > 0 || self.closed.get() {
+            return;
+        }
+        let this = self.clone();
+        self.queue_workflow_read(async move {
+            this.read_workflow_tail(&entry, WORKFLOW_TAIL_DRAIN_MAX_READS).await;
+            if !this.closed.get() {
+                this.emit(this.normalizer.close_workflow_agent_calls(&entry.member_task_id));
+            }
+        });
+    }
+
+    /// The lexical check of [`Self::on_workflow_agent`] again, on real paths: `projects` may itself be a link, and nothing under it may lead out
+    /// of it. `None`: the directory is not there yet.
+    async fn workflow_tail_inside(config_dir: String, path: String, logger: Rc<dyn AdapterLogger>) -> Option<bool> {
+        let projects_dir = path::join(&[&config_dir, "projects"]);
+        let dir = path::dirname(&path);
+        let message = match futures::future::try_join(fs::realpath(&projects_dir), fs::realpath(&dir)).await {
+            Ok((real_projects, real_dir)) if real_dir.starts_with(&format!("{real_projects}{}", path::SEP)) => return Some(true),
+            Ok(_) => format!("claude: not tailing a workflow transcript outside {projects_dir}: {path}"),
+            Err(error) if error.code() == Some("ENOENT") => return None,
+            Err(error) => format!("claude: not tailing a workflow transcript it cannot resolve: {path}: {}", error.message()),
+        };
+        logger.warn(&message, None);
+        Some(false)
     }
 
     fn schedule_workflow_tail_poll(&self) {
@@ -96,44 +117,72 @@ impl ClaudeSession {
         self.read_workflow_tails(Some(coordinator_task_id.to_owned()), WORKFLOW_TAIL_DRAIN_MAX_READS)
     }
 
-    /// Up to `max_reads` chunks of each transcript (of one run, or of all), each one's new records projected into its member's items. Serialised
-    /// on `workflow_tail_work`.
+    /// Up to `max_reads` chunks of each transcript (of one run, or of all).
     fn read_workflow_tails(self: &Rc<Self>, coordinator_task_id: Option<String>, max_reads: i64) -> Promise<()> {
-        let (this, before) = (self.clone(), self.workflow_tail_work.borrow().clone());
-        let work = rt::spawn(async move {
-            before.await;
+        let this = self.clone();
+        self.queue_workflow_read(async move {
             let runs: Vec<WorkflowRunTails> = match coordinator_task_id {
                 None => this.workflow_tails.borrow().values().cloned().collect(),
                 Some(id) => this.workflow_tails.borrow().get(&id).cloned().into_iter().collect(),
             };
-            for tails in runs {
-                let entries: Vec<_> = tails.borrow().iter().map(|(path, entry)| (path.clone(), entry.clone())).collect();
-                for (path, entry) in entries {
-                    if !this.read_workflow_tail(&tails, &path, &entry, max_reads).await {
-                        return;
-                    }
+            let mut reads = Vec::new();
+            for tails in &runs {
+                for (path, entry) in tails.borrow().clone() {
+                    let this = &this;
+                    reads.push(async move {
+                        if this.read_workflow_tail(&entry, max_reads).await {
+                            tails.borrow_mut().shift_remove(&path);
+                        }
+                    });
                 }
             }
+            // Side by side: a box answers each read over its link, and a drain holds the message loop.
+            futures::future::join_all(reads).await;
+        })
+    }
+
+    /// Serialised on `workflow_tail_work`.
+    fn queue_workflow_read(&self, read: impl Future<Output = ()> + 'static) -> Promise<()> {
+        let before = self.workflow_tail_work.borrow().clone();
+        let work = rt::spawn(async move {
+            before.await;
+            read.await;
         });
         self.workflow_tail_work.replace(work.clone());
         work
     }
 
-    /// Up to `max_reads` chunks of one transcript. False when the session closed during a read: nothing more is read.
-    async fn read_workflow_tail(&self, tails: &WorkflowRunTails, path: &str, entry: &WorkflowAgentTail, max_reads: i64) -> bool {
+    /// Up to `max_reads` chunks of one transcript, its new records projected into its member's items. True when there is nothing more to read,
+    /// ever.
+    async fn read_workflow_tail(&self, entry: &WorkflowAgentTail, max_reads: i64) -> bool {
+        let deadline = || DeadlineOptions::new("claude/workflow-transcript-tail", BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS);
+        let timed_out = |error: &rt::Error| {
+            let message = format!("claude: reading a workflow transcript timed out: {}", error.message());
+            self.options.context.logger.warn(&message, None);
+        };
+        if !entry.inside.get() {
+            let (config_dir, logger) = (claude_config_dir(&self.options.env), self.options.context.logger.clone());
+            let inside = Self::workflow_tail_inside(config_dir, entry.tail.path.clone(), logger);
+            match with_deadline(async move { Ok(inside.await) }, deadline()).await {
+                Ok(Some(true)) => entry.inside.set(true),
+                Ok(found) => return found.is_some(),
+                Err(error) => {
+                    timed_out(&error);
+                    return false;
+                }
+            }
+        }
         for _ in 0..max_reads {
             if self.closed.get() {
-                return true;
+                return false;
             }
             let before = entry.tail.bytes_read();
             let tail = entry.tail.clone();
-            let deadline = DeadlineOptions::new("claude/workflow-transcript-tail", BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS);
-            let result = match with_deadline(async move { Ok(tail.read().await) }, deadline).await {
+            let result = match with_deadline(async move { Ok(tail.read().await) }, deadline()).await {
                 Ok(result) => result,
                 Err(error) => {
-                    let message = format!("claude: reading a workflow transcript timed out: {}", error.message());
-                    self.options.context.logger.warn(&message, None);
-                    return true;
+                    timed_out(&error);
+                    return false;
                 }
             };
             if self.closed.get() {
@@ -143,15 +192,14 @@ impl ClaudeSession {
                 self.emit(self.normalizer.workflow_agent_records(&entry.member_task_id, &result.records));
             }
             if result.done {
-                tails.borrow_mut().shift_remove(path);
                 return true;
             }
             // Not "no records": a chunk inside one long line yields none, and the drain must read on to that line's end.
             if entry.tail.bytes_read() == before {
-                return true;
+                return false;
             }
         }
-        true
+        false
     }
 
     pub(super) fn stop_all_workflow_tails(&self) {

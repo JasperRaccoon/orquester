@@ -40,14 +40,15 @@ pub(super) struct BackgroundShellTail {
 }
 
 /// One workflow agent attempt's transcript, tailed into its member's drill-in.
-#[derive(Clone)]
 pub(super) struct WorkflowAgentTail {
     pub member_task_id: String,
     pub tail: Rc<JsonlFileTail>,
+    /// Its directory was found to be inside the config dir's `projects`, on real paths too.
+    pub inside: Cell<bool>,
 }
 
 /// One run's transcripts, by path. Shared, as a read in flight goes on with the run it began on.
-pub(super) type WorkflowRunTails = Rc<RefCell<IndexMap<String, WorkflowAgentTail>>>;
+pub(super) type WorkflowRunTails = Rc<RefCell<IndexMap<String, Rc<WorkflowAgentTail>>>>;
 
 /// An approval card waiting for a person. Taken out of its map before it is settled, so it is settled once.
 #[derive(Clone)]

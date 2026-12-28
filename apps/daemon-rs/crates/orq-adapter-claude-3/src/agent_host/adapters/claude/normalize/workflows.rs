@@ -311,4 +311,13 @@ impl ClaudeNormalizer {
         }
         events
     }
+
+    /// Close what an ended member's transcript left unanswered, once the session has read it up: records that come after the member's end open
+    /// calls that its `task.completed` no longer closes.
+    pub fn close_workflow_agent_calls(&self, member_task_id: &str) -> Vec<RuntimeEvent> {
+        match self.workflow_member_of(member_task_id) {
+            Some(found) if found.member.borrow().settled => self.close_in_flight_tools_of(member_task_id, None),
+            _ => Vec::new(),
+        }
+    }
 }

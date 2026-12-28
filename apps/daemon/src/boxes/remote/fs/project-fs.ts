@@ -108,7 +108,7 @@ function assertReadLength(length: number): void {
 }
 
 /** The stream's bytes; more than `length` (a box ignoring the range it was asked for) fails. */
-async function collect(stream: Readable, length: number): Promise<Buffer> {
+export async function collect(stream: Readable, length: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of stream) {
