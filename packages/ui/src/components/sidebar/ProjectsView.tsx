@@ -27,11 +27,21 @@ export const ProjectsView: React.FC = () => {
   // An inline name field belongs to the workspace it was opened in.
   useEffect(() => setInlineCreate(null), [currentWorkspace]);
 
-  // Creating inside a workspace happens in the open one (the store creates
-  // there), so another workspace is opened — expanded — first.
-  const create = async (kind: WorkspaceCreateKind, workspace: string) => {
+  /**
+   * Creating inside a workspace happens in the open one (the store creates
+   * there), so another workspace is opened — expanded — first. False when the
+   * user went to yet another one while it loaded.
+   */
+  const enter = async (workspace: string): Promise<boolean> => {
     if (useAppStore.getState().currentWorkspace !== workspace) {
       await openWorkspace(workspace);
+    }
+    return useAppStore.getState().currentWorkspace === workspace;
+  };
+
+  const create = async (kind: WorkspaceCreateKind, workspace: string) => {
+    if (!(await enter(workspace))) {
+      return;
     }
     if (kind === "project") {
       setProjectPreset(null);
@@ -43,8 +53,8 @@ export const ProjectsView: React.FC = () => {
 
   // A repo group's "+": the same modal, fixed on a fresh clone of that repo.
   const cloneRepo = async (workspace: string, preset: NewProjectPreset) => {
-    if (useAppStore.getState().currentWorkspace !== workspace) {
-      await openWorkspace(workspace);
+    if (!(await enter(workspace))) {
+      return;
     }
     setProjectPreset(preset);
     setProjectModalOpen(true);
