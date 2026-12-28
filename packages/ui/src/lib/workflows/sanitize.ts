@@ -1,9 +1,8 @@
 /**
  * Automated workflows — the wire payloads, repaired field by field.
  *
- * A daemon of another version may send another shape, and raw JSON must never
- * reach typed code (AGENTS.md, "Adapter/localStorage loads must go through a
- * schema…"). Each reader keeps what it can trust and drops the rest: a record
+ * A daemon of another version may send another shape, so raw JSON never reaches
+ * typed code. Each reader keeps what it can trust and drops the rest: a record
  * with no usable identity is `null` (skipped), an optional field of the wrong
  * type is left out, a required one with a safe neutral value is defaulted.
  *

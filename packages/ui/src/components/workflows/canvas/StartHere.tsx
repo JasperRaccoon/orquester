@@ -26,9 +26,9 @@ const FIRST_STEPS: readonly { type: WorkflowNodeType; label: string }[] = [
 ];
 
 const TEMPLATE_ICONS: Record<WorkflowTemplateId, LucideIcon> = {
-  "nightly-agent-task": CalendarClock,
-  "jira-ticket-fixer": Ticket,
-  "release-tag-reviewer": Tag
+  "nightly-agent": CalendarClock,
+  "jira-fixer": Ticket,
+  "release-reviewer": Tag
 };
 
 /**

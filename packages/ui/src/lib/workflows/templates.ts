@@ -3,16 +3,16 @@
  * send to `POST /api/workflows`.
  *
  * The starter templates are the owner's own examples, built by
- * `buildTemplate` in `@orquester/api` (the MCP's too), created DISABLED so
+ * `buildTemplate` in `@orquester/api`, created DISABLED so
  * nothing runs before the user has read them, in the creating browser's time
- * zone. The ids here are the rail's; `API_TEMPLATE_ID` maps them.
+ * zone.
  */
 
-import { buildTemplate, type CreateWorkflowRequest, type WorkflowProject, type WorkflowTemplateId as ApiTemplateId } from "@orquester/api";
+import { buildTemplate, type CreateWorkflowRequest, type WorkflowProject, type WorkflowTemplateId } from "@orquester/api";
 
 import { withLiveChainModels } from "./chain-models";
 
-export type WorkflowTemplateId = "nightly-agent-task" | "jira-ticket-fixer" | "release-tag-reviewer";
+export type { WorkflowTemplateId };
 
 export interface WorkflowTemplateInfo {
   id: WorkflowTemplateId;
@@ -23,27 +23,21 @@ export interface WorkflowTemplateInfo {
 
 export const WORKFLOW_TEMPLATES: readonly WorkflowTemplateInfo[] = [
   {
-    id: "nightly-agent-task",
+    id: "nightly-agent",
     title: "Nightly agent task",
     description: "Run an agent on this project every night."
   },
   {
-    id: "jira-ticket-fixer",
+    id: "jira-fixer",
     title: "Jira ticket fixer",
     description: "Pick up a ticket, fix it with an agent, report back."
   },
   {
-    id: "release-tag-reviewer",
+    id: "release-reviewer",
     title: "Release-tag reviewer",
     description: "Review what changed whenever a new tag is pushed."
   }
 ];
-
-const API_TEMPLATE_ID: Record<WorkflowTemplateId, ApiTemplateId> = {
-  "nightly-agent-task": "nightly-agent",
-  "jira-ticket-fixer": "jira-fixer",
-  "release-tag-reviewer": "release-reviewer"
-};
 
 /** The zone this browser is in (a new workflow's schedules default to it). */
 export function browserTimeZone(): string {
@@ -85,6 +79,6 @@ export function createFromTemplate(
   timezone: string = browserTimeZone()
 ): CreateWorkflowRequest {
   const projectPath = project.kind === "existing" ? project.projectPath : "";
-  const request = withLiveChainModels(buildTemplate(API_TEMPLATE_ID[id], { projectPath, timezone }));
+  const request = withLiveChainModels(buildTemplate(id, { projectPath, timezone }));
   return project.kind === "existing" ? request : { ...request, project };
 }

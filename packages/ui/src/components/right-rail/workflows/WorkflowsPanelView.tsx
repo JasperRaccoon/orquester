@@ -70,9 +70,9 @@ export interface WorkflowsPanelViewProps {
 }
 
 const TEMPLATE_ICONS: Record<WorkflowTemplateId, typeof Bot> = {
-  "nightly-agent-task": Bot,
-  "jira-ticket-fixer": Ticket,
-  "release-tag-reviewer": Tag
+  "nightly-agent": Bot,
+  "jira-fixer": Ticket,
+  "release-reviewer": Tag
 };
 
 export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => {
