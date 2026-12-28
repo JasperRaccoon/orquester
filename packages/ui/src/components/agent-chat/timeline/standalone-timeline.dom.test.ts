@@ -510,6 +510,12 @@ it("dragging the scrollbar while a reply streams stops following, and a bar rele
   list.scrollTop = 600;
   let scrolledToEnd = 0;
   list.scrollTo = (() => void (scrolledToEnd += 1)) as typeof list.scrollTo;
+  const scrollAt = (top: number): Promise<void> =>
+    act(async () => {
+      list.scrollTop = top;
+      list.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
   // On the bar the scroller itself is the target, never a child of it.
   const pointer = (type: string): Promise<void> =>
     act(async () => void list.dispatchEvent(new MouseEvent(type, { bubbles: true, buttons: type === "pointerup" ? 0 : 1 })));
@@ -523,14 +529,13 @@ it("dragging the scrollbar while a reply streams stops following, and a bar rele
 
   await pointer("pointerdown");
   await stream("So far so");
-  await act(async () => {
-    list.scrollTop = 200;
-    list.dispatchEvent(new Event("scroll"));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  });
+  await scrollAt(200);
   assert.deepEqual(follows, [false]);
   scrolledToEnd = 0;
   await stream("So far so good");
   await pointer("pointerup");
   assert.equal(scrolledToEnd, 0);
+
+  await scrollAt(height - 400);
+  assert.deepEqual(follows, [false, true], "a scroll that reaches the end after the release is not ignored");
 });

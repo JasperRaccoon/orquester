@@ -211,13 +211,13 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
    * This is load-bearing for the smooth follow: a `behavior: "smooth"` scroll
    * fires scroll events for its whole animation, and every intermediate frame
    * is outside the 40 px band — so without this window, animating the follow
-   * would disarm the follow. A real gesture (wheel, touch, a key in the
-   * scroller) clears the window immediately, so the user always wins.
+   * would disarm the follow. A real gesture (wheel, touch, a press on the bar,
+   * a key in the scroller) clears the window immediately, so the user always wins.
    */
   const ignoreScrollUntilRef = React.useRef(0);
   /**
    * The user holds the scrollbar. A drag reports itself only as scroll events,
-   * so while it lasts every one of them is theirs and nothing re-pins the end.
+   * so while it lasts nothing re-pins the end, which would have them ignored.
    */
   const [barHeld, setBarHeld] = React.useState(false);
   const firstPaintRef = React.useRef(true);
@@ -423,8 +423,10 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
 
   /** A press on the scroller itself, not on a child of it, is on its bar (or its padding). */
   const pressBar = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget) setBarHeld(true);
-  }, []);
+    if (event.target !== event.currentTarget) return;
+    releaseScrollSuppression();
+    setBarHeld(true);
+  }, [releaseScrollSuppression]);
   React.useEffect(() => {
     if (!barHeld) return;
     const release = (event: PointerEvent): void => {
@@ -584,13 +586,13 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   }, [follow, onFollowChange, publishPosition, readMetrics]);
 
   const handleScroll = React.useCallback(() => {
-    if (!barHeld && Date.now() < ignoreScrollUntilRef.current) return;
+    if (Date.now() < ignoreScrollUntilRef.current) return;
     if (scrollFrame.current !== null) return;
     scrollFrame.current = requestAnimationFrame(() => {
       scrollFrame.current = null;
       measureScroll();
     });
-  }, [barHeld, measureScroll]);
+  }, [measureScroll]);
 
   React.useEffect(
     () => () => {
