@@ -4059,13 +4059,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const record = get().todos.find((t) => t.id === id);
     // Optimistic: the component already shows the new items; mirror into the cache.
-    set((state) => ({
-      todos: state.todos.map((t) =>
-        t.id === id ? { ...t, body, updatedAt: new Date().toISOString() } : t
-      )
-    }));
+    // `updatedAt` stays the daemon's, which orders its answers and events.
+    set((state) => ({ todos: state.todos.map((t) => (t.id === id ? { ...t, body } : t)) }));
     try {
-      await api.updateTodo(id, { body });
+      const saved = await api.updateTodo(id, { body });
+      set((state) => (state.todos.some((t) => t.id === id) ? applyTodoUpsert(state, saved) : {}));
     } catch {
       // A failed save shouldn't leave a stale optimistic body in the cache: reload the
       // server's truth (the editor reconciles to it, since no save is pending).
@@ -4781,9 +4779,15 @@ function closeWorkflowTabs(state: AppState, workflowId: string): Partial<AppStat
 
 /**
  * Upsert a to-do record into the cache and keep any open tab's title in sync
- * (a `todo.created`/`todo.updated` event — possibly a rename on another client).
+ * (a `todo.created`/`todo.updated` event — possibly a rename on another client —
+ * or a save's answer). A record older than the cached one changes nothing: an event
+ * can come after the answer to a later save.
  */
 function applyTodoUpsert(state: AppState, rec: TodoListRecord): Partial<AppState> {
+  const cached = state.todos.find((t) => t.id === rec.id);
+  if (cached && rec.updatedAt < cached.updatedAt) {
+    return {};
+  }
   return {
     todos: upsertTodo(state.todos, rec),
     todoTabsByContext: renameTodoTabs(state.todoTabsByContext, rec.id, rec.name)
