@@ -649,14 +649,7 @@ func InstallServiceCommand(version string, opts ServiceOptions, out io.Writer) e
 // UninstallServiceCommand is `orq-agent uninstall-service`: it stops and removes the service
 // install-service set up. Running it again, or where nothing is installed, is not an error.
 func UninstallServiceCommand(opts ServiceOptions, out io.Writer) error {
-	dataDir := opts.DataDir
-	if dataDir == "" {
-		dataDir = os.Getenv("ORQ_DATA_DIR")
-	}
-	if dataDir == "" {
-		dataDir = DefaultDataDir()
-	}
-	facts, err := gatherServiceFacts(dataDir)
+	facts, err := gatherServiceFacts(resolveDataDir(opts.DataDir))
 	if err != nil {
 		return err
 	}

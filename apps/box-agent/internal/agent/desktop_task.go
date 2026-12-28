@@ -214,13 +214,7 @@ type DesktopHelperOptions struct {
 
 // desktopDataDir is the data dir a desktop-helper command acts on.
 func desktopDataDir(dataDir string) (string, error) {
-	if dataDir == "" {
-		dataDir = os.Getenv("ORQ_DATA_DIR")
-	}
-	if dataDir == "" {
-		dataDir = DefaultDataDir()
-	}
-	return filepath.Abs(dataDir)
+	return filepath.Abs(resolveDataDir(dataDir))
 }
 
 // noDesktopHelperMessage: exec with session "desktop" where no helper can exist.
