@@ -212,7 +212,8 @@ export const ScheduleSettings: React.FC = () => {
   const preset = config.preset;
   const [cronText, setCronText] = useState(config.cron);
 
-  useEffect(() => setCronText(config.cron), [config.cron]);
+  // The box saves its text trimmed: only an outside change (undo, a preset) rewrites what is typed.
+  useEffect(() => setCronText((text) => (text.trim() === config.cron ? text : config.cron)), [config.cron]);
 
   const apply = (next: SchedulePreset, typedCron?: string): void => {
     const cron = presetToCron(next) ?? typedCron ?? config.cron;
