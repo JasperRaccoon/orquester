@@ -673,15 +673,8 @@ impl Core {
     ) -> Promise<Result<RefreshProviderResponse>> {
         let core = self.clone();
         rt::spawn(async move {
-            if let Some(refreshing) = core.snapshots.refresh_detailed(adapter_id, input.clone()) {
-                let DetailedRefresh { snapshot, changed } = refreshing.await?;
-                return Ok(RefreshProviderResponse { provider: ProviderSnapshot::clone(&snapshot), changed });
-            }
-            // An identical configuration short-circuits to the cached value, so a registry without the detailed call reports "changed" by identity.
-            let before = core.snapshots.get(adapter_id);
-            let provider = core.snapshots.refresh(adapter_id, input).await?;
-            let changed = before.is_none_or(|before| !Rc::ptr_eq(&before, &provider));
-            Ok(RefreshProviderResponse { provider: ProviderSnapshot::clone(&provider), changed })
+            let DetailedRefresh { snapshot, changed } = core.snapshots.refresh_detailed(adapter_id, input).await?;
+            Ok(RefreshProviderResponse { provider: ProviderSnapshot::clone(&snapshot), changed })
         })
     }
 

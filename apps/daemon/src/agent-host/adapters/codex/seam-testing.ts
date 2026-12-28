@@ -23,7 +23,7 @@ import type {
 import type { AgentAdapter } from "../../adapter.ts";
 import { createIngestion } from "../../ingestion/index.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
-import { createOrchestrator, type Orchestrator } from "../../orchestration/orchestrator.ts";
+import { createOrchestrator, type Orchestrator, type OrchestratorOptions } from "../../orchestration/orchestrator.ts";
 import {
   createFakeCheckpointService,
   createFakeThreadStore,
@@ -32,7 +32,6 @@ import {
   createTestClock,
   createTestIdGen
 } from "../../orchestration/testing/index.ts";
-import type { ProviderSnapshotRegistry } from "../../services.ts";
 import { createCodexAdapter } from "./index.ts";
 import {
   createFakeContext,
@@ -42,11 +41,12 @@ import {
 } from "./testing.ts";
 
 /** No cached snapshot: the host's version gate reads an unknown version as in range. */
-function noSnapshots(): ProviderSnapshotRegistry {
+function noSnapshots(): OrchestratorOptions["snapshots"] {
   return {
     all: (): ProviderSnapshot[] => [],
     get: () => null,
     refresh: () => Promise.reject(new Error("no snapshot in this test")),
+    refreshDetailed: () => Promise.reject(new Error("no snapshot in this test")),
     ensureWorkspaceSnapshot: () => {},
     applyUsageLimits: () => {},
     onChange: () => () => {}

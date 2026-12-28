@@ -20,7 +20,6 @@ import type {
 
 import type { HostThreadProfile, HostThreadServerPool } from "../../host-protocol.ts";
 import type { ThreadIndex } from "../../index/index.ts";
-import type { ProviderSnapshotRegistry } from "../../services.ts";
 import { createLivenessRegistry } from "../liveness.ts";
 import {
   createOrchestrator,
@@ -97,7 +96,7 @@ export interface TestHost<S extends HostThreadStore = FakeThreadStore> {
   store: S;
   ingestion: FakeIngestion;
   checkpoints: FakeCheckpointService;
-  snapshots: ProviderSnapshotRegistry & {
+  snapshots: OrchestratorOptions["snapshots"] & {
     set(snapshot: ProviderSnapshot): void;
     applyAuthStatus?(adapterId: AgentAdapterId, event: RuntimeEvent): void;
   };
@@ -124,7 +123,7 @@ export interface TestHost<S extends HostThreadStore = FakeThreadStore> {
   stop(): Promise<void>;
 }
 
-function createStubSnapshotRegistry(): ProviderSnapshotRegistry & {
+function createStubSnapshotRegistry(): OrchestratorOptions["snapshots"] & {
   set(snapshot: ProviderSnapshot): void;
   applyAuthStatus?(adapterId: AgentAdapterId, event: RuntimeEvent): void;
 } {
@@ -140,6 +139,9 @@ function createStubSnapshotRegistry(): ProviderSnapshotRegistry & {
       const snapshot = snapshots.get(adapterId);
       if (!snapshot) throw new Error(`no snapshot for ${adapterId}`);
       return snapshot;
+    },
+    async refreshDetailed(adapterId, input) {
+      return { snapshot: await this.refresh(adapterId, input), changed: false };
     },
     ensureWorkspaceSnapshot() {},
     applyUsageLimits() {},

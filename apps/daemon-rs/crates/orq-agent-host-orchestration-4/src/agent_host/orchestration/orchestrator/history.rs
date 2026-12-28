@@ -287,7 +287,8 @@ pub(crate) fn history_turn_of(index: &dyn ThreadIndex, thread_id: &str, turn: &I
 /// Not simply the oldest activity the fold holds: retention keeps a few rows out of age order and evicts per class (the parent timeline's 500 rows, each
 /// agent's own 200, 2 000 across agents). So each FULL class's window is found where retention would find it (its last `limit` rows) and the boundary is
 /// the newest of their first rows: everything evicted lies below it. Only once the fold has evicted an activity at all (`state.evicted`); with nothing
-/// evicted, the oldest activity the index knows is the boundary.
+/// evicted, the oldest activity the index knows is the boundary. A class may hold up to its slack past its limit, so the first page may repeat a few of
+/// the window's oldest rows, which the client renders once.
 ///
 /// A rewind breaks both rules, so once a thread has been rewound and retention has dropped an activity, the boundary never lies before the first line past
 /// the latest revert ([`past_latest_revert`]).

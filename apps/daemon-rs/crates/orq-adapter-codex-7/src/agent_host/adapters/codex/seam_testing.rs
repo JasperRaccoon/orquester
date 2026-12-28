@@ -20,7 +20,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{
-    HostProviderSnapshotRegistry, Orchestrator, OrchestratorOptions, ResolveHomeInput, create_orchestrator,
+    DetailedRefresh, HostProviderSnapshotRegistry, Orchestrator, OrchestratorOptions, ResolveHomeInput, create_orchestrator,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, DomainEvent, DomainEventBody, ProviderSession,
@@ -64,7 +64,11 @@ impl ProviderSnapshotRegistry for NoSnapshots {
         Subscription::new(|| {})
     }
 }
-impl HostProviderSnapshotRegistry for NoSnapshots {}
+impl HostProviderSnapshotRegistry for NoSnapshots {
+    fn refresh_detailed(&self, _adapter_id: AgentAdapterId, _input: ProviderRefreshInput) -> Promise<Result<DetailedRefresh>> {
+        Promise::resolved(Err(Error::new("no snapshot in this test")))
+    }
+}
 
 /// The adapter's stream, each event in [`Handled`] once the consumer pulls again.
 struct TrackedEvents {

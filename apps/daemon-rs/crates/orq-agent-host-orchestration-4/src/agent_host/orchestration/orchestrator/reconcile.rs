@@ -530,8 +530,7 @@ impl Core {
             .await?;
         let turn_id = result.turn_id.clone();
         self.record_running_turn(runtime, result).await?;
-        // The continuation is the one send that bypasses `send_turn_effect`, and a turn resumed from a cursor is the case most likely to wedge: arm the
-        // watchdog for it too, or it has no liveness bound at all.
+        // This send bypasses `send_turn_effect`, so the watchdog is armed here too: a turn resumed from a cursor is the likeliest to wedge.
         self.watchdog_for(runtime);
         // 4. Clear the marker on success; in the same head write, the crash resume's count moves onto the turn it started, so a host that dies during it counts
         // on (`prior_crash_attempts`).

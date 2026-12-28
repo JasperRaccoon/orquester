@@ -32,7 +32,8 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::fork::ForkHandoff
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::{LaunchConfigStore, ThreadLaunchConfig};
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::FetchLaunchProfile;
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{Clock, IdGen};
-use orq_agent_host_orchestration_3::agent_host::orchestration::provider_snapshots::{DetailedRefresh, ManagedProviderSnapshotRegistry};
+pub use orq_agent_host_orchestration_3::agent_host::orchestration::provider_snapshots::DetailedRefresh;
+use orq_agent_host_orchestration_3::agent_host::orchestration::provider_snapshots::ManagedProviderSnapshotRegistry;
 use orq_agent_host_store_1::agent_host::orchestration::ownership::{EnterThreadOptions, ThreadExit, ThreadOwnership};
 use orq_agent_host_support_1::agent_host::host_protocol::{
     AgentHostBackgroundTask, AgentHostPendingWake, AppendThreadNoticeRequest, CreateHostThreadRequest, ForkHostThreadRequest, ForkHostThreadResponse,
@@ -69,7 +70,7 @@ mod state;
 
 // Dependencies
 
-/// The snapshot registry, plus what only the host's own has. TS makes the members optional: each has the default "a registry without it", which a
+/// The snapshot registry, plus what only the host's own has. A member TS makes optional has the default "a registry without it", which a
 /// test's registry keeps. [`ManagedProviderSnapshotRegistry`] has them all.
 pub trait HostProviderSnapshotRegistry: ProviderSnapshotRegistry {
     /// An `auth.status {error}` from a turn must reach the snapshot.
@@ -78,11 +79,8 @@ pub trait HostProviderSnapshotRegistry: ProviderSnapshotRegistry {
     fn change_count(&self) -> i64 {
         0
     }
-    /// A refresh that also says whether anything changed. `None` from a registry without it: the caller then compares what
-    /// [`ProviderSnapshotRegistry::refresh`] answers with the snapshot before it, by identity.
-    fn refresh_detailed(&self, _adapter_id: AgentAdapterId, _input: ProviderRefreshInput) -> Option<Promise<Result<DetailedRefresh>>> {
-        None
-    }
+    /// A refresh that also says whether anything changed.
+    fn refresh_detailed(&self, adapter_id: AgentAdapterId, input: ProviderRefreshInput) -> Promise<Result<DetailedRefresh>>;
 }
 impl HostProviderSnapshotRegistry for ManagedProviderSnapshotRegistry {
     fn apply_auth_status(&self, adapter_id: AgentAdapterId, event: &RuntimeEvent) {
@@ -91,8 +89,8 @@ impl HostProviderSnapshotRegistry for ManagedProviderSnapshotRegistry {
     fn change_count(&self) -> i64 {
         ManagedProviderSnapshotRegistry::change_count(self)
     }
-    fn refresh_detailed(&self, adapter_id: AgentAdapterId, input: ProviderRefreshInput) -> Option<Promise<Result<DetailedRefresh>>> {
-        Some(ManagedProviderSnapshotRegistry::refresh_detailed(self, adapter_id, input))
+    fn refresh_detailed(&self, adapter_id: AgentAdapterId, input: ProviderRefreshInput) -> Promise<Result<DetailedRefresh>> {
+        ManagedProviderSnapshotRegistry::refresh_detailed(self, adapter_id, input)
     }
 }
 

@@ -20,7 +20,7 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::fork::ForkHandoff
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{FetchLaunchProfile, LaunchProfileAnswer};
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{
-    AsyncPredicate, HostProviderSnapshotRegistry, HostThreadStore, Orchestrator, OrchestratorOptions, OrchestratorSecrets, ResolveHomeInput,
+    AsyncPredicate, DetailedRefresh, HostProviderSnapshotRegistry, HostThreadStore, Orchestrator, OrchestratorOptions, OrchestratorSecrets, ResolveHomeInput,
     ThreadSubscription, TurnStartedInput, create_orchestrator,
 };
 use orq_agent_host_store_1::agent_host::orchestration::ownership::ThreadOwnership;
@@ -135,6 +135,10 @@ impl HostProviderSnapshotRegistry for StubSnapshotRegistry {
         if let Some(added) = self.on_auth_status.get() {
             added(adapter_id, event);
         }
+    }
+    fn refresh_detailed(&self, adapter_id: AgentAdapterId, input: ProviderRefreshInput) -> Promise<Result<DetailedRefresh>> {
+        let refreshing = self.refresh(adapter_id, input);
+        rt::spawn(async move { Ok(DetailedRefresh { snapshot: refreshing.await?, changed: false }) })
     }
 }
 

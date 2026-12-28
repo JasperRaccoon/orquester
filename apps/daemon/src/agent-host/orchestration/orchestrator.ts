@@ -337,7 +337,8 @@ import { createRetirement, RETIRE_RELEASE_BACKSTOP_MS, type RetireLiveWork } fro
 
 /** The snapshot registry, plus the change flag `agent.providers.changed` needs. */
 type HostProviderSnapshotRegistry = ProviderSnapshotRegistry &
-  Partial<Pick<ManagedProviderSnapshotRegistry, "applyAuthStatus" | "changeCount" | "refreshDetailed">>;
+  Pick<ManagedProviderSnapshotRegistry, "refreshDetailed"> &
+  Partial<Pick<ManagedProviderSnapshotRegistry, "applyAuthStatus" | "changeCount">>;
 
 /**
  * The store plus members of `AgentThreadStore`, some of which a test's store may lack: without
@@ -7453,6 +7454,21 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return wakes;
   };
 
+  /** What the host records of a turn it sent for a restart: the binding, then the session. */
+  const recordRunningTurn = async (
+    runtime: ThreadRuntime,
+    result: Awaited<ReturnType<AgentAdapter["sendTurn"]>>
+  ): Promise<void> => {
+    const cursor = result.resumeCursor !== undefined ? { resumeCursor: result.resumeCursor } : {};
+    await upsertBinding(runtime, { status: "running", ...cursor });
+    await persistSession(runtime, {
+      ...currentSession(runtime),
+      status: "running",
+      activeTurnId: result.turnId,
+      ...cursor
+    });
+  };
+
   /**
    * The previous host left a pending wake nobody consumed — it stopped (a
    * deploy that waited out the drain's cap, a crash, a reboot) between a
@@ -7556,16 +7572,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           attachments: [],
           interactionMode: "default"
         });
-        await upsertBinding(runtime, {
-          status: "running",
-          ...(result.resumeCursor !== undefined ? { resumeCursor: result.resumeCursor } : {})
-        });
-        await persistSession(runtime, {
-          ...currentSession(runtime),
-          status: "running",
-          activeTurnId: result.turnId,
-          ...(result.resumeCursor !== undefined ? { resumeCursor: result.resumeCursor } : {})
-        });
+        await recordRunningTurn(runtime, result);
         watchdogFor(runtime);
         await clearPendingWake(runtime);
       } catch (error) {
@@ -7638,12 +7645,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // the pause landed, and every head rewrite below carries it
     // (`withHeadOnlyState`).
     const candidates = new Set<string>(runtimes.keys());
-    const liveSessions = new Set<string>();
-    for (const adapter of options.adapters.values()) {
-      for (const session of adapter.listSessions()) {
-        liveSessions.add(session.threadId);
-      }
-    }
+    const liveSessions = liveSessionThreadIds();
     for (const threadId of await store.listThreads()) {
       // Host updates: another host's thread is never marked here.
       if (ownership.isForeign(threadId)) continue;
@@ -7761,20 +7763,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * When the thread's log was last written: the `occurredAt` of its last
-   * event, which the fold stamps on the head (`updatedAt`) for every event, so
-   * nothing is read for it. The clock's time for a head with no usable stamp.
-   *
-   * The time a turn whose process died is settled at. That process
-   * wrote nothing after this line, so its turn was over by then; the host
-   * notices only at its next start, and a settle stamped with that restart —
-   * the fold settles a turn at its settling `thread.session-set`'s
-   * `occurredAt` — counted the whole downtime in the turn's duration. It is
-   * read right before the settle is appended, so a settle is never stamped
-   * earlier than the line above it and the log's times stay non-decreasing: a
-   * caller settles FIRST, before any row of its own, and that settle carries
-   * the dead process's last write; every row it appends after — a notice, a
-   * closing — keeps the clock's time, which is when it was noticed.
+   * The log's last write (`updatedAt`, which the fold stamps on the head for
+   * every event), else the clock. A dead process's turn is settled at it, not
+   * at the restart, so its duration does not count the downtime. The settle
+   * comes before any other row, so the log's times never go back.
    */
   const lastWriteAt = (runtime: ThreadRuntime): string => {
     const stamp = runtime.state.head?.updatedAt;
@@ -8056,24 +8048,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   const reconcile = async (): Promise<void> => {
-    // The head is the startup index. A deploy waits for the old host to drain,
-    // so almost every persisted thread is idle and needs no reconciliation at
-    // all. Loading a runtime for each one used to call `readAll()` and fold its
-    // complete NDJSON history before the readiness gate opened; a handful of
-    // long-lived 40-100 MB threads turned an ordinary deploy into a multi-
-    // minute outage. `reconcileThread` inspects the small atomic head first
-    // and cold-folds only a thread that can actually be orphaned.
-    //
-    // Never blocks or fails startup on one bad thread: every candidate is
-    // handled and settled individually, and a failure of the whole pass is
-    // logged.
+    // The head is the startup index: `reconcileThread` reads the small atomic
+    // head first and folds only a thread that can be orphaned, since a log can
+    // reach 100 MB. One bad thread never fails startup: each is handled alone.
     try {
-      const live = new Set<string>();
-      for (const adapter of options.adapters.values()) {
-        for (const session of adapter.listSessions()) {
-          live.add(session.threadId);
-        }
-      }
+      const live = liveSessionThreadIds();
       const threadIds = await store.listThreads();
       for (const threadId of threadIds) {
         // Host updates: another host's thread waits for its adoption (`adoptThread`).
@@ -8540,18 +8519,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     if (!continuable || typeof turnId !== "string") {
-      // Archived and deleted threads, threads whose project opted out, and
-      // threads with no cursor are settled, never continued — at the
-      // time the dead process last wrote (`crashSettleAt`: that line, or the
-      // turn's start when a line flushed out of order reads before it), not
-      // at this restart. That is honest: the turn ended when its process
-      // died, and nothing it did ran past that process's last line; the host
-      // notices only now, so what it then writes — the error, and the closing
-      // of the work the process left open — carries the clock's time. The
-      // settle comes first, so the log's times never go back. A turn whose
-      // automatic resumes after unexpected stops ran out says so instead.
-      // So does one the loop cap stopped — even when the teardown had
-      // settled its turn already: the user is told why nothing goes on.
+      // Closed threads, threads whose project opted out and threads with no
+      // cursor are settled, never continued, at `crashSettleAt`; the settle
+      // comes first, so the log's times never go back. The crash limit and the
+      // loop cap say so instead — even when the teardown had settled the turn.
       if (exhausted) {
         logger.warn(`agent-host: not resuming ${threadId} again: the agent host stopped unexpectedly ${crashAttempt! - 1} time(s) in a row while it ran`);
       }
@@ -8655,19 +8626,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           interactionMode: "default",
           ...(promptless ? { continuation: true } : {})
         });
-        await upsertBinding(runtime, {
-          status: "running",
-          ...(result.resumeCursor !== undefined ? { resumeCursor: result.resumeCursor } : {})
-        });
-        await persistSession(runtime, {
-          ...currentSession(runtime),
-          status: "running",
-          activeTurnId: result.turnId,
-          ...(result.resumeCursor !== undefined ? { resumeCursor: result.resumeCursor } : {})
-        });
-        // The continuation is the one send that bypasses `sendTurnEffect`, and
-        // a turn resumed from a cursor is the case most likely to wedge — arm
-        // the watchdog for it too, or it has no liveness bound at all.
+        await recordRunningTurn(runtime, result);
+        // This send bypasses `sendTurnEffect`, so the watchdog is armed here
+        // too: a turn resumed from a cursor is the likeliest to wedge.
         watchdogFor(runtime);
         // 4. Clear the marker on success — in the same head write, the
         // crash resume's count moves onto the turn it started, so a host that
@@ -9592,25 +9553,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     providers: () => snapshots.all(),
     providersChangeCount: () => snapshots.changeCount?.() ?? 0,
     refreshProvider: async (adapterId, input) => {
-      if (snapshots.refreshDetailed) {
-        const { snapshot, changed } = await snapshots.refreshDetailed(adapterId, input);
-        return { provider: snapshot, changed };
-      }
-      // An identical configuration short-circuits to the cached value, so a
-      // registry without the detailed call reports "changed" by identity.
-      const before = snapshots.get(adapterId);
-      const provider = await snapshots.refresh(adapterId, input);
-      return { provider, changed: before !== provider };
+      const { snapshot, changed } = await snapshots.refreshDetailed(adapterId, input);
+      return { provider: snapshot, changed };
     },
-    liveThreadIds: () => {
-      const live = new Set<string>();
-      for (const adapter of options.adapters.values()) {
-        for (const session of adapter.listSessions()) {
-          live.add(session.threadId);
-        }
-      }
-      return [...live];
-    },
+    liveThreadIds: () => [...liveSessionThreadIds()],
     activeTurnThreadIds,
     backgroundWorkThreadIds,
     pendingWakes,
@@ -9712,24 +9658,17 @@ function isLiveOrphan(head: ThreadHead): boolean {
 
 /**
  * The intentional stop's handover, after the host's teardown wrote what it
- * did: `/stop` marked a running turn (`{turnId}`, not yet prepared),
- * and the teardown — which waits for every adapter's rows
- * — settled that turn `interrupted` and the session `stopped`. The head
- * then reads settled, and without this the next host left the turn
- * interrupted and the marker on the head for good.
- * The marked turn must still be the thread's LATEST turn (positional, as
- * the latest-turn summary reads it — a newer turn, even one only requested, means
- * the user moved on) and settled `interrupted`: a turn that ended on its own
- * between the mark and the teardown is not continued. And the marker must be
- * STAMPED (`markedAt`, on every marker this code writes): an older host could
- * leave one on a turn its own teardown settled — Claude's and OpenCode's
- * teardown rows always reached its log, and its reconcile never folded such a
- * head — where it stuck, however old. An unstamped marker keeps the rule it
- * was written under (continued only while the head reads running) and is
- * cleared here, never continued. `turns` undefined is
- * the boot decision's read of `meta.json` alone, which cannot tell: every
- * unprepared marker on a settled head is a candidate, folded once and then
- * continued or cleared.
+ * did: `/stop` marked a running turn (not yet prepared), and the teardown
+ * settled that turn `interrupted` and the session `stopped`. The marked turn
+ * must still be the thread's LATEST turn (a newer one, even only requested,
+ * means the user moved on) and settled `interrupted`: a turn that ended on its
+ * own between the mark and the teardown is not continued. And the marker must
+ * be STAMPED (`markedAt`): an older host could leave one stuck on a turn its
+ * own teardown settled, however old; an unstamped one is continued only while
+ * the head reads running, and is cleared here. `turns` undefined is the boot
+ * decision's read of `meta.json` alone, which cannot tell: every unprepared
+ * marker on a settled head is a candidate, folded once and then continued or
+ * cleared.
  */
 function continuesSettledTurn(head: ThreadHead, turns: readonly Turn[] | undefined): boolean {
   const marker = head.continueAfterRestart;
@@ -9880,42 +9819,25 @@ interface HistoryBlock {
  * starts — as the index positions it; null when the index knows none.
  *
  * Not simply the oldest activity the fold holds: retention keeps a few rows
- * out of age order (an agent's launch and end, a compaction marker, an open
- * question, the opening row of work still running), and it evicts per class —
- * the parent timeline's 500 rows, each agent's own 200, 2 000 across agents.
- * An anchor kept from the first turn would put the boundary there, and every
- * block would start below it while the rows evicted after it were never
- * served; a fleet whose agents lost their early rows while the parent's few
- * rows survived would read as having nothing older at all. So each FULL
- * class's window is found where retention would find it — its last `limit`
- * rows — and the boundary is the newest of their first rows: everything
- * evicted lies below it.
+ * out of age order and evicts per class (the parent timeline's 500 rows, each
+ * agent's own 200, 2 000 across agents). So each FULL class's window is found
+ * where retention would find it — its last `limit` rows — and the boundary is
+ * the newest of their first rows: everything evicted lies below it.
  *
- * Only once the fold has evicted an activity at all (`state.evicted`). Under
- * batch retention a class grows to its limit + slack before a trim,
- * so "at least `limit` rows" no longer means "lost rows": a thread
- * holding 501–550 parent rows that never trimmed would report older
- * history and serve a first page the window already shows. After a
- * trim the positional windows stay right, just conservative: a class
- * holding up to its slack past its limit puts its boundary at or
- * after the true cut, so the first page may repeat that many of the
- * window's oldest rows, which the client renders once. With nothing
+ * Only once the fold has evicted an activity at all (`state.evicted`): a class
+ * may hold up to its slack past its limit before a trim, so a full class alone
+ * does not mean lost rows. For the same reason the first page may repeat a few
+ * of the window's oldest rows, which the client renders once. With nothing
  * evicted, the oldest activity the index knows is the boundary.
  *
- * A rewind breaks both rules, so once a thread has been rewound and retention
- * has dropped an activity, the boundary never lies before the first line past
- * the latest revert (`pastLatestRevert`). A revert shrinks the classes whose
- * rows it removed below their limits, and a class that is no longer full has
- * no window here, though the rows it evicted before the revert are still gone:
- * the oldest activity left may be a row kept out of age order, an agent's
- * launch, with every row the class lost after it. And a class whose window
- * lies wholly in a revert's cut — a kept turn's late rows, which the revert
- * dropped from the index — cannot be positioned at all. Every row either case
- * hides was written before the latest revert (a class that trims after it is
- * full again), and every page folds the late rows of a cut, so a boundary
- * past that revert leaves none of them out; the first page may repeat what
- * the window holds of the kept turns, rendered once. Such a boundary may be
- * the end of the index, where no line is yet, so no cursor names it (`named`).
+ * In a rewound thread that has evicted an activity, the boundary never lies
+ * before the first line past the latest revert (`pastLatestRevert`). A revert
+ * shrinks classes below their limits, so one that evicted rows may have no
+ * window here, and a class whose window lies wholly in the revert's cut cannot
+ * be positioned. Every row either case hides was written before that revert,
+ * and every page folds the late rows of a cut, so none is left out. Such a
+ * boundary may be the end of the index, where no line is yet, so no cursor
+ * names it (`named`).
  */
 function windowBoundary(
   state: ThreadFoldState,
@@ -10173,14 +10095,9 @@ interface GapRules {
  * counted from the thread's first turn, not the block's.
  *
  * A turn-less user message written before the latest revert is judged by
- * that revert's own rule wherever it lies — out of a gap and inside a range
- * alike (`droppedByRevert`): the fold keeps it with the turn that claims it,
- * or by its fallback pass (`retainMessagesAfterRevert`: up to `turnCount`
- * prompts no turn claims, counted over the whole thread, which no block can
- * replay), and the index applied exactly that rule when the revert landed
- * (`dropRevertedUserMessages`), so a block asks it rather than counting
- * again. A prompt can lie inside a kept turn's range and still be dropped —
- * an idle `/goal` no turn claims — and in a cut and still be kept.
+ * that revert's own rule wherever it lies (`droppedByRevert`): one inside a
+ * kept turn's range can still be dropped — an idle `/goal` no turn claims —
+ * and one in a cut still be kept.
  *
  * A line lies in exactly one block, so each gap row is on one page; the
  * window may still hold it (retention keeps an agent's rows in windows of
@@ -10445,24 +10362,16 @@ function clampHistoryTurns(turns: number | undefined): number {
  */
 function hasActionableProposedPlan(runtime: ThreadRuntime): boolean {
   const items = runtime.state.items;
-  let latestPlanIndex = -1;
   for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]!;
-    if (item.kind === "activity" && item.activityKind === "turn.proposed.completed") {
-      latestPlanIndex = index;
-      break;
-    }
-  }
-  if (latestPlanIndex < 0) {
-    return false;
-  }
-  for (let index = latestPlanIndex + 1; index < items.length; index += 1) {
     const item = items[index]!;
     if (item.kind === "message" && item.role === "user" && isPlanImplementationMessage(item.text)) {
       return false;
     }
+    if (item.kind === "activity" && item.activityKind === "turn.proposed.completed") {
+      return true;
+    }
   }
-  return true;
+  return false;
 }
 
 const REQUEST_KIND_TITLES: Readonly<Record<string, string>> = {
