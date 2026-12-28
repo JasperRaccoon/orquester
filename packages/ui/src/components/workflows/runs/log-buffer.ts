@@ -32,6 +32,10 @@ const SHORT_ESC = /\u001b[ -/]*[0-~]/g;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f]/g;
 
+// An OSC or DCS string no terminator ended yet: the text's end, or only the ESC of its ESC \.
+// eslint-disable-next-line no-control-regex
+const OPEN_STRING = /\u001b(?:\][^\u0007\u001b]*|[PX^_][^\u001b]*)\u001b?$/;
+
 /** Text without ANSI escape sequences or stray control characters (tabs, newlines and CRs stay). */
 function stripAnsi(text: string): string {
   if (!/[\u001b\u009b\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return text;
@@ -44,7 +48,8 @@ function stripAnsi(text: string): string {
  * characters is not an escape we will ever complete: it is let through.
  */
 function splitIncompleteEscape(text: string): [string, string] {
-  const at = text.lastIndexOf("\u001b");
+  const open = text.search(OPEN_STRING);
+  const at = open >= 0 && text.length - open <= 256 ? open : text.lastIndexOf("\u001b");
   if (at < 0 || text.length - at > 256) return [text, ""];
   const tail = text.slice(at);
   // Complete forms end the tail exactly; anything else is still arriving.
