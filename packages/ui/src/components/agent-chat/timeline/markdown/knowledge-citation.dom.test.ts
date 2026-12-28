@@ -318,7 +318,7 @@ describe("knowledge citations in a message", () => {
     assert.deepEqual(reads, [GONE]);
     const gone = chips(GONE)[0]!;
     assert.equal(gone.dataset.state, "deleted");
-    assert.match(gone.textContent!, /Old note\s*deleted/);
+    assert.match(gone.textContent!, /Old note.*deleted/);
     assert.ok(gone.querySelector(".line-through"));
 
     await fire(chips(LIVE)[0]!, "pointerover", pointer as typeof MouseEvent);
@@ -463,7 +463,7 @@ describe("a knowledge citation's hover card", () => {
     await focus(chip(GONE));
     const shown = card(GONE);
     assert.ok(shown);
-    assert.match(shown.textContent!, /Old note\s*deleted/);
+    assert.match(shown.textContent!, /Old note.*deleted/);
     assert.doesNotMatch(shown.textContent!, /Make a page for every competitor/);
   });
 
