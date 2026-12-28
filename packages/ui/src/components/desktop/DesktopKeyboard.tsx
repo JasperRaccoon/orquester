@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ClipboardPaste, KeyboardOff } from "lucide-react";
+import { useHiddenInputText } from "../../hooks/use-hidden-input-text";
 import type { LatchSet } from "../../lib/modifier-latch";
 import { KEY_BAR_KEY_CLASS, KeyBarButton, LatchKeyButton } from "../ui/key-bar";
 import { LATCH_MODIFIERS, XK, functionKeysym, keysymForNamedKey, type LatchModifier } from "./desktop-keys";
@@ -9,26 +10,22 @@ import { LATCH_MODIFIERS, XK, functionKeysym, keysymForNamedKey, type LatchModif
  * non-text keys (Backspace, Enter, arrows…) and modifier chords from a
  * hardware keyboard → `onKey`.
  *
- * Native listeners rather than React's synthetic ones, for the reason spelled
- * out in `BrowserView`: Android soft keyboards deliver letters through
- * input/composition events only, and React's onBeforeInput polyfill drops them.
- * The field is cleared after every forward, so Backspace on an empty field is
- * always a real keydown.
+ * On Apple platforms (`apple`) Option composes characters, as AltGr does elsewhere:
+ * those are text, which the browser types into the field.
  */
 export function useDesktopHiddenInput(
   inputRef: React.RefObject<HTMLInputElement | null>,
   onText: (text: string) => void,
-  onKey: (keysym: number, modifiers: LatchModifier[]) => void
+  onKey: (keysym: number, modifiers: LatchModifier[]) => void,
+  apple: boolean
 ): void {
-  const textRef = useRef(onText);
+  useHiddenInputText(inputRef, onText);
   const keyRef = useRef(onKey);
-  textRef.current = onText;
   keyRef.current = onKey;
 
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    let composing = false;
     const keydown = (e: KeyboardEvent) => {
       if (e.key === "Unidentified" || e.keyCode === 229) return; // IME noise
       // The paste chord must stay a browser paste: the view's paste handler
@@ -45,6 +42,9 @@ export function useDesktopHiddenInput(
         keyRef.current(named, modifiers);
         return;
       }
+      const optionText = apple && e.altKey && !e.ctrlKey && !e.metaKey;
+      const altGrText = e.getModifierState("AltGraph") && e.ctrlKey && e.altKey;
+      if (optionText || altGrText) return;
       if (e.key.length === 1 && (e.ctrlKey || e.altKey || e.metaKey)) {
         // A chord (Ctrl+C on a tablet keyboard) inserts no text: send it here.
         e.preventDefault();
@@ -52,39 +52,9 @@ export function useDesktopHiddenInput(
         if (cp !== undefined && cp >= 0x20 && cp <= 0xff) keyRef.current(cp, modifiers);
       }
     };
-    const input = (e: Event) => {
-      if (composing || (e as InputEvent).isComposing) return;
-      if (el.value) {
-        textRef.current(el.value);
-        el.value = "";
-      }
-    };
-    const compStart = () => {
-      composing = true;
-    };
-    const compEnd = (e: CompositionEvent) => {
-      composing = false;
-      const text = e.data || el.value;
-      if (text) textRef.current(text);
-      el.value = "";
-    };
-    const blur = () => {
-      el.value = "";
-      composing = false;
-    };
     el.addEventListener("keydown", keydown);
-    el.addEventListener("input", input);
-    el.addEventListener("compositionstart", compStart);
-    el.addEventListener("compositionend", compEnd);
-    el.addEventListener("blur", blur);
-    return () => {
-      el.removeEventListener("keydown", keydown);
-      el.removeEventListener("input", input);
-      el.removeEventListener("compositionstart", compStart);
-      el.removeEventListener("compositionend", compEnd);
-      el.removeEventListener("blur", blur);
-    };
-  }, [inputRef]);
+    return () => el.removeEventListener("keydown", keydown);
+  }, [inputRef, apple]);
 }
 
 type BarKey = { label: React.ReactNode; aria: string; keysym: number };
