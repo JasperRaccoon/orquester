@@ -480,6 +480,31 @@ describe("editor-store: review fixes", () => {
     assert.equal(editor.state.conflict, null);
   });
 
+  it("an edit made while an enable is on its way is saved on the revision the enable answers", async () => {
+    const { api, timers, editor } = await setup();
+    const realPatch = api.patchWorkflow.bind(api);
+    let release: () => void = () => undefined;
+    api.patchWorkflow = async (id, req) => {
+      const answer = await realPatch(id, req);
+      await new Promise<void>((resolve) => (release = resolve));
+      return answer;
+    };
+    const enabling = editor.setEnabled(true);
+    await settle();
+    editor.change(rename("Mine"));
+    timers.advance(600);
+    const reconnected = editor.onReconnect(); // reads the daemon's raised revision
+    await settle();
+    release();
+    await reconnected;
+    assert.equal(await enabling, null);
+    await settle();
+    assert.equal(editor.state.conflict, null);
+    assert.equal(editor.state.saveState, "saved");
+    assert.equal(api.server.name, "Mine");
+    assert.equal(api.server.enabled, true);
+  });
+
   it("undo never flips enabled", async () => {
     const { editor } = await setup();
     editor.change(rename("A"));

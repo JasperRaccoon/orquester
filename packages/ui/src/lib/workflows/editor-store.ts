@@ -40,9 +40,10 @@ import {
   type WorkflowWriteResponse
 } from "@orquester/api";
 
+import { errorStatus } from "../error-text";
 import { SnapshotHistory } from "./history";
 import { isRecord, sanitizeWorkflowRecord } from "./sanitize";
-import { workflowsStore } from "./store";
+import { errorCode, errorText, workflowsStore } from "./store";
 
 /** Autosave fires this long after the last change. */
 const AUTOSAVE_DELAY_MS = 600;
@@ -110,26 +111,6 @@ export interface ValidationContext {
 }
 
 const EMPTY_SELECTION: EditorSelection = { nodeIds: [], edgeIds: [] };
-
-function errorCode(error: unknown): string | null {
-  if (!isRecord(error)) return null;
-  if (typeof error.code === "string") return error.code;
-  const body = error.body;
-  if (isRecord(body) && isRecord(body.error) && typeof body.error.code === "string") return body.error.code;
-  return null;
-}
-
-function errorStatus(error: unknown): number | null {
-  return isRecord(error) && typeof error.status === "number" ? error.status : null;
-}
-
-function errorText(error: unknown, fallback: string): string {
-  if (isRecord(error)) {
-    if (typeof error.serverMessage === "string" && error.serverMessage.trim()) return error.serverMessage.trim();
-    if (typeof error.message === "string" && error.message.trim()) return error.message.trim();
-  }
-  return fallback;
-}
 
 const isConflict = (error: unknown): boolean => errorCode(error) === "REVISION_CONFLICT" || errorStatus(error) === 409;
 
@@ -199,10 +180,6 @@ export class WorkflowEditor {
   /** The client of a reconnected connection: same daemon, a new transport. */
   setApi(api: WorkflowEditorApi): void {
     this.api = api;
-  }
-
-  get isDisposed(): boolean {
-    return this.disposed;
   }
 
   private set(patch: Partial<WorkflowEditorState>): void {
@@ -464,6 +441,8 @@ export class WorkflowEditor {
       return this.saving;
     }
     if (!this.state.dirty || this.state.conflict !== null || this.state.draft === null) return Promise.resolve();
+    // An enable in flight moves the daemon's revision: a save must carry the one it answers.
+    if (this.enabling !== null) return this.enabling.then(() => undefined, () => undefined).then(() => this.flush());
     const run = this.saveOnce().finally(() => {
       this.saving = null;
       if (this.disposed) return;
@@ -600,7 +579,7 @@ export class WorkflowEditor {
     try {
       const record = recordOf(await this.api.getWorkflow(this.workflowId));
       if (this.disposed || record === null) return;
-      if (record.revision > this.state.revision && this.saving === null) {
+      if (record.revision > this.state.revision && this.saving === null && this.enabling === null) {
         this.cancelSave();
         this.set({ conflict: { kind: "remote" }, saveState: "conflict" });
         return;
@@ -615,12 +594,11 @@ export class WorkflowEditor {
   dispose(): void {
     if (this.disposed) return;
     const pending = this.state.dirty && this.state.conflict === null;
-    if (pending) void this.flush();
+    // Let an in-flight or just-started save finish; nothing else writes after this.
+    const finish = pending ? this.flush() : (this.saving ?? Promise.resolve());
     if (this.validateTimer !== null) clearTimeout(this.validateTimer);
     this.unsubscribeRemote?.();
     this.unsubscribeRemote = null;
-    // Let an in-flight or just-started save finish; nothing else writes after this.
-    const finish = this.saving ?? Promise.resolve();
     void finish.finally(() => {
       this.disposed = true;
     });
