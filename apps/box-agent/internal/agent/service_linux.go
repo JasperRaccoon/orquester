@@ -4,7 +4,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -115,19 +114,3 @@ func startDetached(argv []string, logPath string) error {
 	}
 	return cmd.Process.Release()
 }
-
-// installWindowsService is only meaningful on Windows.
-func installWindowsService(Config) error { return errors.New("not Windows") }
-
-// uninstallWindowsService is only meaningful on Windows.
-func uninstallWindowsService(string) error { return errors.New("not Windows") }
-
-// removeDataDirAfterExit is only meaningful on Windows (elsewhere the binary stays where the
-// owner's PATH finds it).
-func removeDataDirAfterExit(string) error { return nil }
-
-// RunService is only meaningful on Windows.
-func RunService(func() int) (bool, error) { return false, nil }
-
-// SetServiceStop is only meaningful on Windows.
-func SetServiceStop(func()) {}
