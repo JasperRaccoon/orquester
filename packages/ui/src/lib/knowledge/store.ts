@@ -106,7 +106,6 @@ export interface KnowledgeState {
   graphRevision: number;
   /** Every graph; null until first read on this connection, and for good on a daemon that predates graphs. */
   graphs: KnowledgeGraphsResponse | null;
-  graphsError: unknown;
   /**
    * The graph the Knowledge tab shows (what `status`, `collections` and the revisions above are of);
    * null: the daemon's default graph (the list not read yet, or a daemon that predates graphs).
@@ -123,7 +122,6 @@ const INITIAL: KnowledgeState = {
   changedEntryIds: null,
   graphRevision: 0,
   graphs: null,
-  graphsError: null,
   graphId: null
 };
 
@@ -265,16 +263,17 @@ export function loadKnowledgeCollections(api: KnowledgeApi): Promise<void> {
     collectionsAgain = true;
     return collectionsInFlight;
   }
-  const gen = generation;
-  const run = (async () => {
+  // A reset or another graph shown lets go of this run: it then reads no more and clears nothing.
+  let run!: Promise<void>;
+  run = (async () => {
     try {
       await readCollections(api);
-      while (collectionsAgain && gen === generation) {
+      while (collectionsAgain && collectionsInFlight === run) {
         collectionsAgain = false;
         await readCollections(api);
       }
     } finally {
-      if (gen === generation) {
+      if (collectionsInFlight === run) {
         collectionsInFlight = null;
         collectionsAgain = false;
       }
@@ -309,8 +308,7 @@ export function isMissingRoute(error: unknown): boolean {
  * Read the graphs through the whole client and settle which one is shown: the one shown now while
  * it still exists, else the one remembered for this connection, else the daemon's default. A
  * daemon that predates graphs (no such route) leaves `graphs` null and shows its one knowledge
- * base. Answers whether the graph shown changed. Rejects with any other failure (kept in
- * `graphsError`).
+ * base. Answers whether the graph shown changed. Rejects with any other failure.
  */
 export async function loadKnowledgeGraphs(api: KnowledgeApi): Promise<boolean> {
   adopt(api);
@@ -323,10 +321,7 @@ export async function loadKnowledgeGraphs(api: KnowledgeApi): Promise<boolean> {
     graphs = await whole.listKnowledgeGraphs();
   } catch (error) {
     if (gen !== generation || mine !== seq.graphs) return false;
-    if (!isMissingRoute(error)) {
-      knowledgeStore.setState({ graphsError: error });
-      throw error;
-    }
+    if (!isMissingRoute(error)) throw error;
     graphs = null;
   }
   if (gen !== generation || mine !== seq.graphs) return false;
@@ -334,7 +329,7 @@ export async function loadKnowledgeGraphs(api: KnowledgeApi): Promise<boolean> {
   const exists = (id: string | null): id is string => id !== null && graphs !== null && graphs.graphs.some((graph) => graph.id === id);
   const remembered = rememberedGraphId();
   const graphId = graphs === null ? null : exists(before) ? before : exists(remembered) ? remembered : graphs.defaultGraphId;
-  knowledgeStore.setState({ graphs, graphsError: null });
+  knowledgeStore.setState({ graphs });
   if (graphId === before) return false;
   show(graphId);
   return true;

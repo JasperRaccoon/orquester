@@ -334,6 +334,30 @@ describe("the knowledge store with several graphs", () => {
     assert.equal(state().graphId, LEGAL);
   });
 
+  it("a collections read still in flight for the graph shown before neither reads again nor ends the shown graph's run", async () => {
+    const fake = graphsApi();
+    await loadKnowledge(fake.api);
+    const reads: { graphId: string | null | undefined; answer: Deferred<KnowledgeCollectionsResponse> }[] = [];
+    fake.api.listKnowledgeCollections = ((_signal?: AbortSignal, graphId?: string | null) => {
+      const answer = deferred<KnowledgeCollectionsResponse>();
+      reads.push({ graphId, answer });
+      return answer.promise;
+    }) as KnowledgeGraphsApi["listKnowledgeCollections"];
+    void loadKnowledgeCollections(fake.api);
+    const shown = selectKnowledgeGraph(fake.api, LEGAL);
+    const again = loadKnowledgeCollections(fake.api);
+    reads[0]!.answer.resolve(collections());
+    await flush();
+    assert.deepEqual(reads.map((read) => read.graphId), [MAIN, LEGAL]);
+
+    reads[1]!.answer.resolve(collections([collection({ name: "Contracts" })]));
+    await flush();
+    assert.deepEqual(reads.map((read) => read.graphId), [MAIN, LEGAL, LEGAL], "the read asked for meanwhile is the shown graph's");
+    reads[2]!.answer.resolve(collections([collection({ name: "Bylaws" })]));
+    await Promise.all([shown, again]);
+    assert.deepEqual(state().collections?.collections.map((c) => c.name), ["Bylaws"]);
+  });
+
   it("another graph's events never touch what is shown; they only refresh its line in the list", async () => {
     const fake = graphsApi();
     await loadKnowledge(fake.api);
