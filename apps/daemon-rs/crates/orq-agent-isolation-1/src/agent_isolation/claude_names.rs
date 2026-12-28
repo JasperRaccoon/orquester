@@ -26,7 +26,7 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{FrontmatterYamlOptions, parse_markdown_document};
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
-    HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsEntryKind, ProjectFsStat, ProjectFsStatOptions,
+    BoxProjectFs, HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsEntryKind, ProjectFsStat, ProjectFsStatOptions,
 };
 use rt::json::{self, Map, Value};
 use rt::path::{SEP, dirname, is_absolute, join, resolve};
@@ -37,7 +37,7 @@ use rt::{LocalBoxFuture, Result, intl, sort, str16};
 pub type Doc = Map<String, Value>;
 
 /// The reads this module makes, against HOST paths: this machine's files, or a box project's. TS `Pick<ProjectFs, "stat" | "readdir" |
-/// "read">`: every [`ProjectFs`] is one, and a test double needs only these three.
+/// "read">`; a test double needs only these three.
 #[async_trait(?Send)]
 pub trait ClaudeNamesFs {
     /// `None` when nothing is there.
@@ -49,7 +49,20 @@ pub trait ClaudeNamesFs {
 }
 
 #[async_trait(?Send)]
-impl<T: ProjectFs + ?Sized> ClaudeNamesFs for T {
+impl ClaudeNamesFs for HostProjectFs {
+    async fn stat(&self, path: &str, options: ProjectFsStatOptions) -> Result<Option<ProjectFsStat>> {
+        HostProjectFs::stat(self, path, options).await
+    }
+    async fn readdir(&self, path: &str) -> Result<Vec<ProjectFsDirEntry>> {
+        HostProjectFs::readdir(self, path).await
+    }
+    async fn read(&self, path: &str, options: ProjectFsBoundedReadOptions) -> Result<Bytes> {
+        HostProjectFs::read(self, path, options).await
+    }
+}
+
+#[async_trait(?Send)]
+impl ClaudeNamesFs for BoxProjectFs {
     async fn stat(&self, path: &str, options: ProjectFsStatOptions) -> Result<Option<ProjectFsStat>> {
         ProjectFs::stat(self, path, options).await
     }

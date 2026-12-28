@@ -1,7 +1,7 @@
 /**
  * `ProjectFs`: the file operations every file feature needs, against the place a
- * project's files live. {@link HostProjectFs} is node:fs on this
- * machine; {@link BoxProjectFs} is the same operations over a `BoxConnection`
+ * project's files live. {@link HostProjectFs} is its reads with node:fs on this
+ * machine; {@link BoxProjectFs} is all of it over a `BoxConnection`
  * (`fs.*` requests and the file-read / file-write channels). {@link locateProjectFs}
  * picks one per path through `BoxRegistry.locate`.
  *
@@ -9,20 +9,18 @@
  * (`paths.ts`) on the way in and back on the way out, so callers never see a
  * Windows box path.
  *
- * The daemon's existing host file code (the `/api/fs/*` handlers, `search.ts`,
- * `FsTools`, the secret-files helpers) keeps its own node:fs paths for host
- * projects, unchanged; the code written for box projects is written against
- * this interface, and `HostProjectFs` lets it run (and be compared) on the host.
+ * Host projects keep their own node:fs code (`/api/fs/*`, `search.ts`, `FsTools`);
+ * box code takes {@link BoxProjectFs}. {@link HostProjectFs} serves the readers
+ * shared by both (`claude-names.ts`).
  */
 
-import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, readdir, realpath, rename, rm, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { posix } from "node:path";
 import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 
 import type { BoxFsStat } from "@orquester/api";
-import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
+import { FsSandboxError } from "@orquester/config/fs";
 
 import type { BoxConnection, BoxExecOptions, BoxProcess, BoxRegistry } from "../../contracts.ts";
 import { BoxFsUnavailableError, errnoOf, fsError, linkDownError } from "./errors.ts";
@@ -64,7 +62,6 @@ export interface ProjectFsWriteOptions {
 }
 
 export interface ProjectFs {
-  readonly location: "host" | "box";
   /**
    * The sandbox check of the file routes: `target` (lexically resolved) with its
    * deepest existing ancestor realpath'd where the files live, which must be
@@ -130,13 +127,7 @@ async function collect(stream: Readable, length: number): Promise<Buffer> {
 // Host
 // ---------------------------------------------------------------------------
 
-export class HostProjectFs implements ProjectFs {
-  readonly location = "host" as const;
-
-  assertInside(root: string, target: string): Promise<string> {
-    return assertInsideFsRoot(root, target);
-  }
-
+export class HostProjectFs implements Pick<ProjectFs, "stat" | "readdir" | "read"> {
   async stat(path: string, options: { followSymlinks?: boolean } = {}): Promise<ProjectFsStat | null> {
     try {
       const s = options.followSymlinks === false ? await lstat(path) : await stat(path);
@@ -157,11 +148,7 @@ export class HostProjectFs implements ProjectFs {
     );
   }
 
-  realpath(path: string): Promise<string> {
-    return realpath(path);
-  }
-
-  async readStream(path: string, options: ProjectFsReadOptions = {}): Promise<Readable> {
+  private async readStream(path: string, options: ProjectFsReadOptions = {}): Promise<Readable> {
     const start = options.offset ?? 0;
     if (options.length === 0) return Readable.from([]);
     const end = options.length !== undefined ? start + options.length - 1 : undefined;
@@ -178,31 +165,6 @@ export class HostProjectFs implements ProjectFs {
     assertReadLength(options.length);
     return collect(await this.readStream(path, options), options.length);
   }
-
-  async writeFile(path: string, data: Readable | Uint8Array | string, options: ProjectFsWriteOptions = {}): Promise<void> {
-    if (options.mkdirs) await mkdir(posix.dirname(path), { recursive: true });
-    const tmp = `${path}.orq-tmp-${process.pid}-${Date.now()}`;
-    const source = typeof data === "string" || data instanceof Uint8Array ? Readable.from([data]) : data;
-    try {
-      await pipeline(source, createWriteStream(tmp, { flags: "wx", mode: options.mode }));
-      await rename(tmp, path);
-    } catch (error) {
-      await rm(tmp, { force: true }).catch(() => undefined);
-      throw error;
-    }
-  }
-
-  async mkdir(path: string, options: { recursive?: boolean } = {}): Promise<void> {
-    await mkdir(path, { recursive: options.recursive ?? false });
-  }
-
-  rename(from: string, to: string): Promise<void> {
-    return rename(from, to);
-  }
-
-  rm(path: string, options: { recursive?: boolean; force?: boolean } = {}): Promise<void> {
-    return rm(path, options);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -211,7 +173,6 @@ export class HostProjectFs implements ProjectFs {
 
 /** `ProjectFs` over a box link. Every method maps host paths to box paths and box errors to errno-style ones. */
 export class BoxProjectFs implements ProjectFs {
-  readonly location = "box" as const;
   readonly paths: BoxPaths;
 
   constructor(readonly connection: BoxConnection) {

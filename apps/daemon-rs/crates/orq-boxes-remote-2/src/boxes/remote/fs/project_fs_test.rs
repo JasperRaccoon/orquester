@@ -5,7 +5,7 @@ use orq_boxes_1::boxes::contracts::{BoxConnection, BoxReadFileOptions, BoxRegist
 use orq_boxes_remote_1::boxes::remote::fs::errors::{BoxFsUnavailableCode, BoxFsUnavailableError};
 use orq_boxes_remote_1::boxes::remote::fs::paths::BoxPaths;
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
-    BoxProjectFs, HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsLocation, ProjectFsWriteOptions, locate_project_fs,
+    BoxProjectFs, HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsLocation, locate_project_fs,
 };
 use orq_config_3::config_pkg::fs::FsSandboxError;
 use rt::fs::MkdirOptions;
@@ -136,11 +136,6 @@ async fn host_and_box_answer_the_same_for_the_same_files() {
     assert_eq!(host.read(&on_host("/f.txt"), window(Some(1), 3)).await.unwrap(), "ell");
     assert_eq!(at_box.stat("/p/missing", Default::default()).await.unwrap(), None);
     assert_eq!(host.stat(&on_host("/missing"), Default::default()).await.unwrap(), None);
-    let mkdirs = ProjectFsWriteOptions { mkdirs: true, ..Default::default() };
-    at_box.write_file("/p/new/w.txt", "box".into(), mkdirs.clone()).await.unwrap();
-    host.write_file(&on_host("/new/h.txt"), "host".into(), mkdirs).await.unwrap();
-    assert_eq!(host.read(&on_host("/new/w.txt"), window(None, 64)).await.unwrap(), "box");
-    assert_eq!(at_box.read("/p/new/h.txt", window(None, 64)).await.unwrap(), "host");
 }
 
 /// "read always asks the box for its length, refuses a missing one, and fails when the box sends more" (a missing, infinite or

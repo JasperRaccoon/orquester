@@ -45,13 +45,6 @@ impl BoxPathApi {
             Self::Win32 => win32::is_absolute(path),
         }
     }
-    /// `path.dirname(path)`.
-    pub fn dirname(self, path: &str) -> String {
-        match self {
-            Self::Posix => posix::dirname(path),
-            Self::Win32 => win32::dirname(path),
-        }
-    }
     /// `path.basename(path)`.
     pub fn basename(self, path: &str) -> String {
         match self {
@@ -111,11 +104,6 @@ impl BoxPaths {
         let mut parts = vec![box_dir];
         parts.extend(segments.iter().map(AsRef::as_ref));
         self.api.join(&parts)
-    }
-
-    /// The box directory holding `box_path`.
-    pub fn dirname(&self, box_path: &str) -> String {
-        self.api.dirname(box_path)
     }
 }
 

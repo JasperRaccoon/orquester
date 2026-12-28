@@ -102,10 +102,6 @@ test("HostProjectFs and BoxProjectFs answer the same for the same files", async 
   assert.equal((await host.read(join(root, "p", "f.txt"), { offset: 1, length: 3 })).toString(), "ell");
   assert.equal(await box.stat("/p/missing"), null);
   assert.equal(await host.stat(join(root, "p", "missing")), null);
-  await box.writeFile("/p/new/w.txt", "box", { mkdirs: true });
-  await host.writeFile(join(root, "p", "new", "h.txt"), "host", { mkdirs: true });
-  assert.equal((await host.read(join(root, "p", "new", "w.txt"), { length: 64 })).toString(), "box");
-  assert.equal((await box.read("/p/new/h.txt", { length: 64 })).toString(), "host");
 });
 
 test("read always asks the box for its length, refuses a missing one, and fails when the box sends more", async (t) => {
@@ -128,7 +124,7 @@ test("read always asks the box for its length, refuses a missing one, and fails 
   for (const fs of [box, host]) {
     const path = fs === box ? "/p/f.txt" : join(root, "p", "f.txt");
     for (const length of [undefined, Number.POSITIVE_INFINITY, -1, 2.5]) {
-      await assert.rejects(fs.read(path, { length } as { length: number }), RangeError, `${fs.location} ${length}`);
+      await assert.rejects(fs.read(path, { length } as { length: number }), RangeError, `${path} ${length}`);
     }
   }
   assert.equal(asked.length, 2, "no read went to the box without a length");

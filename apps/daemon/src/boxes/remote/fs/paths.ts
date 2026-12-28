@@ -51,10 +51,6 @@ export class BoxPaths {
   join(boxDir: string, ...segments: string[]): string {
     return this.api.join(boxDir, ...segments);
   }
-
-  dirname(boxPath: string): string {
-    return this.api.dirname(boxPath);
-  }
 }
 
 /** Host path of `segments` below the host directory `hostRoot`. */
