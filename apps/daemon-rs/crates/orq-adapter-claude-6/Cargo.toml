@@ -12,6 +12,7 @@ orq-adapter-claude-2.workspace = true
 orq-adapter-claude-3.workspace = true
 orq-adapter-claude-4.workspace = true
 orq-adapter-claude-5.workspace = true
+orq-adapter-codex-6.workspace = true
 orq-adapters-1.workspace = true
 orq-agent-host-boxes-1.workspace = true
 orq-agent-host-orchestration-1.workspace = true

@@ -282,7 +282,7 @@ impl GrokAdapter {
     }
 
     fn app_session(&self, thread_id: &str) -> Result<Rc<GrokSession>> {
-        self.session(thread_id).filter(|session| !session.is_stopped()).ok_or_else(|| McpAppSessionUnavailableError::default().into())
+        self.session(thread_id).filter(|session| !session.is_stopped()).ok_or_else(|| McpAppSessionUnavailableError.into())
     }
 
     /// Each event's id and time.
@@ -844,8 +844,8 @@ impl AgentAdapter for GrokAdapter {
     }
     /// **no rollback.** Validated first so a malformed request is still a validation error, then always refused: a provider that cannot roll
     /// back its conversation must reject the operation rather than half-perform it, and the refusal happens at step 2, before anything
-    /// on disk or in the provider is touched. A `target` changes nothing: there is no turn to find.
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, _target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    /// on disk or in the provider is touched.
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, _target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         Promise::resolved(self.require_session(thread_id).and_then(|_| {
             if num_turns < 1 {
                 return Err(Error::new("grok: numTurns must be an integer >= 1"));
@@ -953,10 +953,6 @@ impl AgentAdapter for GrokAdapter {
 
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
         rt::spawn(self.this().refresh(input.cwd))
-    }
-    /// Layer one. Synchronous, no I/O; see `adapters/pending.rs`.
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        pending_grok_snapshot(checked_at)
     }
     fn events(&self) -> Rc<dyn RuntimeEventStream> {
         self.events.clone()

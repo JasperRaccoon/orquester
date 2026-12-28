@@ -285,7 +285,6 @@ describe("Grok profile isolation (live)", { skip }, () => {
       },
       buildEnv: () => ({ ...env, TMPDIR: root }),
       resolveBin: async () => await Promise.resolve(BIN),
-      sessionPath: () => process.env.PATH ?? "",
       tmpDir: () => root,
       signal: controller.signal
     };

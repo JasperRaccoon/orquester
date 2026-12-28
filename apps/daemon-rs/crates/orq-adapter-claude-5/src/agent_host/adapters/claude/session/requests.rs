@@ -1,6 +1,5 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 126-131, 251-278, 1728-1761, 1771-2139, 3026-3030): the approval surface
 //! (`canUseTool`), questions, the resume dialog, and their answers.
-use super::super::async_queue::create_deferred;
 use super::super::decisions::{PermissionResultForDecisionInput, claude_approval_presentation, permission_result_for_decision};
 use super::ClaudeSession;
 use super::state::{PendingApproval, PendingUserInput};
@@ -15,7 +14,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::ApprovalResponseOptions;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, RuntimeEvent, RuntimeEventRawSource, RuntimeMode};
 use orq_config_3::config_pkg::IdleCompactionMode;
 use rt::abort::AbortSignal;
-use rt::{Error, Result, intl, json, num, str16};
+use rt::{Deferred, Error, Result, intl, json, num, str16};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
@@ -155,7 +154,7 @@ impl ClaudeSession {
             tool_input: tool_input.clone(),
             tool_use_id: tool_use_id.clone(),
             suggestions: options.suggestions.clone(),
-            decided: create_deferred(),
+            decided: Deferred::new(),
         };
         self.pending_approvals.borrow_mut().insert(request_id.clone(), pending.clone());
 
@@ -258,7 +257,7 @@ impl ClaudeSession {
         let existing = self.pending_user_inputs.borrow().get(&request_id).map(|open| open.answered.clone());
         let opened = existing.is_none();
         let answered = existing.unwrap_or_else(|| {
-            let answered = create_deferred();
+            let answered = Deferred::new();
             let pending = PendingUserInput {
                 request_id: request_id.clone(),
                 tool_input: Value::Object(tool_input.clone()),

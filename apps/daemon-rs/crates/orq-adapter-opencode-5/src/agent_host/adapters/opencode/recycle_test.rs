@@ -499,7 +499,7 @@ async fn history_reads_and_rewind_bring_a_recycled_session_back() {
         dropped_turn_ids: vec!["msg_unknown".to_owned()],
         retained_turn_ids: vec![],
     };
-    let refused = h.adapter.rollback_thread(HOST_THREAD_ID, 1, Some(target)).await.unwrap_err();
+    let refused = h.adapter.rollback_thread(HOST_THREAD_ID, 1, target).await.unwrap_err();
     assert!(
         refused.message().contains("the turn to rewind to is no longer in this session"),
         "a rewind reaches the session instead of failing for a missing one: {refused:?}"

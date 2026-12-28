@@ -10,8 +10,8 @@ use orq_adapter_claude_3::agent_host::adapters::claude::cursor::{
 };
 use orq_adapter_claude_4::agent_host::adapters::claude::rollback::{
     AnchorReachableInput, ClaudeHistoryMessage, ClaudeRollbackByIdPlan, PlacedClaudeTurnBoundary, PlanClaudeRollbackByIdInput,
-    PlanClaudeRollbackInput, RollbackPlan, is_anchor_reachable_after_compaction, is_claude_human_turn_start, merge_claude_turn_boundaries,
-    plan_claude_rollback, plan_claude_rollback_by_id, remap_claude_fork_turn_boundaries,
+    is_anchor_reachable_after_compaction, is_claude_human_turn_start, merge_claude_turn_boundaries,
+    plan_claude_rollback_by_id, remap_claude_fork_turn_boundaries,
 };
 use orq_agent_host_store_1::agent_host::orchestration::resume::resume_cursor_for;
 use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
@@ -92,62 +92,6 @@ fn counts_only_human_prompts() {
     assert!(is_claude_human_turn_start(&message(user_row("u5", json!("a plain string, post compaction")))));
 }
 
-// claude rollback: planning
-
-fn three_turns() -> Vec<ClaudeHistoryMessage> {
-    vec![
-        user("t1", "first"),
-        assistant("a1", "ok"),
-        user("t2", "second"),
-        assistant("a2", "ok"),
-        user("t3", "third"),
-        assistant("a3", "ok"),
-    ]
-}
-
-fn plan(messages: &[ClaudeHistoryMessage], boundaries: &[Option<String>], num_turns: i64) -> Result<RollbackPlan> {
-    plan_claude_rollback(PlanClaudeRollbackInput { messages, boundaries, num_turns })
-}
-
-/// "keeps the turns before the removed one and anchors on the last kept entry"
-#[test]
-fn keeps_the_turns_before_the_removed_one() {
-    let plan = plan(&three_turns(), &known(&["t1", "t2", "t3"]), 1).unwrap();
-    assert_eq!(plan.retained_count, 2);
-    assert_eq!(plan.retained_boundaries, known(&["t1", "t2"]));
-    assert_eq!(plan.rollback_at.as_deref(), Some("a2"));
-    assert_eq!(plan.first_removed, Some(4));
-}
-
-/// "infers boundaries from history only when the turn counts agree"
-#[test]
-fn infers_boundaries_only_when_the_counts_agree() {
-    let messages = three_turns();
-    assert_eq!(plan(&messages, &[None, None, None], 1).unwrap().retained_boundaries, known(&["t1", "t2"]));
-
-    refused(plan(&messages, &[None, None], 1), BOUNDARY);
-}
-
-/// "refuses when a boundary is missing from the history"
-#[test]
-fn refuses_a_boundary_missing_from_the_history() {
-    refused(plan(&three_turns(), &known(&["t1", "gone"]), 1), BOUNDARY);
-}
-
-/// "refuses an empty history"
-#[test]
-fn refuses_an_empty_history() {
-    refused(plan(&[], &known(&["t1"]), 1), HISTORY);
-}
-
-/// "returns no anchor when every turn is removed"
-#[test]
-fn returns_no_anchor_when_every_turn_is_removed() {
-    let plan = plan(&three_turns(), &known(&["t1", "t2", "t3"]), 3).unwrap();
-    assert_eq!(plan.retained_count, 0);
-    assert_eq!(plan.rollback_at, None);
-}
-
 // claude rollback: fork remapping
 
 /// Remap `["t1"]` over the first two rows of `t1 a1 t2`.
@@ -175,7 +119,7 @@ fn refuses_when_the_fork_dropped_a_message() {
     assert_eq!(remap(&[assistant("f2", "ok")]), None);
 }
 
-fn reachable(anchor_uuid: &str, preserved: Option<&[&str]>, messages: Option<&[ClaudeHistoryMessage]>) -> bool {
+fn reachable(anchor_uuid: &str, preserved: Option<&[&str]>, messages: &[ClaudeHistoryMessage]) -> bool {
     let preserved = preserved.map(ids);
     is_anchor_reachable_after_compaction(AnchorReachableInput { anchor_uuid, preserved_uuids: preserved.as_deref(), messages })
 }
@@ -183,10 +127,10 @@ fn reachable(anchor_uuid: &str, preserved: Option<&[&str]>, messages: Option<&[C
 /// "a compaction makes an anchor outside the preserved set unreachable"
 #[test]
 fn an_anchor_outside_the_preserved_set_is_unreachable() {
-    assert!(reachable("a1", Some(&["a1", "a2"]), None));
-    assert!(!reachable("gone", Some(&["a1"]), None));
+    assert!(reachable("a1", Some(&["a1", "a2"]), &[]));
+    assert!(!reachable("gone", Some(&["a1"]), &[]));
     // No compaction metadata means nothing is known to be lost.
-    assert!(reachable("a1", None, None));
+    assert!(reachable("a1", None, &[]));
 }
 
 /// "with the transcript at hand, the last compaction summary's position decides"
@@ -203,16 +147,16 @@ fn the_last_compaction_summarys_position_decides() {
     ];
     let preserved: Option<&[&str]> = Some(&["a1"]);
     // At or after the summary: reachable whatever the list says.
-    assert!(reachable("a2", preserved, Some(&transcript)));
-    assert!(reachable("s", preserved, Some(&transcript)));
+    assert!(reachable("a2", preserved, &transcript));
+    assert!(reachable("s", preserved, &transcript));
     // Before it: only a preserved row.
-    assert!(reachable("a1", preserved, Some(&transcript)));
-    assert!(!reachable("h1", preserved, Some(&transcript)));
+    assert!(reachable("a1", preserved, &transcript));
+    assert!(!reachable("h1", preserved, &transcript));
     // Before it with no list at all (resumed after the compaction): refused, not guessed.
-    assert!(!reachable("a1", None, Some(&transcript)));
+    assert!(!reachable("a1", None, &transcript));
     // A transcript with no flagged summary falls back to the list alone.
     let without: Vec<_> = transcript.into_iter().filter(|message| message.uuid != "s").collect();
-    assert!(!reachable("a2", preserved, Some(&without)));
+    assert!(!reachable("a2", preserved, &without));
 }
 
 // claude rollback: by turn id
@@ -392,15 +336,12 @@ fn accepts_the_resume_pickers_minimal_cursor() {
     // The host builds this shape in `orchestration/resume.rs`; a uuid-only rule here would silently degrade a real resume into a fresh session.
     let built = resume_cursor_for(AgentAdapterId::Claude, "thread-1", SESSION_ID);
     assert_eq!(read(built), json!({ "threadId": "thread-1", "resume": SESSION_ID }));
-
-    // The picker's ids are not guaranteed to be uuids, only usable.
-    let usable = json!({ "threadId": "t", "resume": "conv_2026-09-21.01" });
-    assert_eq!(read(usable.clone()), usable);
 }
 
 /// "accepts every id the host's own resume rule accepts"
 #[test]
 fn accepts_every_id_the_hosts_rule_accepts() {
+    // The picker's ids are not guaranteed to be uuids, only usable.
     for id in [SESSION_ID, "conv_2026-09-21.01", "a", "a/b/c", "x.y-z_0"] {
         assert_eq!(read(json!({ "resume": id }))["resume"], id, "{id}");
     }

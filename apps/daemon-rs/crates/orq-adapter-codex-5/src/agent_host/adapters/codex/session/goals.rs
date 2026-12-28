@@ -105,15 +105,7 @@ impl CodexSession {
         command: HostGoalCommand,
         options: GoalCommandOptions,
     ) -> Result<GoalCommandResult> {
-        let kind = match &command {
-            HostGoalCommand::Status => "status",
-            HostGoalCommand::Set { .. } => "set",
-            HostGoalCommand::Edit { .. } => "edit",
-            HostGoalCommand::Pause => "pause",
-            HostGoalCommand::Resume => "resume",
-            HostGoalCommand::Clear => "clear",
-        };
-        let budget = GoalBudget::new(format!("codex /goal {kind}"), CODEX_GOAL_COMMAND_MS);
+        let budget = GoalBudget::new(format!("codex /goal {}", command.kind()), CODEX_GOAL_COMMAND_MS);
         if command != HostGoalCommand::Pause {
             self.goals_settled(CODEX_GOAL_SETTLE_MS.min(budget.remaining())).await;
         }

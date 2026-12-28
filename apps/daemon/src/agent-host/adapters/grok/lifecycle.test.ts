@@ -137,7 +137,6 @@ async function rig(
       ...options.env
     }),
     resolveBin: async () => await Promise.resolve(options.bin === undefined ? MOCK : options.bin),
-    sessionPath: () => process.env["PATH"] ?? "",
     tmpDir: () => cwd,
     leftoverWorkPath: (threadId) => (threadId === "t1" ? leftoverWork : join(cwd, "threads", threadId, "leftover-work.json")),
     signal: controller.signal
@@ -671,9 +670,10 @@ test("compaction is a /compact turn, and is refused while a turn runs", async ()
 test("rollback validates first and then always refuses", async () => {
   const r = await rig();
   await start(r);
-  await assert.rejects(async () => await r.adapter.rollbackThread("t1", 0), /integer >= 1/);
+  const target = { firstRemovedTurnId: "t", droppedTurnIds: ["t"], retainedTurnIds: [] };
+  await assert.rejects(async () => await r.adapter.rollbackThread("t1", 0, target), /integer >= 1/);
   await assert.rejects(
-    async () => await r.adapter.rollbackThread("t1", 2),
+    async () => await r.adapter.rollbackThread("t1", 2, target),
     /do not support provider-side conversation rollback/
   );
 });

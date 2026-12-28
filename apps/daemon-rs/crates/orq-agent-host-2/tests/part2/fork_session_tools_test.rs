@@ -166,7 +166,6 @@ impl Rig {
         ]);
         let context = AdapterContext {
             clock: Rc::new(FixedClock("2026-10-14T00:00:00.000Z")),
-            session_path: Rc::new(|| "/usr/bin".to_owned()),
             session_tools: Some(tools.clone()),
             ..adapter_context(&peer.dir, Some(peer.bin.clone()), env, abort.signal())
         };

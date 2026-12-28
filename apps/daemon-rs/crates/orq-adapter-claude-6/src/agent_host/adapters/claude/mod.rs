@@ -12,7 +12,6 @@ pub mod project_history;
 
 /// Layer one: the pending seed the snapshot registry reads at construction.
 pub use orq_adapter_claude_4::agent_host::adapters::claude::probe::pending_claude_snapshot;
-pub use orq_adapter_claude_4::agent_host::adapters::claude::probe::{CLAUDE_CAPABILITIES, CLAUDE_REF_IDS};
 
 use self::project_history::{ProjectHistoryDeps, project_claude_history};
 use indexmap::IndexMap;
@@ -31,12 +30,13 @@ use orq_adapter_claude_4::agent_host::adapters::claude::fork::{
 };
 use orq_adapter_claude_4::agent_host::adapters::claude::history::{ClaudeHistoryReader, ClaudeHistoryReaderOptions, create_claude_history_reader};
 use orq_adapter_claude_4::agent_host::adapters::claude::probe::{
-    BuildClaudeSnapshotInput, BuildClaudeWorkspaceSnapshotInput, CLAUDE_PROBE_CACHE_MS, ProbeClaudeCapabilitiesInput, ProbeClaudeVersionInput,
-    build_claude_snapshot, build_claude_workspace_snapshot, merge_workspace_snapshot, probe_claude_capabilities, probe_claude_version,
+    BuildClaudeSnapshotInput, BuildClaudeWorkspaceSnapshotInput, CLAUDE_CAPABILITIES, CLAUDE_PROBE_CACHE_MS, ProbeClaudeCapabilitiesInput,
+    ProbeClaudeVersionInput, build_claude_snapshot, build_claude_workspace_snapshot, merge_workspace_snapshot, probe_claude_capabilities,
+    probe_claude_version,
 };
-use orq_adapter_claude_5::agent_host::adapters::claude::async_queue::AsyncEventQueue;
 use orq_adapter_claude_5::agent_host::adapters::claude::box_launch::{PrepareClaudeBoxSessionInput, prepare_claude_box_session};
 use orq_adapter_claude_5::agent_host::adapters::claude::session::{ClaudeSendTurnInput, ClaudeSession, ClaudeSessionOptions};
+use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_agent_host_boxes_1::agent_host::adapter::{
     AdapterContext, AdapterMethods, AgentAdapter, ApprovalResponseOptions, BuildEnvInput, ForkConversationInput, ForkConversationResult,
     RefreshSnapshotInput, RollbackTarget, RuntimeEventStream, SendTurnInput, SendTurnResult, SessionCatalog, StartSessionInput, StopSessionOptions,
@@ -104,7 +104,8 @@ pub async fn create_claude_adapter_with(context: AdapterContext, deps: ClaudeAda
         me: me.clone(),
         context,
         deps,
-        events: Rc::new(AsyncEventQueue::new()),
+        // Uncapped: a dropped event would be missing from the thread's log for good.
+        events: Rc::new(AsyncEventQueue::new(EventQueueOptions { max_buffered: usize::MAX, ..Default::default() })),
         sessions: RefCell::default(),
         starts: RefCell::default(),
         cached: RefCell::default(),
@@ -250,7 +251,6 @@ impl ClaudeAdapter {
                     executable_path: executable_path.clone(),
                     env: env.clone(),
                     cwd: cwd.clone(),
-                    on_stderr: None,
                 })
                 .await;
             }
@@ -260,9 +260,6 @@ impl ClaudeAdapter {
             binary_path,
             version,
             probe,
-            cwd: cwd.clone(),
-            config_dir: Some(config_dir.clone()),
-            workspace_snapshots: None,
         })?;
         self.scoped_limit_names.replace(built.scoped_limit_names.clone());
         let sessions: Vec<_> = self.sessions.borrow().values().cloned().collect();
@@ -278,9 +275,9 @@ impl ClaudeAdapter {
         Ok(self.with_workspaces(built.snapshot))
     }
 
-    /// Scan `cwd`'s skills and commands and put them in the overlays, over the overlays as they were when the scan began.
+    /// Scan `cwd`'s skills and commands and put them in the overlays as they are when the scan ends: another project's scan may have ended
+    /// meanwhile.
     async fn merge_workspace(&self, cwd: String, config_dir: String, env: &Env, checked_at: String, slash_commands: Vec<SlashCommand>) {
-        let existing = self.workspace_snapshots.borrow().clone();
         let next = build_claude_workspace_snapshot(BuildClaudeWorkspaceSnapshotInput {
             cwd,
             config_dir,
@@ -289,7 +286,8 @@ impl ClaudeAdapter {
             slash_commands: Some(slash_commands),
         })
         .await;
-        self.workspace_snapshots.replace(merge_workspace_snapshot(&existing, next));
+        let merged = merge_workspace_snapshot(&self.workspace_snapshots.borrow(), next);
+        self.workspace_snapshots.replace(merged);
     }
 
     fn with_workspaces(&self, base: ProviderSnapshot) -> ProviderSnapshot {
@@ -406,7 +404,7 @@ impl ClaudeAdapter {
             scoped_limit_names: self.scoped_limit_names.borrow().clone(),
             emit: {
                 let events = self.events.clone();
-                Rc::new(move |batch| events.push_all(batch))
+                Rc::new(move |batch| batch.into_iter().for_each(|event| events.push(event)))
             },
             on_closed: {
                 let me = self.me.clone();
@@ -561,14 +559,14 @@ impl ClaudeAdapter {
         self.start(StartSessionInput { require_resume, resume_cursor, prefetch_history: Some(false), ..input }).await
     }
 
-    async fn rollback(self: &Rc<Self>, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Result<ProviderSession> {
+    async fn rollback(self: &Rc<Self>, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Result<ProviderSession> {
         if num_turns < 1 {
             return Err(Error::new("numTurns must be an integer >= 1."));
         }
         let session = self.ensure_session(thread_id).await?;
         let start = self.require_start(thread_id)?;
         // Phase 1: everything that can refuse runs BEFORE anything is torn down or written. A misaligned fork is a hard error here.
-        // With a `target` the cut is its turn id, never the count (`plan_claude_rollback_by_id`).
+        // The cut is `target`'s turn id, never the count.
         let plan = session.plan_rollback(num_turns, target).await?;
 
         session.stop(Some("Rewinding the conversation.")).await;
@@ -678,7 +676,7 @@ impl AgentAdapter for ClaudeAdapter {
     fn project_history(&self, snapshot: &ThreadSnapshot) -> Result<Vec<RuntimeEvent>> {
         Ok(project_claude_history(snapshot, &ProjectHistoryDeps { clock: self.context.clock.clone(), ids: self.context.ids.clone() }))
     }
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         let thread_id = thread_id.to_owned();
         self.run(|adapter| async move { adapter.rollback(&thread_id, num_turns, target).await.map(Some) })
     }
@@ -726,9 +724,6 @@ impl AgentAdapter for ClaudeAdapter {
     /// Refreshes are serialised per probe key: two clients opening Settings must not run two probes.
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
         self.run(|adapter| async move { adapter.refresh(input).await })
-    }
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        pending_claude_snapshot(checked_at)
     }
     fn events(&self) -> Rc<dyn RuntimeEventStream> {
         self.events.clone()

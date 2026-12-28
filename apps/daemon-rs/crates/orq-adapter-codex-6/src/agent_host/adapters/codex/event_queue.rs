@@ -1,9 +1,9 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/event-queue.ts
 //!
-//! Codex adapter: the adapter's single event stream (`events`).
+//! An adapter's single event stream (`events`): Codex's, Claude's and Antigravity's.
 //!
-//! `AgentAdapter::events` has exactly **one** consumer, the host's ingestion, so this is a plain unbounded-but-capped FIFO rather than a
-//! broadcast. The cap matters: ingestion batches and a wedged consumer must cost a bounded amount of memory, not the host.
+//! `AgentAdapter::events` has exactly **one** consumer, the host's ingestion, so this is a plain FIFO rather than a
+//! broadcast. Its cap matters: ingestion batches and a wedged consumer must cost a bounded amount of memory, not the host.
 //!
 //! Dropping from the FRONT rather than refusing at the back is deliberate: the newest events are the ones the UI needs, and a drop is reported
 //! so the adapter can log it.
@@ -15,19 +15,23 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-/// The most values that wait for the consumer.
-const MAX_BUFFERED: usize = 10_000;
-
 /// [`AsyncEventQueue::new`]'s options.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct EventQueueOptions {
+    /// How many values wait for the consumer before the oldest are dropped; 10,000 by default.
+    pub max_buffered: usize,
     /// Told how many of the oldest values a push over the cap dropped.
     pub on_drop: Option<Rc<dyn Fn(usize)>>,
+}
+impl Default for EventQueueOptions {
+    fn default() -> Self {
+        Self { max_buffered: 10_000, on_drop: None }
+    }
 }
 impl EventQueueOptions {
     /// `{ onDrop }`.
     pub fn on_drop(f: impl Fn(usize) + 'static) -> Self {
-        Self { on_drop: Some(Rc::new(f)) }
+        Self { on_drop: Some(Rc::new(f)), ..Self::default() }
     }
 }
 
@@ -57,6 +61,7 @@ impl<T> Drop for Parked<'_, T> {
 pub struct AsyncEventQueue<T> {
     buffer: RefCell<VecDeque<T>>,
     waiters: RefCell<VecDeque<Rc<Waiter<T>>>>,
+    max_buffered: usize,
     on_drop: Option<Rc<dyn Fn(usize)>>,
     closed: Cell<bool>,
 }
@@ -68,7 +73,7 @@ impl<T> Default for AsyncEventQueue<T> {
 impl<T> AsyncEventQueue<T> {
     /// An open, empty queue.
     pub fn new(options: EventQueueOptions) -> Self {
-        Self { buffer: RefCell::default(), waiters: RefCell::default(), on_drop: options.on_drop, closed: Cell::new(false) }
+        Self { buffer: RefCell::default(), waiters: RefCell::default(), max_buffered: options.max_buffered, on_drop: options.on_drop, closed: Cell::new(false) }
     }
 
     /// Hand `value` to the longest-parked `next()`, else buffer it, dropping the oldest over the cap. Ignored once closed.
@@ -85,7 +90,7 @@ impl<T> AsyncEventQueue<T> {
         let dropped: Vec<T> = {
             let mut buffer = self.buffer.borrow_mut();
             buffer.push_back(value);
-            let over = buffer.len().saturating_sub(MAX_BUFFERED);
+            let over = buffer.len().saturating_sub(self.max_buffered);
             buffer.drain(..over).collect()
         };
         if !dropped.is_empty()

@@ -207,7 +207,6 @@ async function makeHarness(t: test.TestContext): Promise<Harness> {
       DROP_ME: "launcher"
     }),
     resolveBin: async () => peer.bin,
-    sessionPath: () => "/usr/bin",
     tmpDir: () => peer.dir,
     signal: abort.signal
   };

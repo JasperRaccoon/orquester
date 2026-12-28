@@ -14,7 +14,7 @@
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
-import { createDeferred, type Deferred } from "./async-queue.ts";
+import { createDeferred, type Deferred } from "../../orchestration/runtime-seams.ts";
 
 export class PromptQueue implements AsyncIterable<SDKUserMessage> {
   private readonly items: SDKUserMessage[] = [];

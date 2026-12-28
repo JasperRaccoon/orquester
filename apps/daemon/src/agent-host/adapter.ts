@@ -5,7 +5,6 @@
  * `apps/server/src/provider/Services/ProviderAdapter.ts` (`ProviderAdapterShape`),
  * translated from Effect into plain promises.
  *
- * Every adapter is a **plain object** implementing {@link AgentAdapter}.
  * Complexity belongs at this boundary: orchestration records intent and state
  * without knowing which provider runs a thread, and every protocol, account,
  * permission and capability difference is normalised here rather than spread
@@ -483,8 +482,7 @@ export interface AgentAdapter {
    * provider whose own turn list is longer (a resumed transcript with more
    * history than the cursor recorded) or shorter (a compaction that wrote
    * extra rows) would land a count-based cut on the wrong turn without
-   * refusing. An id it cannot resolve is a refusal, never a guess. `target`
-   * is absent only from a caller that predates it.
+   * refusing. An id it cannot resolve is a refusal, never a guess.
    *
    * Return the replacement session when the provider forked, so its cursor
    * survives an immediate restart. An in-place rewind needs no further read:
@@ -493,7 +491,7 @@ export interface AgentAdapter {
   rollbackThread(
     threadId: string,
     numTurns: number,
-    target?: RollbackTarget
+    target: RollbackTarget
   ): Promise<ProviderSession | void>;
 
   /**
@@ -609,31 +607,6 @@ export interface AgentAdapter {
   refreshSnapshot(input?: { cwd?: string; home?: AccountHome; background?: ProviderSnapshot }): Promise<ProviderSnapshot>;
 
   /**
-   * The PENDING snapshot: what this provider looks like before anything
-   * has been probed in this host process. **Synchronous and free of I/O** — it
-   * is what the snapshot registry seeds itself with at construction, before
-   * the disk cache is read and before any adapter has been acquired, so
-   * `GET /api/agent/providers` is never `[]`.
-   *
-   * *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73`
-   * (`initialSnapshot(settings)`) and
-   * `apps/server/src/provider/Layers/ClaudeProvider.ts:595-640`
-   * (`makePendingClaudeProvider`).*
-   *
-   * Two invariants, both in `adapters/pending.ts`: it must never be
-   * `status:"error"` (that would raise the client's "sign in again" toast for
-   * a provider nobody has looked at), and it must carry the best model catalog
-   * the adapter can name without probing — a snapshot with no model is still
-   * unlaunchable.
-   *
-   * The registry never calls this on an adapter instance (it has none at
-   * construction time); it reads the same module-level function through
-   * `ADAPTER_PENDING_SNAPSHOTS`. The method exists so the pending shape is
-   * reachable from an adapter reference, and so a new adapter cannot forget it.
-   */
-  pendingSnapshot(checkedAt: string): ProviderSnapshot;
-
-  /**
    * MCP Apps: what an app a tool call produced may ask
    * of its own MCP server, run through the thread's LIVE provider session —
    * whose MCP client owns the connection and its credentials, so no server
@@ -665,8 +638,8 @@ export interface AdapterMcpTool {
  * app view never starts one (a provider session is the user's to start).
  */
 export class McpAppSessionUnavailableError extends Error {
-  constructor(message = "The agent's session is not running. Send a message to start it, then try again.") {
-    super(message);
+  constructor() {
+    super("The agent's session is not running. Send a message to start it, then try again.");
     this.name = "McpAppSessionUnavailableError";
   }
 }
@@ -763,8 +736,6 @@ export interface AdapterContext {
    * path directly, without a shell and without PATH resolution.
    */
   resolveBin(refId: string): Promise<string | null>;
-  /** The session PATH (`sessionPath()`), wider than the daemon's own. */
-  sessionPath(): string;
   /** `<appdir>/tmp` — `/tmp` is unavailable under `ProtectSystem=strict`. */
   tmpDir(): string;
   /**

@@ -231,7 +231,6 @@ async fn rig(scenario: &str, env: &[(&str, &str)]) -> Rig {
         }),
         build_env: Rc::new(move |_| Ok(child_env.clone())),
         resolve_bin: Rc::new(|_| Box::pin(async { Ok(Some(fixture_path("agent-host/adapters/grok/testing/mock-grok.mjs"))) })),
-        session_path: Rc::new(move || path.clone()),
         tmp_dir: Rc::new(move || tmp.clone()),
         leftover_work_path: None,
         signal: controller.signal(),

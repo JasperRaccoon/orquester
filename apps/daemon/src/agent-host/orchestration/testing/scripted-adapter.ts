@@ -326,14 +326,14 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
     async rollbackThread(
       threadId: string,
       numTurns: number,
-      target?: RollbackTarget
+      target: RollbackTarget
     ): Promise<void> {
       // `target` is the cut by turn id — recorded whole, because naming
       // the right turns is the whole point of it.
       calls.push({
         kind: "rollbackThread",
         threadId,
-        detail: { numTurns, ...(target !== undefined ? { target } : {}) }
+        detail: { numTurns, target }
       });
     },
 
@@ -379,24 +379,6 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
         status: "ready",
         auth: { status: "authenticated" },
         checkedAt: new Date(0).toISOString(),
-        models: [],
-        slashCommands: [],
-        skills: [],
-        capabilities
-      };
-    },
-
-    /** Layer one: the synchronous, never-`error` pending seed. */
-    pendingSnapshot(checkedAt: string): ProviderSnapshot {
-      return {
-        id,
-        refIds: [id],
-        installed: false,
-        version: null,
-        status: "unknown",
-        message: `${id} provider status has not been checked in this session yet.`,
-        auth: { status: "unknown" },
-        checkedAt,
         models: [],
         slashCommands: [],
         skills: [],

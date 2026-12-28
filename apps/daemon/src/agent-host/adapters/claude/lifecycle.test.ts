@@ -28,7 +28,7 @@ import type {
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 
-import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext, type AgentAdapter, type SendTurnResult } from "../../adapter.ts";
+import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext, type AgentAdapter, type SendTurnResult, type StartSessionInput } from "../../adapter.ts";
 import { resumeCursorFor } from "../../orchestration/resume.ts";
 import type { ChildExitReason, ProviderChild } from "../../support/spawn.ts";
 import { AsyncEventQueue } from "../codex/event-queue.ts";
@@ -41,6 +41,9 @@ import { claudePreparer } from "../../../session-profiles/preparers/claude.ts";
 import { FIXTURE_SECRETS, makeClaudeProfileFixture } from "../../../session-profiles/preparers/claude.testing.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { localBoxConnection } from "../../../boxes/testing.ts";
+import { createAgentHostBoxes } from "../../boxes/index.ts";
+import { recordingSync, recordingTokens, redirectedBoxConnection, rootedReadsBoxConnection } from "../../boxes/testing.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
 
 /** `beforeEach` mocks the global ones, and a guard on a mocked timer never fires by itself. */
@@ -391,6 +394,10 @@ interface HarnessOptions {
   tmpDir?: string;
   /** The NODE_OPTIONS `buildEnv` adds (`main.ts`: the plugins' preload); default none. */
   nodeOptions?: string;
+  /** What launches a box thread's CLI; absent = no box is served. */
+  boxes?: AdapterContext["boxes"];
+  /** Where a thread's attachments live (made at a box start); default `/appdir/threads/<id>/attachments`. */
+  attachmentsDir?: AdapterContext["attachmentsDir"];
 }
 
 async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
@@ -420,7 +427,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     ids: countingIds(),
     resolveAttachmentPath:
       options.resolveAttachmentPath ?? (async (_threadId, id) => `/attachments/${id}`),
-    attachmentsDir: (threadId) => `/appdir/threads/${threadId}/attachments`,
+    attachmentsDir: options.attachmentsDir ?? ((threadId) => `/appdir/threads/${threadId}/attachments`),
     logRawFrame: () => {},
     // As `main.ts` builds it: only a managed (non-system) home is bound
     // through CLAUDE_CONFIG_DIR; a system home's path is the user's own HOME.
@@ -435,6 +442,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       options.binaryPath === undefined ? "/usr/local/bin/claude" : options.binaryPath,
     tmpDir: () => options.tmpDir ?? "/tmp",
     signal: options.signal ?? new AbortController().signal,
+    ...(options.boxes !== undefined ? { boxes: options.boxes } : {}),
     ...(options.sessionTools !== undefined ? { sessionTools: options.sessionTools } : {}),
     ...(options.idleCompactionMode !== undefined ? { idleCompactionMode: options.idleCompactionMode } : {})
   };
@@ -2691,9 +2699,12 @@ function shellCompleted(outputFile: string): SDKMessage {
 }
 
 /** A turn whose shell runs in the background and writes to `outputFile`. */
-async function backgroundShell(outputFile: string): Promise<{ harness: Harness; peer: ScriptedQuery }> {
-  const harness = await makeHarness();
-  await harness.adapter.startSession(START);
+async function backgroundShell(
+  outputFile: string,
+  chat: { options?: HarnessOptions; start?: StartSessionInput } = {}
+): Promise<{ harness: Harness; peer: ScriptedQuery }> {
+  const harness = await makeHarness(chat.options);
+  await harness.adapter.startSession(chat.start ?? START);
   const peer = harness.peers[0]!;
   await harness.turn("run the suites in the background");
   peer.emit(bashToolUse("pnpm -r test"));
@@ -2708,6 +2719,49 @@ async function backgroundShell(outputFile: string): Promise<{ harness: Harness; 
   peer.emit(launchPlaceholder(outputFile));
   await harness.drain();
   return { harness, peer };
+}
+
+/**
+ * A chat whose CLI runs in a box whose files are those below `root` (this
+ * machine's own at the same paths are not the box's), on the account home
+ * `configDir`.
+ */
+async function boxChat(
+  root: string,
+  configDir: string
+): Promise<{ options: HarnessOptions; start: StartSessionInput; setConnected: (connected: boolean) => void }> {
+  const home = nodePath.join(root, "box-user");
+  const bin = nodePath.join(home, ".local", "bin", "claude");
+  await mkdir(nodePath.dirname(bin), { recursive: true });
+  await writeFile(nodePath.join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', { mode: 0o755 });
+  await writeFile(bin, '#!/bin/sh\necho "9.9.9 (stand-in)"\n', { mode: 0o755 });
+  const local = localBoxConnection({ sys: { home, shell: nodePath.join(home, "sh"), agentPath: "/opt/orq-agent" } });
+  const connection = redirectedBoxConnection(rootedReadsBoxConnection(local, root), nodePath.join(root, "writes"));
+  const logger = { debug() {}, info() {}, warn() {}, error() {} };
+  return {
+    options: {
+      boxes: createAgentHostBoxes({
+        appdir: nodePath.join(root, "appdir"),
+        connector: () => connection,
+        tokens: recordingTokens({ accessToken: "t", expiresAt: null }),
+        sync: recordingSync(),
+        logger
+      }),
+      attachmentsDir: () => nodePath.join(root, "attachments")
+    },
+    start: {
+      ...START,
+      home: { kind: "account", accountId: "acc-1", path: configDir },
+      box: {
+        boxId: connection.boxId,
+        socketPath: "/nonexistent/relay.sock",
+        sys: connection.sys,
+        paths: connection.paths,
+        tooling: { pathPrepend: [], env: {}, nodeRequire: [] }
+      }
+    },
+    setConnected: (connected) => local.setConnected(connected)
+  };
 }
 
 describe("claude adapter — background shells", () => {
@@ -2806,6 +2860,39 @@ describe("claude adapter — background shells", () => {
         types.lastIndexOf("content.delta") < types.indexOf("item.completed"),
         `no chunk after the shell's bookend: ${types.join(", ")}`
       );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a box chat's output file is the box's, never this machine's at the same path", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-bgshell-"));
+    try {
+      const outputFile = nodePath.join(dir, `${SHELL_TASK}.output`);
+      await writeFile(outputFile, "of this machine\n", "utf8");
+      const box = nodePath.join(dir, "box");
+      await mkdir(nodePath.join(box, dir), { recursive: true });
+      await writeFile(nodePath.join(box, outputFile), "of the box\n", "utf8");
+      const chat = await boxChat(box, nodePath.join(dir, "account"));
+      const { harness, peer } = await backgroundShell(outputFile, chat);
+
+      // A link that is down says nothing about the file: the tail goes on when it is back.
+      let seen = harness.events.length;
+      chat.setConnected(false);
+      harness.advance(750);
+      await harness.drain();
+      assert.deepEqual(harness.events.slice(seen), []);
+      chat.setConnected(true);
+      harness.advance(750);
+      const polled = await harness.waitFor("content.delta", seen);
+      assert.equal(polled.payload.delta, "of the box\n");
+
+      await appendFile(nodePath.join(box, outputFile), "# pass 1\n", "utf8");
+      seen = harness.events.length;
+      peer.emit(shellCompleted(outputFile));
+      await harness.waitFor("task.completed", seen);
+      const drained = findEvent(harness.events, "content.delta", seen);
+      assert.equal(drained?.payload.delta, "# pass 1\n");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -3550,6 +3637,58 @@ describe("claude adapter — workflow agents' transcripts", () => {
   const row = (record: Record<string, unknown>): string =>
     `${JSON.stringify({ isSidechain: true, agentId: "a1b2c3", sessionId: "sess-1", ...record })}\n`;
 
+  /** The run's start edge, and the tool result that names where its transcripts are. */
+  function launchWorkflow(peer: ScriptedQuery, transcriptDir: string): void {
+    peer.emit({
+      type: "system",
+      subtype: "task_started",
+      task_id: WF_TASK,
+      tool_use_id: WF_TOOL_USE,
+      description: "One agent",
+      task_type: "local_workflow",
+      workflow_name: "one-agent",
+      prompt: "export const meta = { name: 'one-agent', description: 'One agent' }",
+      session_id: "sess-1",
+      uuid: "u-wf-start"
+    } as unknown as SDKMessage);
+    peer.emit({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: WF_TOOL_USE, content: "Workflow launched in background." }]
+      },
+      tool_use_result: {
+        status: "async_launched",
+        taskId: WF_TASK,
+        taskType: "local_workflow",
+        workflowName: "one-agent",
+        runId: "wf_test",
+        transcriptDir
+      },
+      parent_tool_use_id: null,
+      session_id: "sess-1",
+      uuid: "u-wf-result"
+    } as unknown as SDKMessage);
+  }
+
+  /** A turn that launched the workflow, its agents' transcripts in the returned directory (not created) of `configDir`. */
+  async function workflowTurn(
+    configDir: string,
+    chat: { options?: HarnessOptions; start?: StartSessionInput } = {}
+  ): Promise<{ harness: Harness; peer: ScriptedQuery; transcriptDir: string }> {
+    const transcriptDir = nodePath.join(configDir, "projects", "-work-project", "sess-1", "subagents", "workflows", "wf_test");
+    const harness = await makeHarness(chat.options);
+    await harness.adapter.startSession(chat.start ?? { ...START, home: { kind: "account", accountId: "acc-1", path: configDir } });
+    const peer = harness.peers[0]!;
+    await harness.turn("run the workflow");
+    launchWorkflow(peer, transcriptDir);
+    await harness.waitFor("task.started");
+    return { harness, peer, transcriptDir };
+  }
+
+  const toolCall = (id: string): string =>
+    row({ type: "assistant", uuid: `r-${id}`, message: { id: `m-${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: "a.txt" } }] } });
+
   it("tails an agent's transcript into its member's drill-in, drained before the row that ends it", async () => {
     const configDir = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-"));
     try {
@@ -3562,36 +3701,7 @@ describe("claude adapter — workflow agents' transcripts", () => {
       const peer = harness.peers[0]!;
       await harness.turn("run the workflow");
 
-      peer.emit({
-        type: "system",
-        subtype: "task_started",
-        task_id: WF_TASK,
-        tool_use_id: WF_TOOL_USE,
-        description: "One agent",
-        task_type: "local_workflow",
-        workflow_name: "one-agent",
-        prompt: "export const meta = { name: 'one-agent', description: 'One agent' }",
-        session_id: "sess-1",
-        uuid: "u-wf-start"
-      } as unknown as SDKMessage);
-      peer.emit({
-        type: "user",
-        message: {
-          role: "user",
-          content: [{ type: "tool_result", tool_use_id: WF_TOOL_USE, content: "Workflow launched in background." }]
-        },
-        tool_use_result: {
-          status: "async_launched",
-          taskId: WF_TASK,
-          taskType: "local_workflow",
-          workflowName: "one-agent",
-          runId: "wf_test",
-          transcriptDir
-        },
-        parent_tool_use_id: null,
-        session_id: "sess-1",
-        uuid: "u-wf-result"
-      } as unknown as SDKMessage);
+      launchWorkflow(peer, transcriptDir);
       const coordinator = await harness.waitFor("task.started");
       assert.equal(coordinator.payload.taskId, WF_TASK);
       peer.emit(workflowSnapshot("progress"));
@@ -3682,6 +3792,70 @@ describe("claude adapter — workflow agents' transcripts", () => {
       harness.advance(750);
       await harness.drain();
       assert.deepEqual(harness.events.slice(after), []);
+    } finally {
+      await rm(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it("a transcript whose directory comes after the snapshot that names the agent is tailed once it is there", async () => {
+    const configDir = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-"));
+    try {
+      const { harness, peer, transcriptDir } = await workflowTurn(configDir);
+      peer.emit(workflowSnapshot("progress"));
+      await harness.waitFor("task.progress");
+      await waitForFileIO();
+      harness.advance(750);
+      await waitForFileIO();
+
+      await mkdir(transcriptDir, { recursive: true });
+      await writeFile(nodePath.join(transcriptDir, "agent-a1b2c3.jsonl"), toolCall("toolu_read"), "utf8");
+      harness.advance(750);
+      const call = await harness.waitFor("item.started");
+      assert.equal(call.itemId, "toolu_read");
+    } finally {
+      await rm(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it("a box chat's transcripts are read in the box", async () => {
+    const root = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-box-"));
+    try {
+      const configDir = nodePath.join(root, "account");
+      const box = nodePath.join(root, "box");
+      const { harness, peer, transcriptDir } = await workflowTurn(configDir, await boxChat(box, configDir));
+      await mkdir(nodePath.join(box, transcriptDir), { recursive: true });
+      await writeFile(nodePath.join(box, transcriptDir, "agent-a1b2c3.jsonl"), toolCall("toolu_read"), "utf8");
+      peer.emit(workflowSnapshot("progress"));
+      await harness.waitFor("task.progress");
+      harness.advance(750);
+      const call = await harness.waitFor("item.started");
+      assert.equal(call.itemId, "toolu_read");
+      assert.equal(call.agentId, MEMBER);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("an agent first named already finished has its transcript read once, and no call of it stays open", async () => {
+    const configDir = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-"));
+    try {
+      const { harness, peer, transcriptDir } = await workflowTurn(configDir);
+      await mkdir(transcriptDir, { recursive: true });
+      const transcript = nodePath.join(transcriptDir, "agent-a1b2c3.jsonl");
+      await writeFile(transcript, toolCall("toolu_read"), "utf8");
+      peer.emit(workflowSnapshot("done", { resultPreview: "alpha" }));
+      await harness.waitFor("item.started");
+      const closed = await harness.waitFor("item.completed");
+      assert.equal(closed.itemId, "toolu_read");
+      assert.equal(closed.payload.status, "failed");
+
+      await appendFile(transcript, toolCall("toolu_late"), "utf8");
+      const seen = harness.events.length;
+      await waitForFileIO();
+      harness.advance(750);
+      await waitForFileIO();
+      await harness.drain();
+      assert.deepEqual(harness.events.slice(seen), []);
     } finally {
       await rm(configDir, { recursive: true, force: true });
     }

@@ -321,7 +321,6 @@ pub fn adapter_context(dir: &str, bin: Option<String>, env: Env, signal: AbortSi
             let bin = bin.clone();
             Box::pin(async move { Ok(bin) })
         }),
-        session_path: Rc::new(path_env),
         tmp_dir: Rc::new(move || tmp.clone()),
         leftover_work_path: None,
         signal,

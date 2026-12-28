@@ -1,4 +1,4 @@
-//! What the TS suite does not hold, on a child whose streams are in memory; the session's lifecycle tests (`index.test.ts` and the others that
+//! What the TS suite does not hold, on a child whose streams are in memory; the session's lifecycle tests (`session.test.ts` and the others that
 //! drive the scripted mock) are in `orq-adapter-codex-7`.
 use super::*;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock, IdGen, LogDetail};
@@ -159,7 +159,6 @@ fn world(server: &Rc<Server>, change: impl FnOnce(&mut CodexSessionOptions)) -> 
         log_raw_frame: Rc::new(move |_, frame| logged.borrow_mut().push(frame.clone())),
         build_env: Rc::new(|_| Ok(Env::new())),
         resolve_bin: Rc::new(|_| Box::pin(async { Ok(None) })),
-        session_path: Rc::new(String::new),
         tmp_dir: Rc::new(String::new),
         leftover_work_path: None,
         signal: AbortSignal::never(),

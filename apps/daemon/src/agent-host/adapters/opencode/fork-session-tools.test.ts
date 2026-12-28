@@ -155,7 +155,6 @@ test("a fork's child registers its own server under its own grant, and its rules
       MOCK_UPSTREAM: upstream
     }),
     resolveBin: async () => peer.bin,
-    sessionPath: () => "/usr/bin",
     tmpDir: () => peer.dir,
     signal: abort.signal,
     sessionTools: tools
@@ -245,7 +244,6 @@ test("the thread's denied MCP servers are disconnected and ruled out — also wi
       logRawFrame: () => undefined,
       buildEnv: () => ({ PATH: process.env.PATH ?? "", HOME: peer.dir, TMPDIR: peer.dir, MOCK_VERSION: "1.18.32", MOCK_UPSTREAM: upstream }),
       resolveBin: async () => peer.bin,
-      sessionPath: () => "/usr/bin",
       tmpDir: () => peer.dir,
       signal: abort.signal,
       sessionTools: tools

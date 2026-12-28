@@ -54,7 +54,6 @@ function peerCtx(
       ...env
     }),
     resolveBin: async () => peer.bin,
-    sessionPath: () => "/usr/bin",
     tmpDir: () => peer.dir,
     signal: new AbortController().signal
   } as AdapterContext;

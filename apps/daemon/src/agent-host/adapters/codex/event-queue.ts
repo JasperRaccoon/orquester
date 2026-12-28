@@ -1,10 +1,10 @@
 /**
- * Codex adapter — the adapter's single event stream (`events`).
+ * An adapter's single event stream (`events`): Codex's, Claude's and Antigravity's.
  *
  * `AgentAdapter.events` has exactly **one** consumer, the host's ingestion, so
- * this is a plain unbounded-but-capped FIFO rather than a broadcast. The cap
- * matters: ingestion batches and a wedged consumer must cost a bounded
- * amount of memory, not the host.
+ * this is a plain FIFO rather than a broadcast. Its cap matters: ingestion
+ * batches and a wedged consumer must cost a bounded amount of memory, not the
+ * host.
  *
  * Dropping from the FRONT rather than refusing at the back is deliberate — the
  * newest events are the ones the UI needs, and a drop is reported so the
@@ -12,17 +12,20 @@
  */
 
 interface EventQueueOptions {
+  /** How many values wait for the consumer before the oldest are dropped; 10,000 when absent. */
+  maxBuffered?: number;
   onDrop?: (dropped: number) => void;
 }
 
 export class AsyncEventQueue<T> implements AsyncIterable<T> {
   private readonly buffer: T[] = [];
   private readonly waiters: ((result: IteratorResult<T>) => void)[] = [];
-  private readonly maxBuffered = 10_000;
+  private readonly maxBuffered: number;
   private readonly onDrop: ((dropped: number) => void) | undefined;
   private closed = false;
 
   constructor(options: EventQueueOptions = {}) {
+    this.maxBuffered = options.maxBuffered ?? 10_000;
     this.onDrop = options.onDrop;
   }
 

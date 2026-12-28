@@ -1063,13 +1063,13 @@ impl AgentAdapter for OpenCodeAdapter {
         Ok(project_open_code_history(snapshot, &ctx))
     }
     /// OpenCode **can** roll back (by forking, never by `session.revert`), so the only refusals here are a missing session and a count that is not
-    /// positive; with `target` the session itself cuts at the named turn, and refuses an id it cannot find (`RollbackTarget`).
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    /// positive; the session itself cuts at the turn `target` names, and refuses an id it cannot find (`RollbackTarget`).
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         self.with_session(thread_id, move |session| async move {
             if num_turns <= 0 {
                 return Err(Error::new("OpenCode rollback needs a positive number of turns."));
             }
-            session.rollback_thread(num_turns, target).await?;
+            session.rollback_thread(target).await?;
             Ok(Some(session.session()))
         })
     }
@@ -1158,10 +1158,6 @@ impl AgentAdapter for OpenCodeAdapter {
             let adapter = adapter.clone();
             move || async move { adapter.probe_snapshot(input.cwd.map(|cwd| resolve(&[&cwd]))).await }
         }))
-    }
-    /// Layer one. No I/O (`adapters/pending.rs`).
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        pending_open_code_snapshot(checked_at)
     }
     fn events(&self) -> Rc<dyn RuntimeEventStream> {
         self.events.clone()

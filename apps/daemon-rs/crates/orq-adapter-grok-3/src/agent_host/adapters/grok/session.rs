@@ -1004,9 +1004,9 @@ impl GrokSession {
 
     fn app_request(&self, method: &str, params: Value, timeout_ms: i64) -> Promise<Result<Value>> {
         if self.stopped.get() || !self.announced.get() {
-            return Promise::resolved(Err(McpAppSessionUnavailableError::default().into()));
+            return Promise::resolved(Err(McpAppSessionUnavailableError.into()));
         }
-        let Ok(peer) = self.peer() else { return Promise::resolved(Err(McpAppSessionUnavailableError::default().into())) };
+        let Ok(peer) = self.peer() else { return Promise::resolved(Err(McpAppSessionUnavailableError.into())) };
         let mut request = Map::from_iter([("sessionId".to_owned(), Value::from(self.session_id()))]);
         json::spread(&mut request, &params);
         peer.request(method, Some(Value::Object(request)), AcpRequestOptions::timeout(timeout_ms))

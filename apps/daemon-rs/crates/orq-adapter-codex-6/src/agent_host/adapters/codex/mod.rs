@@ -384,7 +384,7 @@ impl CodexAdapter {
 
     /// A thread's live session for an app's request; never started here.
     fn app_session(&self, thread_id: &str) -> Result<Rc<CodexSession>> {
-        self.session(thread_id).filter(|session| session.is_live()).ok_or_else(|| McpAppSessionUnavailableError::default().into())
+        self.session(thread_id).filter(|session| session.is_live()).ok_or_else(|| McpAppSessionUnavailableError.into())
     }
 
     async fn start(self: &Rc<Self>, input: StartSessionInput) -> Result<ProviderSession> {
@@ -646,7 +646,6 @@ impl AgentAdapter for CodexAdapter {
                 attachments: input.attachments,
                 model_selection: input.model_selection,
                 interaction_mode: input.interaction_mode,
-                continuation: input.continuation,
             }),
             Err(error) => rejected(error),
         }
@@ -692,9 +691,9 @@ impl AgentAdapter for CodexAdapter {
     fn project_history(&self, snapshot: &ThreadSnapshot) -> Result<Vec<RuntimeEvent>> {
         Ok(project_codex_history(snapshot).into_iter().map(|draft| stamp(&self.context, &snapshot.thread_id, draft)).collect())
     }
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    fn rollback_thread(&self, thread_id: &str, _num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         self.app_contexts.borrow_mut().shift_remove(thread_id);
-        self.require_session(thread_id).map_or_else(rejected, |session| session.rollback_thread(num_turns, target))
+        self.require_session(thread_id).map_or_else(rejected, |session| session.rollback_thread(target))
     }
     /// Thread lineage: `thread/fork` through the last kept turn, inclusive, on a short-lived app-server under the source's
     /// `CODEX_HOME` (`fork.rs`). A live source session is only read (its provider thread wins over the persisted cursor), never stopped.
@@ -734,9 +733,6 @@ impl AgentAdapter for CodexAdapter {
     /// `home` is the account the snapshot describes; without it the probe reads the host's own login.
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
         self.run(|adapter| adapter.get_snapshot(SnapshotOptions { cwd: input.cwd, home: input.home, force: true }))
-    }
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        pending_codex_snapshot(checked_at)
     }
     fn mcp_apps(&self) -> Option<Rc<dyn AdapterMcpApps>> {
         self.me.upgrade().map(|adapter| adapter as Rc<dyn AdapterMcpApps>)

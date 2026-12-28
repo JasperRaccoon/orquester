@@ -60,10 +60,11 @@ import {
   JsonlFileTail,
   TAIL_MAX_READ_BYTES,
   TAIL_MAX_TOTAL_BYTES,
+  type TailSource,
   resolveTildePath
 } from "../../support/tail-file.ts";
+import { createDeferred, type Deferred } from "../../orchestration/runtime-seams.ts";
 import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
-import { createDeferred, type Deferred } from "./async-queue.ts";
 import { classifyRequestType, summarizeToolRequest, trimmedString } from "./classify.ts";
 import {
   buildClaudeResumeCursor,
@@ -80,7 +81,7 @@ import { claudeRewindCursor, forkClaudeAtTurn } from "./fork.ts";
 import { createClaudeHistoryReader, type ClaudeHistoryReader } from "./history.ts";
 import { buildClaudeQueryOptions } from "./launch.ts";
 // boxes:
-import { boxProfileFiles, isBoxLoginRefusal, removeBoxProfileFiles, writeBoxProfileFiles, type ClaudeBoxSession } from "./box-launch.ts";
+import { BoxTailSource, boxProfileFiles, isBoxLoginRefusal, removeBoxProfileFiles, writeBoxProfileFiles, type ClaudeBoxSession } from "./box-launch.ts";
 import {
   claudeProfileLaunchFiles,
   removeClaudeProfileLaunchFiles,
@@ -107,13 +108,8 @@ import { PromptQueue } from "./prompt-queue.ts";
 import { clearSubagentStopMarkers, type SubagentMarkerClear } from "./stopped-subagents.ts";
 import { buildAskUserQuestionReply, parseAskUserQuestionInput } from "./questions.ts";
 import {
-  ROLLBACK_COMPACTED,
   ROLLBACK_SESSION_UNAVAILABLE,
-  ROLLBACK_FORK_MISALIGNED,
   groupClaudeHistoryTurns,
-  isAnchorReachableAfterCompaction,
-  planClaudeRollback,
-  remapClaudeForkTurnBoundaries,
   type ClaudeHistoryMessage
 } from "./rollback.ts";
 import { claudeLifelineSpawner } from "./local-process.ts";
@@ -228,6 +224,8 @@ interface BackgroundShellTail {
 interface WorkflowAgentTail {
   memberTaskId: string;
   tail: JsonlFileTail;
+  /** Its directory was found to be inside the config dir's `projects`, on real paths too. */
+  inside: boolean;
 }
 
 const IMAGE_MIME_TYPES = new Set<string>(SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES);
@@ -710,11 +708,9 @@ export class ClaudeSession {
     };
     this.emit(this.normalizer.sessionStateChanged("ready", "session:started"));
     this.reconcileGoalOnStart();
-    // The meter's denominator used to arrive only with the FIRST `result`
-    // (`modelUsage[*].contextWindow`), so the opening turn of every session
-    // showed a bare token count and no percentage. Asking the CLI once the
-    // handshake is done fixes that, and it is never awaited: readiness must
-    // not wait on a display refresh.
+    // The stream names the window size only with the first `result`
+    // (`modelUsage[*].contextWindow`); asked for here, the opening turn shows
+    // a percentage too. Never awaited: readiness must not wait on a display refresh.
     void this.refreshContextUsage(undefined);
     return this.session;
   }
@@ -925,14 +921,16 @@ export class ClaudeSession {
     if (this.closed || this.backgroundShells.has(change.taskId)) {
       return;
     }
-    // The CLI abbreviates the path against ITS home, which is the managed
-    // account home this session launched with — not the daemon user's.
-    const path = resolveTildePath(
-      change.outputFile,
-      this.options.env.HOME ?? this.options.env.USERPROFILE ?? homedir()
-    );
+    // The CLI abbreviates the path against ITS home: the box's, or the one
+    // this session launched with — not the daemon user's.
+    const home =
+      this.options.box?.launch.sys.home ??
+      this.options.env.HOME ??
+      this.options.env.USERPROFILE ??
+      homedir();
+    const path = resolveTildePath(this.cliPath(change.outputFile), this.cliPath(home));
     const entry: BackgroundShellTail = {
-      tail: new FileTail({ path }),
+      tail: new FileTail({ path, ...this.cliFiles() }),
       timer: undefined,
       stopped: false,
       polling: undefined,
@@ -940,6 +938,17 @@ export class ClaudeSession {
     };
     this.backgroundShells.set(change.taskId, entry);
     this.scheduleBackgroundShellPoll(change.taskId, entry);
+  }
+
+  /** Where the files the CLI writes are: in the box it runs in, or here. */
+  private cliFiles(): { source?: TailSource } {
+    const box = this.options.box;
+    return box === undefined ? {} : { source: new BoxTailSource(box.launch.connection) };
+  }
+
+  /** A path the CLI named, with `/` separators (a Windows box takes both). */
+  private cliPath(path: string): string {
+    return this.options.box?.launch.sys.os === "win32" ? path.replace(/\\/g, "/") : path;
   }
 
   private scheduleBackgroundShellPoll(taskId: string, entry: BackgroundShellTail): void {
@@ -1064,16 +1073,16 @@ export class ClaudeSession {
   // -------------------------------------------------------------------------
 
   private onWorkflowAgent(change: WorkflowAgentChange): void {
-    if (change.kind === "stop") {
-      this.workflowTails.delete(change.coordinatorTaskId);
-      return;
-    }
-    if (change.kind === "untail") {
+    if (change.kind !== "tail") {
       const tails = this.workflowTails.get(change.coordinatorTaskId);
-      for (const [path, entry] of [...(tails?.entries() ?? [])]) {
-        if (entry.memberTaskId === change.memberTaskId) {
+      for (const [path, entry] of [...(tails ?? [])]) {
+        if (change.kind === "stop" || entry.memberTaskId === change.memberTaskId) {
           tails?.delete(path);
+          this.finishWorkflowTail(entry);
         }
+      }
+      if (change.kind === "stop") {
+        this.workflowTails.delete(change.coordinatorTaskId);
       }
       return;
     }
@@ -1081,9 +1090,10 @@ export class ClaudeSession {
       return;
     }
     // The path comes from the CLI's own tool result, and it is only ever one
-    // of its agent transcripts under this session's config dir.
-    const path = nodePath.resolve(change.transcriptPath);
-    const projectsDir = nodePath.join(claudeConfigDir(this.options.env), "projects");
+    // of its agent transcripts under its config dir.
+    const box = this.options.box;
+    const path = nodePath.normalize(this.cliPath(change.transcriptPath));
+    const projectsDir = nodePath.join(this.cliPath(claudeConfigDir(box?.env ?? this.options.env)), "projects");
     if (
       !path.startsWith(projectsDir + nodePath.sep) ||
       !/^agent-[A-Za-z0-9_-]+\.jsonl$/.test(nodePath.basename(path))
@@ -1093,37 +1103,68 @@ export class ClaudeSession {
       );
       return;
     }
-    // The lexical check above, again on real paths: `projects` may itself be
-    // a link, and nothing under it may lead out of it.
-    const register = (): void => {
-      if (this.closed) {
-        return;
-      }
-      let tails = this.workflowTails.get(change.coordinatorTaskId);
-      if (tails === undefined) {
-        tails = new Map();
-        this.workflowTails.set(change.coordinatorTaskId, tails);
-      }
-      if (!tails.has(path)) {
-        tails.set(path, { memberTaskId: change.memberTaskId, tail: new JsonlFileTail({ path }) });
-      }
-      this.scheduleWorkflowTailPoll();
-    };
-    void Promise.all([fs.realpath(projectsDir), fs.realpath(nodePath.dirname(path))])
-      .then(([realProjects, realDir]) => {
-        if (realDir.startsWith(realProjects + nodePath.sep)) {
-          register();
-        } else {
-          this.options.context.logger.warn(
-            `claude: not tailing a workflow transcript outside ${projectsDir}: ${path}`
-          );
-        }
-      })
-      .catch((error: unknown) => {
-        this.options.context.logger.warn(
-          `claude: not tailing a workflow transcript it cannot resolve: ${path}: ${errorMessage(error)}`
-        );
+    let tails = this.workflowTails.get(change.coordinatorTaskId);
+    if (tails === undefined) {
+      tails = new Map();
+      this.workflowTails.set(change.coordinatorTaskId, tails);
+    }
+    if (!tails.has(path)) {
+      tails.set(path, {
+        memberTaskId: change.memberTaskId,
+        tail: new JsonlFileTail({ path, ...this.cliFiles() }),
+        // A box's files are all the box's own: nothing of this machine is behind a link there.
+        inside: box !== undefined
       });
+    }
+    this.scheduleWorkflowTailPoll();
+  }
+
+  /**
+   * An agent whose end was reported together with its start has a transcript
+   * nobody has read: it is read once, up to its end, and a call it left
+   * unanswered is closed as the agent's end closed the others.
+   */
+  private finishWorkflowTail(entry: WorkflowAgentTail): void {
+    if (entry.tail.bytesRead > 0 || this.closed) {
+      return;
+    }
+    this.queueWorkflowRead(async () => {
+      await this.readWorkflowTail(entry, WORKFLOW_TAIL_DRAIN_MAX_READS);
+      if (!this.closed) {
+        this.emit(this.normalizer.closeWorkflowAgentCalls(entry.memberTaskId));
+      }
+    }).catch((error: unknown) => {
+      this.options.context.logger.error("claude: a workflow transcript tail failed", error);
+    });
+  }
+
+  /**
+   * The lexical check of {@link onWorkflowAgent} again, on real paths:
+   * `projects` may itself be a link, and nothing under it may lead out of it.
+   * `undefined`: the directory is not there yet.
+   */
+  private async workflowTailInside(path: string): Promise<boolean | undefined> {
+    const projectsDir = nodePath.join(claudeConfigDir(this.options.env), "projects");
+    try {
+      const [realProjects, realDir] = await Promise.all([
+        fs.realpath(projectsDir),
+        fs.realpath(nodePath.dirname(path))
+      ]);
+      if (realDir.startsWith(realProjects + nodePath.sep)) {
+        return true;
+      }
+      this.options.context.logger.warn(
+        `claude: not tailing a workflow transcript outside ${projectsDir}: ${path}`
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+        return undefined;
+      }
+      this.options.context.logger.warn(
+        `claude: not tailing a workflow transcript it cannot resolve: ${path}: ${errorMessage(error)}`
+      );
+    }
+    return false;
   }
 
   private scheduleWorkflowTailPoll(): void {
@@ -1146,58 +1187,81 @@ export class ClaudeSession {
     await this.readWorkflowTails(coordinatorTaskId, WORKFLOW_TAIL_DRAIN_MAX_READS);
   }
 
-  /**
-   * Up to `maxReads` chunks of each transcript (of one run, or of all), each
-   * one's new records projected into its member's items. Serialised on
-   * {@link workflowTailWork}.
-   */
+  /** Up to `maxReads` chunks of each transcript (of one run, or of all). */
   private readWorkflowTails(coordinatorTaskId: string | undefined, maxReads: number): Promise<void> {
-    const work = this.workflowTailWork.then(async () => {
+    return this.queueWorkflowRead(async () => {
       const runs =
         coordinatorTaskId === undefined
           ? [...this.workflowTails.values()]
           : [this.workflowTails.get(coordinatorTaskId)].filter((run) => run !== undefined);
-      for (const tails of runs) {
-        for (const [path, entry] of [...tails.entries()]) {
-          for (let read = 0; read < maxReads && !this.closed; read += 1) {
-            const before = entry.tail.bytesRead;
-            let result: Awaited<ReturnType<JsonlFileTail["read"]>>;
-            try {
-              result = await withDeadline(entry.tail.read(), {
-                label: "claude/workflow-transcript-tail",
-                timeoutMs: BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS
-              });
-            } catch (error) {
-              this.options.context.logger.warn(
-                `claude: reading a workflow transcript timed out: ${errorMessage(error)}`
-              );
-              break;
-            }
-            if (this.closed) {
-              return;
-            }
-            if (result.records.length > 0) {
-              try {
-                this.emit(this.normalizer.workflowAgentRecords(entry.memberTaskId, result.records));
-              } catch (error) {
-                this.options.context.logger.error("claude: projecting a workflow transcript failed", error);
-              }
-            }
-            if (result.done) {
+      // Side by side: a box answers each read over its link, and a drain holds the message loop.
+      await Promise.all(
+        runs.flatMap((tails) =>
+          [...tails.entries()].map(async ([path, entry]) => {
+            if (await this.readWorkflowTail(entry, maxReads)) {
               tails.delete(path);
-              break;
             }
-            // Not "no records": a chunk inside one long line yields none, and
-            // the drain must read on to that line's end.
-            if (entry.tail.bytesRead === before) {
-              break;
-            }
-          }
-        }
-      }
+          })
+        )
+      );
     });
+  }
+
+  /** Serialised on {@link workflowTailWork}. */
+  private queueWorkflowRead(read: () => Promise<void>): Promise<void> {
+    const work = this.workflowTailWork.then(read);
     this.workflowTailWork = work.catch(() => undefined);
     return work;
+  }
+
+  /**
+   * Up to `maxReads` chunks of one transcript, its new records projected into
+   * its member's items. True when there is nothing more to read, ever.
+   */
+  private async readWorkflowTail(entry: WorkflowAgentTail, maxReads: number): Promise<boolean> {
+    const { tail } = entry;
+    const deadline = {
+      label: "claude/workflow-transcript-tail",
+      timeoutMs: BACKGROUND_SHELL_TAIL_READ_DEADLINE_MS
+    };
+    for (let read = 0; read < maxReads && !this.closed; read += 1) {
+      const before = tail.bytesRead;
+      let result: Awaited<ReturnType<JsonlFileTail["read"]>>;
+      try {
+        if (!entry.inside) {
+          const inside = await withDeadline(this.workflowTailInside(tail.path), deadline);
+          if (inside !== true) {
+            return inside === false;
+          }
+          entry.inside = true;
+        }
+        result = await withDeadline(tail.read(), deadline);
+      } catch (error) {
+        this.options.context.logger.warn(
+          `claude: reading a workflow transcript timed out: ${errorMessage(error)}`
+        );
+        return false;
+      }
+      if (this.closed) {
+        return false;
+      }
+      if (result.records.length > 0) {
+        try {
+          this.emit(this.normalizer.workflowAgentRecords(entry.memberTaskId, result.records));
+        } catch (error) {
+          this.options.context.logger.error("claude: projecting a workflow transcript failed", error);
+        }
+      }
+      if (result.done) {
+        return true;
+      }
+      // Not "no records": a chunk inside one long line yields none, and the
+      // drain must read on to that line's end.
+      if (tail.bytesRead === before) {
+        return false;
+      }
+    }
+    return false;
   }
 
   private stopAllWorkflowTails(): void {
@@ -1293,12 +1357,9 @@ export class ClaudeSession {
   }
 
   /**
-   * Walks run ONE at a time, in the order they were asked for. A walk queues
-   * its next chunk only once its current one has landed, so two turn ends
-   * close together used to interleave on the goal chain — the first walk's
-   * next chunk behind the second walk's first — and a row one walk read was
-   * stamped with the OTHER turn's id, and the older walk's final phase could
-   * land after the newer one's.
+   * Walks run ONE at a time, in the order they were asked for: interleaved
+   * chunks on the goal chain would stamp a row with another turn's id and let
+   * an older walk's final phase land after a newer one's.
    */
   private queueTranscriptWalk(walk: TranscriptWalk): void {
     if (this.transcriptWalking) {
@@ -2496,108 +2557,16 @@ export class ClaudeSession {
   // -------------------------------------------------------------------------
 
   /**
-   * Compute the fork for a rollback of `numTurns` and return the cursor the
-   * restarted session must use. Throws the refusal when the boundary
-   * cannot be established — refuse rather than guess.
+   * Compute the fork for a rewind to before `target`'s first removed turn and
+   * return the cursor the restarted session must use. Throws the refusal when
+   * the boundary cannot be established — refuse rather than guess.
    *
-   * With a `target` the cut is resolved from its turn ID and `numTurns` is only
-   * compared against it ({@link planRollbackById}); without one — a caller that
-   * predates `RollbackTarget` — the count path below runs as it always has.
-   */
-  async planRollback(numTurns: number, target?: RollbackTarget): Promise<{
-    cursor: ClaudeResumeCursor | undefined;
-    retainedTurns: Array<{ id: string; items: unknown[] }>;
-  }> {
-    const sessionId = this.resumeSessionId;
-    if (sessionId === undefined) {
-      throw new Error(ROLLBACK_SESSION_UNAVAILABLE);
-    }
-    if (target !== undefined) {
-      return this.planRollbackById(sessionId, numTurns, target);
-    }
-    const boundaries = [...this.normalizer.turnStartMessageIds];
-    // Rolling back EVERY turn short-circuits to a fresh session rather than a
-    // fork.
-    if (
-      boundaries.length > 0 &&
-      !boundaries.some((id) => id === null) &&
-      numTurns >= boundaries.length
-    ) {
-      return { cursor: undefined, retainedTurns: [] };
-    }
-
-    const history = this.historyReader();
-    const messages = await history.readMessages({
-      sessionId,
-      cwd: this.options.cwd
-    });
-    const plan = planClaudeRollback({ messages, boundaries, numTurns });
-    // Sliced by the plan's OWN retained count, not by `turns.length - numTurns`:
-    // `beginTurn` pushes a boundary while only `completeTurn` pushes a turn, so
-    // during a live turn `turnStartMessageIds.length === turns.length + 1` and
-    // the two disagreed by one — the restarted session was seeded with one turn
-    // fewer than its cursor claimed, and every later rewind then targeted the
-    // wrong boundary.
-    const retainedTurns = this.normalizer.turns.slice(
-      0,
-      Math.min(plan.retainedCount, this.normalizer.turns.length)
-    );
-
-    if (plan.rollbackAt === undefined) {
-      return { cursor: undefined, retainedTurns };
-    }
-
-    // A compaction between the anchor and now makes the anchor unreachable.
-    // Checked BEFORE the fork, so a doomed rewind says why instead of creating
-    // an orphan fork session on disk and then failing the deep-equal scan with
-    // a misleading "did not preserve the retained
-    // turn boundaries" (fixtures README obs. 17).
-    if (
-      !isAnchorReachableAfterCompaction({
-        anchorUuid: plan.rollbackAt,
-        preservedUuids: this.normalizer.preservedMessageUuids,
-        messages
-      })
-    ) {
-      throw new Error(ROLLBACK_COMPACTED);
-    }
-
-    const fork = await history.fork({
-      sessionId,
-      upToMessageId: plan.rollbackAt,
-      cwd: this.options.cwd
-    });
-    const forkMessages = await history.readMessages({
-      sessionId: fork.sessionId,
-      cwd: this.options.cwd
-    });
-    const remapped = remapClaudeForkTurnBoundaries(
-      messages,
-      forkMessages,
-      plan.firstRemoved,
-      plan.retainedBoundaries
-    );
-    if (!remapped) {
-      throw new Error(ROLLBACK_FORK_MISALIGNED);
-    }
-
-    return {
-      cursor: buildClaudeResumeCursor({
-        threadId: this.threadId,
-        sessionId: fork.sessionId,
-        turnStartMessageIds: remapped
-      }),
-      retainedTurns
-    };
-  }
-
-  /**
-   * The id path (`RollbackTarget`). The host's `numTurns` is counted over
-   * its own fold, and that is not the list this session's boundaries count: a
-   * transcript resumed from the CLI has history turns no cursor recorded, and a
-   * compaction writes rows shaped like turn starts that the host never counted.
-   * A count-based cut then lands on the wrong turn WITHOUT refusing, so the id
-   * decides and a disagreeing count is only logged.
+   * The host's `numTurns` is counted over its own fold, and that is not the
+   * list this session's boundaries count: a transcript resumed from the CLI has
+   * history turns no cursor recorded, and a compaction writes rows shaped like
+   * turn starts that the host never counted. A count-based cut would land on
+   * the wrong turn WITHOUT refusing, so the id decides and a disagreeing count
+   * is only logged.
    *
    * The ids are the fold's turn ids, which for Claude are transcript uuids — a
    * live turn's is the `SDKUserMessage.uuid` `sendTurn` stamps, a history
@@ -2605,14 +2574,14 @@ export class ClaudeSession {
    * pairs (`normalizer.turnBoundaries`) are what still resolve them then, and
    * every fork re-pairs the turns it keeps (`remapClaudeForkTurnBoundaries`).
    */
-  private async planRollbackById(
-    sessionId: string,
-    numTurns: number,
-    target: RollbackTarget
-  ): Promise<{
+  async planRollback(numTurns: number, target: RollbackTarget): Promise<{
     cursor: ClaudeResumeCursor | undefined;
     retainedTurns: Array<{ id: string; items: unknown[] }>;
   }> {
+    const sessionId = this.resumeSessionId;
+    if (sessionId === undefined) {
+      throw new Error(ROLLBACK_SESSION_UNAVAILABLE);
+    }
     const fork = await forkClaudeAtTurn(this.historyReader(), {
       sessionId,
       cwd: this.options.cwd,

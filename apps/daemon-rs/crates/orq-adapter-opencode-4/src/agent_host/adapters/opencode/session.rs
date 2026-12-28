@@ -2193,40 +2193,23 @@ impl OpenCodeThreadSession {
     /// of a revert. The fork is verified to have kept exactly the expected message count and errors otherwise, then the ruleset is re-applied
     /// and a new cursor minted.
     ///
-    /// With `target` the cut starts at the turn the host NAMED and `num_turns` is not consulted. Every turn id the fold holds for this adapter is an
+    /// The cut starts at the turn the host NAMED. Every turn id the fold holds for this adapter is an
     /// OpenCode message id (a replayed turn's is its assistant message or a trailing unanswered prompt, a live turn's the prompt that opened it), so
     /// it is looked up in the message list itself, followed through this session's earlier rollback forks. A count cannot stand in for it: the
     /// snapshot has a turn per ASSISTANT message and a turn that ran tools writes several. An id that is not there is a refusal, never a guess.
-    /// Without `target` (a caller that predates it) the cut is `turns[turns.len() - num_turns]`. Either way the fork lands on the user message that
-    /// opens the boundary turn.
-    pub fn rollback_thread(self: &Rc<Self>, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<ThreadSnapshot>> {
+    /// The fork lands on the user message that opens the boundary turn.
+    pub fn rollback_thread(self: &Rc<Self>, target: RollbackTarget) -> Promise<Result<ThreadSnapshot>> {
         let this = self.clone();
-        let work = move || async move { this.fork_before(num_turns, target).await };
+        let work = move || async move { this.fork_before(target).await };
         rt::spawn(self.prompt_lock.run(work))
     }
 
-    async fn fork_before(&self, num_turns: i64, target: Option<RollbackTarget>) -> Result<ThreadSnapshot> {
-        let boundary_id = match &target {
-            Some(target) => {
-                self.forked_message_ids.borrow().get(&target.first_removed_turn_id).unwrap_or(&target.first_removed_turn_id).clone()
-            }
-            None => {
-                let snapshot = self.read_snapshot().await?;
-                let target_index = (snapshot.turns.len() as i64).saturating_sub(num_turns).max(0);
-                match snapshot.turns.get(target_index as usize) {
-                    Some(turn) => turn.id.clone(),
-                    None => return Ok(snapshot),
-                }
-            }
-        };
+    async fn fork_before(&self, target: RollbackTarget) -> Result<ThreadSnapshot> {
+        let boundary_id = self.forked_message_ids.borrow().get(&target.first_removed_turn_id).unwrap_or(&target.first_removed_turn_id).clone();
         let source_id = self.session_id();
         let list = self.list_messages(&source_id).await?;
         let Some(target_message_index) = list.iter().position(|entry| entry.id() == Some(&boundary_id)) else {
-            return Err(Error::new(if target.is_some() {
-                "opencode: the turn to rewind to is no longer in this session"
-            } else {
-                "The OpenCode rewind boundary is no longer available."
-            }));
+            return Err(Error::new("opencode: the turn to rewind to is no longer in this session"));
         };
         // The user message that opens the boundary turn, and so how many messages the fork keeps.
         let opening = list[..=target_message_index].iter().rposition(|entry| entry.role() == Some(OpenCodeMessageRole::User));
@@ -2248,13 +2231,13 @@ impl OpenCodeThreadSession {
             }
         };
 
-        self.remember_fork(&list, &forked, target.as_ref().map(|target| target.retained_turn_ids.as_slice()));
+        self.remember_fork(&list, &forked, &target.retained_turn_ids);
         self.settle_pending_requests().await;
         // The fork leaves the source session's children behind, and their work with the abandoned branch: closed on our books first (every open call,
         // then every live run) while their frames are still ours to read; then aborted on the server, the source session first so it cannot start
         // another while the tree is read (as a stop does), once the re-point has made every frame of theirs, the aborts' own included, a foreign
         // session's.
-        let dropped: IndexSet<String> = target.into_iter().flat_map(|target| target.dropped_turn_ids).collect();
+        let dropped: IndexSet<String> = target.dropped_turn_ids.into_iter().collect();
         let (abandoned, events) = {
             let mut state = self.state.borrow_mut();
             let abandoned = (!state.child_agents.is_empty()).then(|| state.open_code_session_id.clone());
@@ -2309,7 +2292,7 @@ impl OpenCodeThreadSession {
     /// README observation 17), so the mapping is positional, and taken only when every position's role agrees, or nothing carries over and a rewind to
     /// a turn this one kept refuses. A message the fork cut drops out, and so does the pre-fork spelling of one the map already names by its original
     /// id.
-    fn remember_fork(&self, source: &[OpenCodeMessageWithParts], fork: &[OpenCodeMessageWithParts], retained_turn_ids: Option<&[String]>) {
+    fn remember_fork(&self, source: &[OpenCodeMessageWithParts], fork: &[OpenCodeMessageWithParts], retained_turn_ids: &[String]) {
         let pairs: Option<IndexMap<String, String>> = fork
             .iter()
             .enumerate()
@@ -2327,11 +2310,9 @@ impl OpenCodeThreadSession {
             }
         }
         carried.extend(moved);
-        // Keep only ids the host can name, avoiding every intermediate tool message in the persisted cursor. Legacy count-only callers lack this list.
-        if let Some(retained) = retained_turn_ids {
-            let retained: HashSet<&String> = retained.iter().collect();
-            carried.retain(|id, _| retained.contains(id));
-        }
+        // Keep only ids the host can name, avoiding every intermediate tool message in the persisted cursor.
+        let retained: HashSet<&String> = retained_turn_ids.iter().collect();
+        carried.retain(|id, _| retained.contains(id));
         self.forked_message_ids.replace(carried);
     }
 
@@ -2447,9 +2428,8 @@ fn push_message(items: &mut Vec<Value>, entry: &OpenCodeMessageWithParts) {
 
 /// `GET /session/:id/message` → the snapshot.
 ///
-/// A **turn is keyed on the assistant message**, because that is the unit `rollback_thread`'s count path counts: `num_turns` means exchanges, and
-/// keying on every message would make `rollback(2)` remove one exchange instead of two. (An exchange that ran tools still spans several assistant
-/// messages, which is why a rewind by turn ID never counts.) A replayed turn's id, this key, is what the fold keeps, so it is also what a rewind names.
+/// A **turn is keyed on the assistant message**. (An exchange that ran tools spans several, which is why a rewind never counts turns.) A replayed
+/// turn's id, this key, is what the fold keeps, so it is also what a rewind names.
 ///
 /// Each turn's `items` additionally carry the **user message that prompted it**: `parentID` links them, and OpenCode can answer one prompt with several
 /// assistant messages, so the prompt is attached to the first of them only. A prompt no assistant message names becomes a turn of its own, where it

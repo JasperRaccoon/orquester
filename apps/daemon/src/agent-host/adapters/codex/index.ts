@@ -524,8 +524,7 @@ export const createCodexAdapter: AdapterFactory = async (
         input: input.input,
         attachments: input.attachments,
         ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
-        interactionMode: input.interactionMode,
-        ...(input.continuation !== undefined ? { continuation: input.continuation } : {})
+        interactionMode: input.interactionMode
       });
       return { turnId: result.turnId, resumeCursor: result.resumeCursor };
     },
@@ -587,10 +586,10 @@ export const createCodexAdapter: AdapterFactory = async (
     rollbackThread(
       threadId: string,
       numTurns: number,
-      target?: RollbackTarget
+      target: RollbackTarget
     ): Promise<ProviderSession | void> {
       appContexts.delete(threadId);
-      return requireSession(threadId).rollbackThread(numTurns, target);
+      return requireSession(threadId).rollbackThread(target);
     },
 
     /**
@@ -711,8 +710,6 @@ export const createCodexAdapter: AdapterFactory = async (
         force: true
       });
     },
-
-    pendingSnapshot: pendingCodexSnapshot,
 
     mcpApps
   };

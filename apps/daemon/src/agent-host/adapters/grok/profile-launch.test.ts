@@ -257,7 +257,6 @@ describe("Grok adapter — profile starts", () => {
       logRawFrame: () => undefined,
       buildEnv: () => ({ PATH: process.env.PATH ?? "", TMPDIR: root, GROK_MOCK_SCENARIO: "happy", ...env }),
       resolveBin: async () => await Promise.resolve(bin),
-      sessionPath: () => process.env.PATH ?? "",
       tmpDir: () => root,
       signal: controller.signal
     };

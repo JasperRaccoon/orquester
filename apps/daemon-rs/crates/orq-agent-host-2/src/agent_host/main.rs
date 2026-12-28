@@ -772,10 +772,6 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
                         Box::pin(async move { Ok(bin) })
                     })
                 },
-                session_path: {
-                    let parts = of();
-                    Rc::new(move || parts.session_path.clone())
-                },
                 tmp_dir: {
                     let parts = of();
                     Rc::new(move || parts.tmp_dir.clone())

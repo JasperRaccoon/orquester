@@ -45,8 +45,7 @@ impl<T> std::ops::Index<AgentAdapterId> for AdapterRecord<T> {
 pub type PendingSnapshotFn = fn(&str) -> ProviderSnapshot;
 
 /// The PENDING snapshot per adapter, as a **module-level function** rather than a method: the snapshot registry seeds itself at construction,
-/// before any adapter has been acquired (adapters are built inside the host's `ready` promise, the registry before it). The adapter's own
-/// `pending_snapshot()` shares the implementation, so the two cannot drift.
+/// before any adapter has been acquired (adapters are built inside the host's `ready` promise, the registry before it).
 ///
 /// *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73`: `initialSnapshot(settings)` is likewise an input to the provider's
 /// construction, not something read off a built provider.*

@@ -73,7 +73,6 @@ pub(super) fn context(dir: &str, bin: &str, env: impl Fn() -> Env + 'static, war
             let bin = bin.clone();
             Box::pin(async move { Ok(Some(bin)) })
         }),
-        session_path: Rc::new(|| "/usr/bin".to_owned()),
         tmp_dir: Rc::new(move || tmp.clone()),
         leftover_work_path: None,
         signal,

@@ -550,7 +550,6 @@ export async function startAgentHost(
       }
       return null;
     },
-    sessionPath: () => sessionPath,
     tmpDir: () => tmpDir,
     signal: shutdown.signal,
     sessionTools,

@@ -45,6 +45,7 @@ orq-adapter-claude-6.workspace = true
 orq-adapter-codex-3.workspace = true
 orq-adapter-codex-4.workspace = true
 orq-adapter-codex-5.workspace = true
+orq-adapter-codex-6.workspace = true
 orq-adapter-grok-1.workspace = true
 orq-adapter-grok-2.workspace = true
 orq-adapter-grok-3.workspace = true

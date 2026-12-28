@@ -372,7 +372,6 @@ impl Harness {
             log_raw_frame: Rc::new(|_, _| {}),
             build_env: Rc::new(|_| Ok(Default::default())),
             resolve_bin: Rc::new(|_| Box::pin(async { Ok(Some("/usr/bin/opencode".to_owned())) })),
-            session_path: Rc::new(|| "/usr/bin".to_owned()),
             tmp_dir: Rc::new(|| "/tmp".to_owned()),
             leftover_work_path: None,
             signal: AbortController::new().signal(),

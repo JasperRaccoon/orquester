@@ -88,7 +88,7 @@ async function project(threadId: string, messages: OpenCodeMessageWithParts[]): 
     ids: { eventId: () => "event", messageId: () => "message", uuid: () => "id" },
     resolveAttachmentPath: async () => "/unused", attachmentsDir: () => "/unused",
     logRawFrame() {}, buildEnv: () => ({}), resolveBin: async () => "/unused",
-    sessionPath: () => "/unused", tmpDir: () => "/unused", signal: abort.signal
+    tmpDir: () => "/unused", signal: abort.signal
   };
   const fetchImpl: typeof fetch = async (input, init) => {
     const path = new URL(String(input)).pathname;

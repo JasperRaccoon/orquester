@@ -32,9 +32,7 @@ const ADAPTER_FACTORIES: Readonly<Record<AgentAdapterId, AdapterFactory>> = {
  * The PENDING snapshot per adapter, as a **module-level function** rather
  * than a method: the snapshot registry seeds itself at construction, which is
  * before any adapter has been acquired (adapters are built inside the host's
- * `ready` promise, the registry is built before it). Same shape the adapter's
- * own `pendingSnapshot()` returns — the two spellings share one implementation
- * so they cannot drift.
+ * `ready` promise, the registry is built before it).
  *
  * *T3: `apps/server/src/provider/makeManagedServerProvider.ts:69-73` —
  * `initialSnapshot(settings)` is likewise an input to the provider's

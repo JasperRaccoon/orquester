@@ -21,7 +21,6 @@ import {
   isAnchorReachableAfterCompaction,
   isClaudeHumanTurnStart,
   mergeClaudeTurnBoundaries,
-  planClaudeRollback,
   planClaudeRollbackById,
   remapClaudeForkTurnBoundaries,
   type ClaudeHistoryMessage
@@ -88,63 +87,6 @@ describe("claude rollback — turn starts", () => {
   });
 });
 
-describe("claude rollback — planning", () => {
-  const messages = [
-    user("t1", "first"),
-    assistant("a1", "ok"),
-    user("t2", "second"),
-    assistant("a2", "ok"),
-    user("t3", "third"),
-    assistant("a3", "ok")
-  ];
-
-  it("keeps the turns before the removed one and anchors on the last kept entry", () => {
-    const plan = planClaudeRollback({
-      messages,
-      boundaries: ["t1", "t2", "t3"],
-      numTurns: 1
-    });
-    assert.equal(plan.retainedCount, 2);
-    assert.deepEqual(plan.retainedBoundaries, ["t1", "t2"]);
-    assert.equal(plan.rollbackAt, "a2");
-    assert.equal(plan.firstRemoved, 4);
-  });
-
-  it("infers boundaries from history only when the turn counts agree", () => {
-    const plan = planClaudeRollback({
-      messages,
-      boundaries: [null, null, null],
-      numTurns: 1
-    });
-    assert.deepEqual(plan.retainedBoundaries, ["t1", "t2"]);
-
-    assert.throws(
-      () => planClaudeRollback({ messages, boundaries: [null, null], numTurns: 1 }),
-      /turn boundary is unavailable/
-    );
-  });
-
-  it("refuses when a boundary is missing from the history", () => {
-    assert.throws(
-      () => planClaudeRollback({ messages, boundaries: ["t1", "gone"], numTurns: 1 }),
-      /turn boundary is unavailable/i
-    );
-  });
-
-  it("refuses an empty history", () => {
-    assert.throws(
-      () => planClaudeRollback({ messages: [], boundaries: ["t1"], numTurns: 1 }),
-      /history is unavailable/i
-    );
-  });
-
-  it("returns no anchor when every turn is removed", () => {
-    const plan = planClaudeRollback({ messages, boundaries: ["t1", "t2", "t3"], numTurns: 3 });
-    assert.equal(plan.retainedCount, 0);
-    assert.equal(plan.rollbackAt, undefined);
-  });
-});
-
 describe("claude rollback — fork remapping", () => {
   const messages = [user("t1", "first"), assistant("a1", "ok"), user("t2", "second")];
 
@@ -170,16 +112,16 @@ describe("claude rollback — fork remapping", () => {
 
   it("a compaction makes an anchor outside the preserved set unreachable", () => {
     assert.equal(
-      isAnchorReachableAfterCompaction({ anchorUuid: "a1", preservedUuids: ["a1", "a2"] }),
+      isAnchorReachableAfterCompaction({ anchorUuid: "a1", preservedUuids: ["a1", "a2"], messages: [] }),
       true
     );
     assert.equal(
-      isAnchorReachableAfterCompaction({ anchorUuid: "gone", preservedUuids: ["a1"] }),
+      isAnchorReachableAfterCompaction({ anchorUuid: "gone", preservedUuids: ["a1"], messages: [] }),
       false
     );
     // No compaction metadata means nothing is known to be lost.
     assert.equal(
-      isAnchorReachableAfterCompaction({ anchorUuid: "a1", preservedUuids: undefined }),
+      isAnchorReachableAfterCompaction({ anchorUuid: "a1", preservedUuids: undefined, messages: [] }),
       true
     );
   });
@@ -459,15 +401,10 @@ describe("claude resume cursor — a bad cursor means no resume, never an error"
     // rule here would silently degrade a real resume into a fresh session.
     const built = resumeCursorFor("claude", "thread-1", sessionId);
     assert.deepEqual(readClaudeResumeCursor(built), { threadId: "thread-1", resume: sessionId });
-
-    // The picker's ids are not guaranteed to be uuids, only usable.
-    assert.deepEqual(readClaudeResumeCursor({ threadId: "t", resume: "conv_2026-09-21.01" }), {
-      threadId: "t",
-      resume: "conv_2026-09-21.01"
-    });
   });
 
   it("accepts every id the host's own resume rule accepts", () => {
+    // The picker's ids are not guaranteed to be uuids, only usable.
     for (const id of [sessionId, "conv_2026-09-21.01", "a", "a/b/c", "x.y-z_0"]) {
       assert.equal(readClaudeResumeCursor({ resume: id })?.resume, id, id);
     }

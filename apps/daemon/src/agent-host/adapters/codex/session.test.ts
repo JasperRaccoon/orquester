@@ -715,12 +715,10 @@ describe("codex session — interrupt ordering", () => {
   });
 
   it("a turn/interrupt failure that is NOT the benign race REJECTS", async () => {
-    // the catch swallowed the whole `CodexRpcError` class, so every
-    // failure looked like a successful Stop. `-32600` is this server's
-    // catch-all — a malformed `turn/interrupt` of OURS lands on it too
-    // (`13-error-envelopes.ndjson` case (c)) — so only the message separates
-    // "already settled" from "the interrupt did not happen". Rejecting is what
-    // the host turns into `provider.turn.interrupt.failed`.
+    // `-32600` is this server's catch-all — a malformed `turn/interrupt` of
+    // OURS lands on it too (`13-error-envelopes.ndjson` case (c)) — so only the
+    // message separates "already settled" from "the interrupt did not happen".
+    // Rejecting is what the host turns into `provider.turn.interrupt.failed`.
     const r = rig({
       turns: [{ kind: "silent" }],
       interruptError: { code: -32600, message: "Invalid request: missing field `turnId`" }
@@ -826,10 +824,6 @@ describe("codex session — hasSubagents is per TURN", () => {
       false,
       "the next turn must start from an empty set"
     );
-
-    // And the clear did NOT take the child bookkeeping with it: the Stop
-    // still has something to reach the fleet with.
-
   });
 });
 
@@ -1124,6 +1118,24 @@ function resolutionsOf(r: Rig, requestId: string | undefined): RuntimeEvent[] {
   );
 }
 
+/** The parent's or a child's card, whichever kind the turn asks. */
+function openedCard(r: Rig): Promise<RuntimeEvent> {
+  return r.events.waitFor(
+    (event) => event.type === "request.opened" || event.type === "user-input.requested",
+    "the card"
+  );
+}
+
+/** The card's resolution. */
+function settledCard(r: Rig, opened: RuntimeEvent): Promise<RuntimeEvent> {
+  return r.events.waitFor(
+    (event) =>
+      (event.type === "request.resolved" || event.type === "user-input.resolved") &&
+      event.requestId === opened.requestId,
+    "the card settled"
+  );
+}
+
 /** What the adapter wrote to the wire for one server→client request: a response carries no method. */
 function answersTo(r: Rig, providerRequestId: string | undefined): unknown[] {
   return r
@@ -1146,15 +1158,11 @@ function indexOf(r: Rig, event: RuntimeEvent): number {
   return r.events.events.indexOf(event);
 }
 
-describe("codex session — a collab child's open cards end with the child (follow-ups 2026-09-25)", () => {
-  // The gap: a child's own turn was interrupted (or failed, or its thread
-  // closed) with one of its cards open, and the card stayed open — blocking
-  // the composer and the MCP's send_message — until the user answered it or
-  // pressed Stop. Nothing waits on an answer to it any more (fixtures README
-  // observation 20, which reads the server's side from its binary: not
-  // captured for a child). Now the card is settled as a Stop settles one —
-  // once, on the turn stamp it was opened with — and nothing is answered on
-  // the wire.
+describe("codex session — a collab child's open cards end with the child", () => {
+  // Nothing waits on an answer once the child's turn or thread ended (fixtures
+  // README observation 20, read from the server binary, not captured for a
+  // child). The card is settled as a Stop settles one: once, on its opening
+  // turn stamp, nothing answered on the wire.
   for (const status of ["interrupted", "failed", "completed"] as const) {
     it(`an approval open as the child's turn ends ${status}: cancelled once, on its parent turn, never answered`, async () => {
       const r = rig({
@@ -1255,16 +1263,8 @@ describe("codex session — a collab child's open cards end with the child (foll
       });
       await r.session.start();
       const turn = await r.session.sendTurn({ input: "spawn", attachments: [], interactionMode: "default" });
-      const opened = await r.events.waitFor(
-        (event) => event.type === "request.opened" || event.type === "user-input.requested",
-        "the child's card"
-      );
-      const resolved = await r.events.waitFor(
-        (event) =>
-          (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-          event.requestId === opened.requestId,
-        "the card settled"
-      );
+      const opened = await openedCard(r);
+      const resolved = await settledCard(r, opened);
       assert.equal((resolved.payload as { withdrawn?: boolean }).withdrawn, true);
       assert.equal(resolved.turnId, item === "command" ? turn.turnId : undefined);
       const taskClosed = await r.events.waitFor(
@@ -1289,16 +1289,8 @@ describe("codex session — a collab child's open cards end with the child (foll
       });
       await r.session.start();
       const turn = await r.session.sendTurn({ input: "spawn", attachments: [], interactionMode: "default" });
-      const opened = await r.events.waitFor(
-        (event) => event.type === "request.opened" || event.type === "user-input.requested",
-        "the child's card"
-      );
-      const resolved = await r.events.waitFor(
-        (event) =>
-          (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-          event.requestId === opened.requestId,
-        "the card settled"
-      );
+      const opened = await openedCard(r);
+      const resolved = await settledCard(r, opened);
       assert.equal((resolved.payload as { withdrawn?: boolean }).withdrawn, true);
       assert.equal(resolved.turnId, item === "command" ? turn.turnId : undefined);
 
@@ -1431,7 +1423,7 @@ describe("codex session — a collab child's open cards end with the child (foll
   });
 });
 
-describe("codex session — the parent's own card nobody answered (sweep, follow-ups 2026-09-25)", () => {
+describe("codex session — the parent's own card nobody answered", () => {
   // Its turn's end, its thread's close, or a `serverRequest/resolved` naming
   // it ends the wait on it (a card still parked is never the ack of our own
   // answer: every path that answers takes the card out before it writes).
@@ -1452,20 +1444,13 @@ describe("codex session — the parent's own card nobody answered (sweep, follow
             afterAsking
           };
 
-    it(`a parent ${item} card resolved mid-turn is cancelled once, frees its slot and wakes the watchdog`, async () => {
+    it(`a parent ${item} card resolved mid-turn is cancelled once, frees its slot and wakes the watchdog`, async (t) => {
       const r = rig({ turns: [ask(["resolved"])] });
       await r.session.start();
+      t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
       const turn = await r.session.sendTurn({ input: "go", attachments: [], interactionMode: "plan" });
-      const opened = await r.events.waitFor(
-        (event) => event.type === "request.opened" || event.type === "user-input.requested",
-        "the parent's card"
-      );
-      const resolved = await r.events.waitFor(
-        (event) =>
-          (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-          event.requestId === opened.requestId,
-        "the card settled"
-      );
+      const opened = await openedCard(r);
+      const resolved = await settledCard(r, opened);
       assert.deepEqual(
         resolved.payload,
         item === "command"
@@ -1477,33 +1462,30 @@ describe("codex session — the parent's own card nobody answered (sweep, follow
       await wireBarrier(r);
       assert.equal(r.session.summary().activeTurnId, turn.turnId, "the turn runs on");
 
-      // A later Stop writes nothing more for it, and never answers it.
-      await r.session.interruptTurn(turn.turnId);
+      // The provider stays silent, for the longer window of an open command
+      // item. The watchdog's Stop writes nothing more for the card, and never
+      // answers it.
+      t.mock.timers.tick(30 * 60_000);
       await wireBarrier(r);
+      await wireBarrier(r);
+      assert.equal(sentFrames(r.received(), "turn/interrupt").length, 1, "the watchdog fired");
       assert.equal(resolutionsOf(r, opened.requestId).length, 1);
       assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), []);
     });
 
     const turnEnds = [["turn-interrupted"], ["turn-failed"], ["turn-interrupted", "resolved"]] as const;
     for (const steps of turnEnds) {
-      it(`a parent ${item} card open as its turn ends (${steps.join(", then ")}) is cancelled once after the end; the next turn is watched`, async () => {
+      it(`a parent ${item} card open as its turn ends (${steps.join(", then ")}) is cancelled once after the end; the next turn is watched`, async (t) => {
         const r = rig({ turns: [ask([...steps]), { kind: "silent" }] });
         await r.session.start();
+        t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
         const turn = await r.session.sendTurn({ input: "go", attachments: [], interactionMode: "plan" });
-        const opened = await r.events.waitFor(
-          (event) => event.type === "request.opened" || event.type === "user-input.requested",
-          "the parent's card"
-        );
+        const opened = await openedCard(r);
         const turnEnded = await r.events.waitFor(
           (event) => event.type === "turn.completed" && event.turnId === turn.turnId,
           "the turn's end"
         );
-        const resolved = await r.events.waitFor(
-          (event) =>
-            (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-            event.requestId === opened.requestId,
-          "the card settled"
-        );
+        const resolved = await settledCard(r, opened);
         assert.equal((resolved.payload as { withdrawn?: boolean }).withdrawn, true);
         assert.equal(resolved.turnId, turn.turnId, "the card's own turn, ended as it was");
         assert.ok(
@@ -1517,8 +1499,10 @@ describe("codex session — the parent's own card nobody answered (sweep, follow
         const next = await r.session.sendTurn({ input: "again", attachments: [], interactionMode: "plan" });
         assert.equal(r.session.summary().activeTurnId, next.turnId);
 
-        await r.session.interruptTurn();
+        t.mock.timers.tick(10 * 60_000);
         await wireBarrier(r);
+        await wireBarrier(r);
+        assert.equal(sentFrames(r.received(), "turn/interrupt").length, 1, "the watchdog fired");
         assert.equal(resolutionsOf(r, opened.requestId).length, 1, "a later Stop writes nothing more");
         assert.deepEqual(answersTo(r, opened.providerRefs?.providerRequestId), [], "and sends nothing");
       });
@@ -1638,6 +1622,23 @@ describe("codex session — a dead child never leaves a running state", () => {
     );
   });
 
+  it("a crash is reported as itself, not as an earlier turn's error", async () => {
+    const r = rig({ threadId: "own", turns: [{ kind: "silent" }, { kind: "exit-mid-turn", exitCode: 1 }] });
+    await r.session.start();
+    const { turnId } = await r.session.sendTurn({ input: "x", attachments: [], interactionMode: "default" });
+    const error = { message: "You've hit your usage limit.", codexErrorInfo: null, additionalDetails: null };
+    await r.notify("error", { error, willRetry: false, threadId: "own", turnId });
+    assert.equal(r.session.summary().lastError, "You've hit your usage limit.");
+    await r.session.interruptTurn(turnId);
+    await r.events.waitForType("turn.completed");
+    assert.equal(r.session.summary().lastError, undefined, "the turn that failed is over");
+
+    await r.session.sendTurn({ input: "y", attachments: [], interactionMode: "default" });
+    await r.events.waitForType("session.exited");
+    const settled = r.events.events.filter((event) => event.type === "turn.completed").at(-1)!;
+    assert.match(String((settled.payload as { errorMessage?: string }).errorMessage), /code 1/);
+  });
+
   it("a zero exit settles the turn interrupted and reports a graceful exit", async () => {
     const r = rig({ turns: [{ kind: "exit-mid-turn", exitCode: 0 }] });
     await r.session.start();
@@ -1653,18 +1654,10 @@ describe("codex session — a dead child never leaves a running state", () => {
  * A card nobody answered, closed by the session's own teardown — an interrupt,
  * a Stop, the process dying under it — is one row marked `withdrawn` ("Request
  * cancelled" / "Question cancelled"), on the stamps the card was opened with,
- * as Claude's, Grok's and OpenCode's are. It used to be "Approval resolved
- * {cancel}" / "User input submitted", saying someone answered — and on a
- * crash with no turn at all. The user's own answers, a `cancel` among them,
- * keep their normal row.
+ * as Claude's, Grok's and OpenCode's are. The user's own answers, a `cancel`
+ * among them, keep their normal row.
  */
 describe("codex session — a card nobody answered, closed by the session's own teardown", () => {
-  const closings = (r: Rig, requestId: string | undefined): RuntimeEvent[] =>
-    r.events.events.filter(
-      (event) =>
-        (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-        event.requestId === requestId
-    );
   const approval = (afterAsking?: MockParentAskEnd): MockTurnScript => ({
     kind: "command-approval",
     command: "sleep 30",
@@ -1703,11 +1696,8 @@ describe("codex session — a card nobody answered, closed by the session's own 
     it(`an interrupt withdraws a parked ${item}: one row, on its own stamps — and still cancels it on the wire`, async () => {
       const { r, opened } = await parked(item);
       await r.session.interruptTurn();
-      await r.events.waitFor(
-        (event) => (event.type === "request.resolved" || event.type === "user-input.resolved") && event.requestId === opened.requestId,
-        "the card's closing row"
-      );
-      const rows = closings(r, opened.requestId);
+      await settledCard(r, opened);
+      const rows = resolutionsOf(r, opened.requestId);
       assert.equal(rows.length, 1, "one closing row");
       assert.deepEqual(rows[0]!.payload, WITHDRAWN[item], "nobody answered it");
       assert.equal(rows[0]!.turnId, opened.turnId, "on the turn the card was opened with");
@@ -1715,16 +1705,16 @@ describe("codex session — a card nobody answered, closed by the session's own 
       assert.deepEqual(
         answered?.result,
         item === "approval" ? { decision: "cancel" } : { answers: {} },
-        "the server's request is still answered before the interrupt (§4.1)"
+        "the server's request is still answered before the interrupt"
       );
       await r.stop();
-      assert.equal(closings(r, opened.requestId).length, 1, "a later Stop writes nothing more");
+      assert.equal(resolutionsOf(r, opened.requestId).length, 1, "a later Stop writes nothing more");
     });
 
     it(`a crash withdraws a parked ${item}: one row, on its own stamps, before session.exited`, async () => {
       const { r, opened } = await parked(item, ["exit"]);
       await r.events.waitForType("session.exited");
-      const rows = closings(r, opened.requestId);
+      const rows = resolutionsOf(r, opened.requestId);
       assert.equal(rows.length, 1, "one closing row");
       assert.deepEqual(rows[0]!.payload, WITHDRAWN[item], "nobody answered it");
       assert.equal(rows[0]!.turnId, opened.turnId, "on the turn the card was opened with");
@@ -1745,7 +1735,7 @@ describe("codex session — a card nobody answered, closed by the session's own 
     const { r, opened } = await parked("approval");
     r.session.respondToApproval(opened.requestId!, "cancel");
     await r.events.waitForType("turn.completed");
-    const rows = closings(r, opened.requestId);
+    const rows = resolutionsOf(r, opened.requestId);
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0]!.payload, { requestType: "command_execution_approval", decision: "cancel" });
     assert.equal(rows[0]!.turnId, opened.turnId);
@@ -1887,8 +1877,14 @@ describe("codex session — resume", () => {
     // conversation. Losing a conversation is an ERROR row.
     const surfaced = r.events.events.find((event) => event.type === "runtime.error");
     assert.ok(surfaced !== undefined, "never a silent degrade");
-    assert.equal(surfaced.type, "runtime.error", "not a tone-info warning");
     assert.equal((surfaced.payload as { class: string }).class, "provider_error");
+  });
+
+  it("an app-server that dies while resuming fails the start and claims no new conversation", async () => {
+    const r = rig({ exitOnResume: true }, { resumeCursor: { threadId: "prior-thread" } });
+    await assert.rejects(() => r.session.start(), CodexTransportClosedError);
+    await r.events.waitForType("session.exited");
+    assert.ok(!r.events.types().includes("runtime.error"));
   });
 
   it("a malformed cursor means 'no resume', never an error", async () => {
@@ -1932,7 +1928,7 @@ describe("codex session — rollback", () => {
       forkHistoryTurnIds: ["t1"]
     }, { resumeCursor: { threadId: "old" } });
     await r.session.start();
-    const replacement = await r.session.rollbackThread(2, {
+    const replacement = await r.session.rollbackThread({
       firstRemovedTurnId: "t2", droppedTurnIds: ["t2", "t3"], retainedTurnIds: ["t1"]
     });
     assert.deepEqual(replacement?.resumeCursor, { threadId: "cut" });
@@ -1947,7 +1943,7 @@ describe("codex session — rollback", () => {
   it("keeps the original legacy thread when a fork ignored the cut", async () => {
     const r = rig({ threadId: "old", historyMode: "legacy", historyTurnIds: ["t2", "t1"], forkThreadId: "uncut" });
     await r.session.start();
-    await assert.rejects(() => r.session.rollbackThread(1), /did not preserve/);
+    await assert.rejects(() => r.session.rollbackThread({ firstRemovedTurnId: "t2", droppedTurnIds: ["t2"], retainedTurnIds: ["t1"] }), /did not preserve/);
     assert.deepEqual(r.session.summary().resumeCursor, { threadId: "old" });
     await r.session.readThread();
     assert.deepEqual(sentFrames(r.received(), "thread/unsubscribe"), [{ threadId: "uncut" }]);
@@ -1959,7 +1955,11 @@ describe("codex session — rollback", () => {
       turns: [{ kind: "text", text: "a" }]
     });
     await r.session.start();
-    await r.session.rollbackThread(1);
+    await r.session.rollbackThread({
+      firstRemovedTurnId: "turn-newest",
+      droppedTurnIds: ["turn-newest"],
+      retainedTurnIds: ["turn-oldest", "turn-older"]
+    });
 
     assert.equal(sentFrames(r.received(), "thread/rollback").length, 0, "that endpoint is dead");
     const [list] = sentFrames(r.received(), "thread/turns/list");
@@ -1967,8 +1967,7 @@ describe("codex session — rollback", () => {
     const [revert] = sentFrames(r.received(), "thread/revert");
     assert.equal(
       revert!.beforeTurnId,
-      "turn-newest",
-      "rolling back one turn reverts before the newest"
+      "turn-newest"
     );
     // History is still available to an explicit reader.
     const snapshot = await r.session.readThread();
@@ -1977,14 +1976,7 @@ describe("codex session — rollback", () => {
     assert.equal(snapshot.turns[0]!.id, "turn-oldest", "the snapshot reads oldest-first");
   });
 
-  it("reverting further back than the history refuses rather than half-performing", async () => {
-    const r = rig({ historyTurnIds: ["only-one"], turns: [{ kind: "text", text: "a" }] });
-    await r.session.start();
-    await assert.rejects(() => r.session.rollbackThread(5), /cannot roll back 5 turn/);
-    assert.equal(sentFrames(r.received(), "thread/revert").length, 0, "nothing was touched");
-  });
-
-  it("reverts before the turn the host NAMED, even where its count points elsewhere", async () => {
+  it("reverts before the turn the host NAMED, even where a count would point elsewhere", async () => {
     // Compaction runs as a whole extra turn (fixtures README observation 8):
     // the provider's list holds a turn the host's fold did not count, so the
     // 2nd-newest turn is not the one the user rewound to.
@@ -1993,7 +1985,7 @@ describe("codex session — rollback", () => {
       turns: [{ kind: "text", text: "a" }]
     });
     await r.session.start();
-    await r.session.rollbackThread(2, {
+    await r.session.rollbackThread({
       firstRemovedTurnId: "turn-2",
       droppedTurnIds: ["turn-2", "turn-3"],
       retainedTurnIds: ["turn-1"]
@@ -2016,7 +2008,7 @@ describe("codex session — rollback", () => {
     await r.session.start();
     await assert.rejects(
       () =>
-        r.session.rollbackThread(1, {
+        r.session.rollbackThread({
           firstRemovedTurnId: "turn-gone",
           droppedTurnIds: ["turn-gone"],
           retainedTurnIds: ["turn-1", "turn-2"]
@@ -2037,7 +2029,7 @@ describe("codex session — rollback", () => {
       turns: [{ kind: "text", text: "a" }]
     });
     await r.session.start();
-    await r.session.rollbackThread(1, {
+    await r.session.rollbackThread({
       firstRemovedTurnId: "t3",
       droppedTurnIds: ["t3", "t4", "t5", "t6", "t7"],
       retainedTurnIds: ["t1", "t2"]
@@ -2074,39 +2066,20 @@ describe("codex session — stderr is home-path redacted", () => {
     // so this is a call-site test: the function's own tests cannot catch a
     // `new StderrCapture()` built with no options.
     const accountHome = "/var/lib/orquester/daemon/agent-accounts/codex/acc-secret/home";
-    const server = writeMockCodexServer({
-      turns: [{ kind: "text", text: "a" }],
-      stderr: `ERROR codex: cannot read ${accountHome}/auth.json (HOME=/var/lib/orquester)\n`
-    });
-    cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));
-
-    const { context } = createFakeContext();
-    const queue = new AsyncEventQueue<RuntimeEvent>();
-    const events = new EventCollector(queue);
-    let seq = 0;
-    const session = new CodexSession({
-      context,
-      threadId: "thread-redact",
-      cwd: process.cwd(),
-      codexHome: accountHome,
-      bin: server.bin,
-      env: { PATH: process.env.PATH ?? "", HOME: "/var/lib/orquester" },
-      runtimeMode: "approval-required",
-      modelSelection: { model: "gpt-5.5" },
-      emit: (draft) => {
-        queue.push({
-          ...draft,
-          eventId: `ev-${++seq}`,
-          threadId: "thread-redact",
-          createdAt: "2026-09-21T00:00:00.000Z"
-        } as RuntimeEvent);
+    const r = rig(
+      {
+        turns: [{ kind: "text", text: "a" }],
+        stderr: `ERROR codex: cannot read ${accountHome}/auth.json (HOME=/var/lib/orquester)\n`
       },
-      onClosed: () => {}
-    });
-    cleanups.push(() => session.stop());
-    await session.start();
+      {
+        threadId: "thread-redact",
+        codexHome: accountHome,
+        env: { PATH: process.env.PATH ?? "", HOME: "/var/lib/orquester" }
+      }
+    );
+    await r.session.start();
 
-    const surfaced = await events.waitFor(
+    const surfaced = await r.events.waitFor(
       (event) =>
         (event.type === "runtime.error" || event.type === "runtime.warning") &&
         String((event.payload as { message: string }).message).includes("cannot read"),
@@ -2116,49 +2089,21 @@ describe("codex session — stderr is home-path redacted", () => {
     assert.ok(!message.includes("/var/lib/orquester"), `absolute host path leaked: ${message}`);
     assert.ok(!message.includes("acc-secret"), "the account id leaked with the path");
     assert.match(message, /~/);
-
-    await session.stop();
-    queue.close();
   });
 });
 
 describe("codex session — raw frame logging", () => {
   it("logs sent and received frames under their owning thread", async () => {
-    const fake = createFakeContext();
-    const queue = new AsyncEventQueue<RuntimeEvent>();
-    const events = new EventCollector(queue);
-    const server = writeMockCodexServer({ turns: [{ kind: "text", text: "a" }] });
-    cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));
-    let seq = 0;
-    const session = new CodexSession({
-      context: fake.context,
-      threadId: "thread-raw",
-      cwd: process.cwd(),
-      bin: server.bin,
-      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "/tmp" },
-      runtimeMode: "approval-required",
-      modelSelection: { model: "gpt-5.5" },
-      emit: (draft) => {
-        queue.push({
-          ...draft,
-          eventId: `ev-${++seq}`,
-          threadId: "thread-raw",
-          createdAt: "2026-09-21T00:00:00.000Z"
-        } as RuntimeEvent);
-      },
-      onClosed: () => {}
-    });
-    await session.start();
-    await session.sendTurn({ input: "x", attachments: [], interactionMode: "default" });
-    await events.waitForType("turn.completed");
+    const r = rig({ turns: [{ kind: "text", text: "a" }] }, { threadId: "thread-raw" });
+    await r.session.start();
+    await r.session.sendTurn({ input: "x", attachments: [], interactionMode: "default" });
+    await r.events.waitForType("turn.completed");
 
     const directions = new Set(
-      fake.rawFrames.map((entry) => (entry.frame as { direction: string }).direction)
+      r.rawFrames.map((entry) => (entry.frame as { direction: string }).direction)
     );
     assert.deepEqual([...directions].sort(), ["recv", "send"]);
-    assert.ok(fake.rawFrames.every((entry) => entry.threadId === "thread-raw"));
-    await session.stop();
-    queue.close();
+    assert.ok(r.rawFrames.every((entry) => entry.threadId === "thread-raw"));
   });
 });
 
@@ -3000,7 +2945,7 @@ describe("codex session — a pause never waits for the goal to settle", () => {
   });
 });
 
-describe("codex session — a \"no goal\" answer reconciles a drifted fold (micro-fix)", () => {
+describe("codex session — a \"no goal\" answer reconciles a drifted fold", () => {
   /**
    * The tracker holds a goal the provider no longer has: a notification this
    * session saw, while the mock's goal store has none.
@@ -3049,7 +2994,7 @@ describe("codex session — a \"no goal\" answer reconciles a drifted fold (micr
   }
 });
 
-describe("codex session — a typed /goal pause on a goal at its budget (micro-fix)", () => {
+describe("codex session — a typed /goal pause on a goal at its budget", () => {
   it("says it already stopped there, and sends nothing", async () => {
     // Codex would keep it budget-limited, and the unchanged update is no row.
     const r = rig(

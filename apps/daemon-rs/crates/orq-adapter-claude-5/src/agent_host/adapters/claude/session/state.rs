@@ -1,6 +1,5 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 196-278, 363-370): the tails, the goal walks, the parked cards and the
 //! history prefetch a session holds.
-use super::super::async_queue::Deferred;
 use claude_sdk::PermissionUpdate;
 use indexmap::IndexMap;
 use orq_adapter_claude_4::agent_host::adapters::claude::rollback::ClaudeHistoryMessage;
@@ -8,7 +7,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::ApprovalResponseOptions;
 use orq_agent_host_support_1::agent_host::support::tail_file::{FileTail, JsonlFileTail};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, CanonicalRequestType};
 use rt::time::Timer;
-use rt::{Promise, Result};
+use rt::{Deferred, Promise, Result};
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

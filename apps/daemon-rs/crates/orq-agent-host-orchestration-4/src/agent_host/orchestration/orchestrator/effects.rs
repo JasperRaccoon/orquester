@@ -757,7 +757,7 @@ impl Core {
             }
         }
         let bound = runtime.bound.borrow().clone();
-        let rolling = adapter.rollback_thread(&runtime.id, target.dropped_turn_ids.len() as i64, Some(target));
+        let rolling = adapter.rollback_thread(&runtime.id, target.dropped_turn_ids.len() as i64, target);
         // A native fork moves the conversation even if no further turn is sent. Claude also closes the old process, which clears `runtime.bound`.
         let Some(replacement) = rolling.await? else { return Ok(()) };
         if let Some(bound) = bound

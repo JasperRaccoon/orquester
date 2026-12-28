@@ -322,7 +322,6 @@ function makeHarness(): Harness {
     logRawFrame: () => undefined,
     buildEnv: () => ({}),
     resolveBin: async () => "/usr/bin/opencode",
-    sessionPath: () => "/usr/bin",
     tmpDir: () => "/tmp",
     signal: abort.signal
   };
@@ -1200,7 +1199,7 @@ test("rollback forks, verifies the boundary count, re-applies the ruleset and re
     { info: { id: "f2", role: "assistant" }, parts: [] }
   ];
   const before = session.sessionId;
-  const snapshot = await session.rollbackThread(1);
+  const snapshot = await session.rollbackThread({ firstRemovedTurnId: "m4", droppedTurnIds: ["m4"], retainedTurnIds: ["m2"] });
   assert.notEqual(session.sessionId, before, "the fork becomes the thread's session");
   assert.equal(session.resumeCursor.sessionId, session.sessionId);
   const fork = harness.fake.find("POST", `/session/${before}/fork`);
@@ -1226,7 +1225,7 @@ test("rollback refuses when the fork did not preserve the boundary", async () =>
   ];
   harness.fake.forkMessages = [{ info: { id: "f1", role: "user" }, parts: [] }];
   const before = session.sessionId;
-  await assert.rejects(session.rollbackThread(1), /did not preserve the requested rewind/);
+  await assert.rejects(session.rollbackThread({ firstRemovedTurnId: "m4", droppedTurnIds: ["m4"], retainedTurnIds: ["m2"] }), /did not preserve the requested rewind/);
   assert.equal(session.sessionId, before, "a failed rollback must not re-point the thread");
   const forkedId = harness.fake.requests
     .map((request) => /^\/session\/(ses_fork_[^/]+)\/message$/.exec(request.path)?.[1])
@@ -1251,16 +1250,16 @@ function threeExchanges(): FakeMessage[] {
   ];
 }
 
-test("rollback by turn ID forks at the NAMED turn's prompt, wherever the count points", async () => {
+test("rollback by turn ID forks at the NAMED turn's prompt, wherever a count would point", async () => {
   const harness = makeHarness();
   const session = await startSession(harness);
   harness.fake.faithfulForks = true;
   // A replayed turn is named by its assistant message (`toThreadSnapshot`).
-  // The host drops ONE turn by its count, but a third exchange it never saw
-  // (the session went on elsewhere) would put a count-based cut at msg_p3.
+  // The host drops ONE turn, but a third exchange it never saw (the session
+  // went on elsewhere) would put a count-based cut at msg_p3.
   harness.fake.messages = threeExchanges();
   const before = session.sessionId;
-  const snapshot = await session.rollbackThread(1, {
+  const snapshot = await session.rollbackThread({
     firstRemovedTurnId: "msg_a2",
     droppedTurnIds: ["msg_a2"],
     retainedTurnIds: ["msg_a1"]
@@ -1306,7 +1305,7 @@ test("a live turn is named by the prompt that opened it, so a rewind finds it ag
     { info: { id: "msg_step_1", role: "assistant" }, parts: [] },
     { info: { id: "msg_step_2", role: "assistant" }, parts: [] }
   ];
-  await session.rollbackThread(1, {
+  await session.rollbackThread({
     firstRemovedTurnId: turn.turnId,
     droppedTurnIds: [turn.turnId],
     retainedTurnIds: ["msg_a0"]
@@ -1326,7 +1325,7 @@ test("rollback refuses a turn ID the session no longer holds, before forking any
   // prompt: nothing in OpenCode answers to it.
   const unknown = "opencode-turn-uuid-7";
   await assert.rejects(
-    session.rollbackThread(1, {
+    session.rollbackThread({
       firstRemovedTurnId: unknown,
       droppedTurnIds: [unknown],
       retainedTurnIds: ["msg_a1", "msg_a2"]
@@ -1346,7 +1345,7 @@ test("a rewind after reopening the chat still finds the original turn ids", asyn
   harness.fake.faithfulForks = true;
   harness.fake.messages = threeExchanges();
   const session = await startSession(harness);
-  await session.rollbackThread(1, {
+  await session.rollbackThread({
     firstRemovedTurnId: "msg_p3",
     droppedTurnIds: ["msg_p3"],
     retainedTurnIds: ["msg_p1", "msg_p2"]
@@ -1357,7 +1356,7 @@ test("a rewind after reopening the chat still finds the original turn ids", asyn
 
   const resumed = await startSession(harness, { resumeCursor, requireResume: true });
   assert.deepEqual(resumed.forkSource("msg_p2"), expected);
-  await resumed.rollbackThread(1, {
+  await resumed.rollbackThread({
     firstRemovedTurnId: "msg_p2",
     droppedTurnIds: ["msg_p2"],
     retainedTurnIds: ["msg_p1"]
@@ -1372,7 +1371,7 @@ test("a second rewind finds a turn the first one kept, under the fork's re-minte
   harness.fake.messages = threeExchanges();
 
   // Rewind 1 drops the third exchange; the fork re-mints every id it keeps.
-  await session.rollbackThread(1, {
+  await session.rollbackThread({
     firstRemovedTurnId: "msg_p3",
     droppedTurnIds: ["msg_p3"],
     retainedTurnIds: ["msg_p1", "msg_p2"]
@@ -1386,7 +1385,7 @@ test("a second rewind finds a turn the first one kept, under the fork's re-minte
   );
 
   // Rewind 2 names msg_p2 as the fold still knows it.
-  await session.rollbackThread(1, {
+  await session.rollbackThread({
     firstRemovedTurnId: "msg_p2",
     droppedTurnIds: ["msg_p2"],
     retainedTurnIds: ["msg_p1"]
@@ -1402,7 +1401,7 @@ test("a second rewind finds a turn the first one kept, under the fork's re-minte
   // A turn a rewind already cut stays cut.
   const third = session.sessionId;
   await assert.rejects(
-    session.rollbackThread(1, {
+    session.rollbackThread({
       firstRemovedTurnId: "msg_p3",
       droppedTurnIds: ["msg_p3"],
       retainedTurnIds: ["msg_p1"]
@@ -1865,7 +1864,7 @@ async function rewindPast(
     { info: { id: "msg_turn_reply", role: "assistant" }, parts: [] }
   ];
   harness.fake.children = children;
-  await session.rollbackThread(1, { firstRemovedTurnId: turnId, droppedTurnIds: [turnId], retainedTurnIds: [] });
+  await session.rollbackThread({ firstRemovedTurnId: turnId, droppedTurnIds: [turnId], retainedTurnIds: [] });
 }
 
 /**
@@ -2058,7 +2057,7 @@ test("a rewind closes a left-behind child's calls on the turns it keeps only: a 
     { info: { id: "msg_removed_reply", role: "assistant" }, parts: [] }
   ];
   harness.fake.children = [{ id: "ses_bg" }];
-  await session.rollbackThread(1, { firstRemovedTurnId: removed, droppedTurnIds: [removed], retainedTurnIds: [kept] });
+  await session.rollbackThread({ firstRemovedTurnId: removed, droppedTurnIds: [removed], retainedTurnIds: [kept] });
   const rewound = harness.events.slice(fed);
   assert.deepEqual(
     eventsOfType(rewound, "item.completed")
@@ -2735,7 +2734,7 @@ test("a rewind's fork is the past: its copied messages, delivered late, open no 
     { info: { id: "msg_p1", role: "user" }, parts: [] },
     { info: { id: "msg_a1", role: "assistant" }, parts: [] }
   ];
-  await session.rollbackThread(1, {
+  await session.rollbackThread({
     firstRemovedTurnId: "msg_p1",
     droppedTurnIds: ["msg_p1"],
     retainedTurnIds: ["msg_a0"]

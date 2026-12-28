@@ -119,7 +119,7 @@ pub struct ScriptedAdapterOverrides {
     pub compact: Override<dyn Fn(&str) -> Promise<Result<()>>>,
     pub session_catalog: Override<dyn Fn(&str) -> Promise<Result<Option<SessionCatalog>>>>,
     pub read_thread: Override<dyn Fn(&str) -> Promise<Result<ThreadSnapshot>>>,
-    pub rollback_thread: Override<dyn Fn(&str, i64, Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>>>,
+    pub rollback_thread: Override<dyn Fn(&str, i64, RollbackTarget) -> Promise<Result<Option<ProviderSession>>>>,
     pub background_task_live: Override<dyn Fn(&str, &str) -> Option<bool>>,
     pub wants_session_restart: Override<dyn Fn(&str) -> bool>,
     pub respond_to_user_input: Override<dyn Fn(&str, &str) -> Promise<Result<()>>>,
@@ -393,15 +393,12 @@ impl AgentAdapter for ScriptedAdapter {
         self.record(ScriptedCallKind::ProjectHistory, None, Some(json::to_value(snapshot)));
         project_history(snapshot)
     }
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         if let Some(rollback_thread) = self.overrides.rollback_thread.get() {
             return rollback_thread(thread_id, num_turns, target);
         }
         // `target` is the cut by turn id: recorded whole, because naming the right turns is the whole point of it.
-        let mut detail = json!({ "numTurns": num_turns });
-        if let Some(target) = target {
-            detail["target"] = json::to_value(&target);
-        }
+        let detail = json!({ "numTurns": num_turns, "target": json::to_value(&target) });
         self.record(ScriptedCallKind::RollbackThread, Some(thread_id), Some(detail));
         Promise::resolved(Ok(None))
     }
@@ -476,10 +473,6 @@ impl AgentAdapter for ScriptedAdapter {
             auth: ProviderAuth::new(ProviderAuthStatus::Authenticated),
             ..self.snapshot(EPOCH_ISO)
         }))
-    }
-    /// Layer one: the synchronous, never-`error` pending seed.
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        self.snapshot(checked_at)
     }
     fn mcp_apps(&self) -> Option<Rc<dyn AdapterMcpApps>> {
         self.overrides.mcp_apps.get()

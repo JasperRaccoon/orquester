@@ -2392,7 +2392,6 @@
  {
   "name": "orq-adapter-claude-5",
   "files": [
-   "apps/daemon/src/agent-host/adapters/claude/async-queue.ts",
    "apps/daemon/src/agent-host/adapters/claude/box-launch.ts",
    "apps/daemon/src/agent-host/adapters/claude/decisions.ts",
    "apps/daemon/src/agent-host/adapters/claude/prompt-queue.ts",

@@ -66,7 +66,6 @@ export function createFakeContext(
     },
     buildEnv: () => ({ PATH: process.env.PATH ?? "", HOME: tmpdir() }),
     resolveBin: () => Promise.resolve(null),
-    sessionPath: () => process.env.PATH ?? "",
     tmpDir: () => tmpdir(),
     signal: abort.signal,
     ...overrides
@@ -198,6 +197,8 @@ export interface MockConfig {
   firstTurnSeq?: number;
   /** `thread/resume` answers an error, exercising the fresh-thread fallback. */
   failResume?: boolean;
+  /** The app-server exits (code 1) while it reads a `thread/resume`. */
+  exitOnResume?: boolean;
   /** The id `thread/fork` answers (thread lineage). */
   forkThreadId?: string;
   /** `thread/fork` answers an error. */
@@ -703,6 +704,7 @@ function handle(frame) {
       send({ id, result: { status: "unsubscribed" } });
       return;
     case "thread/resume":
+      if (config.exitOnResume) process.exit(1);
       if (config.failResume) { send({ id, error: { code: -32600, message: "thread not found" } }); return; }
       send({ id, result: { ...threadResponse(), initialTurnsPage: null, turnsBackwardsCursor: null, itemsBackwardsCursor: null } });
       // The goal snapshot, after the reply: \`updated\` when there is a goal,

@@ -7,9 +7,9 @@
 //!
 //! Closing the queue ends the stream, which is how a session's input is shut without touching the query, **never** by breaking out of the
 //! message loop, which would close the query and kill the CLI (fixtures/claude README, "Breaking out of `for await (… of query)`").
-use super::async_queue::{Deferred, create_deferred};
 use claude_sdk::SDKUserMessage;
 use futures::Stream;
+use rt::Deferred;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -55,7 +55,7 @@ impl PromptQueue {
                 if queue.closed.get() {
                     return None;
                 }
-                let waiter = create_deferred::<()>();
+                let waiter = Deferred::<()>::new();
                 queue.waiter.replace(Some(waiter.clone()));
                 waiter.promise().await;
             }

@@ -167,13 +167,6 @@ impl HostGoalCommand {
             Self::Clear => "clear",
         }
     }
-    /// `command.objective`, for `set` and `edit`.
-    pub fn objective(&self) -> Option<&str> {
-        match self {
-            Self::Set { objective } | Self::Edit { objective } => Some(objective),
-            _ => None,
-        }
-    }
 }
 
 /// [`AgentAdapter::goal_command`]'s answer.
@@ -477,11 +470,11 @@ pub trait AgentAdapter {
     ///
     /// `target` names the same cut by turn ID. An adapter that can resolve ids MUST prefer them: `num_turns` is counted over the host's fold,
     /// and a provider whose own turn list is longer or shorter would land a count-based cut on the wrong turn without refusing. An id it
-    /// cannot resolve is a refusal, never a guess. `target` is absent only from a caller that predates it.
+    /// cannot resolve is a refusal, never a guess.
     ///
     /// Answers the replacement session when the provider forked, so its cursor survives an immediate restart. An in-place rewind needs no
     /// further read: the host already holds the retained history.
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>>;
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>>;
 
     /// Optional. Thread lineage: copy a thread's provider conversation, through `input.cut`, into a NEW provider
     /// conversation and answer the resume cursor the child thread starts from.
@@ -538,13 +531,6 @@ pub trait AgentAdapter {
     /// Driver-level probe. Probes never initiate authentication. The background refresh that keeps `installed`/`version`/`auth` current must
     /// never open a provider session.
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>>;
-    /// The PENDING snapshot: what this provider looks like before anything has been probed in this host process. **Free of I/O**. It is
-    /// never `status: "error"` (that would raise the client's "sign in again" toast for a provider nobody has looked at), and it carries the
-    /// best model catalog the adapter can name without probing: a snapshot with no model is still unlaunchable (`adapters/pending.rs`).
-    ///
-    /// The registry never calls this on an adapter instance (it has none at construction time); it reads the same module-level function
-    /// through `ADAPTER_PENDING_SNAPSHOTS`.
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot;
 
     /// MCP Apps: what an app a tool call produced may ask of its own MCP server, run through the thread's LIVE provider
     /// session, whose MCP client owns the connection and its credentials, so no server process is ever duplicated. Present only on an adapter
@@ -575,25 +561,13 @@ pub struct AdapterMcpTool {
 /// What [`AdapterMcpApps`] fails with when the thread has no live session: an app view never starts one (a provider session is the user's to
 /// start).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct McpAppSessionUnavailableError {
-    pub message: String,
-}
-impl McpAppSessionUnavailableError {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into() }
-    }
-}
-impl Default for McpAppSessionUnavailableError {
-    fn default() -> Self {
-        Self::new("The agent's session is not running. Send a message to start it, then try again.")
-    }
-}
+pub struct McpAppSessionUnavailableError;
 impl ErrorClass for McpAppSessionUnavailableError {
     fn name(&self) -> Cow<'static, str> {
         "McpAppSessionUnavailableError".into()
     }
     fn message(&self) -> String {
-        self.message.clone()
+        "The agent's session is not running. Send a message to start it, then try again.".to_owned()
     }
 }
 
@@ -753,8 +727,6 @@ pub struct AdapterContext {
     /// Absolute path of the registry-resolved binary for a chat `ref_id`. Must be a real executable, not a shim or a bare name: the Claude SDK
     /// spawns the path directly, without a shell and without PATH resolution.
     pub resolve_bin: ResolveBin,
-    /// The session PATH, wider than the daemon's own.
-    pub session_path: Rc<dyn Fn() -> String>,
     /// `<appdir>/tmp`: `/tmp` is unavailable under `ProtectSystem=strict`.
     pub tmp_dir: Rc<dyn Fn() -> String>,
     /// The thread's `leftover-work.json`: where an adapter whose provider leaves the user's work running past its own exit remembers each
@@ -793,9 +765,6 @@ impl AdapterContext {
     }
     pub fn resolve_bin(&self, ref_id: &str) -> LocalBoxFuture<'static, Result<Option<String>>> {
         (self.resolve_bin)(ref_id)
-    }
-    pub fn session_path(&self) -> String {
-        (self.session_path)()
     }
     pub fn tmp_dir(&self) -> String {
         (self.tmp_dir)()

@@ -1168,7 +1168,6 @@ apps/daemon/src/registry.ts	orq-root-6	src/registry.rs
 apps/daemon/src/session-stream.ts	orq-root-6	src/session_stream.rs
 apps/daemon/src/sessions.ts	orq-root-6	src/sessions.rs
 apps/daemon/src/terminal-history.ts	orq-root-6	src/terminal_history.rs
-apps/daemon/src/agent-host/adapters/claude/async-queue.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/async_queue.rs
 apps/daemon/src/agent-host/adapters/claude/box-launch.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/box_launch.rs
 apps/daemon/src/agent-host/adapters/claude/decisions.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/decisions.rs
 apps/daemon/src/agent-host/adapters/claude/prompt-queue.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/prompt_queue.rs

@@ -61,7 +61,6 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
       GROK_MOCK_REPLAY: join(GROK_FIXTURES_DIR, fixture)
     }),
     resolveBin: async () => await Promise.resolve(MOCK),
-    sessionPath: () => process.env["PATH"] ?? "",
     tmpDir: () => cwd,
     signal: controller.signal
   };

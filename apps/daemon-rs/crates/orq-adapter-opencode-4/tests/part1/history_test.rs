@@ -108,7 +108,6 @@ async fn project(thread_id: &str, messages: Vec<Value>) -> Vec<RuntimeEvent> {
         log_raw_frame: Rc::new(|_, _| {}),
         build_env: Rc::new(|_| Ok(Default::default())),
         resolve_bin: Rc::new(move |_| Box::pin(async move { Ok(Some(unused())) })),
-        session_path: Rc::new(unused),
         tmp_dir: Rc::new(unused),
         leftover_work_path: None,
         signal: abort.signal(),

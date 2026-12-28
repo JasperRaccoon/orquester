@@ -391,7 +391,6 @@ async fn adapter_rig(root: &str, extra: Env, inspect_exit: i64) -> Rig {
             let bin = bin.clone();
             Box::pin(async move { Ok(Some(bin)) })
         }),
-        session_path: Rc::new(path_env),
         tmp_dir: Rc::new(move || tmp.clone()),
         leftover_work_path: None,
         signal: controller.signal(),

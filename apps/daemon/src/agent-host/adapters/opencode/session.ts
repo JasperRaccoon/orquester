@@ -2527,41 +2527,24 @@ export class OpenCodeThreadSession {
    * message count and errors otherwise, then the ruleset is re-applied and a
    * new cursor minted.
    *
-   * With `target` the cut starts at the turn the host NAMED and `numTurns` is
-   * not consulted. Every turn id the fold holds for this adapter is an
+   * The cut starts at the turn the host NAMED. Every turn id the fold holds for this adapter is an
    * OpenCode message id — a replayed turn's is its assistant message or a
    * trailing unanswered prompt (`toThreadSnapshot`), a live turn's is the
    * prompt that opened it (`sendTurn`) — so it is looked up in the message
    * list itself, followed through this session's earlier rollback forks. A
    * count cannot stand in for it: the snapshot has a turn per ASSISTANT
    * message and a turn that ran tools writes several. An id that is not
-   * there is a refusal, never a guess. Without `target` (a caller that
-   * predates it) the cut is `turns[turns.length - numTurns]`. Either way the
-   * fork lands on the user message that opens the boundary turn.
+   * there is a refusal, never a guess. The fork lands on the user message that
+   * opens the boundary turn.
    */
-  async rollbackThread(numTurns: number, target?: RollbackTarget): Promise<ThreadSnapshot> {
+  async rollbackThread(target: RollbackTarget): Promise<ThreadSnapshot> {
     return await this.promptLock.run(async () => {
-      let boundaryId: string;
-      if (target !== undefined) {
-        boundaryId =
-          this.forkedMessageIds.get(target.firstRemovedTurnId) ?? target.firstRemovedTurnId;
-      } else {
-        const snapshot = await this.readThread();
-        const targetIndex = Math.max(0, snapshot.turns.length - numTurns);
-        const turn = snapshot.turns[targetIndex];
-        if (turn === undefined) {
-          return snapshot;
-        }
-        boundaryId = turn.id;
-      }
+      const boundaryId =
+        this.forkedMessageIds.get(target.firstRemovedTurnId) ?? target.firstRemovedTurnId;
       const list = await this.listMessages(this.state.openCodeSessionId);
       const targetMessageIndex = list.findIndex((entry) => entry.info?.id === boundaryId);
       if (targetMessageIndex < 0) {
-        throw new Error(
-          target !== undefined
-            ? "opencode: the turn to rewind to is no longer in this session"
-            : "The OpenCode rewind boundary is no longer available."
-        );
+        throw new Error("opencode: the turn to rewind to is no longer in this session");
       }
       const head = list.slice(0, targetMessageIndex + 1);
       let firstRemoved = list[targetMessageIndex];
@@ -2615,7 +2598,7 @@ export class OpenCodeThreadSession {
         throw error;
       }
 
-      this.rememberFork(list, forked, target?.retainedTurnIds);
+      this.rememberFork(list, forked, target.retainedTurnIds);
       await this.settlePendingRequests().catch(() => undefined);
       // The fork leaves the source session's children behind, and their work
       // with the abandoned branch: closed on our books first — every open
@@ -2630,7 +2613,7 @@ export class OpenCodeThreadSession {
         this.state,
         this.normalizeContext(),
         REWIND_LEFT_BEHIND_REASON,
-        new Set(target?.droppedTurnIds ?? [])
+        new Set(target.droppedTurnIds)
       )) {
         this.emit(event);
       }
@@ -2696,7 +2679,7 @@ export class OpenCodeThreadSession {
   private rememberFork(
     source: readonly OpenCodeMessageWithParts[],
     fork: readonly OpenCodeMessageWithParts[],
-    retainedTurnIds: readonly string[] | undefined
+    retainedTurnIds: readonly string[]
   ): void {
     const moved = new Map<string, string>();
     const aligned = fork.every((entry, index) => {
@@ -2722,12 +2705,10 @@ export class OpenCodeThreadSession {
       carried.set(from, to);
     }
     // Keep only ids the host can name, avoiding every intermediate tool
-    // message in the persisted cursor. Legacy count-only callers lack this list.
-    if (retainedTurnIds !== undefined) {
-      const retained = new Set(retainedTurnIds);
-      for (const id of carried.keys()) {
-        if (!retained.has(id)) carried.delete(id);
-      }
+    // message in the persisted cursor.
+    const retained = new Set(retainedTurnIds);
+    for (const id of carried.keys()) {
+      if (!retained.has(id)) carried.delete(id);
     }
     this.forkedMessageIds = carried;
   }
@@ -2756,12 +2737,9 @@ function addRelated(state: OpenCodeSessionState, sessionId: string): void {
 /**
  * `GET /session/:id/message` → the snapshot.
  *
- * A **turn is keyed on the assistant message**, because that is the unit
- * `rollbackThread`'s count path counts: `numTurns` means exchanges, and keying
- * on every message would make `rollback(2)` remove one exchange instead of
- * two. (An exchange that ran tools still spans several assistant messages,
- * which is why a rewind by turn ID never counts.) A replayed turn's id — this
- * key — is what the fold keeps, so it is also what a rewind names.
+ * A **turn is keyed on the assistant message**. (An exchange that ran tools
+ * spans several, which is why a rewind never counts turns.) A replayed turn's
+ * id — this key — is what the fold keeps, so it is also what a rewind names.
  *
  * Each turn's `items` additionally carry the **user message that prompted it**
  * — `parentID` links them, and OpenCode can answer one prompt with several

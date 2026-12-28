@@ -22,6 +22,7 @@ import type {
   ProviderSession,
   ProviderSnapshot,
   RuntimeEvent,
+  SlashCommand,
   ThreadSnapshot,
   WorkspaceSnapshot
 } from "@orquester/api/agent-chat";
@@ -34,7 +35,7 @@ import type {
   SendTurnResult,
   StartSessionInput
 } from "../../adapter.ts";
-import { AsyncEventQueue } from "./async-queue.ts";
+import { AsyncEventQueue } from "../codex/event-queue.ts";
 import { claudeConfigDir, claudeJsonPath } from "./config-dir.ts";
 import { claudeTurnBoundariesFromCursor, readClaudeResumeCursor, type ClaudeResumeCursor } from "./cursor.ts";
 import { defaultClaudeAdapterDeps, type ClaudeAdapterDeps } from "./deps.ts";
@@ -50,7 +51,6 @@ import {
   buildClaudeWorkspaceSnapshot,
   CLAUDE_CAPABILITIES,
   CLAUDE_PROBE_CACHE_MS,
-  CLAUDE_REF_IDS,
   mergeWorkspaceSnapshot,
   pendingClaudeSnapshot,
   probeClaudeCapabilities,
@@ -85,7 +85,8 @@ export async function createClaudeAdapterWith(
   context: AdapterContext,
   deps: ClaudeAdapterDeps
 ): Promise<AgentAdapter> {
-  const events = new AsyncEventQueue<RuntimeEvent>();
+  // Uncapped: a dropped event would be missing from the thread's log for good.
+  const events = new AsyncEventQueue<RuntimeEvent>({ maxBuffered: Infinity });
   const sessions = new Map<string, ClaudeSession>();
   const starts = new Map<string, StartRecord>();
 
@@ -119,7 +120,7 @@ export async function createClaudeAdapterWith(
   }
 
   const emit = (batch: readonly RuntimeEvent[]): void => {
-    events.pushAll(batch);
+    for (const event of batch) events.push(event);
   };
 
   /**
@@ -183,25 +184,14 @@ export async function createClaudeAdapterWith(
           checkedAt: context.clock.nowIso(),
           binaryPath,
           version,
-          probe,
-          ...(cwd !== undefined ? { cwd } : {}),
-          configDir
+          probe
         });
         scopedLimitNames = built.scopedLimitNames;
         for (const session of sessions.values()) {
           session.normalizer.scopedLimitNames = scopedLimitNames;
         }
         if (cwd !== undefined) {
-          workspaceSnapshots = mergeWorkspaceSnapshot(
-            workspaceSnapshots,
-            await buildClaudeWorkspaceSnapshot({
-              cwd,
-              configDir,
-              ...(env.CLAUDE_CODE_PLUGIN_CACHE_DIR !== undefined ? { pluginCacheDir: env.CLAUDE_CODE_PLUGIN_CACHE_DIR } : {}),
-              checkedAt: built.snapshot.checkedAt,
-              slashCommands: built.snapshot.slashCommands
-            })
-          );
+          await mergeWorkspace(cwd, configDir, env, built.snapshot.checkedAt, built.snapshot.slashCommands);
         }
         snapshot = built.snapshot;
         snapshotKey = key;
@@ -214,6 +204,24 @@ export async function createClaudeAdapterWith(
     })();
     inFlight.set(key, run);
     return run;
+  }
+
+  /** Scan `cwd`'s skills and put them in the overlays as they are when the scan ends: another project's scan may have ended meanwhile. */
+  async function mergeWorkspace(
+    cwd: string,
+    configDir: string,
+    env: Record<string, string>,
+    checkedAt: string,
+    slashCommands: readonly SlashCommand[]
+  ): Promise<void> {
+    const next = await buildClaudeWorkspaceSnapshot({
+      cwd,
+      configDir,
+      ...(env.CLAUDE_CODE_PLUGIN_CACHE_DIR !== undefined ? { pluginCacheDir: env.CLAUDE_CODE_PLUGIN_CACHE_DIR } : {}),
+      checkedAt,
+      slashCommands
+    });
+    workspaceSnapshots = mergeWorkspaceSnapshot(workspaceSnapshots, next);
   }
 
   function withWorkspaces(base: ProviderSnapshot): ProviderSnapshot {
@@ -366,23 +374,22 @@ export async function createClaudeAdapterWith(
     void (async () => {
       try {
         const env = probeEnv(home);
-        workspaceSnapshots = mergeWorkspaceSnapshot(
-          workspaceSnapshots,
-          await buildClaudeWorkspaceSnapshot({
-            cwd,
-            configDir: claudeConfigDir(env),
-            ...(env.CLAUDE_CODE_PLUGIN_CACHE_DIR !== undefined ? { pluginCacheDir: env.CLAUDE_CODE_PLUGIN_CACHE_DIR } : {}),
-            checkedAt: context.clock.nowIso(),
-            // The machine list rides along, or the client's
-            // `overlay.slashCommands ?? provider.slashCommands` resolves to an
-            // EMPTY array and the tab has no provider commands at all.
-            slashCommands: snapshot?.slashCommands ?? []
-          })
-        );
+        // The machine list rides along, or the client's
+        // `overlay.slashCommands ?? provider.slashCommands` resolves to an
+        // EMPTY array and the tab has no provider commands at all.
+        await mergeWorkspace(cwd, claudeConfigDir(env), env, context.clock.nowIso(), snapshot?.slashCommands ?? []);
       } catch {
         // Best effort: a failed scan keeps the previous overlay.
       }
     })();
+  }
+
+  function requireSession(threadId: string): ClaudeSession {
+    const session = sessions.get(threadId);
+    if (session === undefined) {
+      throw new Error(`No live Claude session for thread ${threadId}.`);
+    }
+    return session;
   }
 
   /** Lazy recovery: a crashed session is indistinguishable from a fresh one. */
@@ -495,19 +502,11 @@ export async function createClaudeAdapterWith(
     },
 
     async respondToApproval(threadId, requestId, decision: ApprovalDecision, options) {
-      const session = sessions.get(threadId);
-      if (session === undefined) {
-        throw new Error(`No live Claude session for thread ${threadId}.`);
-      }
-      session.respondToApproval(requestId, decision, options);
+      requireSession(threadId).respondToApproval(requestId, decision, options);
     },
 
     async respondToUserInput(threadId, requestId, answers) {
-      const session = sessions.get(threadId);
-      if (session === undefined) {
-        throw new Error(`No live Claude session for thread ${threadId}.`);
-      }
-      session.respondToUserInput(requestId, answers);
+      requireSession(threadId).respondToUserInput(requestId, answers);
     },
 
     async compact(threadId) {
@@ -516,11 +515,7 @@ export async function createClaudeAdapterWith(
     },
 
     async backgroundTasks(threadId, toolUseId) {
-      const session = sessions.get(threadId);
-      if (session === undefined) {
-        throw new Error(`No live Claude session for thread ${threadId}.`);
-      }
-      return session.backgroundTasks(toolUseId);
+      return requireSession(threadId).backgroundTasks(toolUseId);
     },
 
     async sessionCatalog(threadId) {
@@ -528,11 +523,7 @@ export async function createClaudeAdapterWith(
     },
 
     async stopTask(threadId, taskId) {
-      const session = sessions.get(threadId);
-      if (session === undefined) {
-        throw new Error(`No live Claude session for thread ${threadId}.`);
-      }
-      await session.stopTask(taskId);
+      await requireSession(threadId).stopTask(taskId);
     },
 
     async readThread(threadId) {
@@ -564,8 +555,8 @@ export async function createClaudeAdapterWith(
         throw new Error(`No Claude session has been started for thread ${threadId}.`);
       }
       // Phase 1: everything that can refuse runs BEFORE anything is torn down
-      // or written. A misaligned fork is a hard error here. With
-      // a `target` the cut is its turn id, never the count (`planRollbackById`).
+      // or written. A misaligned fork is a hard error here. The cut is
+      // `target`'s turn id, never the count.
       const plan = await session.planRollback(numTurns, target);
 
       await session.stop("Rewinding the conversation.");
@@ -641,8 +632,6 @@ export async function createClaudeAdapterWith(
 
     refreshSnapshot,
 
-    pendingSnapshot: pendingClaudeSnapshot,
-
     get events(): AsyncIterable<RuntimeEvent> {
       return events;
     }
@@ -651,6 +640,5 @@ export async function createClaudeAdapterWith(
   return adapter;
 }
 
-export { CLAUDE_REF_IDS, CLAUDE_CAPABILITIES };
 /** Layer one — the pending seed the snapshot registry reads at construction. */
 export { pendingClaudeSnapshot } from "./probe.ts";

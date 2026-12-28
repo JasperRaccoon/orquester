@@ -91,7 +91,6 @@ import {
   loadOpenCodeCatalog,
   loadOpenCodeInventory,
   modelContextLimits,
-  pendingSnapshot,
   retainWorkspaceSnapshots,
   unusableSnapshot,
   type OpenCodeInventory
@@ -151,11 +150,6 @@ interface CachedSnapshot {
 class OpenCodeAdapterImpl implements AgentAdapter {
   readonly id = ADAPTER_ID;
   readonly capabilities: AdapterCapabilities = OPENCODE_CAPABILITIES;
-
-  /** Layer one. Synchronous, no I/O — see `adapters/pending.ts`. */
-  pendingSnapshot(checkedAt: string): ProviderSnapshot {
-    return pendingSnapshot(checkedAt);
-  }
 
   private readonly ctx: AdapterContext;
   private readonly pool: OpenCodeServerPool;
@@ -1058,20 +1052,20 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   /**
    * two-phase rollback: `assertRollbackSupported` runs before anything is
    * touched. OpenCode **can** roll back (by forking, never by
-   * `session.revert`), so the only refusal here is a missing session; with
-   * `target` the session itself cuts at the named turn, and refuses an id it
+   * `session.revert`), so the only refusal here is a missing session; the
+   * session itself cuts at the turn `target` names, and refuses an id it
    * cannot find (`RollbackTarget`).
    */
   async rollbackThread(
     threadId: string,
     numTurns: number,
-    target?: RollbackTarget
+    target: RollbackTarget
   ): Promise<ProviderSession> {
     return await this.withSession(threadId, async (session) => {
       if (!Number.isInteger(numTurns) || numTurns <= 0) {
         throw new Error("OpenCode rollback needs a positive number of turns.");
       }
-      await session.rollbackThread(numTurns, target);
+      await session.rollbackThread(target);
       return session.session;
     });
   }

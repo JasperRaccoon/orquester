@@ -1,6 +1,5 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/session.ts (lines 133-134, 2141-2354): a turn sent or steered, compaction, background work
 //! and the interrupt.
-use super::super::async_queue::create_deferred;
 use super::ClaudeSession;
 use claude_sdk::Query;
 use orq_adapter_claude_3::agent_host::adapters::claude::cursor::ClaudeResumeCursor;
@@ -151,7 +150,7 @@ impl ClaudeSession {
             let turn_id = self.options.context.ids.uuid();
             // A new turn supersedes a verdict re-read still pending for the last one: its own turn end walks the transcript on from there.
             self.cancel_verdict_reread();
-            self.turn_settled.replace(Some(create_deferred()));
+            self.turn_settled.replace(Some(Deferred::new()));
             self.emit(self.normalizer.begin_turn(ClaudeTurnStart {
                 turn_id: turn_id.clone(),
                 model: self.current_model.borrow().clone(),
@@ -197,7 +196,7 @@ impl ClaudeSession {
         // Settle before the interrupt reaches the provider: a transport that answers server requests inline is blocked by an open prompt.
         self.emit(self.cancel_pending_requests());
 
-        let settled = self.turn_settled.borrow_mut().get_or_insert_with(create_deferred).clone();
+        let settled = self.turn_settled.borrow_mut().get_or_insert_with(Deferred::new).clone();
 
         let query = self.query.borrow().clone();
         let deadline = DeadlineOptions::new("claude/interrupt", AGENT_HOST_DEADLINES.cancel_ms);

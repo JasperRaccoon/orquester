@@ -428,7 +428,6 @@ async fn a_real_sessions_catalog_and_hook() {
             let bin = bin.clone();
             Box::pin(async move { Ok(Some(bin)) })
         }),
-        session_path: Rc::new(|| rt::env::get("PATH").unwrap_or_default()),
         tmp_dir: Rc::new(move || tmp.clone()),
         leftover_work_path: None,
         signal: controller.signal(),

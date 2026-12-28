@@ -15,8 +15,8 @@ use indexmap::IndexMap;
 use orq_agent_host_1::agent_host::services::{Ingestion, IngestionDrainOptions};
 use orq_agent_host_2::agent_host::session_tools::testing::{RecordingSessionTools, RecordingSessionToolsOptions, recording_session_tools};
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AgentAdapter, ApprovalResponseOptions, RefreshSnapshotInput, SendTurnInput, SendTurnResult, StartSessionInput, StopSessionOptions,
-    UserInputResponseOptions,
+    AdapterContext, AgentAdapter, ApprovalResponseOptions, RefreshSnapshotInput, RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput,
+    StopSessionOptions, UserInputResponseOptions,
 };
 use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen, settle};
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
@@ -630,8 +630,9 @@ async fn compaction_is_refused_while_a_turn_runs() {
 async fn rollback_validates_first_and_then_refuses() {
     let r = rig("happy").await;
     r.start().await;
-    assert_matches_re!(r.adapter.rollback_thread("t1", 0, None).await.unwrap_err().message(), "integer >= 1");
-    let refused = r.adapter.rollback_thread("t1", 2, None).await.unwrap_err();
+    let target = RollbackTarget { first_removed_turn_id: "t".to_owned(), dropped_turn_ids: vec!["t".to_owned()], retained_turn_ids: vec![] };
+    assert_matches_re!(r.adapter.rollback_thread("t1", 0, target.clone()).await.unwrap_err().message(), "integer >= 1");
+    let refused = r.adapter.rollback_thread("t1", 2, target).await.unwrap_err();
     assert_matches_re!(refused.message(), "do not support provider-side conversation rollback");
     r.dispose().await;
 }

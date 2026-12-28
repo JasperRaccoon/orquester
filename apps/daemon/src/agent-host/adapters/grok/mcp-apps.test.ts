@@ -143,7 +143,6 @@ async function rig(scenario: string, env: Record<string, string> = {}) {
     },
     buildEnv: () => ({ PATH: process.env.PATH ?? "", HOME: cwd, TMPDIR: cwd, GROK_MOCK_SCENARIO: scenario, ...env }),
     resolveBin: async () => MOCK,
-    sessionPath: () => process.env.PATH ?? "",
     tmpDir: () => cwd,
     signal: controller.signal
   };

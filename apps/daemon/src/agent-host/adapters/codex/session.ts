@@ -327,7 +327,6 @@ export interface CodexBoxLaunch {
 
 /** What every parked server→client request carries, approval or question. */
 interface ParkedRequest {
-  requestId: string;
   /** The server's own JSON-RPC id — what `serverRequest/resolved` names. */
   providerRequestId: string;
   /** The collab child whose card this is; absent for this thread's own. */
@@ -360,7 +359,6 @@ interface ParkedRequest {
 }
 
 interface PendingApproval extends ParkedRequest {
-  method: string;
   settle: (decision: ApprovalDecision) => void;
 }
 
@@ -736,7 +734,6 @@ export class CodexSession {
     attachments: readonly AttachmentRef[];
     modelSelection?: ModelSelection;
     interactionMode: InteractionMode;
-    continuation?: boolean;
   }): Promise<{ turnId: string; resumeCursor: CodexResumeCursor }> {
     const peer = this.requirePeer();
     const providerThreadId = this.requireProviderThreadId();
@@ -943,7 +940,7 @@ export class CodexSession {
       //
       // Every other rejection is rethrown for the host to append as
       // `provider.turn.interrupt.failed`. Swallowing the whole `CodexRpcError`
-      // class (as this did) reports a real failure as a successful Stop and
+      // class reports a real failure as a successful Stop and
       // marks the turn settled while the model keeps running and spending —
       // and `-32600` is this server's catch-all, so a malformed
       // `turn/interrupt` of OURS arrives under the very same code
@@ -1109,37 +1106,31 @@ export class CodexSession {
    * `beforeTurnId` is the first turn that goes: "excluded from the replacement
    * history, together with every later turn".
    *
-   * With `target` that turn is the one the host NAMED, and `numTurns` is not
-   * consulted. The fold's turn ids are Codex's own — `turn/started`'s
-   * `turn.id` live, `thread/turns/list`'s on a replay — while `numTurns` is
-   * counted over the fold, so a thread whose own list is longer or shorter
+   * That turn is the one the host NAMED, never a count: the fold's turn ids
+   * are Codex's own — `turn/started`'s `turn.id` live, `thread/turns/list`'s
+   * on a replay — while a thread whose own list is longer or shorter
    * (compaction runs as a whole extra turn, observation 8; a resume replays
    * only the newest page) would take a count-based cut in the wrong place
    * without refusing. The list is paged newest-first only as far back as that
-   * turn, and an id it does not hold is a refusal, never a guess. Without
-   * `target` (a caller that predates it) the cut is the `numTurns`-th newest.
+   * turn, and an id it does not hold is a refusal, never a guess.
    *
    * Neither endpoint touches the working tree — "This only changes persisted
    * conversation history" — so the checkpoint restore stays Orquester's job.
    */
-  async rollbackThread(numTurns: number, target?: RollbackTarget): Promise<ProviderSession | void> {
+  async rollbackThread(target: RollbackTarget): Promise<ProviderSession | void> {
     const peer = this.requirePeer();
     const providerThreadId = this.requireProviderThreadId();
 
     const legacy = this.historyMode === "legacy";
-    const turns = await this.listTurns(target ? Number.POSITIVE_INFINITY : numTurns + (legacy ? 1 : 0), {
-      through: target?.firstRemovedTurnId,
+    const turns = await this.listTurns(Number.POSITIVE_INFINITY, {
+      through: target.firstRemovedTurnId,
       includePrevious: legacy,
       withItems: false
     });
-    const index = target ? turns.findIndex((turn) => turn.id === target.firstRemovedTurnId) : numTurns - 1;
+    const index = turns.findIndex((turn) => turn.id === target.firstRemovedTurnId);
     const beforeTurnId = turns[index]?.id;
     if (beforeTurnId === undefined) {
-      throw new Error(
-        target
-          ? "codex: the turn to rewind to is no longer in this thread"
-          : `codex: cannot roll back ${numTurns} turn(s); the thread has ${turns.length}`
-      );
+      throw new Error("codex: the turn to rewind to is no longer in this thread");
     }
     if (legacy) {
       return this.forkLegacyThread(beforeTurnId, turns[index + 1]?.id);
@@ -1158,17 +1149,11 @@ export class CodexSession {
   private async forkLegacyThread(beforeTurnId: string, lastKeptId: string | undefined): Promise<ProviderSession> {
     const peer = this.requirePeer();
     const threadId = this.requireProviderThreadId();
-    const config = runtimeModeToThreadConfig(this.runtimeMode);
     const { thread } = await this.bounded(
       () => peer.request("thread/fork", {
         threadId,
         beforeTurnId,
-        cwd: this.options.cwd,
-        ...this.sessionToolsThreadConfig(),
-        approvalPolicy: config.approvalPolicy,
-        approvalsReviewer: config.approvalsReviewer,
-        sandbox: config.sandbox,
-        model: this.modelSelection.model,
+        ...this.threadParams(),
         excludeTurns: true,
         deferGoalContinuation: true
       }),
@@ -1229,10 +1214,10 @@ export class CodexSession {
   ): Promise<GoalCommandResult> {
     const peer = this.requirePeer();
     const threadId = this.requireProviderThreadId();
-    const budget = goalBudget(`codex /goal ${command.kind}`, this.goalDeadline("commandMs"));
+    const budget = goalBudget(`codex /goal ${command.kind}`, CODEX_GOAL_COMMAND_MS);
     try {
       if (command.kind !== "pause") {
-        await this.goalsSettled(Math.min(this.goalDeadline("settleMs"), budget.remaining()));
+        await this.goalsSettled(Math.min(CODEX_GOAL_SETTLE_MS, budget.remaining()));
       }
       await this.applyGoalModelSelection(peer, threadId, options.modelSelection, budget);
       switch (command.kind) {
@@ -1332,7 +1317,7 @@ export class CodexSession {
       await this.setGoal(
         peer,
         { threadId: providerThreadId, status: "paused" },
-        goalBudget("codex goal pause", this.goalDeadline("pauseMs"))
+        goalBudget("codex goal pause", AGENT_HOST_DEADLINES.goalPauseMs)
       );
     } catch (error) {
       this.options.context.logger.warn("codex: could not pause the goal before interrupting", {
@@ -1538,17 +1523,6 @@ export class CodexSession {
     }
   }
 
-  private goalDeadline(name: "commandMs" | "settleMs" | "pauseMs"): number {
-    switch (name) {
-      case "commandMs":
-        return CODEX_GOAL_COMMAND_MS;
-      case "settleMs":
-        return CODEX_GOAL_SETTLE_MS;
-      case "pauseMs":
-        return AGENT_HOST_DEADLINES.goalPauseMs;
-    }
-  }
-
   /**
    * Resolves once this home's goal has settled (`CodexGoalTracker.settled`)
    * or `timeoutMs` has passed — never rejects: a snapshot that never comes
@@ -1616,7 +1590,7 @@ export class CodexSession {
       await this.setGoal(
         this.requirePeer(),
         { threadId: this.requireProviderThreadId(), ...codexGoalCarry(goal) },
-        goalBudget("codex goal carry", this.goalDeadline("commandMs"))
+        goalBudget("codex goal carry", CODEX_GOAL_COMMAND_MS)
       );
     } catch (error) {
       const detail = describeError(goalCommandError(error));
@@ -1897,15 +1871,27 @@ export class CodexSession {
     return Object.keys(config).length > 0 ? { config } : {};
   }
 
+  /** The fields every opened thread is given: started, resumed or forked. */
+  private threadParams() {
+    const { approvalPolicy, approvalsReviewer, sandbox } = runtimeModeToThreadConfig(this.runtimeMode);
+    return {
+      cwd: this.options.cwd,
+      ...this.sessionToolsThreadConfig(),
+      approvalPolicy,
+      approvalsReviewer,
+      sandbox,
+      model: this.modelSelection.model
+    };
+  }
 
   private async openThread(): Promise<void> {
     const peer = this.requirePeer();
-    const config = runtimeModeToThreadConfig(this.runtimeMode);
     const cursor = parseResumeCursor(this.options.resumeCursor);
     if (cursor === null && this.options.requireResume) {
       throw new Error("Cannot rewind without a saved Codex conversation.");
     }
 
+    let lostConversation: RuntimeEventDraft | undefined;
     if (cursor !== null) {
       // Every resume sends the thread's goal as a snapshot right after its
       // reply (fixture 07) — and it can be read off the wire before the reply
@@ -1916,12 +1902,7 @@ export class CodexSession {
           () =>
             peer.request("thread/resume", {
               threadId: cursor.threadId,
-              cwd: this.options.cwd,
-              ...this.sessionToolsThreadConfig(),
-              approvalPolicy: config.approvalPolicy,
-              approvalsReviewer: config.approvalsReviewer,
-              sandbox: config.sandbox,
-              model: this.modelSelection.model,
+              ...this.threadParams(),
               // The documented path for paginated threads — full-history
               // hydration is deprecated (fixtures README observation 17).
               excludeTurns: true
@@ -1938,18 +1919,12 @@ export class CodexSession {
       } catch (error) {
         this.goals.cancelResumeSnapshot();
         if (this.options.requireResume) throw error;
-        // A resume that fails falls back to a FRESH thread rather than failing
-        // the session. T3 decides this with an English-substring
-        // matcher over the error message; that matcher was never exercised on
-        // this CLI (fixtures README observation 17) and is not copied, so
-        // the fallback is unconditional and the user is told.
-        // `runtime.error`, NOT a warning: a warning renders tone `info` and
-        // this row got buried among the host's bubblewrap notices while the
-        // user believed they had reopened their conversation.
-        // Losing the conversation is the loudest thing this adapter can say
-        // short of refusing — and refusing is the host's call, since the usual
-        // cause is another LIVE session still holding that provider thread.
-        this.emit({
+        // A failed resume falls back to a FRESH thread whatever the error says:
+        // no message is known to mark it (fixtures README observation 17).
+        // `runtime.error`, not a warning, which would read as info. Usual
+        // cause: another LIVE session holds the thread. Told only once the new
+        // thread exists: a dead app-server fails the start instead.
+        lostConversation = {
           type: "runtime.error",
           payload: {
             message:
@@ -1957,20 +1932,13 @@ export class CodexSession {
             class: "provider_error",
             detail: describeError(error)
           }
-        });
+        };
       }
     }
 
     const started = await this.bounded(
       () =>
-        peer.request("thread/start", {
-          cwd: this.options.cwd,
-          ...this.sessionToolsThreadConfig(),
-          approvalPolicy: config.approvalPolicy,
-          approvalsReviewer: config.approvalsReviewer,
-          sandbox: config.sandbox,
-          model: this.modelSelection.model
-        }),
+        peer.request("thread/start", this.threadParams()),
       AGENT_HOST_DEADLINES.sessionOpenMs,
       "thread/start"
     ).catch((error: unknown) => {
@@ -1984,6 +1952,7 @@ export class CodexSession {
       }
       throw error;
     });
+    if (lostConversation !== undefined) this.emit(lostConversation);
     // NOT `{threadId}` — `result.thread.id` (fixtures README observation 1).
     this.providerThreadId = started.thread.id;
     this.historyMode = started.thread.historyMode;
@@ -2277,6 +2246,8 @@ export class CodexSession {
     if (method === "turn/started" && isOurs) {
       const p = params as CodexProtocol.v2.TurnStartedNotification;
       this.activeTurnId = p.turn.id;
+      // An error belongs to the turn it came in: a later crash is not its doing.
+      this.lastError = undefined;
       this.setStatus("running");
       this.armLivenessWatchdog();
       // The resume's goal snapshot goes out before any turn — the server
@@ -2287,6 +2258,7 @@ export class CodexSession {
       const p = params as CodexProtocol.v2.TurnCompletedNotification;
       if (this.activeTurnId === p.turn.id) {
         this.activeTurnId = null;
+        this.lastError = undefined;
         this.setStatus("ready");
         this.disarmLivenessWatchdog();
         // A settled turn's per-item bookkeeping is dead weight: `askedItemIds`
@@ -2340,12 +2312,13 @@ export class CodexSession {
   }
 
   /**
-   * The five server→client requests handled here, and nothing else.
+   * The server→client requests handled here: approvals, questions and MCP
+   * elicitations, plus `account/chatgptAuthTokens/refresh` in a box.
    *
-   * Everything unhandled — including `item/fileRead/requestApproval` and
-   * `account/chatgptAuthTokens/refresh` — is refused `-32601`, which the
-   * server treats as "the model was refused", never as a protocol violation
-   * (fixtures README observation 14).
+   * Everything else — `item/fileRead/requestApproval`, and that refresh on the
+   * host, included — is refused `-32601`, which the server treats as "the
+   * model was refused", never as a protocol violation (fixtures README
+   * observation 14).
    */
   private async handleServerRequest(
     request: CodexServerRequest
@@ -2542,7 +2515,6 @@ export class CodexSession {
         };
         const answers = await new Promise<Record<string, unknown>>((resolve, reject) => {
           this.pendingUserInputs.set(requestId, {
-            requestId,
             providerRequestId: String(request.id),
             ...(childThreadId !== undefined ? { childThreadId } : {}),
             providerTurnId: params.turnId,
@@ -2640,8 +2612,6 @@ export class CodexSession {
     };
     return new Promise<ApprovalDecision>((resolve, reject) => {
       this.pendingApprovals.set(requestId, {
-        requestId,
-        method: input.method,
         providerRequestId: input.providerRequestId,
         ...(childThreadId !== undefined ? { childThreadId } : {}),
         ...(input.turnId !== undefined ? { providerTurnId: input.turnId } : {}),

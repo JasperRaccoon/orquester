@@ -495,7 +495,7 @@ async fn rollback_forks_and_repoints() {
     // Rewinding one turn removes m3/m4, so the fork must keep exactly m1+m2.
     harness.fake.fork_messages.replace(vec![message("f1", "user"), message("f2", "assistant")]);
     let before = session.session_id();
-    let snapshot = session.rollback_thread(1, None).await.unwrap();
+    let snapshot = session.rollback_thread(cut("m4", &["m2"])).await.unwrap();
     assert_ne!(session.session_id(), before, "the fork becomes the thread's session");
     assert_eq!(session.resume_cursor().session_id, session.session_id());
     assert_eq!(harness.fake.body_of("POST", &format!("/session/{before}/fork"))["messageID"], "m3");
@@ -513,7 +513,7 @@ async fn rollback_refuses_a_fork_that_moved_the_boundary() {
     harness.fake.says(&[("m1", "user"), ("m2", "assistant"), ("m3", "user"), ("m4", "assistant")]);
     harness.fake.fork_messages.replace(vec![message("f1", "user")]);
     let before = session.session_id();
-    rejects(session.rollback_thread(1, None).await, "did not preserve the requested rewind");
+    rejects(session.rollback_thread(cut("m4", &["m2"])).await, "did not preserve the requested rewind");
     assert_eq!(session.session_id(), before, "a failed rollback must not re-point the thread");
     let requests = harness.fake.requests.borrow();
     let of_fork = re!(r"^\/session\/(ses_fork_[^/]+)\/message$");
@@ -535,25 +535,25 @@ fn three_exchanges(harness: &Harness) {
 }
 
 /// The host drops one turn, `first_removed`.
-fn cut(first_removed: &str, retained: &[&str]) -> Option<RollbackTarget> {
-    Some(RollbackTarget {
+fn cut(first_removed: &str, retained: &[&str]) -> RollbackTarget {
+    RollbackTarget {
         first_removed_turn_id: first_removed.to_owned(),
         dropped_turn_ids: vec![first_removed.to_owned()],
         retained_turn_ids: retained.iter().map(|id| (*id).to_owned()).collect(),
-    })
+    }
 }
 
-/// rollback by turn ID forks at the NAMED turn's prompt, wherever the count points
+/// rollback by turn ID forks at the NAMED turn's prompt, wherever a count would point
 #[rt::test(paused)]
 async fn rollback_forks_at_the_named_turn() {
     let harness = Harness::new();
     let session = harness.start().await;
     harness.fake.faithful_forks.set(true);
-    // A replayed turn is named by its assistant message (`to_thread_snapshot`). The host drops ONE turn by its count, but a third exchange it never saw
+    // A replayed turn is named by its assistant message (`to_thread_snapshot`). The host drops ONE turn, but a third exchange it never saw
     // (the session went on elsewhere) would put a count-based cut at msg_p3.
     three_exchanges(&harness);
     let before = session.session_id();
-    let snapshot = session.rollback_thread(1, cut("msg_a2", &["msg_a1"])).await.unwrap();
+    let snapshot = session.rollback_thread(cut("msg_a2", &["msg_a1"])).await.unwrap();
     let fork = harness.fake.body_of("POST", &format!("/session/{before}/fork"));
     assert_eq!(fork["messageID"], "msg_p2", "the fork lands on the prompt that opens the named turn");
     assert_ne!(session.session_id(), before, "the fork becomes the thread's session");
@@ -577,7 +577,7 @@ async fn live_turn_is_named_by_its_prompt() {
     // A turn that ran tools wrote several assistant messages; its id still names the one prompt that opened it.
     harness.fake.faithful_forks.set(true);
     harness.fake.says(&[("msg_p0", "user"), ("msg_a0", "assistant"), (&prompt_id, "user"), ("msg_step_1", "assistant"), ("msg_step_2", "assistant")]);
-    session.rollback_thread(1, cut(&sent, &["msg_a0"])).await.unwrap();
+    session.rollback_thread(cut(&sent, &["msg_a0"])).await.unwrap();
     assert_eq!(harness.fake.body_of("POST", &format!("/session/{session_id}/fork"))["messageID"], prompt_id);
     assert_ne!(session.session_id(), session_id);
 }
@@ -591,7 +591,7 @@ async fn rollback_refuses_an_unknown_turn() {
     let (before, requests_before) = (session.session_id(), harness.fake.requests.borrow().len());
     // Shaped like the ids live turns carried before they were named by their prompt: nothing in OpenCode answers to it.
     let target = cut("opencode-turn-uuid-7", &["msg_a1", "msg_a2"]);
-    rejects(session.rollback_thread(1, target).await, "opencode: the turn to rewind to is no longer in this session");
+    rejects(session.rollback_thread(target).await, "opencode: the turn to rewind to is no longer in this session");
     let written: Vec<_> = harness.fake.requests.borrow()[requests_before..].iter().filter(|request| request.method != "GET").cloned().collect();
     assert_eq!(written, [], "no fork and no ruleset patch: an unresolvable id is never a count-based guess");
     assert_eq!(session.session_id(), before, "a refused rollback must not re-point the thread");
@@ -604,7 +604,7 @@ async fn rewind_after_reopening_finds_the_turns() {
     harness.fake.faithful_forks.set(true);
     three_exchanges(&harness);
     let session = harness.start().await;
-    session.rollback_thread(1, cut("msg_p3", &["msg_p1", "msg_p2"])).await.unwrap();
+    session.rollback_thread(cut("msg_p3", &["msg_p1", "msg_p2"])).await.unwrap();
     let resume_cursor = session.session().resume_cursor;
     let expected = session.fork_source(Some("msg_p2"));
     stop(&session, "stop").await;
@@ -612,7 +612,7 @@ async fn rewind_after_reopening_finds_the_turns() {
     let input = StartOpenCodeSessionInput { resume_cursor, require_resume: true, ..harness.input() };
     let resumed = harness.start_with(input).await.unwrap();
     assert_eq!(resumed.fork_source(Some("msg_p2")), expected);
-    resumed.rollback_thread(1, cut("msg_p2", &["msg_p1"])).await.unwrap();
+    resumed.rollback_thread(cut("msg_p2", &["msg_p1"])).await.unwrap();
     assert_eq!(harness.fake.messages_of(&resumed.session_id()).len(), 2);
 }
 
@@ -625,21 +625,21 @@ async fn second_rewind_translates_the_kept_ids() {
     three_exchanges(&harness);
 
     // Rewind 1 drops the third exchange; the fork re-mints every id it keeps.
-    session.rollback_thread(1, cut("msg_p3", &["msg_p1", "msg_p2"])).await.unwrap();
+    session.rollback_thread(cut("msg_p3", &["msg_p1", "msg_p2"])).await.unwrap();
     let first_fork = session.session_id();
     let kept = harness.fake.messages_of(&first_fork);
     assert_eq!(kept.len(), 4);
     assert!(kept.iter().all(|entry| !entry["info"]["id"].as_str().unwrap().starts_with("msg_")), "no pre-fork id survives the fork");
 
     // Rewind 2 names msg_p2 as the fold still knows it.
-    session.rollback_thread(1, cut("msg_p2", &["msg_p1"])).await.unwrap();
+    session.rollback_thread(cut("msg_p2", &["msg_p1"])).await.unwrap();
     let second = harness.fake.body_of("POST", &format!("/session/{first_fork}/fork"));
     assert_eq!(second["messageID"], kept[2]["info"]["id"], "translated to the first fork's spelling of msg_p2");
     assert_eq!(harness.fake.messages_of(&session.session_id()).len(), 2, "one exchange left");
 
     // A turn a rewind already cut stays cut.
     let third = session.session_id();
-    rejects(session.rollback_thread(1, cut("msg_p3", &["msg_p1"])).await, "opencode: the turn to rewind to is no longer in this session");
+    rejects(session.rollback_thread(cut("msg_p3", &["msg_p1"])).await, "opencode: the turn to rewind to is no longer in this session");
     assert_eq!(session.session_id(), third);
 }
 
@@ -916,7 +916,7 @@ async fn rewind_past(harness: &Harness, session: &Session, turn_id: &str) {
     harness.fake.faithful_forks.set(true);
     harness.fake.says(&[(turn_id, "user"), ("msg_turn_reply", "assistant")]);
     harness.fake.has_child("ses_bg");
-    session.rollback_thread(1, cut(turn_id, &[])).await.unwrap();
+    session.rollback_thread(cut(turn_id, &[])).await.unwrap();
 }
 
 /// The log once the host appends the rewind's `thread.reverted` (keeping the first `turn_count` turns), folded in both orders it can land in against
@@ -1055,7 +1055,7 @@ async fn rewind_closes_calls_on_the_kept_turns_only() {
     harness.fake.faithful_forks.set(true);
     harness.fake.says(&[(&kept, "user"), ("msg_kept_reply", "assistant"), (&removed, "user"), ("msg_removed_reply", "assistant")]);
     harness.fake.has_child("ses_bg");
-    session.rollback_thread(1, cut(&removed, &[&kept])).await.unwrap();
+    session.rollback_thread(cut(&removed, &[&kept])).await.unwrap();
     let mut closed = rows(&harness.of_type_from(fed, "item.completed"), &["itemId", "turnId"]);
     closed.sort();
     assert_eq!(
@@ -1553,7 +1553,7 @@ async fn copied_messages_open_no_turn() {
     // The first exchange's reply never completed: its run died with a server (`time.completed` unset). A fork copies it whole, under new ids.
     harness.fake.faithful_forks.set(true);
     harness.fake.says(&[("msg_p0", "user"), ("msg_a0", "assistant"), ("msg_p1", "user"), ("msg_a1", "assistant")]);
-    session.rollback_thread(1, cut("msg_p1", &["msg_a0"])).await.unwrap();
+    session.rollback_thread(cut("msg_p1", &["msg_a0"])).await.unwrap();
     let fork_id = session.session_id();
     // The copy's frames, reaching the stream only after the thread moved onto the fork.
     let (prompt, reply) = (format!("{fork_id}-msg-1"), format!("{fork_id}-msg-2"));

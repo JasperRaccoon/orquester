@@ -52,7 +52,6 @@ import {
   type AdapterMcpApps,
   type AgentAdapter,
   type ApprovalResponseOptions,
-  type RollbackTarget,
   type SendTurnInput,
   type SendTurnResult,
   type SessionCatalog,
@@ -171,11 +170,6 @@ const PROBE_SYSTEM_HOME: AccountHome = { kind: "system", path: "" };
 class GrokAdapter implements AgentAdapter {
   readonly id = ADAPTER_ID;
   readonly capabilities = GROK_CAPABILITIES;
-
-  /** Layer one. Synchronous, no I/O — see `adapters/pending.ts`. */
-  pendingSnapshot(checkedAt: string): ProviderSnapshot {
-    return pendingGrokSnapshot(checkedAt);
-  }
 
   private readonly context: AdapterContext;
   private readonly sessions = new Map<string, GrokSession>();
@@ -609,14 +603,9 @@ class GrokAdapter implements AgentAdapter {
    * validation error, then always refused — a provider that cannot roll back
    * its conversation must reject the operation rather than half-perform it,
    * and the refusal happens at step 2, before anything on disk
-   * or in the provider is touched. A `target` changes nothing: there is no
-   * turn to find.
+   * or in the provider is touched.
    */
-  async rollbackThread(
-    threadId: string,
-    numTurns: number,
-    _target?: RollbackTarget
-  ): Promise<never> {
+  async rollbackThread(threadId: string, numTurns: number): Promise<never> {
     this.requireSession(threadId);
     if (!Number.isInteger(numTurns) || numTurns < 1) {
       throw new Error("grok: numTurns must be an integer >= 1");

@@ -29,7 +29,7 @@ import { claudePreparer } from "../../../session-profiles/preparers/claude.ts";
 import { makeClaudeProfileFixture } from "../../../session-profiles/preparers/claude.testing.ts";
 import type { ResolvedAgentProfile } from "../../../session-profiles/resolve.ts";
 import { buildSessionToolsMcpServer } from "../../session-tools/mcp-server.ts";
-import { createDeferred } from "./async-queue.ts";
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import { buildClaudeQueryOptions } from "./launch.ts";
 import { claudeProfileLaunchFiles, loadClaudeProfileLaunch, writeClaudeProfileLaunchFiles } from "./profile-launch.ts";
 import type { ClaudeSessionToolsLaunch } from "./session-tools.ts";

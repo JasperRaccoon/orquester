@@ -19,11 +19,11 @@
  * missing boundary, or a compaction in between is a **hard error** telling the
  * user to start a new thread — refuse rather than guess.
  *
- * The cut itself is named by turn ID when the host supplies one
+ * The cut itself is named by turn ID
  * ({@link planClaudeRollbackById}): a count over the host's turns and a count
  * over this adapter's boundaries are counts of different lists — a resumed
  * transcript has history turns no cursor recorded, a compaction writes rows
- * that look like turn starts — and a count-based cut then lands on the wrong
+ * that look like turn starts — and a count-based cut would land on the wrong
  * turn without refusing (fixtures/claude README observation 21).
  */
 
@@ -46,7 +46,7 @@ export const ROLLBACK_BOUNDARY_UNAVAILABLE =
 export const ROLLBACK_FORK_MISALIGNED =
   "Claude fork history did not preserve the retained turn boundaries. Start a new thread instead.";
 const ROLLBACK_HISTORY_UNAVAILABLE = "Claude session history is unavailable.";
-export const ROLLBACK_COMPACTED =
+const ROLLBACK_COMPACTED =
   "This conversation was compacted after that turn, so Claude no longer holds the messages the rewind would restore. Start a new thread instead.";
 export const ROLLBACK_SESSION_UNAVAILABLE = "Claude session id is unavailable.";
 
@@ -143,70 +143,6 @@ export function remapClaudeForkTurnBoundaries(
 
   const remapped = retainedBoundaries.map((id) => id === null ? null : forkIds.get(id) ?? null);
   return remapped.some((id) => id === null) ? undefined : remapped;
-}
-
-interface RollbackPlan {
-  /** Number of turns kept. */
-  retainedCount: number;
-  /** The boundaries kept, before any fork remap. */
-  retainedBoundaries: Array<string | null>;
-  /**
-   * The uuid to fork at — the last retained chain entry. `undefined` means
-   * everything is removed and the caller starts a fresh session instead.
-   */
-  rollbackAt: string | undefined;
-  /** Index of the first removed message in the raw history. */
-  firstRemoved: number;
-}
-
-/**
- * Decide what a rollback of `numTurns` removes, from the persisted boundaries
- * and the native history. Throws the exact refusal when the boundary
- * cannot be established.
- */
-export function planClaudeRollback(input: {
-  messages: readonly ClaudeHistoryMessage[];
-  boundaries: readonly (string | null)[];
-  numTurns: number;
-}): RollbackPlan {
-  const { messages, numTurns } = input;
-  if (messages.length === 0) {
-    throw new Error(ROLLBACK_HISTORY_UNAVAILABLE);
-  }
-
-  const boundaries = [...input.boundaries];
-  // Older cursors did not record native boundaries. Infer them only when their
-  // turn count agrees; a steer must never be treated as an extra turn.
-  const turnStarts = messages.flatMap((message, index) =>
-    isClaudeHumanTurnStart(message) ? [index] : []
-  );
-  const noNativeBoundaries = !boundaries.some((id) => id !== null);
-  if (boundaries.length > 0 && noNativeBoundaries && boundaries.length === turnStarts.length) {
-    boundaries.splice(
-      0,
-      boundaries.length,
-      ...turnStarts.map((index) => messages[index]!.uuid)
-    );
-  }
-
-  const retainedCount = Math.max(0, boundaries.length - numTurns);
-  const firstRemovedId = boundaries[retainedCount];
-  const firstRemoved = messages.findIndex((message) => message.uuid === firstRemovedId);
-
-  if (
-    boundaries.length === 0 ||
-    boundaries.some((id) => id === null) ||
-    (retainedCount > 0 && firstRemoved < 1)
-  ) {
-    throw new Error(ROLLBACK_BOUNDARY_UNAVAILABLE);
-  }
-
-  return {
-    retainedCount,
-    retainedBoundaries: boundaries.slice(0, retainedCount),
-    rollbackAt: retainedCount > 0 ? messages[firstRemoved - 1]?.uuid : undefined,
-    firstRemoved
-  };
 }
 
 /** A turn boundary the native history can place. */
@@ -315,11 +251,10 @@ export function planClaudeRollbackById(input: {
   const boundaries = mergeClaudeTurnBoundaries(messages, input.boundaries);
   const matches = boundaries.filter((boundary) => boundary.turnId === input.firstRemovedTurnId);
   const target = matches.length === 1 ? matches[0] : undefined;
-  const firstRemoved =
-    target === undefined ? -1 : messages.findIndex((message) => message.uuid === target.uuid);
-  if (firstRemoved < 0) {
+  if (target === undefined) {
     throw new Error(ROLLBACK_BOUNDARY_UNAVAILABLE);
   }
+  const firstRemoved = target.index;
 
   // Nothing of the conversation precedes the cut: every turn goes, which is a
   // fresh session, never a fork.
@@ -354,7 +289,7 @@ export function planClaudeRollbackById(input: {
  * CLI no longer holds the messages the rewind would restore (fixtures/claude
  * README observation 17).
  *
- * Decided by POSITION in the transcript whenever it is at hand: the CLI writes
+ * Decided by POSITION in the transcript: the CLI writes
  * its summary as a `user` row flagged `isCompactSummary`, and everything from
  * that row onwards is the context the session runs on, so an anchor at or after
  * the LAST summary is reachable whatever `preserved_messages.all_uuids` says —
@@ -363,34 +298,25 @@ export function planClaudeRollbackById(input: {
  * every rewind after a live `/compact` refuse with "compacted". An anchor
  * before the last summary is reachable only when that list preserves it; with
  * no list at all (a session resumed after the compaction, whose boundary frame
- * this process never saw) it is refused rather than guessed. Without a
- * transcript, or on a transcript whose summary is not flagged, the list alone
- * decides as it always did.
+ * this process never saw) it is refused rather than guessed. On a transcript
+ * whose summary is not flagged, the list alone decides.
  */
 export function isAnchorReachableAfterCompaction(input: {
   anchorUuid: string;
   preservedUuids: readonly string[] | undefined;
   /** The transcript, to place the anchor relative to the last compaction summary. */
-  messages?: readonly ClaudeHistoryMessage[] | undefined;
+  messages: readonly ClaudeHistoryMessage[];
 }): boolean {
-  const messages = input.messages;
-  if (messages !== undefined) {
-    let lastSummary = -1;
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index]!.isCompactSummary === true) {
-        lastSummary = index;
-        break;
-      }
+  const { messages } = input;
+  const lastSummary = messages.map((message) => message.isCompactSummary === true).lastIndexOf(true);
+  if (lastSummary !== -1) {
+    const anchorIndex = messages.findIndex((message) => message.uuid === input.anchorUuid);
+    if (anchorIndex === -1 || anchorIndex >= lastSummary) {
+      // Not before the compaction (an anchor the transcript cannot place at
+      // all fails later, precisely, as a missing boundary).
+      return true;
     }
-    if (lastSummary !== -1) {
-      const anchorIndex = messages.findIndex((message) => message.uuid === input.anchorUuid);
-      if (anchorIndex === -1 || anchorIndex >= lastSummary) {
-        // Not before the compaction (an anchor the transcript cannot place at
-        // all fails later, precisely, as a missing boundary).
-        return true;
-      }
-      return input.preservedUuids?.includes(input.anchorUuid) === true;
-    }
+    return input.preservedUuids?.includes(input.anchorUuid) === true;
   }
   if (input.preservedUuids === undefined || input.preservedUuids.length === 0) {
     return true;

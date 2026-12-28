@@ -37,7 +37,6 @@ pub use turns::{ClaudeSendTurnInput, ClaudeSentTurn};
 
 use self::goals::GoalTranscriptCheck;
 use self::state::{BackgroundShellTail, HistoryPrefetch, PendingApproval, PendingUserInput, TranscriptWalk, WorkflowRunTails};
-use super::async_queue::Deferred;
 use super::box_launch::ClaudeBoxSession;
 use super::prompt_queue::PromptQueue;
 use claude_sdk::{EffortLevel, PermissionMode, Query};
@@ -60,7 +59,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use rt::abort::AbortController;
 use rt::time::Timer;
-use rt::{Env, Promise};
+use rt::{Deferred, Env, Promise};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

@@ -135,7 +135,6 @@ pub fn create_fake_context(overrides: impl FnOnce(&mut AdapterContext)) -> FakeC
         },
         build_env: Rc::new(move |_| Ok([("PATH".to_owned(), path()), ("HOME".to_owned(), os::tmpdir())].into_iter().collect())),
         resolve_bin: Rc::new(|_| Box::pin(async { Ok(None) })),
-        session_path: Rc::new(path),
         tmp_dir: Rc::new(os::tmpdir),
         leftover_work_path: None,
         signal: abort.signal(),
@@ -443,6 +442,9 @@ pub struct MockConfig {
     /// `thread/resume` answers an error, exercising the fresh-thread fallback.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fail_resume: Option<bool>,
+    /// The app-server exits (code 1) while it reads a `thread/resume`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_on_resume: Option<bool>,
     /// The id `thread/fork` answers (thread lineage).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fork_thread_id: Option<String>,

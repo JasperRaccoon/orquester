@@ -23,7 +23,6 @@ test("a non-system account home is REFUSED, never silently dropped", async () =>
     logRawFrame: () => undefined,
     buildEnv: () => ({}),
     resolveBin: async () => "/usr/bin/opencode",
-    sessionPath: () => "/usr/bin",
     tmpDir: () => "/tmp",
     signal: new AbortController().signal
   });

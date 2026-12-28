@@ -31,7 +31,7 @@ use rt::events::{Emitter, Subscription};
 use rt::fs::{RmOptions, sync};
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result};
 use serde_json::{Map, Value};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 /// One teardown step of the calling test.
@@ -148,7 +148,7 @@ impl AgentAdapter for TrackedAdapter {
     fn project_history(&self, snapshot: &ThreadSnapshot) -> Result<Vec<RuntimeEvent>> {
         self.adapter.project_history(snapshot)
     }
-    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>> {
+    fn rollback_thread(&self, thread_id: &str, num_turns: i64, target: RollbackTarget) -> Promise<Result<Option<ProviderSession>>> {
         self.adapter.rollback_thread(thread_id, num_turns, target)
     }
     fn fork_conversation(&self, input: ForkConversationInput) -> Promise<Result<ForkConversationResult>> {
@@ -184,9 +184,6 @@ impl AgentAdapter for TrackedAdapter {
     fn refresh_snapshot(&self, input: RefreshSnapshotInput) -> Promise<Result<ProviderSnapshot>> {
         self.adapter.refresh_snapshot(input)
     }
-    fn pending_snapshot(&self, checked_at: &str) -> ProviderSnapshot {
-        self.adapter.pending_snapshot(checked_at)
-    }
     fn mcp_apps(&self) -> Option<Rc<dyn AdapterMcpApps>> {
         self.adapter.mcp_apps()
     }
@@ -213,7 +210,6 @@ pub struct OrchestratedCodex {
     abort: AbortController,
     /// `orchestrator.consume(adapter)`.
     consumed: Promise<()>,
-    stopped: Cell<bool>,
 }
 impl OrchestratedCodex {
     /// The one thread's (`thread-1`) log, as the store holds it.
@@ -246,11 +242,8 @@ impl OrchestratedCodex {
         self.adapter.read_thread("thread-1").await?;
         Ok(())
     }
-    /// Stops the adapter, then the host. A second call does nothing.
+    /// Stops the adapter, then the host.
     pub async fn stop(&self) -> Result<()> {
-        if self.stopped.replace(true) {
-            return Ok(());
-        }
         self.adapter.stop_all().await?;
         self.consumed.clone().await;
         self.orchestrator.stop().await?;
@@ -341,7 +334,7 @@ pub async fn orchestrated_codex(script: MockTurnScript, cleanups: &mut Vec<Clean
     orchestrator.open_gate();
     let consumed = orchestrator.consume(adapter.clone());
 
-    let host = Rc::new(OrchestratedCodex { orchestrator, store, server, adapter, handled, abort: fake.abort, consumed, stopped: Cell::new(false) });
+    let host = Rc::new(OrchestratedCodex { orchestrator, store, server, adapter, handled, abort: fake.abort, consumed });
     let stopping = host.clone();
     cleanups.push(Box::new(move || Box::pin(async move { stopping.stop().await })));
     Ok(host)
