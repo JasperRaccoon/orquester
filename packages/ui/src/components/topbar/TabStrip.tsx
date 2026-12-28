@@ -22,7 +22,7 @@ import {
   useProjectTabs,
   type ProjectTab
 } from "../../store/app";
-import { canRenameTab, tabIcon, tabTitle, TabUnreadMark, useTabActions } from "./tab-parts";
+import { canRenameTab, tabIcon, TabRenameInput, tabTitle, TabUnreadMark, useTabActions } from "./tab-parts";
 import { useTabMotion } from "./use-tab-motion";
 
 /**
@@ -56,36 +56,6 @@ const TabDelegateAttentionMark: React.FC<{ sessionId: string }> = ({ sessionId }
     <span role="img" aria-label={label} title={label} data-delegate-attention={waiting.length} className="inline-flex shrink-0 text-warn">
       <MessageCircleQuestion size={11} strokeWidth={2} aria-hidden />
     </span>
-  );
-};
-
-/** Small inline editor shown in place of a tab label while renaming. */
-const TabRenameInput: React.FC<{
-  initial: string;
-  onSubmit: (value: string) => void;
-  onCancel: () => void;
-}> = ({ initial, onSubmit, onCancel }) => {
-  const [value, setValue] = useState(initial);
-  return (
-    <input
-      autoFocus
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      onBlur={() => onSubmit(value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          onSubmit(value);
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
-      aria-label="Tab name"
-      className="h-6 w-36 rounded bg-neutral-900 px-1.5 text-ui text-neutral-50 outline-none ring-1 ring-accent coarse:h-8 max-sm:text-base"
-    />
   );
 };
 
@@ -450,6 +420,7 @@ export const TabStrip: React.FC = () => {
                 {tab.type === "agent-chat" ? <TabUnreadMark sessionId={tab.id} /> : null}
                 {editing ? (
                   <TabRenameInput
+                    className="h-6 w-36 rounded bg-neutral-900 px-1.5 text-ui text-neutral-50 outline-none ring-1 ring-accent coarse:h-8 max-sm:text-base"
                     initial={title}
                     onSubmit={(value) => {
                       setEditingId(null);

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, Eye, EyeOff, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { Button, ConfirmDialog, IconButton } from "../ui";
 import { EmptyState } from "../main/EmptyState";
 import { useTodoDoc } from "../../hooks/use-todo-doc";
@@ -45,11 +46,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
     if (!el) return;
     el.focus();
     const pos = caret === "end" ? el.value.length : caret;
-    try {
-      el.setSelectionRange(pos, pos);
-    } catch {
-      /* setSelectionRange throws on some input types; harmless here */
-    }
+    el.setSelectionRange(pos, pos);
   };
 
   // Focus that must wait for a setItems-driven re-render: the target row is created or
@@ -119,6 +116,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
   });
 
   const onItemKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, item: TodoItem) => {
+    if (isComposingKey(e)) return;
     const el = e.currentTarget;
     const start = el.selectionStart ?? 0;
     const end = el.selectionEnd ?? start;
@@ -204,6 +202,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
   };
 
   const onAddKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(e)) return;
     if (e.key === "Escape") {
       e.currentTarget.blur();
       return;

@@ -8,37 +8,7 @@ import { noticeOnFailure } from "../../lib/launch-notice";
 import { WorkflowChip } from "../workflows/WorkflowChip";
 import { tabSession, useActiveTabId, useAppStore, useProjectTabs } from "../../store/app";
 import type { ProjectTab } from "../../store/app";
-import { tabIcon, tabTitle, TabUnreadMark, useTabActions } from "./tab-parts";
-
-/** Inline editor shown in place of a tab row while renaming (touch-sized). */
-const SheetRenameInput: React.FC<{
-  initial: string;
-  onSubmit: (value: string) => void;
-  onCancel: () => void;
-}> = ({ initial, onSubmit, onCancel }) => {
-  const [value, setValue] = useState(initial);
-  return (
-    <input
-      autoFocus
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onBlur={() => onSubmit(value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          onSubmit(value);
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
-      enterKeyHint="done"
-      aria-label="Tab name"
-      // 16px: iOS zooms the page into any smaller field.
-      className="h-10 min-w-0 flex-1 rounded-md bg-neutral-950 px-2.5 text-base text-neutral-50 outline-none ring-2 ring-accent"
-    />
-  );
-};
+import { tabIcon, TabRenameInput, tabTitle, TabUnreadMark, useTabActions } from "./tab-parts";
 
 const TabStatus: React.FC<{ tab: ProjectTab }> = ({ tab }) => {
   const session = tabSession(tab);
@@ -122,7 +92,9 @@ export const TabSwitcher: React.FC = () => {
             return (
               <div key={tab.id} className="flex h-12 items-center gap-3 pl-3 pr-1">
                 <span className="shrink-0">{tabIcon(tab, 18)}</span>
-                <SheetRenameInput
+                <TabRenameInput
+                  // 16px: iOS zooms the page into any smaller field.
+                  className="h-10 min-w-0 flex-1 rounded-md bg-neutral-950 px-2.5 text-base text-neutral-50 outline-none ring-2 ring-accent"
                   initial={tabTitle(tab)}
                   onSubmit={(value) => submitRename(tab, value)}
                   onCancel={() => setEditingId(null)}

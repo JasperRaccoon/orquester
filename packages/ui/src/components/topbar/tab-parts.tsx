@@ -1,7 +1,8 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import { ArrowRightLeft, Dot, FolderTree, GitBranch, Globe, ListTodo, Monitor, Pencil, PenTool, Trash2, Workflow } from "lucide-react";
 import { getRegistryIcon } from "../../icons";
 import { desktopTabTitle } from "../../lib/desktop-state";
+import { isComposingKey } from "../../lib/ime";
 import type { ContextMenuItem } from "../ui/context-menu";
 import { isSessionTab, tabSession, useAppStore, useThreadUnread, type ProjectTab } from "../../store/app";
 
@@ -54,6 +55,39 @@ export const TabUnreadMark: React.FC<{ sessionId: string }> = ({ sessionId }) =>
   return unread ? (
     <span aria-label="Unread" title="Finished since you last looked" className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-200" />
   ) : null;
+};
+
+/** Inline editor shown in place of a tab's label while renaming. */
+export const TabRenameInput: React.FC<{
+  initial: string;
+  className: string;
+  onSubmit: (value: string) => void;
+  onCancel: () => void;
+}> = ({ initial, className, onSubmit, onCancel }) => {
+  const [value, setValue] = useState(initial);
+  return (
+    <input
+      autoFocus
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onBlur={() => onSubmit(value)}
+      onKeyDown={(event) => {
+        if (isComposingKey(event)) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          onSubmit(value);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          onCancel();
+        }
+      }}
+      enterKeyHint="done"
+      aria-label="Tab name"
+      className={className}
+    />
+  );
 };
 
 /**
