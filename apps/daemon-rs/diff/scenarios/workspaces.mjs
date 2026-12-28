@@ -153,7 +153,7 @@ export default [
   }
 ];
 
-/** ripgrep walks in parallel: its order is not a promise unless the daemon sorts it, which `sorted` records. */
+/** ripgrep walks in parallel: the order of its files is not compared. */
 function sortedFiles(json) {
   const files = json?.files ?? json?.results;
   if (!Array.isArray(files)) return json;

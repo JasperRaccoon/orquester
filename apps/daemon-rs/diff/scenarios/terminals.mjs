@@ -132,7 +132,6 @@ async function terminals(d, { tmux }) {
   await d.get(list, { step: "no sessions" });
   await d.stop();
   d.recordAppdir();
-  // What the agent host reads from the daemon when it comes up.
   d.recordLogs();
 }
 

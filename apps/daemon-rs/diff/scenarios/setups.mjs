@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { Bitbucket } from "../lib/bitbucket.mjs";
 import { q, seedProject, writeFiles } from "../lib/seed.mjs";
 import { until } from "../lib/side.mjs";
-import { GLOBAL_CONFIG } from "./kits.mjs";
+import { GLOBAL_CONFIG, prepared, settled } from "./kits.mjs";
 
 const skill = (name, text = name) => `---\nname: ${name}\ndescription: About ${name}\n---\n${text}\n`;
 
@@ -95,21 +95,15 @@ async function profiles(d) {
   withPlugins(d);
   await d.start();
   await d.events();
-  const settled = (value) => {
-    if (Array.isArray(value)) return value.map(settled);
-    if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "preparation" ? item.map((entry) => entry.agent) : settled(item)]));
-  };
   d.pick = settled;
   const list = "/api/session-profiles";
   const made = (await d.post(list, { name: "Review" })).json;
-  const at = `${list}/${(made.profile ?? made).id}`;
-  // Changes that come quickly may share one preparation: each waits for the one before it.
-  const prepared = () => until("the profile is prepared", async () => !(await d.get(list, { quiet: true })).json.profiles.some((item) => item.preparation.some((agent) => agent.state === "preparing")));
+  const at = `${list}/${made.id}`;
   const change = async (path, body, step) => {
-    await prepared();
+    // Changes that come quickly may share one preparation: each waits for the one before it.
+    await prepared(d, "the profile is prepared");
     const { json } = await d.get(at, { quiet: true });
-    return (await d.post(`${at}${path}`, { revision: (json.profile ?? json).revision, ...body }, { step })).json;
+    return (await d.post(`${at}${path}`, { revision: json.revision, ...body }, { step })).json;
   };
   const global = (await d.get(`${at}/imports/global?agent=claude`)).json;
   const ids = (global?.items ?? []).filter((item) => !item.unavailable).map((item) => item.id);
@@ -124,7 +118,7 @@ async function profiles(d) {
   const scanned = (await d.post(`${at}/imports/git`, { url: `${server.url}/scm/eng/app.git` })).json;
   await change(`/imports/${scanned?.importId}`, { picks: (scanned?.candidates ?? []).map((item) => item.ref), onConflict: "skip" }, "take the repository's skills");
   server.stop();
-  await prepared();
+  await prepared(d, "the profile is prepared");
   await d.get(at, { step: "the profile at the end" });
   // Versions that are no longer current are swept some time later: the current ones are what counts.
   d.skipFile = (path) => {

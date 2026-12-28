@@ -55,6 +55,14 @@ function zipped(d, name, files) {
 }
 const upload = (d, path, body, step) => d.call("POST", path, { body, headers: { "content-type": "application/octet-stream" }, step });
 
+/** An answer without the state of its preparation, which runs behind every change; `prepared` waits for the end of it. */
+export const settled = (value) => {
+  if (Array.isArray(value)) return value.map(settled);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "preparation" ? item.map((entry) => entry.agent) : settled(item)]));
+};
+export const prepared = (d, what) => until(what, async () => !(await d.get("/api/session-profiles", { quiet: true })).json.profiles.some((item) => item.preparation.some((agent) => agent.state === "preparing")));
+
 export default [
   {
     name: "secrets",
@@ -208,17 +216,10 @@ export default [
       writeFiles(d.world.home, GLOBAL_CONFIG);
       await d.start();
       await d.events();
-      // Preparation runs behind every change: only its settled state (recorded below) is a promise.
-      const settled = (value) => {
-        if (Array.isArray(value)) return value.map(settled);
-        if (!value || typeof value !== "object") return value;
-        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "preparation" ? item.map((entry) => entry.agent) : settled(item)]));
-      };
       d.pick = settled;
       const list = "/api/session-profiles";
       await d.all([["GET", list], ["POST", list, {}], ["POST", list, { name: "" }], ["POST", list, { name: "x".repeat(81) }]]);
-      let profile = (await d.post(list, { name: "Revisión", icon: "🔎", description: "Looks at diffs" })).json;
-      profile = profile?.profile ?? profile;
+      const profile = (await d.post(list, { name: "Revisión", icon: "🔎", description: "Looks at diffs" })).json;
       const at = `${list}/${profile.id}`;
       let revision = profile.revision;
       const change = async (method, path, body, step) => {
@@ -258,7 +259,6 @@ export default [
       await d.put(`${at}/instructions`, { revision: text?.revision ?? "", text: "Be kind. ñ\n" });
       await d.put(`${at}/instructions`, { revision: "old", text: "x" });
       revision = (await d.get(at, { step: "the profile with everything" })).json?.revision ?? revision;
-      if (typeof revision !== "string") revision = (await d.get(at, { quiet: true })).json.profile.revision;
 
       for (const agent of ["claude", "codex", "grok", "opencode", "none"]) await d.get(`${at}/imports/global?agent=${agent}`);
       const global = (await d.get(`${at}/imports/global?agent=claude`, { quiet: true })).json;
@@ -287,12 +287,11 @@ export default [
       await upload(d, `${list}/import?name=x.zip`, "nothing", "import what is no export");
       const twin = (await d.post(`${at}/duplicate`, { name: "Gemela" })).json;
       await d.post(`${at}/duplicate`, {});
-      const twinProfile = twin?.profile ?? twin;
       const items = (await d.get(at, { quiet: true })).json;
       const copyProfile = copy?.profile ?? copy;
-      await d.post(`${list}/${copyProfile?.id}/copy-from`, { revision: copyProfile?.revision, fromProfileId: profile.id, itemIds: (items.items ?? items.profile?.items ?? []).slice(0, 2).map((item) => item.id), onConflict: "skip" }, { step: "copy items between profiles" });
+      await d.post(`${list}/${copyProfile?.id}/copy-from`, { revision: copyProfile?.revision, fromProfileId: profile.id, itemIds: (items.items ?? []).slice(0, 2).map((item) => item.id), onConflict: "skip" }, { step: "copy items between profiles" });
       await d.post(`${list}/${copyProfile?.id}/copy-from`, {}, { step: "copy nothing" });
-      await until("every profile is prepared", async () => !(await d.get(list, { quiet: true })).json.profiles.some((item) => item.preparation.some((agent) => agent.state === "preparing")));
+      await prepared(d, "every profile is prepared");
       d.pick = null;
       await d.get(`${at}/prepare-status`);
       await d.get(`${list}/none/prepare-status`);
@@ -301,12 +300,12 @@ export default [
       await d.delete(`${at}/items/${skillId}?revision=${revision}`);
       await d.delete(`${at}/items/${skillId}?revision=old`, { step: "delete an item with an old revision" });
       await d.delete(at, { step: "delete without a revision" });
-      await d.delete(`${list}/${twinProfile?.id}?revision=${twinProfile?.revision}`);
-      await d.delete(`${list}/${twinProfile?.id}?revision=${twinProfile?.revision}`, { step: "delete a profile again" });
+      await d.delete(`${list}/${twin?.id}?revision=${twin?.revision}`);
+      await d.delete(`${list}/${twin?.id}?revision=${twin?.revision}`, { step: "delete a profile again" });
       await d.restart();
       d.pick = settled;
       await d.get(at, { step: "the profile after a restart" });
-      await until("the profiles are prepared again", async () => !(await d.get(list, { quiet: true })).json.profiles.some((item) => item.preparation.some((agent) => agent.state === "preparing")));
+      await prepared(d, "the profiles are prepared again");
       await d.stop();
       d.recordAppdir();
       d.recordLogs();
