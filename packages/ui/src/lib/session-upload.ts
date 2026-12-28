@@ -13,7 +13,7 @@ export { MAX_UPLOAD_BYTES };
  */
 export type UploadStatus =
   | { kind: "uploading"; text: string; progress: UploadProgress }
-  | { kind: "skipped"; text: string } // some files were over the size cap
+  | { kind: "skipped"; text: string } // done, but some files were over the size cap
   | { kind: "error"; text: string }; // an upload threw
 
 /** Insert paths using bracketed paste, without submitting the terminal prompt. */
@@ -28,8 +28,9 @@ export function injectionForPaths(paths: string[]): string {
  * handler (`TerminalView`) and the mobile attach button (`MobileKeyBar`); each
  * passes an `onStatus` sink and renders feedback (and dismiss timing) its own way.
  *
- * - Skips empty (0-byte) and oversized (> MAX_UPLOAD_BYTES) files; an oversized
- *   batch reports a `skipped` status but the remaining files still upload.
+ * - Skips empty (0-byte) and oversized (> MAX_UPLOAD_BYTES) files. The remaining
+ *   files still upload; the `skipped` status follows them, since a sink shows
+ *   only the latest status.
  * - Uploads sequentially to preserve the picked/dropped order so the injected
  *   paths line up with the files.
  */
@@ -45,11 +46,11 @@ export async function uploadFilesToSession(
   }
   const oversized = usable.filter((file) => file.size > MAX_UPLOAD_BYTES);
   const toUpload = usable.filter((file) => file.size <= MAX_UPLOAD_BYTES);
-  if (oversized.length > 0) {
-    const cap = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024));
-    onStatus({ kind: "skipped", text: `Skipped ${oversized.length} file(s) over ${cap} MB` });
-  }
+  const cap = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024));
+  const outcome: UploadStatus | null =
+    oversized.length > 0 ? { kind: "skipped", text: `Skipped ${oversized.length} file(s) over ${cap} MB` } : null;
   if (toUpload.length === 0) {
+    onStatus(outcome);
     return;
   }
 
@@ -76,7 +77,7 @@ export async function uploadFilesToSession(
     }
     // Inject every path in a single input write (no Enter — see helper).
     await api.sendSessionInput(sessionId, injectionForPaths(paths));
-    onStatus(null);
+    onStatus(outcome);
   } catch {
     onStatus({ kind: "error", text: "Upload failed" });
   }
