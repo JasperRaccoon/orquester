@@ -278,7 +278,7 @@ export const SimilarEntries: React.FC<{
   onOpen: (id: string) => void;
   onFindSimilar?: ((entryId: string) => void) | undefined;
 }> = ({ detail, onOpen, onFindSimilar }) => {
-  const { items } = similarSection(detail);
+  const items = similarSection(detail);
   if (items.length === 0 && !onFindSimilar) return null;
   return (
     <section aria-label="Similar entries">

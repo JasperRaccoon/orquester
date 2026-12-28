@@ -68,32 +68,26 @@ export function reasonTitle(reason: KnowledgeRelatedReason): string | undefined 
   return undefined;
 }
 
-interface SimilarSection {
-  items: KnowledgeSimilarEntry[];
-}
-
 /**
  * What the "Similar" section lists: the daemon's `similar` in the daemon's order (its hybrid ranking
  * of meaning, shared concepts and more, which the UI cannot rebuild: each entry once, never the entry
  * itself, reasons meaning first, at most {@link SIMILAR_MAX}); from a daemon without it, the
  * concept-related entries, as they came (that daemon's own order).
  */
-export function similarSection(detail: Pick<KnowledgeEntryDetail, "entry" | "related" | "similar">): SimilarSection {
+export function similarSection(detail: Pick<KnowledgeEntryDetail, "entry" | "related" | "similar">): KnowledgeSimilarEntry[] {
   const self = detail.entry.id;
   const seen = new Set<string>([self]);
   const once = (id: string) => !seen.has(id) && (seen.add(id), true);
   if (detail.similar === undefined) {
-    const items = detail.related
+    return detail.related
       .filter((entry) => once(entry.id))
       .slice(0, SIMILAR_MAX)
       .map((entry): KnowledgeSimilarEntry => ({ entry, similarity: null, reasons: [{ kind: "concepts", concepts: [], shared: 0 }] }));
-    return { items };
   }
-  const items = detail.similar
+  return detail.similar
     .filter((item) => once(item.entry.id))
     .slice(0, SIMILAR_MAX)
     .map((item) => ({ ...item, reasons: [...item.reasons].sort((a, b) => REASON_ORDER[a.kind] - REASON_ORDER[b.kind]) }));
-  return { items };
 }
 
 /** The distinctive concepts of a "concepts" reason (few entries have them): none for another reason or an older daemon. */
@@ -207,20 +201,16 @@ export interface KnowledgeMergePlan {
   remove: MergeSide;
   /** True when the entry open in the panel is the one deleted. */
   removesOpen: boolean;
-  /**
-   * The kept entry's collections after the merge (its own, then the deleted one's it lacks), or
-   * null when it already has every one (nothing to update).
-   */
-  collections: string[] | null;
+  /** True when the deleted entry has a collection the kept one lacks. */
+  movesCollections: boolean;
 }
 
-/** Which of `open` and `other` is kept and which deleted, and the kept one's collections. */
+/** Which of `open` and `other` is kept and which deleted, and whether collections move. */
 export function knowledgeMergePlan(open: MergeSide, other: MergeSide): KnowledgeMergePlan {
   const openIsOlder = knowledgeMergeKeep([open, other]) === open;
   const keep = openIsOlder ? open : other;
   const remove = openIsOlder ? other : open;
-  const added = remove.collections.filter((id, i, all) => !keep.collections.includes(id) && all.indexOf(id) === i);
-  return { keep, remove, removesOpen: !openIsOlder, collections: added.length > 0 ? [...keep.collections, ...added] : null };
+  return { keep, remove, removesOpen: !openIsOlder, movesCollections: remove.collections.some((id) => !keep.collections.includes(id)) };
 }
 
 /** The confirmation's text: which entry stays, which collections move, which is deleted. */
@@ -231,7 +221,7 @@ export function mergeConfirmMessage(plan: KnowledgeMergePlan): string {
   const removedSaved = formatKnowledgeDate(plan.remove.savedAt);
   const older = keptSaved ? ` (saved ${keptSaved})` : "";
   const newer = removedSaved ? ` (saved ${removedSaved})` : "";
-  const moves = plan.collections ? "adds its collections to the one kept" : "the one kept already has all its collections";
+  const moves = plan.movesCollections ? "adds its collections to the one kept" : "the one kept already has all its collections";
   return plan.removesOpen
     ? `Keeps the older entry, ${kept}${older}, and deletes this one${newer}: ${moves}.`
     : `Keeps this entry, the older one${older}, and deletes ${removed}${newer}: ${moves}.`;
