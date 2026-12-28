@@ -8,13 +8,12 @@
  *
  * This lives in orchestration, not in an adapter: a thread's session restarts,
  * carrying its resume cursor, when any of runtime mode, cwd, account, autocompact
- * limit or (Claude only) the whole model-selection object changed. A model change on an adapter
- * declaring `sessionModelSwitch: "in-session"` is applied live, and plan mode
- * is a per-turn field that never restarts anything.
+ * limit or (Claude only) the whole model-selection object changed. On the other adapters a model
+ * change is applied live, whatever `sessionModelSwitch` they declare, and plan
+ * mode is a per-turn field that never restarts anything.
  */
 
 import type {
-  AdapterCapabilities,
   AgentAdapterId,
   ModelSelection,
   ProviderSession,
@@ -94,12 +93,6 @@ interface RestartDecision {
   restart: boolean;
   /** Every trigger that fired, for the log and for the tests. */
   reasons: string[];
-  /**
-   * False when the model itself changed on an adapter that cannot switch in
-   * session — the cursor is dropped so the provider starts a clean thread.
-   * *T3: `ProviderCommandReactor.ts:781-784`.*
-   */
-  carryResumeCursor: boolean;
 }
 
 /** Deep structural equality over a `ModelSelection`, option order included. */
@@ -129,9 +122,8 @@ export function modelSelectionEquals(
 export function decideSessionRestart(input: {
   desired: DesiredSessionShape;
   bound: BoundSessionShape;
-  capabilities: AdapterCapabilities;
 }): RestartDecision {
-  const { desired, bound, capabilities } = input;
+  const { desired, bound } = input;
   const reasons: string[] = [];
 
   if (desired.adapter !== bound.adapter) reasons.push("adapter");
@@ -141,21 +133,16 @@ export function decideSessionRestart(input: {
   if (desired.profileKey !== bound.profileKey) reasons.push("profile");
   if (desired.autoCompactKey !== bound.autoCompactKey) reasons.push("autoCompact");
 
-  const modelChanged = desired.modelSelection.model !== bound.modelSelection.model;
-  const modelRestart = modelChanged && capabilities.sessionModelSwitch === "unsupported";
-  if (modelRestart) reasons.push("model");
-
   // Claude only, and compared by deep equality on the WHOLE selection object —
   // thinking level and fast mode are launch configuration there.
   const selectionRestart =
     desired.adapter === "claude" &&
     !modelSelectionEquals(desired.modelSelection, bound.modelSelection);
-  if (selectionRestart && !modelRestart) reasons.push("modelSelection");
+  if (selectionRestart) reasons.push("modelSelection");
 
   return {
     restart: reasons.length > 0,
-    reasons,
-    carryResumeCursor: !modelRestart
+    reasons
   };
 }
 

@@ -129,7 +129,6 @@ export async function orchestratedCodex(
     snapshots: noSnapshots(),
     adapters: new Map<AgentAdapterId, AgentAdapter>([["codex", tracked.adapter]]),
     logger: createRecordingLogger(),
-    hostInstanceId: "host-test",
     adapterForRefId: (refId) => (refId === "codex" ? "codex" : null),
     resolveHome: async ({ home, accountId }) => ({
       kind: home,

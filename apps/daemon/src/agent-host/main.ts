@@ -356,6 +356,7 @@ export async function startAgentHost(
   const boxes: AgentHostBoxes = createAgentHostBoxes({
     appdir,
     connector: options.boxConnector ?? null,
+    otherHostServes: boot.foreignThreadIds.length > 0,
     tokens: createDaemonBoxTokenSource({ socketPath: () => daemonSocketPath, token }),
     sync: createDaemonBoxSyncClient({ socketPath: () => daemonSocketPath, token }),
     logger
@@ -661,7 +662,6 @@ export async function startAgentHost(
     snapshots,
     adapters,
     logger,
-    hostInstanceId,
     adapterForRefId: (refId) => refIds.get(refId)?.adapter ?? null,
     resolveHome: async ({ adapter, accountId, home, threadId }): Promise<AccountHome> => {
       // The daemon resolved the absolute home when it created the thread and

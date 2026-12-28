@@ -185,7 +185,6 @@ export function createTestHost<S extends HostThreadStore = FakeThreadStore>(
     snapshots,
     adapters,
     logger,
-    hostInstanceId: "host-test",
     adapterForRefId: (refId) =>
       adapters.has(refId as AgentAdapterId) ? (refId as AgentAdapterId) : null,
     // Mirrors `main.ts`: the daemon's resolved `homePath` is the authority.

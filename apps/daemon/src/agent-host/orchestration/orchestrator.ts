@@ -172,7 +172,6 @@ import type {
   AppendResult,
   CaptureResult,
   CheckpointService,
-  ForeignThreadRead,
   Ingestion,
   LivenessRegistry,
   ProviderSnapshotRegistry,
@@ -186,6 +185,7 @@ import type { IndexedItemPosition, IndexedTurn, ThreadIndex } from "../index/ind
 import type { AgentHostThreadSummary, AgentHostThreadUsageLimits } from "../server/extra-routes.ts";
 import { referencedTurnId } from "../index/turn-reference.ts";
 import { slimActivityEvent } from "../ingestion/coalesce.ts";
+import type { AgentThreadStore } from "../store/index.ts";
 import { bindingResumeCursor } from "../store/binding.ts";
 import { joinToolOutput, toolOutputWindow } from "../store/tool-output.ts";
 import { projectSnapshotActivities } from "../ingestion/index.ts";
@@ -269,6 +269,7 @@ import {
   type IdGen,
   type SerialQueue
 } from "./runtime-seams.ts";
+import type { ManagedProviderSnapshotRegistry } from "./provider-snapshots.ts";
 import {
   autoCompactKeyOf,
   decideSessionRestart,
@@ -335,45 +336,26 @@ import { createRetirement, RETIRE_RELEASE_BACKSTOP_MS, type RetireLiveWork } fro
 // ---------------------------------------------------------------------------
 
 /** The snapshot registry, plus the change flag `agent.providers.changed` needs. */
-type HostProviderSnapshotRegistry = ProviderSnapshotRegistry & {
-  /** An `auth.status {error}` from a turn must reach the snapshot. */
-  applyAuthStatus?(adapterId: AgentAdapterId, event: RuntimeEvent): void;
-  /** Monotonic; lets the daemon notice a host-triggered change. */
-  changeCount?(): number;
-  refreshDetailed?(
-    adapterId: AgentAdapterId,
-    input?: { cwd?: string }
-  ): Promise<{ snapshot: ProviderSnapshot; changed: boolean }>;
-};
+type HostProviderSnapshotRegistry = ProviderSnapshotRegistry &
+  Partial<Pick<ManagedProviderSnapshotRegistry, "applyAuthStatus" | "changeCount" | "refreshDetailed">>;
 
 /**
- * The store plus the four optional members the store's implementation adds
- * beyond the `ThreadStore` seam: the parse message for a thread that could not
- * be read, the item read that serves a `GET …/items/:id` for a row the fold's
- * retention window already dropped, and the join of a tool call's streamed
- * output that serves `GET …/items/:id/output` — whole, or one window of it.
- * Without the last three the orchestrator reads `readAll` itself.
+ * The store plus members of `AgentThreadStore` a test's store may lack. Without `readItem`,
+ * `readToolOutput` or `readToolOutputWindow` the orchestrator reads `readAll` itself; without
+ * `readThreadReadOnly` a read of another host's thread is refused.
  */
-export type HostThreadStore = ThreadStore & {
-  threadError?(threadId: string): string | null;
-  readItem?(threadId: string, itemId: string): Promise<ThreadItem | null>;
-  /** One `readLog` joining a call's `tool.output` chunks (`store/tool-output.ts`). */
-  readToolOutput?(threadId: string, itemId: string): Promise<ThreadItemOutputResponse | null>;
-  /** One window of that join, from the store's incremental cache (`store/tool-output-cache.ts`). */
-  readToolOutputWindow?(
-    threadId: string,
-    itemId: string,
-    window: ThreadItemOutputWindowQuery
-  ): Promise<ThreadItemOutputWindowResponse | null>;
-  /**
-   * Host updates: another host's thread off disk without a write or a
-   * cache of it (`store/index.ts`); null when it does not exist. Absent: such a read is refused.
-   */
-  readThreadReadOnly?(threadId: string): Promise<ForeignThreadRead | null>;
-  /** Host updates: the receipts another host wrote, taken in (`store/index.ts`). */
-  refreshReceipts?(): Promise<void>;
-};
-
+export type HostThreadStore = ThreadStore &
+  Partial<
+    Pick<
+      AgentThreadStore,
+      | "threadError"
+      | "readItem"
+      | "readToolOutput"
+      | "readToolOutputWindow"
+      | "readThreadReadOnly"
+      | "refreshReceipts"
+    >
+  >;
 
 /** How one thread read is projected (`readThread`). */
 export interface ThreadReadOptions {
@@ -392,7 +374,6 @@ export interface OrchestratorOptions {
   /** Acquired before the command gate opens — never lazily imported. */
   adapters: ReadonlyMap<AgentAdapterId, AgentAdapter>;
   logger: AdapterLogger;
-  hostInstanceId: string;
   /** Registry id (`claude`, `codex`, …) → adapter id, from the catalog. */
   adapterForRefId(refId: string): AgentAdapterId | null;
   /** Absolute home dir for a thread's account. Host-side only. */
@@ -839,8 +820,6 @@ export interface Orchestrator {
   readonly ready: Promise<void>;
   openGate(): void;
   failGate(error: unknown): void;
-  /** Queue until the gate opens, then run in arrival order. */
-  whenReady<T>(task: () => Promise<T>): Promise<T>;
 
   createThread(request: CreateHostThreadRequest): Promise<ThreadHead>;
   /** Thread lineage: `POST /threads/:parentId/fork`. */
@@ -1089,8 +1068,6 @@ export interface Orchestrator {
    * provider snapshot. The adapter is resolved from the thread's head.
    */
   onAccountEvent(event: RuntimeEvent): void;
-  /** The adapter serving a thread, or null when it is not loaded. */
-  adapterForThread(threadId: string): AgentAdapterId | null;
   /**
    * The launcher env for a loaded thread. `main.ts` reads it when it
    * builds a provider child's environment.
@@ -1238,15 +1215,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // `deleteThread` evicts the in-flight entry as its last act, so an
         // entry that is no longer ours means the thread was deleted while this
         // read was in flight. Caching it now would resurrect a runtime whose
-        // store directory is gone — the class of bug to avoid. The caller still
-        // gets its object; it is simply not published.
-        //
-        // Defensive, deliberately: `deleteThread` holds the runtime in
-        // `runtimes` across all of its awaits, so today every concurrent
-        // `loadRuntime` hits the cache and no load is actually in flight at the
-        // eviction — which is also why this has no test that could fail without
-        // it. It costs one comparison and closes the class if that ordering
-        // ever changes.
+        // store directory is gone. The caller still gets its object; it is
+        // simply not published.
         if (loadingRuntimes.get(threadId) !== load) {
           return runtime;
         }
@@ -1762,11 +1732,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * process died before the host could see it end gives one
    * ({@link crashSettleAt}).
    *
-   * `force` appends the session even when it is unchanged: the one caller is
-   * a settle whose whole point is the turn it ends, not a new session state
-   * — a stale `pending` turn behind a session that already reads `stopped`
-   * (`settleStalePendingTurns`); any session-set that leaves `running`
-   * settles every unsettled turn (`sessionSetTurns` in `fold.ts`).
+   * `force` appends the session even when it is unchanged: for a boot settle
+   * whose whole point is the turn or the orphaned session it ends
+   * (`settleStalePendingTurns`, `deliverPendingWake`). Any session-set that
+   * leaves `running` settles every unsettled turn (`sessionSetTurns` in
+   * `fold.ts`).
    */
   const persistSession = async (
     runtime: ThreadRuntime,
@@ -1822,11 +1792,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    * The thread's goal is HELD for a deploy — paused by this host
    * between two of its turns, or by the host before it with the resume still
    * owed ({@link ThreadRuntime.goalHeldForHandover}) — on an adapter whose
-   * provider continues goals by itself. The fold reads `paused` once the
-   * provider has answered the pause, or still `active` while that update is
-   * on its way. Any other status means the goal ended, blocked or hit a limit
-   * during its final turn: nothing will set it going again, so it holds
-   * nothing up.
+   * provider continues goals by itself, and it may still go on
+   * ({@link heldGoalMayGoOn}).
    */
   const goalHeld = (runtime: ThreadRuntime, adapter: AgentAdapter | undefined): boolean => {
     if (runtime.goalHeldForHandover !== true) return false;
@@ -2074,11 +2041,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
     const bound = runtime.bound;
     if (bound && adapter.hasSession(runtime.id) && bound.session.status !== "stopped") {
-      const decision = decideSessionRestart({
-        desired,
-        bound,
-        capabilities: adapter.capabilities
-      });
+      const decision = decideSessionRestart({ desired, bound });
       // A session-tool list the session cannot take in-session, carrying the
       // cursor.
       if (!decision.restart && options.sessionToolsStale?.(runtime.id) === true) {
@@ -2115,9 +2078,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       } catch (error) {
         logger.warn("agent-host: failed to stop session before restart", error);
       }
-      const cursor = decision.carryResumeCursor
-        ? (bound.session.resumeCursor ?? persistedResumeCursor(runtime, head))
-        : undefined;
+      const cursor = bound.session.resumeCursor ?? persistedResumeCursor(runtime, head);
       return startSession(runtime, head, desired, cursor, pendingTurnStart, {
         // The goal may live in the OLD account's home (Codex's
         // `goals_1.sqlite`), which the new session cannot see.
@@ -2357,7 +2318,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     pendingTurnStart: boolean,
     recovery: SessionRecovery
   ): Promise<ProviderSession> => {
-    adapterFor(head.adapter);
     // An out-of-range CLI is refused with the required version in the
     // message rather than started and allowed to fail on the first frame.
     // boxes: a box thread's CLI is the box's, gated by the adapter against the box's own version.
@@ -2867,17 +2827,32 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             turnId
           });
           // Settled as failed: the fold settles a turn from the session status.
-          await persistSession(runtime, {
-            ...currentSession(runtime),
-            status: "error",
-            activeTurnId: null,
-            lastError: message
-          });
+          await persistSessionError(runtime, message);
         });
       }
     });
     runtime.watchdog = watchdog;
     return watchdog;
+  };
+
+  /** The session's error state, with no turn running. */
+  const persistSessionError = (runtime: ThreadRuntime, lastError: string): Promise<void> =>
+    persistSession(runtime, { ...currentSession(runtime), status: "error", activeTurnId: null, lastError });
+
+  /** The provider refused the session or the turn: one row, and the pending turn settled as failed. */
+  const turnStartFailed = async (
+    runtime: ThreadRuntime,
+    messageId: string,
+    error: unknown
+  ): Promise<void> => {
+    const detail = describeFailure(error);
+    await appendActivity(runtime, {
+      kind: "provider.turn.start.failed",
+      summary: "Provider turn start failed",
+      detail,
+      requestId: messageId
+    });
+    await persistSessionError(runtime, detail);
   };
 
   const runEffect = (runtime: ThreadRuntime, task: () => Promise<void>): Promise<void> =>
@@ -3030,19 +3005,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     try {
       await ensureSession(runtime, { pendingTurnStart: true });
     } catch (error) {
-      const detail = describeFailure(error);
-      await appendActivity(runtime, {
-        kind: "provider.turn.start.failed",
-        summary: "Provider turn start failed",
-        detail,
-        requestId: turn.messageId
-      });
-      await persistSession(runtime, {
-        ...currentSession(runtime),
-        status: "error",
-        activeTurnId: null,
-        lastError: detail
-      });
+      await turnStartFailed(runtime, turn.messageId, error);
       return;
     }
 
@@ -3088,32 +3051,16 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         ...currentSession(runtime),
         status: "running",
         activeTurnId: result.turnId,
-        ...(result.resumeCursor !== undefined
-          ? { resumeCursor: result.resumeCursor }
-          : currentSession(runtime).resumeCursor !== undefined
-            ? { resumeCursor: currentSession(runtime).resumeCursor }
-            : {})
+        ...(result.resumeCursor !== undefined ? { resumeCursor: result.resumeCursor } : {})
       });
       watchdogFor(runtime);
     } catch (error) {
-      const detail = describeFailure(error);
-      await appendActivity(runtime, {
-        kind: "provider.turn.start.failed",
-        summary: "Provider turn start failed",
-        detail,
-        requestId: turn.messageId
-      });
       // `ensureSession` persisted `starting` for the pending turn start. The
       // provider produced no frames, so nothing else will ever settle it: left
       // alone the tab spins on "starting" forever, `/compact` is refused by its
       // `status === "starting"` guard and the error-state recovery carve-out
       // (`/session/stop`, `/revert`) does not apply either.
-      await persistSession(runtime, {
-        ...currentSession(runtime),
-        status: "error",
-        activeTurnId: null,
-        lastError: detail
-      });
+      await turnStartFailed(runtime, turn.messageId, error);
     }
   };
 
@@ -3466,25 +3413,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * The prose a message-mode answer becomes.
-   *
-   * **Every question is echoed before its answer**, joined by blank lines, and
-   * each question's attachments follow as `Attached file: <name> (<path>)`
-   * lines — T3 `decider.ts:1642-1660`. The echo is not decoration: the provider
-   * parked no request, so the agent receives this as an ordinary user turn and
-   * has nothing but the text to tell it which question was answered. The old
-   * shape dropped the question whenever there was exactly one, which reads as
-   * a bare "yes" arriving from nowhere in a transcript the agent resumes
-   * later. A multi-select answer is joined with commas.
-   *
-   * The line names the absolute host path (`pathById`), where T3's printed the
-   * id, which means nothing to an agent: the steer carries the same refs, and
-   * the adapters' `Attached files:` block then finds every path already
-   * named and appends nothing — so the echo says both which question a file
-   * belongs to and where it is. An image gets the same line: Claude, Codex and
-   * OpenCode ingest it natively as well; Grok ingests nothing and reads the
-   * path. `decide` refuses an answer whose file no longer resolves before this
-   * runs, so every line names a real path.
+   * The prose a message-mode answer becomes. **Every question is echoed before
+   * its answer**, joined by blank lines: the provider parked no request, so the
+   * text is all that tells the agent which question was answered. A
+   * multi-select answer is joined with commas. Each question's attachments
+   * follow as `Attached file: <name> (<path>)` lines with the absolute host
+   * path, so the adapters' own `Attached files:` block adds nothing. `decide`
+   * has already refused unresolved files, so every line names a real path.
    */
   const answerMessageText = (
     questions: readonly { id: string; question: string }[],
@@ -3987,8 +3922,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // A new message is let through too, unless the log itself is unreadable:
     // its send path restarts the errored session from the persisted cursor
     // (`ensureSession`), which is what "Send a new message to continue" — the
-    // notice a restart that could not continue a turn writes — promises. Before,
-    // the user had to stop a session that was already dead, or close the tab.
+    // notice a restart that could not continue a turn writes — promises.
     if (
       (session.status === "error" || runtime.parseError !== null) &&
       !COMMANDS_ALLOWED_IN_ERROR_STATE.has(name) &&
@@ -4142,13 +4076,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           );
         }
 
-        // The upload cap keyed on the mime the CLIENT declared at upload time,
-        // and the command bounds key on the size it declares here — so a
-        // 40 MiB file uploaded as `application/octet-stream` could be sent as a
-        // 1 KB "image". The rule is that the bounds hold against the file
-        // the host STAT'd: `sendTurnEffect` re-checks it on EVERY path that
-        // sends, including a turn queued behind a compaction and a message-mode
-        // answer, which a check here would miss.
+        // The declared mime and size are the client's word, so `sendTurnEffect`
+        // checks the bounds against the file the host STAT'd, on every path that
+        // sends: also a turn queued behind a compaction and a message-mode answer.
         const queuedTurn: QueuedTurn = {
           messageId,
           input,
@@ -4303,20 +4233,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           },
           { commandId, metadata: { requestId } }
         );
-        // The second question path (Codex `delivery: "async"`, T3
-        // `decider.ts:1629-1702`): the provider parked NO request, so there is
-        // nothing to reply to over RPC — the answer IS an ordinary message,
-        // steered into the running turn (or starting one), and the card
-        // closes with the same deterministic activity a dismissal writes.
-        //
-        // **Resolution and message are ONE command sequence.** T3 commits them
-        // with a single `decideCommandSequence([activity.append,
-        // turn.start])`, and the reason is an invariant rather than a tidiness
-        // preference: the card must not be able to close without the message
-        // being committed, nor the message be committed while the card stays
-        // open. Here that is one `events` array on one decision — every event
-        // below reaches `append` together or not at all — with the steer as the
-        // decision's ONLY effect.
+        // The second question path (Codex `delivery: "async"`): the provider parked
+        // no request, so the answer is an ordinary message, steered into the running
+        // turn or starting one. The resolved row and the message go in one `events`
+        // array: the card must never close without the message, nor the message
+        // commit while the card stays open.
         if (question?.responseMode === "message") {
           const text = answerMessageText(
             question.questions,
@@ -4912,14 +4833,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       })());
     });
 
-  /**
-   * The Agent Profile a create, fork or identity request names: `undefined`
-   * when it names none (create: Global; fork: the parent's; identity: the
-   * thread's own), `null` for an explicit Global (fork and identity only), else
-   * the profile. `profileId` is a mirror of `profile.profileId` and may only
-   * agree with it: a `profileId` alone — or a profile that does not read —
-   * would otherwise launch the thread as Global, so it is refused.
-   */
   /** `ForkHostThreadRequest.profileFallback`, field-wise; undefined when it does not read. */
   const parseProfileFallback = (raw: unknown): { previousProfileId: string; notice: string } | undefined => {
     if (typeof raw !== "object" || raw === null) return undefined;
@@ -4928,6 +4841,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return { previousProfileId: previousProfileId.slice(0, 128), notice: notice.slice(0, 500) };
   };
 
+  /**
+   * The Agent Profile a create, fork or identity request names: `undefined`
+   * when it names none (create: Global; fork: the parent's; identity: the
+   * thread's own), `null` for an explicit Global (fork and identity only), else
+   * the profile. `profileId` is a mirror of `profile.profileId` and may only
+   * agree with it: a `profileId` alone — or a profile that does not read —
+   * would otherwise launch the thread as Global, so it is refused.
+   */
   const requestedProfile = (
     request: { profile?: unknown; profileId?: unknown },
     opts: { allowGlobal: boolean }
@@ -5045,12 +4966,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       });
     }
     if (resumeCursor !== undefined) {
-      // Open the session NOW rather than on the first turn. History
-      // can only be read through a live provider session, so a lazy start
-      // left a resumed tab blank until the user typed — and then replayed the
-      // old conversation UNDER the new prompt, because the `/turn` had
-      // already committed its message. Queued on `effects`, so it neither
-      // delays this response nor races a later turn's session start.
+      // Open the session now, not on the first turn: history is read through a
+      // live provider session, so until one starts a resumed tab stays blank, and
+      // history read by the first turn's would land under the user's new prompt.
+      // Queued on `effects`, so it neither delays this response nor races a later
+      // turn's session start.
       //
       // The tab's loading screen starts now, before this answers, so the
       // client's first stream already shows it rather than an empty thread.
@@ -6971,6 +6891,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return best?.launch ?? null;
   };
 
+  /** The adapter serving a thread, or null when it is not loaded. */
   const adapterForThread = (threadId: string): AgentAdapterId | null => {
     const runtime = runtimes.get(threadId);
     const head = runtime ? headOf(runtime) : null;
@@ -9729,7 +9650,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     ready: gate.promise,
     openGate,
     failGate,
-    whenReady,
     createThread,
     forkThread,
     updateThread,
@@ -9758,7 +9678,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     profileLeases,
     placeholderCheckpoint,
     onAccountEvent,
-    adapterForThread,
     providers: () => snapshots.all(),
     providersChangeCount: () => snapshots.changeCount?.() ?? 0,
     refreshProvider: async (adapterId, input) => {

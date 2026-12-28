@@ -56,8 +56,6 @@ export interface RetireSeams {
   release(threadId: string): Promise<boolean>;
   /** Told once a thread left the owned set: its open streams end (clients re-read elsewhere). */
   onReleased?(threadId: string): void;
-  /** The host stopped retiring: what a retirement held for the next host is let go of here. */
-  onUnretired?(): void;
 }
 
 export interface Retirement {
@@ -157,7 +155,6 @@ export function createRetirement(seams: RetireSeams): Retirement {
       if (!ownership.retiring) return;
       ownership.unretire();
       logger.info("agent-host: no longer retiring; every thread is served here again");
-      seams.onUnretired?.();
     },
     poke,
     async drain() {
