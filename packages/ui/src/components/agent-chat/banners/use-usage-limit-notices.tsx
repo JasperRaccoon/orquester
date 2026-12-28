@@ -89,8 +89,7 @@ export function useUsageLimitNotices(input: {
         title: <span title={model.tooltip}>{model.title}</span>,
         description: (
           <span className="ac-tabular" aria-live="polite">
-            {/* The model joins it to the title with a dot; here it stands on its own. */}
-            {model.detail.replace(/^· /, "")}
+            {model.detail}
           </span>
         ),
         body: (

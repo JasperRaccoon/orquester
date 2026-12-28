@@ -11,20 +11,12 @@
  * Mirror of `apps/daemon/src/fs-path-query.ts` (the decoder).
  */
 
+import { base64Url } from "./base64-url";
+
 /** Query parameter name carrying the base64url-encoded path. */
 const FS_PATH_PARAM = "p";
 
-/** base64url (RFC 4648 §5, unpadded) of the path's UTF-8 bytes. */
-function encodeFsPathParam(path: string): string {
-  const bytes = new TextEncoder().encode(path);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 /** The query object every fs GET call spreads: `{ p: <encoded path> }`. */
 export function fsPathQuery(path: string): { [FS_PATH_PARAM]: string } {
-  return { [FS_PATH_PARAM]: encodeFsPathParam(path) };
+  return { [FS_PATH_PARAM]: base64Url(path) };
 }

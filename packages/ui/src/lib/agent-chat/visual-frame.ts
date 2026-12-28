@@ -13,6 +13,8 @@ import {
   type HtmlRenderShortcut
 } from "@orquester/api/agent-chat";
 
+import { base64Url } from "../base64-url";
+
 /** What the frame needs to know about the connection a page is fetched over. */
 export interface VisualFrameHost {
   /** The transporter's kind: `http` (web, desktop remote) or `unix` (desktop local). */
@@ -26,13 +28,6 @@ export interface VisualFrameHost {
    * Caddy would refuse a `file://` parent.
    */
   desktopScheme?: string;
-}
-
-function base64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 /**

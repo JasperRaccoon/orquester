@@ -26,10 +26,6 @@ function formatLimitCountdown(ms: number): string {
   return `${mins}m`;
 }
 
-function dayKey(date: Date): string {
-  return date.toLocaleDateString("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
-}
-
 /**
  * The wall clock a limit resets (or the chat resumes) at: "3:40 PM" today, "Tue 3:40 PM" within
  * the week, "Oct 28, 3:40 PM" further out. "" for an unreadable stamp.
@@ -41,7 +37,7 @@ function formatLimitClock(iso: string, now: number): string {
   const time = date
     .toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     .replace(/[\u202f\u00a0]/g, " ");
-  if (dayKey(date) === dayKey(new Date(now))) return time;
+  if (date.toDateString() === new Date(now).toDateString()) return time;
   const ahead = date.getTime() - now;
   if (ahead > 0 && ahead < 6 * 24 * 60 * 60_000) {
     return `${date.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
@@ -95,7 +91,7 @@ function usageLimitStatusText(state: ChatUsageLimitState, now: number): string {
 export interface UsageLimitBannerModel {
   /** "Usage limit reached on <account>", or "Model at capacity" (an overload). */
   title: string;
-  /** "· Resumes automatically at 3:40 PM (in 1h 12m)", "· Resets at …", "· Reset time unknown". */
+  /** "Resumes automatically at 3:40 PM (in 1h 12m)", "Resets at …", "Reset time unknown". */
   detail: string;
   /** The provider's own message, for the banner's tooltip. */
   tooltip: string;
@@ -131,7 +127,7 @@ export function usageLimitBannerModel(input: {
     (input.accounts ?? []).some((account) => account.agent === input.refId && account.id !== current && !account.needsReauth);
   return {
     title: overloaded ? "Model at capacity" : `Usage limit reached on ${limitAccountLabel(state.accountId, input.accounts)}`,
-    detail: `· ${usageLimitStatusText(state, input.now)}`,
+    detail: usageLimitStatusText(state, input.now),
     tooltip: state.message ?? (overloaded ? "The provider had no capacity for the model." : "The agent's account ran out of quota."),
     toggle,
     busy,
