@@ -34,7 +34,6 @@ import { Button } from "../../../ui/button";
 import type { EditorVariant } from "./layout.logic";
 
 interface EditorFrameProps {
-  open: boolean;
   variant: EditorVariant;
   /** The dialog's accessible name. */
   label: string;
@@ -48,12 +47,11 @@ interface EditorFrameProps {
 }
 
 export const EditorFrame: React.FC<EditorFrameProps> = (props) => {
-  if (!props.open || typeof document === "undefined") return null;
+  if (typeof document === "undefined") return null;
   return createPortal(<FrameBody {...props} />, document.body);
 };
 
 const FrameBody: React.FC<EditorFrameProps> = ({
-  open,
   variant,
   label,
   onRequestClose,
@@ -62,8 +60,8 @@ const FrameBody: React.FC<EditorFrameProps> = ({
   onDiscard,
   children
 }) => {
-  // Mounted only while open; holds its layer with that state.
-  useOpenLayer(open);
+  // Mounted only while the editor shows.
+  useOpenLayer(true);
   const phone = variant === "phone";
   const box = useVisualViewportBox(phone);
   const dialogRef = useRef<HTMLDivElement | null>(null);
