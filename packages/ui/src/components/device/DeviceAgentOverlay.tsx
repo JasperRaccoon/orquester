@@ -15,7 +15,8 @@ import { CircleDot, TextCursorInput } from "lucide-react";
 import type { DeviceActionEntry, DeviceScreen } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
-import { newOverlayEntries, OVERLAY_MARK_MS, overlayMarkOf, type NormalizedPoint, type OverlayMark, type ScreenOrientation } from "./overlay.logic";
+import { newOverlayEntries, OVERLAY_MARK_MS, overlayMarkOf, type NormalizedPoint, type OverlayMark } from "./overlay.logic";
+import type { DeviceOrientation } from "./stream";
 
 type Project = (x: number, y: number) => { x: number; y: number } | null;
 
@@ -142,7 +143,7 @@ function BubbleMark({ placed, text, icon }: { placed: Placed; text: string; icon
 export function DeviceAgentOverlay(props: {
   entries: readonly DeviceActionEntry[];
   screen: Pick<DeviceScreen, "width" | "height"> | undefined;
-  orientation: ScreenOrientation;
+  orientation: DeviceOrientation;
   project: Project;
   /** Off while nothing is on screen: entries seen then never animate. */
   active: boolean;
