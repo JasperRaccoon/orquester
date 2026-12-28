@@ -22,8 +22,7 @@ export interface PopoverProps {
   /** Horizontal alignment to an element anchor. */
   align?: "start" | "end";
   className?: string;
-  /** The panel's accessible role and name. */
-  role?: "dialog" | "menu" | "listbox";
+  /** The panel's accessible name. */
   ariaLabel?: string;
   /** Leave presses inside these elements alone (the trigger that toggles it). */
   ignoreOutside?: (target: Node) => boolean;
@@ -47,7 +46,6 @@ export const Popover: React.FC<PopoverProps> = ({
   children,
   align = "start",
   className,
-  role = "dialog",
   ariaLabel,
   ignoreOutside
 }) => {
@@ -126,7 +124,7 @@ export const Popover: React.FC<PopoverProps> = ({
       if (panelRef.current?.contains(target)) return;
       if (ignoreOutside?.(target)) return;
       // A menu or listbox opened from inside this panel (a Dropdown) portals elsewhere.
-      if ((target as Element).closest?.('[data-wf-popover-child], [role="menu"], [role="listbox"]')) return;
+      if ((target as Element).closest?.('[role="menu"], [role="listbox"]')) return;
       closeRef.current();
     };
     document.addEventListener("keydown", onKey, true);
@@ -141,7 +139,7 @@ export const Popover: React.FC<PopoverProps> = ({
   return createPortal(
     <div
       ref={panelRef}
-      role={role}
+      role="dialog"
       aria-label={ariaLabel}
       data-keyboard-surface=""
       style={{

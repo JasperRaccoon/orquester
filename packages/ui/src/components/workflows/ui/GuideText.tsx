@@ -60,14 +60,13 @@ export const GuideItems: React.FC<{
 /** Titled groups of facts, each title a small heading over its list. */
 export const GuideSections: React.FC<{
   sections: readonly WorkflowGuideSection[];
-  termLabel?: (term: string) => React.ReactNode;
   className?: string;
-}> = ({ sections, termLabel, className }) => (
+}> = ({ sections, className }) => (
   <div className={cn("space-y-2.5", className)}>
     {sections.map((section) => (
       <section key={section.title} className="space-y-1">
         <h4 className="text-xs font-medium text-neutral-400">{section.title}</h4>
-        <GuideItems items={section.items} termLabel={termLabel} />
+        <GuideItems items={section.items} />
       </section>
     ))}
   </div>

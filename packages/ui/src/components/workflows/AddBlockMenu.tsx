@@ -95,7 +95,7 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
   const highlighted = flat[active];
   let index = -1;
   return (
-    <Popover open={open} anchor={{ point }} onClose={onClose} role="dialog" ariaLabel="Add a block" className="w-[300px] max-w-[calc(100vw-16px)]">
+    <Popover open={open} anchor={{ point }} onClose={onClose} ariaLabel="Add a block" className="w-[300px] max-w-[calc(100vw-16px)]">
       <div className="shrink-0 p-2 pb-1">
         {context ? (
           <div className="truncate px-1 pb-1.5 text-xs text-neutral-400" title={context}>

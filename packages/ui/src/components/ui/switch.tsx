@@ -2,6 +2,8 @@ import React from "react";
 import { cn } from "../../lib/cn";
 
 export interface SwitchProps {
+  /** For a `<label htmlFor>` beside it. */
+  id?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
@@ -18,8 +20,9 @@ export interface SwitchProps {
  * (`coarse:`) an invisible pad around it makes the target 44×40 without
  * moving anything in the row it sits in.
  */
-export const Switch: React.FC<SwitchProps> = ({ checked, onChange, disabled, label, title, busy = false, className }) => (
+export const Switch: React.FC<SwitchProps> = ({ id, checked, onChange, disabled, label, title, busy = false, className }) => (
   <button
+    id={id}
     type="button"
     role="switch"
     aria-checked={checked}
