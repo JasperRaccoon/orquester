@@ -81,9 +81,6 @@ const EMPTY_DISCLOSURES: DisclosureState = {
 const EMPTY_ITEMS: ThreadItem[] = [];
 const EMPTY_PENDING: PendingRequests = { approvals: [], userInputs: [] };
 
-/** the store's empty fold. Re-exported through a local name so the seam is one import. */
-const emptyFold = createEmptyThreadState;
-
 /** A slice for a thread whose stream has not produced anything yet. */
 export function emptySlice(sessionId: string): AgentChatThreadSlice {
   return {
@@ -115,7 +112,7 @@ export function emptySlice(sessionId: string): AgentChatThreadSlice {
 
 export function createReducerState(sessionId: string): AgentChatReducerState {
   return {
-    fold: emptyFold(),
+    fold: createEmptyThreadState(),
     slice: emptySlice(sessionId),
     hostInstanceId: null,
     historyEpoch: 0
@@ -494,17 +491,6 @@ export function needsResync(previousInstanceId: string | null, frame: AgentChatS
 // ---------------------------------------------------------------------------
 // Client-local view mutations
 // ---------------------------------------------------------------------------
-
-/** Set the connection state, preserving identity when it did not move. */
-export function withConnection(
-  state: AgentChatReducerState,
-  connection: AgentChatConnectionState
-): AgentChatReducerState {
-  if (state.slice.connection === connection) {
-    return state;
-  }
-  return { ...state, slice: { ...state.slice, connection } };
-}
 
 /** Patch the client-local view fields of the slice. */
 export function patchSlice(
