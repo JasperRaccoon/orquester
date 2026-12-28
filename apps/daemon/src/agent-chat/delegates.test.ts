@@ -250,7 +250,10 @@ describe("the delegate stop cascade", () => {
     await w.cascade.whenIdle();
     assert.equal(w.interrupts.length, 0);
     const unbound = new DelegateStopCascade({ sessions: { get: () => undefined, list: () => tree() } });
+    let heard = 0;
+    unbound.setListener({ delegatesStopped: async () => void (heard += 1) });
     unbound.commandAccepted("root", "interrupt", { commandId: "x" });
     await unbound.whenIdle();
+    assert.equal(heard, 0);
   });
 });
