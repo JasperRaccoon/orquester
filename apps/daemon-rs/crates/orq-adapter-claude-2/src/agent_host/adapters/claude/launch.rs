@@ -307,10 +307,7 @@ pub fn build_claude_query_options(input: BuildClaudeQueryOptionsInput) -> BuiltC
         thinking: wants_thinking_summaries.then_some(ThinkingConfig::Adaptive { display: Some(ThinkingDisplay::Summarized) }),
         permission_mode,
         allow_dangerously_skip_permissions: (permission_mode == Some(PermissionMode::BypassPermissions)).then_some(true),
-        settings: match profile {
-            Some(profile) => Some(profile.files.settings.clone().into()),
-            None => (!settings.is_empty()).then(|| settings.into()),
-        },
+        settings: Some(profile.map_or_else(|| settings.into(), |profile| profile.files.settings.clone().into())),
         // `resume` (cursor uuid) **or** `session_id` (a fresh v4 uuid), never both: the CLI's behaviour with both is undefined. Enforced
         // here, in the pure module the rows are tested against, rather than only in the caller.
         session_id: input.session_id.filter(|_| input.resume.is_none()),

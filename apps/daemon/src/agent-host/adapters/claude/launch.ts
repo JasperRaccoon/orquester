@@ -13,7 +13,7 @@
  * (`launch.test.ts`) rather than something only a live CLI could show.
  */
 
-import type { CanUseTool, Options as ClaudeQueryOptions } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, EffortLevel, Options as ClaudeQueryOptions } from "@anthropic-ai/claude-agent-sdk";
 import type { ModelSelection, ProviderModel, RuntimeMode } from "@orquester/api/agent-chat";
 
 import { isPlainObject } from "../../../agent-isolation/claude-names.ts";
@@ -124,7 +124,7 @@ interface BuiltClaudeQueryOptions {
    * Typed as the SDK's own union because `setPermissionMode` takes that.
    */
   basePermissionMode: NonNullable<ClaudeQueryOptions["permissionMode"]>;
-  effort: "low" | "medium" | "high" | "xhigh" | "max" | undefined;
+  effort: EffortLevel | undefined;
   model: string | undefined;
   /**
    * A profile chat's launch files, to be written (0600) at `input.profile.files` BEFORE the query
@@ -289,11 +289,7 @@ export function buildClaudeQueryOptions(
       : {}),
     ...(permissionMode !== undefined ? { permissionMode } : {}),
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
-    ...(profile !== undefined
-      ? { settings: profile.files.settings }
-      : Object.keys(settings).length > 0
-        ? { settings }
-        : {}),
+    settings: profile !== undefined ? profile.files.settings : settings,
     // `resume` (cursor uuid) **or** `sessionId` (a fresh v4 uuid), never
     // both — the CLI's behaviour with both is undefined. Enforced here, in the
     // pure module the rows are tested against, rather than only in the caller.

@@ -69,17 +69,26 @@ const MODELS: ProviderModel[] = toProviderModels([
   { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku" }
 ]);
 
-function build(runtimeMode: RuntimeMode, modelSelection?: ModelSelection) {
-  return buildClaudeQueryOptions({
+const ENV = { PATH: "/usr/bin", HOME: "/home/orq", CLAUDE_CONFIG_DIR: "/homes/acc/home" };
+
+/** What every launch here shares; a test spreads it and adds what it is about. */
+function launchInput(runtimeMode: RuntimeMode, env: Record<string, string>) {
+  return {
     cwd: "/work/project",
     executablePath: "/usr/local/bin/claude",
-    env: { PATH: "/usr/bin", HOME: "/home/orq", CLAUDE_CONFIG_DIR: "/homes/acc/home" },
+    env,
     runtimeMode,
-    ...(modelSelection !== undefined ? { modelSelection } : {}),
     models: MODELS,
     attachmentsDir: "/appdir/threads/t1/attachments",
     canUseTool: noopCanUseTool,
     sessionId: "11111111-2222-3333-4444-555555555555"
+  };
+}
+
+function build(runtimeMode: RuntimeMode, modelSelection?: ModelSelection) {
+  return buildClaudeQueryOptions({
+    ...launchInput(runtimeMode, ENV),
+    ...(modelSelection !== undefined ? { modelSelection } : {})
   });
 }
 
@@ -450,15 +459,8 @@ const FILES = claudeProfileLaunchFiles("/appdir/tmp", "t1");
 
 function buildWith(profile: ClaudeProfileLaunch | undefined, modelSelection?: ModelSelection) {
   return buildClaudeQueryOptions({
-    cwd: "/work/project",
-    executablePath: "/usr/local/bin/claude",
-    env: { PATH: "/usr/bin", HOME: "/home/orq", CLAUDE_CONFIG_DIR: "/homes/acc/home" },
-    runtimeMode: "approval-required",
-    models: MODELS,
+    ...launchInput("approval-required", ENV),
     ...(modelSelection !== undefined ? { modelSelection } : {}),
-    attachmentsDir: "/appdir/threads/t1/attachments",
-    canUseTool: noopCanUseTool,
-    sessionId: "11111111-2222-3333-4444-555555555555",
     sessionTools: SESSION_TOOLS,
     ...(profile !== undefined ? { profile: { launch: profile, files: FILES } } : {})
   });
@@ -468,15 +470,8 @@ describe("claude launch — NODE_OPTIONS (the plugins' tsc preload)", () => {
   const PRELOAD = '--require "/appdir/daemon/plugins/ts-rust/preload.cjs"';
   function withNodeOptions(profile: ClaudeProfileLaunch | undefined, settingsNodeOptions?: string) {
     return buildClaudeQueryOptions({
-      cwd: "/work/project",
-      executablePath: "/usr/local/bin/claude",
-      env: { PATH: "/usr/bin", HOME: "/home/orq", NODE_OPTIONS: PRELOAD },
+      ...launchInput("approval-required", { PATH: "/usr/bin", HOME: "/home/orq", NODE_OPTIONS: PRELOAD }),
       ...(settingsNodeOptions !== undefined ? { settingsNodeOptions } : {}),
-      runtimeMode: "approval-required",
-      models: MODELS,
-      attachmentsDir: "/appdir/threads/t1/attachments",
-      canUseTool: noopCanUseTool,
-      sessionId: "11111111-2222-3333-4444-555555555555",
       ...(profile !== undefined ? { profile: { launch: profile, files: FILES } } : {})
     });
   }
@@ -510,15 +505,8 @@ describe("claude launch — NODE_OPTIONS (the plugins' tsc preload)", () => {
 describe("claude launch — autocompact limits", () => {
   const settingsWith = (carriedSettings?: Record<string, unknown>) => {
     const built = buildClaudeQueryOptions({
-      cwd: "/work/project",
-      executablePath: "/usr/local/bin/claude",
-      env: { PATH: "/usr/bin", HOME: "/home/orq" },
+      ...launchInput("approval-required", { PATH: "/usr/bin", HOME: "/home/orq" }),
       autoCompactLimits: { "claude-opus-4-8": 800_000 },
-      runtimeMode: "approval-required",
-      models: MODELS,
-      attachmentsDir: "/appdir/threads/t1/attachments",
-      canUseTool: noopCanUseTool,
-      sessionId: "11111111-2222-3333-4444-555555555555",
       ...(carriedSettings !== undefined ? { profile: { launch: profileLaunch({ carriedSettings }), files: FILES } } : {})
     });
     return built.profileFiles?.settings ?? (built.options.settings as Record<string, unknown>);
@@ -541,15 +529,8 @@ describe("claude launch — autocompact limits", () => {
 describe("claude launch — ENABLE_TOOL_SEARCH auto modes", () => {
   function withToolSearch(toolSearchSetting: string | undefined, profile?: ClaudeProfileLaunch, nodeOptions?: string) {
     return buildClaudeQueryOptions({
-      cwd: "/work/project",
-      executablePath: "/usr/local/bin/claude",
-      env: { PATH: "/usr/bin", HOME: "/home/orq", ...(nodeOptions !== undefined ? { NODE_OPTIONS: nodeOptions } : {}) },
+      ...launchInput("approval-required", { PATH: "/usr/bin", HOME: "/home/orq", ...(nodeOptions !== undefined ? { NODE_OPTIONS: nodeOptions } : {}) }),
       ...(toolSearchSetting !== undefined ? { toolSearchSetting } : {}),
-      runtimeMode: "approval-required",
-      models: MODELS,
-      attachmentsDir: "/appdir/threads/t1/attachments",
-      canUseTool: noopCanUseTool,
-      sessionId: "11111111-2222-3333-4444-555555555555",
       ...(profile !== undefined ? { profile: { launch: profile, files: FILES } } : {})
     });
   }
@@ -707,14 +688,7 @@ describe("claude launch — Agent Profile chats", () => {
 describe("claude launch — a turn that refers to another chat", () => {
   async function contextFor(names: readonly string[], prompt: string): Promise<unknown> {
     const { options } = buildClaudeQueryOptions({
-      cwd: "/work/project",
-      executablePath: "/usr/local/bin/claude",
-      env: { PATH: "/usr/bin" },
-      runtimeMode: "approval-required",
-      models: MODELS,
-      attachmentsDir: "/appdir/threads/t1/attachments",
-      canUseTool: noopCanUseTool,
-      sessionId: "11111111-2222-3333-4444-555555555555",
+      ...launchInput("approval-required", { PATH: "/usr/bin" }),
       sessionTools: { ...SESSION_TOOLS, names: () => new Set(names) }
     });
     const hook = options.hooks?.UserPromptSubmit?.[0]?.hooks[0];
