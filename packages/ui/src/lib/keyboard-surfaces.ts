@@ -1,25 +1,15 @@
 /**
- * Surfaces outside a chat that own the keys typed into them: the right rail's
- * docked panel, a phone's full-screen section and the saved-prompt editor (each root
- * carries {@link KEYBOARD_SURFACE_ATTRIBUTE}), and every modal dialog or sheet
- * (`aria-modal="true"`: `ui/modal.tsx`, `ui/sheet.tsx`).
+ * Surfaces outside a chat that own the keys typed in them: roots with
+ * {@link KEYBOARD_SURFACE_PROPS}, and `aria-modal` dialogs and sheets.
  *
- * The chat's chords — the composer's Ctrl/Cmd+E, Ctrl/Cmd+/, Ctrl/Cmd+Shift+M
- * and Ctrl/Cmd+Shift+Enter, the timeline's Ctrl/Cmd+J — are capture-phase
- * `window` listeners of the VISIBLE chat tab, so they run before any surface
- * can stop the key. A chord typed into the panel's search, the prompt editor
- * or a confirm dialog must never open the chat's model menu behind it, steal
- * its focus or send the chat's queued message, so those listeners stand down
- * for a key whose target is inside one ({@link insideKeyboardSurface}). The
- * chat's OWN popovers are menus, not modal, so a chord still moves between
- * them. The question card's digits also stand down inside any menu
- * ({@link insideKeyboardOwner}): a digit typed on a menu item is the menu's,
- * and an answer cannot be taken back.
+ * The visible chat's chords are capture-phase `window` listeners, so they run before a surface
+ * can stop the key: without {@link insideKeyboardSurface} a chord typed in a dialog would open the
+ * model menu behind it, steal its focus or send the queued message. Chat popovers are menus, so
+ * chords still work there; the question card's digits stand down in menus too
+ * ({@link insideKeyboardOwner}), since an answer cannot be taken back.
  *
- * Target-based on purpose: a hover popover that holds an open layer while the
- * mouse rests on it (the context meter's) owns no chord typed elsewhere. The
- * question card's digits read the open layers as well (`questionShortcutOption`,
- * `lib/open-layers.ts`): an answer cannot be taken back.
+ * Target-based: an open hover popover owns no chord typed elsewhere. The question digits also read
+ * the open layers (`lib/open-layers.ts`).
  */
 
 export const KEYBOARD_SURFACE_ATTRIBUTE = "data-keyboard-surface";
