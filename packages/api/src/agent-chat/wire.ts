@@ -276,8 +276,7 @@ export const agentChatRoutes = {
   /**
    * Attachment read-back. NOT `/api/fs/download`: that route is confined
    * to `fsRoot`, and a thread's attachments live under the appdir's
-   * `daemon/agent/threads/<id>/attachments`. Carries the same `?token=`
-   * carve-out a native `<a download>` needs.
+   * `daemon/agent/threads/<id>/attachments`.
    */
   attachment: (sessionId: string, attachmentId: string): string =>
     `${sessionBase(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`,
@@ -1714,7 +1713,8 @@ export interface ReplySubscriptionRequest {
   origin?: "sent" | "opened" | "delegated";
   /**
    * Idempotency key (persisted as `ReplySubscriptionRecord.idempotencyKey`): a repeat answers the
-   * first subscription (and its `commandId`), never a second one. 1–180 characters, no `:`.
+   * first subscription (and its `commandId`), never a second one; a `notify` repeat of one whose
+   * message never ran is refused. 1–180 characters, no `:`.
    */
   idempotencyKey?: string;
 }

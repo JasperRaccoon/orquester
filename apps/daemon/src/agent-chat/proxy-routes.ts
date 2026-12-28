@@ -18,6 +18,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AgentAccount, SessionSummary } from "@orquester/api";
 import { overlayManagedAccountAuth } from "./provider-auth-overlay.ts";
 import {
+  AGENT_CHAT_DAEMON_HEARTBEAT_MS,
   AGENT_CHAT_COMMAND_NAMES,
   AGENT_CHAT_ERROR_CODES,
   MCP_APP_OPERATIONS,
@@ -46,7 +47,6 @@ import { agentHostRoutes, type HostThreadCatalogResponse } from "../agent-host/h
 import { agentHostExtraRoutes } from "../agent-host/server/extra-routes.ts";
 import { HostUnavailableError, type HostClient, type HostJsonResponse, type HostStream } from "./host-client.ts";
 import {
-  DAEMON_STREAM_HEARTBEAT_MS,
   NdjsonForwarder,
   acceptsGzip,
   createStreamingGzip
@@ -455,19 +455,10 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     }
   );
 
-  // The streamed output of the tool call an item belongs to, joined by the
-  // host from the log — one window of it when `?offset=`/`?maxBytes=` ask for
-  // one, forwarded verbatim and never interpreted: the host owns their rules
-  // (`parseItemOutputWindow`), so an empty or a repeated value crosses as it
-  // came and gets the host's own answer (a 400 for `?offset=`) — dropping it
-  // here turned `?offset=` into the whole join and `?offset=1&offset=2` into
-  // a window from 0. Passed through verbatim, 404s included: the host's own
-  // is `ITEM_NOT_FOUND`, and a surviving older host's route miss is its generic
-  // `THREAD_NOT_FOUND`, so a caller can tell them apart (the MCP's
-  // `read_tool_output` takes either as "no streamed output" and answers the
-  // item's own text). Unlike `/search`, nothing is synthesised here: no answer
-  // of this route could stand for an older host's — and a host that predates
-  // windows answers the whole join, which the reader tells apart itself.
+  // A tool call's streamed output, whole or one window. The query crosses as
+  // sent (`withQuery` would drop an empty value): the host owns its rules
+  // (`parseItemOutputWindow`). Both 404s pass through: `ITEM_NOT_FOUND`, and an
+  // older host's `THREAD_NOT_FOUND` route miss.
   app.get<{ Params: { id: string; itemId: string }; Querystring: Record<string, unknown> }>(
     pattern(agentChatRoutes.itemOutput(":id", ":itemId")),
     async (request, reply) => {
@@ -507,10 +498,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
   // A page of turns older than the client's window.
   // Forwarded, never interpreted: the host owns the
   // cursor format and the `turns` clamp, and a host without a usable index
-  // answers 503 `INDEX_UNAVAILABLE` itself. The page's `seq` is deliberately
-  // NOT noted — it names the thread's current sequence while the page carries
-  // only old turns, so moving the tab's reconnect cursor to it would let a
-  // reconnect skip live events the client was never sent.
+  // answers 503 `INDEX_UNAVAILABLE` itself.
   app.get<{ Params: { id: string }; Querystring: { before?: string; turns?: string; windowCut?: string } }>(
     pattern(agentChatRoutes.history(":id")),
     async (request, reply) => {
@@ -714,8 +702,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
   // Attachment read-back. `/api/fs/download` cannot serve these — it is
   // confined to `fsRoot` and the thread's attachments live under the appdir's
   // `daemon/agent/threads/<id>/attachments`. The host resolves the id (it owns
-  // the namespace and its traversal guard) and the daemon streams the file,
-  // carrying the same `?token=` carve-out a native `<a download>` needs.
+  // the namespace and its traversal guard) and the daemon streams the file.
   app.get<{ Params: { id: string; attachmentId: string } }>(
     pattern(agentChatRoutes.attachment(":id", ":attachmentId")),
     async (request, reply) => {
@@ -818,9 +805,6 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     }
   );
 
-  // The intentional host stop: the host writes every continuation
-  // marker for a running thread with a usable cursor, then drains and stops.
-  // The supervisor then brings a replacement up and holds the deadline on it.
   // What a deploy's pending restart waits on — Settings → System shows it, with
   // a Stop for each task and the restart-now below. Read-only and cheap: it
   // answers from the supervisor's last fresh probe.
@@ -829,6 +813,9 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
     return deps.hostStatus();
   });
 
+  // The intentional host stop: the host writes every continuation
+  // marker for a running thread with a usable cursor, then drains and stops.
+  // The supervisor then brings a replacement up and holds the deadline on it.
   app.post(agentChatRoutes.hostStop, async (_request, reply) => {
     if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
     try {
@@ -887,11 +874,6 @@ function withQuery(path: string, query: Record<string, string | undefined>): str
   return suffix ? `${path}?${suffix}` : path;
 }
 
-/**
- * One bounded hop. The host's status and body are passed through verbatim —
- * including its error envelope — so the client sees exactly one description of
- * a failure, whichever layer produced it.
- */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -912,6 +894,11 @@ function overlayAuth(deps: AgentChatRouteDeps, provider: unknown): unknown {
   );
 }
 
+/**
+ * One bounded hop. The host's status and body are passed through verbatim —
+ * including its error envelope — so the client sees exactly one description of
+ * a failure, whichever layer produced it.
+ */
 async function forwardJson(
   deps: AgentChatRouteDeps,
   reply: FastifyReply,
@@ -1039,8 +1026,8 @@ async function pipeStream(
   });
   const forwarder = new NdjsonForwarder();
   const heartbeat = setInterval(() => {
-    forwarder.heartbeatIfIdle(DAEMON_STREAM_HEARTBEAT_MS / 2);
-  }, DAEMON_STREAM_HEARTBEAT_MS);
+    forwarder.heartbeatIfIdle(AGENT_CHAT_DAEMON_HEARTBEAT_MS / 2);
+  }, AGENT_CHAT_DAEMON_HEARTBEAT_MS);
   let finished = false;
   const teardown = (): void => {
     clearInterval(heartbeat);

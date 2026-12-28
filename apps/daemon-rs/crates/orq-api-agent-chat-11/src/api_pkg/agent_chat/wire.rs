@@ -349,8 +349,7 @@ pub mod agent_chat_routes {
     }
 
     /// Attachment read-back. NOT `/api/fs/download`: that route is confined to `fsRoot`, and a thread's attachments live
-    /// under the appdir's `daemon/agent/threads/<id>/attachments`. Carries the same `?token=` carve-out a native `<a download>`
-    /// needs.
+    /// under the appdir's `daemon/agent/threads/<id>/attachments`.
     pub fn attachment(session_id: &str, attachment_id: &str) -> String {
         format!("{}/attachments/{}", session_base(session_id), enc(attachment_id))
     }
@@ -2066,7 +2065,7 @@ pub struct ReplySubscriptionRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<ReplySubscriptionOrigin>,
     /// Idempotency key (persisted as `ReplySubscriptionRecord.idempotencyKey`): a repeat answers the first subscription (and its
-    /// `commandId`), never a second one. 1 to 180 characters, no `:`.
+    /// `commandId`), never a second one; a `notify` repeat of one whose message never ran is refused. 1 to 180 characters, no `:`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
 }
