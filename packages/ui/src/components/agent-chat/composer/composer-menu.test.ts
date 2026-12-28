@@ -189,14 +189,9 @@ test("insertion: provider commands and skills insert text, host commands insert 
   );
 });
 
-// ---------------------------------------------------------------------------
-// Regressions
-// ---------------------------------------------------------------------------
-
-test("a synthesised provider /effort never duplicates the host row", () => {
-  // Codex and OpenCode both synthesise an `effort` entry; `/effort` is
-  // client-only, so the provider row would insert literal text and reach a CLI
-  // that does not implement it.
+test("a provider /effort never duplicates the host row", () => {
+  // A command of the user's own named `effort` arrives in the provider's
+  // catalogue; its row would insert text where the host row acts.
   const items = buildSlashMenuItems({
     ...BASE,
     hasEffortOption: true,

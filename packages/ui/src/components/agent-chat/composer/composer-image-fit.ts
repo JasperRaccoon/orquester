@@ -85,41 +85,23 @@ function downscaledFileName(name: string, mimeType: DownscalableImageMimeType): 
   return `${stem || "image"}.${allowed[0]}`;
 }
 
-/** A decoded image, already turned upright by its EXIF orientation. */
-interface DecodedImage {
-  readonly width: number;
-  readonly height: number;
-  close(): void;
-}
-
-interface ImageCodec<D extends DecodedImage = DecodedImage> {
-  decode(file: Blob): Promise<D>;
-  encode(
-    image: D,
-    size: { width: number; height: number },
-    mimeType: DownscalableImageMimeType,
-    quality: number
-  ): Promise<Blob | null>;
-}
-
 /**
  * The file to upload for `file`: a smaller re-encode when it is a large PNG or
  * JPEG, otherwise `file` itself. Never throws; a failure keeps the original.
  */
 export async function prepareImageForUpload(file: File): Promise<File> {
-  const codec = browserImageCodec();
   const mimeType = downscalableImageMimeType(file.type);
-  if (mimeType === null || codec === null) return file;
+  if (mimeType === null || !hasCanvas()) return file;
   try {
     if (mimeType === "image/png" && isAnimatedPng(new Uint8Array(await file.arrayBuffer()))) {
       return file;
     }
-    const image = await codec.decode(file);
+    const image = await decodeImage(file);
     let blob: Blob | null;
     try {
       const size = fitImageAttachmentSize(image);
       if (size === null) return file;
-      blob = await codec.encode(image, size, mimeType, PHOTO_JPEG_QUALITY);
+      blob = await encodeImage(image, size, mimeType, PHOTO_JPEG_QUALITY);
     } finally {
       image.close();
     }
@@ -136,11 +118,20 @@ export async function prepareImageForUpload(file: File): Promise<File> {
 
 // ---------------------------------------------------------------------------
 // The browser seam: decode with EXIF orientation applied, draw at the target
-// size, encode. Null where there is no canvas (tests, SSR).
+// size, encode.
 // ---------------------------------------------------------------------------
 
-interface BrowserImage extends DecodedImage {
+/** A decoded image, already turned upright by its EXIF orientation. */
+interface BrowserImage {
   readonly source: CanvasImageSource;
+  readonly width: number;
+  readonly height: number;
+  close(): void;
+}
+
+/** False where the page has no canvas to draw on (tests, SSR). */
+function hasCanvas(): boolean {
+  return typeof document !== "undefined" || typeof OffscreenCanvas !== "undefined";
 }
 
 async function decodeWithImageElement(file: Blob): Promise<BrowserImage> {
@@ -163,43 +154,44 @@ async function decodeWithImageElement(file: Blob): Promise<BrowserImage> {
   };
 }
 
-function browserImageCodec(): ImageCodec<BrowserImage> | null {
-  if (typeof document === "undefined" && typeof OffscreenCanvas === "undefined") return null;
-  return {
-    async decode(file) {
-      if (typeof createImageBitmap === "function") {
-        try {
-          // An engine that does not know `from-image` rejects the option.
-          const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-          return {
-            source: bitmap,
-            width: bitmap.width,
-            height: bitmap.height,
-            close: () => bitmap.close()
-          };
-        } catch {
-          /* fall through to <img> */
-        }
-      }
-      return decodeWithImageElement(file);
-    },
-    async encode(image, size, mimeType, quality) {
-      if (typeof OffscreenCanvas !== "undefined") {
-        const canvas = new OffscreenCanvas(size.width, size.height);
-        const context = canvas.getContext("2d");
-        if (!context) return null;
-        context.imageSmoothingQuality = "high";
-        context.drawImage(image.source, 0, 0, size.width, size.height);
-        return canvas.convertToBlob({ type: mimeType, quality });
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = size.width;
-      canvas.height = size.height;
-      const context = canvas.getContext("2d");
-      if (!context) return null;
-      context.imageSmoothingQuality = "high";
-      context.drawImage(image.source, 0, 0, size.width, size.height);
-      return new Promise((resolve) => canvas.toBlob(resolve, mimeType, quality));
+async function decodeImage(file: Blob): Promise<BrowserImage> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      // An engine that does not know `from-image` rejects the option.
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        close: () => bitmap.close()
+      };
+    } catch {
+      /* fall through to <img> */
     }
-  };
+  }
+  return decodeWithImageElement(file);
+}
+
+async function encodeImage(
+  image: BrowserImage,
+  size: { width: number; height: number },
+  mimeType: DownscalableImageMimeType,
+  quality: number
+): Promise<Blob | null> {
+  if (typeof OffscreenCanvas !== "undefined") {
+    const canvas = new OffscreenCanvas(size.width, size.height);
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image.source, 0, 0, size.width, size.height);
+    return canvas.convertToBlob({ type: mimeType, quality });
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(image.source, 0, 0, size.width, size.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, mimeType, quality));
 }

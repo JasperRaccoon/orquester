@@ -129,15 +129,7 @@ export function timelineSkillNames(
   return [...new Set(workspaceSkills(provider, cwd).map((skill) => skill.name))];
 }
 
-/** `$` always lists skills; `/` lists them only when the setting is on. */
-function skillsForSlashMenu(
-  skills: readonly Skill[],
-  showSkillsInSlashMenu: boolean
-): Skill[] {
-  return showSkillsInSlashMenu ? dedupeSkillsByName(skills.filter(isProviderSkillUserInvocable)) : [];
-}
-
-/** The `$` menu: every invocable skill, deduped by name. */
+/** The skills a menu offers: every invocable skill, deduped by name. */
 function skillsForSkillMenu(skills: readonly Skill[]): Skill[] {
   return dedupeSkillsByName(skills.filter(isProviderSkillUserInvocable));
 }
@@ -146,13 +138,9 @@ function skillsForSkillMenu(skills: readonly Skill[]): Skill[] {
  * Drop any command whose name collides with a visible skill **or with
  * a host command**.
  *
- * The host collision is not hypothetical: the Codex and OpenCode snapshots
- * synthesise an `effort` entry, and `/effort` is client-only — picking the
- * provider row would insert the literal text `/effort ` and forward it to a
- * CLI that does not implement it. `/compact` is the one host command a
- * provider catalog legitimately carries (synthesised), and it is
- * deduped the same way: one row, which takes the host-native path rather than
- * being typed into the draft.
+ * The host collision happens: Claude's and OpenCode's catalogues pass through
+ * any command the CLI or the user defines, `effort`, `model` or `plan`
+ * included, and its row would insert text where the host row of that name acts.
  */
 function providerCommandsForSlashMenu(
   commands: readonly SlashCommand[],
@@ -166,8 +154,6 @@ function providerCommandsForSlashMenu(
   return commands.filter((command) => !taken.has(command.name.trim().toLowerCase()));
 }
 
-// This module replaces
-// `lib/agent-chat/slash-commands.logic.ts`.
 /**
  * **Grok's `/always-approve` is refused** with a pointer at the permission
  * chip, because a provider-side permission change would desynchronise the
@@ -507,14 +493,12 @@ export function buildSlashMenuItems(input: SlashMenuInput): SlashMenuItem[] {
     };
   });
 
-  const visibleSkills = skillsForSlashMenu(input.skills, input.showSkillsInSlashMenu);
+  const visibleSkills = input.showSkillsInSlashMenu ? skillsForSkillMenu(input.skills) : [];
   const providerItems: SlashMenuItem[] = providerCommandsForSlashMenu(
     input.slashCommands,
     visibleSkills,
-    // `/effort` is client-only, so a synthesised provider row for it is a
-    // duplicate that would reach the CLI as literal text. `/compact` is
-    // handled below: it stays a provider row, because the host-native path
-    // recognises it from the sent text.
+    // `/compact` is not among them: it stays a provider row, because the
+    // host-native path recognises it from the sent text.
     hostCommands
   )
     .filter((command) => command.name !== "compact" || input.compactAvailable)
