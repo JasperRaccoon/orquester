@@ -260,8 +260,8 @@ describe("the Knowledge Graph plugin section", () => {
     assert.match(text(), /Linking paused: every Claude account is at its usage limit/);
     assert.match(text(), /Every account is limited\./);
     assert.match(text(), /Update · finished · 2h ago · took 4m/);
-    assert.match(text(), /3 entries · 48 tasks · 1.2M in · 34k out/);
-    assert.match(text(), /Tokens this week\s*2k in · 500 out/);
+    assert.match(text(), /3 entries · 48 tasks · 1.23M in · 34K out/);
+    assert.match(text(), /Tokens this week\s*2K in · 500 out/);
     assert.match(text(), /Tokens in total\s*9M in · 1M out/);
     assert.match(text(), /myKG exited with 1/);
   });
@@ -363,7 +363,7 @@ describe("the Knowledge Graph plugin section", () => {
       "Main2 entries · 3 concepts · 2 collections · Linking idle",
       "Legalprivate37 entries · 210 concepts · 2 collections · Linking…"
     ]);
-    assert.match(text(), /Tokens this week\s*3k in · 300 out/, "every graph's tokens together");
+    assert.match(text(), /Tokens this week\s*3K in · 300 out/, "every graph's tokens together");
     assert.equal(rows.querySelector('[data-knowledge-graph="kg_root000000"]')?.getAttribute("aria-pressed"), "true", "the graph the Knowledge tab shows");
     assert.doesNotMatch(text(), /A contract could not be linked/);
 

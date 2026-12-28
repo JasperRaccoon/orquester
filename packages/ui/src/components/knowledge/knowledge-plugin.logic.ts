@@ -19,8 +19,8 @@ import {
 import { shortAccountLabel } from "../../lib/account-label";
 import { parseKnowledgeSettings, type KnowledgeSettingsAnswer } from "../../lib/knowledge/validate";
 import { plural } from "./knowledge.logic";
+import { formatTokens } from "../../lib/usage-history-format";
 import { formatDuration } from "../../lib/workflows/format";
-import { compactCount } from "../topbar/usage-format";
 
 // ---------------------------------------------------------------------------
 // Settings form
@@ -155,10 +155,10 @@ export function knowledgeAccountOptions(
 // Activity
 // ---------------------------------------------------------------------------
 
-/** "1.2M in · 340k out", "None yet" when nothing was used. */
+/** "1.23M in · 340K out", "None yet" when nothing was used. */
 export function knowledgeTokensText(tokens: { in: number; out: number }): string {
   if (tokens.in <= 0 && tokens.out <= 0) return "None yet";
-  return `${compactCount(Math.max(0, tokens.in))} in · ${compactCount(Math.max(0, tokens.out))} out`;
+  return `${formatTokens(Math.max(0, tokens.in))} in · ${formatTokens(Math.max(0, tokens.out))} out`;
 }
 
 const RUN_OUTCOME: Record<KnowledgeRunSummary["outcome"], string> = {
@@ -182,7 +182,7 @@ export interface KnowledgeRunLine {
   when: string;
   /** "4m" or "1h 5m"; "" while running or unknown. */
   took: string;
-  /** "12 entries · 48 tasks · 1.2M in · 340k out". */
+  /** "12 entries · 48 tasks · 1.23M in · 340K out". */
   detail: string;
   failed: boolean;
 }
