@@ -320,7 +320,6 @@ fn fake_child(output: String) -> Rc<ProviderChild> {
         stdin: Writable::null(),
         stdout,
         stderr,
-        process: None,
         box_: None,
         exited,
         has_exited: Rc::new(|| false),
@@ -2270,6 +2269,20 @@ async fn a_compaction_that_never_settles_is_bounded() {
     assert!(refused.message().contains("timed out"), "{refused}");
     drain().await;
     assert!(h.events_of("runtime.warning").iter().any(|event| str_of(&event["payload"]["message"]).contains("compacting")));
+    h.close().await;
+}
+
+/// "a stop while the compaction is still being sent ends it"
+#[rt::test(paused)]
+async fn a_stop_while_the_compaction_is_still_being_sent_ends_it() {
+    let h = harness().await;
+    h.start().await;
+    let compaction = h.adapter.compact(THREAD);
+    // Into the send, which then reads the skill directories: no turn is open yet.
+    rt::promise::after_microtasks(10).await;
+    h.adapter.interrupt_turn(THREAD, None).await.unwrap();
+    let refused = soon("the compaction's end", String::new, compaction).await.unwrap_err();
+    assert!(refused.message().contains("no longer running"), "{refused}");
     h.close().await;
 }
 

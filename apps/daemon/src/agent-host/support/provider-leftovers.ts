@@ -61,8 +61,6 @@ export interface ProviderLeftoversOptions {
   /** The adapter's name, for the log lines. */
   label: string;
   logger: ProviderLeftoversLogger;
-  /** SIGTERM, then SIGKILL this long after. Defaults to `spawn.ts`'s grace. */
-  graceMs?: number;
 }
 
 /** One launch's leftovers: what it recorded while the CLI lived, and the sweep at its end. */
@@ -117,11 +115,7 @@ export class ProviderLeftovers {
         ...(this.helpers.length > 0 ? { processes: this.helpers } : {})
       };
       if (this.launchId.length === 0 || (scope.group === undefined && scope.processes === undefined)) return;
-      const result = await stopLeftoverProcesses({
-        launchId: this.launchId,
-        ...scope,
-        ...(this.options.graceMs !== undefined ? { graceMs: this.options.graceMs } : {})
-      });
+      const result = await stopLeftoverProcesses({ launchId: this.launchId, ...scope });
       if (result.found > 0) {
         this.options.logger.debug(`${this.options.label}: stopped what the agent left running`, { ...result });
       }

@@ -93,7 +93,6 @@ impl Server {
             stdin,
             stdout: self.stdout.clone().into(),
             stderr: PassThrough::new().into(),
-            process: None,
             box_: None,
             exited: self.exited.promise(),
             has_exited: Rc::new(move || gone.is_settled()),

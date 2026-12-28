@@ -647,7 +647,6 @@ impl OpenCodeServerPool {
             env: child_env,
             label: "opencode".into(),
             logger: Rc::new(LeftoversLogger(self.options.logger.clone())),
-            grace_ms: None,
         });
         leftovers.watch_group(child.pid).detach();
         let exited = child.exited.clone();

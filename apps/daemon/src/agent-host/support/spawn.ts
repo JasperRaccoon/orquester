@@ -55,10 +55,7 @@ function isExecutable(command: string): boolean {
  * `spawn-error` rather than `nice` exiting 126/127.
  */
 function launchCommand(command: string, args: readonly string[]): { command: string; args: string[] } {
-  if (NICE_BIN === null) return { command, args: [...args] };
-  try {
-    accessSync(command, constants.X_OK);
-  } catch {
+  if (NICE_BIN === null || !isExecutable(command)) {
     return { command, args: [...args] };
   }
   return { command: NICE_BIN, args: ["-n", String(PROVIDER_CHILD_NICENESS), command, ...args] };
@@ -90,8 +87,6 @@ export interface ProviderChild {
   readonly stdin: ChildProcessWithoutNullStreams["stdin"];
   readonly stdout: ChildProcessWithoutNullStreams["stdout"];
   readonly stderr: ChildProcessWithoutNullStreams["stderr"];
-  /** The underlying handle, for callers that need `once`/`ref`; `null` for a box child. */
-  readonly process: ChildProcessWithoutNullStreams | null;
   /**
    * boxes: set when the child runs in a box (`agent-host/boxes/remote-child.ts`):
    * `kill()` goes to `orq-agent`, and the leftover-process sweep, the nice wrapper and
@@ -218,7 +213,6 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
     stdin: child.stdin,
     stdout: child.stdout,
     stderr: child.stderr,
-    process: child,
     exited,
     hasExited: () => reason !== null,
     exitReason: () => reason,

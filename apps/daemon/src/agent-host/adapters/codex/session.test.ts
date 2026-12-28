@@ -1768,7 +1768,6 @@ describe("codex session — spawn and handshake failures", () => {
     const exited = new Promise<ChildExitReason>((resolve) => { recordExit = resolve; });
     const child: ProviderChild = {
       pid: undefined,
-      process: null,
       stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),

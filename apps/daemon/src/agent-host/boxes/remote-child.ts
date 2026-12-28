@@ -472,7 +472,6 @@ export function spawnBoxChild(options: SpawnBoxChildOptions): BoxProviderChild {
     stdin,
     stdout,
     stderr,
-    process: null,
     exited,
     hasExited: () => reason !== null,
     exitReason: () => reason,

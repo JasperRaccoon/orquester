@@ -49,7 +49,6 @@ test("a box child has the ProviderChild shape: stdio, exit code, no local pid", 
   const child = spawnBoxChild({ connection, command: process.execPath, args: ["-e", ECHO], env: {}, cwd: process.cwd() });
   t.after(async () => { await child.kill("SIGKILL"); });
   assert.equal(child.pid, undefined);
-  assert.equal(child.process, null);
   assert.equal(child.box.boxId, connection.boxId);
   const out = collect(child.stdout);
   await out.until((text) => text.includes("ready\n"));

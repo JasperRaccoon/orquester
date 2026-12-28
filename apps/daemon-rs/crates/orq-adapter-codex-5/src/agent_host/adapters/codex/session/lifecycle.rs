@@ -117,7 +117,6 @@ impl CodexSession {
                 env: options.env.clone(),
                 label: "codex".to_owned(),
                 logger: Rc::new(LeftoversLogger(options.context.logger.clone())),
-                grace_ms: None,
             });
             self.leftovers.replace(Some(leftovers.clone()));
             leftovers.watch_group(child.pid).detach();

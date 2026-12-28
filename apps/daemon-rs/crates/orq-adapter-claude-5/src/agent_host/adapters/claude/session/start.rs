@@ -195,7 +195,6 @@ impl ClaudeSession {
                 env: options.env.clone(),
                 label: "claude".to_owned(),
                 logger: Rc::new(LeftoversLogger(options.context.logger.clone())),
-                grace_ms: None,
             })));
         }
         let query = match (options.deps.query)(QueryParams { prompt: Prompt::stream(self.prompt_queue.messages()), options: built.options }) {

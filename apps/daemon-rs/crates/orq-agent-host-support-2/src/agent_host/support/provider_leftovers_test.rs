@@ -21,7 +21,7 @@ impl ProviderLeftoversLogger for Warnings {
 
 fn leftovers_with(env: Env) -> (Rc<ProviderLeftovers>, Rc<Warnings>) {
     let warnings = Rc::new(Warnings::default());
-    let options = ProviderLeftoversOptions { env, label: "test".into(), logger: warnings.clone(), grace_ms: None };
+    let options = ProviderLeftoversOptions { env, label: "test".into(), logger: warnings.clone() };
     (ProviderLeftovers::new(options), warnings)
 }
 

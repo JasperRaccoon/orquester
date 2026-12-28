@@ -13,7 +13,7 @@ use orq_agent_host_support_1::agent_host::support::lifeline::{LifelineLaunch, li
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeSessionExitKind, RuntimeSessionState};
 use rt::fs::constants::X_OK;
 use rt::fs::sync as fs;
-use rt::process::{self, ChildProcess, SIGKILL, SIGTERM, Signal, Stdio};
+use rt::process::{self, SIGKILL, SIGTERM, Signal, Stdio};
 use rt::stream::{Readable, Writable};
 use rt::time::set_timeout;
 use rt::{Deferred, Env, Error, Promise, Result};
@@ -134,8 +134,6 @@ pub struct ProviderChild {
     pub stdin: Writable,
     pub stdout: Readable,
     pub stderr: Readable,
-    /// The underlying handle, for callers that need its events; `None` for a box child.
-    pub process: Option<ChildProcess>,
     /// boxes: set when the child runs in a box: `kill()` goes to `orq-agent`, and the leftover-process
     /// sweep, the nice wrapper and every `/proc` read skip it.
     pub box_: Option<ProviderChildBox>,
@@ -256,7 +254,6 @@ pub fn spawn_provider_child(options: SpawnProviderChildOptions) -> Result<Rc<Pro
         stdin: child.stdin(),
         stdout: child.stdout(),
         stderr: child.stderr(),
-        process: Some(child),
         box_: None,
         exited,
         has_exited: Rc::new(move || has_exited.is_settled()),

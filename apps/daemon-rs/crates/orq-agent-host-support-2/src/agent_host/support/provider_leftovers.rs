@@ -44,8 +44,6 @@ pub struct ProviderLeftoversOptions {
     /// The adapter's name, for the log lines.
     pub label: String,
     pub logger: Rc<dyn ProviderLeftoversLogger>,
-    /// SIGTERM, then SIGKILL this long after. Defaults to `spawn.rs`'s grace.
-    pub grace_ms: Option<i64>,
 }
 
 /// One launch's leftovers: what it recorded while the CLI lived, and the sweep at its end. Shared as `Rc<ProviderLeftovers>`.
@@ -123,7 +121,7 @@ impl ProviderLeftovers {
             if this.launch_id.is_empty() || (scope.group.is_none() && scope.processes.is_empty()) {
                 return;
             }
-            let options = StopLeftoversOptions { scope, launch_id: this.launch_id.clone(), grace_ms: this.options.grace_ms };
+            let options = StopLeftoversOptions { scope, launch_id: this.launch_id.clone(), grace_ms: None };
             let result = stop_leftover_processes(options).await;
             if result.found > 0 {
                 let fields = [("found", result.found.into()), ("terminated", result.terminated.into()), ("killed", result.killed.into())];

@@ -1594,7 +1594,6 @@ async fn a_child_that_never_answers_initialize_is_killed_by_the_deadline() {
     let (stdout, stderr) = (PassThrough::new(), PassThrough::new());
     let child = Rc::new(ProviderChild {
         pid: None,
-        process: None,
         box_: None,
         stdin: PassThrough::new().into(),
         stdout: stdout.clone().into(),

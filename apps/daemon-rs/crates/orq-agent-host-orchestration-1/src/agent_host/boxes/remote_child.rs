@@ -617,7 +617,6 @@ pub fn spawn_box_child(options: SpawnBoxChildOptions) -> BoxProviderChild {
             stdin: child.stdin.as_writable().clone(),
             stdout: child.stdout.as_readable().clone(),
             stderr: child.stderr.as_readable().clone(),
-            process: None,
             box_: Some(box_.clone()),
             exited: child.settle.promise(),
             has_exited: Rc::new(move || ended.has_ended()),
