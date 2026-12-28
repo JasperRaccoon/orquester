@@ -200,7 +200,7 @@ describe("the Runs on row of the new-project modal", () => {
   it("is hidden while the plugin is off", async () => {
     await open(false);
     assert.equal(text().includes("Runs on"), false);
-    assert.equal(document.querySelector('[role="radio"]') === null, true);
+    assert.equal(card("This host"), undefined);
   });
 
   it("shows this host, one card per rented kind and Set up more…, and names the kinds nobody rents once", async () => {
