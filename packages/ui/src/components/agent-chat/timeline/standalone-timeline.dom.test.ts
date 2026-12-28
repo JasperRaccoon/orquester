@@ -348,3 +348,185 @@ it("opening a row stops following only for the row's own height, not for text st
   const tall = await toggleWhileStreaming({ open: true, grow: 300, streamed: 0 });
   assert.equal(tall.follows.at(-1), false, "a tall row leaves the user reading it");
 });
+
+/** One command's open row and what it printed, in a timeline whose disclosures the test holds. */
+async function mountCommand(
+  detail: string,
+  options: { backgroundShell?: boolean; toolOutputOffsets?: Record<string, number>; onOffsets?: (offsets: Record<string, number>) => void } = {}
+): Promise<HTMLElement> {
+  const createdAt = "2026-11-13T10:00:01.000Z";
+  const noop = (): void => {};
+  const mount = document.createElement("div");
+  document.body.appendChild(mount);
+  root = createRoot(mount);
+  await act(async () => {
+    root!.render(
+      createElement(ChatTimeline, {
+        sessionId: "s1",
+        rows: [
+          {
+            kind: "work",
+            isExpandedToolGroup: false,
+            id: "row-1",
+            createdAt,
+            groupedEntries: [
+              { id: "cmd-1", createdAt, turnId: null, label: "Command", tone: "tool", command: "git show", itemType: "command_execution", detail }
+            ]
+          }
+        ],
+        follow: true,
+        onFollowChange: noop,
+        disclosures: {
+          expandedTurnIds: [],
+          expandedGroupIds: ["cmd-1"],
+          expandedAgentIds: [],
+          expandedReasoningIds: [],
+          toolOutputOffsets: options.toolOutputOffsets ?? {}
+        },
+        onDisclosureChange: (patch) => options.onOffsets?.(patch.toolOutputOffsets ?? {}),
+        bottomInset: 0,
+        canRevert: false,
+        onRevert: noop,
+        onSendQueuedNow: noop,
+        onReturnQueuedToComposer: noop,
+        errorBanner: null,
+        onDismissErrorBanner: noop,
+        threadReady: true,
+        backgroundShell: options.backgroundShell ?? false
+      })
+    );
+  });
+  return mount;
+}
+
+const PATCH = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
+
+it("a command's output shows the text around a diff as well as the diff", async () => {
+  const shown = await mountCommand(`commit 1234abc\n\n    Rename it\n\n${PATCH}`);
+  assert.match(shown.textContent ?? "", /commit 1234abc\s+Rename it/);
+  assert.ok(shown.querySelector('[title="src/a.ts"]'), "the diff keeps its own view");
+  assert.ok(shown.querySelector('[aria-label="Copy output"]'));
+  await act(async () => root?.unmount());
+
+  const followed = await mountCommand(`${PATCH}commit 5678def\n`);
+  assert.match(followed.textContent ?? "", /\+new\s+commit 5678def/);
+});
+
+it("a command's output keeps the leading spaces of its first line", async () => {
+  const shown = await mountCommand("\n M src/a.ts\nM  src/b.ts\n");
+  const panes = Array.from(shown.querySelectorAll("pre")).map((pane) => pane.textContent);
+  assert.ok(panes.includes(" M src/a.ts\nM  src/b.ts"), JSON.stringify(panes));
+});
+
+it("a background shell's output left at its end reopens at its end; one left above it reopens there", async () => {
+  let height = 1000;
+  const pane = dom.window.HTMLPreElement.prototype;
+  Object.defineProperty(pane, "clientHeight", { value: 200, configurable: true });
+  Object.defineProperty(pane, "scrollHeight", { get: () => height, configurable: true });
+  const leaveAt = async (scrollTop: number): Promise<number> => {
+    height = 1000;
+    let toolOutputOffsets: Record<string, number> = {};
+    const open = async (): Promise<HTMLElement> =>
+      (
+        await mountCommand("listening", {
+          backgroundShell: true,
+          toolOutputOffsets,
+          onOffsets: (next) => void (toolOutputOffsets = next)
+        })
+      ).querySelector<HTMLElement>("[data-shell-output]")!;
+    const output = await open();
+    await act(async () => {
+      output.scrollTop = scrollTop;
+      output.dispatchEvent(new dom.window.Event("scroll"));
+    });
+    await act(async () => root?.unmount());
+    height = 1500;
+    const reopened = (await open()).scrollTop;
+    await act(async () => root?.unmount());
+    return reopened;
+  };
+  try {
+    assert.equal(await leaveAt(800), 1500);
+    assert.equal(await leaveAt(300), 300);
+  } finally {
+    delete (pane as { clientHeight?: number }).clientHeight;
+    delete (pane as { scrollHeight?: number }).scrollHeight;
+  }
+});
+
+it("dragging the scrollbar while a reply streams stops following, and a bar released at the end follows on", async () => {
+  resetBuilders();
+  const follows: boolean[] = [];
+  const noop = (): void => {};
+  const mount = document.createElement("div");
+  document.body.appendChild(mount);
+  root = createRoot(mount);
+  let follow = true;
+  const stream = async (text: string): Promise<void> => {
+    const items = [message("assistant", text, { id: "a1", turnId: "t1", createdAt: "2026-11-13T10:00:00.000Z", streaming: true })];
+    const { rows } = deriveTimelineRowsWithState({
+      timelineEntries: deriveTimelineEntriesFromItems(items).entries,
+      isWorking: true,
+      activeTurnStartedAt: "2026-11-13T10:00:00.000Z",
+      supportsConversationRollback: false
+    });
+    await act(async () =>
+      root!.render(
+        createElement(ChatTimeline, {
+          sessionId: "s1",
+          rows,
+          follow,
+          onFollowChange: (next) => {
+            follow = next;
+            follows.push(next);
+          },
+          disclosures: { expandedTurnIds: [], expandedGroupIds: [], expandedAgentIds: [], expandedReasoningIds: [], toolOutputOffsets: {} },
+          onDisclosureChange: noop,
+          bottomInset: 0,
+          canRevert: false,
+          onRevert: noop,
+          onOpenTurnDiff: noop,
+          onOpenFile: noop,
+          onLoadFullOutput: noop,
+          onOpenAgent: noop,
+          onSendQueuedNow: noop,
+          onReturnQueuedToComposer: noop,
+          errorBanner: null,
+          onDismissErrorBanner: noop,
+          threadReady: true
+        })
+      )
+    );
+  };
+  await stream("So");
+  const list = mount.querySelector<HTMLElement>("[data-agent-chat-timeline]")!;
+  let height = 1000;
+  Object.defineProperty(list, "clientHeight", { value: 400 });
+  Object.defineProperty(list, "scrollHeight", { get: () => height });
+  list.scrollTop = 600;
+  let scrolledToEnd = 0;
+  list.scrollTo = (() => void (scrolledToEnd += 1)) as typeof list.scrollTo;
+  // On the bar the scroller itself is the target, never a child of it.
+  const pointer = (type: string): Promise<void> =>
+    act(async () => void list.dispatchEvent(new MouseEvent(type, { bubbles: true, buttons: type === "pointerup" ? 0 : 1 })));
+
+  await pointer("pointerdown");
+  height += 24;
+  await stream("So far");
+  assert.equal(scrolledToEnd, 0, "a held bar is not pulled back to the end");
+  await pointer("pointerup");
+  assert.ok(scrolledToEnd > 0, "released without a drag, the end is followed again");
+
+  await pointer("pointerdown");
+  await stream("So far so");
+  await act(async () => {
+    list.scrollTop = 200;
+    list.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  assert.deepEqual(follows, [false]);
+  scrolledToEnd = 0;
+  await stream("So far so good");
+  await pointer("pointerup");
+  assert.equal(scrolledToEnd, 0);
+});

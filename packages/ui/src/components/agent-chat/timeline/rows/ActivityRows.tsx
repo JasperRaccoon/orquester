@@ -45,6 +45,7 @@ import {
   resolveSpawnRowAgents
 } from "../../../../lib/agent-chat/roster.logic";
 import { TimelineRowTimestamp } from "../timestamp";
+import { splitTrailingDiff } from "../unified-diff";
 import { ChatMarkdown, REASONING_PROSE } from "../markdown/ChatMarkdown";
 import { Unfold } from "../Unfold";
 import { FileTypeIcon } from "../../../../icons/files";
@@ -144,7 +145,8 @@ function ToolOutput({
         const node = event.currentTarget;
         atEndRef.current =
           node.scrollHeight - node.scrollTop - node.clientHeight <= FOLLOW_OUTPUT_BAND;
-        ctx.setToolOutputOffset(id, node.scrollTop);
+        // A followed pane left at its end has no place to restore: it reopens at the end, following.
+        ctx.setToolOutputOffset(id, shell && atEndRef.current ? 0 : node.scrollTop);
       }}
       {...(shell ? { "data-shell-output": "true" } : {})}
       className={cn(
@@ -477,10 +479,18 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
         : (displayLabel ?? workEntryDisplayLabel(entry, ctx.workspaceRoot));
   // An edit whose detail is its patch is named by its file, not by `diff --git`.
   const label = looksLikeUnifiedDiff(namedLabel) ? patchedFileLabel(entry, ctx.workspaceRoot) : namedLabel;
-  const detail = entry.detail?.trim() ?? "";
+  // Blank lines around it go; the first line's own indentation is part of a command's output.
+  const detail = entry.detail?.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd() ?? "";
   const command = entry.command?.trim() ?? "";
   const changedFiles = entry.changedFiles ?? [];
-  const diff = looksLikeUnifiedDiff(detail) ? detail : null;
+  // A file change's detail is its patch. Any other text may hold more than a diff, and all of it is shown.
+  const patch = !looksLikeUnifiedDiff(detail)
+    ? null
+    : entry.itemType === "file_change"
+      ? { lead: "", diff: detail }
+      : splitTrailingDiff(detail);
+  const diff = patch?.diff ?? null;
+  const output = patch === null ? detail : patch.lead.trimEnd();
   const fullOutput = fullOutputSourceOf(entry);
 
   const canExpand =
@@ -501,8 +511,8 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
   // mono; the words of any other tool in the interface's own type.
   const mono = command.length > 0 ? label.trim() === command : changedFiles.length > 0 && (detail.length === 0 || diff !== null);
   // Likewise a detail that is the row's own label, when it fits in one.
-  const detailInLabel = label.trim() === detail && detail.length <= 160 && !detail.includes("\n");
-  const hasOutput = diff === null && detail.length > 0 && !detailInLabel;
+  const detailInLabel = label.trim() === detail.trim() && detail.length <= 160 && !detail.includes("\n");
+  const hasOutput = output.length > 0 && !detailInLabel;
   // A short command is whole in its own label; one too long for a line, or a
   // label in words, repeats it in the body — as does a command that printed
   // nothing, so that opening its row always shows something to copy.
@@ -512,7 +522,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
       command.length > 72 ||
       command.includes("\n") ||
       (!hasOutput && diff === null && changedFiles.length === 0));
-  const wrapLabel = expanded && !commandInBody && (detailInLabel || label.trim() !== detail);
+  const wrapLabel = expanded && !commandInBody && (detailInLabel || label.trim() !== detail.trim());
 
   // Every path in a project starts with the same folders: closed, the row names
   // the file from the project down; open, it says the whole path. Never in a
@@ -587,7 +597,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
                 {commandInBody ? <CommandPane command={command} /> : null}
                 {hasOutput ? (
                   <div className={cn("group/output relative px-3.5 py-2.5", commandInBody && "border-t border-neutral-800")}>
-                    <ToolOutput id={entry.id} text={detail} ctx={ctx} shell={shellRow} />
+                    <ToolOutput id={entry.id} text={output} ctx={ctx} shell={shellRow} />
                     <CopyButton
                       value={detail}
                       label="Copy output"
@@ -599,7 +609,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
               </div>
             ) : null}
             {diff !== null ? (
-              <div className={cn("min-w-0", commandInBody && "mt-2")}>
+              <div className={cn("min-w-0", (commandInBody || hasOutput) && "mt-2")}>
                 <InlineDiff diff={diff} workspaceRoot={ctx.workspaceRoot} onOpenFile={ctx.onOpenFile} />
               </div>
             ) : null}
