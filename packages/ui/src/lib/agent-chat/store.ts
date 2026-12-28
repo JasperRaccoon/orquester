@@ -32,8 +32,6 @@ import {
   AGENT_ROWS_ON_DEMAND,
   DEFAULT_INTERACTION_MODE,
   messageStreamingContext,
-  repairsReEmittedAssistantCopies,
-  THREAD_HISTORY_DEFAULT_TURNS,
   TURN_NOT_IDLE,
   type AgentChatCommandBodies,
   type AgentChatCommandName,
@@ -46,7 +44,6 @@ import {
   type RuntimeMode,
   type RuntimeSubagent,
   type ThreadActivityItem,
-  type ThreadHistoryPage,
   type ThreadItem,
   type ThreadMessageItem,
   type ThreadTokenUsage
@@ -71,32 +68,21 @@ import {
   writePersistedDrafts
 } from "./composer.logic";
 import {
-  deriveTimelineEntriesFromItems,
   EMPTY_TIMELINE_PROJECTION,
   type ThreadTimelineProjection
 } from "./entries.logic";
 import {
   canLoadOlderHistory,
-  collectHistoryItems,
   EMPTY_HISTORY_ITEMS,
   EMPTY_HISTORY_ROWS,
   EMPTY_LIVE_SPLIT,
-  hasSettledCompaction,
   HISTORY_PAGES_PER_LOAD,
   HISTORY_REVEAL_PAGE_CAP,
-  historyErrorMessage,
   historyWithinCap,
-  historyWithPage,
   isStartedTurn,
   liveTurnIdsOf,
-  mergeTimelineRows,
-  nextHistoryCursor,
-  nextHistoryWindowCut,
   planReveal,
-  projectHistoryRows,
   rowIdForTurn,
-  showsNewRow,
-  splitLiveItems,
   userMessageIdForTurn,
   windowHasDropped,
   withoutOrphanBridge,
@@ -104,6 +90,7 @@ import {
   type HistoryRowsState,
   type LiveSplit
 } from "./history.logic";
+import { loadHistoryPageChain } from "./history-load.logic";
 import {
   deriveActivePlanState,
   findLatestProposedPlan,
@@ -121,16 +108,14 @@ import {
   type AgentChatReducerState
 } from "./reducer.logic";
 import {
-  computeStableRows,
-  deriveTimelineRowsWithState,
-  deriveUnsettledTurnId,
   EMPTY_STABLE_ROWS,
   type StableRowsState,
   type TimelineRowsProjection
 } from "./rows.logic";
+import { projectTimeline, type TimelineLayers } from "./projection.logic";
 import { providerForRefId, providersStore } from "./providers";
-import { failedTaskStopId, isLoopOrGoalRow, liveAgentTaskIds, pendingTaskStops } from "./roster.logic";
-import { isCompactingThread, latestContextWindowActivity } from "./status.logic";
+import { failedTaskStopId, isLoopOrGoalRow, pendingTaskStops } from "./roster.logic";
+import { latestContextWindowActivity } from "./status.logic";
 import { sendAfterCompaction } from "./resume-compaction.logic";
 import {
   drainQueue,
@@ -183,11 +168,7 @@ import {
 import type { FailedSendRestore } from "../../components/agent-chat/composer/composer-submission";
 import { nudgeProjectGit } from "../../components/git/git-watch";
 import { composerTextForDelivery } from "../composer-inbox";
-import {
-  disclosureSets,
-  EMPTY_DISCLOSURE_STATE,
-  timelinePositionStore
-} from "./timeline-position";
+import { EMPTY_DISCLOSURE_STATE, timelinePositionStore } from "./timeline-position";
 import {
   AgentChatCommandError,
   type AgentChatStreamHandle,
@@ -296,64 +277,9 @@ export interface AgentChatThreadState {
   actions: AgentChatActions;
 }
 
-interface InternalState extends AgentChatThreadState {
+interface InternalState extends AgentChatThreadState, TimelineLayers {
   reducer: AgentChatReducerState;
   queue: QueueState;
-  timeline: ThreadTimelineProjection;
-  rowsProjection: TimelineRowsProjection | null;
-  stableRows: StableRowsState;
-  /**
-   * Every loaded history page's items and the bridge as one list, memoised
-   * by the `pages` and `bridge` arrays (and fold
-   * performance "Client — the history bridge").
-   */
-  historyItems: HistoryItemsState;
-  /**
-   * The window's items split against the history: an item a page or the
-   * bridge also holds renders at the HISTORY's position with the window's
-   * content, and so does every window item before the window cut; all of
-   * them leave the window's own rows. Untouched while nothing is loaded.
-   */
-  liveSplit: LiveSplit;
-  /**
-   * The layer-1 projection the window's ROWS are built from: `timeline`
-   * itself while the window shares nothing with a page, else the same
-   * projection over `liveSplit.rowItems`. Everything else the window derives
-   * (the context meter, plans, the compaction phase, the queue's boundary)
-   * still reads the whole `timeline`.
-   */
-  rowTimeline: ThreadTimelineProjection;
-  /**
-   * The loaded history's rows, projected together and memoised.
-   * Kept beside the window's own layers rather than
-   * inside them, so the window's streaming fast path is exactly what it is
-   * without history.
-   */
-  historyRows: HistoryRowsState;
-  /**
-   * What `rows` was merged from. The merge is redone only when either side
-   * moved, so an update that touches neither (a flag, a draft) never hands
-   * the timeline a new array.
-   */
-  rowsSource: { history: HistoryRowsState; live: readonly AgentChatTimelineRow[] };
-  /**
-   * The three `Set`-valued row inputs, cached against the arrays they are
-   * built from.
-   *
-   * `shallowEqualInput` compares them by **reference**, so rebuilding them on
-   * every projection made the layer-2 fast path unreachable — a single
-   * streamed token re-ran the whole grouping and folding pass and allocated a
-   * new row array, on a provider that emits hundreds of delta frames per turn.
-   * Recomputing only when the source identity moves is what
-   * makes `replaceStreamingMessageRows` reachable at all.
-   */
-  derivedSets: {
-    disclosures: DisclosureState;
-    roster: readonly RuntimeSubagent[];
-    expandedTurnIds: ReadonlySet<string>;
-    expandedGroupIds: ReadonlySet<string>;
-    liveAgentTaskIds: ReadonlySet<string>;
-  } | null;
 }
 
 export type ThreadStore = StoreApi<AgentChatThreadState>;
@@ -621,169 +547,26 @@ function deriveBackgroundLiveness(
 }
 
 function project(state: InternalState): InternalState {
-  // Only a Claude log can hold the re-emitted opening paragraphs older hosts
-  // wrote (`reEmittedAssistantCopies`); nothing else is second-guessed, and
-  // `repairsReEmittedAssistantCopies` decides it, for the MCP too. The window,
-  // its row timeline and the history pages all ask the same way.
-  const repair = repairsReEmittedAssistantCopies(state.slice.head?.adapter)
-    ? ({ dropRepeatedAssistantMessages: true } as const)
-    : undefined;
-  const timeline0 = deriveTimelineEntriesFromItems(state.slice.entries, state.timeline, repair);
-  const contextWindowEntry = latestContextWindowActivity(timeline0.activities);
-  const backgroundLiveness = deriveBackgroundLiveness(state.slice.roster);
-  const contextWindow = contextWindowEntry?.usage ?? null;
-  const derivedReducer =
-    state.slice.backgroundLiveness === backgroundLiveness &&
-    sameUsage(state.slice.contextWindow, contextWindow)
-      ? state.reducer
-      : patchSlice(state.reducer, {
-          backgroundLiveness,
-          contextWindow: sameUsage(state.slice.contextWindow, contextWindow)
-            ? state.slice.contextWindow
-            : contextWindow
-        });
-  if (derivedReducer !== state.reducer) {
-    state = { ...state, reducer: derivedReducer, slice: derivedReducer.slice };
-  }
-  const slice = state.slice;
-  const timeline = timeline0;
   // `supportsConversationRollback` is the ADAPTER capability. It is
   // read here rather than passed in so one projection covers a snapshot that
   // loads after the thread did; the store re-projects on a providers change.
-  const provider = slice.head ? providerForRefId(providersStore.getState().providers, slice.head.refId) : null;
-  const supportsRollback = provider ? provider.capabilities.supportsConversationRollback !== false : null;
-  // Rebuilt only when their source arrays move — see `derivedSets`.
-  const cachedSets =
-    state.derivedSets &&
-    state.derivedSets.disclosures === slice.disclosures &&
-    state.derivedSets.roster === slice.roster
-      ? state.derivedSets
-      : (() => {
-          const fresh = disclosureSets(slice.disclosures);
-          return {
-            disclosures: slice.disclosures,
-            roster: slice.roster,
-            expandedTurnIds: fresh.expandedTurnIds,
-            expandedGroupIds: fresh.expandedGroupIds,
-            liveAgentTaskIds: liveAgentTaskIds(slice.roster) as ReadonlySet<string>
-          };
-        })();
-  if (cachedSets !== state.derivedSets) {
-    state = { ...state, derivedSets: cachedSets };
-  }
-  const sets = cachedSets;
-  // An item a loaded history page or the bridge also holds renders at the
-  // history's position, and so does every window
-  // item before the window cut, so the window's rows are built from what the
-  // window alone holds after it. With nothing loaded none of this runs: the
-  // window's rows read `timeline` exactly as they always did.
-  const historyItems = collectHistoryItems(
-    state.historyItems,
-    slice.history.pages,
-    slice.history.bridge
-  );
-  const liveSplit =
-    historyItems.ids.size === 0
-      ? EMPTY_LIVE_SPLIT
-      : splitLiveItems(state.liveSplit, slice.entries, historyItems, slice.history.windowCut);
-  const rowTimeline =
-    historyItems.ids.size === 0 || liveSplit.rowItems === slice.entries
-      ? timeline
-      : deriveTimelineEntriesFromItems(liveSplit.rowItems, state.rowTimeline, repair);
-  const runningTurnId = slice.head?.session.activeTurnId ?? null;
-  // Whether a message can still be streaming: the rule, never the bare flag a
-  // dead host or an unclosed agent left `true` for good. Memoised by the
-  // roster and the session, so a streamed token keeps the rows' fast path.
-  const messageStreaming = messageStreamingContext(slice);
+  const { head } = state.slice;
+  const provider = head ? providerForRefId(providersStore.getState().providers, head.refId) : null;
+  // Withheld while the snapshot has not loaded, never offered-and-failing.
+  const layers = projectTimeline(state.reducer, state, {
+    supportsConversationRollback:
+      provider !== null && provider.capabilities.supportsConversationRollback !== false,
+    queuedMessages: state.queue.messages
+  });
+  const { timeline } = layers;
+  const usage = latestContextWindowActivity(timeline.activities)?.usage ?? null;
+  const reducer = patchSlice(state.reducer, {
+    backgroundLiveness: deriveBackgroundLiveness(state.slice.roster),
+    contextWindow: sameUsage(state.slice.contextWindow, usage) ? state.slice.contextWindow : usage
+  });
+  const slice = reducer.slice;
   const latestTurn = slice.turns.at(-1) ?? null;
-  const latestTurnSummary = latestTurn
-    ? {
-        turnId: latestTurn.turnId,
-        state: latestTurn.state,
-        startedAt: latestTurn.startedAt,
-        completedAt: latestTurn.completedAt
-      }
-    : null;
-  const isWorking =
-    slice.sessionStatus === "running" ||
-    slice.turnStatus === "running" ||
-    slice.turnStatus === "pending";
-  const activeTurnStartedAt = latestTurn?.startedAt ?? latestTurn?.requestedAt ?? null;
-  const isCompacting = isCompactingThread({
-    activities: timeline.activities,
-    sessionStatus: slice.sessionStatus,
-    turnStatus: slice.turnStatus
-  });
-  const retentionDropped = windowHasDropped(state.reducer.fold, slice.history);
-  // The timeline's last prompt sits in the history — a running turn so long
-  // its early rows went there — when the window's own rows hold none: the
-  // turn's "Working…" header then follows that prompt up there.
-  const activeTurnHeaderInHistory =
-    historyItems.ids.size > 0 &&
-    !liveSplit.rowsHavePrompt &&
-    (historyItems.hasPrompt || liveSplit.sharedHavePrompt);
-  // The loaded history pages and the bridge sit ABOVE the window:
-  // projected together through the same row derivation,
-  // and merged in with the window winning any id both project. With nothing
-  // loaded both calls hand their input straight back. A running turn's rows
-  // up there render live, exactly as the window renders that turn.
-  const historyRows = projectHistoryRows(state.historyRows, {
-    history: historyItems,
-    sharedLive: liveSplit.shared,
-    expandedTurnIds: sets.expandedTurnIds,
-    expandedWorkGroupIds: sets.expandedGroupIds,
-    turns: slice.turns,
-    supportsConversationRollback: supportsRollback ?? false,
-    // The window's OWN rows: a compaction marker the pages hold too is theirs
-    // to gate, by position, like any other history row.
-    liveCompacted: historyItems.ids.size > 0 && hasSettledCompaction(rowTimeline.workEntries),
-    unsettledTurnId: deriveUnsettledTurnId(latestTurnSummary, runningTurnId),
-    isWorking,
-    isCompacting,
-    activeTurnStartedAt,
-    activeTurnHeaderHere: activeTurnHeaderInHistory,
-    liveAgentTaskIds: sets.liveAgentTaskIds,
-    messageStreaming,
-    dropRepeatedAssistantMessages: repair !== undefined
-  });
-  const rowsProjection = deriveTimelineRowsWithState(
-    {
-      timelineEntries: rowTimeline.entries,
-      latestTurn: latestTurnSummary,
-      runningTurnId,
-      expandedTurnIds: sets.expandedTurnIds,
-      expandedWorkGroupIds: sets.expandedGroupIds,
-      isWorking,
-      isCompacting,
-      activeTurnStartedAt,
-      checkpoints: slice.checkpoints,
-      // "Rewind to here" is numbered by turn order. The fold keeps this
-      // array's identity across streamed tokens, so the fast path survives.
-      turns: slice.turns,
-      // The adapter capability, not "a head exists": stamping `revertTurnCount`
-      // on a provider that cannot roll back leaves an affordance that only a
-      // second gate in the view saves. `null` while the
-      // snapshot has not loaded means withheld, never offered-and-failing.
-      supportsConversationRollback: supportsRollback ?? false,
-      liveAgentTaskIds: sets.liveAgentTaskIds,
-      messageStreaming,
-      queuedMessages: state.queue.messages,
-      // Split with the history above: where the running turn's header went,
-      // and whether a live row up there already shows the turn working.
-      activeTurnHeader: activeTurnHeaderInHistory ? "above" : "here",
-      liveActivityAbove: historyRows.hasActivityRow
-    },
-    state.rowsProjection
-  );
-  const stableRows = computeStableRows(rowsProjection.rows, state.stableRows);
-  const rowsSource =
-    state.rowsSource.history === historyRows && state.rowsSource.live === stableRows.result
-      ? state.rowsSource
-      : { history: historyRows, live: stableRows.result };
-  const rows =
-    rowsSource === state.rowsSource ? state.rows : mergeTimelineRows(historyRows, stableRows.result);
-  const activities = timeline.activities;
-  const activePlan = deriveActivePlanState(activities, latestTurn?.turnId ?? null);
+  const activePlan = deriveActivePlanState(timeline.activities, latestTurn?.turnId ?? null);
   // The proposal the composer acts on. Recomputed here rather than in the view
   // because `timeline.proposedPlans` never leaves this module.
   const latestPlan = findLatestProposedPlan(timeline.proposedPlans, latestTurn?.turnId ?? null);
@@ -803,35 +586,18 @@ function project(state: InternalState): InternalState {
       : nextPlan;
 
   if (
-    timeline === state.timeline &&
-    rowsProjection === state.rowsProjection &&
-    stableRows === state.stableRows &&
-    historyItems === state.historyItems &&
-    liveSplit === state.liveSplit &&
-    rowTimeline === state.rowTimeline &&
-    historyRows === state.historyRows &&
-    rows === state.rows &&
+    reducer === state.reducer &&
+    layers === state &&
     activePlan === state.activePlan &&
-    isCompacting === state.isCompacting &&
-    retentionDropped === state.retentionDropped &&
-    cachedSets === state.derivedSets &&
     keptPlan === state.actionableProposedPlan
   ) {
     return state;
   }
   return {
     ...state,
-    timeline,
-    rowsProjection,
-    stableRows,
-    historyItems,
-    liveSplit,
-    rowTimeline,
-    historyRows,
-    rowsSource,
-    rows,
-    isCompacting,
-    retentionDropped,
+    ...layers,
+    reducer,
+    slice,
     // `deriveActivePlanState` rebuilds its object each call; keep the previous
     // one when nothing about it moved, so the composer's checklist does not
     // re-render on every streamed token.
@@ -1740,14 +1506,10 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
     };
 
     /**
-     * `GET …/history`, up to `pages` older pages one after the other: past a
-     * page only while it showed no row the timeline did not already show
-     * (`showsNewRow`) and something older is left. "Load older" asks for
-     * {@link HISTORY_PAGES_PER_LOAD}, so a click shows something older
-     * whenever something older exists — right after a rewind the first pages
-     * repeat what the window holds; a reveal asks for one per look, and judges
-     * each by its own rule. `loading` holds from the first request to the end
-     * of the chain; overlapping calls share it.
+     * `GET …/history` through {@link loadHistoryPageChain}. "Load older" asks
+     * for {@link HISTORY_PAGES_PER_LOAD}, so a click shows something older
+     * whenever something older exists; a reveal asks for one per look, and
+     * judges each by its own rule. Overlapping calls share the chain.
      */
     const loadHistoryPages = (pages: number): Promise<void> => {
       if (historyInFlight !== null) {
@@ -1756,71 +1518,15 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       if (closed || !canLoadOlderHistory(get().slice.history)) {
         return Promise.resolve();
       }
-      // From here until the chain ends, what the window evicts goes onto the
-      // bridge (`historyAfterEvent` reads `loading`): the first page ends
-      // where the window stood when it was asked for.
-      patchHistory((history) => (history.loading ? history : { ...history, loading: true }));
-      const run = (async (): Promise<void> => {
-        for (let loaded = 0; loaded < pages; loaded += 1) {
-          const asked = get().slice.history;
-          if (loaded > 0 && !canLoadOlderHistory(asked)) {
-            break;
-          }
-          // Without a cursor once the window has evicted since its snapshot
-          // (`windowEvicted`): that snapshot's cursor no longer meets it.
-          const before = nextHistoryCursor(asked);
-          // And then the cut of the bounded snapshot the window came from, so the page
-          // never ends below a row that snapshot left out.
-          const windowCut = nextHistoryWindowCut(asked);
-          // What the page is asked against. A snapshot (or a rewind into a
-          // page or the bridge, or the cap) replaces `pages` with a fresh
-          // array and a snapshot mints new bounds, so a page that lands after
-          // either belongs to a log this thread no longer shows as it did: it
-          // is dropped, never merged — and a bridge begun for it, with nothing
-          // loaded to join, goes too (`withoutOrphanBridge`).
-          const superseded = (history: AgentChatHistoryState): boolean =>
-            history.pages !== asked.pages || history.bounds !== asked.bounds;
-          let page: ThreadHistoryPage;
-          try {
-            page = await transport.readHistory(sessionId, {
-              ...(before === undefined ? {} : { before }),
-              ...(windowCut === undefined ? {} : { windowCut }),
-              turns: THREAD_HISTORY_DEFAULT_TURNS
-            });
-          } catch (error) {
-            if (closed) {
-              return;
-            }
-            // Recorded in words on the history row — never the thread's error
-            // banner: the live thread is fine, only the index is not. What
-            // landed before it stays.
-            patchHistory((history) =>
-              withoutOrphanBridge(
-                superseded(history)
-                  ? { ...history, loading: false }
-                  : { ...history, loading: false, error: historyErrorMessage(error) }
-              )
-            );
-            return;
-          }
-          if (closed) {
-            return;
-          }
-          if (superseded(get().slice.history)) {
-            patchHistory((history) => withoutOrphanBridge({ ...history, loading: false }));
-            return;
-          }
-          // The page's end cuts the window where it lies, so the window's rows
-          // below it render with the history, in their place.
-          const shown = get().rows;
-          const windowItems = get().slice.entries;
-          patchHistory((history) => ({ ...historyWithPage(history, page, windowItems), error: null }));
-          if (showsNewRow(shown, get().rows)) {
-            break;
-          }
-        }
-        patchHistory((history) => (history.loading ? { ...history, loading: false } : history));
-      })().finally(() => {
+      const run = loadHistoryPageChain(
+        {
+          readPage: (query) => transport.readHistory(sessionId, query),
+          shown: () => ({ slice: get().slice, rows: get().rows }),
+          patchHistory,
+          closed: () => closed
+        },
+        pages
+      ).finally(() => {
         // Released in a `.finally` on the returned promise — always a later
         // microtask — never inside the body: a transport that throws before
         // its first `await` would otherwise clear the latch BEFORE the
