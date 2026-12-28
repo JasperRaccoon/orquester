@@ -21,7 +21,7 @@ import {
 } from "../../lib/agent-chat/account-switch";
 import { autoCompactOf } from "../../lib/agent-chat/auto-compact";
 import { isGoalHeldForUpdate } from "../../lib/agent-chat/goal.logic";
-import { ApiError } from "../../lib/api-client";
+import { ApiError, apiErrorText } from "../../lib/api-client";
 import { useApi } from "../../context/orquester-context";
 import { Modal, ModalCloseButton } from "../ui";
 import {
@@ -156,7 +156,7 @@ import { TurnDiffModal, type TurnDiffRequest } from "./TurnDiffModal";
 import {
   nextHeldTimeline,
   resolveThreadSwitchTimeline,
-  threadSwitchDisplay,
+  threadSwitchPaintOnly,
   type HeldTimeline
 } from "./thread-switch";
 import type { AgentChatTimelineRow } from "../../lib/agent-chat/contracts";
@@ -200,7 +200,6 @@ function dispatch(run: () => Promise<unknown>): void {
  * History (`TurnDiffModal`).
  */
 interface ChatViewerState {
-  kind: "output";
   title: string;
   loading: boolean;
   text?: string;
@@ -210,11 +209,6 @@ interface ChatViewerState {
 }
 
 const NO_NOTES: readonly string[] = [];
-
-/** The daemon's own message where it sent one, else a plain fallback. */
-function errorText(error: unknown, fallback: string): string {
-  return (error instanceof ApiError ? error.serverMessage : null) ?? fallback;
-}
 
 /**
  * The chat shell.
@@ -451,7 +445,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const heldRef = React.useRef<HeldTimeline<AgentChatTimelineRow> | null>(null);
   const loading = slice.connection !== "synchronized";
   const hasRows = useAgentChatThreadSelector(sessionId, selectHasRows);
-  const { paintOnly } = threadSwitchDisplay({ sessionId, hasRows, loading, held: heldRef.current });
+  const paintOnly = threadSwitchPaintOnly({ sessionId, hasRows, loading, held: heldRef.current });
   // The device cache's copy of the thread, not yet confirmed by the host
   // (`fromDeviceCache`): shown, but nothing that rewrites, forks or stops the
   // conversation acts on what may be hours old. The store refuses them too.
@@ -526,9 +520,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       try {
         await api.createScheduledPrompt(sessionId, { ...rest, id: newScheduledPromptId(), sendAt: sendAt.toISOString() });
       } catch (error) {
-        throw new Error(
-          (error instanceof ApiError ? error.serverMessage : null) ?? "The prompt could not be scheduled. Try again."
-        );
+        throw new Error(apiErrorText(error, "The prompt could not be scheduled. Try again."));
       }
     },
     [api, sessionId]
@@ -739,10 +731,8 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       context: first.context
     });
     if (seed && seed !== session.title) {
-      // `seed: true`: this is the shell's own first-message title, not a
-      // rename the user typed, so the host leaves it replaceable by a provider
-      // retitle. Sending it as a plain rename marked every real thread
-      // manually-renamed and no provider name could ever land.
+      // `seed: true`: the shell's own first-message title, not a user rename,
+      // so the host may still replace it with a provider retitle.
       dispatch(() => useAppStore.getState().renameTab(sessionId, seed, { seed: true }));
     }
   }, [sessionId, first, session.title, session.refId]);
@@ -795,11 +785,6 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         actions.rewindTo({ messageId: input.messageId, targetTurnCount: input.targetTurnCount })
       ),
     [actions]
-  );
-  const rewindToTarget = React.useCallback(
-    (target: RewindTarget) =>
-      rewindTo({ messageId: target.messageId, targetTurnCount: target.targetTurnCount }),
-    [rewindTo]
   );
 
   // --- thread lineage ----------------------------------
@@ -1008,45 +993,18 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       : null;
 
   // --- Escape, for the whole visible tab ----------------------
-  // Escape leaves the drill-in and, failing that, interrupts a running turn.
-  // Both are advertised by the shared keybinding table, and both used to work
-  // only while focus happened to be inside the chat subtree: click a tool row
-  // to expand it and `document.activeElement` becomes `<body>`, after which a
-  // React handler on our root never fires again. So it is a `window` listener.
+  // A `window` listener: clicking a tool row leaves focus on `<body>`, where a
+  // React handler on this root never fires.
   //
-  // **Escape is shared with the composer by SCOPE, never by order.** Two
-  // capture-phase `window` listeners exist for this key and exactly one may
-  // act: two on the same node cannot be ordered — a listener whose effect deps
-  // change (the composer's include `queue`) re-registers and moves to the back
-  // of the list — so whichever ran first won, which meant two interrupts when
-  // both fired and a stopped turn instead of a closed drill-in when the
-  // composer went first. This one therefore owns every Escape whose target is
-  // OUTSIDE the composer shell, and the composer's `composerOwnsEscape` owns
-  // the inside; that is why `insideComposer` is one of the gates below, and
-  // why both sides also bail on `defaultPrevented`.
+  // It owns every Escape landing outside the composer shell; the composer
+  // (`composerOwnsEscape`) owns the inside. The split is by scope, never by
+  // order: a listener whose effect deps change re-registers behind the others.
   //
-  // Every rule lives in `resolveChatEscape`, which is pure and tested; this
-  // keeps only the three lines that touch the event.
-  //
-  // **An open layer comes first.** Being first on `window` also puts this
-  // ahead of every layer's own Escape listener — this thread's output viewer
-  // and context meter, a composer popover, any modal, sheet or menu — and it
-  // stops the event when it acts, so it must stand down while one is up or the
-  // layer never sees its key: the first Escape under the viewer used to stop
-  // the turn, or leave the drill-in behind it. `anotherLayerOwnsTheKeyboard()`
-  // is the one set (`lib/open-layers.ts`); the composer's arms read it too.
-  // A held Escape is one press — its auto-repeat does nothing at all — so a
-  // hold whose first keydown a layer took cannot go on to stop the turn. And
-  // an Escape typed into a field that is not this chat's (the tab strip's
-  // rename box, the sidebar's name field) is that field's: being first here
-  // used to mean the rename never cancelled and the turn stopped instead.
-  //
-  // **The idle Escape is the CLI's double press**: with nothing to
-  // leave and nothing to stop, two Escapes in a row outside the composer open
-  // the composer's rewind picker — the textarea counts its own Escapes the
-  // same way, on its own sequence, so one press can never advance both. What
-  // counts as a press (only an idle Escape; anything else starts over) is
-  // `chatEscapeSequenceStep`, pure and tested beside the rest.
+  // It runs before a layer's or a field's own Escape handler, so it stands down
+  // while a layer is open, in a field that is not this chat's, and for a held
+  // key's auto-repeat. Otherwise it leaves the drill-in, else stops the turn;
+  // two idle presses in a row open the rewind picker. The rules are
+  // `resolveChatEscape` and `chatEscapeSequenceStep`.
   const escapeState = React.useRef({ drillInAgentId, turnActive, rewindAvailable });
   escapeState.current = { drillInAgentId, turnActive, rewindAvailable };
   const escapeSequenceRef = React.useRef<EscapeSequence | null>(null);
@@ -1154,8 +1112,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         : undefined,
     [accountSwitchable, session.refId, agentAccounts?.accounts, isBoxChat]
   );
-  // A thread on the system identity showed no chip before the picker existed;
-  // it shows one now, because "System" is a choice the user can move off.
+  // A thread on the system identity shows a chip too: "System" is a choice the user can move off.
   const accountLabel =
     accountOptions !== undefined || session.accountId
       ? chatAccountLabel({
@@ -1284,7 +1241,6 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   // Busy switches are the account chip's only (non-goals).
   const profileSwitchEnabled = !paintOnly && canSwitchChatAccount(accountSwitchState);
   const profileRefusal = paintOnly ? null : chatAccountSwitchRefusal(accountSwitchState, "profiles");
-  const profileSelectedId = slice.head?.profileId ?? null;
   const profileChip = React.useMemo(
     () =>
       profileAgent === null
@@ -1292,11 +1248,11 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         : {
             agent: profileAgent,
             profiles: profileList.profiles,
-            selectedId: profileSelectedId,
+            selectedId: threadProfileId,
             canSwitch: profileSwitchEnabled,
             disabledReason: profileRefusal
           },
-    [profileAgent, profileList.profiles, profileSelectedId, profileSwitchEnabled, profileRefusal]
+    [profileAgent, profileList.profiles, threadProfileId, profileSwitchEnabled, profileRefusal]
   );
 
   // --- the goal chip -------------------------------------------
@@ -1380,7 +1336,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       const signal = viewerReads.begin();
       // A drill-in's launch prompt reads the same way, titled for a prompt.
       const copy = fullOutputViewerCopy(source);
-      setViewer({ kind: "output", title: copy.title, loading: true });
+      setViewer({ title: copy.title, loading: true });
       void readFullOutput(
         {
           item: (id) => api.agentChatItem(sessionId, id),
@@ -1392,7 +1348,6 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         .then((output) => {
           if (signal.aborted) return;
           setViewer({
-            kind: "output",
             title: copy.title,
             loading: false,
             text: output.kind === "item" ? fullOutputText(output.item) : output.text,
@@ -1402,10 +1357,9 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         .catch((error: unknown) => {
           if (signal.aborted) return;
           setViewer({
-            kind: "output",
             title: copy.title,
             loading: false,
-            error: errorText(error, copy.missing)
+            error: apiErrorText(error, copy.missing)
           });
         });
     },
@@ -1710,7 +1664,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
                 reverting={reverting}
                 // The Esc-Esc picker: the same targets the rows offer.
                 rewindTargets={rewindTargets}
-                onRewind={paintOnly ? noop : rewindToTarget}
+                onRewind={paintOnly ? noop : rewindTo}
                 active={active}
                 // Escape in the composer leaves an open drill-in first:
                 // the composer keeps the shell's precedence inside itself, where
@@ -1820,5 +1774,3 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     </div>
   );
 }
-
-export default AgentChatView;
