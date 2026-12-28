@@ -222,7 +222,8 @@ import {
 import { ClaudeOAuthLinkService } from "./claude-oauth-link.ts";
 import { retireModelProxy } from "./model-proxy-retirement.ts";
 import { Broadcaster } from "./broadcaster";
-import { AccountError, AccountsService } from "./accounts";
+import { AccountError } from "./account-error";
+import { AccountsService } from "./accounts";
 import { cloneRefProblem } from "./workflows/git-remote";
 import type { ProjectOps, WorkflowEngine } from "./workflows/contracts.ts";
 import { WorkflowService, publishWorkflowEvents } from "./workflows/service.ts";
@@ -252,7 +253,7 @@ import type { ValidationCatalog } from "./workflows/agent/validation-catalog.ts"
 import { consoleWorkflowLogger, createWorkflowDaemon } from "./workflows/daemon-wiring.ts";
 import { createInternalDaemonApi } from "./chat-client/index.ts";
 import { AgentAccountsService } from "./agent-accounts.ts";
-import { releaseAccountForRemoval } from "./agent-account-removal.ts";
+import { accountStillInUseError, releaseAccountForRemoval } from "./agent-account-removal.ts";
 import { AgentAccountError } from "./agent-account-paths.ts";
 import { PushService, isValidPushEndpoint } from "./push";
 import { GitError, GitService, GitWatcher, passesGitEventFilter, workingDiffMaxBytes } from "./git";
@@ -717,7 +718,6 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   const agentChat = new AgentChatService({
     baseDir: paths.baseDir,
     daemonSocketPath: paths.socketPath,
-    daemonDir: resolved.daemonDir,
     platform: runtimePlatform,
     cwd,
     sessionPath: sessionPath(),
@@ -4716,7 +4716,7 @@ export function createServer(
 
   app.delete("/api/agent-accounts/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
-    // Idle chats on the account move to another one first; a working session refuses the removal.
+    // Idle chats on the account move to another one first; a working session or an open terminal tab refuses the removal.
     if (services.agentChat) {
       const agentChat = services.agentChat;
       const released = await releaseAccountForRemoval(id, {
@@ -4730,13 +4730,8 @@ export function createServer(
     // A session still running under the account would write its next line into
     // the deleted home and re-create it as an orphan, so it goes first.
     if (sessions.liveAccountIds().has(id)) {
-      const titles = sessions
-        .list()
-        .filter((session) => session.accountId === id)
-        .map((session) => `"${session.title}"`);
-      return reply.code(409).send({
-        error: `This account is still in use by ${titles.length > 0 ? titles.join(", ") : "an open tab"}. Close ${titles.length === 1 ? "that tab" : "those tabs"} first, then remove it.`
-      });
+      const using = sessions.list().filter((session) => session.accountId === id);
+      return reply.code(409).send({ error: accountStillInUseError(using) });
     }
     try {
       await agentAccounts.removeAccount(id);
