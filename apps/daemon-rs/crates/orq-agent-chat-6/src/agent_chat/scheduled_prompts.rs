@@ -333,7 +333,8 @@ impl ChatScheduledPrompts {
         }
     }
 
-    /// The prompt's timer, at `at` (at once when that passed, or does not read).
+    /// The prompt's timer, at `at` (at once when that passed, or does not read). One that fires before `at` (clamped by the platform, or
+    /// early) waits on.
     fn arm(self: &Rc<Self>, session_id: &str, prompt_id: &str, at: Option<i64>) {
         self.forget(session_id, prompt_id);
         if self.stopped.get() {
@@ -343,7 +344,7 @@ impl ChatScheduledPrompts {
         let delay = at.map_or(0, |at| (at - self.now_ms()).max(0));
         let number = self.next_timer.get();
         self.next_timer.set(number + 1);
-        let (this, own_key, session_id) = (self.clone(), key.clone(), session_id.to_owned());
+        let (this, own_key, session_id, prompt_id) = (self.clone(), key.clone(), session_id.to_owned(), prompt_id.to_owned());
         let fire = move || {
             {
                 let mut timers = this.timers.borrow_mut();
@@ -351,7 +352,11 @@ impl ChatScheduledPrompts {
                     timers.shift_remove(&own_key);
                 }
             }
-            this.wake(&session_id);
+            if at.is_some_and(|at| at > this.now_ms()) {
+                this.arm(&session_id, &prompt_id, at);
+            } else {
+                this.wake(&session_id);
+            }
         };
         let timer = self.opts.clock.set_timeout(Box::new(fire), delay);
         self.timers.borrow_mut().insert(key, (number, timer));
@@ -380,12 +385,6 @@ impl ChatScheduledPrompts {
             });
             sort_by_time(&mut due);
             let Some(due) = due.into_iter().next() else { return };
-            // A timer clamped by the platform (or fired a little early) waits on. As in TS, the filter above already left such a prompt out.
-            let at = date::parse_ms(&due.send_at);
-            if due.state == ScheduledPromptState::Scheduled && at.is_some_and(|at| at - now > 1_000) {
-                self.arm(session_id, &due.id, at);
-                return;
-            }
             if !self.send(session_id, &due).await {
                 return;
             }
@@ -419,7 +418,8 @@ impl ChatScheduledPrompts {
                 false
             }
             PostOutcome::Unavailable => {
-                self.set_state(session_id, &prompt.id, ScheduledPromptState::Scheduled);
+                // One sent ahead of its time stays `waiting`: as `scheduled`, the retry would leave it for its `send_at`.
+                self.set_state(session_id, &prompt.id, prompt.state);
                 self.arm(session_id, &prompt.id, retry_at());
                 false
             }
@@ -558,6 +558,8 @@ impl ChatScheduledPrompts {
             let cancelled = this.require_prompt(&id, &prompt_id)?;
             // In the lane, a prompt is never mid-post here: `sending` is only a restart's leftover.
             this.remove(&id, &prompt_id);
+            // Those due behind it have no timer of their own any more.
+            this.arm_chat(&id);
             Ok(ScheduledPromptCancelResponse { scheduled_prompts: this.view(&id).scheduled_prompts, cancelled })
         })
     }
@@ -571,7 +573,10 @@ impl ChatScheduledPrompts {
             }
             let ready = ScheduledPrompt { state: ScheduledPromptState::Waiting, error: None, ..this.require_prompt(&id, &prompt_id)? };
             this.update(&id, &prompt_id, |prompt| *prompt = ready.clone());
-            this.send(&id, &ready).await;
+            if this.send(&id, &ready).await {
+                // Those due behind it have no timer of their own any more.
+                this.arm_chat(&id);
+            }
             Ok(this.view(&id))
         })
     }

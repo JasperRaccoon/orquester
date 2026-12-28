@@ -11,6 +11,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{
     HtmlRenderPublishRequest, UploadAttachmentMeta, UploadAttachmentResponse,
 };
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
+use orq_workflows_testing_1::workflows::testing::manual_trigger_clock::ManualClock;
 use rt::date::Date;
 use rt::events::Subscription;
 use rt::stream::Readable;
@@ -28,39 +29,14 @@ fn iso(ms: i64) -> String {
     rt::date::iso(ms)
 }
 
-struct FakeTimer {
-    at: i64,
-    f: RefCell<Option<Box<dyn FnOnce()>>>,
-}
-/// Manual timers: `advance` runs what came due, in order. Never a real sleep.
-struct FakeClock {
-    t: Cell<i64>,
-    timers: RefCell<Vec<Rc<FakeTimer>>>,
-}
-impl FakeClock {
-    fn at(t: i64) -> Rc<Self> {
-        Rc::new(Self { t: Cell::new(t), timers: RefCell::default() })
-    }
-    fn advance(&self, ms: i64) {
-        self.t.set(self.t.get() + ms);
-        loop {
-            // The first of the earliest ones, as TS's stable sort picks it.
-            let due = self.timers.borrow().iter().filter(|timer| timer.f.borrow().is_some() && timer.at <= self.t.get()).min_by_key(|timer| timer.at).cloned();
-            let Some(f) = due.and_then(|timer| timer.f.take()) else { return };
-            f();
-        }
-    }
-}
-impl Clock for FakeClock {
+/// A manual clock that ends every timer after 2^31-1 ms at the latest, as the platform's timers do.
+struct PlatformClock(Rc<ManualClock>);
+impl Clock for PlatformClock {
     fn now(&self) -> Date {
-        Date::from_ms(self.t.get())
+        self.0.now()
     }
     fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        let timer = Rc::new(FakeTimer { at: self.t.get() + ms.max(0), f: RefCell::new(Some(f)) });
-        self.timers.borrow_mut().push(timer.clone());
-        ClockTimer::new(move || {
-            timer.f.take();
-        })
+        self.0.set_timeout(f, ms.min(i64::from(i32::MAX)))
     }
 }
 
@@ -128,24 +104,25 @@ fn new_chat() -> Rc<ChatSessionManager> {
 }
 
 struct Harness {
-    clock: Rc<FakeClock>,
+    clock: Rc<ManualClock>,
     chat: Rc<ChatSessionManager>,
     api: Rc<FakeApi>,
     scheduler: Rc<ChatScheduledPrompts>,
 }
 struct HarnessOptions {
     chat: Rc<ChatSessionManager>,
-    clock: Rc<FakeClock>,
+    clock: Rc<ManualClock>,
     api: Rc<FakeApi>,
     attach: bool,
 }
 impl Default for HarnessOptions {
     fn default() -> Self {
-        Self { chat: new_chat(), clock: FakeClock::at(t0()), api: Rc::default(), attach: true }
+        Self { chat: new_chat(), clock: ManualClock::new(&iso(t0())), api: Rc::default(), attach: true }
     }
 }
 fn harness(HarnessOptions { chat, clock, api, attach }: HarnessOptions) -> Harness {
-    let options = ScheduledPromptsOptions { retry_ms: Some(30_000), ..ScheduledPromptsOptions::new(chat.clone(), clock.clone()) };
+    let platform = Rc::new(PlatformClock(clock.clone()));
+    let options = ScheduledPromptsOptions { retry_ms: Some(30_000), ..ScheduledPromptsOptions::new(chat.clone(), platform) };
     let scheduler = ChatScheduledPrompts::new(options);
     scheduler.start();
     if attach {
@@ -171,6 +148,10 @@ impl Harness {
     fn turns(&self) -> Vec<Value> {
         self.api.turns.borrow().clone()
     }
+}
+
+fn host_unavailable() -> DaemonResponse {
+    DaemonResponse { status: 503, body: json!({ "error": { "code": "HOST_UNAVAILABLE", "message": "restarting" } }) }
 }
 
 /// The tab records written to `sessions.json` and read back by the next boot.
@@ -290,6 +271,53 @@ async fn a_refused_prompt_is_kept_as_failed_and_a_retry_posts_under_a_new_comman
     assert_eq!(h.published(), Some(vec![]));
 }
 
+/// a prompt further ahead than the platform's longest timer goes out at its time
+#[rt::test]
+async fn a_prompt_further_ahead_than_the_platforms_longest_timer_goes_out_at_its_time() {
+    let h = harness(HarnessOptions::default());
+    h.create(json!({ "id": "p1", "sendAt": iso(t0() + 28 * 24 * HOUR), "input": "later" })).await.unwrap();
+    h.advance(28 * 24 * HOUR - 1).await;
+    assert_eq!(h.turns().len(), 0, "not before its time");
+    h.advance(1).await;
+    assert_eq!(h.turns().len(), 1);
+}
+
+/// a prompt sent ahead of its time while the host is unavailable goes out at the retry
+#[rt::test]
+async fn a_prompt_sent_ahead_of_its_time_while_the_host_is_unavailable_goes_out_at_the_retry() {
+    let h = harness(HarnessOptions::default());
+    h.create(json!({ "id": "p1", "sendAt": iso(t0() + 24 * HOUR), "input": "now" })).await.unwrap();
+    h.api.turn_answer.replace(Some(host_unavailable()));
+    h.scheduler.send_now("s1", "p1").await.unwrap();
+    assert_eq!(h.first().state, ScheduledPromptState::Waiting);
+
+    h.api.turn_answer.replace(None);
+    h.advance(30_000).await;
+    assert_eq!(h.turns().len(), 1);
+    assert_eq!(h.published(), Some(vec![]));
+}
+
+/// a due prompt held behind another goes out once that one is cancelled or sent by the user
+#[rt::test]
+async fn a_due_prompt_held_behind_another_goes_out_once_that_one_is_cancelled_or_sent() {
+    for cancelled in [true, false] {
+        let h = harness(HarnessOptions::default());
+        for id in ["p1", "p2"] {
+            h.create(json!({ "id": id, "sendAt": iso(t0() + HOUR), "input": id })).await.unwrap();
+        }
+        h.api.turn_answer.replace(Some(host_unavailable()));
+        h.advance(HOUR).await;
+        h.api.turn_answer.replace(None);
+        if cancelled {
+            h.scheduler.cancel("s1", "p1").await.unwrap();
+        } else {
+            h.scheduler.send_now("s1", "p1").await.unwrap();
+        }
+        h.advance(0).await;
+        assert_eq!(h.turns().last().unwrap()["input"], "p2", "cancelled: {cancelled}");
+    }
+}
+
 /// restart: a prompt survives in the tab records, and one that came due while the daemon was down goes out on boot
 #[rt::test]
 async fn restart_a_prompt_that_came_due_while_the_daemon_was_down_goes_out_on_boot() {
@@ -298,7 +326,7 @@ async fn restart_a_prompt_that_came_due_while_the_daemon_was_down_goes_out_on_bo
     first.scheduler.stop();
 
     // Down past its time; the next boot reads `sessions.json` back.
-    let clock = FakeClock::at(t0() + 3 * HOUR);
+    let clock = ManualClock::new(&iso(t0() + 3 * HOUR));
     let second = harness(HarnessOptions { chat: restart_records(&first.chat), clock, attach: false, ..Default::default() });
     assert_eq!(second.first().state, ScheduledPromptState::Scheduled);
     second.advance(0).await;

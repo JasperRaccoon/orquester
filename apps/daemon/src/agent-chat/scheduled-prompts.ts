@@ -210,7 +210,7 @@ export class ChatScheduledPrompts {
     if (prompts.some((p) => p.state === "waiting")) this.wake(sessionId);
   }
 
-  /** The prompt's timer, at `at` (at once when that passed). */
+  /** The prompt's timer, at `at` (at once when that passed). One that fires before `at` (clamped by the platform, or early) waits on. */
   private arm(sessionId: string, promptId: string, at: number): void {
     this.forget(sessionId, promptId);
     if (this.stopped) return;
@@ -218,7 +218,8 @@ export class ChatScheduledPrompts {
     const delay = Number.isFinite(at) ? Math.max(0, at - this.opts.clock.now().getTime()) : 0;
     const timer = this.opts.clock.setTimeout(() => {
       if (this.timers.get(key) === timer) this.timers.delete(key);
-      this.wake(sessionId);
+      if (at > this.opts.clock.now().getTime()) this.arm(sessionId, promptId, at);
+      else this.wake(sessionId);
     }, delay);
     this.timers.set(key, timer);
   }
@@ -244,11 +245,6 @@ export class ChatScheduledPrompts {
         .filter((p) => p.state === "waiting" || (p.state === "scheduled" && Date.parse(p.sendAt) <= now))
         .sort((a, b) => Date.parse(a.sendAt) - Date.parse(b.sendAt))[0];
       if (!due) return;
-      // A timer clamped by the platform (or fired a little early) waits on.
-      if (due.state === "scheduled" && Date.parse(due.sendAt) - now > 1_000) {
-        this.arm(sessionId, due.id, Date.parse(due.sendAt));
-        return;
-      }
       if (!(await this.send(sessionId, due))) return;
     }
   }
@@ -280,7 +276,8 @@ export class ChatScheduledPrompts {
         return false;
       }
       case "unavailable":
-        this.update(sessionId, prompt.id, (p) => ({ ...p, state: "scheduled" }));
+        // One sent ahead of its time stays `waiting`: as `scheduled`, the retry would leave it for its `sendAt`.
+        this.update(sessionId, prompt.id, (p) => ({ ...p, state: prompt.state }));
         this.arm(sessionId, prompt.id, this.opts.clock.now().getTime() + this.retryMs);
         return false;
       case "refused":
@@ -393,6 +390,8 @@ export class ChatScheduledPrompts {
       const prompt = this.requirePrompt(sessionId, promptId);
       // In the lane, a prompt is never mid-post here: `sending` is only a restart's leftover.
       this.remove(sessionId, promptId);
+      // Those due behind it have no timer of their own any more.
+      this.armChat(sessionId);
       return { ...this.view(sessionId), cancelled: prompt };
     });
   }
@@ -405,7 +404,8 @@ export class ChatScheduledPrompts {
       const ready: ScheduledPrompt = { ...prompt, state: "waiting" };
       delete ready.error;
       this.update(sessionId, promptId, () => ready);
-      await this.send(sessionId, ready);
+      // Those due behind it have no timer of their own any more.
+      if (await this.send(sessionId, ready)) this.armChat(sessionId);
       return this.view(sessionId);
     });
   }
