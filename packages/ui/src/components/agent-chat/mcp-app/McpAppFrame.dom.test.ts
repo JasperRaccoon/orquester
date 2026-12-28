@@ -75,7 +75,13 @@ after(() => {
 function fakeApi(label: string, calls: string[]) {
   return {
     connection: { endpoint: "https://orq.example.com" },
-    agentChat: transport,
+    agentChat: {
+      ...transport,
+      readItem: async () => {
+        calls.push(`${label}:item`);
+        return { item: { kind: "activity", payload: {} } };
+      }
+    },
     agentVisualUrl: async () => {
       calls.push(`${label}:mint`);
       return { src: "https://orq.example.com/api/agent-visuals/s/x-html?sig=1", expiresAt: Date.now() + 3_600_000 };
@@ -85,10 +91,6 @@ function fakeApi(label: string, calls: string[]) {
       if (operation === "tool-info") return { tool: { name: "show" }, modelContext: false, callable: true, readOnly: true };
       if (operation === "read-resource") return { contents: [] };
       return {};
-    },
-    agentChatItem: async () => {
-      calls.push(`${label}:item`);
-      return { item: { kind: "activity", payload: {} } };
     }
   };
 }

@@ -88,7 +88,6 @@ const api = {
     logReads.push(request.offset ?? 0);
     return new Promise(() => undefined);
   },
-  openWorkflowNodeLog: () => new Promise(() => undefined),
   getWorkflowNodeOutput: async () => ({ output: { text: "whole" } })
 } as never;
 

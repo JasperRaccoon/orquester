@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { ApiClient, ApiError, WorkflowApiError } from "./api-client.ts";
-import type { TransportRequest } from "./transporter.ts";
+import type { StreamHandlers, TransportRequest } from "./transporter.ts";
 
 test("WorkflowApiError reads an INVALID_INPUT refusal's input errors, entry by entry", () => {
   const body = {
@@ -45,4 +45,43 @@ test("storage downloads hide the path from URL filters and keep the daemon's ref
     return true;
   });
   assert.ok(!JSON.stringify(sent[0]!.query).includes("banner"));
+});
+
+test("a file preview and the logs read as bytes show the daemon's own refusal", async () => {
+  const message = "File exceeds the 100 MB preview limit.";
+  const api = new ApiClient({ id: "c", endpoint: "http://daemon", password: "" } as never, {
+    kind: "http",
+    requestBytes: async () => ({
+      status: 413,
+      ok: false,
+      data: new TextEncoder().encode(JSON.stringify({ code: "FS_TOO_LARGE", message })).buffer as ArrayBuffer
+    })
+  } as never);
+  for (const read of [api.readFileBytes("/big"), api.boxSetupLog("b"), api.desktopAppLog("d", "a")]) {
+    await assert.rejects(read, (error: unknown) => error instanceof ApiError && error.serverMessage === message);
+  }
+});
+
+test("a daemon event the app fails to apply is logged and the next ones still arrive", () => {
+  const logged = mock.method(console, "error", () => undefined);
+  try {
+    const api = new ApiClient({ id: "c", endpoint: "http://daemon", password: "" } as never, {
+      kind: "http",
+      openStream: (_path: string, handlers: StreamHandlers) => {
+        handlers.onData('{"id":"1"}\nnot json\n{"id":"2"}\n');
+        return { close() {} };
+      }
+    } as never);
+    const failure = new Error("bad event");
+    const seen: string[] = [];
+    api.openEvents((event) => {
+      seen.push(event.id);
+      if (event.id === "1") throw failure;
+    });
+    assert.deepEqual(seen, ["1", "2"]);
+    assert.equal(logged.mock.callCount(), 1);
+    assert.ok((logged.mock.calls[0]!.arguments as unknown[]).includes(failure));
+  } finally {
+    logged.mock.restore();
+  }
 });

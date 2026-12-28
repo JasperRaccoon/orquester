@@ -81,7 +81,6 @@ import type {
   RepoSummary,
   SavedPrompt,
   SavedPromptListResponse,
-  GetSavedPromptResponse,
   ServerInfoResponse,
   SessionSummary,
   SessionUploadRequest,
@@ -135,7 +134,6 @@ import { NdjsonLineBuffer } from "./agent-chat/stream.logic";
 import { bindThreadCacheScope } from "./agent-chat/persistent-cache";
 import { fsPathQuery } from "./fs-path-query";
 import { parsePluginActionResult, parsePluginsResponse } from "./plugins-state";
-import { buildQueryString } from "./transporter";
 import { AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, storageRoutes, agentProfileRoutes, agentToolsRoutes, desktopRoutes, githubLinkRoutes, pluginRoutes, repoIdentityRoutes, secretAllowedEntryPath, secretAllowedPath, secretFilesRoutes, secretPath, secretsRoutes, sessionProfileRoutes, workflowRoutes } from "@orquester/api";
 // boxes: the Ephemeral AI VMs plugin's routes and payloads.
 import { accountLendRoutes, boxRoutes, type AccountLendsResponse } from "@orquester/api";
@@ -161,12 +159,9 @@ import type {
   DeviceCacheWarmResponse,
   DeviceController,
   DeviceHostResponse,
-  DeviceHostsResponse,
   DeviceLeaseResponse,
-  DeviceLeasesResponse,
   DeviceOpenRequest,
   DevicePlatform,
-  DevicesListResponse,
   DevicesSettingsPatch,
   DevicesSettingsResponse,
   DevicesStateResponse,
@@ -294,7 +289,6 @@ import type {
   SessionProfileItemDetail,
   SessionProfileListResponse,
   SessionProfileMutationResponse,
-  SessionProfilePrepareStatusResponse,
   UpdateSessionProfileItemRequest,
   UpdateSessionProfileRequest
 } from "@orquester/api";
@@ -361,11 +355,7 @@ import type {
   RunWorkflowRequest,
   RunWorkflowResponse,
   SchedulePreviewResponse,
-  ValidateWorkflowRequest,
-  ValidateWorkflowResponse,
-  WorkflowErrorCode,
   WorkflowInputError,
-  WorkflowProblem,
   WorkflowWriteResponse
 } from "@orquester/api";
 import {
@@ -386,14 +376,12 @@ import type {
   MergeBackActionResponse,
   MergeBackRequest,
   MergeBackResponse,
-  SessionLineageResponse
 } from "@orquester/api";
 import type {
   SecretRequestAnswerRequest,
   SecretRequestAnswerResponse,
   SecretRequestListResponse,
   ThreadItemOutputResponse,
-  ThreadItemResponse,
   ThreadPromptsQuery,
   ThreadPromptsResponse,
   ThreadPromptTextResponse,
@@ -401,8 +389,6 @@ import type {
   ToolApprovalAnswerResponse,
   ToolApprovalDetailResponse,
   ToolApprovalListResponse,
-  TurnDiffQuery,
-  TurnDiffResponse,
   ScheduledPromptCancelResponse,
   ScheduledPromptCreateRequest,
   ScheduledPromptsResponse,
@@ -498,8 +484,7 @@ export class ApiClient {
    * Built from this client's transporter — `request` + `openStream`, which
    * every runtime already has — so it works unchanged on the web HTTP
    * transport and on the desktop unix-socket transport (nothing in the
-   * chat UI depends on WebSockets). A transporter may override it by
-   * implementing `agentChat()`.
+   * chat UI depends on WebSockets).
    */
   get agentChat(): AgentChatTransport {
     if (this.agentChatTransport === null) {
@@ -530,6 +515,36 @@ export class ApiClient {
   }
 
   /**
+   * GET `path` over the transport's byte channel. A refusal keeps the daemon's message;
+   * `unsupported` is the error on a connection without that channel.
+   */
+  private async getBytes(
+    path: string,
+    unsupported: string,
+    options: Pick<TransportRequest, "query" | "signal" | "onDownloadProgress"> = {}
+  ): Promise<ArrayBuffer> {
+    if (!this.transporter.requestBytes) throw new Error(unsupported);
+    const response = await this.transporter.requestBytes({ method: "GET", path, ...options });
+    if (!response.ok) {
+      throw new ApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
+    }
+    return response.data;
+  }
+
+  /** `route`'s native download URL for `path`, or null off HTTP (see {@link buildDownloadUrl}). */
+  private downloadUrl(route: string, path: string): string | null {
+    if (this.transportKind !== "http") {
+      return null;
+    }
+    const base = this.connection.endpoint.replace(/\/$/, "");
+    const params = new URLSearchParams(fsPathQuery(path));
+    if (this.connection.password) {
+      params.set("token", this.connection.password);
+    }
+    return `${base}${route}?${params.toString()}`;
+  }
+
+  /**
    * Subscribe to the daemon event bus (NDJSON). `onEnd` fires when the stream
    * closes (e.g. the transport restarted) — used to detect disconnects.
    * Returns an unsubscribe fn.
@@ -548,12 +563,18 @@ export class ApiClient {
     const handle = this.transporter.openStream(`/events${query}`, {
       onData: (chunk) => {
         for (const line of lines.push(chunk)) {
-          if (line.trim()) {
-            try {
-              onEvent(JSON.parse(line) as EventMessage);
-            } catch {
-              /* ignore malformed line */
-            }
+          if (!line.trim()) continue;
+          let event: EventMessage;
+          try {
+            event = JSON.parse(line) as EventMessage;
+          } catch {
+            continue; // malformed line
+          }
+          // Caught here: a throw would end the stream, and with it the connection.
+          try {
+            onEvent(event);
+          } catch (error) {
+            console.error("[orquester] failed to apply a daemon event", error);
           }
         }
       },
@@ -908,20 +929,8 @@ export class ApiClient {
   }
 
   /** Raw bytes of a file (binary-safe) for the preview viewers. */
-  async readFileBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) {
-      throw new Error("Binary preview is not supported on this connection.");
-    }
-    const response = await this.transporter.requestBytes({
-      method: "GET",
-      path: "/api/fs/raw",
-      query: fsPathQuery(path),
-      signal
-    });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", "/api/fs/raw", response.headers, undefined);
-    }
-    return response.data;
+  readFileBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes("/api/fs/raw", "Binary preview is not supported on this connection.", { query: fsPathQuery(path), signal });
   }
 
   listArchive(path: string, signal?: AbortSignal): Promise<FsArchiveResponse> {
@@ -989,15 +998,7 @@ export class ApiClient {
    * this route.
    */
   buildDownloadUrl(path: string): string | null {
-    if (this.transportKind !== "http") {
-      return null;
-    }
-    const base = this.connection.endpoint.replace(/\/$/, "");
-    const params = new URLSearchParams(fsPathQuery(path));
-    if (this.connection.password) {
-      params.set("token", this.connection.password);
-    }
-    return `${base}/api/fs/download?${params.toString()}`;
+    return this.downloadUrl("/api/fs/download", path);
   }
 
   /**
@@ -1027,20 +1028,8 @@ export class ApiClient {
    * native download URL (the desktop unix socket). Rides requestBytes, the same
    * channel readFileBytes uses.
    */
-  async downloadBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) {
-      throw new Error("Download is not supported on this connection.");
-    }
-    const response = await this.transporter.requestBytes({
-      method: "GET",
-      path: "/api/fs/download",
-      query: fsPathQuery(path),
-      signal
-    });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", "/api/fs/download", response.headers, jsonBodyOf(response.data));
-    }
-    return response.data;
+  downloadBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes("/api/fs/download", "Download is not supported on this connection.", { query: fsPathQuery(path), signal });
   }
 
   createFsEntry(path: string, kind: "file" | "dir"): Promise<{ ok: true }> {
@@ -1214,10 +1203,6 @@ export class ApiClient {
     return this.send("GET", deviceRoutes.state, { signal });
   }
 
-  listDeviceHosts(signal?: AbortSignal): Promise<DeviceHostsResponse> {
-    return this.send("GET", deviceRoutes.hosts, { signal });
-  }
-
   /** Settings → Devices "Destroy" on a rented host. */
   destroyDeviceHost(hostId: string): Promise<void> {
     return this.send("DELETE", deviceRoutes.host(hostId));
@@ -1231,14 +1216,6 @@ export class ApiClient {
   /** "Warm caches": dispatch the run that builds and saves the platform's device-host caches. */
   warmDeviceCaches(platform: DevicePlatform): Promise<DeviceCacheWarmResponse> {
     return this.send("POST", deviceRoutes.cacheWarm, { body: { platform } });
-  }
-
-  listDevices(signal?: AbortSignal): Promise<DevicesListResponse> {
-    return this.send("GET", deviceRoutes.devices, { signal });
-  }
-
-  listDeviceLeases(threadId?: string, signal?: AbortSignal): Promise<DeviceLeasesResponse> {
-    return this.send("GET", deviceRoutes.leases, { query: threadId ? { threadId } : undefined, signal });
   }
 
   /** The panel's picker: the lease answers `starting`; its boot arrives as `devices.lease` events. */
@@ -1282,16 +1259,8 @@ export class ApiClient {
     return this.send("GET", deviceRoutes.actions(leaseId), { signal });
   }
 
-  devicesSettings(signal?: AbortSignal): Promise<DevicesSettingsResponse> {
-    return this.send("GET", deviceRoutes.settings, { signal });
-  }
-
   updateDevicesSettings(patch: DevicesSettingsPatch): Promise<DevicesSettingsResponse> {
     return this.send("PUT", deviceRoutes.settings, { body: patch });
-  }
-
-  deviceSetup(platform: DevicePlatform, signal?: AbortSignal): Promise<DeviceSetupResponse> {
-    return this.send("GET", deviceRoutes.setup(platform), { signal });
   }
 
   /** Settings → Devices "Install all" / "Repair" (`actions` limits it to those fixes). */
@@ -1357,10 +1326,6 @@ export class ApiClient {
     return this.send("GET", boxRoutes.list, { signal });
   }
 
-  getBox(id: string, signal?: AbortSignal): Promise<BoxResponse> {
-    return this.send("GET", boxRoutes.box(id), { signal });
-  }
-
   /** Destroy a temporary box (a project box answers 409 `BOX_IS_PROJECT`: delete its project instead). */
   destroyBox(id: string): Promise<BoxResponse | undefined> {
     return this.send("DELETE", boxRoutes.box(id));
@@ -1398,13 +1363,7 @@ export class ApiClient {
 
   /** A box's setup log. The daemon serves text/plain, so this reads bytes rather than JSON. */
   async boxSetupLog(id: string, signal?: AbortSignal): Promise<string> {
-    const path = boxRoutes.setupLog(id);
-    if (!this.transporter.requestBytes) throw new Error("Logs are not supported on this connection.");
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", path, response.headers, undefined);
-    }
-    return new TextDecoder().decode(response.data);
+    return new TextDecoder().decode(await this.getBytes(boxRoutes.setupLog(id), "Logs are not supported on this connection.", { signal }));
   }
 
   listBoxKinds(signal?: AbortSignal): Promise<BoxKindsResponse> {
@@ -1516,14 +1475,8 @@ export class ApiClient {
    * The graph as one graph file (a `.zip` another Orquester imports as a new graph), over the
    * transport's byte channel. Refused while the graph is being linked.
    */
-  async exportKnowledgeGraph(id: string, signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) throw new Error("Export is not supported on this connection.");
-    const path = knowledgeRoutes.graphExport(id);
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal, ...(onProgress ? { onDownloadProgress: onProgress } : {}) });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
-    }
-    return response.data;
+  exportKnowledgeGraph(id: string, signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void): Promise<ArrayBuffer> {
+    return this.getBytes(knowledgeRoutes.graphExport(id), "Export is not supported on this connection.", { signal, onDownloadProgress: onProgress });
   }
 
   /**
@@ -1731,18 +1684,8 @@ export class ApiClient {
   }
 
   /** An image icon's bytes; `version` (from the identity) keeps a cache from serving stale ones. */
-  async readRepoIcon(repoKey: string, version: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) throw new Error("Repo icons are not supported on this connection.");
-    const response = await this.transporter.requestBytes({
-      method: "GET",
-      path: repoIdentityRoutes.icon,
-      query: { repoKey, v: version },
-      signal
-    });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", repoIdentityRoutes.icon, response.headers, undefined);
-    }
-    return response.data;
+  readRepoIcon(repoKey: string, version: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes(repoIdentityRoutes.icon, "Repo icons are not supported on this connection.", { query: { repoKey, v: version }, signal });
   }
 
   // --- GitHub link previews (the chat's link pills) ------------------------
@@ -1763,11 +1706,6 @@ export class ApiClient {
       query: projectPath ? { projectPath } : undefined,
       signal
     });
-  }
-
-  /** One prompt by id, whatever its scope (404 `SAVED_PROMPT_NOT_FOUND`). */
-  getSavedPrompt(id: string, signal?: AbortSignal): Promise<GetSavedPromptResponse> {
-    return this.send("GET", `/api/saved-prompts/${encodeURIComponent(id)}`, { signal });
   }
 
   createSavedPrompt(req: CreateSavedPromptRequest): Promise<SavedPrompt> {
@@ -1924,10 +1862,6 @@ export class ApiClient {
     return this.send("PUT", sessionProfileRoutes.instructions(profileId), { body: { revision, text } });
   }
 
-  getSessionProfilePrepareStatus(profileId: string, signal?: AbortSignal): Promise<SessionProfilePrepareStatusResponse> {
-    return this.send("GET", sessionProfileRoutes.prepareStatus(profileId), { signal });
-  }
-
   /** What Import from Global offers of `agent`'s own setup (`exists` checked against the profile). */
   getSessionProfileGlobalSource(
     profileId: string,
@@ -1972,14 +1906,8 @@ export class ApiClient {
   }
 
   /** The profile's portable `.zip` (no secret values), over the transport's byte channel. */
-  async exportSessionProfile(profileId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) throw new Error("Export is not supported on this connection.");
-    const path = sessionProfileRoutes.exportProfile(profileId);
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
-    }
-    return response.data;
+  exportSessionProfile(profileId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes(sessionProfileRoutes.exportProfile(profileId), "Export is not supported on this connection.", { signal });
   }
 
   /** A NEW profile from an export `.zip`, streamed as the raw body. */
@@ -2039,7 +1967,7 @@ export class ApiClient {
 
   /**
    * One workflow route: a refusal is a {@link WorkflowApiError} carrying the
-   * daemon's `code` and, for `INVALID_WORKFLOW`, its `problems`.
+   * daemon's `code`.
    */
   private async workflowSend<T>(
     method: TransportMethod,
@@ -2080,10 +2008,6 @@ export class ApiClient {
   /** Atomic patch operations. */
   patchWorkflow(id: string, req: PatchWorkflowRequest): Promise<WorkflowWriteResponse> {
     return this.workflowSend("POST", workflowRoutes.patch(id), { body: req });
-  }
-
-  validateWorkflow(req: ValidateWorkflowRequest, signal?: AbortSignal): Promise<ValidateWorkflowResponse> {
-    return this.workflowSend("POST", workflowRoutes.validate, { body: req, signal });
   }
 
   duplicateWorkflow(id: string): Promise<WorkflowWriteResponse> {
@@ -2147,25 +2071,6 @@ export class ApiClient {
   }
 
   /**
-   * A code/shell block's log as a chunked stream (`…/log?stream=&offset=&follow=1`),
-   * read like the other chunked routes: decoded text chunks, then `onEnd`.
-   * Open it only while the log is on screen, and close the handle when it leaves.
-   */
-  openWorkflowNodeLog(
-    runId: string,
-    nodeId: string,
-    opts: { stream?: "stdout" | "stderr"; offset?: number; follow?: boolean },
-    handlers: StreamHandlers
-  ): StreamHandle {
-    const query = buildQueryString({
-      stream: opts.stream,
-      offset: opts.offset,
-      follow: opts.follow ? 1 : undefined
-    });
-    return this.transporter.openStream(`${workflowRoutes.nodeLog(runId, nodeId)}${query}`, handlers);
-  }
-
-  /**
    * One window of a code/shell block's log (`…/log?stream=&offset=&maxBytes=`,
    * no follow): the redacted text plus the daemon's own position in the RAW
    * file (`X-Log-Next-Offset`) — the only offset a resume may use, since
@@ -2186,14 +2091,7 @@ export class ApiClient {
       signal
     });
     if (!response.ok) {
-      let body: unknown;
-      try {
-        const text = new TextDecoder().decode(response.data);
-        body = text ? JSON.parse(text) : undefined;
-      } catch {
-        body = undefined;
-      }
-      throw new WorkflowApiError(response.status, "GET", path, response.headers, body);
+      throw new WorkflowApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
     }
     return parseWorkflowLogWindow(response.data, response.headers ?? {}, opts.offset ?? 0);
   }
@@ -2528,32 +2426,6 @@ export class ApiClient {
     return this.send("POST", agentChatRoutes.mergeBackItem(id, mergeId), { body: req });
   }
 
-  /** The session's parent, its children and the merges waiting on either. */
-  sessionLineage(id: string, signal?: AbortSignal): Promise<SessionLineageResponse> {
-    return this.send("GET", agentChatRoutes.lineage(id), { signal });
-  }
-
-  /**
-   * A chat turn's unified diff, for the changed-files
-   * card's "view diff". Shows every change by default; `ignoreWhitespace`
-   * hides whitespace-only ones.
-   *
-   * An ordinary request on both transports — nothing about a chat read needs
-   * the multiplexed channel, which carries terminal bytes only.
-   */
-  agentChatTurnDiff(
-    id: string,
-    turnCount: number,
-    query?: TurnDiffQuery
-  ): Promise<TurnDiffResponse> {
-    return this.agentChat.turnDiff(id, turnCount, query);
-  }
-
-  /** One activity item's full, unslimmed payload. */
-  agentChatItem(id: string, itemId: string): Promise<ThreadItemResponse> {
-    return this.agentChat.readItem(id, itemId);
-  }
-
   /**
    * The whole streamed output of the tool call an item belongs to, as the
    * host joins its chunks (`GET …/items/:itemId/output`, read window by
@@ -2883,13 +2755,7 @@ export class ApiClient {
 
   /** The app's log tail. The daemon serves text/plain, so this reads bytes rather than JSON. */
   async desktopAppLog(id: string, appId: string, signal?: AbortSignal): Promise<string> {
-    const path = desktopRoutes.appLog(id, appId);
-    if (!this.transporter.requestBytes) throw new Error("Logs are not supported on this connection.");
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", path, response.headers, undefined);
-    }
-    return new TextDecoder().decode(response.data);
+    return new TextDecoder().decode(await this.getBytes(desktopRoutes.appLog(id, appId), "Logs are not supported on this connection.", { signal }));
   }
 
   desktopWindowAction(id: string, windowId: string, action: DesktopWindowAction): Promise<void> {
@@ -3026,32 +2892,12 @@ export class ApiClient {
    * transports without a reachable URL (the desktop unix socket).
    */
   buildStorageDownloadUrl(path: string): string | null {
-    if (this.transportKind !== "http") {
-      return null;
-    }
-    const base = this.connection.endpoint.replace(/\/$/, "");
-    const params = new URLSearchParams(fsPathQuery(path));
-    if (this.connection.password) {
-      params.set("token", this.connection.password);
-    }
-    return `${base}${storageRoutes.download}?${params.toString()}`;
+    return this.downloadUrl(storageRoutes.download, path);
   }
 
   /** As {@link downloadBytes}, for the storage download route. */
-  async downloadStorageBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (!this.transporter.requestBytes) {
-      throw new Error("Download is not supported on this connection.");
-    }
-    const response = await this.transporter.requestBytes({
-      method: "GET",
-      path: storageRoutes.download,
-      query: fsPathQuery(path),
-      signal
-    });
-    if (!response.ok) {
-      throw new ApiError(response.status, "GET", storageRoutes.download, response.headers, jsonBodyOf(response.data));
-    }
-    return response.data;
+  downloadStorageBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return this.getBytes(storageRoutes.download, "Download is not supported on this connection.", { query: fsPathQuery(path), signal });
   }
 }
 
@@ -3144,16 +2990,7 @@ export class ApiError extends Error {
   get retryAfterSeconds(): number | null {
     // Case-insensitive lookup: most transports lowercase header keys, but the
     // desktop NodeHttpClient path can surface a capitalized `Retry-After`.
-    const headers = this.headers;
-    let raw = headers?.["retry-after"];
-    if (raw === undefined && headers) {
-      for (const [key, value] of Object.entries(headers)) {
-        if (key.toLowerCase() === "retry-after") {
-          raw = value;
-          break;
-        }
-      }
-    }
+    const raw = headerOf(this.headers ?? {}, "retry-after");
     if (!raw) {
       return null;
     }
@@ -3165,43 +3002,6 @@ export class ApiError extends Error {
 /** The daemon's own message where it sent one, else a plain fallback. */
 export function apiErrorText(error: unknown, fallback: string): string {
   return (error instanceof ApiError ? error.serverMessage : null) ?? fallback;
-}
-
-const WORKFLOW_ERROR_CODES: ReadonlySet<string> = new Set<WorkflowErrorCode>([
-  "WORKFLOW_NOT_FOUND",
-  "RUN_NOT_FOUND",
-  "NODE_NOT_FOUND",
-  "REVISION_CONFLICT",
-  "INVALID_WORKFLOW",
-  "INVALID_REQUEST",
-  "WORKFLOWS_UNAVAILABLE",
-  "LIMIT_EXCEEDED",
-  "SECRET_INVALID",
-  "RUN_NOT_ACTIVE",
-  "ENGINE_UNAVAILABLE",
-  "INVALID_INPUT",
-  "GATE_NOT_FOUND",
-  "GATE_NOT_DECIDER",
-  "NOT_A_WORKFLOW_STEP",
-  "INVALID_REPORT"
-]);
-
-/** One validation problem off the wire, field by field; `null` when unusable. */
-function sanitizeWorkflowProblem(value: unknown): WorkflowProblem | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const severity = record.severity;
-  if (severity !== "error" && severity !== "warning" && severity !== "info") return null;
-  if (typeof record.message !== "string") return null;
-  const problem: WorkflowProblem = {
-    severity,
-    code: typeof record.code === "string" ? record.code : "unknown",
-    message: record.message
-  };
-  if (typeof record.nodeId === "string") problem.nodeId = record.nodeId;
-  if (typeof record.edgeId === "string") problem.edgeId = record.edgeId;
-  if (typeof record.field === "string") problem.field = record.field;
-  return problem;
 }
 
 /**
@@ -3232,10 +3032,10 @@ export class WorkflowApiError extends ApiError {
     return inner && typeof inner === "object" && !Array.isArray(inner) ? (inner as Record<string, unknown>) : null;
   }
 
-  /** The daemon's code, when it is one this client knows. */
-  get code(): WorkflowErrorCode | null {
+  /** The daemon's code. */
+  get code(): string | null {
     const code = this.errorObject?.code ?? (this.body as { code?: unknown } | undefined)?.code;
-    return typeof code === "string" && WORKFLOW_ERROR_CODES.has(code) ? (code as WorkflowErrorCode) : null;
+    return typeof code === "string" ? code : null;
   }
 
   /** `INVALID_INPUT`'s input errors (sanitized, field by field); `[]` otherwise. */
@@ -3250,18 +3050,6 @@ export class WorkflowApiError extends ApiError {
       errors.push(typeof record.input === "string" ? { input: record.input, message: record.message } : { message: record.message });
     }
     return errors;
-  }
-
-  /** `INVALID_WORKFLOW`'s problems (sanitized); `[]` otherwise. */
-  get problems(): WorkflowProblem[] {
-    const raw = this.errorObject?.problems;
-    if (!Array.isArray(raw)) return [];
-    const problems: WorkflowProblem[] = [];
-    for (const entry of raw) {
-      const problem = sanitizeWorkflowProblem(entry);
-      if (problem !== null) problems.push(problem);
-    }
-    return problems;
   }
 }
 

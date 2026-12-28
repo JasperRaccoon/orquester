@@ -189,7 +189,7 @@ export function McpAppFrame(props: {
   React.useEffect(() => {
     if (refused) return undefined;
     let cancelled = false;
-    apiRef.current.agentChatItem(sessionId, itemId).then(
+    apiRef.current.agentChat.readItem(sessionId, itemId).then(
       (response) => {
         if (!cancelled && response.item.kind === "activity") {
           setToolCall(mcpAppToolCallOfActivityPayload(response.item.payload));

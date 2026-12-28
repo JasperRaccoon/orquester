@@ -1336,7 +1336,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       setViewer({ title: copy.title, loading: true });
       void readFullOutput(
         {
-          item: (id) => api.agentChatItem(sessionId, id),
+          item: (id) => api.agentChat.readItem(sessionId, id),
           streamedOutput: (id) => api.agentChatItemOutput(sessionId, id, signal)
         },
         itemId,

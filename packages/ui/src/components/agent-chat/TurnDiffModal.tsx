@@ -60,8 +60,8 @@ export function useTurnDiff(
       return;
     }
     let current = true;
-    api
-      .agentChatTurnDiff(request.sessionId, request.turnCount, { ignoreWhitespace })
+    api.agentChat
+      .turnDiff(request.sessionId, request.turnCount, { ignoreWhitespace })
       .then((response) => {
         if (current) setAnswer({ request, ignoreWhitespace, state: { loading: false, diff: response.diff } });
       })
