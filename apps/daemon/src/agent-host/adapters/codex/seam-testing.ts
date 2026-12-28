@@ -92,7 +92,6 @@ interface OrchestratedCodex {
   received: () => MockReceived[];
   waitForHandled(match: (event: RuntimeEvent) => boolean): Promise<void>;
   providerBarrier(): Promise<void>;
-  stop(): Promise<void>;
 }
 
 /**
@@ -143,23 +142,18 @@ export async function orchestratedCodex(
   const consumed = orchestrator.consume(tracked.adapter);
   const running = orchestrator;
 
-  let stopped = false;
-  const stop = async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
+  cleanups.push(async () => {
     await tracked.adapter.stopAll();
     await consumed;
     await running.stop();
     abort.abort();
-  };
-  cleanups.push(stop);
+  });
   return {
     orchestrator: running,
     log: () => store.logs.get("thread-1") ?? [],
     received: () => server.received(),
     waitForHandled: tracked.waitForHandled,
-    providerBarrier: async () => { await tracked.adapter.readThread("thread-1"); },
-    stop
+    providerBarrier: async () => { await tracked.adapter.readThread("thread-1"); }
   };
 }
 
