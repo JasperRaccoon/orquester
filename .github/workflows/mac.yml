@@ -41,7 +41,21 @@ jobs:
         run: |
           rustup toolchain install "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)" --profile minimal --no-self-update
           rustup default "$(sed -n 's/^RUST_VERSION=//p' deploy/install-rust.sh)"
-          command -v tmux || brew install -q tmux
+          # Homebrew has no tmux ready for Intel: it makes it, and all it needs, for most of an hour.
+          from_source() { # url sha256 configure's options
+            curl -fsSL "$1" -o "$RUNNER_TEMP/source.tgz"
+            echo "$2  $RUNNER_TEMP/source.tgz" | shasum -a 256 -c -
+            rm -rf "$RUNNER_TEMP/source"; mkdir "$RUNNER_TEMP/source"
+            tar -xzf "$RUNNER_TEMP/source.tgz" -C "$RUNNER_TEMP/source" --strip-components 1
+            (cd "$RUNNER_TEMP/source" && ./configure --prefix="$RUNNER_TEMP/tmux" "${@:3}" && make -j4 && make install) > "$RUNNER_TEMP/source.log" 2>&1 || { tail -n 40 "$RUNNER_TEMP/source.log"; exit 1; }
+          }
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/tmux/lib/pkgconfig"
+          from_source https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz \
+            92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb --disable-shared --disable-openssl --disable-samples
+          from_source https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz \
+            16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951 --disable-utf8proc
+          "$RUNNER_TEMP/tmux/bin/tmux" -V
+          echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
           # macOS's own openssl makes other certificates than the tests ask for.
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
           npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
@@ -54,7 +68,7 @@ jobs:
           # As scripts/x does on Linux: a test never sees this machine's home. A short TMPDIR, for the
           # sockets the tests make: macOS allows 104 bytes for a socket's path. And in memory: macOS
           # makes every fsync wait for the disk itself, which here is a slow one.
-          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" CARGO_INCREMENTAL=0
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
           mkdir -p "$RUNNER_TEMP/logs"
           diskutil erasevolume APFS o "$(hdiutil attach -nomount ram://6291456 | tr -d '[:space:]')"
           sudo diskutil enableOwnership /Volumes/o
@@ -109,7 +123,6 @@ jobs:
       # An app that does not open, or whose daemon does not start, is not worth downloading.
       - name: Start it
         run: |
-          command -v tmux || brew install -q tmux
           hdiutil attach -quiet -nobrowse -mountpoint /tmp/dmg apps/desktop/release/*.dmg
           cp -R /tmp/dmg/Orquester.app /tmp/Orquester.app
           hdiutil detach -quiet /tmp/dmg

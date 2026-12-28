@@ -9,7 +9,6 @@ async fn run(args: &[&str]) -> String {
 
 /// "new sessions keep the client's scrollback in history; existing panes keep theirs"
 #[rt::test]
-#[cfg_attr(target_os = "macos", ignore = "Homebrew's tmux gives existing panes the new limit too")]
 async fn new_sessions_keep_the_clients_scrollback_existing_panes_keep_theirs() {
     let Some(TestTmux { ref tmux, ref dir, ref socket }) = TestTmux::new("orq-tmux-history-") else {
         return;
