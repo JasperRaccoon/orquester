@@ -39,29 +39,15 @@ export interface GptImageAccountOption {
   missing: boolean;
 }
 
-const PLAN_LABELS: Record<string, string> = {
-  free: "Free",
-  go: "Go",
-  plus: "Plus",
-  pro: "Pro",
-  team: "Team",
-  business: "Business",
-  enterprise: "Enterprise",
-  edu: "Edu"
-};
-
-/** `plus` → "Plus"; an unknown plan keeps its words, capitalised. */
+/** `plus` → "Plus": the plan's words, capitalised. */
 export function gptImagePlanLabel(plan: string | null): string | null {
   const key = plan?.trim().toLowerCase();
   if (!key) return null;
-  return (
-    PLAN_LABELS[key] ??
-    key
-      .split(/[\s_-]+/)
-      .filter(Boolean)
-      .map((word) => word[0]!.toUpperCase() + word.slice(1))
-      .join(" ")
-  );
+  return key
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join(" ");
 }
 
 /**
