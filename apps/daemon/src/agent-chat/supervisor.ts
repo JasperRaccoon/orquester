@@ -1045,7 +1045,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   * The  `POST /api/agent-host/stop`: ask the host to write continuation
+   * `POST /api/agent-host/stop`: ask the host to write continuation
    * markers and drain, then restart it. Returns the new instance id, or null
    * when the replacement never reached readiness.
    *

@@ -285,7 +285,7 @@ impl AgentHostSupervisor {
         self.opts.adapters.load_per_cpu.as_ref().map(|load| load()).filter(|load| load.is_finite()).unwrap_or(0.0)
     }
 
-    /// The  `POST /api/agent-host/stop`: ask the host to write continuation markers and drain, then restart it. The new
+    /// `POST /api/agent-host/stop`: ask the host to write continuation markers and drain, then restart it. The new
     /// instance id, or `None` when the replacement never reached readiness. Queued at the call, awaited or not.
     ///
     /// It never asks for a hold: a manual stop restarts at once, and the host's `/stop` writes the resume
