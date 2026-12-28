@@ -1,14 +1,13 @@
 import React from "react";
-import { FolderTree, GitBranch, Globe, ListTodo, Maximize2, Monitor, PenTool, Workflow, X } from "lucide-react";
+import { Maximize2, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { HomeView } from "./HomeView";
 import { ProjectOverview } from "./ProjectOverview";
-import { desktopTabTitle } from "../../lib/desktop-state";
-import { getRegistryIcon } from "../../icons";
 import { SessionStatusDot } from "../ui/session-status-dot";
 import { LimitedMarker } from "../ui/limited-marker";
 import { IconButton, ResizeHandle } from "../ui";
 import { LazyBoundary, LoadingPane, lazyNamed } from "../ui/lazy";
+import { tabIcon, tabTitle } from "../topbar/tab-parts";
 import { useIsDesktop, useRegistry } from "../../hooks";
 import { useBackClose } from "../../hooks/use-back-close";
 import { useElementWidth } from "../../hooks/use-element-width";
@@ -18,7 +17,6 @@ import { ChatLoadingScreen } from "../agent-chat/ChatLoadingScreen";
 import { SecretFilesProjectBar } from "../secret-files/SecretFilesProjectBar";
 import { activeChatSessionIdFor, holdActiveChatTab, setActiveChatTab } from "../../lib/agent-chat-active-tab";
 import {
-  isSessionTab,
   tabSession,
   useActiveTabId,
   serverViewOpen,
@@ -48,39 +46,6 @@ const WorkflowEditorTab = lazyNamed(() => import("../workflows/WorkflowEditorTab
 const WhiteboardView = lazyNamed(() => import("../whiteboard/WhiteboardView"), "WhiteboardView");
 const BrowserView = lazyNamed(() => import("../browser/BrowserView"), "BrowserView");
 const DesktopView = lazyNamed(() => import("../desktop/DesktopView"), "DesktopView");
-
-/** Icon shown in a grid-cell header — mirrors the tab strip. */
-function cellIcon(tab: ProjectTab): React.ReactNode {
-  const session = tabSession(tab);
-  return session ? (
-    getRegistryIcon(session.kind, session.refId, 13)
-  ) : tab.type === "git" ? (
-    <GitBranch size={13} />
-  ) : tab.type === "todo" ? (
-    <ListTodo size={13} />
-  ) : tab.type === "workflow" ? (
-    <Workflow size={13} />
-  ) : tab.type === "whiteboard" ? (
-    <PenTool size={13} />
-  ) : tab.type === "browser" ? (
-    <Globe size={13} />
-  ) : tab.type === "desktop" ? (
-    <Monitor size={13} />
-  ) : (
-    <FolderTree size={13} />
-  );
-}
-
-function cellTitle(tab: ProjectTab): string {
-  if (isSessionTab(tab)) {
-    return tab.session.title;
-  }
-  return tab.type === "browser"
-    ? tab.browser.title || "Browser"
-    : tab.type === "desktop"
-      ? desktopTabTitle(tab.desktop)
-      : tab.title;
-}
 
 /** The frame showing between two grid cells, and around them (px). */
 const GRID_GAP = 6;
@@ -481,9 +446,9 @@ const ProjectMain: React.FC<{ hidden: boolean }> = ({ hidden }) => {
                     if (!(event.target instanceof Element && event.target.closest("button"))) setViewMode("tabs");
                   }}
                 >
-                  <span className="shrink-0">{cellIcon(tab)}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium" title={cellTitle(tab)}>
-                    {cellTitle(tab)}
+                  <span className="shrink-0">{tabIcon(tab, 13)}</span>
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium" title={tabTitle(tab)}>
+                    {tabTitle(tab)}
                   </span>
                   <LimitedMarker session={tabSession(tab)} />
                   {tabSession(tab) ? (
