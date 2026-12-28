@@ -33,20 +33,20 @@ const GROK_MAX_SESSIONS: usize = 500;
 const READ_CONCURRENCY: usize = 16;
 
 /// [`list_agent_conversations`]'s options.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentConversationOptions {
-    /// `<appdir>/daemon`. Supplying it lets the scan see MANAGED agent homes as well as the daemon's own HOME.
-    pub daemon_dir: Option<String>,
-    /// The managed account ids the daemon has registered. When given, only their homes are scanned: a home left behind by a deleted
-    /// account (a CLI still running under it re-creates the path) is not an account, and a resume offered under it would name an id the
+    /// `<appdir>/daemon`: where the MANAGED agent homes are, scanned as well as the daemon's own HOME.
+    pub daemon_dir: String,
+    /// The managed account ids the daemon has registered. Only their homes are scanned: a home left behind by a deleted account
+    /// (a CLI still running under it re-creates the path) is not an account, and a resume offered under it would name an id the
     /// daemon cannot launch.
-    pub account_ids: Option<IndexSet<String>>,
+    pub account_ids: IndexSet<String>,
 }
 
 /// Every agent's conversations for `project_path` (an absolute path), newest first. Listers run concurrently; a failing one contributes
 /// nothing.
 pub async fn list_agent_conversations(project_path: &str, opts: AgentConversationOptions) -> Vec<AgentConversationSummary> {
-    let roots = agent_home_roots(opts.daemon_dir.as_deref(), opts.account_ids.as_ref()).await;
+    let roots = agent_home_roots(&opts.daemon_dir, &opts.account_ids).await;
     let (claude, codex, grok) =
         futures::join!(list_claude(project_path, &roots.claude), list_codex(project_path, &roots.codex), list_grok(project_path, &roots.grok));
     let mut rows: Vec<AgentConversationSummary> = [claude, codex, grok].into_iter().flat_map(|listed| listed.unwrap_or_default()).collect();
@@ -96,8 +96,7 @@ struct AgentHomeRoots {
 /// Scanning only the daemon's own HOME would hide most of it: a session launched under a MANAGED ACCOUNT runs with a relocated home
 /// (`CLAUDE_CONFIG_DIR`/`CODEX_HOME`/`GROK_HOME` → `<daemon_dir>/agent-accounts/<family>/<id>/home`), the same set the agent hooks are
 /// installed into. Best-effort throughout: an unreadable dir simply contributes no roots.
-async fn agent_home_roots(daemon_dir: Option<&str>, account_ids: Option<&IndexSet<String>>) -> AgentHomeRoots {
-    let daemon_dir = daemon_dir.filter(|dir| !dir.is_empty());
+async fn agent_home_roots(daemon_dir: &str, account_ids: &IndexSet<String>) -> AgentHomeRoots {
     let (claude, codex, grok) = futures::join!(
         family_roots("CLAUDE_CONFIG_DIR", "claude", daemon_dir, account_ids),
         family_roots("CODEX_HOME", "codex", daemon_dir, account_ids),
@@ -106,19 +105,16 @@ async fn agent_home_roots(daemon_dir: Option<&str>, account_ids: Option<&IndexSe
     AgentHomeRoots { claude, codex, grok }
 }
 
-async fn family_roots(home_variable: &str, family: &str, daemon_dir: Option<&str>, account_ids: Option<&IndexSet<String>>) -> Vec<AgentHomeRoot> {
+async fn family_roots(home_variable: &str, family: &str, daemon_dir: &str, account_ids: &IndexSet<String>) -> Vec<AgentHomeRoot> {
     let system = env::truthy(home_variable).unwrap_or_else(|| join(&[&rt::os::homedir(), &format!(".{family}")]));
     let mut roots = vec![AgentHomeRoot { dir: system, home: AgentConversationHome::System, account_id: None }];
-    let Some(daemon_dir) = daemon_dir else { return roots };
     let family_dir = join(&[daemon_dir, "agent-accounts", family]);
     for id in subdir_names(&family_dir).await {
-        if account_ids.is_none_or(|known| known.contains(&id)) {
+        if account_ids.contains(&id) {
             let dir = join(&[&family_dir, &id, "home"]);
             roots.push(AgentHomeRoot { dir, home: AgentConversationHome::Account, account_id: Some(id) });
         }
     }
-    let mut seen = IndexSet::new();
-    roots.retain(|root| seen.insert(root.dir.clone()));
     roots
 }
 

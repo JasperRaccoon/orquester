@@ -60,7 +60,7 @@ test("claude history is read from the dir the CLI names after the project path",
   }
 
   for (const [id, projectPath] of cases) {
-    const rows = await listAgentConversations(projectPath);
+    const rows = await listAgentConversations(projectPath, { daemonDir: join(root, "daemon"), accountIds: new Set() });
     assert.deepEqual(rows.map((row) => row.id), [id], projectPath);
   }
 
@@ -79,7 +79,7 @@ test("a claude dir name over 200 chars is matched by its prefix and the transcri
   await writeClaudeTranscript(home, projectPath, "mine", "hola", `${prefix}-1dz4k7q`);
   await writeClaudeTranscript(home, otherPath, "theirs", "hola", `${prefix}-9w0e2rb`);
 
-  const rows = await listAgentConversations(projectPath);
+  const rows = await listAgentConversations(projectPath, { daemonDir: join(root, "daemon"), accountIds: new Set() });
   assert.deepEqual(rows.map((row) => row.id), ["mine"]);
 
   await rm(root, { recursive: true, force: true });
@@ -107,7 +107,7 @@ test("every conversation is attributed to the home it was read from", async () =
     "from a retired proxy launcher"
   );
 
-  const rows = await listAgentConversations(projectPath, { daemonDir });
+  const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["acc1f2e3"]) });
   const byId = new Map(rows.map((row) => [row.id, row]));
   assert.deepEqual(new Set(byId.keys()), new Set(["sys-1", "acct-1"]));
 
@@ -139,7 +139,7 @@ test("a codex account home is attributed, and unrelated projects are ignored", a
   await writeFile(join(day, "rollout-2026-01-02T03-04-05-mine.jsonl"), meta(projectPath, "codex-mine"), "utf8");
   await writeFile(join(day, "rollout-2026-01-02T03-04-06-other.jsonl"), meta(otherPath, "codex-other"), "utf8");
 
-  const rows = await listAgentConversations(projectPath, { daemonDir });
+  const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["accbeef"]) });
   assert.deepEqual(
     rows.map((row) => [row.id, row.agentRefId, row.home, row.accountId]),
     [["codex-mine", "codex", "account", "accbeef"]]
@@ -175,26 +175,6 @@ test("a home left behind by a deleted account is not scanned", async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-test("without a daemonDir only the system homes are scanned", async () => {
-  const root = await scratch();
-  const daemonDir = join(root, "daemon");
-  const projectPath = join(root, "workspaces", "acme", "solo");
-
-  await writeClaudeTranscript(process.env.CLAUDE_CONFIG_DIR as string, projectPath, "sys-only", "hello");
-  await writeClaudeTranscript(
-    join(daemonDir, "agent-accounts", "claude", "acchidden", "home"),
-    projectPath,
-    "acct-hidden",
-    "hello"
-  );
-
-  const rows = await listAgentConversations(projectPath);
-  assert.deepEqual(rows.map((row) => row.id), ["sys-only"]);
-  assert.equal(rows[0]?.home, "system");
-
-  await rm(root, { recursive: true, force: true });
-});
-
 test("grok rows a managed home reaches through its sessions symlink are listed once, under the system home", async () => {
   // How a managed Grok account is seeded on a deployed host: its `sessions`
   // is a symlink to the system home's, so every conversation it writes lands
@@ -221,7 +201,7 @@ test("grok rows a managed home reaches through its sessions symlink are listed o
   await mkdir(accountHome, { recursive: true });
   await symlink(systemSessions, join(accountHome, "sessions"));
 
-  const rows = await listAgentConversations(projectPath, { daemonDir });
+  const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["accg1"]) });
   assert.deepEqual(
     rows.map((row) => [row.id, row.agentRefId, row.title, row.home, row.accountId]),
     [["01a0f691-f54d-7292-9691-173b2865837d", "grok", "Review docs for bugs", "system", undefined]]
@@ -253,7 +233,7 @@ test("codex rows an Agent Profile home writes through its sessions link are list
     "utf8"
   );
 
-  const rows = await listAgentConversations(projectPath, { daemonDir });
+  const rows = await listAgentConversations(projectPath, { daemonDir, accountIds: new Set(["acc1"]) });
   assert.deepEqual(
     rows.map((row) => [row.id, row.agentRefId, row.home, row.accountId]),
     [["codex-profile", "codex", "system", undefined]]

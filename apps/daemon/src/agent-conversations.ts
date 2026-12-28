@@ -48,17 +48,17 @@ const READ_CONCURRENCY = 16;
 
 interface AgentConversationOptions {
   /**
-   * `<appdir>/daemon`. Supplying it lets the scan see MANAGED agent homes as
-   * well as the daemon's own HOME — see `agentHomeRoots`.
+   * `<appdir>/daemon`: where the MANAGED agent homes are, scanned as well as
+   * the daemon's own HOME — see `agentHomeRoots`.
    */
-  daemonDir?: string;
+  daemonDir: string;
   /**
-   * The managed account ids the daemon has registered. When given, only their
-   * homes are scanned: a home left behind by a deleted account (a CLI still
+   * The managed account ids the daemon has registered. Only their homes are
+   * scanned: a home left behind by a deleted account (a CLI still
    * running under it re-creates the path) is not an account, and a resume
    * offered under it would name an id the daemon cannot launch.
    */
-  accountIds?: ReadonlySet<string>;
+  accountIds: ReadonlySet<string>;
 }
 
 /**
@@ -67,7 +67,7 @@ interface AgentConversationOptions {
  */
 export async function listAgentConversations(
   projectPath: string,
-  opts: AgentConversationOptions = {}
+  opts: AgentConversationOptions
 ): Promise<AgentConversationSummary[]> {
   const roots = await agentHomeRoots(opts.daemonDir, opts.accountIds);
   const listers: Array<() => Promise<AgentConversationSummary[]>> = [
@@ -148,39 +148,22 @@ function attribution(root: AgentHomeRoot): Pick<AgentConversationSummary, "home"
  * the same set `agent-hooks.ts` installs hooks into. Best-effort throughout:
  * an unreadable dir simply contributes no roots.
  */
-async function agentHomeRoots(
-  daemonDir?: string,
-  accountIds?: ReadonlySet<string>
-): Promise<AgentHomeRoots> {
+async function agentHomeRoots(daemonDir: string, accountIds: ReadonlySet<string>): Promise<AgentHomeRoots> {
   const home = homedir();
   const roots: AgentHomeRoots = {
     claude: [{ dir: process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), home: "system" }],
     codex: [{ dir: process.env.CODEX_HOME || join(home, ".codex"), home: "system" }],
     grok: [{ dir: process.env.GROK_HOME || join(home, ".grok"), home: "system" }]
   };
-  if (!daemonDir) {
-    return roots;
-  }
   const accountsDir = join(daemonDir, "agent-accounts");
-  const families = ["claude", "codex", "grok"] as const;
   await Promise.all(
-    families.map(async (family) => {
+    (["claude", "codex", "grok"] as const).map(async (family) => {
       for (const id of await subdirNames(join(accountsDir, family))) {
-        if (accountIds !== undefined && !accountIds.has(id)) continue;
+        if (!accountIds.has(id)) continue;
         roots[family].push({ dir: join(accountsDir, family, id, "home"), home: "account", accountId: id });
       }
     })
   );
-  for (const family of families) {
-    const seen = new Set<string>();
-    roots[family] = roots[family].filter((root) => {
-      if (seen.has(root.dir)) {
-        return false;
-      }
-      seen.add(root.dir);
-      return true;
-    });
-  }
   return roots;
 }
 

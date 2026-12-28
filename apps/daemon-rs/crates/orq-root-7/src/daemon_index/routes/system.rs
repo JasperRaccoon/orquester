@@ -188,8 +188,8 @@ async fn conversations(ctx: Rc<ServerContext>, request: Request, _reply: Reply) 
         let accounts = ctx.services.agent_accounts.as_ref()?.list().ok()?.accounts;
         // The daemon dir lets the scan reach the MANAGED agent homes, not just the daemon's own HOME.
         let options = AgentConversationOptions {
-            daemon_dir: Some(ctx.resolved.daemon_dir.clone()),
-            account_ids: Some(accounts.into_iter().map(|account| account.id).collect()),
+            daemon_dir: ctx.resolved.daemon_dir.clone(),
+            account_ids: accounts.into_iter().map(|account| account.id).collect(),
         };
         Some(list_agent_conversations(&resolve(&[path]), options).await)
     };
