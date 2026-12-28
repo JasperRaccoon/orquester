@@ -5770,6 +5770,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   const deleteThread = async (threadId: string): Promise<void> =>
     whenReady(async () => {
+      // A fork still being cut has no log to delete yet, and writes one when the provider answers:
+      // the child is deleted once it is there.
+      for (let running = forksInFlight.get(threadId); running; running = forksInFlight.get(threadId)) {
+        await running.catch(() => undefined);
+      }
       const runtime = await loadRuntime(threadId);
       const head = headOf(runtime);
       // The host settles pending requests, stops the provider child, prunes

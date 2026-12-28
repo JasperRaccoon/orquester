@@ -839,6 +839,41 @@ async fn never_hands_back_a_deleted_fork_child_for_a_repeated_fork() {
     host.stop().await.unwrap();
 }
 
+/// "a delete that arrives while the provider is still forking waits for the child and takes it down"
+#[rt::test]
+async fn a_delete_that_arrives_while_the_provider_is_still_forking_waits_for_the_child_and_takes_it_down() {
+    let (forking, held) = (Deferred::new(), Deferred::new());
+    let (entered, answer) = (forking.clone(), held.clone());
+    let claude = create_scripted_adapter(ScriptedAdapterOptions {
+        id: Some(AgentAdapterId::Claude),
+        fork_conversation: Some(Rc::new(move |input| {
+            entered.resolve(());
+            let answered = answer.promise();
+            Box::pin(async move {
+                answered.await;
+                Ok(ForkConversationResult { resume_cursor: forked_session(&input) })
+            })
+        })),
+        ..Default::default()
+    });
+    let host = host_of(&[&claude]);
+    let parent_id = parent(&host, "claude").await;
+    let first = run_turn(&host, &claude, &parent_id, "first", "one").await;
+    let forked = fork(&host, &parent_id, at_reply("child", "claude", &first));
+    forking.promise().await;
+    let deleted = host.orchestrator.delete_thread("child");
+    // The delete runs as far as it gets while the provider still holds its answer.
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    held.resolve(());
+    forked.await.unwrap();
+    deleted.await.unwrap();
+    host.settle().await.unwrap();
+    assert_eq!(log(&host, "child").len(), 0, "no thread is left behind without a tab");
+    host.stop().await.unwrap();
+}
+
 /// "refuses an unknown parent, another agent, a running reply and an existing child"
 #[rt::test]
 async fn refuses_an_unknown_parent_another_agent_a_running_reply_and_an_existing_child() {

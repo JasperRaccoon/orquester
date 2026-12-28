@@ -287,6 +287,8 @@ impl Core {
     }
 
     async fn delete_thread_now(self: &Rc<Self>, thread_id: &str) -> Result<()> {
+        // A fork still being cut has no log to delete yet, and writes one when the provider answers: the child is deleted once it is there.
+        self.running_fork_settled(thread_id).await;
         let runtime = self.load_runtime(thread_id).await?;
         let head = self.head_of(&runtime);
         // The host settles pending requests, stops the provider child, prunes every checkpoint ref under the thread's prefix and removes the directory. A

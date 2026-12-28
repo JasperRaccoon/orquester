@@ -275,13 +275,7 @@ impl Core {
     ) -> Result<ForkHostThreadResponse> {
         // One fork per child at a time: a repeat (the daemon's retry of an answer it lost, or its reconcile) that arrives while the first is still cutting
         // waits for it and gets its answer, never a second `thread.created` racing the first.
-        loop {
-            let running = self.forks_in_flight.borrow().get(thread_id).cloned();
-            let Some(running) = running else { break };
-            let _ = running.clone().await;
-            // Its own caller may not have run yet to take it out.
-            self.forget_fork(thread_id, &running);
-        }
+        self.running_fork_settled(thread_id).await;
         if request.confirm_only == Some(true) {
             let runtime = self.load_runtime(thread_id).await?;
             if !runtime.deleted.get()
@@ -300,6 +294,17 @@ impl Core {
         let answer = run.clone().await;
         self.forget_fork(thread_id, &run);
         answer
+    }
+
+    /// Once no fork of this child is being cut.
+    pub(crate) async fn running_fork_settled(self: &Rc<Self>, thread_id: &str) {
+        loop {
+            let running = self.forks_in_flight.borrow().get(thread_id).cloned();
+            let Some(running) = running else { return };
+            let _ = running.clone().await;
+            // Its own caller may not have run yet to take it out.
+            self.forget_fork(thread_id, &running);
+        }
     }
 
     /// Take a settled fork out of [`Core::forks_in_flight`], unless another took its place.

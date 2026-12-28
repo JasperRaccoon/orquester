@@ -913,6 +913,34 @@ describe("forkThread", () => {
     await host.stop();
   });
 
+  it("a delete that arrives while the provider is still forking waits for the child and takes it down", async () => {
+    let entered!: () => void;
+    const forking = new Promise<void>((resolve) => { entered = resolve; });
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const claude = createScriptedAdapter({
+      id: "claude",
+      forkConversation: async (input) => {
+        entered();
+        await held;
+        return { resumeCursor: { threadId: input.threadId, resume: "forked-session" } };
+      }
+    });
+    const host = createTestHost({ adapters: { claude } });
+    const parentId = await host.createThread({ threadId: "parent" });
+    const first = await runTurn(host, claude, parentId, "first", "one");
+    const forked = host.orchestrator.forkThread(parentId, forkRequest("child", "claude", { messageId: first.replyId }));
+    await forking;
+    const deleted = host.orchestrator.deleteThread("child");
+    // The delete runs as far as it gets while the provider still holds its answer.
+    await new Promise((resolve) => setImmediate(resolve));
+    answer();
+    await Promise.all([forked, deleted]);
+    await host.settle();
+    assert.deepEqual(logOf(host, "child"), [], "no thread is left behind without a tab");
+    await host.stop();
+  });
+
   it("refuses an unknown parent, another agent, a running reply and an existing child", async () => {
     const claude = createScriptedAdapter({ id: "claude" });
     const grok = createScriptedAdapter({ id: "grok" });
