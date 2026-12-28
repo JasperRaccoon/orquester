@@ -79,7 +79,7 @@ func connectHelper(t *testing.T, hub *desktopHub, version string, start func(*st
 	go func() {
 		ended <- runDeskHelperSession(helper, version, start, func() []string { return []string{"PATH=" + os.Getenv("PATH")} })
 	}()
-	session := hub.await(nil)
+	session := hub.await()
 	if session == nil {
 		t.Fatal("the helper did not connect")
 	}
@@ -88,8 +88,7 @@ func connectHelper(t *testing.T, hub *desktopHub, version string, start func(*st
 }
 
 func testHub(version string) *desktopHub {
-	hub := newDesktopHub(log.New(io.Discard, "", 0), version, true)
-	return hub
+	return newDesktopHub(log.New(io.Discard, "", 0), version)
 }
 
 // The helper resolves commands on its own PATH: give it one that exists everywhere.

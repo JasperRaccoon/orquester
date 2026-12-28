@@ -28,7 +28,7 @@ func (a *Agent) desktopStart(spec *wire.ExecSpec, shell bool) (*startSpec, error
 	return &startSpec{
 		pty: spec.Pty,
 		remote: func() (process, error) {
-			session := hub.await(nil)
+			session := hub.await()
 			if session == nil {
 				return nil, rpcErr("NO_DESKTOP_SESSION", noDesktopSessionMessage)
 			}
