@@ -4,6 +4,8 @@ import React from "react";
 import type {
   AttachmentRef,
   ParsedToolApprovalSummary,
+  PendingApproval,
+  PendingUserInput,
   SecretRequestSummary,
   ThreadItem,
   ToolApprovalAnswer
@@ -25,7 +27,7 @@ import { TimelineRowContext, useTimelineRowContext, type TimelineRowContextValue
 import { prepareImageForUpload } from "../composer/composer-image-fit";
 import { ApprovalCard } from "./ApprovalCard";
 import { McpAppConsentCard } from "./McpAppConsentCard";
-import { mcpAppConsents } from "../../../lib/agent-chat/mcp-app-consent";
+import { mcpAppConsents, type McpAppConsentRequest } from "../../../lib/agent-chat/mcp-app-consent";
 import { BackgroundLivenessBanner } from "./BackgroundLivenessBanner";
 import { PlanReadyBanner } from "./PlanReadyBanner";
 import { QuestionCard, type QuestionAttachment } from "./QuestionCard";
@@ -57,7 +59,6 @@ export interface DockNotice {
   title: React.ReactNode;
   description?: React.ReactNode;
   icon?: React.ReactNode;
-  actions?: React.ReactNode;
   /** A second row under the title (`BannerCard`'s body): actions that would crowd a narrow first row. */
   body?: React.ReactNode;
   onDismiss?: () => void;
@@ -114,9 +115,25 @@ export interface ChatBannerDockExtraProps {
   onOpenFile?: (path: string) => void;
 }
 
+/** What the dock's card shows: the front request of each kind and how many wait with it. */
+interface DockView {
+  sessionId: string;
+  card: DockCard;
+  approval: PendingApproval | null;
+  approvalCount: number;
+  toolApproval: ParsedToolApprovalSummary | null;
+  toolApprovalCount: number;
+  userInput: PendingUserInput | null;
+  secretRequest: SecretRequestSummary | null;
+  secretRequestCount: number;
+  appConsent: McpAppConsentRequest | null;
+  appConsentCount: number;
+  planTitle: string | null;
+}
+
 const NO_SECRET_REQUESTS: readonly SecretRequestSummary[] = [];
 
-/** Match `ac-banner-exit`: keep a dismissed notice mounted while it leaves. */
+/** Match `ac-banner-exit`: keep a dismissed notice or an answered card mounted while it leaves. */
 const DISMISS_TRANSITION_MS = 220;
 
 /**
@@ -174,15 +191,14 @@ export function ChatBannerDock({
     Record<string, QuestionAttachment[]>
   >({});
 
-  const approval = approvals[0] ?? null;
-  const userInput = userInputs[0] ?? null;
+  // More files picked for one question than it takes: said in the notice stack.
+  const [attachmentNotice, setAttachmentNotice] = React.useState<string | null>(null);
 
   // Orquester approval cards: daemon-owned and memory-only, like the secret
   // cards; answered on their own route only. Secrets typed on one go from the card to that
   // route's body and nowhere else on this side.
   const storedToolApprovals = useToolApprovals(sessionId, toolApprovalsProp === undefined);
   const toolApprovals = toolApprovalsProp ?? storedToolApprovals;
-  const toolApproval = toolApprovals[0] ?? null;
   const api = useAppStore((state) => state.api);
   const openSettings = useAppStore((state) => state.openSettings);
   // An answer that arrived after the card ended: said here, since the card itself is gone.
@@ -213,7 +229,6 @@ export function ChatBannerDock({
       api ? fetchToolApprovalDetail(api, sessionId, approvalId) : Promise.resolve(null),
     [api, sessionId]
   );
-  const secretRequest = onAnswerSecret ? (secretRequests[0] ?? null) : null;
 
   // MCP Apps: this dock is where an app of this thread
   // asks for consent. While it is mounted the thread can be asked; an app
@@ -224,7 +239,51 @@ export function ChatBannerDock({
     () => mcpAppConsents.pending(sessionId),
     () => mcpAppConsents.pending(sessionId)
   );
-  const appConsent = appConsents[0] ?? null;
+
+  const live: DockView = {
+    sessionId,
+    card: null,
+    approval: approvals[0] ?? null,
+    approvalCount: approvals.length,
+    toolApproval: toolApprovals[0] ?? null,
+    toolApprovalCount: toolApprovals.length,
+    userInput: userInputs[0] ?? null,
+    secretRequest: onAnswerSecret ? (secretRequests[0] ?? null) : null,
+    secretRequestCount: secretRequests.length,
+    appConsent: appConsents[0] ?? null,
+    appConsentCount: appConsents.length,
+    planTitle
+  };
+  const liveCard = resolveDockCard({
+    hasApproval: live.approval !== null,
+    hasToolApproval: live.toolApproval !== null,
+    hasUserInput: live.userInput !== null,
+    hasSecretRequest: live.secretRequest !== null,
+    hasActionableProposedPlan: actionableProposedPlan,
+    isMobile,
+    hasAppConsent: live.appConsent !== null
+  });
+  live.card = liveCard;
+  /*
+   * The last card stays mounted, with the request it showed, while it leaves:
+   * the user sees where it went. It takes no input then: `inert`, and for the
+   * question neither the digit keys nor the composer's text.
+   */
+  const heldViewRef = React.useRef<DockView | null>(null);
+  if (liveCard !== null) heldViewRef.current = live;
+  const [, redraw] = React.useReducer((count: number) => count + 1, 0);
+  React.useEffect(() => {
+    if (liveCard !== null || heldViewRef.current === null) return;
+    const timer = setTimeout(() => {
+      heldViewRef.current = null;
+      redraw();
+    }, DISMISS_TRANSITION_MS);
+    return () => clearTimeout(timer);
+  }, [liveCard]);
+  const held = heldViewRef.current;
+  const cardLeaving = liveCard === null && held !== null && held.sessionId === sessionId;
+  const view = cardLeaving ? held : live;
+  const { card, approval, toolApproval, userInput, secretRequest, appConsent } = view;
 
   /*
    * The question card renders the chat's markdown, whose images resolve
@@ -249,6 +308,7 @@ export function ChatBannerDock({
   const userInputRequestId = userInput?.requestId ?? null;
   React.useEffect(() => {
     setQuestionAttachments({});
+    setAttachmentNotice(null);
   }, [userInputRequestId, sessionId]);
 
   React.useEffect(
@@ -257,45 +317,6 @@ export function ChatBannerDock({
     },
     []
   );
-
-  const liveCard = resolveDockCard({
-    hasApproval: approval !== null,
-    hasToolApproval: toolApproval !== null,
-    hasUserInput: userInput !== null,
-    hasSecretRequest: secretRequest !== null,
-    hasActionableProposedPlan: actionableProposedPlan,
-    isMobile,
-    hasAppConsent: appConsent !== null
-  });
-  /*
-   * Answering an approval or a question used to make the card vanish in
-   * one frame — only the ambient notices got the drop. Hold the resolved
-   * card for the exit's duration so the user sees where it went. The held card
-   * is `pointer-events: none` via `ac-banner-exit`, so a click cannot land on
-   * something already half-way behind the composer.
-   */
-  const [exitingCard, setExitingCard] = React.useState<DockCard>(null);
-  const previousCardRef = React.useRef<DockCard>(liveCard);
-  const cardExitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  React.useEffect(() => {
-    const previous = previousCardRef.current;
-    previousCardRef.current = liveCard;
-    if (liveCard !== null || previous === null) return;
-    setExitingCard(previous);
-    if (cardExitTimerRef.current !== null) clearTimeout(cardExitTimerRef.current);
-    cardExitTimerRef.current = setTimeout(() => {
-      cardExitTimerRef.current = null;
-      setExitingCard(null);
-    }, DISMISS_TRANSITION_MS);
-  }, [liveCard]);
-  React.useEffect(
-    () => () => {
-      if (cardExitTimerRef.current !== null) clearTimeout(cardExitTimerRef.current);
-    },
-    []
-  );
-  const card = liveCard ?? exitingCard;
-  const cardLeaving = liveCard === null && exitingCard !== null;
 
   const stackItems = React.useMemo(() => {
     const stackEntries: Array<DockNotice & { render: React.ReactNode }> = [];
@@ -329,6 +350,15 @@ export function ChatBannerDock({
         onDismiss: () => setToolApprovalNotice(null)
       });
     }
+    if (attachmentNotice !== null) {
+      allNotices.push({
+        id: `attachment-notice:${sessionId}`,
+        variant: "warning",
+        title: "Attachments",
+        description: attachmentNotice,
+        onDismiss: () => setAttachmentNotice(null)
+      });
+    }
     for (const notice of allNotices) {
       stackEntries.push({
         ...notice,
@@ -339,7 +369,6 @@ export function ChatBannerDock({
             icon={notice.icon}
             title={notice.title}
             description={notice.description}
-            actions={notice.actions}
             onDismiss={notice.onDismiss ? () => requestDismiss(notice) : undefined}
             {...(notice.body ? { children: notice.body } : {})}
             className={exitingNoticeId === notice.id ? "ac-banner-exit" : undefined}
@@ -348,9 +377,9 @@ export function ChatBannerDock({
       });
     }
     return sortBannerStack(stackEntries);
-    // `requestDismiss` is stable for the life of the component.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // `requestDismiss` reads only `exitingNoticeId`, which is a dependency below.
   }, [
+    attachmentNotice,
     backgroundLiveness,
     exitingNoticeId,
     isTurnWorking,
@@ -385,17 +414,20 @@ export function ChatBannerDock({
     (questionId: string, files: File[]) => {
       if (!uploadAttachment || !userInputRequestId) return;
       const key = questionAttachmentKey(userInputRequestId, questionId);
-      for (const file of files) {
+      // Staged plus in-flight share the budget; a file past it is never uploaded.
+      const room = Math.max(0, MAX_TURN_ATTACHMENTS - (questionAttachments[key]?.length ?? 0));
+      const refused = files.length - Math.min(files.length, room);
+      setAttachmentNotice(
+        refused > 0
+          ? `Up to ${MAX_TURN_ATTACHMENTS} attachments per question. ${refused} ${refused === 1 ? "file was" : "files were"} not added.`
+          : null
+      );
+      for (const file of files.slice(0, room)) {
         const entryKey = `${key}:${file.name}:${file.size}:${Date.now()}:${Math.random()}`;
-        setQuestionAttachments((current) => {
-          const existing = current[key] ?? [];
-          // Staged plus in-flight share the budget; refuse rather than exceed.
-          if (existing.length >= MAX_TURN_ATTACHMENTS) return current;
-          return {
-            ...current,
-            [key]: [...existing, { key: entryKey, name: file.name, status: "uploading" }]
-          };
-        });
+        setQuestionAttachments((current) => ({
+          ...current,
+          [key]: [...(current[key] ?? []), { key: entryKey, name: file.name, status: "uploading" }]
+        }));
         // A large photo goes up at the provider's size, as in the composer.
         void prepareImageForUpload(file)
           .then((prepared) => uploadAttachment(prepared, { name: prepared.name, type: prepared.type }))
@@ -417,7 +449,7 @@ export function ChatBannerDock({
           });
       }
     },
-    [uploadAttachment, userInputRequestId]
+    [questionAttachments, uploadAttachment, userInputRequestId]
   );
 
   const removeQuestionAttachment = React.useCallback(
@@ -479,13 +511,15 @@ export function ChatBannerDock({
           card === null ? "hidden" : "flex min-h-0 min-w-0 flex-col",
           cardLeaving && "ac-banner-exit"
         )}
+        // React 18 types no `inert`; the attribute reaches the DOM all the same.
+        {...(cardLeaving ? { inert: "" } : {})}
       >
       {card === "approval" && approval ? (
         <ApprovalCard
           key={approval.requestId}
           approval={approval}
-          pendingCount={approvals.length}
-          isResponding={respondingRequestIds.includes(approval.requestId)}
+          pendingCount={view.approvalCount}
+          isResponding={cardLeaving || respondingRequestIds.includes(approval.requestId)}
           entries={entries}
           onRespond={(decision) => onApprove({ requestId: approval.requestId, decision })}
         />
@@ -495,7 +529,7 @@ export function ChatBannerDock({
         <ToolApprovalCard
           key={toolApproval.approvalId}
           card={toolApproval}
-          pendingCount={toolApprovals.length}
+          pendingCount={view.toolApprovalCount}
           isMobile={isMobile}
           onAnswer={(answer) => answerToolApproval(toolApproval.approvalId, answer)}
           onLoadFull={() => loadToolApprovalDetail(toolApproval.approvalId)}
@@ -509,7 +543,7 @@ export function ChatBannerDock({
             key={userInput.requestId}
             request={userInput}
             compact={card === "question-mobile"}
-            isResponding={respondingRequestIds.includes(userInput.requestId)}
+            isResponding={cardLeaving || respondingRequestIds.includes(userInput.requestId)}
             attachments={questionAttachments}
             onAttachFiles={uploadAttachment ? attachToQuestion : undefined}
             onRemoveAttachment={uploadAttachment ? removeQuestionAttachment : undefined}
@@ -526,7 +560,7 @@ export function ChatBannerDock({
             onCarryTextToDraft={onCarryTextToDraft}
             active={active}
             onOpenFile={onOpenFile}
-            composerSessionId={sessionId}
+            composerSessionId={cardLeaving ? undefined : sessionId}
           />
         </TimelineRowContext.Provider>
       ) : null}
@@ -535,7 +569,7 @@ export function ChatBannerDock({
         <SecretRequestCard
           key={secretRequest.requestId}
           request={secretRequest}
-          pendingCount={secretRequests.length}
+          pendingCount={view.secretRequestCount}
           onAnswer={(answer) => onAnswerSecret(secretRequest.requestId, answer)}
         />
       ) : null}
@@ -544,15 +578,13 @@ export function ChatBannerDock({
         <McpAppConsentCard
           key={appConsent.id}
           request={appConsent}
-          pendingCount={appConsents.length}
+          pendingCount={view.appConsentCount}
           onAnswer={(allowed) => mcpAppConsents.answer(appConsent.id, allowed)}
         />
       ) : null}
 
-      {card === "plan-ready" ? <PlanReadyBanner planTitle={planTitle} /> : null}
+      {card === "plan-ready" ? <PlanReadyBanner planTitle={view.planTitle} /> : null}
       </div>
     </div>
   );
 }
-
-export default ChatBannerDock;

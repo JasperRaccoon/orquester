@@ -4,16 +4,24 @@
  * answers, Shift+Enter is a newline, an IME's Enter commits), a digit typed
  * into it stays text, the preview pane follows the option being looked at, an
  * HTML preview is framed in an empty sandbox and never enters the page, and
- * the dock resolves workspace images and file links the way the timeline does.
+ * the dock resolves workspace images and file links the way the timeline does,
+ * lets an answered card leave whole, and holds a question to its file limit.
  */
 
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 
-import type { PendingUserInput, UserInputQuestion } from "@orquester/api/agent-chat";
+import {
+  MAX_TURN_ATTACHMENTS,
+  type AttachmentRef,
+  type PendingUserInput,
+  type UserInputQuestion
+} from "@orquester/api/agent-chat";
+
+import { answerQuestionFromComposer } from "./question-composer-bridge";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
 // (a text field's `onChange` needs the `input` event).
@@ -293,6 +301,18 @@ describe("QuestionCard — the multi-line custom answer", () => {
     assert.ok(mount.textContent?.includes("Second?"));
   });
 
+  it("a click on Next right after a pick does not skip a question", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const ids = ["one", "two", "three"];
+    render(request(...ids.map((id) => question({ id, header: `Header ${id}` }))));
+    act(() => all<HTMLButtonElement>("[data-question-option]")[0]!.click());
+    const next = all<HTMLButtonElement>("button").find((button) => button.textContent === "Next question");
+    assert.ok(next);
+    act(() => next.click());
+    act(() => t.mock.timers.tick(1_000));
+    assert.ok(mount.textContent?.includes("Header two"));
+  });
+
   it("a secret question keeps its masked single-line field", () => {
     render(request(question({ id: "token", question: "API token", options: [], isSecret: true })));
     const input = q<HTMLInputElement>('input[aria-label="Custom answer (hidden)"]');
@@ -427,54 +447,103 @@ describe("QuestionCard — option previews", () => {
   });
 });
 
+/** The dock with nothing in it but `props`, over an API of which only `api` is reached. */
+function renderDock(props: Partial<ComponentProps<typeof ChatBannerDock>>, api: Record<string, unknown> = {}): void {
+  const noop = (): void => {};
+  act(() => {
+    root.render(
+      createElement(OrquesterProvider, {
+        runtime: {} as never,
+        useTitlebar: false,
+        api: api as never,
+        children: createElement(AppChatHostProvider, {
+          children: createElement(ChatBannerDock, {
+            sessionId: "s1",
+            approvals: [],
+            userInputs: [],
+            respondingRequestIds: [],
+            backgroundLiveness: null,
+            liveAgentCount: 0,
+            stopping: false,
+            actionableProposedPlan: false,
+            onApprove: noop,
+            onAnswer: noop,
+            onDismiss: noop,
+            onStopBackgroundWork: noop,
+            onCarryTextToDraft: noop,
+            toolApprovals: [],
+            ...props
+          })
+        })
+      })
+    );
+  });
+}
+
 describe("ChatBannerDock — the question's markdown resolves like the timeline's", () => {
   it("reads a relative image through the file API against the project, and opens a file link in a tab", async () => {
     const reads: string[] = [];
     const opened: string[] = [];
-    const api = {
-      readFileBytes: async (path: string) => {
-        reads.push(path);
-        return new ArrayBuffer(8);
+    renderDock(
+      {
+        userInputs: [request(question({ question: "See ![the shot](shots/a.png) and [the notes](docs/notes.md)." }))],
+        projectPath: "/work/proj",
+        onOpenFile: (path) => {
+          opened.push(path);
+        }
+      },
+      {
+        readFileBytes: async (path: string) => {
+          reads.push(path);
+          return new ArrayBuffer(8);
+        }
       }
-    };
-    const noop = (): void => {};
-    act(() => {
-      root.render(
-        createElement(OrquesterProvider, {
-          // Only the file read is reached: the image goes through the app's chat host, `api.readFileBytes`.
-          runtime: {} as never,
-          useTitlebar: false,
-          api: api as never,
-          children: createElement(AppChatHostProvider, {
-            children: createElement(ChatBannerDock, {
-              sessionId: "s1",
-              approvals: [],
-              userInputs: [request(question({ question: "See ![the shot](shots/a.png) and [the notes](docs/notes.md)." }))],
-              respondingRequestIds: [],
-              backgroundLiveness: null,
-              liveAgentCount: 0,
-              stopping: false,
-              actionableProposedPlan: false,
-              onApprove: noop,
-              onAnswer: noop,
-              onDismiss: noop,
-              onStopBackgroundWork: noop,
-              onCarryTextToDraft: noop,
-              toolApprovals: [],
-              projectPath: "/work/proj",
-              onOpenFile: (path: string) => {
-                opened.push(path);
-              }
-            })
-          })
-        })
-      );
-    });
+    );
     await flush();
     assert.deepEqual(reads, ["/work/proj/shots/a.png"]);
     const link = all<HTMLButtonElement>("button").find((button) => button.textContent === "the notes");
     assert.ok(link, "a workspace link is a button that opens the file");
     act(() => link.click());
     assert.deepEqual(opened, ["docs/notes.md"]);
+  });
+});
+
+describe("ChatBannerDock — an answered card", () => {
+  it("stays as it was while it leaves, takes no input, and is then gone", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    renderDock({ userInputs: [request()] });
+    type(q<HTMLTextAreaElement>("[data-dock-card] textarea"), "my own answer");
+
+    renderDock({});
+    const leaving = q<HTMLElement>("[data-dock-card]");
+    assert.match(leaving.textContent ?? "", /Which one\?/);
+    assert.equal(q<HTMLTextAreaElement>("[data-dock-card] textarea").value, "my own answer");
+    assert.ok(leaving.hasAttribute("inert"));
+    assert.equal(answerQuestionFromComposer("s1", "Alpha"), null, "the composer's text is a message again");
+
+    act(() => t.mock.timers.runAll());
+    assert.equal(mount.textContent, "");
+  });
+});
+
+describe("ChatBannerDock — a question's attachments", () => {
+  it("uploads no file over the limit, and says how many were left out", async () => {
+    let uploads = 0;
+    renderDock({
+      userInputs: [request()],
+      uploadAttachment: async () => {
+        uploads += 1;
+        return { id: `a${uploads}` } as unknown as AttachmentRef;
+      }
+    });
+    const input = q<HTMLInputElement>('input[type="file"]');
+    const files = Array.from({ length: MAX_TURN_ATTACHMENTS + 2 }, (_, index) => new File(["x"], `f${index}.txt`));
+    Object.defineProperty(input, "files", { value: files, configurable: true });
+    act(() => {
+      input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    await flush();
+    assert.equal(uploads, MAX_TURN_ATTACHMENTS);
+    assert.match(mount.textContent ?? "", /2 files were not added/);
   });
 });
