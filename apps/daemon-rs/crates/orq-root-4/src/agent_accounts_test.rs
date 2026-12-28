@@ -5,7 +5,8 @@ use crate::agent_accounts::{
     AccountRefreshOutcome, AgentAccountsOptions, AgentAccountsService, ImportAccountIdentity, ImportAccountInput, ManagedAgent, RefreshNowOptions,
 };
 use indexmap::IndexSet;
-use orq_api_5::api_pkg::{AgentAccount, AgentAccountsResponse, SYSTEM_ACCOUNT_ID};
+use orq_api_5::api_pkg::{AgentAccount, AgentAccountsResponse, SYSTEM_ACCOUNT_ID, SetAgentAccountDefaultsRequest};
+use rt::console::Logger;
 use rt::fetch::{FetchOverrideGuard, Response, fetch_fn, override_fetch};
 use rt::fs::{MkdirOptions, RmOptions, Stats, sync};
 use rt::json::{self, Value};
@@ -19,6 +20,9 @@ use std::rc::Rc;
 /// The shared store of this service is under `base` only once the agent home overrides are gone: a test run by an agent inherits
 /// them, they name a real account's home, and each test has an environment of its own. So every service here is made without them.
 fn service(base: &TempDir, now: impl Fn() -> i64 + 'static) -> Rc<AgentAccountsService> {
+    service_logging(base, now, None)
+}
+fn service_logging(base: &TempDir, now: impl Fn() -> i64 + 'static, logger: Option<Rc<dyn Logger>>) -> Rc<AgentAccountsService> {
     for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"] {
         env::delete(name);
     }
@@ -27,8 +31,21 @@ fn service(base: &TempDir, now: impl Fn() -> i64 + 'static) -> Rc<AgentAccountsS
         accounts_dir: base.join("agent-accounts"),
         userhome: base.path().into(),
         now: Rc::new(now),
-        logger: None,
+        logger,
     })
+}
+/// The service as a start of the daemon on the same directory makes it.
+async fn restarted(base: &TempDir) -> Rc<AgentAccountsService> {
+    let svc = service(base, || 1_000);
+    svc.init().await.unwrap();
+    svc
+}
+#[derive(Default)]
+struct Warnings(RefCell<Vec<String>>);
+impl Logger for Warnings {
+    fn warn(&self, line: &str) {
+        self.0.borrow_mut().push(line.to_owned());
+    }
 }
 /// A service on a directory of its own, which is also the daemon user's home.
 async fn make_service() -> (TempDir, Rc<AgentAccountsService>) {
@@ -220,6 +237,75 @@ async fn a_removed_account_leaves_nothing() {
     assert_eq!(svc.list().accounts, []);
     assert_eq!(svc.list().defaults.codex, None);
     assert!(missing(&svc.home_path("codex", &acct.id)));
+}
+
+/// setDefaults refuses the whole patch when one of its ids is unknown
+#[rt::test]
+async fn a_refused_defaults_patch_changes_nothing() {
+    let (_base, svc) = make_service().await;
+    let a = import(&svc, &claude_blob("t"), "A").await;
+    let b = import(&svc, &claude_blob("u"), "B").await;
+    let patch = SetAgentAccountDefaultsRequest { claude: Some(Some(b.id)), codex: Some(Some("unknown".into())), ..Default::default() };
+    let error = svc.set_defaults(patch).await.unwrap_err();
+    assert!(error.message().contains("No codex account with id unknown"), "{error}");
+    assert_eq!(svc.list().defaults.claude, Some(a.id));
+}
+
+/// an accounts index that is not JSON is moved aside, and the sweep removes no account home it named
+#[rt::test]
+async fn a_corrupt_index_costs_no_account_home() {
+    let (base, svc) = make_service().await;
+    let acct = import(&svc, &claude_blob("t"), "Work").await;
+    let index = base.join("agent-accounts.json");
+    let whole = text(&index);
+    write(&index, &whole[..whole.len() - 20]);
+
+    let warnings = Rc::new(Warnings::default());
+    let next = service_logging(&base, || 1_000, Some(warnings.clone()));
+    next.init().await.unwrap();
+    assert_eq!(next.list().accounts, []);
+    assert_eq!(next.prune_orphan_homes(&ids(&[])).await, Vec::<String>::new());
+    stat(&credentials(&next, "claude", &acct.id));
+    let aside = sync::readdir(base.path()).unwrap().into_iter().find(|name| name.starts_with("agent-accounts.json.corrupt-")).unwrap();
+    assert!(warnings.0.borrow().iter().any(|line| line.contains(&aside)), "{:?}", warnings.0.borrow());
+    assert!(text(&base.join(&aside)).contains("\"Work\""));
+
+    // Nor once a new sign-in has saved an index without it.
+    import(&next, &claude_blob("u"), "Again").await;
+    let later = restarted(&base).await;
+    assert_eq!(later.prune_orphan_homes(&ids(&[])).await, Vec::<String>::new());
+    stat(&credentials(&later, "claude", &acct.id));
+}
+
+/// an account record this version cannot use neither hides the others nor is lost on the next save
+#[rt::test]
+async fn an_unusable_record_is_kept() {
+    let (base, svc) = make_service().await;
+    let acct = import(&svc, &claude_blob("t"), "Work").await;
+    let index = base.join("agent-accounts.json");
+    let mut file = read_json(&index);
+    let newer = json!({ "id": "n1", "agent": "newer", "label": "N", "createdAt": "t", "importedAt": "t", "region": "eu" });
+    file["accounts"].as_array_mut().unwrap().insert(0, newer.clone());
+    write(&index, file.to_string());
+
+    let next = restarted(&base).await;
+    assert_eq!(next.list().accounts.iter().map(|account| &account.id).collect::<Vec<_>>(), [&acct.id]);
+    assert_eq!(next.list().defaults.claude, Some(acct.id));
+    next.set_defaults(SetAgentAccountDefaultsRequest { claude: Some(None), ..Default::default() }).await.unwrap();
+    let saved = read_json(&index);
+    let saved = saved["accounts"].as_array().unwrap();
+    assert_eq!((saved.len(), saved.contains(&newer)), (2, true));
+}
+
+/// an accounts index that cannot be read refuses changes instead of being replaced
+#[rt::test]
+async fn an_unreadable_index_is_not_replaced() {
+    let (base, _svc) = make_service().await;
+    mkdirs(&base.join("agent-accounts.json")); // reading it fails with EISDIR, whoever runs the test
+    let svc = restarted(&base).await;
+    let error = try_import(&svc, &claude_blob("t"), Some("Work")).await.unwrap_err();
+    assert!(error.is::<AgentAccountError>() && error.message().contains("could not be read (EISDIR)"), "{error}");
+    assert_eq!(sync::readdir(&base.join("agent-accounts")).unwrap(), Vec::<String>::new(), "no home without a record");
 }
 
 /// index and API responses carry no token material
@@ -606,6 +692,52 @@ async fn the_refresher_renews_held_accounts() {
     svc.stop_refresher();
 }
 
+/// an account whose home is gone does not stop the refresh of the accounts after it
+#[rt::test]
+async fn a_broken_account_does_not_stop_the_others() {
+    let now = 1_000_000;
+    let requested = Deferred::<()>::new();
+    let asked = requested.clone();
+    let respond = move |_: &str| {
+        asked.resolve(());
+        (200, json!({ "access_token": "NEW", "refresh_token": "NEWR" }))
+    };
+    let (_base, svc, _fetch) = make_service_with_fetch(move || now, respond).await;
+    let broken = import_unlabelled(&svc, &codex_blob((now + 60_000) / 1000)).await;
+    let idle = import_unlabelled(&svc, &codex_blob((now + 60_000) / 1000)).await;
+    sync::rm(&svc.home_path("codex", &broken.id), RmOptions::RECURSIVE).unwrap();
+    svc.start_refresher(Rc::new(|| ids(&[])));
+    requested.promise().await;
+    let outcome = svc.refresh_now(ManagedAgent::Codex, &idle.id, RefreshNowOptions::default()).await.unwrap();
+    assert_eq!(outcome, AccountRefreshOutcome::Refreshed);
+    svc.stop_refresher();
+}
+
+/// an account deleted while its refresh is in flight does not get its credentials written back
+#[rt::test]
+async fn a_deleted_account_is_not_written_back() {
+    let now = 1_000_000;
+    let (base, requested, answered) = (temp_dir("orq-fresh-"), Deferred::<()>::new(), Deferred::<()>::new());
+    let (asked, answer) = (requested.clone(), answered.clone());
+    let _fetch = override_fetch(fetch_fn(move |_, _| {
+        asked.resolve(());
+        let answer = answer.promise();
+        async move {
+            answer.await;
+            Response::from_json(&json!({ "access_token": "NEW", "refresh_token": "NEWR" }), 200)
+        }
+    }));
+    let svc = service(&base, move || now);
+    svc.init().await.unwrap();
+    let acct = import_unlabelled(&svc, &codex_blob((now + 60_000) / 1000)).await;
+    let refresh = svc.refresh_now(ManagedAgent::Codex, &acct.id, RefreshNowOptions::default());
+    requested.promise().await;
+    svc.remove_account(&acct.id).await.unwrap();
+    answered.resolve(());
+    assert_eq!(refresh.await.unwrap(), AccountRefreshOutcome::Unavailable);
+    assert!(missing(&svc.home_path("codex", &acct.id)));
+}
+
 /// an invalid_grant for a refresh token a host CLI already rotated is that CLI's refresh, not a login to redo
 #[rt::test]
 async fn a_token_the_cli_rotated_is_no_reauth() {
@@ -964,4 +1096,60 @@ async fn only_orphans_are_pruned() {
     for kept in [svc.home_path("claude", &acct.id), in_use, foreign] {
         assert!(!sync::lstat(&kept).unwrap().is_file(), "{kept}");
     }
+}
+
+/// a transcript that cannot be moved into the shared store stays in its account home
+#[rt::test]
+async fn a_transcript_that_cannot_be_moved_stays() {
+    if rt::process::getuid() == 0 {
+        return; // root ignores file modes
+    }
+    let (base, svc) = make_service().await;
+    let shared = base.join(".claude/projects/-w-p");
+    mkdirs(&shared);
+    let acct = import(&svc, &claude_blob("t"), "L").await;
+    let own = join(&[&svc.home_path("claude", &acct.id), "projects/-w-p/mine.jsonl"]);
+    write(&own, "mine\n");
+    let orphan = orphan_home(&base, ORPHAN, &[("projects/-w-p/only-here.jsonl", "kept\n")]);
+    sync::chmod(&shared, 0o500).unwrap();
+
+    svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
+    let removed = svc.prune_orphan_homes(&ids(&[])).await;
+    sync::chmod(&shared, 0o700).unwrap();
+    assert_eq!(text(&own), "mine\n");
+    assert_eq!(removed, Vec::<String>::new());
+    assert_eq!(text(&join(&[&orphan, "home/projects/-w-p/only-here.jsonl"])), "kept\n");
+}
+
+/// Removed whatever the test does.
+struct Removed(String);
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = sync::rm(&self.0, RmOptions::RECURSIVE_FORCE);
+    }
+}
+
+/// history moves into a shared store on another filesystem
+#[rt::test]
+async fn history_moves_across_filesystems() {
+    let (base, svc) = make_service().await;
+    // As in TS, nothing to check on a host without a second filesystem at /dev/shm.
+    let Ok(other) = rt::fs::mkdtemp("/dev/shm/orquester-accounts-").await else { return };
+    let other = Removed(other);
+    if stat(&other.0).dev == stat(base.path()).dev {
+        return;
+    }
+    env::set("CLAUDE_CONFIG_DIR", &other.0);
+    let shared = |name: &str| join(&[&other.0, "projects", name]);
+    mkdirs(&shared("P"));
+    let acct = import(&svc, &claude_blob("t"), "L").await;
+    let own = join(&[&svc.home_path("claude", &acct.id), "projects"]);
+    write(&join(&[&own, "P/s2.jsonl"]), "file");
+    write(&join(&[&own, "Q/s3.jsonl"]), "dir");
+
+    svc.resolve_launch_env("claude", Some(&acct.id)).await.unwrap();
+    assert!(is_link(&own));
+    assert_eq!(text(&shared("P/s2.jsonl")), "file");
+    assert_eq!(text(&shared("Q/s3.jsonl")), "dir");
+    assert_eq!(sorted(sync::readdir(&shared("")).unwrap()), ["P", "Q"]);
 }
