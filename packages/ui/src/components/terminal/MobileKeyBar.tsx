@@ -10,7 +10,7 @@ import { uploadFilesToSession, type UploadStatus } from "../../lib/session-uploa
 import { isLegacyAgentTerminal } from "../../lib/session-kind";
 import { UploadProgressBar } from "../ui/upload-progress";
 import { KeyBarButton, LatchKeyButton } from "../ui/key-bar";
-import { pasteTextForSession } from "../../lib/paste";
+import { pastedFile, pasteTextForSession } from "../../lib/paste";
 import { TERMINAL_FONT_MIN, TERMINAL_FONT_MAX, TERMINAL_FONT_STEP } from "../../lib/terminal-font";
 import {
   activeModifiers,
@@ -71,9 +71,7 @@ const STATUS_CLEAR_MS: Record<UploadStatus["kind"], number | null> = {
  * called from a user gesture (iOS shows its native paste-permission callout).
  *
  * `read()` gives text AND raw image blobs (a copied screenshot); where only
- * `readText()` exists we degrade to text. Image blobs have no filename, so
- * synthesize `pasted-<id>.<ext>` the same way TerminalView's desktop paste
- * handler does.
+ * `readText()` exists we degrade to text.
  */
 async function readClipboard(): Promise<{ text: string; images: File[] }> {
   const clip = navigator.clipboard;
@@ -83,13 +81,7 @@ async function readClipboard(): Promise<{ text: string; images: File[] }> {
     for (const item of await clip.read()) {
       const imageType = item.types.find((t) => t.startsWith("image/"));
       if (imageType) {
-        const blob = await item.getType(imageType);
-        // Strip MIME parameters before taking the subtype (mirrors the daemon's
-        // split(";") handling); crypto id mirrors its randomUUID().slice(0, 8).
-        const subtype = (imageType.split(";")[0] || "").split("/")[1] || "bin";
-        const ext = subtype.replace(/[^a-z0-9]/gi, "") || "bin";
-        const id = crypto.randomUUID().slice(0, 8);
-        images.push(new File([blob], `pasted-${id}.${ext}`, { type: blob.type || imageType }));
+        images.push(pastedFile(await item.getType(imageType), imageType));
       } else if (item.types.includes("text/plain")) {
         text += await (await item.getType("text/plain")).text();
       }
@@ -158,16 +150,13 @@ export const MobileKeyBar: React.FC = () => {
     resetModifierLatches(activeSessionId);
     return () => resetModifierLatches();
   }, [activeSessionId]);
-  // `type === "session"` and nothing else: the bar writes raw control bytes into
-  // a PTY, so a chat tab (the sixth `ProjectTab` arm) must never mount it — its
-  // composer supplies its own send/attach/paste affordances.
+  // Only a PTY session: the bar writes raw control bytes, and a chat tab's
+  // composer has its own send, attach and paste.
   if (!showBar || !active || active.type !== "session") {
     return null;
   }
   const sessionId = active.session.id;
-  // A LEGACY agent terminal: the `↵` submit key exists because an agent
-  // TUI reads a bare Enter as "newline" on a soft keyboard. Chat tabs never
-  // reach here — the guard above already excluded them.
+  // A legacy agent terminal also takes attachments, images and bracketed pastes.
   const isAgent = isLegacyAgentTerminal(active.session);
 
   const handlePick = async (files: File[]) => {

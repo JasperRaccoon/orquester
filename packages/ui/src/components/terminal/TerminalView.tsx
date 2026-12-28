@@ -17,7 +17,7 @@ import { isLegacyAgentTerminal } from "../../lib/session-kind";
 import { UploadProgressBar } from "../ui/upload-progress";
 import { ActivityPulse, Button, ContextMenu, type ContextMenuItem } from "../ui";
 import { isAppleLike } from "../agent-chat/primitives/shortcut";
-import { bracketPaste } from "../../lib/paste";
+import { bracketPaste, pastedFile } from "../../lib/paste";
 import { applyLatchedModifiers } from "../../lib/terminal-keys";
 import { copyText } from "../../lib/clipboard";
 import { resetAfterQueuedWrites } from "../../lib/terminal-reset";
@@ -91,14 +91,6 @@ const THEME: ITheme = {
   brightWhite: "#fafafa"
 };
 
-async function writeClipboard(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    /* clipboard API unavailable (insecure context or permission denied) */
-  }
-}
-
 /**
  * True when the element currently has a layout box — i.e. it and all its
  * ancestors are rendered, not `display:none`. A hidden element reports
@@ -161,7 +153,7 @@ export const TerminalView: React.FC<{
   const softKeys = useTouchLayout();
   const softKeysRef = useRef(softKeys);
   softKeysRef.current = softKeys;
-  const fitRef = useRef<FitAddon | null>(null);
+  const applyFitRef = useRef<() => void>(() => {});
   // Drag-over highlight + a short-lived inline status line (uploading / errors).
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<UploadStatus | null>(null);
@@ -225,7 +217,6 @@ export const TerminalView: React.FC<{
     termRef.current = term;
     const fit = new FitAddon();
     term.loadAddon(fit);
-    fitRef.current = fit;
     term.open(container);
 
     // Disable IME autocorrect on the input. Android Gboard garbles terminal
@@ -327,14 +318,10 @@ export const TerminalView: React.FC<{
       sentRows = term.rows;
       void api.resizeSession(session.id, term.cols, term.rows);
     };
+    applyFitRef.current = applyFit;
     applyFit();
-    // xterm measures its character cell lazily on its first render, so the fit()
-    // above can bail (0-width cell → FitAddon proposes nothing) and leave the
-    // terminal at xterm's default 80×24. On a full-size container that's ≈ half
-    // the real cols/rows, so a freshly-mounted terminal — e.g. after a project
-    // switch, which remounts every tab — shows up at ~half size until something
-    // resizes it. Re-fit on the first render, by which point the cell IS measured,
-    // so the correct size lands within a frame instead of on a later stray resize.
+    // The fit above bails while the cell is unmeasured (see applyFit); by the
+    // first render it is measured, so fit again then.
     const firstRenderFit = term.onRender(() => {
       firstRenderFit.dispose();
       applyFit();
@@ -377,7 +364,8 @@ export const TerminalView: React.FC<{
         const selection = term.getSelection();
         if (selection) {
           event.preventDefault();
-          void writeClipboard(selection);
+          // Without the clipboard API the copy moves the focus to a field of its own.
+          void copyText(selection).then(() => term.focus());
           return false;
         }
       }
@@ -673,15 +661,7 @@ export const TerminalView: React.FC<{
         if (file.name) {
           files.push(file);
         } else {
-          // Strip any MIME parameters (e.g. "text/plain; charset=utf-8") before
-          // taking the subtype, mirroring the daemon's split(";") handling.
-          const subtype = (item.type.split(";")[0] || "").split("/")[1] || "bin";
-          const ext = subtype.replace(/[^a-z0-9]/gi, "") || "bin";
-          // Crypto-based id (mirrors the daemon's randomUUID().slice(0, 8)) so
-          // the synthesized name isn't predictable. This is only a hint — the
-          // daemon re-sanitizes and re-prefixes the final on-disk name.
-          const id = crypto.randomUUID().slice(0, 8);
-          files.push(new File([file], `pasted-${id}.${ext}`, { type: item.type }));
+          files.push(pastedFile(file, item.type));
         }
       }
       if (files.length > 0) {
@@ -893,26 +873,15 @@ export const TerminalView: React.FC<{
   }, [api, session.id]);
 
   // Apply a live font-size change (from the mobile A−/A+ buttons) without
-  // recreating the terminal: mutate the option, refit (recomputes cols/rows),
-  // and push the new size to the daemon PTY — the same path applyFit() uses.
+  // recreating the terminal. Hidden, only the option is set: the reveal-time
+  // ResizeObserver fits to the new metrics.
   useEffect(() => {
     const term = termRef.current;
     if (!term) {
       return;
     }
     term.options.fontSize = fontSize;
-    // Skip the fit+resize while hidden (same trap as applyFit); setting the
-    // option is enough — the reveal-time ResizeObserver fits to the new metrics.
-    const container = containerRef.current;
-    if (!container || !hasLayoutBox(container)) {
-      return;
-    }
-    try {
-      fitRef.current?.fit();
-    } catch {
-      /* container not measurable yet */
-    }
-    void api.resizeSession(session.id, term.cols, term.rows);
+    applyFitRef.current();
   }, [fontSize, api, session.id]);
 
   // The right-click menu's actions. Paste goes where a native paste goes:

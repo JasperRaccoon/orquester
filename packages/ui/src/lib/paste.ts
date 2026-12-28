@@ -33,3 +33,14 @@ export function pasteTextForSession(isAgent: boolean, text: string): string {
   }
   return text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
 }
+
+/**
+ * A pasted image as a file to upload. Clipboard images carry no name, so it is
+ * made from the MIME subtype, without parameters, and a random id; the daemon
+ * sanitizes and prefixes the name it finally writes.
+ */
+export function pastedFile(blob: Blob, mimeType: string): File {
+  const subtype = (mimeType.split(";")[0] || "").split("/")[1] || "bin";
+  const ext = subtype.replace(/[^a-z0-9]/gi, "") || "bin";
+  return new File([blob], `pasted-${crypto.randomUUID().slice(0, 8)}.${ext}`, { type: blob.type || mimeType });
+}
