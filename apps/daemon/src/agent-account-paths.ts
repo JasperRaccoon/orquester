@@ -1,5 +1,5 @@
 import { realpath, lstat, readFile } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 
 export const ACCOUNT_MARKER = ".orq-account";
 
@@ -33,11 +33,8 @@ export async function assertOwnedAccountHome(
   const realRoot = await realpath(accountsDir);
   const expected = join(realRoot, agent, id, "home");
   const realHome = await realpath(home);
-  if (realHome !== expected && !realHome.startsWith(expected + sep)) {
-    throw new AgentAccountError(`Account home is outside the accounts dir: ${agent}/${id}`);
-  }
   if (realHome !== expected) {
-    throw new AgentAccountError(`Account home path shape is wrong: ${agent}/${id}`);
+    throw new AgentAccountError(`Account home is outside the accounts dir: ${agent}/${id}`);
   }
   let marker: string;
   try {

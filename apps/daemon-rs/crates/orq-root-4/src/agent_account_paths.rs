@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/agent-account-paths.ts
-use rt::path::{SEP, join};
+use rt::path::join;
 use rt::{ErrorClass, Regex, Result, fs, re, str16};
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -44,11 +44,8 @@ pub async fn assert_owned_account_home(accounts_dir: &str, agent: &str, id: &str
     let real_root = fs::realpath(accounts_dir).await?;
     let expected = join(&[&real_root, agent, id, "home"]);
     let real_home = fs::realpath(home).await?;
-    if real_home != expected && !real_home.starts_with(&format!("{expected}{SEP}")) {
-        return Err(AgentAccountError::new(format!("Account home is outside the accounts dir: {agent}/{id}")).into());
-    }
     if real_home != expected {
-        return Err(AgentAccountError::new(format!("Account home path shape is wrong: {agent}/{id}")).into());
+        return Err(AgentAccountError::new(format!("Account home is outside the accounts dir: {agent}/{id}")).into());
     }
     let Ok(marker) = fs::read_file_to_string(&join(&[home, ACCOUNT_MARKER])).await else {
         return Err(AgentAccountError::new(format!("Account marker missing: {agent}/{id}")).into());
