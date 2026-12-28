@@ -141,9 +141,7 @@ export default [
       await d.post("/api/auth/second-factor/disable", { password: PASSWORD, code: fresh?.[1] }, { step: "disable while off" });
       await d.post("/api/auth/second-factor/recovery-codes", {}, { via: "unix" });
       await d.stop();
-      const file = Object.keys(d.tree(d.daemonDir)).find((name) => /factor/.test(name));
-      d.record("second-factor file", file ?? null);
-      if (file) d.seed(file, "{ not json", 0o600);
+      d.seed("auth-second-factor.json", "{ not json", 0o600);
       await d.start();
       await d.get("/api/auth/second-factor", { step: "status with an unreadable file" });
       await d.post("/api/auth/login", { username: "mapacho", password: PASSWORD }, { auth: null, step: "login with an unreadable file" });
