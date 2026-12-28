@@ -12,6 +12,7 @@ import { JSDOM } from "jsdom";
 import {
   DEFAULT_DEVICES_SETTINGS,
   DEVICES_PLUGIN_ID,
+  EPHEMERAL_VMS_PLUGIN_ID,
   MACHINES_CHANGED_EVENT,
   VPHONE_RESEARCH_LABEL,
   VPHONE_RESEARCH_NOTICE,
@@ -33,6 +34,8 @@ let resetDevices: typeof import("../../lib/devices/store").resetDevices;
 let devicesStore: typeof import("../../lib/devices/store").devicesStore;
 let useAppStore: typeof import("../../store/app").useAppStore;
 let takeBoxesSettingsFocus: typeof import("../../lib/boxes/hooks").takeBoxesSettingsFocus;
+let boxesStore: typeof import("../../lib/boxes/store").boxesStore;
+let resetBoxes: typeof import("../../lib/boxes/store").resetBoxes;
 
 let dom: JSDOM;
 const globals = ["window", "document", "HTMLElement", "HTMLInputElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "FocusEvent", "Event"] as const;
@@ -55,6 +58,7 @@ before(async () => {
   ({ loadDevices, resetDevices, devicesStore } = await import("../../lib/devices/store"));
   ({ useAppStore } = await import("../../store/app"));
   ({ takeBoxesSettingsFocus } = await import("../../lib/boxes/hooks"));
+  ({ boxesStore, resetBoxes } = await import("../../lib/boxes/store"));
 });
 
 after(() => {
@@ -118,6 +122,7 @@ describe("DevicesSettings", () => {
     act(() => root.unmount());
     useAppStore.setState(initial, true);
     takeBoxesSettingsFocus();
+    resetBoxes();
     resetDevices();
     resetMachines();
   });
@@ -260,6 +265,21 @@ describe("DevicesSettings", () => {
     assert.equal(useAppStore.getState().settingsSection, "plugins");
     const lifetime = doc().querySelector<HTMLInputElement>('input[aria-label="Lifetime in minutes"]')!;
     assert.equal(lifetime.disabled, true);
+  });
+
+  it("a cleared Mac host size shows the size that stays in force", async () => {
+    await show();
+    // A connected provider whose size list does not load.
+    await act(async () => {
+      boxesStore.setState({ providers: [{ id: "blacksmith", label: "Blacksmith", status: "connected" }] } as never);
+      useAppStore.setState({ plugins: [devicesPlugin, { ...devicesPlugin, id: EPHEMERAL_VMS_PLUGIN_ID }] });
+    });
+    const size = doc().querySelector<HTMLInputElement>('input[aria-label="Mac host size"]')!;
+    const stored = size.value;
+    assert.notEqual(stored, "");
+    await type(size, "");
+    assert.equal(size.value, stored);
+    assert.deepEqual(calls, []);
   });
 
   const ownMac: DeviceHostSummary = {
