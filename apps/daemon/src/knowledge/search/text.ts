@@ -264,7 +264,8 @@ function squash(text: string): string {
 
 function cut(text: string, max = SNIPPET_MAX): string {
   if (text.length <= max) return text;
-  const slice = text.slice(0, max - 1);
+  // Never the first half of a surrogate pair at the end.
+  const slice = text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "");
   const space = slice.lastIndexOf(" ");
   return `${(space > max * 0.6 ? slice.slice(0, space) : slice).trimEnd()}…`;
 }
@@ -298,15 +299,15 @@ const NUMBER_WEIGHT = 0.5;
 export type AnswerShape = "duration" | "count" | null;
 
 /**
- * How well a passage answers a query: how many of its terms it holds (a term may be a group of
+ * How well a passage answers a query: how many of its terms it holds (a term is a group of
  * alternatives: its forms and synonyms, counted once), plus {@link DURATION_WEIGHT} for a stated
  * duration when the query asks how long, or {@link NUMBER_WEIGHT} for a stated number beside a
  * term it holds when the query asks how many.
  */
-export function passageScore(text: string, groups: readonly (string | readonly string[])[], shape: AnswerShape = null): number {
+export function passageScore(text: string, groups: readonly (readonly string[])[], shape: AnswerShape = null): number {
   const tokens = new Set(tokenize(text));
   let held = 0;
-  for (const group of groups) if ((typeof group === "string" ? [group] : group).some((term) => tokens.has(term))) held += 1;
+  for (const group of groups) if (group.some((term) => tokens.has(term))) held += 1;
   if (shape === "duration" && DURATION.test(text)) return held + DURATION_WEIGHT;
   if (shape === "count" && held > 0 && NUMBER.test(text)) return held + NUMBER_WEIGHT;
   return held;
@@ -316,7 +317,7 @@ export function passageScore(text: string, groups: readonly (string | readonly s
  * One or two lines from `body` (inside `span` when given): the passage that answers the query best
  * ({@link passageScore}), followed by the next one while it fits; the span's opening otherwise.
  */
-export function bestSnippet(body: string, queryTerms: readonly (string | readonly string[])[], span?: TextSpan, shape: AnswerShape = null): string {
+export function bestSnippet(body: string, queryTerms: readonly (readonly string[])[], span?: TextSpan, shape: AnswerShape = null): string {
   const region = span ? body.slice(span.start, span.end) : body;
   const pieces = passages(region);
   if (pieces.length === 0) return "";

@@ -2,7 +2,6 @@
 //!
 //! Text helpers shared by BM25, chunking and snippets. Deterministic and dependency-free. Offsets and lengths are UTF-16 units.
 use super::vector_index::VectorEntryText;
-use orq_api_5::api_pkg::KnowledgeEntryMeta;
 use rt::{Regex, re, str16};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -182,18 +181,13 @@ fn cap_tokens(text: &str, budget: f64) -> &str {
     str16::trim_end(&text[..end])
 }
 
-/// What [`embedding_header`] reads of an entry. A `&KnowledgeEntryMeta` or a `&VectorEntryText` converts into it.
+/// What [`embedding_header`] reads of an entry. A `&VectorEntryText` converts into it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EmbeddingHeaderFields<'a> {
     pub title: &'a str,
     pub author: Option<&'a str>,
     pub handle: Option<&'a str>,
     pub kind: &'a str,
-}
-impl<'a> From<&'a KnowledgeEntryMeta> for EmbeddingHeaderFields<'a> {
-    fn from(meta: &'a KnowledgeEntryMeta) -> Self {
-        Self { title: &meta.title, author: meta.author.as_deref(), handle: meta.handle.as_deref(), kind: &meta.kind }
-    }
 }
 impl<'a> From<&'a VectorEntryText> for EmbeddingHeaderFields<'a> {
     fn from(entry: &'a VectorEntryText) -> Self {
@@ -408,7 +402,9 @@ fn cut(text: String) -> String {
     if str16::len(&text) <= max {
         return text;
     }
-    let slice = str16::slice(&text, 0, max as i64 - 1);
+    // Never the first half of a surrogate pair at the end.
+    let half = str16::char_code_at(&text, max - 2).is_some_and(|unit| (0xd800..0xdc00).contains(&unit));
+    let slice = str16::slice(&text, 0, max as i64 - if half { 2 } else { 1 });
     let kept = match str16::last_index_of(&slice, " ") {
         Some(space) if space as f64 > max as f64 * 0.6 => str16::slice(&slice, 0, space as i64),
         _ => slice.clone(),
@@ -456,7 +452,7 @@ rt::string_enum! {
 }
 
 /// How well a passage answers a query: how many of its terms it holds (a term is a group of alternatives: its forms and synonyms, counted
-/// once; TS's lone string is a group of one), plus 2 for a stated duration when the query asks how long, or 0.5 for a stated number beside a
+/// once), plus 2 for a stated duration when the query asks how long, or 0.5 for a stated number beside a
 /// term it holds when the query asks how many.
 pub fn passage_score(text: &str, groups: &[Vec<String>], shape: Option<AnswerShape>) -> f64 {
     let tokens: HashSet<String> = tokenize(text).into_iter().collect();
