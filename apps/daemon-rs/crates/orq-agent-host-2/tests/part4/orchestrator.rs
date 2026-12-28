@@ -880,6 +880,46 @@ async fn session_stop_during_a_compaction_reaches_the_provider_at_once() {
     stop(&host).await;
 }
 
+/// "a stop that comes before the compaction's turn has opened interrupts that turn"
+#[rt::test]
+async fn a_stop_before_the_compactions_turn_has_opened_interrupts_that_turn() {
+    let host = test_host();
+    let id = thread(&host).await;
+    turn(&host, &id, "first").await;
+    end_turn(&host, &id).await;
+    let (asked, opened) = (Rc::new(Deferred::new()), Rc::new(Deferred::<()>::new()));
+    let (reached, open, original) = (asked.clone(), opened.promise(), host.adapter.original());
+    // Answers as its turn begins, the way a slash command does.
+    host.adapter.overrides.compact.set(Rc::new(move |thread_id: &str| {
+        reached.resolve(());
+        let (open, original) = (open.clone(), original.clone());
+        let compact = SendTurnInput {
+            thread_id: thread_id.to_owned(),
+            input: "/compact".to_owned(),
+            attachments: vec![],
+            model_selection: None,
+            interaction_mode: InteractionMode::Default,
+            continuation: None,
+        };
+        rt::spawn(async move {
+            open.await;
+            original.send_turn(compact).await.map(drop)
+        })
+    }));
+    let original = host.adapter.original();
+    host.adapter.overrides.interrupt_turn.set(Rc::new(move |thread_id: &str, turn_id: Option<&str>| {
+        opened.resolve(());
+        original.interrupt_turn(thread_id, turn_id)
+    }));
+
+    send(&host, &id, "compact", json!({})).await;
+    asked.promise().await;
+    send(&host, &id, "interrupt", json!({})).await;
+    settle(&host).await;
+    assert_eq!(details(&host.adapter, InterruptTurn), [Value::Null, json!("turn-2")]);
+    stop(&host).await;
+}
+
 /// "a stop that comes before the provider was asked to compact leaves it unasked"
 #[rt::test]
 async fn a_stop_before_the_provider_was_asked_to_compact_leaves_it_unasked() {

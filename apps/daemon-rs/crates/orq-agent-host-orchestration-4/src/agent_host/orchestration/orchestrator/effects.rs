@@ -361,8 +361,8 @@ impl Core {
 
     /// Send what queued behind the compaction, in order.
     pub(crate) async fn drain_queued_turns(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> Result<()> {
-        // Ordered replay, one awaited at a time (*T3: `ProviderCommandReactor.ts:327-370`*).
-        while runtime.compacting.borrow().is_none() {
+        // Ordered replay, one awaited at a time (*T3: `ProviderCommandReactor.ts:327-370`*). A thread deleted during its compaction sends nothing.
+        while runtime.compacting.borrow().is_none() && self.serves_runtime(runtime) {
             let next = {
                 let mut queued = runtime.queued_turns.borrow_mut();
                 if queued.is_empty() { None } else { Some(queued.remove(0)) }
@@ -406,27 +406,37 @@ impl Core {
     }
 
     async fn compact_unless_stopped(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, compaction: &RunningCompaction) -> Result<()> {
-        if compaction.stopped.get() {
-            // The provider is asked nothing, so no frame of its own settles the `starting` that `ensure_session` persisted.
-            let session = self.current_session(runtime);
-            if session.status == ThreadSessionStatus::Starting {
-                let ready = ThreadSessionState { status: ThreadSessionStatus::Ready, ..session };
-                self.persist_session(runtime, ready, PersistSessionOptions::default()).await?;
-            }
-            return Ok(());
-        }
-        let head = self.require_head(runtime)?;
-        let compacting = self.adapter_for(head.adapter)?.compact(&runtime.id);
-        compaction.asked.resolve(());
-        match compacting.await {
-            // How the provider reports the Stop, not a failure of the compaction.
-            Err(error) if compaction.stopped.get() => {
+        if !compaction.stopped.get() {
+            let head = self.require_head(runtime)?;
+            let adapter = self.adapter_for(head.adapter)?;
+            let compacting = adapter.compact(&runtime.id);
+            compaction.asked.resolve(());
+            if let Err(error) = compacting.await {
+                if !compaction.stopped.get() {
+                    return Err(error);
+                }
+                // How the provider reports the Stop, not a failure of the compaction.
                 let detail = json!({ "threadId": runtime.id, "error": describe_failure(&error) });
                 self.logger.info("agent-host: a stopped compaction ended", Some(detail.into()));
-                Ok(())
             }
-            answer => answer,
+            if !compaction.stopped.get() {
+                return Ok(());
+            }
+            // Codex, Grok and Antigravity answer once the compaction's turn has begun, so it may have opened after the Stop looked for a turn to
+            // interrupt.
+            compaction.stops.drain().await;
+            let session = adapter.list_sessions().into_iter().find(|entry| entry.thread_id == runtime.id);
+            if let Some(turn_id) = session.and_then(|session| session.active_turn_id) {
+                return self.interrupt_turn_now(runtime, &adapter, Some(&turn_id)).await;
+            }
         }
+        // No turn runs, so no frame of the provider settles the `starting` that `ensure_session` persisted.
+        let session = self.current_session(runtime);
+        if session.status == ThreadSessionStatus::Starting {
+            let ready = ThreadSessionState { status: ThreadSessionStatus::Ready, ..session };
+            self.persist_session(runtime, ready, PersistSessionOptions::default()).await?;
+        }
+        Ok(())
     }
 
     /// `/goal …` through the provider's goal command; its words, or its failure, become a row.
