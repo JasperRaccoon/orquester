@@ -196,6 +196,18 @@ fn deduplicates_the_diff_on_content() {
     assert_eq!(distinct.len(), emitted, "every emitted diff is distinct");
 }
 
+/// "a turn whose diff equals the turn before's still reports its own"
+#[test]
+fn an_equal_diff_of_the_next_turn_is_reported() {
+    let normaliser = normaliser();
+    let reported = ["turn-1", "turn-1", "turn-2", "turn-2"].into_iter().flat_map(|turn_id| {
+        let params = json!({ "threadId": "thread-1", "turnId": turn_id, "diff": "same edit" });
+        notify(&normaliser, "turn/diff/updated", &params)
+    });
+    let turns: Vec<Option<String>> = reported.map(|event| event.turn_id).collect();
+    assert_eq!(turns, [Some("turn-1".to_owned()), Some("turn-2".to_owned())]);
+}
+
 // 13 error envelopes
 
 const ERRORS: &str = "13-error-envelopes.ndjson";

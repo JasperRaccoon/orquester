@@ -309,6 +309,16 @@ describe("codex replay — 11 turn diff", () => {
     );
     assert.equal(diffs.size, emitted, "every emitted diff is distinct");
   });
+
+  it("a turn whose diff equals the turn before's still reports its own", () => {
+    const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
+    const turns = ["turn-1", "turn-1", "turn-2", "turn-2"].flatMap((turnId) =>
+      normaliser
+        .notification("turn/diff/updated", { threadId: "thread-1", turnId, diff: "same edit" })
+        .map((event) => event.turnId)
+    );
+    assert.deepEqual(turns, ["turn-1", "turn-2"]);
+  });
 });
 
 describe("codex replay — 13 error envelopes", () => {

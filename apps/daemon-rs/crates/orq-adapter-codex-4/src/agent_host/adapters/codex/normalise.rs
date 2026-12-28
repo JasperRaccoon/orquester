@@ -164,8 +164,8 @@ pub struct CodexNormaliser {
     usage: Rc<CodexUsageTracker>,
     own_thread_id: Option<Rc<dyn Fn() -> Option<String>>>,
     goals: Rc<CodexGoalTracker>,
-    /// `turn/diff/updated` is cumulative and repeats; de-duplicate on content.
-    last_diff: RefCell<Option<String>>,
+    /// `turn/diff/updated` is cumulative per turn and repeats; de-duplicate on turn and content.
+    last_diff: RefCell<Option<(Option<String>, String)>>,
     /// itemId → canonical item type, while the item is still `inProgress`.
     open_items: RefCell<IndexMap<String, CanonicalItemType>>,
     /// itemId → the turn it belongs to, so a settle closes only that turn's items.
@@ -506,12 +506,14 @@ impl CodexNormaliser {
                 return Ok(events);
             }
             Method::TurnDiffUpdated => {
-                // Cumulative and repeated: five notifications for two distinct diffs in `11-…`. De-duplicate on CONTENT, not on arrival.
+                // Cumulative and repeated: five notifications for two distinct diffs in `11-…`. De-duplicate on CONTENT, not on arrival, and
+                // within one turn only: two turns that make the same edit each have a diff.
                 let diff = string(params, "diff");
-                if self.last_diff.borrow().as_ref() == Some(&diff) {
+                let seen = Some((text(params, "turnId").map(str::to_owned), diff.clone()));
+                if *self.last_diff.borrow() == seen {
                     return Ok(Vec::new());
                 }
-                *self.last_diff.borrow_mut() = Some(diff.clone());
+                *self.last_diff.borrow_mut() = seen;
                 of_turn(Body::TurnDiffUpdated(TurnDiffUpdatedPayload { unified_diff: diff }), text(params, "turnId"))
             }
             Method::TurnPlanUpdated => {

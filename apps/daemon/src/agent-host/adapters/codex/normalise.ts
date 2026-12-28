@@ -124,8 +124,8 @@ export class CodexNormaliser {
   private readonly usage: CodexUsageTracker;
   private readonly ownThreadId: () => string | null;
   private readonly goals: CodexGoalTracker;
-  /** `turn/diff/updated` is cumulative and repeats; de-duplicate on content. */
-  private lastDiff: string | null = null;
+  /** `turn/diff/updated` is cumulative per turn and repeats; de-duplicate on turn and content. */
+  private lastDiff: { turnId: string; diff: string } | null = null;
   /** itemId → canonical item type, while the item is still `inProgress`. */
   private readonly openItems = new Map<string, CanonicalItemType>();
   /** itemId → the turn it belongs to, so a settle closes only that turn's items. */
@@ -775,11 +775,12 @@ export class CodexNormaliser {
       case "turn/diff/updated": {
         const p = params as CodexProtocol.v2.TurnDiffUpdatedNotification;
         // Cumulative and repeated — five notifications for two distinct diffs
-        // in `11-…`. De-duplicate on CONTENT, not on arrival.
-        if (p.diff === this.lastDiff) {
+        // in `11-…`. De-duplicate on CONTENT, not on arrival, and within one
+        // turn only: two turns that make the same edit each have a diff.
+        if (p.turnId === this.lastDiff?.turnId && p.diff === this.lastDiff.diff) {
           return [];
         }
-        this.lastDiff = p.diff;
+        this.lastDiff = { turnId: p.turnId, diff: p.diff };
         return [
           {
             type: "turn.diff.updated",
