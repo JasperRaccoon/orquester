@@ -82,7 +82,12 @@ jobs:
           retention-days: 7
 
   app:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple silicon, Intel.
+        machine: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,7 +128,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: started
+          name: started-${{ matrix.machine }}
           path: |
             /tmp/screen.png
             /tmp/app.log
@@ -131,7 +136,7 @@ jobs:
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Orquester-mac
+          name: Orquester-${{ matrix.machine }}
           path: apps/desktop/release/*.dmg
           compression-level: 0
           retention-days: 30
