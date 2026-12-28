@@ -1438,6 +1438,11 @@ export function itemsForAgent(items: readonly ThreadItem[], agentId: string): Th
   return items.filter(agentItemFilter(items, agentId));
 }
 
+/** Whether both lists hold the same item objects in the same order. */
+export function sameItems(left: readonly ThreadItem[], right: readonly ThreadItem[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
 // ---------------------------------------------------------------------------
 // Layer 1: sources → ordered timeline entries, with the streaming fast paths
 // ---------------------------------------------------------------------------

@@ -80,6 +80,7 @@ import {
   deriveTimelineEntriesFromItems,
   EMPTY_TIMELINE_PROJECTION,
   isAgentInternalActivity,
+  sameItems,
   type ThreadTimelineProjection
 } from "./entries.logic";
 import {
@@ -1134,10 +1135,6 @@ export const EMPTY_LIVE_SPLIT: LiveSplit = {
   rowsHavePrompt: false,
   sharedHavePrompt: false
 };
-
-function sameItems(left: readonly ThreadItem[], right: readonly ThreadItem[]): boolean {
-  return left.length === right.length && left.every((item, index) => item === right[index]);
-}
 
 /**
  * Split the window's items against the history. An item goes to the history

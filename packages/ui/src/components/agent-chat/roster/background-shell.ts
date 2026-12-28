@@ -35,7 +35,7 @@
 import type { ThreadActivityItem, ThreadItem } from "@orquester/api/agent-chat";
 
 import type { AgentChatTimelineRow, WorkLogEntry } from "../../../lib/agent-chat/contracts";
-import { itemsForAgent, workLogEntryFromActivity } from "../../../lib/agent-chat/entries.logic";
+import { itemsForAgent, sameItems, workLogEntryFromActivity } from "../../../lib/agent-chat/entries.logic";
 
 /** The three frames of one tool call's lifecycle; they are one row. */
 const LIFECYCLE_KINDS: ReadonlySet<string> = new Set([
@@ -215,13 +215,8 @@ export interface BackgroundShellProjection {
 /**
  * The shell's command rows, held: `previous` itself while the shell's own
  * items are the same objects, in the same order, under the same title. The
- * thread's items change on every token of any stream — the parent's answer,
- * another agent's thought — and a row rebuilt for each of them made `WorkRow`
- * join the shell's whole output again every time (a dev server's log: ~0.8 ms
- * and a fresh ~780 KiB string per token). A chunk of the
- * shell's own, or a row the store replaced, is a new item: the rows are
- * derived again. What the rows are held with is what they read, so a held row
- * is exactly the row a fresh derivation would make.
+ * thread's items change on every token of any stream; rebuilt rows would make
+ * `WorkRow` join the shell's whole output again.
  */
 export function projectBackgroundShell(
   previous: BackgroundShellProjection | null,
@@ -239,18 +234,6 @@ export function projectBackgroundShell(
     return previous;
   }
   return { agentId, title: fallbackTitle, own, rows: shellRowsOf(own, agentId, fallbackTitle) };
-}
-
-function sameItems(left: readonly ThreadItem[], right: readonly ThreadItem[]): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] !== right[index]) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**
