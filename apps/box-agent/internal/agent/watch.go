@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,8 +20,10 @@ const (
 	watchQuiet    = 100 * time.Millisecond
 	watchMaxDelay = time.Second
 	pollInterval  = 1500 * time.Millisecond
-	pollMaxItems  = 200_000
 )
+
+// pollMaxItems caps how many paths one scan holds (lowered in tests).
+var pollMaxItems = 200_000
 
 // errNativeUnavailable makes a watch fall back to polling.
 var errNativeUnavailable = errors.New("native file watching unavailable")
@@ -166,10 +169,46 @@ type pollEntry struct {
 	dir   bool
 }
 
+// pollScan is one snapshot of the watched tree.
+type pollScan struct {
+	entries map[string]pollEntry
+	// cut is the first path left out because the snapshot was full; "" when it is complete.
+	cut string
+}
+
+// reached: the scan got as far as `path` (WalkDir's order: a directory, then what is below it,
+// siblings by name), so the path missing from it did not exist.
+func (s pollScan) reached(path string) bool {
+	if s.cut == "" {
+		return true
+	}
+	separator := string(filepath.Separator)
+	return slices.Compare(strings.Split(path, separator), strings.Split(s.cut, separator)) < 0
+}
+
+// walkRoot is filepath.WalkDir with a root that may be a link to a directory: that directory is
+// walked, its paths reported under the link's own. Links below the root are not followed.
+func walkRoot(root string, visit fs.WalkDirFunc) error {
+	start := root
+	if info, err := os.Lstat(root); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		if target, err := os.Stat(root); err == nil && target.IsDir() {
+			// A trailing separator makes WalkDir's Lstat resolve the link.
+			start = root + string(filepath.Separator)
+		}
+	}
+	return filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
+		if path == start {
+			path = root
+		}
+		return visit(path, d, err)
+	})
+}
+
 // scan maps every (in-scope, not ignored) path under the root to its state.
-func (w *watch) scan() map[string]pollEntry {
+func (w *watch) scan() pollScan {
 	out := map[string]pollEntry{}
-	_ = filepath.WalkDir(w.root, func(path string, d fs.DirEntry, err error) error {
+	cut := ""
+	_ = walkRoot(w.root, func(path string, d fs.DirEntry, err error) error {
 		if w.ctx.Err() != nil {
 			return filepath.SkipAll
 		}
@@ -183,6 +222,7 @@ func (w *watch) scan() map[string]pollEntry {
 			return nil
 		}
 		if len(out) >= pollMaxItems {
+			cut = path
 			return filepath.SkipAll
 		}
 		info, err := d.Info()
@@ -195,7 +235,33 @@ func (w *watch) scan() map[string]pollEntry {
 		}
 		return nil
 	})
-	return out
+	return pollScan{entries: out, cut: cut}
+}
+
+// pollChanges lists what differs between two scans; a path one of them did not reach is unknown, not changed.
+func pollChanges(previous, current pollScan) []wire.FsChange {
+	var changes []wire.FsChange
+	add := func(path, kind string) { changes = append(changes, wire.FsChange{Path: path, Type: kind}) }
+	for path, entry := range current.entries {
+		old, ok := previous.entries[path]
+		switch {
+		case !ok:
+			if previous.reached(path) {
+				add(path, "create")
+			}
+		case old.dir != entry.dir:
+			add(path, "delete")
+			add(path, "create")
+		case !entry.dir && (old.mtime != entry.mtime || old.size != entry.size):
+			add(path, "update")
+		}
+	}
+	for path := range previous.entries {
+		if _, ok := current.entries[path]; !ok && current.reached(path) {
+			add(path, "delete")
+		}
+	}
+	return changes
 }
 
 // pollWatch compares tree snapshots every pollInterval.
@@ -210,22 +276,8 @@ func pollWatch(w *watch) {
 		case <-ticker.C:
 		}
 		current := w.scan()
-		for path, entry := range current {
-			old, ok := previous[path]
-			switch {
-			case !ok:
-				w.emit(path, "create")
-			case old.dir != entry.dir:
-				w.emit(path, "delete")
-				w.emit(path, "create")
-			case !entry.dir && (old.mtime != entry.mtime || old.size != entry.size):
-				w.emit(path, "update")
-			}
-		}
-		for path := range previous {
-			if _, ok := current[path]; !ok {
-				w.emit(path, "delete")
-			}
+		for _, change := range pollChanges(previous, current) {
+			w.emit(change.Path, change.Type)
 		}
 		previous = current
 	}
@@ -233,7 +285,7 @@ func pollWatch(w *watch) {
 
 // walkDirs lists directories under the root that a native backend must watch.
 func (w *watch) walkDirs(root string, visit func(dir string) error) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	return walkRoot(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path == root {
 				return err
@@ -243,16 +295,10 @@ func (w *watch) walkDirs(root string, visit func(dir string) error) error {
 		if !d.IsDir() {
 			return nil
 		}
-		if path != w.root && w.ignored(path) {
+		if path != w.root && (!w.params.Recursive || w.ignored(path)) {
 			return filepath.SkipDir
 		}
-		if err := visit(path); err != nil {
-			return err
-		}
-		if !w.params.Recursive && path != root {
-			return filepath.SkipDir
-		}
-		return nil
+		return visit(path)
 	})
 }
 
