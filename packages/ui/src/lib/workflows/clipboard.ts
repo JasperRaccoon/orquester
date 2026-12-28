@@ -95,13 +95,13 @@ function freeNodeName(wanted: string, type: WorkflowNode["type"], taken: Readonl
   return defaultNodeName(type, taken);
 }
 
-/** Rewrite every name in `renames` at once (so A→B, B→C never turns an A into a C). */
+/** Rewrite every name in `renames` at once (so A→B, B→C never turns an A into a C); may change `node` in place. */
 function renameReferences(node: WorkflowNode, renames: ReadonlyMap<string, string>): WorkflowNode {
   if (renames.size === 0) return node;
   const tokens = new Map<string, string>();
   let index = 0;
   for (const from of renames.keys()) tokens.set(from, `Qpaste${index++}Q`);
-  let next = mapNodeTemplateFields(node, (value) => {
+  const next = mapNodeTemplateFields(node, (value) => {
     let out = value;
     for (const [from, token] of tokens) out = rewriteNodeReferences(out, from, token);
     for (const [from, token] of tokens) out = rewriteNodeReferences(out, token, renames.get(from)!);
@@ -109,10 +109,7 @@ function renameReferences(node: WorkflowNode, renames: ReadonlyMap<string, strin
   });
   if (next.type === "agent" && next.config.session.kind === "continue") {
     const renamed = renames.get(next.config.session.fromNode);
-    if (renamed !== undefined) {
-      next = structuredClone(next);
-      if (next.type === "agent" && next.config.session.kind === "continue") next.config.session.fromNode = renamed;
-    }
+    if (renamed !== undefined) next.config.session.fromNode = renamed;
   }
   return next;
 }
@@ -121,8 +118,6 @@ export interface PasteOptions {
   mintId: () => string;
   /** Put the pasted group's top-left corner here (a flow position). Default: the copy's own + {@link PASTE_OFFSET}. */
   at?: { x: number; y: number } | null;
-  /** Extra offset, e.g. a second paste of the same copy. */
-  offset?: number;
 }
 
 export interface PasteResult<W> {
@@ -148,9 +143,8 @@ export function pasteWorkflowClipboard<W extends Pick<Workflow, "nodes" | "edges
   }
   const minX = Math.min(...clip.nodes.map((node) => node.position.x));
   const minY = Math.min(...clip.nodes.map((node) => node.position.y));
-  const shift = options.offset ?? PASTE_OFFSET;
-  const dx = options.at ? snap(options.at.x) - minX : shift;
-  const dy = options.at ? snap(options.at.y) - minY : shift;
+  const dx = options.at ? snap(options.at.x) - minX : PASTE_OFFSET;
+  const dy = options.at ? snap(options.at.y) - minY : PASTE_OFFSET;
 
   const nodes = clip.nodes.map((node) => {
     const copy = renameReferences(structuredClone(node), renames);

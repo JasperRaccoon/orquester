@@ -7,16 +7,9 @@ import type { ProjectSummary, WorkspaceSummary } from "../types";
  * and a Design-Mode browser tab, whose keys are forwarded to a remote page.
  * One selector so every global shortcut bails on exactly the same set.
  *
- * **A chat tab is deliberately NOT in here.** Its composer is a plain
- * `<textarea>` with no readline semantics, so `Ctrl/Cmd+K` means nothing in it
- * and the command palette may have the key; its own chords are all
- * `mod+shift+…` and none of them collide. `Ctrl+Shift+A` is taken
- * unconditionally anyway — the Attention Center's cycle, whose capture-phase
- * stop keeps the chord from a focused surface's own key handling: a browser
- * tab would forward it to its remote page, and CodeMirror on macOS would
- * extend its selection (`GlobalShortcutListener`; xterm 6 encodes nothing for
- * it) — and that theft is harmless here: a chat tab's composer has no chord on
- * it.
+ * **A chat tab is deliberately NOT in here:** its composer is a plain
+ * `<textarea>`, so the app may take `Ctrl/Cmd+K`. `Ctrl+Shift+A` is taken
+ * everywhere, by `GlobalShortcutListener`'s capture-phase handler.
  */
 export const SHORTCUT_BAIL_SELECTOR = ".xterm, [data-browser-view], [data-desktop-view], [data-device-view]";
 

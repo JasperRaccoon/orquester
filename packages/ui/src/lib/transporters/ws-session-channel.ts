@@ -220,8 +220,8 @@ export class WsSessionChannel implements SessionChannel {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
     }
-    // Else dropped while offline: outputs re-subscribe on reconnect, and a
-    // keystroke/resize missed during a blip is corrected by the buffer replay.
+    // Else dropped while offline: outputs re-subscribe on reconnect, input is
+    // lost, and TerminalView sends its size again after the replay.
   }
 }
 

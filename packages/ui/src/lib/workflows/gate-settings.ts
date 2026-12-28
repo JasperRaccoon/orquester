@@ -10,18 +10,6 @@ import { WORKFLOW_CHOICE_ID_PATTERN } from "@orquester/config";
 
 import { formatMinutes } from "./durations";
 
-/** A choice id from a label: "Ship it!" → "ship_it", "2nd" → "c_2nd"; "" when nothing usable is left. */
-export function choiceIdFrom(label: string): string {
-  let id = label
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 40);
-  if (id && !/^[a-z]/.test(id)) id = `c_${id}`.slice(0, 40);
-  return WORKFLOW_CHOICE_ID_PATTERN.test(id) ? id : "";
-}
-
 /** The next choice: "Choice N" with an id no other choice has. */
 export function newChoice(ids: readonly string[]): WorkflowGateChoice {
   let n = ids.length + 1;

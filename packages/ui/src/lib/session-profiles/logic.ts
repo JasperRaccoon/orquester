@@ -81,16 +81,7 @@ export function profileStatusPill(
 
 /** A readiness cell's words: "ready", "preparing", "failed", "not prepared yet". */
 export function readinessText(status: SessionProfilePrepareStatus): string {
-  switch (status.state) {
-    case "ready":
-      return "ready";
-    case "preparing":
-      return "preparing";
-    case "failed":
-      return "failed";
-    default:
-      return "not prepared yet";
-  }
+  return status.state === "not-prepared" ? "not prepared yet" : status.state;
 }
 
 /** A readiness cell's tooltip: the state, and the reason when the daemon gave one. */

@@ -28,12 +28,7 @@ const idOf = (value: unknown): string | null => (typeof value === "string" && ID
 
 /** `?session=<id>`, or null (none, or a malformed id). */
 export function parseSessionDeepLink(search: string): SessionDeepLink | null {
-  let params: URLSearchParams;
-  try {
-    params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  } catch {
-    return null;
-  }
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const sessionId = idOf(params.get("session"));
   return sessionId ? { sessionId } : null;
 }

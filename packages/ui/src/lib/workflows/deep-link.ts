@@ -34,12 +34,7 @@ function linkOf(workflowId: string, runId: string | null, gateId: string | null)
  * is dropped, a malformed workflow id drops the link.
  */
 export function parseWorkflowDeepLink(search: string): WorkflowDeepLink | null {
-  let params: URLSearchParams;
-  try {
-    params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  } catch {
-    return null;
-  }
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const workflowId = idOf(params.get("workflow"));
   if (!workflowId) return null;
   return linkOf(workflowId, idOf(params.get("run")), idOf(params.get("gate")));
