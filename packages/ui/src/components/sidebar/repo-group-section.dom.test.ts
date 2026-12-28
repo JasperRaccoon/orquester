@@ -10,6 +10,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import {
+  SECRET_FILES_CHANGED,
   SECRET_FILES_PLUGIN_ID,
   type PluginInfo,
   type SecretVaultDetail,
@@ -20,13 +21,17 @@ import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 import type { RepoProjectGroup } from "../../lib/repo-groups";
 import { applyRepoIdentityEvent, resetRepoIdentities } from "../../lib/repo-identities/store";
-import { applySecretVault, resetSecretFiles } from "../../lib/secret-files/store";
+import { applySecretFilesEvent, resetSecretFiles } from "../../lib/secret-files/store";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let RepoGroupSection: typeof import("./RepoGroupSection").RepoGroupSection;
 let useAppStore: typeof import("../../store/app").useAppStore;
+
+/** Apply a vault the way the daemon's event carries it. */
+const applyVault = (vault: SecretVaultDetail) =>
+  applySecretFilesEvent({ type: SECRET_FILES_CHANGED, payload: { vault } });
 
 let dom: JSDOM;
 const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "KeyboardEvent", "MouseEvent", "Event", "localStorage"] as const;
@@ -262,7 +267,7 @@ describe("a repo group header", () => {
 
     it("hides its menu item and count while the plugin is off", async () => {
       useAppStore.setState({ plugins: [secretFilesPlugin(false)] });
-      applySecretVault("ws", KEY, vault({ clonesNeedingAttention: 2 }));
+      applyVault(vault({ clonesNeedingAttention: 2 }));
       await render(group());
       assert.equal(pill(), null);
       await openMenu();
@@ -293,16 +298,16 @@ describe("a repo group header", () => {
 
     it("counts clones needing attention plus new candidates, for this workspace's vault only", async () => {
       useAppStore.setState({ plugins: [secretFilesPlugin(true)] });
-      applySecretVault("other", KEY, vault({ workspace: "other", clonesNeedingAttention: 5 }));
+      applyVault(vault({ workspace: "other", clonesNeedingAttention: 5 }));
       await render(group());
       assert.equal(pill(), null);
 
-      await act(async () => applySecretVault("ws", KEY, vault({ clonesNeedingAttention: 1, newCandidates: 2 })));
+      await act(async () => applyVault(vault({ clonesNeedingAttention: 1, newCandidates: 2 })));
       const shown = pill();
       assert.ok(shown, "a key count");
       assert.equal(shown.textContent?.trim(), "3");
 
-      await act(async () => applySecretVault("ws", KEY, vault()));
+      await act(async () => applyVault(vault()));
       assert.equal(pill(), null);
     });
   });

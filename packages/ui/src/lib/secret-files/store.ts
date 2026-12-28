@@ -154,6 +154,16 @@ function pathList(value: unknown): string[] {
   return [...new Set(value.filter(isPath))];
 }
 
+/** The entries of a wire list that `sanitize` accepts, the first of each key; anything else is left out. */
+function distinct<T>(value: unknown, sanitize: (raw: unknown) => T | null, keyOf: (item: T) => string): T[] {
+  const byKey = new Map<string, T>();
+  for (const raw of Array.isArray(value) ? value : []) {
+    const item = sanitize(raw);
+    if (item !== null && !byKey.has(keyOf(item))) byKey.set(keyOf(item), item);
+  }
+  return [...byKey.values()];
+}
+
 function lastSegment(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
@@ -189,14 +199,7 @@ function sanitizeRevision(value: unknown): SecretVaultRevision | null {
 
 function sanitizeClone(value: unknown): SecretFilesClone | null {
   if (!isRecord(value) || !nonEmpty(value.projectPath)) return null;
-  const files: SecretFileCloneState[] = [];
-  const seen = new Set<string>();
-  for (const raw of Array.isArray(value.files) ? value.files : []) {
-    const file = sanitizeCloneState(raw);
-    if (file === null || seen.has(file.path)) continue;
-    seen.add(file.path);
-    files.push(file);
-  }
+  const files = distinct(value.files, sanitizeCloneState, (file) => file.path);
   return {
     projectPath: value.projectPath,
     projectName: nonEmpty(value.projectName) ? value.projectName : lastSegment(value.projectPath),
@@ -217,22 +220,8 @@ export function sanitizeSecretVault(value: unknown): SecretVaultDetail | null {
   if (!isRecord(value)) return null;
   const { workspace, repoKey, updatedAt } = value;
   if (!isWorkspace(workspace) || !isRepoKey(repoKey) || typeof updatedAt !== "string") return null;
-  const files: SecretVaultFile[] = [];
-  const seenFiles = new Set<string>();
-  for (const raw of Array.isArray(value.files) ? value.files : []) {
-    const file = sanitizeVaultFile(raw);
-    if (file === null || seenFiles.has(file.path)) continue;
-    seenFiles.add(file.path);
-    files.push(file);
-  }
-  const clones: SecretFilesClone[] = [];
-  const seenClones = new Set<string>();
-  for (const raw of Array.isArray(value.clones) ? value.clones : []) {
-    const clone = sanitizeClone(raw);
-    if (clone === null || seenClones.has(clone.projectPath)) continue;
-    seenClones.add(clone.projectPath);
-    clones.push(clone);
-  }
+  const files = distinct(value.files, sanitizeVaultFile, (file) => file.path);
+  const clones = distinct(value.clones, sanitizeClone, (clone) => clone.projectPath);
   const excluded = pathList(value.excluded);
   const candidates = pathList(value.candidates);
   const revision = sanitizeRevision(value.revision);
@@ -273,14 +262,8 @@ function sanitizeVariant(value: unknown): SecretFileVariant | null {
 
 function sanitizeCandidate(value: unknown): SecretFileCandidate | null {
   if (!isRecord(value) || !isPath(value.path)) return null;
-  const variants: SecretFileVariant[] = [];
-  const ids = new Set<string>();
-  for (const raw of Array.isArray(value.variants) ? value.variants : []) {
-    const variant = sanitizeVariant(raw);
-    if (variant === null || ids.has(variant.variantId)) continue;
-    ids.add(variant.variantId);
-    variants.push(variant);
-  }
+  const variants = distinct(value.variants, sanitizeVariant, (variant) => variant.variantId);
+  const ids = new Set(variants.map((variant) => variant.variantId));
   const format = value.format === "env" ? "env" : "lines";
   let keys: SecretFileCandidate["keys"];
   if (format === "env" && Array.isArray(value.keys)) {
@@ -332,14 +315,7 @@ export function sanitizeSecretFileCandidates(value: unknown): SecretFileCandidat
       projectName: nonEmpty(raw.projectName) ? raw.projectName : lastSegment(raw.projectPath)
     });
   }
-  const candidates: SecretFileCandidate[] = [];
-  const seenPaths = new Set<string>();
-  for (const raw of value.candidates) {
-    const candidate = sanitizeCandidate(raw);
-    if (candidate === null || seenPaths.has(candidate.path)) continue;
-    seenPaths.add(candidate.path);
-    candidates.push(candidate);
-  }
+  const candidates = distinct(value.candidates, sanitizeCandidate, (candidate) => candidate.path);
   return {
     workspace: typeof value.workspace === "string" ? value.workspace : "",
     repoKey: typeof value.repoKey === "string" ? value.repoKey : "",
@@ -441,19 +417,6 @@ function removeLocal(workspace: string, repoKey: string): void {
   const next = new Map(vaults);
   next.delete(key);
   secretFilesStore.setState({ vaults: next });
-}
-
-/**
- * Apply a vault a mutation answered or an event carried (`null`: deleted). The
- * vault is validated first; one for another repo, or malformed, is ignored.
- */
-export function applySecretVault(workspace: string, repoKey: string, vault: SecretVaultDetail | null): void {
-  if (vault === null) {
-    if (isWorkspace(workspace) && isRepoKey(repoKey)) removeLocal(workspace, repoKey);
-    return;
-  }
-  const clean = sanitizeSecretVault(vault);
-  if (clean !== null && clean.workspace === workspace && clean.repoKey === repoKey) upsertLocal(clean);
 }
 
 // ---------------------------------------------------------------------------

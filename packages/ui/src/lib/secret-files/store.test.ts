@@ -10,7 +10,6 @@ import type {
 
 import {
   applySecretFilesEvent,
-  applySecretVault,
   deleteSecretVault,
   fetchSecretVault,
   getSecretVault,
@@ -112,6 +111,8 @@ const flush = async () => {
 };
 
 const event = (payload: unknown, type = "secretFiles.changed") => ({ type, payload });
+/** The vault as an event carries it. */
+const applyVault = (detail: SecretVaultDetail) => applySecretFilesEvent(event({ vault: detail }));
 const held = () => secretFilesStore.getState().vaults;
 
 beforeEach(() => resetSecretFiles());
@@ -267,53 +268,43 @@ describe("wire validation", () => {
 });
 
 describe("applying vaults and events", () => {
-  it("applies a vault, ignores one for another repo or a malformed one", () => {
-    applySecretVault(WS, KEY, vault());
-    assert.equal(getSecretVault(WS, KEY)?.updatedAt, at(0));
-    applySecretVault(WS, OTHER, vault({ updatedAt: at(5) }));
-    assert.equal(getSecretVault(WS, OTHER), undefined);
-    assert.equal(getSecretVault(WS, KEY)?.updatedAt, at(0));
-    applySecretVault(WS, KEY, { ...vault({ updatedAt: at(5) }), repoKey: "bad" });
-    assert.equal(getSecretVault(WS, KEY)?.updatedAt, at(0));
-  });
-
   it("never goes backwards, but takes a same-time change", () => {
-    applySecretVault(WS, KEY, vault({ updatedAt: at(5) }));
-    applySecretVault(WS, KEY, vault({ updatedAt: at(4), fileCount: 9 }));
+    applyVault(vault({ updatedAt: at(5) }));
+    applyVault(vault({ updatedAt: at(4), fileCount: 9 }));
     assert.equal(getSecretVault(WS, KEY)?.fileCount, 1);
-    applySecretVault(WS, KEY, vault({ updatedAt: at(5), clonesNeedingAttention: 1 }));
+    applyVault(vault({ updatedAt: at(5), clonesNeedingAttention: 1 }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 1);
   });
 
   it("orders by revision when both copies carry one, whatever updatedAt says", () => {
     const rev = (boot: string, seq: number) => ({ boot, seq });
-    applySecretVault(WS, KEY, vault({ revision: rev("b1", 5), clonesNeedingAttention: 1 }));
+    applyVault(vault({ revision: rev("b1", 5), clonesNeedingAttention: 1 }));
     // A clone-state change: same updatedAt, higher seq.
-    applySecretVault(WS, KEY, vault({ revision: rev("b1", 6), clonesNeedingAttention: 2 }));
+    applyVault(vault({ revision: rev("b1", 6), clonesNeedingAttention: 2 }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 2);
     // Older seq, even with a newer updatedAt: dropped.
-    applySecretVault(WS, KEY, vault({ revision: rev("b1", 4), updatedAt: at(9), clonesNeedingAttention: 3 }));
+    applyVault(vault({ revision: rev("b1", 4), updatedAt: at(9), clonesNeedingAttention: 3 }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 2);
     // Same seq: the held copy stays.
-    applySecretVault(WS, KEY, vault({ revision: rev("b1", 6), clonesNeedingAttention: 4 }));
+    applyVault(vault({ revision: rev("b1", 6), clonesNeedingAttention: 4 }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 2);
     // Another boot (the daemon restarted): taken, even with a lower seq and an older updatedAt.
-    applySecretVault(WS, KEY, vault({ revision: rev("b2", 1), updatedAt: at(0), clonesNeedingAttention: 5 }));
+    applyVault(vault({ revision: rev("b2", 1), updatedAt: at(0), clonesNeedingAttention: 5 }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 5);
   });
 
   it("falls back to updatedAt when either copy lacks a revision", () => {
-    applySecretVault(WS, KEY, vault({ revision: { boot: "b1", seq: 9 }, updatedAt: at(5) }));
-    applySecretVault(WS, KEY, vault({ updatedAt: at(4), fileCount: 4 }));
+    applyVault(vault({ revision: { boot: "b1", seq: 9 }, updatedAt: at(5) }));
+    applyVault(vault({ updatedAt: at(4), fileCount: 4 }));
     assert.equal(getSecretVault(WS, KEY)?.fileCount, 1);
-    applySecretVault(WS, KEY, vault({ updatedAt: at(5), fileCount: 5 }));
+    applyVault(vault({ updatedAt: at(5), fileCount: 5 }));
     assert.equal(getSecretVault(WS, KEY)?.fileCount, 5);
-    applySecretVault(WS, KEY, vault({ revision: { boot: "b1", seq: 1 }, updatedAt: at(6), fileCount: 6 }));
+    applyVault(vault({ revision: { boot: "b1", seq: 1 }, updatedAt: at(6), fileCount: 6 }));
     assert.equal(getSecretVault(WS, KEY)?.fileCount, 6);
   });
 
   it("a deleted vault is not brought back by a copy of no newer revision", () => {
-    applySecretVault(WS, KEY, vault({ revision: { boot: "b1", seq: 5 } }));
+    applyVault(vault({ revision: { boot: "b1", seq: 5 } }));
     applySecretFilesEvent(event({ workspace: WS, repoKey: KEY, deleted: true }));
     applySecretFilesEvent(event({ vault: vault({ revision: { boot: "b1", seq: 5 }, updatedAt: at(9) }) }));
     assert.equal(getSecretVault(WS, KEY), undefined);
@@ -323,29 +314,28 @@ describe("applying vaults and events", () => {
 
   it("once a newer boot is seen, a late answer from an older one is dropped — it never resurrects a deleted vault", () => {
     const rev = (boot: string, seq: number) => ({ boot, seq });
-    applySecretVault(WS, KEY, vault({ revision: rev("b1", 5), clonesNeedingAttention: 1 }));
+    applyVault(vault({ revision: rev("b1", 5), clonesNeedingAttention: 1 }));
     // The daemon restarted: b2 is the current boot from here on.
     applySecretFilesEvent(event({ vault: vault({ revision: rev("b2", 1), clonesNeedingAttention: 2 }) }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 2);
     // A late b1 answer (a mutation or read started before the restart): dropped.
-    applySecretVault(WS, KEY, vault({ revision: rev("b1", 9), clonesNeedingAttention: 3 }));
+    applyVault(vault({ revision: rev("b1", 9), clonesNeedingAttention: 3 }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 2);
-    // Deleted at b2: a late b1 copy does not bring it back, by event or by answer.
+    // Deleted at b2: a late b1 copy does not bring it back.
     applySecretFilesEvent(event({ workspace: WS, repoKey: KEY, deleted: true }));
-    applySecretFilesEvent(event({ vault: vault({ revision: rev("b1", 10) }) }));
-    applySecretVault(WS, KEY, vault({ revision: rev("b1", 11) }));
+    applyVault(vault({ revision: rev("b1", 10) }));
     assert.equal(getSecretVault(WS, KEY), undefined);
     // Another vault's late b1 copy is dropped too: the whole boot is superseded.
-    applySecretVault(WS, OTHER, vault({ repoKey: OTHER, revision: rev("b1", 12) }));
+    applyVault(vault({ repoKey: OTHER, revision: rev("b1", 11) }));
     assert.equal(getSecretVault(WS, OTHER), undefined);
     // A newer boot still lands (set up again after another restart), and b2 is now superseded.
     applySecretFilesEvent(event({ vault: vault({ revision: rev("b3", 1), clonesNeedingAttention: 4 }) }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 4);
-    applySecretVault(WS, KEY, vault({ revision: rev("b2", 7), clonesNeedingAttention: 5 }));
+    applyVault(vault({ revision: rev("b2", 7), clonesNeedingAttention: 5 }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 4);
     // A reset (connection switch) forgets the boots: the first one seen again is current.
     resetSecretFiles();
-    applySecretVault(WS, KEY, vault({ revision: rev("b1", 1), clonesNeedingAttention: 6 }));
+    applyVault(vault({ revision: rev("b1", 1), clonesNeedingAttention: 6 }));
     assert.equal(getSecretVault(WS, KEY)?.clonesNeedingAttention, 6);
   });
 
@@ -375,7 +365,7 @@ describe("applying vaults and events", () => {
   });
 
   it("a deleted vault is not brought back by an answer no newer than it", () => {
-    applySecretVault(WS, KEY, vault({ updatedAt: at(5) }));
+    applyVault(vault({ updatedAt: at(5) }));
     applySecretFilesEvent(event({ workspace: WS, repoKey: KEY, deleted: true }));
     applySecretFilesEvent(event({ vault: vault({ updatedAt: at(5) }) }));
     assert.equal(getSecretVault(WS, KEY), undefined);
@@ -384,8 +374,8 @@ describe("applying vaults and events", () => {
   });
 
   it("keys vaults per workspace", () => {
-    applySecretVault(WS, KEY, vault());
-    applySecretVault("other", KEY, vault({ workspace: "other" }));
+    applyVault(vault());
+    applyVault(vault({ workspace: "other" }));
     assert.equal(held().size, 2);
     assert.ok(held().has(vaultKey("other", KEY)));
   });
@@ -393,7 +383,7 @@ describe("applying vaults and events", () => {
 
 describe("loading", () => {
   it("replaces the map with every vault's detail", async () => {
-    applySecretVault(WS, OTHER, vault({ repoKey: OTHER }));
+    applyVault(vault({ repoKey: OTHER }));
     const { api, lists, details } = fakeApi();
     const load = loadSecretVaults(api);
     lists[0].resolve({ vaults: [{ workspace: WS, repoKey: KEY } as never, { workspace: "../x", repoKey: KEY } as never] });
@@ -406,8 +396,8 @@ describe("loading", () => {
   });
 
   it("leaves out a vault deleted between list and detail; keeps one whose detail failed otherwise", async () => {
-    applySecretVault(WS, OTHER, vault({ repoKey: OTHER }));
-    applySecretVault(WS, KEY, vault());
+    applyVault(vault({ repoKey: OTHER }));
+    applyVault(vault());
     const { api, lists, details } = fakeApi();
     const load = loadSecretVaults(api);
     lists[0].resolve({
@@ -422,7 +412,7 @@ describe("loading", () => {
   });
 
   it("rejects an answer in another shape and changes nothing", async () => {
-    applySecretVault(WS, KEY, vault());
+    applyVault(vault());
     const { api, lists } = fakeApi();
     const load = loadSecretVaults(api);
     lists[0].resolve({ nope: true } as never);
@@ -431,7 +421,7 @@ describe("loading", () => {
   });
 
   it("a load's answer does not undo a mutation that landed while it was in flight", async () => {
-    applySecretVault(WS, KEY, vault({ updatedAt: at(1) }));
+    applyVault(vault({ updatedAt: at(1) }));
     const { api, lists, details, mutations } = fakeApi();
     const load = loadSecretVaults(api);
     lists[0].resolve({ vaults: [{ workspace: WS, repoKey: KEY } as never] });
@@ -459,7 +449,7 @@ describe("loading", () => {
           }
         ]
       });
-    applySecretVault(WS, KEY, state("synced", 1));
+    applyVault(state("synced", 1));
     const { api, lists, details } = fakeApi();
     const load = loadSecretVaults(api);
     lists[0].resolve({ vaults: [{ workspace: WS, repoKey: KEY } as never] });
@@ -472,7 +462,7 @@ describe("loading", () => {
   });
 
   it("without revisions, a load's same-time answer does not undo an event that landed while it was in flight", async () => {
-    applySecretVault(WS, KEY, vault());
+    applyVault(vault());
     const { api, lists, details } = fakeApi();
     const load = loadSecretVaults(api);
     lists[0].resolve({ vaults: [{ workspace: WS, repoKey: KEY } as never] });
@@ -535,7 +525,7 @@ describe("loading", () => {
     const one = fakeApi("c1");
     const two = fakeApi("c2");
     const stale = loadSecretVaults(one.api);
-    applySecretVault(WS, KEY, vault());
+    applyVault(vault());
     const fresh = loadSecretVaults(two.api);
     assert.equal(held().size, 0);
     one.lists[0].resolve({ vaults: [{ workspace: WS, repoKey: KEY } as never] });
@@ -632,7 +622,7 @@ describe("mutations", () => {
   });
 
   it("rejects with the daemon's error and changes nothing", async () => {
-    applySecretVault(WS, KEY, vault());
+    applyVault(vault());
     const { api, mutations } = fakeApi();
     const push = pushSecretFiles(api, { workspace: WS, repoKey: KEY, projectPath: "/p" });
     const failure = Object.assign(new Error("nothing"), { status: 409, body: { code: "NOTHING_TO_PUSH" } });
@@ -642,7 +632,7 @@ describe("mutations", () => {
   });
 
   it("passes expect through, and on CONTENT_CHANGED fetches the vault again and rejects", async () => {
-    applySecretVault(WS, KEY, vault({ revision: { boot: "b1", seq: 1 } }));
+    applyVault(vault({ revision: { boot: "b1", seq: 1 } }));
     const { api, mutations, details } = fakeApi();
     const req = { workspace: WS, repoKey: KEY, projectPath: "/p", files: [".env"], expect: { ".env": "t1" } };
     const push = pushSecretFiles(api, req);
@@ -665,7 +655,7 @@ describe("mutations", () => {
   });
 
   it("an answer that does not parse reloads, and resolves with what is held", async () => {
-    applySecretVault(WS, KEY, vault());
+    applyVault(vault());
     const { api, mutations, lists } = fakeApi();
     const push = pushSecretFiles(api, { workspace: WS, repoKey: KEY, projectPath: "/p" });
     mutations[0].answer.resolve({ vault: { ...vault({ updatedAt: at(9) }), repoKey: OTHER } });

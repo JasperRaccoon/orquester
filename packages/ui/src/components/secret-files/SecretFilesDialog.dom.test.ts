@@ -10,7 +10,7 @@ import { after, afterEach, before, beforeEach, describe, it, mock } from "node:t
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { SecretFileCandidatesResponse, SecretVaultDetail } from "@orquester/api";
+import { SECRET_FILES_CHANGED, type SecretFileCandidatesResponse, type SecretVaultDetail } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
 
@@ -19,6 +19,10 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let SecretFilesDialog: typeof import("./SecretFilesDialog").SecretFilesDialog;
 let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
 let store: typeof import("../../lib/secret-files/store");
+
+/** Apply a vault the way the daemon's event carries it. */
+const applyVault = (vault: SecretVaultDetail) =>
+  store.applySecretFilesEvent({ type: SECRET_FILES_CHANGED, payload: { vault } });
 
 let dom: JSDOM;
 const globals = [
@@ -328,7 +332,7 @@ describe("secret files dialog", () => {
   });
 
   it("manages: push asks first, naming the clones that will be overwritten", async () => {
-    store.applySecretVault(WS, KEY, VAULT);
+    applyVault(VAULT);
     await render();
     assert.match(text(), /Files in the vault/);
     assert.equal(button("Reset to vault") !== undefined, true);
@@ -355,7 +359,7 @@ describe("secret files dialog", () => {
           : clone
       )
     };
-    store.applySecretVault(WS, KEY, withToken);
+    applyVault(withToken);
     await render();
     const gets = () => api.calls.filter((entry) => entry.name === "get").length;
     const before = gets();

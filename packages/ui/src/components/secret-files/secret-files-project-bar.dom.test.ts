@@ -13,6 +13,7 @@ import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import {
+  SECRET_FILES_CHANGED,
   SECRET_FILES_PLUGIN_ID,
   type PluginInfo,
   type SecretFileCloneState,
@@ -23,13 +24,17 @@ import {
 
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
-import { applySecretVault, resetSecretFiles } from "../../lib/secret-files/store";
+import { applySecretFilesEvent, resetSecretFiles } from "../../lib/secret-files/store";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use.
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let SecretFilesProjectBar: typeof import("./SecretFilesProjectBar").SecretFilesProjectBar;
 let useAppStore: typeof import("../../store/app").useAppStore;
+
+/** Apply a vault the way the daemon's event carries it. */
+const applyVault = (vault: SecretVaultDetail) =>
+  applySecretFilesEvent({ type: SECRET_FILES_CHANGED, payload: { vault } });
 
 let dom: JSDOM;
 const globals = [
@@ -238,11 +243,11 @@ describe("the secret-files project bar", () => {
   });
 
   it("stays hidden while the plugin is off or the project is in sync", async () => {
-    applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "synced" }]));
+    applyVault(vault([{ path: "MatsSmileBack/.env", state: "synced" }]));
     await render();
     assert.equal((bar()) === null, true);
 
-    await act(async () => applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "modified" }])));
+    await act(async () => applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }])));
     await flush();
     assert.ok(bar());
 
@@ -251,7 +256,7 @@ describe("the secret-files project bar", () => {
   });
 
   it("says how the one modified file differs, and Push asks first naming the clones it overwrites", async () => {
-    applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "modified" }]));
+    applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }]));
     await render();
     assert.deepEqual(compares, ["MatsSmileBack/.env"]);
     assert.equal(bar()?.textContent?.includes("MatsSmileBack/.env differs from the vault: 1 added, 1 removed, 1 changed"), true);
@@ -274,36 +279,36 @@ describe("the secret-files project bar", () => {
   });
 
   it("stays dismissed until a flagged file's state or vault version changes", async () => {
-    applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "modified" }]));
+    applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }]));
     await render();
     await click(document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'));
     assert.equal((bar()) === null, true);
 
     // Same states and versions: still dismissed.
-    await act(async () => applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "modified" }])));
+    await act(async () => applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }])));
     await flush();
     assert.equal((bar()) === null, true);
 
     // Another clone pushed: the vault version moved, so it shows again.
-    await act(async () => applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "modified" }], "v3")));
+    await act(async () => applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }], "v3")));
     await flush();
     assert.ok(bar());
   });
 
   it("a further edit of the flagged file refreshes the counts and brings a dismissed bar back", async () => {
     const edited = (token: string) => vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: token }]);
-    applySecretVault("ws", KEY, edited("t1"));
+    applyVault(edited("t1"));
     await render();
     assert.equal(compares.length, 1);
 
     // Edited again (still `modified`, same vault version): the counts are fetched again.
-    await act(async () => applySecretVault("ws", KEY, edited("t2")));
+    await act(async () => applyVault(edited("t2")));
     await flush();
     assert.equal(compares.length, 2);
 
     await click(document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'));
     assert.equal((bar()) === null, true);
-    await act(async () => applySecretVault("ws", KEY, edited("t3")));
+    await act(async () => applyVault(edited("t3")));
     await flush();
     assert.ok(bar(), "the dismissed bar is back");
     assert.equal(compares.length, 3);
@@ -314,18 +319,18 @@ describe("the secret-files project bar", () => {
       ...vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: token }]),
       revision: { boot, seq }
     });
-    applySecretVault("ws", KEY, at("t1", "b1", 1));
+    applyVault(at("t1", "b1", 1));
     await render();
     await click(document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'));
     assert.equal((bar()) === null, true);
 
     // The daemon restarted: the same copy has another token under the new boot.
-    await act(async () => applySecretVault("ws", KEY, at("r1", "b2", 1)));
+    await act(async () => applyVault(at("r1", "b2", 1)));
     await flush();
     assert.equal((bar()) === null, true, "still dismissed");
 
     // Edited after the restart: back.
-    await act(async () => applySecretVault("ws", KEY, at("r2", "b2", 2)));
+    await act(async () => applyVault(at("r2", "b2", 2)));
     await flush();
     assert.ok(bar(), "the dismissed bar is back");
   });
@@ -337,7 +342,7 @@ describe("the secret-files project bar", () => {
 
   it("Push and Reset send the content tokens the bar showed", async () => {
     comparedToken = "t1";
-    applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: "t1" }]));
+    applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: "t1" }]));
     await render();
     await click(button("Push to vault"));
     await click(confirmButton("Push to vault"));
@@ -352,9 +357,7 @@ describe("the secret-files project bar", () => {
     ]);
 
     await act(async () =>
-      applySecretVault(
-        "ws",
-        KEY,
+      applyVault(
         vault([
           { path: "MatsSmileBack/.env", state: "modified", contentToken: "t5" },
           { path: "web/.env", state: "deleted" }
@@ -376,7 +379,7 @@ describe("the secret-files project bar", () => {
   });
 
   it("a push refused because the file changed says so and refreshes the vault", async () => {
-    applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: "t1" }]));
+    applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: "t1" }]));
     await render();
     changedTo = vault([{ path: "MatsSmileBack/.env", state: "modified", contentToken: "t2" }]);
     await click(button("Push to vault"));
@@ -393,7 +396,7 @@ describe("the secret-files project bar", () => {
 
   it("a refusal goes with its drift: a later edit brings the bar back without it", async () => {
     const show = async (file: SecretFileCloneState) => {
-      await act(async () => applySecretVault("ws", KEY, vault([file])));
+      await act(async () => applyVault(vault([file])));
       await flush();
     };
     const path = "MatsSmileBack/.env";
@@ -411,9 +414,7 @@ describe("the secret-files project bar", () => {
   });
 
   it("counts several files, without Push when only deletions are flagged", async () => {
-    applySecretVault(
-      "ws",
-      KEY,
+    applyVault(
       vault([
         { path: "MatsSmileBack/.env", state: "deleted" },
         { path: "web/.env", state: "deleted" }
@@ -427,7 +428,7 @@ describe("the secret-files project bar", () => {
   });
 
   it("shows an informational variant for a file whose folder is missing", async () => {
-    applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "missing-dir" }]));
+    applyVault(vault([{ path: "MatsSmileBack/.env", state: "missing-dir" }]));
     await render();
     assert.match(bar()?.textContent ?? "", /MatsSmileBack\/\.env can't be copied here: its folder doesn't exist/);
     assert.ok(button("Open secret files…"));
@@ -436,7 +437,7 @@ describe("the secret-files project bar", () => {
   });
 
   it("Compare lists variable names with their change, never values", async () => {
-    applySecretVault("ws", KEY, vault([{ path: "MatsSmileBack/.env", state: "modified" }]));
+    applyVault(vault([{ path: "MatsSmileBack/.env", state: "modified" }]));
     await render();
     await click(button("Compare"));
     const dialog = document.querySelector('[role="dialog"]');
