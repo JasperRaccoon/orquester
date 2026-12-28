@@ -80,8 +80,8 @@ fn project_item(item: &Value, turn_id: &str) -> Option<RuntimeEventDraft> {
 
     let classified = classify_item(item, None);
 
-    // Messages. `detail` IS the message text on an `item.completed`: ingestion treats it as "a snapshot standing in for deltas that never
-    // arrived", which is precisely the history case.
+    // Messages. `detail` IS the message text on an `item.completed`: ingestion treats it as a snapshot standing in for deltas that never
+    // arrived, which is precisely the history case.
     if item_type == "userMessage" {
         let text = user_message_text(item.get("content"))?;
         return completed(ItemLifecyclePayload { detail: Some(text), ..ItemLifecyclePayload::new(CanonicalItemType::UserMessage) });

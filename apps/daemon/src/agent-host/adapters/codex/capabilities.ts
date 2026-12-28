@@ -1,9 +1,6 @@
 /**
- * Codex adapter — static capabilities and identity.
- *
- * Kept in its own module so the probe, the session and the factory share one
- * copy and a test can assert the row of the table without constructing an
- * adapter.
+ * Codex adapter — static capabilities and identity, one copy for the probe
+ * and the factory.
  */
 
 import type { AdapterCapabilities } from "@orquester/api/agent-chat";

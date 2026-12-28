@@ -58,7 +58,7 @@ interface ForkCodexThreadInput {
   /** The last turn the fork keeps, inclusive. */
   lastTurnId: string;
   logger: AdapterLogger;
-  /** Overridden in tests. */
+  /** How the child is started: a box's `spawnFn`; `spawnProviderChild` by default. */
   spawn?: typeof spawnProviderChild;
 }
 

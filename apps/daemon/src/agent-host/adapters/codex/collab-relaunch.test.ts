@@ -1,6 +1,5 @@
 /**
- * Codex adapter — a collab child re-engaged after it settled launches again
- * (AGENTS.md, "Agent rows must survive resumes and retention", rule 1).
+ * Codex adapter — a collab child re-engaged after it settled launches again.
  *
  * The roster fold reopens a terminal agent only on a `task.started` naming a
  * DIFFERENT launch id than the previous start did, and an `idle` one on any

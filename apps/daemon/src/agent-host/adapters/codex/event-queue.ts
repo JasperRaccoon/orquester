@@ -8,7 +8,7 @@
  *
  * Dropping from the FRONT rather than refusing at the back is deliberate — the
  * newest events are the ones the UI needs, and a drop is reported so the
- * adapter can emit a `runtime.warning` about it.
+ * adapter can log it.
  */
 
 interface EventQueueOptions {

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/capabilities.ts
 //!
-//! Codex adapter: static capabilities and identity, one copy for the probe, the session and the factory.
+//! Codex adapter: static capabilities and identity, one copy for the probe and the factory.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AdapterGoalCommand, AdapterGoalSupport, GoalAction, ProviderCompaction, SessionModelSwitch,
 };

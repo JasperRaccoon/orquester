@@ -128,7 +128,7 @@ export function toElicitationAction(
  * `item/permissions/requestApproval` answers `{permissions, scope}`: approving
  * grants the requested profile, denying answers with an **empty** grant so the
  * app-server treats the permission as withheld, and `scope: "session"` is sent
- * only for `acceptForSession`.
+ * only for `acceptForSession` and `acceptAlways`.
  */
 export function toPermissionsResponse(
   decision: ApprovalDecision,
@@ -168,8 +168,8 @@ const COMMAND_DECISION_LABELS: Readonly<Record<ApprovalDecision, string>> = {
  * the managed-network equivalent, surfaced as `acceptForSession` with the
  * provider's own caution because it widens network policy.
  *
- * Returns `undefined` when nothing usable was advertised, which is the signal
- * for the UI to fall back to {@link DEFAULT_APPROVAL_OPTIONS}.
+ * Returns `undefined` when nothing usable was advertised; the session then
+ * sends {@link DEFAULT_APPROVAL_OPTIONS}.
  */
 export function approvalOptionsFromAvailableDecisions(
   available: readonly CommandDecision[] | null | undefined

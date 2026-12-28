@@ -2,20 +2,15 @@
  * Codex adapter — a collab child's own calls are its rows: items, output and
  * all.
  *
- * A child's `item/*` used to become only the roster's `task.progress` tick and
- * its `outputDelta`s were dropped as chatter, so a Codex drill-in showed
- * progress ticks and never a command, let alone its output. A child's items
- * now become item events owned by the child — its thread id on the envelope
- * AND the payload, exactly as every other adapter's agent rows — under ids
- * namespaced by the child's thread, because a child's `call_1` must never be
- * the parent's `call_1`. Every row of one call rides the PARENT turn that was
- * live when the call started (AGENTS.md, "A call's rows are one owner's and
- * one turn's"); the child's own provider turn stays in `providerRefs`.
+ * A child's items become item events owned by the child — its thread id on the
+ * envelope AND the payload — under ids namespaced by the child's thread,
+ * because a child's `call_1` must never be the parent's `call_1`. Every row of
+ * one call rides the PARENT turn that was live when the call started; the
+ * child's own provider turn stays in `providerRefs`.
  *
  * No capture spawns a child (fixtures README observation 20), so these drive
  * the normaliser with frames typed against `_generated/protocol/v2/`, and the
- * last test runs them through ingestion, the real fold, the host's join and
- * the MCP transcript — the seams the drill-in reads.
+ * last tests run them through ingestion and the real fold.
  */
 
 import assert from "node:assert/strict";

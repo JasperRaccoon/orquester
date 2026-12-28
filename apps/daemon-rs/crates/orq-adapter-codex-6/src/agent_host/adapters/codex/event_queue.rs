@@ -6,7 +6,7 @@
 //! broadcast. The cap matters: ingestion batches and a wedged consumer must cost a bounded amount of memory, not the host.
 //!
 //! Dropping from the FRONT rather than refusing at the back is deliberate: the newest events are the ones the UI needs, and a drop is reported
-//! so the adapter can emit a `runtime.warning` about it.
+//! so the adapter can log it.
 use async_trait::async_trait;
 use orq_agent_host_boxes_1::agent_host::adapter::RuntimeEventStream;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeEvent;

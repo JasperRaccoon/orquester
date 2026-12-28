@@ -110,9 +110,8 @@ function projectItem(
 
   const base = {
     turnId,
-    // `itemId` is what ingestion turns into the activity's `toolUseId`
-    // (`ingestion/activities.ts:178`), so a replayed tool row groups and
-    // de-duplicates exactly like a live one.
+    // `itemId` is what ingestion turns into the activity's `toolUseId`, so a
+    // replayed tool row groups and de-duplicates exactly like a live one.
     itemId: item.id,
     providerRefs: { providerTurnId: turnId, providerItemId: item.id },
     raw
@@ -122,8 +121,8 @@ function projectItem(
 
   // --- messages -----------------------------------------------------------
   // `detail` IS the message text on an `item.completed`: ingestion treats it
-  // as "a snapshot standing in for deltas that never arrived"
-  // (`ingestion/index.test.ts:189-203`), which is precisely the history case.
+  // as a snapshot standing in for deltas that never arrived, which is
+  // precisely the history case.
   if (item.type === "userMessage") {
     const text = userMessageText(item.content);
     return text === null
