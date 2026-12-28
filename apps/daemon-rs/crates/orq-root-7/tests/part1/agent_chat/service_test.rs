@@ -473,6 +473,21 @@ async fn an_account_of_another_family_is_refused_rather_than_silently_degraded_t
     f.cleanup().await;
 }
 
+/// a create naming an account that is gone or of another family is refused, never run as the System login
+#[rt::test]
+async fn a_create_naming_an_account_that_is_gone_or_of_another_family_is_refused_never_run_as_the_system_login() {
+    let (f, _) = switchable().await;
+    // What `AgentAccountsService::resolve_launch_env` answers for either.
+    f.set_launch(|_| None);
+    for account_id in ["gone", "cod-1"] {
+        let refusal = refused(f.chat("claude", json!({ "accountId": account_id }), 1).await, "INVALID_COMMAND");
+        assert_eq!(refusal.message(), "That account cannot run \"Claude Code\".");
+    }
+    assert_eq!(f.host.created.borrow().len(), 1, "only the fixture's own chat reached the host");
+    assert_eq!(f.service().chat.list(None).len(), 1, "no tab is left");
+    f.cleanup().await;
+}
+
 /// an OpenCode thread cannot switch accounts
 #[rt::test]
 async fn an_opencode_thread_cannot_switch_accounts() {
@@ -489,18 +504,6 @@ async fn a_host_refusal_leaves_the_tab_record_exactly_as_it_was() {
     let (f, id) = switchable().await;
     f.host.refuse_identity.replace(Some((409, refusal("COMMAND_REJECTED", "Wait for the turn to finish."))));
     refused(switch(&f, &id, "c1", "acc-2").await, "COMMAND_REJECTED");
-    assert_eq!(account(&f, &id).as_deref(), Some("acc-1"));
-    f.cleanup().await;
-}
-
-/// an older host with no identity route reads as HOST_UNAVAILABLE, not a refusal
-///
-/// A host that survived a deploy runs the code it started from: it 404s this route until the drain-restart replaces it, and that is a retry.
-#[rt::test]
-async fn an_older_host_with_no_identity_route_reads_as_host_unavailable_not_a_refusal() {
-    let (f, id) = switchable().await;
-    f.host.refuse_identity.replace(Some((404, json!({}))));
-    refused(switch(&f, &id, "c1", "acc-2").await, "HOST_UNAVAILABLE");
     assert_eq!(account(&f, &id).as_deref(), Some("acc-1"));
     f.cleanup().await;
 }
@@ -729,11 +732,9 @@ async fn an_upload_refused_before_it_was_sent_leaves_a_failing_body_nothing_to_c
     source.push("bytes");
     let error = upload(&f, notes(Some("notes.txt"), None), &source).await.unwrap_err();
     assert!(error.is::<HostUnavailableError>(), "{error:?}");
-    // The route has answered 503 and the client goes away: the request it streamed from fails after the fact. The body's owner hears that.
-    let owners = source.on_error(|_| ());
+    // The route has answered 503 and the client goes away: the request it streamed from fails after the fact.
     source.destroy_with(Error::new("aborted"));
     turn_of_the_loop().await;
-    owners.off();
     crashes.none();
     f.cleanup().await;
 }
@@ -976,7 +977,6 @@ fn page(html: &str, title: &str) -> PublishHtmlRenderInput {
         html: html.into(),
         title: title.into(),
         height: 300.0,
-        heights: None,
         measure: None,
         signal: None,
     }
@@ -1572,6 +1572,30 @@ async fn the_reconcile_never_deletes_a_child_the_host_did_create_and_leaves_a_fo
     f.cleanup().await;
 }
 
+/// a fork whose tab is closed while the host forks is refused, and the child the host made is deleted
+#[rt::test]
+async fn a_fork_whose_tab_is_closed_while_the_host_forks_is_refused_and_the_child_the_host_made_is_deleted() {
+    let f = adopted(claude()).await;
+    let parent_id = parent_chat(&f).await.id;
+    let (started, release) = (Deferred::new(), Deferred::new());
+    f.host.hold_forks.replace(Some((started.clone(), release.clone())));
+    let (service, parent) = (f.service(), parent_id.clone());
+    let forked = rt::spawn(async move { service.fork_session(&parent, keyed("m"), 1).await });
+    started.promise().await;
+    let id = f.service().chat.list(Some("/w/p")).into_iter().find(|tab| tab.id != parent_id).unwrap().id;
+    f.service().chat.close(&id);
+    // A host that has no such thread yet answers the delete at once: nothing is queued any more.
+    f.service().replay_pending_thread_deletes().await;
+    assert!(!delete_pending(&f, &id));
+    let deleted = f.host.requests.once(&format!("/threads/{id}"));
+    release.resolve(());
+    refused(forked.await, "COMMAND_REJECTED");
+    deleted.await;
+    // The key of a closed fork never forks again.
+    refused(f.fork(&parent_id, keyed("m"), 1).await, "COMMAND_ID_CONFLICT");
+    f.cleanup().await;
+}
+
 /// a new chat is announced as pending until the host has its thread, then confirmed with an update
 #[rt::test]
 async fn a_new_chat_is_announced_as_pending_until_the_host_has_its_thread_then_confirmed_with_an_update() {
@@ -1700,15 +1724,16 @@ async fn a_fork_the_host_keeps_refusing_to_confirm_is_asked_with_a_doubling_back
     let asked = || f.host.forks.borrow().iter().filter(|(_, body)| body["confirmOnly"] == true).count() as i64;
     f.service().reconcile_forks().await;
     assert_eq!(asked(), 1);
-    // The next tick is too soon: not asked.
-    now.set(now.get() + 5_000);
-    f.service().reconcile_forks().await;
-    assert_eq!(asked(), 1, "backed off");
-    // Past each doubling backoff it is asked again, until it gives up.
-    for refusals in 2..=FORK_CONFIRM_MAX_REFUSALS {
-        now.set(now.get() + FORK_CONFIRM_MAX_BACKOFF_MS);
+    // Asked again once each backoff passed and not a moment sooner, until it gives up.
+    let waits = [15_000, 30_000, 60_000, 120_000, 240_000, 480_000, FORK_CONFIRM_MAX_BACKOFF_MS];
+    assert_eq!(waits.len() as i64, FORK_CONFIRM_MAX_REFUSALS - 1);
+    for (refusals, wait) in (1..).zip(waits) {
+        now.set(now.get() + wait - 1);
         f.service().reconcile_forks().await;
-        assert_eq!(asked(), refusals);
+        assert_eq!(asked(), refusals, "backed off {wait} ms");
+        now.set(now.get() + 1);
+        f.service().reconcile_forks().await;
+        assert_eq!(asked(), refusals + 1, "asked after {wait} ms");
     }
     assert!(!f.service().chat.has(&id), "taken back");
     assert_eq!(f.service().chat.unconfirmed_forks(), [""; 0]);

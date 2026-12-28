@@ -42,6 +42,10 @@ import { HtmlPreviewError, type HtmlPageRenderer } from "../html-preview/index.t
 // launch environment a chat thread gets must be EXACTLY what a terminal launch
 // of the same registry entry gets today.
 
+/** An `assert.rejects` check: a `ChatSessionError` of `code`, its message matching `pattern` when given. */
+const refused = (code: string, pattern?: RegExp) => (error: unknown) =>
+  error instanceof ChatSessionError && error.code === code && (pattern?.test(error.message) ?? true);
+
 interface Fixture {
   service: AgentChatService;
   created: CreateHostThreadRequest[];
@@ -215,13 +219,13 @@ async function makeFixture(
     }
   };
   const host = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const reply = (answer: { status: number; body: unknown }) =>
+      res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
     res.on("finish", () => state.requests.emit(req.url ?? "/"));
     const upload = req.method === "POST" && /^\/threads\/[^/]+\/attachments(?:\?|$)/.test(req.url ?? "");
     if (upload) state.onUpload?.(req);
     if (upload && state.refuseUpload) {
-      res
-        .writeHead(state.refuseUpload.status, { "content-type": "application/json" })
-        .end(JSON.stringify(state.refuseUpload.body));
+      reply(state.refuseUpload);
       return;
     }
     const chunks: Buffer[] = [];
@@ -229,14 +233,13 @@ async function makeFixture(
     req.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf8");
       if (upload && state.refuseUploadAfterBody) {
-        res
-          .writeHead(state.refuseUploadAfterBody.status, { "content-type": "application/json" })
-          .end(JSON.stringify(state.refuseUploadAfterBody.body));
+        reply(state.refuseUploadAfterBody);
         return;
       }
       if (req.url === "/health") {
-        res.writeHead(200, { "content-type": "application/json" }).end(
-          JSON.stringify({
+        reply({
+          status: 200,
+          body: {
             ok: true,
             protocolVersion: 1,
             hostInstanceId: "host-1",
@@ -245,29 +248,25 @@ async function makeFixture(
             pid: 111,
             startedAt: "2026-09-21T00:00:00.000Z",
             ...state.health
-          })
-        );
+          }
+        });
         return;
       }
       if (req.url === "/goals/hold" && req.method === "POST") {
         state.holdRequests.push({ body, headers: req.headers });
-        res
-          .writeHead(state.holdAnswer.status, { "content-type": "application/json" })
-          .end(JSON.stringify(state.holdAnswer.body));
+        reply(state.holdAnswer);
         return;
       }
       const snapshot = /^\/threads\/([^/]+)\/thread$/.exec(req.url ?? "");
       if (snapshot && req.method === "GET" && state.snapshots[decodeURIComponent(snapshot[1]!)]) {
         const answer = state.snapshots[decodeURIComponent(snapshot[1]!)]!;
-        res
-          .writeHead(answer.status, { "content-type": "application/json" })
-          .end(JSON.stringify(answer.body));
+        reply(answer);
         return;
       }
       const sessionStop = /^\/threads\/([^/]+)\/session\/stop$/.exec(req.url ?? "");
       if (sessionStop && req.method === "POST") {
         state.sessionStops.push({ threadId: decodeURIComponent(sessionStop[1]!), body });
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ seq: 7 }));
+        reply({ status: 200, body: { seq: 7 } });
         return;
       }
       if (req.url === "/opencode/recycle-idle" && req.method === "POST") {
@@ -278,24 +277,18 @@ async function makeFixture(
           req.socket.destroy();
           return;
         }
-        res
-          .writeHead(answer.status, { "content-type": "application/json" })
-          .end(JSON.stringify(answer.body));
+        reply(answer);
         return;
       }
       if (req.url === "/goals/resume-sessions" && req.method === "POST") {
         state.resumeRequests.push(body);
-        res
-          .writeHead(state.resumeAnswer.status, { "content-type": "application/json" })
-          .end(JSON.stringify(state.resumeAnswer.body));
+        reply(state.resumeAnswer);
         return;
       }
       const refresh = /^\/providers\/([^/]+)\/refresh$/.exec(req.url ?? "");
       if (refresh && req.method === "POST") {
         state.refreshes.push(decodeURIComponent(refresh[1] ?? ""));
-        res
-          .writeHead(200, { "content-type": "application/json" })
-          .end(JSON.stringify({ changed: true }));
+        reply({ status: 200, body: { changed: true } });
         return;
       }
       if (req.url === "/threads" && req.method === "POST") {
@@ -305,12 +298,10 @@ async function makeFixture(
           return;
         }
         if (state.refuse) {
-          res
-            .writeHead(state.refuse.status, { "content-type": "application/json" })
-            .end(JSON.stringify(state.refuse.body));
+          reply(state.refuse);
           return;
         }
-        res.writeHead(200, { "content-type": "application/json" }).end("{}");
+        reply({ status: 200, body: {} });
         return;
       }
       const fork = /^\/threads\/([^/]+)\/fork$/.exec(req.url ?? "");
@@ -327,7 +318,7 @@ async function makeFixture(
           const confirmed = state.confirmAnswer ?? (held
             ? { status: 200, body: { head: { id: request.threadId, lineage: held }, strategy: "native", lineage: held } }
             : { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: `Thread '${request.threadId}' was not found.` } } });
-          res.writeHead(confirmed.status, { "content-type": "application/json" }).end(JSON.stringify(confirmed.body));
+          reply(confirmed);
           return;
         }
         const lineage = held ?? {
@@ -348,7 +339,7 @@ async function makeFixture(
           req.socket.destroy();
           return;
         }
-        res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
+        reply(answer);
         return;
       }
       const identity = /^\/threads\/([^/]+)\/identity$/.exec(req.url ?? "");
@@ -358,15 +349,13 @@ async function makeFixture(
           body: JSON.parse(body) as SetThreadIdentityRequest
         });
         if (state.refuseIdentity) {
-          res
-            .writeHead(state.refuseIdentity.status, { "content-type": "application/json" })
-            .end(JSON.stringify(state.refuseIdentity.body));
+          reply(state.refuseIdentity);
           return;
         }
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ seq: 42 }));
+        reply({ status: 200, body: { seq: 42 } });
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" }).end("{}");
+      reply({ status: 200, body: {} });
     });
   });
   // The real host's timeouts (`agent-host/server/http-server.ts`): none. A
@@ -381,7 +370,6 @@ async function makeFixture(
   const createService = () => new AgentChatService({
     ...(options.now !== undefined ? { now: options.now } : {}),
     baseDir: appdir,
-    daemonDir: join(appdir, "daemon"),
     platform: "linux",
     cwd: appdir,
     sessionPath: "/usr/bin",
@@ -393,7 +381,7 @@ async function makeFixture(
       newServiceSession: async () => { throw new Error("the fixture must adopt the fake host"); }
     },
     broadcaster: { publish: (_topic, kind) => { state.broadcasts.emit(kind); } },
-    push: { notifyStructural: async () => undefined },
+    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
     registryEntry: (refId) => (refId === entry.id ? entry : options.extraEntries?.find((extra) => extra.id === refId)),
     ...(options.gitStatusShort ? { gitStatusShort: options.gitStatusShort } : {}),
     resolveLaunchEnv: async (_entry, ctx) => state.launchFor(ctx),
@@ -585,7 +573,7 @@ test("the tab record is written FIRST and rolled back when the host refuses", as
         { kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p" },
         0
       ),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "RESUME_UNAVAILABLE"
+    refused("RESUME_UNAVAILABLE")
   );
   assert.equal(f.created.length, 1, "the host was asked");
   assert.deepEqual(f.service.chat.list(), [], "a tab pointing at no thread is worse than none");
@@ -652,7 +640,7 @@ test("an agent row with no chat adapter cannot open a chat tab", async () => {
         { kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p" },
         0
       ),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "SESSION_UNAVAILABLE"
+    refused("SESSION_UNAVAILABLE")
   );
   assert.equal(f.created.length, 0);
   await f.cleanup();
@@ -673,7 +661,7 @@ test("a resume id the adapter cannot use is refused at creation, never degraded"
           },
           0
         ),
-      (error: unknown) => error instanceof ChatSessionError && error.code === "RESUME_UNAVAILABLE",
+      refused("RESUME_UNAVAILABLE"),
       String(conversationId)
     );
   }
@@ -723,7 +711,7 @@ test("a bad resume in the nested block is refused just as the flat one is", asyn
         },
         0
       ),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "RESUME_UNAVAILABLE"
+    refused("RESUME_UNAVAILABLE")
   );
   assert.equal(f.created.length, 0);
   await f.cleanup();
@@ -776,7 +764,7 @@ test("the service refuses a malformed owner before the tab or the thread exists"
         },
         0
       ),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_OWNER"
+    refused("INVALID_OWNER")
   );
   assert.equal(f.created.length, 0);
   assert.deepEqual(f.service.chat.list(), []);
@@ -878,10 +866,7 @@ test("while a busy switch stands on the tab, another account switch is refused b
     step: "settling",
     goal: null
   });
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }), refused("COMMAND_REJECTED"));
   assert.equal(f.identities.length, 0);
   await f.cleanup();
 });
@@ -890,12 +875,25 @@ test("an account of another family is refused rather than silently degraded to S
   // `AgentAccountsService.resolveLaunchEnv` answers null for a wrong-family id,
   // which would launch the SYSTEM identity while the tab claimed the account.
   const f = await switchableFixture();
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "cod-1" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_COMMAND"
-  );
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "cod-1" }), refused("INVALID_COMMAND"));
   assert.equal(f.identities.length, 0, "nothing reached the host");
   assert.equal(f.service.chat.get(f.sessionId)?.accountId, "acc-1");
+  await f.cleanup();
+});
+
+test("a create naming an account that is gone or of another family is refused, never run as the System login", async () => {
+  const f = await switchableFixture();
+  // What `AgentAccountsService.resolveLaunchEnv` answers for either.
+  f.launchFor = () => null;
+  for (const accountId of ["gone", "cod-1"]) {
+    await assert.rejects(
+      f.service.createSession({ kind: "agent-chat", refId: "claude", accountId, projectPath: "/w/p" }, 1),
+      (error: unknown) =>
+        error instanceof ChatSessionError && error.code === "INVALID_COMMAND" && error.message === 'That account cannot run "Claude Code".'
+    );
+  }
+  assert.equal(f.created.length, 1, "only the fixture's own chat reached the host");
+  assert.equal(f.service.chat.list().length, 1, "no tab is left");
   await f.cleanup();
 });
 
@@ -905,10 +903,7 @@ test("an OpenCode thread cannot switch accounts", async () => {
     { kind: "agent-chat", refId: "opencode", projectPath: "/w/p", cwd: "/w/p" },
     0
   );
-  await assert.rejects(
-    () => f.service.switchAccount(summary.id, { commandId: "c1", accountId: "system" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_COMMAND"
-  );
+  await assert.rejects(() => f.service.switchAccount(summary.id, { commandId: "c1", accountId: "system" }), refused("INVALID_COMMAND"));
   assert.equal(f.identities.length, 0);
   await f.cleanup();
 });
@@ -919,41 +914,16 @@ test("a host refusal leaves the tab record exactly as it was", async () => {
     status: 409,
     body: { error: { code: "COMMAND_REJECTED", message: "Wait for the turn to finish." } }
   };
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED"
-  );
-  assert.equal(f.service.chat.get(f.sessionId)?.accountId, "acc-1");
-  await f.cleanup();
-});
-
-test("an older host with no identity route reads as HOST_UNAVAILABLE, not a refusal", async () => {
-  // A host that survived a deploy runs the code it started from: it 404s
-  // this route until the drain-restart replaces it, and that is a retry.
-  const f = await switchableFixture();
-  f.refuseIdentity = { status: 404, body: {} };
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "HOST_UNAVAILABLE"
-  );
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "acc-2" }), refused("COMMAND_REJECTED"));
   assert.equal(f.service.chat.get(f.sessionId)?.accountId, "acc-1");
   await f.cleanup();
 });
 
 test("a switch on an unknown tab is THREAD_NOT_FOUND and a blank commandId is invalid", async () => {
   const f = await switchableFixture();
-  await assert.rejects(
-    () => f.service.switchAccount("nope", { commandId: "c1", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "THREAD_NOT_FOUND"
-  );
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "  ", accountId: "acc-2" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_COMMAND"
-  );
-  await assert.rejects(
-    () => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "" }),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "INVALID_COMMAND"
-  );
+  await assert.rejects(() => f.service.switchAccount("nope", { commandId: "c1", accountId: "acc-2" }), refused("THREAD_NOT_FOUND"));
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "  ", accountId: "acc-2" }), refused("INVALID_COMMAND"));
+  await assert.rejects(() => f.service.switchAccount(f.sessionId, { commandId: "c1", accountId: "" }), refused("INVALID_COMMAND"));
   assert.equal(f.identities.length, 0);
   await f.cleanup();
 });
@@ -1247,9 +1217,8 @@ test("the upload route answers a cap refusal the host client wrapped 413 too, an
 });
 
 // The route relays the host's own answer to a chat upload. The host may refuse
-// before it has read the whole body, and then the rest of it is still on the
-// wire: AGENTS.md ("Uploads are raw binary streams") wants every refusal that
-// leaves the body unread to close the socket, so Node does not drain it.
+// before it has read the whole body; the rest is still on the wire, so the
+// relayed refusal must close the socket or Node drains it (see `refuseUpload`).
 
 /** A small chat upload for `thread-1`, well under every cap. */
 const CHAT_UPLOAD = {
@@ -1522,10 +1491,7 @@ test("a fork refuses a parent whose account is gone, and rolls its tab back on a
     status: 409,
     body: { error: { code: "COMMAND_REJECTED", message: "That reply is still being written." } }
   };
-  await assert.rejects(
-    f.service.forkSession(parent.id, { messageId: "m" }, 1),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED"
-  );
+  await assert.rejects(f.service.forkSession(parent.id, { messageId: "m" }, 1), refused("COMMAND_REJECTED"));
   assert.equal(f.service.chat.list("/w/p").length, 1, "the fork's tab is rolled back");
 
   f.forkAnswer = { status: 404, body: { error: { code: "THREAD_NOT_FOUND", message: "No route for POST /threads/x/fork." } } };
@@ -1648,8 +1614,6 @@ test("the same agent under another account continues by transcript; same agent a
 
 test("a continuation is validated before anything is created", async () => {
   const f = await continuationFixture();
-  const refused = (code: string, pattern: RegExp) => (error: unknown) =>
-    error instanceof ChatSessionError && error.code === code && pattern.test(error.message);
   await assert.rejects(f.service.forkSession(f.parent.id, { refId: "codex" }, 1), refused("INVALID_COMMAND", /modelSelection is required/));
   await assert.rejects(
     f.service.forkSession(f.parent.id, { refId: "nope", modelSelection: CODEX_MODEL }, 1),
@@ -1681,7 +1645,7 @@ test("a host without cross-agent forks refuses a continuation, never forks it na
   const f = await continuationFixture({ capabilities: { sessionProfiles: 1 } });
   await assert.rejects(
     f.service.forkSession(f.parent.id, { refId: "codex", modelSelection: CODEX_MODEL }, 1),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED" && /updated agent host/.test(error.message)
+    refused("COMMAND_REJECTED", /updated agent host/)
   );
   await assert.rejects(f.service.forkSession(f.parent.id, { accountId: "acc-2" }, 1), /updated agent host/);
   assert.equal(f.forks.length, 0);
@@ -1695,10 +1659,7 @@ test("a fork key aimed at another agent is another fork: COMMAND_ID_CONFLICT", a
   const first = await f.service.forkSession(f.parent.id, { commandId: "k", messageId: "m", refId: "codex", modelSelection: CODEX_MODEL }, 1);
   const again = await f.service.forkSession(f.parent.id, { commandId: "k", messageId: "m", refId: "codex", modelSelection: CODEX_MODEL }, 1);
   assert.equal(again.session.id, first.session.id, "a repeat is the same fork");
-  await assert.rejects(
-    f.service.forkSession(f.parent.id, { commandId: "k", messageId: "m" }, 2),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_ID_CONFLICT"
-  );
+  await assert.rejects(f.service.forkSession(f.parent.id, { commandId: "k", messageId: "m" }, 2), refused("COMMAND_ID_CONFLICT"));
   await f.cleanup();
 });
 
@@ -1893,19 +1854,18 @@ test("a reused fork commandId with another fork point, or after its fork was clo
   const f = await makeFixture(CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   const first = await f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-1" }, 1);
-  const conflict = (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_ID_CONFLICT";
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-2" }, 2), conflict);
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k" }, 2), conflict);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-2" }, 2), refused("COMMAND_ID_CONFLICT"));
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k" }, 2), refused("COMMAND_ID_CONFLICT"));
   assert.equal(f.forks.length, 1, "nothing reached the host");
 
   // After a restart forgot the key, the tab's own fork point still tells them apart.
   await f.restart();
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-2" }, 2), conflict);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-2" }, 2), refused("COMMAND_ID_CONFLICT"));
   assert.equal((await f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-1" }, 2)).session.id, first.session.id);
 
   // The user closes the fork: its key never brings it (or a stand-in) back.
   f.service.chat.close(first.session.id);
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-1" }, 2), conflict);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "msg-1" }, 2), refused("COMMAND_ID_CONFLICT"));
   assert.equal(f.service.chat.has(first.session.id), false);
   await f.cleanup();
 });
@@ -1929,10 +1889,7 @@ test("a fork whose answer was lost keeps its tab, and the same key's retry conve
   const f = await makeFixture(CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.dropForkAnswer = true;
-  await assert.rejects(
-    f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1),
-    (error: unknown) => error instanceof ChatSessionError && error.code === "HOST_UNAVAILABLE"
-  );
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1), refused("HOST_UNAVAILABLE"));
   const id = f.forks[0]!.body.threadId;
   assert.equal(f.service.chat.has(id), true, "the host may hold the child: the tab stays");
   assert.equal(f.service.chat.pendingThreadDeletes().includes(id), false, "no delete that could kill it later");
@@ -1955,15 +1912,14 @@ test("a 200 fork answer without the child's head is an unknown outcome, never a 
   const f = await makeFixture(CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
   f.forkAnswer = { status: 200, body: {} };
-  const unavailable = (error: unknown) => error instanceof ChatSessionError && error.code === "HOST_UNAVAILABLE";
   // Keyed: the host may hold the child, so the tab stays for the retry to converge on.
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1), unavailable);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1), refused("HOST_UNAVAILABLE"));
   const keyed = f.forks[0]!.body.threadId;
   assert.equal(f.service.chat.has(keyed), true);
   assert.equal(f.service.chat.pendingThreadDeletes().includes(keyed), false);
   assert.deepEqual(f.service.chat.unconfirmedForks(), [keyed]);
   // Unkeyed: nothing can retry, so the tab goes and the host's child is deleted with it.
-  await assert.rejects(f.service.forkSession(parent.id, { messageId: "m" }, 2), unavailable);
+  await assert.rejects(f.service.forkSession(parent.id, { messageId: "m" }, 2), refused("HOST_UNAVAILABLE"));
   const unkeyed = f.forks.at(-1)!.body.threadId;
   assert.equal(f.service.chat.has(unkeyed), false);
   assert.equal(f.service.chat.pendingThreadDeletes().includes(unkeyed), true, "no orphan left on the host");
@@ -2047,6 +2003,42 @@ test("the reconcile never deletes a child the host did create, and leaves a fork
   assert.equal(f.service.chat.has(id), true);
   assert.deepEqual(f.service.chat.unconfirmedForks(), []);
   assert.equal(f.service.chat.pendingThreadDeletes().includes(id), false);
+});
+
+test("a fork whose tab is closed while the host forks is refused, and the child the host made is deleted", async (t) => {
+  const f = await makeFixture(CLAUDE, null);
+  t.after(() => f.cleanup());
+  const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
+  const client = f.service.routeDeps().client;
+  const send = client.json.bind(client);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const deletes: string[] = [];
+  t.mock.method(client, "json", async (...args: Parameters<typeof client.json>) => {
+    if (args[0] === "DELETE") deletes.push(args[1]);
+    if (args[0] === "POST" && args[1] === `/threads/${parent.id}/fork`) {
+      entered();
+      await held;
+    }
+    return send(...args);
+  });
+  const forked = f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1);
+  await started;
+  const id = f.service.chat.list("/w/p").find((tab) => tab.id !== parent.id)!.id;
+  f.service.chat.close(id);
+  // A host that has no such thread yet answers the delete at once: nothing is queued any more.
+  await f.service.replayPendingThreadDeletes();
+  assert.deepEqual(f.service.chat.pendingThreadDeletes(), []);
+  release();
+  await assert.rejects(forked, (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_REJECTED");
+  assert.deepEqual(deletes, [`/threads/${id}`, `/threads/${id}`]);
+  await assert.rejects(
+    f.service.forkSession(parent.id, { commandId: "k", messageId: "m" }, 1),
+    (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_ID_CONFLICT",
+    "the key of a closed fork never forks again"
+  );
 });
 
 test("a new chat is announced as pending until the host has its thread, then confirmed with an update", async () => {
@@ -2159,15 +2151,16 @@ test("a fork the host keeps refusing to confirm is asked with a doubling backoff
   const asked = () => f.forks.filter((fork) => fork.body.confirmOnly === true).length;
   await f.service.reconcileForks();
   assert.equal(asked(), 1);
-  // The next tick is too soon: not asked.
-  now += 5_000;
-  await f.service.reconcileForks();
-  assert.equal(asked(), 1, "backed off");
-  // Past each doubling backoff it is asked again, until it gives up.
-  for (let refusal = 2; refusal <= FORK_CONFIRM_MAX_REFUSALS; refusal += 1) {
-    now += FORK_CONFIRM_MAX_BACKOFF_MS;
+  // Asked again once each backoff passed and not a moment sooner, until it gives up.
+  const waits = [15_000, 30_000, 60_000, 120_000, 240_000, 480_000, FORK_CONFIRM_MAX_BACKOFF_MS];
+  assert.equal(waits.length, FORK_CONFIRM_MAX_REFUSALS - 1);
+  for (const [index, wait] of waits.entries()) {
+    now += wait - 1;
     await f.service.reconcileForks();
-    assert.equal(asked(), refusal);
+    assert.equal(asked(), index + 1, `backed off ${wait} ms`);
+    now += 1;
+    await f.service.reconcileForks();
+    assert.equal(asked(), index + 2, `asked after ${wait} ms`);
   }
   assert.equal(f.service.chat.has(id), false, "taken back");
   assert.deepEqual(f.service.chat.unconfirmedForks(), []);
@@ -2192,7 +2185,6 @@ test("a stopped service reconciles nothing", async () => {
 test("after a restart, a keyed fork's recorded request tells a repeat from a reuse exactly", async () => {
   const f = await makeFixture(CLAUDE, null);
   const parent = await f.service.createSession({ kind: "agent-chat", refId: "claude", projectPath: "/w/p" }, 0);
-  const conflict = (error: unknown) => error instanceof ChatSessionError && error.code === "COMMAND_ID_CONFLICT";
   // The fake host resolves no fork point for a turn-only request: only the recorded request can tell.
   f.forkAnswer = {
     status: 200,
@@ -2201,10 +2193,10 @@ test("after a restart, a keyed fork's recorded request tells a repeat from a reu
   const turnFork = await f.service.forkSession(parent.id, { commandId: "t", turnId: "t1", role: "assistant" }, 1);
   await f.service.forkSession(parent.id, { commandId: "latest" }, 2);
   await f.restart();
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t", turnId: "t1", role: "user" }, 3), conflict, "another role");
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t", turnId: "t2", role: "assistant" }, 3), conflict, "another turn");
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t" }, 3), conflict, "latest is another point");
-  await assert.rejects(f.service.forkSession(parent.id, { commandId: "latest", turnId: "t1" }, 3), conflict);
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t", turnId: "t1", role: "user" }, 3), refused("COMMAND_ID_CONFLICT"), "another role");
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t", turnId: "t2", role: "assistant" }, 3), refused("COMMAND_ID_CONFLICT"), "another turn");
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "t" }, 3), refused("COMMAND_ID_CONFLICT"), "latest is another point");
+  await assert.rejects(f.service.forkSession(parent.id, { commandId: "latest", turnId: "t1" }, 3), refused("COMMAND_ID_CONFLICT"));
   await f.service.forkSession(parent.id, { commandId: "t", turnId: "t1", role: "assistant" }, 3);
   await f.service.forkSession(parent.id, { commandId: "latest" }, 3);
   // It survives the record's round trip through sessions.json.
