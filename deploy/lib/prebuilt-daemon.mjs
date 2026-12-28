@@ -70,11 +70,21 @@ async function get(url, timeoutMs, headers = {}) {
   throw new Unavailable(`${new URL(url).host} answered ${response.status}`);
 }
 
-/** The signed description of build `name`, checked; null while there is none. */
-async function manifestOf(downloads, name) {
-  const response = await get(`${downloads}/${name}.json`, 30_000);
-  if (response === null) return null;
-  const [text, signature = ""] = (await response.text()).split("\n");
+/**
+ * The signed description of build `name`, checked; null while there is none.
+ * With `waiting`, undefined when GitHub did not answer: that one question does not end a wait.
+ */
+async function manifestOf(downloads, name, waiting = false) {
+  let body;
+  try {
+    const response = await get(`${downloads}/${name}.json`, 30_000);
+    if (response === null) return null;
+    body = await response.text();
+  } catch (error) {
+    if (waiting) return undefined;
+    throw error;
+  }
+  const [text, signature = ""] = body.split("\n");
   if (!verify(null, Buffer.from(text), createPublicKey(PUBLIC_KEY), Buffer.from(signature, "base64"))) {
     throw new Unavailable("its signature is not ours");
   }
@@ -129,14 +139,14 @@ async function waitForManifest(downloads, api, name, commit) {
           recordWaiting(true);
         } else if (!building && poll > 0) {
           // It may have ended between the two questions.
-          const ended = await manifestOf(downloads, name);
+          const ended = await manifestOf(downloads, name, waiting);
           if (ended) return ended;
-          throw new Unavailable("GitHub has none for this version and is not building one");
+          if (ended === null) throw new Unavailable("GitHub has none for this version and is not building one");
         }
       }
       if (Date.now() >= deadline) throw new Unavailable(`GitHub did not finish it in ${Math.round(WAIT_MS / 60_000)} minutes`);
       await sleep(POLL_MS);
-      const manifest = await manifestOf(downloads, name);
+      const manifest = await manifestOf(downloads, name, waiting);
       if (manifest) return manifest;
     }
   } finally {

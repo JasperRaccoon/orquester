@@ -23,6 +23,8 @@ let release = "";
 let files = "";
 let server;
 let runs = [];
+/** How the next downloads are answered (an HTTP status each) before the files are. */
+let answers = [];
 /** Called after each question about the workflow's runs, once it is answered. */
 let asked = () => {};
 
@@ -77,12 +79,18 @@ beforeEach(async () => {
   write(join(release, "apps/daemon-rs/.gitignore"), "/bin/\n");
   commit("deploy/install-rust.sh", "RUST_VERSION=1\n");
   runs = [];
+  answers = [];
   asked = () => {};
   server = createServer((request, response) => {
     const url = new URL(request.url, "http://x");
     if (url.pathname === "/api/actions/workflows/daemon.yml/runs") {
       const mine = runs.filter((entry) => entry.head_sha === url.searchParams.get("head_sha"));
       response.end(JSON.stringify({ workflow_runs: mine }), () => asked());
+      return;
+    }
+    if (answers.length > 0) {
+      response.statusCode = answers.shift();
+      response.end();
       return;
     }
     const path = join(files, url.pathname.replace("/files/", ""));
@@ -136,6 +144,18 @@ test("waits for a build in progress, says so in the self-update's record, and in
   assert.equal(code, 0, out);
   assert.match(out, /still building this version/);
   assert.deepEqual(JSON.parse(readFileSync(status, "utf8")), { state: "running", from: null, startedAt: "s" });
+  assert.deepEqual(left(), ["orquester-daemon"]);
+});
+
+test("a download question GitHub does not answer ends neither the wait nor the last look for the build", async () => {
+  await publish();
+  runs = [{ head_sha: git("rev-parse", "HEAD"), status: "in_progress" }];
+  // The build ends after the first question about it, while the downloads answer errors.
+  asked = () => (runs = []);
+  answers = [404, 503, 502];
+  const { code, out } = await run(["install", release]);
+  assert.equal(code, 0, out);
+  assert.match(out, /still building this version/);
   assert.deepEqual(left(), ["orquester-daemon"]);
 });
 
