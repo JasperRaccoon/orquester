@@ -19,7 +19,7 @@
  *   the most recent lead each group.
  */
 
-import type { ProjectSummary, SessionSummary } from "../../types";
+import type { ProjectSummary, SessionSummary } from "@orquester/api";
 
 /** Lower case, accents dropped, whitespace collapsed. */
 function normalizeSearchText(value: string): string {

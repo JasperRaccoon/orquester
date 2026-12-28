@@ -1,11 +1,10 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { SessionActivity } from "@orquester/api";
+import type { ProjectSummary, SessionActivity, SessionSummary, WorkspaceSummary } from "@orquester/api";
 import type { ProjectIndex } from "../../lib/project-index";
 import { isProjectRefVisible, jumpToProject, resolveProjectRef } from "../../lib/session-nav";
 import { isAgentLikeSession } from "../../lib/session-kind";
 import { useAppStore } from "../../store/app";
 import { mcpAppConsents, withConsentAttention } from "../../lib/agent-chat/mcp-app-consent";
-import type { ProjectSummary, SessionSummary, WorkspaceSummary } from "../../types";
 
 /** Which Opened Agents group a session lands in. */
 export type AttentionBucket = "attention" | "finished" | "active" | "idle";

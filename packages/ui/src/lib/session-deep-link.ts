@@ -13,7 +13,7 @@
 
 import type { ApiClient } from "./api-client";
 import { refreshProjectIndex } from "./project-index";
-import type { ProjectSummary } from "../types";
+import type { ProjectSummary } from "@orquester/api";
 
 export const SESSION_OPEN_MESSAGE = "orquester:open-session";
 

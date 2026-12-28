@@ -15,7 +15,7 @@ import { jumpToProject } from "../../lib/session-nav";
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
 import { RegistryIcon } from "../../icons";
-import type { ProjectSummary, SessionSummary } from "../../types";
+import type { ProjectSummary, SessionSummary } from "@orquester/api";
 import {
   CONVERSATION_SEARCH_DEBOUNCE_MS,
   CONVERSATION_SEARCH_LIMIT,

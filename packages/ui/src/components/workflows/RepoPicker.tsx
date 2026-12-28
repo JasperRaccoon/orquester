@@ -12,7 +12,7 @@ import { Check, ChevronDown, FolderGit2, Loader2, Lock, Search } from "lucide-re
 
 import { cn } from "../../lib/cn";
 import { useAppStore } from "../../store/app";
-import type { AccountSummary, RepoSummary } from "../../types";
+import type { AccountSummary, RepoSummary } from "@orquester/api";
 import { Dropdown, DropdownEmpty, DropdownItem } from "../ui/dropdown";
 import { Input } from "../ui/input";
 import { SkeletonRows } from "../ui/skeleton";

@@ -28,7 +28,7 @@ import {
   terminalLinksForRow,
   type TerminalLinkKind
 } from "../../lib/terminal-links";
-import type { SessionSummary } from "../../types";
+import type { SessionSummary } from "@orquester/api";
 import { isFindShortcut, TerminalFind, useTerminalFindRequests } from "./TerminalFind";
 import { isColourReport, isTerminalReport } from "./terminal-report";
 import { answersForTerminals } from "./window-in-use";

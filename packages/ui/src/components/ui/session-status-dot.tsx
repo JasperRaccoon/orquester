@@ -4,8 +4,7 @@ import { cn } from "../../lib/cn";
 import { goalSummaryMarker } from "../../lib/agent-chat/goal.logic";
 import { useSessionActivity } from "../../store/app";
 import { ActivityPulse } from "./activity-pulse";
-import type { AgentChatBackgroundLiveness, AgentChatGoalSummary } from "@orquester/api";
-import type { SessionStatus } from "../../types";
+import type { AgentChatBackgroundLiveness, AgentChatGoalSummary, SessionStatus } from "@orquester/api";
 
 /**
  * Per-session status light shown on tabs and grid-cell headers, driven entirely

@@ -6,7 +6,7 @@ import { cn } from "../../lib/cn";
 import { Badge, Button, Kbd, SkeletonRows } from "../ui";
 import { relativeTime } from "../../lib/relative-time";
 import { RegistryIcon } from "../../icons";
-import type { ProjectSummary, RegistryKind } from "../../types";
+import type { ProjectSummary, RegistryKind } from "@orquester/api";
 import { searchHitKindLabel, snippetSegments, type SearchNotice } from "./conversation-search";
 
 /** One search hit as the palette lists it. */

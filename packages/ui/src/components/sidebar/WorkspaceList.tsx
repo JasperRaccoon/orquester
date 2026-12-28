@@ -25,7 +25,7 @@ import {
 import { useAppStore } from "../../store/app";
 import { copyText } from "../../lib/clipboard";
 import { noticeOnFailure } from "../../lib/launch-notice";
-import type { WorkspaceSummary } from "../../types";
+import type { WorkspaceSummary } from "@orquester/api";
 import { ArchivedFooter } from "./ArchivedFooter";
 import { Count, ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_ROOM_COUNTED, ROW_TRAILING, RowActions, RowActionsButton, SectionHeader } from "./parts";
 import { Unfold } from "./unfold";

@@ -6,7 +6,7 @@ import {
   Globe,
   TerminalSquare
 } from "lucide-react";
-import type { RegistryKind } from "../types";
+import type { RegistryKind } from "@orquester/api";
 
 // Agents - bare ids only, matching daemon + user SVGs
 import Antigravity from "./ides/antigravity.svg?react";

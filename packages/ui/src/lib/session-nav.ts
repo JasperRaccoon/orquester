@@ -1,5 +1,5 @@
 import { serverViewOpen, useAppStore } from "../store/app";
-import type { ProjectSummary, WorkspaceSummary } from "../types";
+import type { ProjectSummary, WorkspaceSummary } from "@orquester/api";
 
 /**
  * Surfaces that own their keystrokes, where an app-level shortcut must stand

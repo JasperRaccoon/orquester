@@ -12,7 +12,7 @@ import {
   Settings2
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { ProjectTemplateSummary, ProjectTemplateVariantSummary } from "@orquester/api";
+import type { AccountSummary, CreateProjectRequest, OwnerSummary, ProjectTemplateSummary, ProjectTemplateVariantSummary, RepoSummary } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import {
   Button,
@@ -31,7 +31,6 @@ import { DialogHeader } from "../right-rail/workflows/dialog-parts";
 import { CommandPreview, Field, SelectTrigger } from "./dialog-parts";
 import { ApiError } from "../../lib/api-client";
 import { ProjectSetupError } from "../../lib/project-setup-error";
-import type { AccountSummary, CreateProjectRequest, OwnerSummary, RepoSummary } from "../../types";
 // boxes: the "Runs on" row (hidden while the plugin is off).
 import { RunsOnRow, useRunsOn } from "../boxes/location/RunsOnRow";
 import { useOpenBoxesSettings } from "../../lib/boxes/hooks";

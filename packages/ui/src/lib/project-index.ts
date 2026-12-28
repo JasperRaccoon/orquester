@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { ApiClient } from "./api-client";
-import type { ProjectSummary, WorkspaceSummary } from "../types";
+import type { ProjectSummary, WorkspaceSummary } from "@orquester/api";
 
 /**
  * A positively verified answer to "which project paths may this client show and

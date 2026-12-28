@@ -7,7 +7,7 @@ import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 
 import type { ApiClient } from "../../lib/api-client";
-import type { ProjectSummary, WorkspaceSummary } from "../../types";
+import type { ProjectSummary, WorkspaceSummary } from "@orquester/api";
 
 const globals = ["window", "document", "HTMLElement", "Element", "Node", "navigator", "localStorage", "requestAnimationFrame", "cancelAnimationFrame"] as const;
 const saved = new Map<string, PropertyDescriptor | undefined>();
