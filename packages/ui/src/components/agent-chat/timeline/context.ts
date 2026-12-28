@@ -2,8 +2,20 @@ import React from "react";
 
 import type { RuntimeSubagent } from "@orquester/api";
 
-import type { AgentChatActions, DisclosureState } from "../../../lib/agent-chat/contracts";
+import type { AgentChatActions } from "../../../lib/agent-chat/contracts";
 import type { FullOutputSource } from "../../../lib/agent-chat/full-output";
+
+/**
+ * "Fork from here" on a message: which message, its turn and author — the
+ * host cuts at that turn — and its text, which a fork taken before a prompt
+ * offers back as the fork's draft.
+ */
+export interface TimelineForkInput {
+  messageId: string;
+  turnId: string | null;
+  role: "user" | "assistant";
+  text: string;
+}
 
 /**
  * Shared row state, carried on a context rather than threaded through props.
@@ -18,18 +30,6 @@ import type { FullOutputSource } from "../../../lib/agent-chat/full-output";
  * clock on this context would re-render every row once a second.
  * *T3: `MessagesTimeline.tsx:267-272`.*
  */
-/**
- * "Fork from here" on a message: which message, its turn and author — the
- * host cuts at that turn — and its text, which a fork taken before a prompt
- * offers back as the fork's draft.
- */
-export interface TimelineForkInput {
-  messageId: string;
-  turnId: string | null;
-  role: "user" | "assistant";
-  text: string;
-}
-
 export interface TimelineRowContextValue {
   /**
    * The chat session (thread) the rows belong to — an agent's published page
@@ -53,7 +53,6 @@ export interface TimelineRowContextValue {
    * can say how many turns its rewind removes. Changes once per turn.
    */
   startedTurnCount: number;
-  disclosures: DisclosureState;
   /**
    * The current per-cwd skill names, for re-chipping `$mentions` in a sent
    * message. Empty means no chips — a mention only reads as one while
@@ -65,7 +64,6 @@ export interface TimelineRowContextValue {
   setExpanded: (id: string, expanded: boolean) => void;
   isReasoningExpanded: (id: string) => boolean;
   setReasoningExpanded: (id: string, expanded: boolean) => void;
-  isTurnExpanded: (id: string) => boolean;
   setTurnExpanded: (id: string, expanded: boolean) => void;
   isAgentRowExpanded: (id: string) => boolean;
   setAgentRowExpanded: (id: string, expanded: boolean) => void;
@@ -138,19 +136,11 @@ const FALLBACK: TimelineRowContextValue = {
   canRevert: false,
   revertBusy: false,
   startedTurnCount: 0,
-  disclosures: {
-    expandedTurnIds: [],
-    expandedGroupIds: [],
-    expandedAgentIds: [],
-    expandedReasoningIds: [],
-    toolOutputOffsets: {}
-  },
   skills: [],
   isExpanded: () => false,
   setExpanded: NOOP,
   isReasoningExpanded: () => false,
   setReasoningExpanded: NOOP,
-  isTurnExpanded: () => false,
   setTurnExpanded: NOOP,
   isAgentRowExpanded: () => false,
   setAgentRowExpanded: NOOP,
