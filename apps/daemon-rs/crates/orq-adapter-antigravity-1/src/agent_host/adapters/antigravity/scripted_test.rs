@@ -68,7 +68,7 @@ fn initialize() -> Value {
 
 /// The adapter over the scripted CLI, which answers `initialize` and the session's opening as given.
 async fn scripted(initialize: Value, open: Value) -> Setup {
-    let s = setup_with(SCRIPTED_CLI, true, Rc::new(CountingIds::default())).await;
+    let s = setup_with(SCRIPTED_CLI, Rc::new(CountingIds::default())).await;
     s.cwd.write("setup.json", &json!({ "initialize": initialize, "open": open }).to_string());
     s
 }
