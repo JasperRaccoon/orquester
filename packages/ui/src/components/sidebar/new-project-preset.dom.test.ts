@@ -238,7 +238,22 @@ describe("the new-project modal with a clone preset", () => {
   it("opens as before without a preset", async () => {
     await open(true, null);
     assert.ok(document.body.textContent?.includes("New project"));
-    assert.equal(buttonNamed("Empty")?.getAttribute("aria-pressed"), "true");
+    assert.equal(buttonNamed("Empty")?.getAttribute("aria-checked"), "true");
     assert.equal((nameInput()) === null, true);
+  });
+
+  it("keeps the chosen flow when a reconnect replaces the accounts", async () => {
+    await open(true, null);
+    await act(async () => buttonNamed("New repo")!.click());
+    await act(async () => useAppStore.setState({ accounts: [{ ...ACCOUNT }] } as never));
+    assert.equal(buttonNamed("New repo")?.getAttribute("aria-checked"), "true");
+  });
+
+  it("says why no owner can be picked when the owners did not load", async () => {
+    await open(true, null);
+    const listOwners = () => Promise.reject(new Error("The token has expired."));
+    await act(async () => useAppStore.setState({ listOwners } as never));
+    await act(async () => buttonNamed("New repo")!.click());
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /The token has expired/);
   });
 });
