@@ -5,6 +5,7 @@
  * used when no live catalog is available. The version gate applies to the CLI.
  */
 
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ModelCapabilities,
   ModelSelection,
@@ -278,13 +279,13 @@ export function hasKnownCapabilities(model: ProviderModel | undefined): model is
   return model !== undefined && !FALLBACK_CLAUDE_MODELS.includes(model);
 }
 
-/** The SDK's `EffortLevel` union — anything else is dropped, never passed on. */
-const EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
+/** Anything outside the SDK's union is dropped, never passed on. */
+const EFFORT_LEVELS: ReadonlySet<string> = new Set<EffortLevel>(["low", "medium", "high", "xhigh", "max"]);
 
 export function resolveEffortLevel(
   selection: ModelSelection | undefined,
   model: ProviderModel | undefined
-): "low" | "medium" | "high" | "xhigh" | "max" | undefined {
+): EffortLevel | undefined {
   const requested = selectionStringOption(selection, CLAUDE_OPTION_IDS.effort);
   if (requested === undefined) {
     // No choice made: apply the catalogue default the picker marks, but only
@@ -300,7 +301,7 @@ export function resolveEffortLevel(
     // No catalogue entry to check against (a probe that failed, or a session
     // started on the fallback aliases): pass the level through and let the CLI
     // reject it rather than silently dropping the user's choice.
-    return requested as "low" | "medium" | "high" | "xhigh" | "max";
+    return requested as EffortLevel;
   }
   const descriptor = model.capabilities?.optionDescriptors?.find(
     (entry) => entry.id === CLAUDE_OPTION_IDS.effort
@@ -313,7 +314,7 @@ export function resolveEffortLevel(
   if (!descriptor.options.some((option) => option.id === requested)) {
     return undefined;
   }
-  return requested as "low" | "medium" | "high" | "xhigh" | "max";
+  return requested as EffortLevel;
 }
 
 /**
@@ -322,21 +323,12 @@ export function resolveEffortLevel(
  * unknown) or a model without effort support gets none — the CLI keeps its
  * own default rather than being sent a level nothing validated.
  */
-function defaultEffortLevel(
-  model: ProviderModel | undefined
-): "low" | "medium" | "high" | "xhigh" | "max" | undefined {
-  if (!hasKnownCapabilities(model)) {
-    return undefined;
-  }
-  const descriptor = model.capabilities?.optionDescriptors?.find(
+function defaultEffortLevel(model: ProviderModel | undefined): EffortLevel | undefined {
+  const descriptor = model?.capabilities?.optionDescriptors?.find(
     (entry) => entry.id === CLAUDE_OPTION_IDS.effort
   );
-  if (descriptor === undefined || descriptor.type !== "select") {
-    return undefined;
-  }
-  const choice = descriptor.options.find((option) => option.isDefault)?.id;
-  return choice !== undefined && EFFORT_LEVELS.has(choice)
-    ? (choice as "low" | "medium" | "high" | "xhigh" | "max")
+  return descriptor?.type === "select" && descriptor.options.some((option) => option.isDefault)
+    ? DEFAULT_EFFORT_CHOICE
     : undefined;
 }
 

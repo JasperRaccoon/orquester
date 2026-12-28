@@ -264,8 +264,7 @@ pub fn resolve_effort_level(selection: Option<&ModelSelection>, model: Option<&P
 /// The effort a chat naming none gets: the descriptor choice marked `is_default` ([`DEFAULT_EFFORT_CHOICE`]). A fallback alias (capabilities
 /// unknown) or a model without effort support gets none: the CLI keeps its own default rather than being sent a level nothing validated.
 fn default_effort_level(model: Option<&ProviderModel>) -> Option<EffortLevel> {
-    let model = model.filter(|model| has_known_capabilities(Some(model)))?;
-    let descriptor = descriptor_of(model, CLAUDE_OPTION_IDS.effort)?.as_select()?;
+    let descriptor = descriptor_of(model?, CLAUDE_OPTION_IDS.effort)?.as_select()?;
     EffortLevel::parse(&descriptor.options.iter().find(|option| option.is_default == Some(true))?.id)
 }
 /// A boolean option only applies where the selected model advertises it.
