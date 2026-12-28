@@ -307,6 +307,7 @@ function handle(frame) {
       send({ id, result: { status: "unsubscribed" } });
       return;
     case "thread/resume":
+      if (config.exitOnResume) process.exit(1);
       if (config.failResume) { send({ id, error: { code: -32600, message: "thread not found" } }); return; }
       send({ id, result: { ...threadResponse(), initialTurnsPage: null, turnsBackwardsCursor: null, itemsBackwardsCursor: null } });
       // The goal snapshot, after the reply: `updated` when there is a goal,

@@ -241,6 +241,8 @@ impl CodexSession {
         match (method, child) {
             ("turn/started", None) => {
                 self.active_turn_id.replace(Some(required_str(params, &["turn", "id"])?.to_owned()));
+                // An error belongs to the turn it came in: a later crash is not its doing.
+                self.last_error.take();
                 self.set_status(ProviderSessionStatus::Running);
                 self.arm_liveness_watchdog();
                 // The resume's goal snapshot goes out before any turn (the server sends it ahead of its own idle continuation), so a snapshot that has
@@ -252,6 +254,7 @@ impl CodexSession {
                 let ends_active = self.active_turn_id.borrow().as_deref() == Some(ended);
                 if ends_active {
                     self.active_turn_id.take();
+                    self.last_error.take();
                     self.set_status(ProviderSessionStatus::Ready);
                     self.disarm_liveness_watchdog();
                     // A settled turn's per-item bookkeeping is dead weight: the asked ids are otherwise pruned only when an item completes `declined`, so

@@ -231,6 +231,7 @@ impl CodexSession {
             return Err(Error::new("Cannot rewind without a saved Codex conversation."));
         }
 
+        let mut lost_conversation = None;
         if let Some(cursor) = cursor {
             // Every resume sends the thread's goal as a snapshot right after its reply (fixture 07), and it can be read off the wire before the
             // reply itself is, so the tracker is told first.
@@ -251,18 +252,15 @@ impl CodexSession {
             if self.options.require_resume {
                 return Err(error);
             }
-            // A resume that fails falls back to a FRESH thread rather than failing the session. T3 decides this with an English-substring
-            // matcher over the error message; that matcher was never exercised on this CLI (fixtures README observation 17) and is not copied, so
-            // the fallback is unconditional and the user is told. `runtime.error`, NOT a warning: a warning renders tone `info` and
-            // this row got buried among the host's bubblewrap notices while the user believed they had reopened their conversation.
-            // Losing the conversation is the loudest thing this adapter can say short of refusing, and refusing is the host's call, since the usual
-            // cause is another LIVE session still holding that provider thread.
+            // A failed resume falls back to a FRESH thread whatever the error says: no message is known to mark it (fixtures README observation 17).
+            // `runtime.error`, not a warning, which would read as info. Usual cause: another LIVE session holds the thread. Told only once the new
+            // thread exists: a dead app-server fails the start instead.
             let mut payload = RuntimeErrorPayload::new(
                 "Could not resume this Codex conversation — a NEW, empty one was started instead. The old conversation may still be open in another tab.",
                 RuntimeErrorClass::ProviderError,
             );
             payload.detail = Some(describe_error(&error).into());
-            self.emit(RuntimeEventDraft::new(RuntimeEventBody::RuntimeError(payload)));
+            lost_conversation = Some(RuntimeEventDraft::new(RuntimeEventBody::RuntimeError(payload)));
         }
 
         let started = self.request_on(&peer, "thread/start", self.thread_params([]).into(), AGENT_HOST_DEADLINES.session_open_ms).await;
@@ -277,6 +275,9 @@ impl CodexSession {
                 "Codex refused the MCP settings Orquester sent for this chat ({detail}). Orquester switches off, in its chats, MCP servers that point at Orquester; check that server's definition in your Codex config (or the project's .codex/config.toml), then send your message again."
             ))
         })?;
+        if let Some(lost) = lost_conversation {
+            self.emit(lost);
+        }
         self.adopt_thread(&started)?;
         // A new thread has no goal and sends no snapshot, so whatever goal
         // the fold still shows is gone, or, on an account switch, carried.

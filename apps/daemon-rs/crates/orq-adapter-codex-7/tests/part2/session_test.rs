@@ -1491,7 +1491,7 @@ async fn a_crash_is_reported_as_itself_not_as_an_earlier_turn_s_error() {
     let error = json!({ "message": "You've hit your usage limit.", "codexErrorInfo": null, "additionalDetails": null });
     r.notify("error", json!({ "error": error, "willRetry": false, "threadId": "own", "turnId": turn_id })).await;
     assert_eq!(r.session.summary().last_error.as_deref(), Some("You've hit your usage limit."));
-    r.session.interrupt_turn(Some(turn_id), CodexInterruptOptions::default()).await.unwrap();
+    r.interrupt(Some(&turn_id)).await;
     r.wait_type(T::TurnCompleted).await;
     assert_eq!(r.session.summary().last_error, None, "the turn that failed is over");
 
