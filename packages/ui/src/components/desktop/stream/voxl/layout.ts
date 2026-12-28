@@ -50,11 +50,10 @@ export function voxlRequestSize(size: DesktopSize): DesktopSize {
   };
 }
 
-/** Fit mode: the display size for a container of `css` layout px, in device pixels; null for an empty one. */
-export function fitRequestSize(css: DesktopSize, devicePixelRatio: number): DesktopSize | null {
+/** Fit mode: the display size for a container of `css` layout px, in CSS pixels; null for an empty one. */
+export function fitRequestSize(css: DesktopSize): DesktopSize | null {
   if (css.width <= 0 || css.height <= 0) return null;
-  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
-  return voxlRequestSize({ width: Math.round(css.width * dpr), height: Math.round(css.height * dpr) });
+  return voxlRequestSize({ width: Math.round(css.width), height: Math.round(css.height) });
 }
 
 /** On-screen cursor bounds (CSS px, longer side): 24 is the standard pointer size. */
@@ -74,27 +73,6 @@ export interface ClientBox {
   top: number;
   width: number;
   height: number;
-}
-
-/**
- * A client point → display pixels through the surface's rendered (post-transform) rect, so the
- * view's local zoom on an ancestor is accounted for; null outside the rect or `shown` (the part of
- * a panned surface that is visible).
- */
-export function clientToDisplayPoint(
-  surface: ClientBox,
-  display: DesktopSize,
-  clientX: number,
-  clientY: number,
-  shown: ClientBox = surface
-): { x: number; y: number } | null {
-  if (surface.width <= 0 || surface.height <= 0) return null;
-  const inside = (b: ClientBox) => clientX >= b.left && clientX < b.left + b.width && clientY >= b.top && clientY < b.top + b.height;
-  if (!inside(surface) || !inside(shown)) return null;
-  return {
-    x: ((clientX - surface.left) / surface.width) * display.width,
-    y: ((clientY - surface.top) / surface.height) * display.height
-  };
 }
 
 /** Display pixels → a client point on the surface's rendered (post-transform) rect. */

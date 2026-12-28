@@ -5,6 +5,11 @@
  * `keysymdef.h`).
  */
 
+/** noVNC's own Mac/iOS test (`core/util/browser.js`): there Cmd is sent as Alt. */
+export const APPLE_PLATFORM = typeof navigator !== "undefined" && /mac|ipad|iphone|ipod/i.test(navigator.platform);
+/** noVNC's own Windows test: there AltGr arrives as Ctrl and Alt. */
+export const WINDOWS_PLATFORM = typeof navigator !== "undefined" && /win/i.test(navigator.platform);
+
 export const XK = {
   BackSpace: 0xff08,
   Tab: 0xff09,
@@ -22,6 +27,7 @@ export const XK = {
   F1: 0xffbe,
   Shift_L: 0xffe1,
   Control_L: 0xffe3,
+  Caps_Lock: 0xffe5,
   Alt_L: 0xffe9,
   Alt_R: 0xffea,
   Super_L: 0xffeb,
@@ -163,7 +169,7 @@ const EVENT_KEYS: Record<string, number> = {
   ScrollLock: 0xff14,
   PrintScreen: 0xff61,
   ContextMenu: 0xff67,
-  CapsLock: 0xffe5,
+  CapsLock: XK.Caps_Lock,
   NumLock: 0xff7f,
   AltGraph: XK.ISO_Level3_Shift
 };

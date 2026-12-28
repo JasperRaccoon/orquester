@@ -58,12 +58,6 @@ export type VoxlSessionEvent =
   | { t: "close" }
   | { t: "log"; s: string };
 
-export interface VoxlSessionStats {
-  fps: number;
-  kbps: number;
-  dropped: number;
-}
-
 export interface VoxlSessionOptions<F extends VoxlDecodedFrame> {
   send(text: string): void;
   /** Every stripe of one frame, in one call; the callee owns (and closes) the frames. */
@@ -98,7 +92,6 @@ export class VoxlStreamSession<F extends VoxlDecodedFrame> {
   private keyframeCooldown: ReturnType<typeof setTimeout> | null = null;
   private wantVideo = true;
   private closed = false;
-  private counts = { frames: 0, bytes: 0, dropped: 0 };
 
   constructor(private readonly options: VoxlSessionOptions<F>) {}
 
@@ -152,18 +145,6 @@ export class VoxlStreamSession<F extends VoxlDecodedFrame> {
     if (on) this.reset();
     this.options.send(voxlCmd.video(on));
     if (on) this.requestKeyframe();
-  }
-
-  /** Counters since the last call, as rates over `elapsedMs`. */
-  takeStats(elapsedMs: number): VoxlSessionStats {
-    const seconds = Math.max(elapsedMs, 1) / 1000;
-    const stats = {
-      fps: this.counts.frames / seconds,
-      kbps: (this.counts.bytes * 8) / 1000 / seconds,
-      dropped: this.counts.dropped
-    };
-    this.counts = { frames: 0, bytes: 0, dropped: 0 };
-    return stats;
   }
 
   close(): void {
@@ -245,7 +226,6 @@ export class VoxlStreamSession<F extends VoxlDecodedFrame> {
       if (!pending) continue;
       if (pending.got.length > 0) this.options.present(pending.got);
       this.options.send(voxlCmd.ack(id));
-      this.counts.frames += 1;
     }
   }
 
@@ -253,7 +233,6 @@ export class VoxlStreamSession<F extends VoxlDecodedFrame> {
     const header = parseVoxlVideoHeader(b);
     if (!header) return;
     const data = b.subarray(VOXL_VIDEO_HEADER_BYTES);
-    this.counts.bytes += b.length;
     let pending = this.frames.get(header.frame);
     if (!pending) {
       pending = { need: header.parts, got: [] };
@@ -264,7 +243,6 @@ export class VoxlStreamSession<F extends VoxlDecodedFrame> {
     if (state.waitingKey && !header.key) {
       // Undecodable without its keyframe: this stripe drops out of the frame.
       pending.need -= 1;
-      this.counts.dropped += 1;
       this.requestKeyframe();
       this.flush();
       return;

@@ -30,8 +30,6 @@ export type DesktopStreamState = "connecting" | "connected" | "disconnected";
 export interface DesktopStreamStats {
   /** Round-trip time of the last ping, in ms. */
   rttMs?: number;
-  fps?: number;
-  kbps?: number;
   /** The backend's current video quality level, when it adapts one (RFB: 0–9). */
   quality?: number;
 }
@@ -83,12 +81,6 @@ export interface DesktopStreamClient extends DesktopInputSink {
    */
   setNativeInput(enabled: boolean): void;
   focus(): void;
-  /** The element the video is drawn in (for coordinate mapping and overlays), once connected. */
-  surface(): HTMLElement | null;
-  /**
-   * Map a client (CSS) point inside the surface to display pixels, or `null` outside it. Overlays
-   * use {@link displayToClient} for the reverse.
-   */
-  clientToDisplay(clientX: number, clientY: number): { x: number; y: number } | null;
+  /** Map display pixels to a client (CSS) point as shown, local zoom included; null before there is a picture. */
   displayToClient(x: number, y: number): { x: number; y: number } | null;
 }
