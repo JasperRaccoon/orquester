@@ -13,9 +13,6 @@ const STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const;
  * The `<alpha-value>` placeholder is what keeps opacity modifiers working —
  * `bg-neutral-900/40` still compiles to `rgb(var(--n-900) / 0.4)`. A plain
  * `var(--x)` value would silently drop the slash-alpha syntax.
- *
- * The variables carry the fork's stock look (Tailwind's own `neutral` triples)
- * by default, so the unthemed app renders pixel-identically to before.
  */
 const neutral = Object.fromEntries(
   STEPS.map((step) => [step, `rgb(var(--n-${step}) / <alpha-value>)`])
@@ -36,18 +33,11 @@ const sem = (name: string) => `rgb(var(--sem-${name}) / <alpha-value>)`;
  * foreground) and `*-soft` (the wash/band base, always used with an alpha
  * modifier); the numbered steps exist for the sites that were already using a
  * neighbouring shade for emphasis or hover.
- *
- * `*-muted` is the same colour pre-dimmed for a site that renders it under a
- * /70–/80 opacity modifier: identical to the base step on dark (where alpha
- * composites toward black), a step or two deeper on light (where it composites
- * toward white and would otherwise drop the text under 4.5:1). Use it INSTEAD
- * of the base step at those sites — the alpha modifier stays.
  */
 const status = {
   danger: {
     DEFAULT: sem("danger-400"),
     soft: sem("danger-950"),
-    muted: sem("danger-muted"),
     200: sem("danger-200"),
     300: sem("danger-300"),
     400: sem("danger-400"),
@@ -60,9 +50,6 @@ const status = {
   warn: {
     DEFAULT: sem("warn-400"),
     soft: sem("warn-950"),
-    muted: sem("warn-muted"),
-    /** The /80 variant of `warn-500` (its own token: dark keeps amber-500). */
-    "muted-500": sem("warn-500-muted"),
     50: sem("warn-50"),
     300: sem("warn-300"),
     400: sem("warn-400"),
@@ -74,9 +61,6 @@ const status = {
   ok: {
     DEFAULT: sem("ok-400"),
     soft: sem("ok-900"),
-    muted: sem("ok-muted"),
-    /** The /70 site needs one step deeper than the /80 one on light. */
-    muted70: sem("ok-70-muted"),
     300: sem("ok-300"),
     400: sem("ok-400"),
     500: sem("ok-500"),

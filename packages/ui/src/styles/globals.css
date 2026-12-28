@@ -26,22 +26,16 @@
  * `data-mode` is always a RESOLVED "light" or "dark"; system/dynamic are decided
  * in JS (lib/theme.ts) and never reach the CSS.
  *
- * The bare `:root` block below is the fork's stock look (Tailwind's own
- * `neutral` triples, dark), so the app renders identically before JS stamps any
- * attribute and for the default "mono" scheme.
+ * The bare `:root` block is the default "mono" scheme, dark: the app renders the
+ * same before JS stamps any attribute as with it.
  *
  * The terminal can't use classes: xterm keeps its own static dark palette
  * (components/terminal/TerminalView.tsx), deliberately, in every scheme.
  */
 
+/* Dark schemes keep the three deepest steps very dark and 300-500 light, so body
+   and muted text read well off the surface. */
 :root,
-/*
- * Dark-mode contrast lift (owner request, 2026-09-22): on every dark scheme the
- * three deepest steps are darker (950 −7, 900 −5, 800 −3 per channel) and the
- * three mid foreground steps sit closer to the next lighter one (300 → 45 %
- * toward 200, 400 → 40 % toward 300, 500 → 35 % toward 400), so body and
- * muted text read further from the surface. Light mode is untouched.
- */
 [data-mode="dark"] {
   color-scheme: dark;
 
@@ -86,12 +80,10 @@
   /*
    * Semantic status colours — the second variable scale, alongside `neutral`.
    *
-   * These are RGB TRIPLES (no `rgb()`), because the preset wraps them as
-   * `rgb(var(--sem-…) / <alpha-value>)` so `bg-danger-soft/40` keeps working.
-   * The dark values below are byte-for-byte the Tailwind literals the
-   * components used before the sweep, so dark renders identically; only the
-   * `[data-mode="light"]` block re-picks each hue at a weight that survives a
-   * near-white surface (every foreground step ≥ 4.7:1 on light `--n-950`).
+   * RGB triples (no `rgb()`), because the preset wraps them as
+   * `rgb(var(--sem-…) / <alpha-value>)` so `bg-danger-soft/40` works. Dark
+   * values are the Tailwind shades named beside them; light re-picks each hue
+   * so every foreground step stays ≥ 4.7:1 on `--n-950`.
    *
    * Step numbers follow the dark source shade (danger-400 = red-400), which is
    * why the light column is not monotonic in the Tailwind sense: the lower the
@@ -125,22 +117,6 @@
   --sem-info-400: 56 189 248;     /* sky-400 → text-info */
   --sem-info-500: 14 165 233;     /* sky-500 */
   --sem-info-900: 12 74 110;      /* sky-900 → bg-info-soft */
-
-  /*
-   * Pre-dimmed variants for the handful of secondary-text sites that render
-   * with a /70–/80 opacity modifier. On dark, alpha composites TOWARD black and
-   * costs nothing legible, so these are byte-identical to their base step; on
-   * light the same alpha composites toward white, so the light column goes a
-   * step or two deeper to keep the composite ≥ 4.95:1 on `--n-900`. The alpha
-   * modifier stays in the component (it is the visual intent); only the base
-   * colour it dilutes changes. Suffix names the site's alpha where the two
-   * differ (`-muted70` is the /70 site).
-   */
-  --sem-danger-muted: 248 113 113;     /* = danger-400 */
-  --sem-warn-muted: 251 191 36;        /* = warn-400   */
-  --sem-warn-500-muted: 245 158 11;    /* = warn-500   */
-  --sem-ok-muted: 52 211 153;          /* = ok-400     */
-  --sem-ok-70-muted: 52 211 153;       /* = ok-400     */
 
   /*
    * Two CATEGORICAL ramps that are not danger/warn/ok/info: collapsing them
@@ -249,12 +225,6 @@
   --sem-info-400: 3 105 161;      /* sky-700 */
   --sem-info-500: 2 132 199;      /* sky-600 */
   --sem-info-900: 186 230 253;    /* sky-200 */
-
-  --sem-danger-muted: 153 27 27;       /* red-800     */
-  --sem-warn-muted: 120 53 15;         /* amber-900   */
-  --sem-warn-500-muted: 120 53 15;     /* amber-900   */
-  --sem-ok-muted: 6 78 59;             /* emerald-900 */
-  --sem-ok-70-muted: 2 44 34;          /* emerald-950 — the thinner /70 alpha needs one more step */
 
   --git-modified: rgb(161 98 7);       /* yellow-700 */
   --git-added: rgb(21 128 61);         /* green-700  */
