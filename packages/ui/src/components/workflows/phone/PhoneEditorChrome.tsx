@@ -15,7 +15,6 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
   Check,
   CloudOff,
   KeyRound,
@@ -51,8 +50,7 @@ export interface PhoneTopBarProps {
   saveState: EditorSaveState;
   onRetrySave: () => void;
   readOnly: boolean;
-  /** Back (in a run, to the editor) or close the tab. */
-  onBack: (() => void) | null;
+  /** Close the tab. */
   onClose: (() => void) | null;
   onSettings: () => void;
   onSecrets: () => void;
@@ -103,20 +101,19 @@ export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
     else if (next !== props.name) props.onRename(next.slice(0, WORKFLOW_LIMITS.maxNameLength));
   };
   const blocked = !props.enabled && props.enableRefusal !== null;
-  const back = props.onBack ?? props.onClose;
   return (
     <div className="flex h-14 min-w-0 shrink-0 items-center gap-1 border-b border-neutral-800 bg-neutral-950 px-1 short:h-12">
-      {back ? (
+      {props.onClose ? (
         <button
           type="button"
-          aria-label={props.onBack ? "Back to the editor" : "Close the workflow"}
-          onClick={back}
+          aria-label="Close the workflow"
+          onClick={props.onClose}
           className={cn(
             "flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-neutral-300 transition-colors hover:bg-neutral-900 active:bg-neutral-800 short:h-10 short:w-10",
             FOCUS
           )}
         >
-          {props.onBack ? <ArrowLeft size={20} aria-hidden /> : <X size={20} aria-hidden />}
+          <X size={20} aria-hidden />
         </button>
       ) : (
         <span className="w-2" />
@@ -156,13 +153,7 @@ export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
         aria-label={props.enabled ? "Enabled — its triggers fire" : "Disabled — no triggers; runs on Run now, or when another workflow calls it"}
         title={blocked ? props.enableRefusal! : undefined}
         disabled={props.readOnly}
-        onClick={() => {
-          if (blocked) {
-            props.onToggleEnabled(true); // the editor says why it refuses
-            return;
-          }
-          props.onToggleEnabled(!props.enabled);
-        }}
+        onClick={() => props.onToggleEnabled(!props.enabled)} // when blocked, the editor says why it refuses
         className={cn("flex h-11 shrink-0 items-center gap-2 rounded-full px-2 transition-colors active:bg-neutral-900 short:h-10", FOCUS)}
       >
         <SwitchTrack on={props.enabled} className={cn(blocked && "opacity-40")} />

@@ -317,7 +317,6 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
         saveState={state.saveState}
         onRetrySave={() => void editor.flush()}
         readOnly={state.status !== "ready"}
-        onBack={null}
         onClose={props.onClose}
         onSettings={props.onSettings}
         onSecrets={props.onSecrets}

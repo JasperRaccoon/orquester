@@ -12,7 +12,7 @@ import { cn } from "../../../lib/cn";
 import { applyKeyBarKey, keyBarInsertion, keyBarKeys } from "./key-bar";
 
 /** Insert a key into the focused editor or field; false when nothing editable is focused. */
-export function insertKeyAtFocus(id: string, indent = "  "): boolean {
+export function insertKeyAtFocus(id: string): boolean {
   const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
   if (!active) return false;
   const editorRoot = active.closest?.(".cm-editor") as HTMLElement | null;
@@ -25,7 +25,7 @@ export function insertKeyAtFocus(id: string, indent = "  "): boolean {
       const text = `{{ ${inner} }}`;
       view.dispatch({ changes: { from: range.from, to: range.to, insert: text }, selection: { anchor: range.from + text.length }, scrollIntoView: true, userEvent: "input" });
     } else {
-      const insertion = keyBarInsertion(id, indent);
+      const insertion = keyBarInsertion(id);
       view.dispatch({
         changes: { from: range.from, to: range.to, insert: insertion.text },
         selection: { anchor: range.from + insertion.caret },
@@ -39,7 +39,7 @@ export function insertKeyAtFocus(id: string, indent = "  "): boolean {
   if (active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && /^(text|search|url|)$/.test(active.type))) {
     const from = active.selectionStart ?? active.value.length;
     const to = active.selectionEnd ?? from;
-    const next = applyKeyBarKey(active.value, from, to, id, indent);
+    const next = applyKeyBarKey(active.value, from, to, id);
     active.setRangeText(next.text.slice(Math.min(from, to), next.text.length - (active.value.length - Math.max(from, to))), Math.min(from, to), Math.max(from, to), "end");
     active.setSelectionRange(next.selection, next.selection);
     active.dispatchEvent(new Event("input", { bubbles: true }));
@@ -48,7 +48,7 @@ export function insertKeyAtFocus(id: string, indent = "  "): boolean {
   return false;
 }
 
-export const KeyBar: React.FC<{ templates?: boolean; indent?: string; className?: string }> = ({ templates = true, indent = "  ", className }) => {
+export const KeyBar: React.FC<{ templates?: boolean; className?: string }> = ({ templates = true, className }) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const keys = keyBarKeys({ templates });
 
@@ -73,7 +73,7 @@ export const KeyBar: React.FC<{ templates?: boolean; indent?: string; className?
     const onTouchEnd = (event: TouchEvent): void => {
       if (pressed && !moved) {
         event.preventDefault();
-        insertKeyAtFocus(pressed, indent);
+        insertKeyAtFocus(pressed);
       }
       pressed = null;
     };
@@ -90,7 +90,7 @@ export const KeyBar: React.FC<{ templates?: boolean; indent?: string; className?
       bar.removeEventListener("touchend", onTouchEnd);
       bar.removeEventListener("mousedown", onMouseDown);
     };
-  }, [indent]);
+  }, []);
 
   return (
     <div
@@ -107,7 +107,7 @@ export const KeyBar: React.FC<{ templates?: boolean; indent?: string; className?
           data-key-id={key.id}
           aria-label={key.title}
           title={key.title}
-          onClick={() => insertKeyAtFocus(key.id, indent)}
+          onClick={() => insertKeyAtFocus(key.id)}
           className={cn(
             "flex h-10 shrink-0 items-center justify-center rounded-md bg-neutral-800 font-mono text-read text-neutral-100 shadow-sm active:bg-neutral-700",
             key.id === "tab" || key.id === "expr" ? "min-w-[52px] px-2.5 font-sans text-ui font-medium" : "min-w-[38px] px-1"

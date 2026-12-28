@@ -44,8 +44,8 @@ export function keyBarKeys(options: { templates?: boolean } = {}): KeyBarKey[] {
 }
 
 /** What a key inserts: the text, and where in it the caret goes. */
-export function keyBarInsertion(id: string, indent = "  "): { text: string; caret: number } {
-  if (id === "tab") return { text: indent, caret: indent.length };
+export function keyBarInsertion(id: string): { text: string; caret: number } {
+  if (id === "tab") return { text: "  ", caret: 2 };
   if (id === "expr") return { text: "{{  }}", caret: 3 };
   return { text: id, caret: id.length };
 }
@@ -55,13 +55,7 @@ export function keyBarInsertion(id: string, indent = "  "): { text: string; care
  * selection is replaced — except that `{{ }}` wraps a selection, the caret
  * then after it.
  */
-export function applyKeyBarKey(
-  text: string,
-  from: number,
-  to: number,
-  id: string,
-  indent = "  "
-): { text: string; selection: number } {
+export function applyKeyBarKey(text: string, from: number, to: number, id: string): { text: string; selection: number } {
   const start = Math.max(0, Math.min(from, to, text.length));
   const end = Math.min(text.length, Math.max(from, to));
   if (id === "expr" && end > start) {
@@ -69,6 +63,6 @@ export function applyKeyBarKey(
     const wrapped = `{{ ${inner} }}`;
     return { text: text.slice(0, start) + wrapped + text.slice(end), selection: start + wrapped.length };
   }
-  const insertion = keyBarInsertion(id, indent);
+  const insertion = keyBarInsertion(id);
   return { text: text.slice(0, start) + insertion.text + text.slice(end), selection: start + insertion.caret };
 }
