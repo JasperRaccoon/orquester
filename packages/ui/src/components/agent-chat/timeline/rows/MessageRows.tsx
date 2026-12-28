@@ -17,6 +17,7 @@ import { cn } from "../../../../lib/cn";
 import { PROMPT_CUT_AT_REST_NOTE, type AgentPrompt } from "../../../../lib/agent-chat/agent-prompt.logic";
 import type { AgentChatTimelineRow } from "../../../../lib/agent-chat/contracts";
 import { splitLeadingQuotes } from "../../../../lib/agent-chat/composer-quotes";
+import { formatBytes } from "../../../system/system-format";
 import { useChatHost } from "../../chat-host";
 import { ChatIconButton, CopyButton, DisclosureChevron, ShimmerText } from "../../primitives";
 import { useTimelineRowContext } from "../context";
@@ -26,7 +27,7 @@ import { splitForgeLinks, type ForgeTextRun } from "../../../../lib/github-links
 import { ForgeLinkPill } from "../../forge-links/ForgeLinkPill";
 import { foldedMessageSummary, foldsThreadMessage, queuedStatusLabel, shouldClampUserMessage } from "../row-format";
 import { splitSkillMentions, type MessageTextRun } from "../row-chrome";
-import { formatRowTimestamp, formatRowTimestampTooltip } from "../timestamp";
+import { formatRowTimestamp, formatRowTimestampTooltip } from "../timestamp-format";
 import { Unfold } from "../Unfold";
 import { TRAIL_INDENT, TRAIL_LINE, TRAIL_PRESS, TrailChevron, TrailSlot } from "./Trail";
 
@@ -63,13 +64,6 @@ function AuthorHeading({ children }: { children: React.ReactNode }): React.React
   return <h3 className="sr-only">{children}</h3>;
 }
 
-function formatBytes(bytes: number | undefined): string {
-  if (bytes === undefined) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /**
  * Attachment chips.
  *
@@ -93,7 +87,7 @@ function AttachmentChips({ attachments }: { attachments: readonly AttachmentRef[
             {attachment.name}
           </span>
           <span className="ac-tabular shrink-0 text-[color:var(--ac-ub-muted,rgb(var(--n-500)))]">
-            {formatBytes(attachment.sizeBytes)}
+            {attachment.sizeBytes === undefined ? null : formatBytes(attachment.sizeBytes)}
           </span>
         </div>
       ))}
@@ -586,7 +580,7 @@ export const AssistantMessageRow = React.memo(function AssistantMessageRow({
   const streaming = row.streaming === true;
   const text = row.message.text || (streaming ? "" : "(empty response)");
   return (
-    <div className="group/assistant relative min-w-0">
+    <div className="relative min-w-0">
       <AuthorHeading>Agent</AuthorHeading>
       {/* The body a selection may be quoted from (`QuoteSelectionToolbar`) —
           the reply's own text, never the placeholder for an empty one. */}
@@ -608,7 +602,7 @@ export const AssistantMetaRow = React.memo(function AssistantMetaRow({
   row: Row<"assistant-meta">;
 }): React.ReactElement {
   return (
-    <div className="group/assistant ac-reveal ac-tabular flex items-center gap-2 text-xs text-neutral-500 coarse:gap-0.5">
+    <div className="ac-reveal ac-tabular flex items-center gap-2 text-xs text-neutral-500 coarse:gap-0.5">
       <span title={formatRowTimestampTooltip(row.createdAt)}>{formatRowTimestamp(row.createdAt)}</span>
       <ForkFromHereButton
         messageId={row.message.id}
@@ -624,14 +618,6 @@ export const AssistantMetaRow = React.memo(function AssistantMetaRow({
 // ---------------------------------------------------------------------------
 // Reasoning
 // ---------------------------------------------------------------------------
-
-function firstLine(text: string): string {
-  const line = text
-    .split("\n")
-    .map((value) => value.trim())
-    .find((value) => value.length > 0);
-  return line ?? "";
-}
 
 /**
  * Collapsed to one line.
@@ -656,7 +642,7 @@ export const ReasoningRow = React.memo(function ReasoningRow({
   const id = row.message.id;
   const text = row.message.text;
   const live = row.streaming === true;
-  const summary = firstLine(text);
+  const summary = foldedMessageSummary(text);
   // Codex can emit an empty reasoning item. Keep its one-line status, while
   // every nonempty trace can open even when it has only one long line.
   const canExpand = text.trim().length > 0;

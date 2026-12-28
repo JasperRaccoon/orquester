@@ -11,7 +11,7 @@ import type { RewindToHereProps } from "../chat-host";
 import { Button } from "../../ui/button";
 import { ChatIconButton } from "../primitives";
 import { useTimelineRowContext } from "../timeline/context";
-import { formatRowTimestamp } from "../timeline/timestamp";
+import { formatRowTimestamp } from "../timeline/timestamp-format";
 import { ComposerMenuNote, ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover";
 
 /**

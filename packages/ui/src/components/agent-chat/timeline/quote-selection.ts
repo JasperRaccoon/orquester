@@ -240,11 +240,7 @@ function inlineMarkdown(range: Range, node: Node): string {
   const math = mathSourceOf(node);
   if (math !== null) return math;
   if (isBlock(node)) return blockMarkdown(range, node).join("\n");
-  const inner = (): string => {
-    let out = "";
-    for (const child of Array.from(node.childNodes)) out += inlineMarkdown(range, child);
-    return out;
-  };
+  const inner = (): string => inlineChildren(range, node);
   switch (node.tagName) {
     case "BR":
       return "\n";
