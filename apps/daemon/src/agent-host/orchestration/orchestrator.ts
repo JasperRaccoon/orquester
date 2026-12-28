@@ -763,7 +763,7 @@ interface LogDerived {
 const EMPTY_LOG_DERIVED: LogDerived = { revertedTo: null, titleManual: false };
 
 /**
- *  "bounded grace window" on a queued turn start. A `pending` turn older
+ * "bounded grace window" on a queued turn start. A `pending` turn older
  * than this on a host that is only now starting belongs to a send that never
  * happened; anything shorter would settle a turn that is merely slow to reach
  * the provider.
@@ -7341,7 +7341,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   // -------------------------------------------------------------------------
-  //  Continuation markers and reconcile
+  // Continuation markers and reconcile
   // -------------------------------------------------------------------------
 
   const writeMarker = async (

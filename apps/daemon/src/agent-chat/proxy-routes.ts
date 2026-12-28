@@ -116,7 +116,7 @@ export interface AgentChatRouteDeps {
    */
   profileCatalog?(summary: SessionSummary): Promise<{ slashCommands: SlashCommand[]; skills: Skill[] } | null>;
   /**
-   *  `POST /api/agent-host/stop`: the host writes every continuation
+   * `POST /api/agent-host/stop`: the host writes every continuation
    * marker for a running thread with a usable cursor, then drains and stops,
    * and the supervisor brings a replacement up. Answers the threads that were
    * marked, and the new instance id (null when the replacement never became
@@ -516,7 +516,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
   // answers 503 `INDEX_UNAVAILABLE` itself. The page's `seq` is deliberately
   // NOT noted — it names the thread's current sequence while the page carries
   // only old turns, so moving the tab's reconnect cursor to it would let a
-  //  reconnect skip live events the client was never sent.
+  // reconnect skip live events the client was never sent.
   app.get<{ Params: { id: string }; Querystring: { before?: string; turns?: string; windowCut?: string } }>(
     pattern(agentChatRoutes.history(":id")),
     async (request, reply) => {

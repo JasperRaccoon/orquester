@@ -817,7 +817,7 @@ export function createThreadIndexer(input: {
   }
 
   /**
-   *  By turn ORDER: the turn fold keeps the first `turnCount` started
+   * By turn ORDER: the turn fold keeps the first `turnCount` started
    * turns, and every row from the first removed turn's first line on goes —
    * its turn rows, its text, its item positions, its markers — and so does
    * every surviving turn's range past that line (`clipAtCut`). User messages

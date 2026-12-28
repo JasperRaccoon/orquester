@@ -1,7 +1,7 @@
 /**
  * An MCP App inline in the thread: the document its
  * adapter captured, framed from a signed URL on the agent-visuals route
- *  in an opaque-origin frame, speaking the MCP Apps
+ * in an opaque-origin frame, speaking the MCP Apps
  * bridge (`lib/agent-chat/mcp-app-host.ts`). Its tool calls and resource
  * reads reach its own MCP server through the thread's live provider session;
  * calls to tools the server does not mark read-only, chat messages and

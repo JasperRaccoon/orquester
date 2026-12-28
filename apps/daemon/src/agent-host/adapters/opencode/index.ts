@@ -1056,7 +1056,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   }
 
   /**
-   *  two-phase rollback: `assertRollbackSupported` runs before anything is
+   * two-phase rollback: `assertRollbackSupported` runs before anything is
    * touched. OpenCode **can** roll back (by forking, never by
    * `session.revert`), so the only refusal here is a missing session; with
    * `target` the session itself cuts at the named turn, and refuses an id it

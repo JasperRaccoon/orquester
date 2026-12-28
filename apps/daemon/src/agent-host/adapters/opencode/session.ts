@@ -2180,7 +2180,7 @@ export class OpenCodeThreadSession {
   // -- interrupt and stop --------------------------------------------------
 
   /**
-   *  Interrupt. `POST /session/{id}/abort` (10 s), **then** walk
+   * Interrupt. `POST /session/{id}/abort` (10 s), **then** walk
    * `GET /session/{id}/children` and abort every descendant, concurrency 8,
    * cycle-guarded, 404s ignored. The acknowledgement arrives either as the
    * HTTP reply *or* as a `session.error` carrying `MessageAbortedError` —

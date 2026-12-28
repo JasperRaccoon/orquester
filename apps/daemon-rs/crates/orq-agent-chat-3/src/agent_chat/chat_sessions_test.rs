@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/chat-sessions.test.ts
 //!
-//!  tab records: the tolerant parse, the legacy `agent` migration, and the one per-project order that spans both kinds.
+//! tab records: the tolerant parse, the legacy `agent` migration, and the one per-project order that spans both kinds.
 use super::super::session_router::{ChatAwareSessionManager, ChatSessionLifecycle};
 use super::*;
 use async_trait::async_trait;

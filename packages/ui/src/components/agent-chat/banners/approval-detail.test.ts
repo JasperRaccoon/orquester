@@ -6,7 +6,7 @@ import { resolveApprovalDetail } from "./approval-detail.ts";
 
 /**
  * Fixture-shaped: the activity is exactly what `derivePendingRequests` and the
- *  slimming allow-list put on the wire — `toolUseId`, `changedFiles`,
+ * slimming allow-list put on the wire — `toolUseId`, `changedFiles`,
  * `detail`, `itemType` on an `item.started` row.
  */
 function activity(payload: Record<string, unknown>, overrides: Partial<ThreadItem> = {}): ThreadItem {

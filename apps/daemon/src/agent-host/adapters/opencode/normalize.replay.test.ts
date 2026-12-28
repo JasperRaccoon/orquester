@@ -119,7 +119,7 @@ interface Replay {
 
 /**
  * Fold one capture as the parent session `sessionId`. `runtimeMode` picks the
- *  branch; `autoTurn` models the runtime opening a turn on `prompt_async`
+ * branch; `autoTurn` models the runtime opening a turn on `prompt_async`
  * and settling it on the first idle signal.
  */
 function replay(

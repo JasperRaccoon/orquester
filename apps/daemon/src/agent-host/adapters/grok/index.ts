@@ -90,7 +90,7 @@ const GROK_REF_IDS = ["grok"] as const;
 const ADAPTER_ID: AgentAdapterId = "grok";
 
 /**
- *  capabilities.
+ * capabilities.
  *
  * `reportsContextWindow: true` is the reality correction: the context
  * size rides `_meta.totalTokens` on every streamed chunk and the window is
@@ -418,7 +418,7 @@ class GrokAdapter implements AgentAdapter {
       overlayDir: join(this.context.tmpDir(), "grok-config", input.threadId),
       // A crashed child would otherwise leave a dead session in the map, so
       // `hasSession` stays true and `listSessions()` keeps reporting it to the
-      //  reconcile and the drain-restart.
+      // reconcile and the drain-restart.
       persistTaskSessions: async (launchId, sessions) => {
         const path = this.context.leftoverWorkPath?.(input.threadId);
         if (path !== undefined) {

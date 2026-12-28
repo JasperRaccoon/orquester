@@ -740,7 +740,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // scoped passwordless sudo) — and, for a system-home thread, for every
     // future terminal `claude` tab on that path too. Same confinement the fs
     // routes use: realpath, must be inside `fsRoot`.
-    //  Attachment read-back. The host resolved and guarded the path (it
+    // Attachment read-back. The host resolved and guarded the path (it
     // owns that namespace); the daemon only streams it, with the same
     // attachment headers the other download routes use.
     sendAttachment: async (reply, path) => {

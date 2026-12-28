@@ -333,7 +333,7 @@ test("large attachment batches fit up to the per-message limit", () => {
 // ---------------------------------------------------------------------------
 
 /**
- *  "Implement" is defined on an EMPTY draft — the plan supplies
+ * "Implement" is defined on an EMPTY draft — the plan supplies
  * the text. `ChatComposer.submit` used to return on `!sendable` before ever
  * resolving the plan, so the enabled button was a silent no-op. The composer
  * now resolves the plan first and guards with `!sendable && plan === null`;

@@ -327,7 +327,7 @@ function flattenOpenCodeModels(
 
 /**
  * Commands whose `source` is `skill` are dropped — they reappear as skills and
- *  removes the duplicate. `hints` was present on every row in 1.18.5 but
+ * removes the duplicate. `hints` was present on every row in 1.18.5 but
  * is guarded anyway: it is one optional field away from throwing.
  */
 function toSlashCommands(rows: readonly OpenCodeCommandRow[]): SlashCommand[] {

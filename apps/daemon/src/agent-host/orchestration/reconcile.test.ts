@@ -1,5 +1,5 @@
 /**
- *  reconcile, asserted headlessly ("tested headlessly, not only by
+ * reconcile, asserted headlessly ("tested headlessly, not only by
  * restarting a real daemon"). Every restart flavour is driven through a
  * scripted adapter and a temporary in-memory store; the assertions are on the
  * resulting head and on which continuation call the adapter received — and on

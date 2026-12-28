@@ -1357,7 +1357,7 @@ export class GrokSession {
             // prompt. `stop()` has already settled the turn and nulled
             // `activeTurn`, so without this guard a clean user Stop emits a
             // spurious `runtime.error` AFTER `session.exited` — breaking
-            //  "everything is settled before session.exited".
+            // "everything is settled before session.exited".
             return;
           }
           this.settleTurn(

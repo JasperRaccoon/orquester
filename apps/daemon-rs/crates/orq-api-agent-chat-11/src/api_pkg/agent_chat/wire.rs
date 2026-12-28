@@ -2227,7 +2227,7 @@ pub struct AgentChatGoalSummary {
     pub continuing: bool,
 }
 
-/// The fields `SessionSummary` gains for chat sessions (and for `goal`). **This list is the contract
+/// The fields `SessionSummary` gains for chat sessions (`goal` included). **This list is the contract
 /// read, and no surface may invent a name for one of them.** The first six names are T3's (`OrchestrationThreadShell`).
 ///
 /// They exist so every surface already reading only `SessionSummary` (tab strip, Attention Center, command palette, push gate)

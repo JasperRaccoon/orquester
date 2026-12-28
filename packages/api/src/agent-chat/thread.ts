@@ -476,7 +476,7 @@ export interface ThreadActivityPayloadFields {
    * A one-line provider summary on a task row — and, on a `context-compaction`
    * row, the whole summary the provider wrote in place of what it dropped
    * (revealed behind the marker's own toggle). Subject to the same
-   *  wire cap as every other string, which is what `truncated` reports.
+   * wire cap as every other string, which is what `truncated` reports.
    */
   summary?: string;
   /**

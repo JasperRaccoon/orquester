@@ -48,7 +48,7 @@ const STATUS_BY_CODE: Readonly<Record<AgentChatErrorCode, number>> = {
  *
  * `COMMAND_ID_CONFLICT` is excluded because the conflicting receipt already
  * exists and belongs to another thread; `HOST_UNAVAILABLE` is excluded because
- *  tells the client to retry the same `commandId` once the host is back.
+ * tells the client to retry the same `commandId` once the host is back.
  */
 const RECORDED_REJECTION_CODES: ReadonlySet<AgentChatErrorCode> = new Set<AgentChatErrorCode>([
   "INVALID_COMMAND",

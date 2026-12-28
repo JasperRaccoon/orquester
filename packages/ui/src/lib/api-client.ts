@@ -493,7 +493,7 @@ export class ApiClient {
 
   /**
    * The agent-chat surface: `{stream, command, read, …}` for the
-   *  commands and the chunked-NDJSON thread stream.
+   * commands and the chunked-NDJSON thread stream.
    *
    * Built from this client's transporter — `request` + `openStream`, which
    * every runtime already has — so it works unchanged on the web HTTP

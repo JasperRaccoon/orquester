@@ -23,7 +23,7 @@ const REAL_OPTIONS: PermissionOption[] = [
 ];
 
 // ---------------------------------------------------------------------------
-//  decision mapping — the Grok column
+// decision mapping — the Grok column
 // ---------------------------------------------------------------------------
 
 test("accept -> the allow_once option id", () => {
@@ -51,7 +51,7 @@ test("a blank option id counts as absent", () => {
 });
 
 // ---------------------------------------------------------------------------
-//  permission modes — the Grok column
+// permission modes — the Grok column
 // ---------------------------------------------------------------------------
 
 test("the argv per runtime mode, including the flag that moves", () => {

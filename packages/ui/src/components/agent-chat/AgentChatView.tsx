@@ -1542,7 +1542,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
               bottomInset={bottomInset}
               canRevert={canRevert}
               // "Rewind to here", confirmed in the row's own popover: the whole
-              //  flow, ending with the message back in the composer.
+              // flow, ending with the message back in the composer.
               onRevert={paintOnly ? noop : rewindTo}
               onFork={paintOnly || deviceCopy ? undefined : forkFrom}
               onContinueIn={paintOnly || deviceCopy ? undefined : openContinueIn}

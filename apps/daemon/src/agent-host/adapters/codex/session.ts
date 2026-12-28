@@ -1438,7 +1438,7 @@ export class CodexSession {
   }
 
   /**
-   *  `GoalCommandOptions.modelSelection`: Codex starts the goal's
+   * `GoalCommandOptions.modelSelection`: Codex starts the goal's
    * turns itself, on the thread's own settings, so a model picked together
    * with the command must reach the thread BEFORE the goal request — the next
    * turn the user sends would be too late. `thread/settings/update` sets them

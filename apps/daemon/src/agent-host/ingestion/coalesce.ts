@@ -193,7 +193,7 @@ function dropSupersededToolUpdatedActivities(
 }
 
 /**
- *  Slimming for one activity row, on the way OUT. The full payload stays
+ * Slimming for one activity row, on the way OUT. The full payload stays
  * on disk; `GET …/items/:itemId` is the one read that serves it unslimmed, and
  * is what the UI's "load full output" affordance fetches.
  *
@@ -216,7 +216,7 @@ function slimActivity(activity: ThreadActivityItem): ThreadActivityItem {
 }
 
 /**
- *  Slimming for a whole domain event, on the way out. Anything that is not
+ * Slimming for a whole domain event, on the way out. Anything that is not
  * an activity row passes through by reference.
  *
  * This is the hook the LIVE stream needs (`server/stream.ts`): without it the

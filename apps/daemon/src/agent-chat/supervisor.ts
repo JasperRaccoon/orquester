@@ -455,7 +455,7 @@ export interface AgentHostStatus {
 }
 
 /**
- *  Bookkeeping for the host a pending version restart waits
+ * Bookkeeping for the host a pending version restart waits
  * on, so each fact is logged once rather than per evaluation. Scoped to ONE
  * host instance: whatever another instance answered says nothing about this one.
  */
@@ -1082,7 +1082,7 @@ export class AgentHostSupervisor implements HostDirectory {
    *
    * It never asks for a hold: a manual stop restarts at once
    * rather than waiting for a quiet moment, and the host's `/stop` writes the
-   *  resume marks that carry a continuing goal across it.
+   * resume marks that carry a continuing goal across it.
    *
    * Host updates: with hosts retiring, it ends each of them at once,
    * as the retirement cap would (their `/stop` marks what they cut; the primary adopts and
@@ -1428,7 +1428,7 @@ export class AgentHostSupervisor implements HostDirectory {
   }
 
   /**
-   *  For a host from before the goal hold (its route-miss
+   * For a host from before the goal hold (its route-miss
    * 404). Such a host knows nothing of goals and cannot pause one, and a
    * continuing Codex goal starts its next turn within milliseconds of the
    * last, so its drain would wait out the whole goal. So once the drain's ONLY

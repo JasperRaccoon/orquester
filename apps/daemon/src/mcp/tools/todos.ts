@@ -1,5 +1,5 @@
 // Catalog family module `todos` (Notes: list_todos, update_todos).
-//  Both audiences; Read / Act in the `notes` toolset. Every read and
+// Both audiences; Read / Act in the `notes` toolset. Every read and
 // write goes through `/api/todos` (`../todo-tools.ts`).
 //
 // Scope: a project's lists claim that project (the gate's matrix). A workspace's own lists

@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/service.test.ts
 //!
-//!  thread creation: the tab record first, then the host thread, and the launch environment a chat thread gets must be EXACTLY what a
+//! thread creation: the tab record first, then the host thread, and the launch environment a chat thread gets must be EXACTLY what a
 //! terminal launch of the same registry entry gets today. The service runs over a fake host (`chat_fixture`).
 use crate::chat_fixture::{Fixture, Options, js, launch, refused, rejects};
 use crate::support::{FakeSessions, LOCAL, resolved, server, session};

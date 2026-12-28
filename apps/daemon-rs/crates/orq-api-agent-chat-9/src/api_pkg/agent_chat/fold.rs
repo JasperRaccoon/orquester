@@ -130,7 +130,7 @@ pub struct ThreadFoldState {
     /// Timeline order: messages and activities interleaved by arrival.
     pub items: Rc<Vec<ThreadItem>>,
     /// The activity subset of `items`, same objects, same order. Kept beside `items` because both derivations (pending,
-    ///  roster) and the retention window are activity-only.
+    /// roster) and the retention window are activity-only.
     pub activities: Rc<Vec<Rc<ThreadActivityItem>>>,
     pub turns: Rc<Vec<Turn>>,
     pub checkpoints: Rc<Vec<Checkpoint>>,

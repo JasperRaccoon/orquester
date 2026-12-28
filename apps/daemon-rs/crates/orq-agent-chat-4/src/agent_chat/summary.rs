@@ -787,7 +787,7 @@ fn sanitize_fields(value: &Value) -> AgentChatSessionSummaryFields {
             Some(LatestTurnSummary {
                 turn_id: text(turn, "turnId").map(str::to_owned),
                 // MEMBERSHIP, not just type: a bogus `state` read as *not settled* would keep `on_turn_settled` from ever firing, and the
-                //  version drain-restart would stall a deploy's handover with no diagnostic at all.
+                // version drain-restart would stall a deploy's handover with no diagnostic at all.
                 state: TurnState::from_name(text(turn, "state")?)?,
                 started_at: text(turn, "startedAt").map(str::to_owned),
                 completed_at: text(turn, "completedAt").map(str::to_owned),

@@ -923,7 +923,7 @@ export function submitIsNoOp(input: {
 /**
  * Whether a standalone `/plan` or `/default` is swallowed client-side.
  *
- *  Scopes it to providers that show the toggle. With the toggle
+ * Scopes it to providers that show the toggle. With the toggle
  * hidden (OpenCode, Grok) the draft is ordinary text and goes to the wire —
  * OpenCode genuinely dispatches `/plan` natively, and swallowing it left the
  * user with a cleared composer and nothing happening.

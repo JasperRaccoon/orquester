@@ -805,7 +805,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         clock: Some(clock.clone()),
         id_gen: Some(ids.clone()),
         // Without these three the behaviour is silently off: no seeded session state after a restart, a provider retitle overwriting a manual rename, no
-        //  placeholder, and nothing routing `account.rate-limits.updated` onto the provider snapshot.
+        // placeholder, and nothing routing `account.rate-limits.updated` onto the provider snapshot.
         thread_context: {
             let orchestrator = orchestrator_slot.clone();
             Some(Rc::new(move |thread_id| Ok(orchestrator.get().and_then(|orchestrator| orchestrator.thread_context(thread_id)))))

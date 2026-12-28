@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-chat/proxy-routes.test.ts
 //!
-//!  route coverage. A fake host on a real unix socket stands in for `agent-host.sock`, so the proxy hop (auth header, body
+//! route coverage. A fake host on a real unix socket stands in for `agent-host.sock`, so the proxy hop (auth header, body
 //! passthrough, error envelope passthrough, streaming and client-disconnect cancellation) is exercised end to end without an agent host ever
 //! being started.
 use super::super::busy_switch::{SwitchPart, SwitchState, busy_switch_command_id, busy_switch_command_refusal};

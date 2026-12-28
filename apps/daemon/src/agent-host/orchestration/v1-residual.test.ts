@@ -64,7 +64,7 @@ describe("the production start passes the PROJECT, not just the cwd", () => {
 });
 
 // ---------------------------------------------------------------------------
-//  replay is a read, so it slims
+// replay is a read, so it slims
 // ---------------------------------------------------------------------------
 
 const HUGE = "x".repeat(32_768);

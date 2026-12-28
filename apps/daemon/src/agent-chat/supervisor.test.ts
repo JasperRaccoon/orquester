@@ -902,7 +902,7 @@ test("agent goals: no hold is asked for without a deploy waiting, or on a draine
 
 test("agent goals: a manual restart never asks for a hold, even with a deploy's restart pending", async () => {
   // `POST /api/agent-host/stop` restarts at once; the host's `/stop` writes the
-  //  resume marks that carry a continuing goal across it.
+  // resume marks that carry a continuing goal across it.
   const h = await makeHarness([], { seedToken: "tok", tmux: true });
   h.probeHook = mismatchUntilReplaced(h, ["thread-G"]);
   await h.supervisor.init();

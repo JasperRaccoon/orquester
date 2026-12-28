@@ -1180,7 +1180,7 @@ async fn supervised_a_self_resolving_cli_is_told_once() {
 
 /// `${runtimeMode}: a ${scenario} answered without a card raises no support_permission advisory`
 ///
-///  a request answered without a card is still the CLI asking; the interaction it opens and resolves around that answer (fixtures 09a, 33) is not
+/// a request answered without a card is still the CLI asking; the interaction it opens and resolves around that answer (fixtures 09a, 33) is not
 /// the `support_permission` symptom.
 #[rt::test]
 async fn a_request_answered_without_a_card_raises_no_advisory() {

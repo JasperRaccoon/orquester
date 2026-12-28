@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/reconcile.test.ts
 //!
-//!  reconcile, asserted headlessly ("tested headlessly, not only by restarting a real daemon"). Every restart flavour is driven through a
+//! reconcile, asserted headlessly ("tested headlessly, not only by restarting a real daemon"). Every restart flavour is driven through a
 //! scripted adapter and a temporary in-memory store; the assertions are on the resulting head and on which continuation call the adapter received, and on
 //! what a thread's first load closes of the work a dead process left open (one of those on the real store, for what reaches the disk), when a turn that
 //! process was running ends (its last write, never the restart), and the launch ids a first load gives the agents an older host launched with none. The late

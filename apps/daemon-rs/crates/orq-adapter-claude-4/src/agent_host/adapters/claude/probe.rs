@@ -55,7 +55,7 @@ pub const CLAUDE_REF_IDS: [&str; 1] = ["claude"];
 /// - `wakes_on_background_completion`: a background agent or shell that ends while no turn runs wakes the parent: the CLI streams its reply and
 ///   the adapter opens a synthetic turn for it.
 /// - `goals`: the CLI parses `/goal` itself, so it is forwarded verbatim. Its goal is a Stop hook that re-runs only at a turn end: "continue"
-///   nudges an idle goal on, and "clear"is `/goal clear`. There is no pause, and the CLI never starts a turn on its own.
+///   nudges an idle goal on, and "clear" is `/goal clear`. There is no pause, and the CLI never starts a turn on its own.
 pub const CLAUDE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
     session_model_switch: SessionModelSwitch::InSession,
     promptless_turn_continuation: None,

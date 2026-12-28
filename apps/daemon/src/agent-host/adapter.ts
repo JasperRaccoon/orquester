@@ -151,7 +151,7 @@ export interface SendTurnInput {
   modelSelection?: ModelSelection;
   interactionMode: InteractionMode;
   /**
-   *  recovery. A `continuation: true` turn with no `input` and no
+   * recovery. A `continuation: true` turn with no `input` and no
    * attachments against an adapter that does not declare
    * `promptlessTurnContinuation` is a validation error, not a silently empty
    * turn — the host checks that before calling.
@@ -450,7 +450,7 @@ export interface AgentAdapter {
 
   /**
    * Project a {@link ThreadSnapshot} — the provider's OWN transcript — into the
-   *  event union, so a resumed thread has a timeline.
+   * event union, so a resumed thread has a timeline.
    *
    * A resume replays nothing onto the message stream (verified for Claude:
    * `replayUuids: []`), so without this the thread opens empty even though the

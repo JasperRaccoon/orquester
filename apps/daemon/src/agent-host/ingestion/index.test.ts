@@ -115,7 +115,7 @@ beforeEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-//  message identity and the streaming merge
+// message identity and the streaming merge
 // ---------------------------------------------------------------------------
 
 describe("message identity", () => {
@@ -180,7 +180,7 @@ describe("message identity", () => {
 });
 
 // ---------------------------------------------------------------------------
-//  batching
+// batching
 // ---------------------------------------------------------------------------
 
 describe("batching (250 ms / 8 KB)", () => {
@@ -329,7 +329,7 @@ describe("batching (250 ms / 8 KB)", () => {
 });
 
 // ---------------------------------------------------------------------------
-//  mandatory flush points
+// mandatory flush points
 // ---------------------------------------------------------------------------
 
 describe("mandatory flush points", () => {
@@ -573,7 +573,7 @@ describe("mandatory flush points", () => {
 });
 
 // ---------------------------------------------------------------------------
-//  coalescing
+// coalescing
 // ---------------------------------------------------------------------------
 
 describe("item.updated coalescing (50 ms window)", () => {
@@ -659,7 +659,7 @@ describe("item.updated coalescing (50 ms window)", () => {
 });
 
 // ---------------------------------------------------------------------------
-//  slimming, title, liveness, robustness
+// slimming, title, liveness, robustness
 // ---------------------------------------------------------------------------
 
 describe("the badge fields (reasoningKind / messageKind)", () => {

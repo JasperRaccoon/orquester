@@ -619,7 +619,7 @@ export function runtimeEventToActivities(
       const title =
         description.trim().length > 0 ? { title: truncateDetail(description, 120) } : {};
       // T3 gates this on `typedUsage`, a field it carries beside `usage`; our
-      //  payload has one `usage`, so the same intent reads: always a
+      // payload has one `usage`, so the same intent reads: always a
       // progress row when there is no usage at all, and a progress row beside
       // the usage row whenever the tick also carries real progress content. A
       // usage-only tick produces the usage row alone, which is what stops it

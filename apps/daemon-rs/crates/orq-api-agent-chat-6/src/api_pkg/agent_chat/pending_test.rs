@@ -468,7 +468,7 @@ fn a_seeded_tombstone_closes_only_requests_at_or_before_its_stamp() {
 #[test]
 fn a_seed_with_no_stamps_stays_conservative() {
     // A state built by a constructor that predates the stamp map: without ordering information the tombstone still closes
-    //  and never resurrects a dead card.
+    // and never resurrects a dead card.
     reset_activity_ids();
     let closed = IndexSet::from(["r1".to_owned()]);
     let pending = derive_pending_requests(

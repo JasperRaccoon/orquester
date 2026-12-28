@@ -70,7 +70,7 @@ export const CLAUDE_CAPABILITIES: AdapterCapabilities = {
   wakesOnBackgroundCompletion: true,
   // The CLI parses `/goal` itself, so it is forwarded verbatim. Its goal is a
   // Stop hook that re-runs only at a turn end: "continue" nudges an idle goal
-  // on, and "clear"is `/goal clear`. There is no pause, and the CLI never
+  // on, and "clear" is `/goal clear`. There is no pause, and the CLI never
   // starts a turn on its own.
   goals: { command: "provider", actions: ["continue", "clear"], continuesAcrossTurns: false }
 };

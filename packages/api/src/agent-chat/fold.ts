@@ -1489,7 +1489,7 @@ function reduceMessageSent(
 
 /**
  * The turn's `assistantMessageId` is what "rewind to here"and the
- *  diff card anchor on. First assistant message of the turn wins; a
+ * diff card anchor on. First assistant message of the turn wins; a
  * checkpoint may overwrite it with the provider's own answer.
  */
 function stampAssistantMessage(turns: Turn[], message: MessageStamp): Turn[] {
@@ -1775,7 +1775,7 @@ function checkpointTurns(turns: Turn[], payload: ThreadTurnDiffCompletedPayload)
 }
 
 /**
- *  Truncation, by turn ORDER. `turnCount` is the number of STARTED turns
+ * Truncation, by turn ORDER. `turnCount` is the number of STARTED turns
  * kept (`startedTurns`, `turns.ts`): their ids are the retained set, and every
  * message, activity, turn row and checkpoint follows its `turnId` — never a
  * timestamp. A turn-less prompt follows the turn that names it as its

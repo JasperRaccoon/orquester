@@ -15,7 +15,7 @@
 //!   2. Candidates = the family's managed accounts (+ "system" when `include_system`, or when the allow-list names it). An allow-list
 //!      (`accounts`) filters and, for `fixed`, orders them; it matches an account id, else a label.
 //!   3. Dropped: needs re-auth, cooling down, already tried in this block (`exclude`), over a threshold. Usage is joined BY ACCOUNT ID
-//!      (`agents[family].accounts[]`; "system"is `.system`, or the family's head row when it has no managed accounts), every window
+//!      (`agents[family].accounts[]`; "system" is `.system`, or the family's head row when it has no managed accounts), every window
 //!      through `current_window` (an expired window is the quota refilled, never a reading). `percent ≥ 100` is always burnt. A window
 //!      that is absent is not a threshold breach (Grok has no 5h window). No row, `available: false`, or a reading older than 20 minutes
 //!      is unknown usage.

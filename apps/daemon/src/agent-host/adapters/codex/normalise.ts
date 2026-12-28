@@ -614,7 +614,7 @@ export class CodexNormaliser {
    * Translate one server notification.
    *
    * Returns `[]` for a notification that is deliberately not represented in the
-   *  union — those are listed explicitly in the switch, never reached by a
+   * union — those are listed explicitly in the switch, never reached by a
    * default arm.
    */
   notification<TMethod extends ServerNotificationMethod>(

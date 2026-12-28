@@ -67,7 +67,7 @@ const lastVault = (h: Harness): SecretVaultDetail => {
 };
 
 // ---------------------------------------------------------------------------
-//  table, row by row
+// table, row by row
 // ---------------------------------------------------------------------------
 
 test("cloneFileState: every row of the table", () => {

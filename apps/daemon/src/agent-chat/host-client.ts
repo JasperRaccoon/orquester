@@ -175,7 +175,7 @@ export class AgentHostClient implements HostClient {
         // as soon as it starts reading), and `fail` no-ops once settled — so
         // destroy the request explicitly or the half-written upload stays open
         // until the host's own timeout. Covers both an aborting client and the
-        //  byte cap tripping mid-stream.
+        // byte cap tripping mid-stream.
         init.body.on("error", (error) => {
           req.destroy(error instanceof Error ? error : new Error(String(error)));
           fail(error);

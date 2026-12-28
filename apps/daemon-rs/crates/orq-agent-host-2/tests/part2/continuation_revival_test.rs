@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/continuation-revival.test.ts
 //!
-//! Host updates Phase 1, headlessly: which chats a restart continues and what the next host tells them. A "deploy"is
+//! Host updates Phase 1, headlessly: which chats a restart continues and what the next host tells them. A "deploy" is
 //! `/stop`'s marking pass, then the teardown's rows (every live task stopped), then the host's stop; a "crash" is the host stopped with no teardown at
 //! all. The continue turn is the next host's `sendTurn`.
 use crate::assert_matches_re;

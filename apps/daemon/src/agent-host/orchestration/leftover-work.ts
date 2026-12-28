@@ -343,7 +343,7 @@ function hasData(payload: Record<string, unknown>): boolean {
  * already slimmed (`truncated`), and what that cut means depends on
  * what the data holds. An identity only (Claude's `{command, toolName}`, its
  * input projected to the command) holds nothing more anywhere: it rides
- * unmarked, the command kept, and no "Load full output"or `outputItemId`
+ * unmarked, the command kept, and no "Load full output" or `outputItemId`
  * points at a read that finds nothing more. An OUTPUT cut to its preview
  * (`commandOutputText` finds one: Grok's `rawOutput`, the result on a Claude
  * update whose completion never landed) must not pass for the whole output —

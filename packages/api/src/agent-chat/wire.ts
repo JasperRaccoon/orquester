@@ -274,7 +274,7 @@ export const agentChatRoutes = {
   itemOutput: (sessionId: string, itemId: string): string =>
     `${sessionBase(sessionId)}/items/${encodeURIComponent(itemId)}/output`,
   /**
-   *  Attachment read-back. NOT `/api/fs/download`: that route is confined
+   * Attachment read-back. NOT `/api/fs/download`: that route is confined
    * to `fsRoot`, and a thread's attachments live under the appdir's
    * `daemon/agent/threads/<id>/attachments`. Carries the same `?token=`
    * carve-out a native `<a download>` needs.
@@ -628,7 +628,7 @@ export function agentChatCommandPath(sessionId: string, name: AgentChatCommandNa
 }
 
 // ---------------------------------------------------------------------------
-//  Lifecycle additions
+// Lifecycle additions
 // ---------------------------------------------------------------------------
 
 /**
@@ -688,7 +688,7 @@ export const RESUME_UNAVAILABLE = "RESUME_UNAVAILABLE";
 export const CONVERSATION_ALREADY_OPEN = "CONVERSATION_ALREADY_OPEN";
 
 // ---------------------------------------------------------------------------
-//  Command bodies
+// Command bodies
 // ---------------------------------------------------------------------------
 
 /** Every command body carries the client-minted idempotency key. */
@@ -997,7 +997,7 @@ export interface AgentChatCommandBodies {
 }
 
 // ---------------------------------------------------------------------------
-//  Responses
+// Responses
 // ---------------------------------------------------------------------------
 
 /**
@@ -1136,7 +1136,7 @@ export const COMMANDS_ALLOWED_IN_ERROR_STATE: ReadonlySet<AgentChatCommandName> 
 >(["session/stop", "revert"]);
 
 // ---------------------------------------------------------------------------
-//  Stream frames
+// Stream frames
 // ---------------------------------------------------------------------------
 
 /**
@@ -1650,7 +1650,7 @@ export interface AgentHostRetiringStatus {
 }
 
 // ---------------------------------------------------------------------------
-//  Event bus additions (coarse only)
+// Event bus additions (coarse only)
 // ---------------------------------------------------------------------------
 
 /** `agentChat.turn` — one per turn transition. Nothing higher-rate rides the bus. */
@@ -1827,8 +1827,8 @@ export interface AgentChatGoalSummary {
 }
 
 /**
- * The seven fields `SessionSummary` gains for chat sessions (and
- *  for `goal`). **This list is the contract read, and
+ * The seven fields `SessionSummary` gains for chat sessions
+ * (`goal` included). **This list is the contract read, and
  * no surface may invent a name for one of them.** The first six names are
  * T3's (`orchestration.ts:860-919`, `OrchestrationThreadShell`).
  *

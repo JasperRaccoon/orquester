@@ -64,7 +64,7 @@ export { projectSnapshotActivities, slimActivityEvent } from "./coalesce.ts";
 /**
  * What the host knows about a thread that ingestion cannot derive from the
  * event stream alone. Read lazily on every event, so a head rewritten by the
- *  reconcile is picked up without a restart.
+ * reconcile is picked up without a restart.
  */
 interface IngestionThreadContext {
   /** The head's session state, used as the base after a host restart. */
@@ -213,7 +213,7 @@ interface ThreadState {
   /** messageId → the last reasoning part index seen (Codex splits traces). */
   reasoningPartIndex: Map<string, number>;
   /**
-   *  `messageKind`. Codex's `agentMessage` carries a `phase`
+   * `messageKind`. Codex's `agentMessage` carries a `phase`
    * (`final_answer` vs `commentary`), which the adapter surfaces as the
    * assistant item's `data.phase` (see `assistantPhase`) — but the message
    * itself is built from `content.delta`, which has no phase. So the phase is

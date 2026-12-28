@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/session-tools/denials-unknown.test.ts
 //!
-//!  at the orchestrator: a chat whose MCP denials are unknown (a cold host, and a daemon
+//! at the orchestrator: a chat whose MCP denials are unknown (a cold host, and a daemon
 //! that cannot answer its manifest) never starts its provider session without them. The turn fails with a retryable row on the thread; the next
 //! message, once the daemon answers, starts the session with the denials.
 //!
