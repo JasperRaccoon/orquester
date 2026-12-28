@@ -77,7 +77,6 @@ export const CLAUDE_CAPABILITIES: AdapterCapabilities = {
 
 export interface ClaudeProbeResult {
   email?: string;
-  organization?: string;
   subscriptionType?: string;
   apiProvider?: string;
   slashCommands: SlashCommand[];
@@ -146,8 +145,9 @@ export function parseInitializationCommands(commands: unknown): SlashCommand[] {
 
 /**
  * `/compact` is a host route with no CLI equivalent on this surface,
- * so it is synthesised for every provider that can serve it. It is prepended
- * and deduped, so a CLI that ever advertises its own `/compact` wins.
+ * so it is synthesised for every provider that can serve it. It is appended
+ * and deduped (first wins), so a CLI that ever advertises its own `/compact`
+ * wins.
  */
 export function withSynthesisedCommands(commands: readonly SlashCommand[]): SlashCommand[] {
   return dedupeSlashCommands([
@@ -178,7 +178,6 @@ export async function probeClaudeCapabilities(input: {
   executablePath: string;
   env: Record<string, string>;
   cwd?: string;
-  onStderr?: (data: string) => void;
 }): Promise<ClaudeProbeResult | undefined> {
   const abort = new AbortController();
   let session: Query | undefined;
@@ -192,8 +191,7 @@ export async function probeClaudeCapabilities(input: {
         executablePath: input.executablePath,
         env: input.env,
         ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
-        abortController: abort,
-        ...(input.onStderr !== undefined ? { stderr: input.onStderr } : {})
+        abortController: abort
       })
     });
     session = q;
@@ -207,7 +205,6 @@ export async function probeClaudeCapabilities(input: {
     const account = (init as { account?: unknown }).account as
       | {
           email?: unknown;
-          organization?: unknown;
           subscriptionType?: unknown;
           apiProvider?: unknown;
         }
@@ -232,9 +229,6 @@ export async function probeClaudeCapabilities(input: {
 
     return {
       ...(nonEmpty(account?.email) !== undefined ? { email: nonEmpty(account?.email)! } : {}),
-      ...(nonEmpty(account?.organization) !== undefined
-        ? { organization: nonEmpty(account?.organization)! }
-        : {}),
       ...(nonEmpty(account?.subscriptionType) !== undefined
         ? { subscriptionType: nonEmpty(account?.subscriptionType)! }
         : {}),
@@ -295,33 +289,14 @@ interface BuildSnapshotInput {
   binaryPath: string | null;
   version: string | null;
   probe: ClaudeProbeResult | undefined;
-  cwd?: string;
-  configDir?: string;
-  /** Workspace overlays already collected for other cwds. */
-  workspaceSnapshots?: WorkspaceSnapshot[];
 }
 
 /**
- * **`unknown` is not `unauthenticated`.**
- *
- * T3's Claude driver emits `auth: {status:"unknown"}` on *every* failure and
- * ambiguity path — disabled, version probe failed, timed out, capabilities
- * missing, no credentials found, still pending — and `"authenticated"` only
- * when the initialization result positively yields credentials
- * (`ClaudeProvider.ts:452,478,496,520,552,582-587,617,632`). `unauthenticated`
- * is reserved for drivers that can *prove* it from a credential file or an
- * explicit not-logged-in answer: Codex's `account/read` with
- * `requiresOpenaiAuth` (`CodexProvider.ts:553`) and Grok's `models` output
- * saying it is logged out (`GrokProvider.ts:491`).
- *
- * The Claude SDK's init result is NOT such a proof. `claude` initialises fine
- * under an API-key/Bedrock environment, and under a first-party login whose
- * account block the CLI simply does not return; reading that silence as a
- * verdict is what made the client toast "claude needs signing in again" at a
- * host whose managed accounts were all valid — the bug
- * `agent-chat/provider-auth-overlay.ts` was written to paper over. The overlay
- * stays (it repairs the same claim arriving from an older host), but the probe
- * no longer manufactures the claim in the first place.
+ * **`unknown` is not `unauthenticated`.** The init result cannot prove a
+ * sign-out: the CLI also initialises under an API key or Bedrock, and under
+ * logins whose account block it omits. A false `unauthenticated` raises the
+ * client's sign-in toast; `agent-chat/provider-auth-overlay.ts` repairs that
+ * claim when it comes from an older host.
  */
 function buildClaudeAuth(probe: ClaudeProbeResult | undefined): ProviderAuth {
   if (!probe) {
@@ -383,9 +358,6 @@ export function buildClaudeSnapshot(input: BuildSnapshotInput): {
     models: models.length > 0 ? models : [...FALLBACK_CLAUDE_MODELS],
     slashCommands: withSynthesisedCommands(input.probe?.slashCommands ?? []),
     skills: [],
-    ...(input.workspaceSnapshots !== undefined && input.workspaceSnapshots.length > 0
-      ? { workspaceSnapshots: input.workspaceSnapshots }
-      : {}),
     ...(usage !== undefined ? { usageLimits: usage.limits } : {}),
     capabilities: CLAUDE_CAPABILITIES
   };

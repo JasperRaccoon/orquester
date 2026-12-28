@@ -10,7 +10,7 @@
 //! and never starts an API request; the adapter then reads `initialization_result()` and aborts the child. Usage has its own deadline so a
 //! slow optional call cannot discard the initialisation that already succeeded.
 use super::deps::{ClaudeQueryFactory, ClaudeSpawnFn};
-use claude_sdk::{OnStderr, Prompt, Query, QueryParams};
+use claude_sdk::{Prompt, Query, QueryParams};
 use indexmap::IndexMap;
 use indexmap::map::Entry;
 use orq_adapter_claude_1::agent_host::adapters::claude::skills::{DiscoverClaudeSkillsInput, discover_claude_skills};
@@ -80,7 +80,6 @@ pub const CLAUDE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClaudeProbeResult {
     pub email: Option<String>,
-    pub organization: Option<String>,
     pub subscription_type: Option<String>,
     pub api_provider: Option<String>,
     pub slash_commands: Vec<SlashCommand>,
@@ -154,7 +153,6 @@ pub struct ProbeClaudeCapabilitiesInput {
     pub executable_path: String,
     pub env: Env,
     pub cwd: Option<String>,
-    pub on_stderr: Option<OnStderr>,
 }
 
 /// Open a never-yielding query and read everything the CLI can answer locally. `None` when the probe itself failed. The child is aborted and
@@ -166,7 +164,7 @@ pub async fn probe_claude_capabilities(input: ProbeClaudeCapabilitiesInput) -> O
         env: input.env,
         cwd: input.cwd,
         abort_controller: abort.clone(),
-        stderr: input.on_stderr,
+        stderr: None,
     });
     // A prompt that never yields: this is what stops any prompt reaching the API.
     let session = (input.query)(QueryParams { prompt: Prompt::never(), options });
@@ -208,7 +206,6 @@ async fn read_capabilities(q: &dyn Query, abort: &AbortController) -> Result<Cla
 
     Ok(ClaudeProbeResult {
         email: account("email"),
-        organization: account("organization"),
         subscription_type: account("subscriptionType"),
         api_provider: account("apiProvider"),
         slash_commands: parse_initialization_commands(init.get("commands")),
@@ -255,10 +252,6 @@ pub struct BuildClaudeSnapshotInput {
     pub binary_path: Option<String>,
     pub version: Option<String>,
     pub probe: Option<ClaudeProbeResult>,
-    pub cwd: Option<String>,
-    pub config_dir: Option<String>,
-    /// Workspace overlays already collected for other cwds.
-    pub workspace_snapshots: Option<Vec<WorkspaceSnapshot>>,
 }
 
 /// What [`build_claude_snapshot`] builds.
@@ -272,18 +265,9 @@ fn ref_ids() -> Vec<String> {
     CLAUDE_REF_IDS.map(str::to_owned).to_vec()
 }
 
-/// **`unknown` is not `unauthenticated`.**
-///
-/// T3's Claude driver emits `auth: {status: "unknown"}` on *every* failure and ambiguity path (disabled, version probe failed, timed out,
-/// capabilities missing, no credentials found, still pending) and `"authenticated"` only when the initialization result positively yields
-/// credentials (`ClaudeProvider.ts:452,478,496,520,552,582-587,617,632`). `unauthenticated` is reserved for drivers that can *prove* it from a
-/// credential file or an explicit not-logged-in answer: Codex's `account/read` with `requiresOpenaiAuth` (`CodexProvider.ts:553`) and Grok's
-/// `models` output saying it is logged out (`GrokProvider.ts:491`).
-///
-/// The Claude SDK's init result is NOT such a proof. `claude` initialises fine under an API-key/Bedrock environment, and under a first-party
-/// login whose account block the CLI simply does not return; reading that silence as a verdict is what made the client toast "claude needs
-/// signing in again" at a host whose managed accounts were all valid. `agent-chat/provider-auth-overlay.ts` repairs the same claim arriving
-/// from an older host; the probe does not manufacture it.
+/// **`unknown` is not `unauthenticated`.** The init result cannot prove a sign-out: the CLI also initialises under an API key or Bedrock, and
+/// under logins whose account block it omits. A false `unauthenticated` raises the client's sign-in toast;
+/// `agent-chat/provider-auth-overlay.ts` repairs that claim when it comes from an older host.
 fn build_claude_auth(probe: Option<&ClaudeProbeResult>) -> ProviderAuth {
     let Some(probe) = probe else {
         return ProviderAuth::new(ProviderAuthStatus::Unknown);
@@ -303,7 +287,7 @@ fn build_claude_auth(probe: Option<&ClaudeProbeResult>) -> ProviderAuth {
 
 /// Assemble the snapshot from one probe. `Err`: a usage response on which `usage_response_to_limits` throws.
 pub fn build_claude_snapshot(input: BuildClaudeSnapshotInput) -> Result<BuiltClaudeSnapshot> {
-    let BuildClaudeSnapshotInput { checked_at, binary_path, version, probe, workspace_snapshots, .. } = input;
+    let BuildClaudeSnapshotInput { checked_at, binary_path, version, probe } = input;
     let installed = binary_path.is_some();
     let version_ok = meets_minimum_claude_version(version.as_deref());
     let usage = match probe.as_ref().and_then(|probe| probe.usage.as_ref()) {
@@ -344,7 +328,7 @@ pub fn build_claude_snapshot(input: BuildClaudeSnapshotInput) -> Result<BuiltCla
         models,
         slash_commands: with_synthesised_commands(probe.as_ref().map_or(&[], |probe| &probe.slash_commands)),
         skills: vec![],
-        workspace_snapshots: workspace_snapshots.filter(|snapshots| !snapshots.is_empty()),
+        workspace_snapshots: None,
         usage_limits,
         capabilities: CLAUDE_CAPABILITIES,
         origin: rt::Origin::new(),
@@ -419,12 +403,11 @@ fn keep_non_empty<T: Clone>(next: Vec<T>, previous: &[T]) -> Vec<T> {
 }
 
 /// `existing` with `next` last in place of its cwd's row, the oldest past [`MAX_WORKSPACE_SNAPSHOTS`] evicted. A probe that comes back empty
-/// never blanks a non-empty cached list, `slash_commands` and `skills` each on their own.
+/// never blanks a non-empty cached list, `slash_commands` and `skills` each on their own, so a transient failure on one
+/// cannot discard the other.
 pub fn merge_workspace_snapshot(existing: &[WorkspaceSnapshot], next: WorkspaceSnapshot) -> Vec<WorkspaceSnapshot> {
     let merged = match existing.iter().find(|entry| entry.cwd == next.cwd) {
         None => next,
-        // A probe that comes back empty never blanks a non-empty cached list, and the rule is applied **per array**, independently for
-        // `slash_commands` and `skills`, so a transient failure on one cannot discard the other.
         Some(previous) => WorkspaceSnapshot {
             slash_commands: keep_non_empty(next.slash_commands, &previous.slash_commands),
             skills: keep_non_empty(next.skills, &previous.skills),
