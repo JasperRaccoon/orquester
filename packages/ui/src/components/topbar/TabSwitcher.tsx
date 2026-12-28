@@ -4,6 +4,7 @@ import { Badge, BottomSheet, ConfirmDialog, DropdownItem, IconButton } from "../
 import { SessionStatusDot } from "../ui/session-status-dot";
 import { LimitedMarker } from "../ui/limited-marker";
 import { cn } from "../../lib/cn";
+import { noticeOnFailure } from "../../lib/launch-notice";
 import { WorkflowChip } from "../workflows/WorkflowChip";
 import { tabSession, useActiveTabId, useAppStore, useProjectTabs } from "../../store/app";
 import type { ProjectTab } from "../../store/app";
@@ -204,7 +205,7 @@ export const TabSwitcher: React.FC = () => {
         danger
         onCancel={() => setConfirmDelete(null)}
         onConfirm={() => {
-          if (confirmDelete) void deleteTodo(confirmDelete.todoId);
+          if (confirmDelete) void noticeOnFailure(deleteTodo(confirmDelete.todoId), `Could not delete ${confirmDelete.name}`);
           setConfirmDelete(null);
         }}
       />

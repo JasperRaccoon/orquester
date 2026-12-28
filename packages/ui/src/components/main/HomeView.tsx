@@ -6,6 +6,7 @@ import { getRegistryIcon } from "../../icons";
 import { useApi } from "../../context/orquester-context";
 import { useIsDesktop, useMediaQuery } from "../../hooks";
 import { cn } from "../../lib/cn";
+import { noticeOnFailure } from "../../lib/launch-notice";
 import { ensureProjectIndex, refreshProjectIndex, useProjectIndex } from "../../lib/project-index";
 import { hasUnseenCompletion } from "../../lib/thread-visits";
 import { useGateAttention } from "../../lib/workflows/gate-hooks";
@@ -379,7 +380,7 @@ const WorkspaceTodos: React.FC<{ workspace: string }> = ({ workspace }) => {
     <Section
       title={`To-do lists in ${workspace}`}
       action={
-        <Button variant="ghost" size="sm" className="-mr-2.5 coarse:-mr-3.5 text-neutral-400" onClick={() => void createTodo("workspace", workspace)}>
+        <Button variant="ghost" size="sm" className="-mr-2.5 coarse:-mr-3.5 text-neutral-400" onClick={() => void noticeOnFailure(createTodo("workspace", workspace), "Could not create the to-do list")}>
           <Plus size={13} aria-hidden />
           New list
         </Button>

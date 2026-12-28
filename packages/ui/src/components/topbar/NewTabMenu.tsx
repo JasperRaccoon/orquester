@@ -21,7 +21,7 @@ import { getRegistryIcon } from "../../icons";
 import { useMediaQuery, useRegistry } from "../../hooks";
 import { useAppStore, useCurrentContext, type TabContext } from "../../store/app";
 import { cn } from "../../lib/cn";
-import { launchWithNotice } from "../../lib/launch-notice";
+import { launchWithNotice, noticeOnFailure } from "../../lib/launch-notice";
 import { canOpenChat } from "../../lib/session-kind";
 import { copyText } from "../../lib/clipboard";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
@@ -212,7 +212,7 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
           }
         ]
       : []),
-    { id: "todo", label: "New to-do list", keywords: "tasks", icon: <ListTodo size={15} />, run: () => void createTodo("project", ctx.key, "to-dos") },
+    { id: "todo", label: "New to-do list", keywords: "tasks", icon: <ListTodo size={15} />, run: () => void noticeOnFailure(createTodo("project", ctx.key, "to-dos"), "Could not create the to-do list") },
     ...(whiteboardsOn
       ? [{ id: "whiteboard", label: "New whiteboard", keywords: "excalidraw drawing", icon: <PenTool size={15} />, run: () => void createWhiteboard() }]
       : [])
@@ -417,7 +417,7 @@ const WorkspaceMenu: React.FC<{ contextKey: string }> = ({ contextKey }) => {
   const openTodo = useAppStore((s) => s.openTodo);
   return (
     <>
-      <DropdownItem icon={<Plus size={14} />} onClick={() => void createTodo("workspace", contextKey)}>
+      <DropdownItem icon={<Plus size={14} />} onClick={() => void noticeOnFailure(createTodo("workspace", contextKey), "Could not create the to-do list")}>
         New to-do list
       </DropdownItem>
       {todos

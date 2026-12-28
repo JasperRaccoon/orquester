@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { ChevronDown, MessageCircleQuestion, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../../lib/cn";
+import { noticeOnFailure } from "../../lib/launch-notice";
 import { shortAccountLabel } from "../../lib/account-label";
 import { AdaptiveMenu, Badge, ConfirmDialog, DropdownItem, Glide } from "../ui";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
@@ -537,7 +538,7 @@ export const TabStrip: React.FC = () => {
         danger
         onCancel={() => setConfirmDelete(null)}
         onConfirm={() => {
-          if (confirmDelete) void deleteTodo(confirmDelete.todoId);
+          if (confirmDelete) void noticeOnFailure(deleteTodo(confirmDelete.todoId), `Could not delete ${confirmDelete.name}`);
           setConfirmDelete(null);
         }}
       />

@@ -8,6 +8,7 @@ import {
   DropdownLabel,
   PasswordVerify
 } from "../ui";
+import { noticeOnFailure } from "../../lib/launch-notice";
 import { useAppStore } from "../../store/app";
 import { Count, ROW_ICON } from "./parts";
 // boxes:
@@ -113,7 +114,7 @@ const ArchivedList: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
             name: p.name,
             // boxes: an archived box project's VM keeps running.
             note: p.box ? <ArchivedBoxNote projectPath={p.path} listed={p.box} /> : null,
-            unarchive: () => void setProjectArchived(p, false)
+            unarchive: () => void noticeOnFailure(setProjectArchived(p, false), `Could not unarchive ${p.name}`)
           }))
       : workspaces
           .filter((w) => w.isArchived)
@@ -121,7 +122,7 @@ const ArchivedList: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
             key: w.path,
             name: w.name,
             note: null,
-            unarchive: () => void setWorkspaceArchived(w.name, false)
+            unarchive: () => void noticeOnFailure(setWorkspaceArchived(w.name, false), `Could not unarchive ${w.name}`)
           }));
 
   return (
