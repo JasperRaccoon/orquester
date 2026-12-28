@@ -116,7 +116,7 @@ pub async fn run_gdu_scan(run: ScannerRun) -> Result<ParsedScan> {
         .await?;
         // Small chunks: parsing runs on the daemon's event loop, a few milliseconds per chunk.
         let export = create_read_stream(&out_file, ReadStreamOptions { high_water_mark: Some(256 * 1024), ..ReadStreamOptions::default() });
-        let options = PruneOptions { min_keep_bytes: run.min_keep_bytes, max_unreadable_kept: None, signal: Some(run.signal.clone()) };
+        let options = PruneOptions { min_keep_bytes: run.min_keep_bytes, signal: Some(run.signal.clone()) };
         parse_gdu_export((*export).clone(), options).await
     }
     .await;

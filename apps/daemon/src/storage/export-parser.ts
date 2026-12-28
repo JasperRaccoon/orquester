@@ -33,14 +33,15 @@ export interface PruneOptions {
    * their directory's `smaller` aggregate instead of being kept.
    */
   minKeepBytes: number;
-  /**
-   * Small unreadable directories are kept anyway (so the map can flag them), up
-   * to this many per scan. Default 2000.
-   */
-  maxUnreadableKept?: number;
   /** Stop with this signal's reason between chunks. */
   signal?: AbortSignal;
 }
+
+/**
+ * Small unreadable directories, and the small directories that lead to them, are
+ * kept anyway (so the map can flag them), up to this many unreadable ones per scan.
+ */
+const MAX_UNREADABLE_KEPT = 2000;
 
 // ---------------------------------------------------------------------------
 // Tokenizer
@@ -412,14 +413,11 @@ class GduExportBuilder implements JsonHandler {
   private entryReadError = false;
   private readonly linkedInodes = new Set<number>();
   private unreadableKept = 0;
-  private readonly maxUnreadableKept: number;
   root: ScanNode | null = null;
   scannerVersion: string | null = null;
   unreadableDirs = 0;
 
-  constructor(private readonly options: PruneOptions) {
-    this.maxUnreadableKept = options.maxUnreadableKept ?? 2000;
-  }
+  constructor(private readonly options: PruneOptions) {}
 
   private bad(what: string): never {
     throw new Error(`Unexpected scan export structure: ${what}.`);
@@ -598,9 +596,11 @@ class GduExportBuilder implements JsonHandler {
     parent.size += size;
     parent.apparent += apparent;
     parent.items += dir.items;
-    const keepUnreadable = dir.unreadable && this.unreadableKept < this.maxUnreadableKept;
-    if (size >= this.options.minKeepBytes || keepUnreadable) {
-      if (size < this.options.minKeepBytes) this.unreadableKept++;
+    const small = size < this.options.minKeepBytes;
+    const keepUnreadable = small && dir.unreadable && this.unreadableKept < MAX_UNREADABLE_KEPT;
+    // A small directory only holds kept entries when they lead to an unreadable one.
+    if (!small || keepUnreadable || dir.kept.length > 0) {
+      if (keepUnreadable) this.unreadableKept++;
       parent.kept.push(node());
     } else {
       parent.smallerSize += size;
