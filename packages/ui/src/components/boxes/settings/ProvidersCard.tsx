@@ -164,7 +164,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
   const [values, setValues] = useState<CredentialValues>({});
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState<"save" | "remove" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; message: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const problems = credentialProblems(provider.credentialFields, values);
   const configured = providerConfigured(provider);
@@ -181,7 +181,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
       setValues({});
       onDone();
     } catch (err) {
-      setError(boxesErrorText(err, "The provider refused these credentials."));
+      setError({ title: "Not saved", message: boxesErrorText(err, "The provider refused these credentials.") });
     } finally {
       setBusy(null);
     }
@@ -196,7 +196,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
       setValues({});
       onDone();
     } catch (err) {
-      setError(boxesErrorText(err, "Could not remove the credentials."));
+      setError({ title: "Not removed", message: boxesErrorText(err, "Could not remove the credentials.") });
     } finally {
       setBusy(null);
     }
@@ -261,8 +261,8 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
         })}
 
         {error && (
-          <Notice tone="danger" title="Not saved">
-            {error}
+          <Notice tone="danger" title={error.title}>
+            {error.message}
           </Notice>
         )}
 

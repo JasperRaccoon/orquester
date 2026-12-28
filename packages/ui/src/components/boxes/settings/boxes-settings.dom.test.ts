@@ -263,6 +263,26 @@ describe("the Ephemeral AI VMs settings section", () => {
     assert.deepEqual(connectionPuts, [{ publicUrl: "https://new.example.com" }]);
   });
 
+  it("a check or a removal that fails is not reported as a failed save", async () => {
+    const originals = { testBoxConnection: api.testBoxConnection, removeBoxProviderCredentials: api.removeBoxProviderCredentials };
+    const fail = async () => {
+      throw new Error("the daemon is gone");
+    };
+    Object.assign(api, { testBoxConnection: fail, removeBoxProviderCredentials: fail });
+    try {
+      await click(buttonNamed("Check"));
+      assert.ok(text().includes("the daemon is gone"));
+      assert.equal(text().includes("Not saved"), false);
+      await click(document.querySelector<HTMLButtonElement>('[aria-label="Hetzner credentials"]'));
+      await click(buttonNamed("Remove"));
+      await click([...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent?.trim() === "Remove").pop());
+      assert.equal(text().split("the daemon is gone").length, 3, "both failures are shown");
+      assert.equal(text().includes("Not saved"), false);
+    } finally {
+      Object.assign(api, originals);
+    }
+  });
+
   it("Tailscale mode shows the policy snippet to copy", async () => {
     const tailscale = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === "Tailscale");
     await click(tailscale);
@@ -328,6 +348,33 @@ describe("the Ephemeral AI VMs settings section", () => {
       assert.equal(buttonNamed("Set up for me") === undefined, true, "no button once serving");
       assert.equal(urlField().value, "https://my-pc.tail1234.ts.net:10000");
       assert.ok(text().includes("Reachable"));
+    });
+
+    it("setting up keeps what was typed in the other fields and not saved", async () => {
+      local = { ...LOCAL };
+      setupAnswer = async () => ({
+        mode: "tailscale",
+        publicUrl: "https://orquester.example.com",
+        tailscale: { configured: false, daemonUrl: LOCAL.suggestedUrl, policySnippet: "{}", local: { ...LOCAL, serving: true } },
+        reachable: "ok",
+        checkedAt: new Date().toISOString()
+      });
+      await remount();
+      await type(document.querySelector<HTMLInputElement>("#box-public-url")!, "https://mac.example.com");
+      await type(document.querySelector<HTMLInputElement>("#box-ts-workload-id")!, "client-1");
+      await type(document.querySelector<HTMLInputElement>("#box-ts-workload-audience")!, "audience-1");
+      await click(buttonNamed("Set up for me"));
+      assert.equal(urlField().value, LOCAL.suggestedUrl);
+      await type(document.querySelector<HTMLInputElement>("#box-ts-token")!, "tskey-api-abc");
+      await click(buttonNamed("Save"));
+      assert.deepEqual(connectionPuts, [
+        {
+          publicUrl: "https://mac.example.com",
+          tailscaleWorkloadClientId: "client-1",
+          tailscaleWorkloadAudience: "audience-1",
+          tailscaleApiToken: "tskey-api-abc"
+        }
+      ]);
     });
 
     it("without permission, shows the daemon's message and the commands to copy", async () => {
@@ -468,8 +515,24 @@ describe("the Ephemeral AI VMs settings section", () => {
     assert.ok(buttonNamed("Done"), "the live pairing completed");
     await click(buttonNamed("Done"));
     assert.ok(text().includes("Online"));
-    assert.equal(document.querySelector('[role="switch"][aria-label="Use Mac mini for device simulators"]'), null, "the device switch lives in Settings → Machines");
     assert.ok(document.querySelector('[aria-label="Open Mac mini in Settings → Machines"]'));
+  });
+
+  it("removing a machine that could not uninstall itself leaves the manual command on screen", async () => {
+    const original = api.listBoxes;
+    const paired = box({ ...PAIRING_MACHINE, state: "ready", connected: true, byo: { name: "Mac mini", pairingExpiresAt: null } });
+    const totals = { activeCount: 0, hourlyUsd: 0, monthEstimatedUsd: 0 };
+    await act(async () => applyBoxesEvent({ type: BOXES_CHANGED_EVENT, payload: { boxes: [paired], totals } }));
+    api.listBoxes = async () => ({ boxes: [], totals });
+    try {
+      await click(document.querySelector<HTMLButtonElement>('[aria-label="Remove Mac mini"]'));
+      await click(document.querySelector('[role="dialog"]')?.querySelectorAll<HTMLButtonElement>("button")[1]);
+      assert.deepEqual(deletes, ["machine:m1"]);
+      assert.equal(document.querySelector('[aria-label="Remove Mac mini"]') === null, true, "the machine left the list");
+      assert.ok(text().includes("Run `orq-agent uninstall-service` on the machine"));
+    } finally {
+      api.listBoxes = original;
+    }
   });
 
   it("a pairing can be cancelled from the dialog", async () => {

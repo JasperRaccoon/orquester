@@ -55,6 +55,8 @@ export const MachinesSettings: React.FC = () => {
 
   const self = machines?.find((machine) => machine.self) ?? null;
   const others = machines?.filter((machine) => !machine.self) ?? [];
+  /** A removed machine that kept its service. Held here: off the tailnet, its row leaves the list. */
+  const [leftService, setLeftService] = useState<string | null>(null);
 
   return (
     <SettingsPage
@@ -78,6 +80,11 @@ export const MachinesSettings: React.FC = () => {
           You can still choose who may use each machine.
         </Notice>
       )}
+      {leftService && (
+        <Notice tone="warn" title={`Removed ${leftService}, but its service is still installed`}>
+          Run `orq-agent uninstall-service` on the machine to remove its service.
+        </Notice>
+      )}
       <SettingsSection
         title="Your tailnet"
         description="Hidden is not a security boundary: a chat you ask can still reach a machine over ssh. To isolate one, use Tailscale's access rules."
@@ -95,7 +102,7 @@ export const MachinesSettings: React.FC = () => {
         ) : (
           <ul aria-label="Machines" className="divide-y divide-neutral-800/80">
             {others.map((machine) => (
-              <MachineRow key={machine.id} machine={machine} pairingOn={pairingOn} />
+              <MachineRow key={machine.id} machine={machine} pairingOn={pairingOn} onServiceLeft={() => setLeftService(machine.name)} />
             ))}
           </ul>
         )}
@@ -116,7 +123,7 @@ const ProblemNotice: React.FC<{ problem: MachineProblem; tone?: "warn" | "danger
 );
 
 /** One machine: who may use it on the row; what for, how to reach it and unpairing under it. */
-const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = ({ machine, pairingOn }) => {
+const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean; onServiceLeft: () => void }> = ({ machine, pairingOn, onServiceLeft }) => {
   const api = useAppStore((s) => s.api);
   const { machines } = useMachinesState();
   const wakeVia = wakeSenderName(machine.wake.via, machines);
@@ -344,7 +351,7 @@ const MachineRow: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = ({
             "remove",
             async () => {
               const result = await removeMachine(api!, machine.id);
-              if (!result.uninstalled) setNotice("Removed. Run `orq-agent uninstall-service` on the machine to remove its service.");
+              if (!result.uninstalled) onServiceLeft();
               for (const problem of result.problems) setError(`${problem.message}${problem.fix ? ` ${problem.fix}` : ""}`);
             },
             "Could not remove the machine."

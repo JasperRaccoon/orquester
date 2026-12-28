@@ -39,6 +39,28 @@ export function connectionDraft(settings: BoxConnectionSettings | null): Connect
   };
 }
 
+/**
+ * The draft after "Set up for me" saved the mode and the tailnet address: those
+ * come from the daemon, and what the user typed in another field and has not
+ * saved (`before`: the settings it was typed over) stays.
+ */
+export function draftAfterSetup(
+  draft: ConnectionDraft,
+  before: BoxConnectionSettings,
+  next: BoxConnectionSettings
+): { draft: ConnectionDraft; unsaved: boolean } {
+  const stored = connectionDraft(before);
+  const saved = connectionDraft(next);
+  const typed: Partial<ConnectionDraft> = {};
+  for (const field of ["publicUrl", "apiToken", "oauthClientId", "oauthClientSecret", "workloadClientId", "workloadAudience"] as const) {
+    if (draft[field].trim() !== stored[field]) typed[field] = draft[field];
+  }
+  return {
+    draft: { ...saved, daemonUrl: saved.daemonUrl || draft.daemonUrl, credentialKind: draft.credentialKind, ...typed },
+    unsaved: Object.keys(typed).length > 0
+  };
+}
+
 /** Why `value` is not an HTTPS origin boxes can dial, or null. */
 export function httpsUrlProblem(value: string, what: string): string | null {
   const text = value.trim();
