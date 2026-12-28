@@ -434,6 +434,21 @@ let heldReadAnswer = null;
 let pendingPermissionId = null;
 let permissionAnswer = null;
 
+/**
+ * Answer a prompt with a failure, when the test asks for one: the JSON-RPC
+ * error `GROK_MOCK_PROMPT_ERROR_MESSAGE`, or a result that stops with
+ * `GROK_MOCK_STOP_REASON` and no `prompt_complete` before it.
+ */
+function answeredFailure(id, promptId) {
+  const { GROK_MOCK_PROMPT_ERROR_MESSAGE: message, GROK_MOCK_STOP_REASON: stopReason } = process.env;
+  if (message !== undefined) {
+    send({ jsonrpc: "2.0", id, error: { code: -32603, message } });
+  } else if (stopReason !== undefined) {
+    result(id, { stopReason, _meta: { sessionId, promptId } });
+  }
+  return message !== undefined || stopReason !== undefined;
+}
+
 async function runPrompt(id, params) {
   promptSeq += 1;
   const promptId = `prompt-${promptSeq}`;
@@ -683,6 +698,10 @@ async function runPrompt(id, params) {
       // Answers only once the client cancels — exactly what
       // `05-cancel-with-pending-permission.ndjson` records.
       await waitFor(() => cancelled);
+      if (answeredFailure(id, promptId)) {
+        firstPromptAnswered = true;
+        return;
+      }
       if (scenario === "steer-tail") {
         // ACP lets a cancelled prompt flush what it already produced before it
         // answers `cancelled`; the chunk still carries ITS OWN promptId.
@@ -850,6 +869,9 @@ async function runPrompt(id, params) {
     ]);
     if (scenario !== "wake-held") {
       await waitFor(() => cancelled);
+    }
+    if (answeredFailure(id, promptId)) {
+      return;
     }
     notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
     result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
@@ -1137,6 +1159,10 @@ async function runPrompt(id, params) {
     // Answers only after a cancel arrives; otherwise it runs forever, which
     // is what the liveness watchdog is for.
     await waitFor(() => cancelled);
+    if (answeredFailure(id, promptId)) {
+      send(readMarkerFrame());
+      return;
+    }
     result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
     return;
   }

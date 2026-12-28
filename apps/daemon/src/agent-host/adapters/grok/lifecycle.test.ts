@@ -2156,6 +2156,57 @@ for (const [message, reason] of [
   });
 }
 
+for (const [failure, env] of [
+  ["an error", { GROK_MOCK_PROMPT_ERROR_MESSAGE: "Prompt failed" }],
+  ["a usage limit", { GROK_MOCK_STOP_REASON: "rate_limit" }]
+] as const) {
+  test(`a prompt a steer superseded that answers with ${failure} does not fail the steered turn`, async () => {
+    const r = await rig({ scenario: "steer-tail", env });
+    await start(r);
+    const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "count", attachments: [], interactionMode: "default" });
+    await r.waitFor((event) => event.type === "content.delta", "the first prompt's reply");
+    await r.adapter.sendTurn({ threadId: "t1", input: "no, say DONE", attachments: [], interactionMode: "default" });
+    const completed = await r.waitFor((event) => event.type === "turn.completed", "the steered turn's end");
+    await r.drain();
+    assert.equal(completed.turnId, turnId);
+    assert.equal((completed.payload as { state: string }).state, "completed");
+    assert.deepEqual(runtimeErrors(r.events), []);
+  });
+}
+
+test("a failed prompt's error goes out before the turn of the CLI's own waiting prompt opens", async () => {
+  const r = await rig({
+    scenario: "wake-held",
+    env: { GROK_MOCK_WAKE_CHUNKS: "2", GROK_MOCK_PROMPT_ERROR_MESSAGE: "Prompt failed" }
+  });
+  await start(r);
+  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  await r.waitFor((event) => event.type === "turn.completed" && event.turnId !== turnId, "the wake's end");
+  await r.drain();
+  const marks = r.events
+    .filter((event) => ["turn.started", "turn.completed", "runtime.error"].includes(event.type))
+    .map((event) => `${event.type}:${event.turnId === undefined ? "none" : event.turnId === turnId ? "ours" : "other"}`);
+  assert.deepEqual(marks, [
+    "turn.started:ours",
+    "turn.completed:ours",
+    "runtime.error:none",
+    "turn.started:other",
+    "turn.completed:other"
+  ]);
+});
+
+test("a prompt that fails after its Stop reports nothing: the turn is already interrupted", async () => {
+  const r = await rig({ scenario: "slow", env: { GROK_MOCK_PROMPT_ERROR_MESSAGE: "Prompt failed" } });
+  await start(r);
+  const { turnId } = await r.adapter.sendTurn({ threadId: "t1", input: "go", attachments: [], interactionMode: "default" });
+  await r.adapter.interruptTurn("t1", turnId);
+  await r.waitFor(READ_MARKER, "the prompt's error read");
+  await r.drain();
+  const completed = r.events.find((event) => event.type === "turn.completed");
+  assert.equal((completed?.payload as { state: string }).state, "interrupted");
+  assert.deepEqual(runtimeErrors(r.events), []);
+});
+
 // ---------------------------------------------------------------------------
 // Session tools
 // ---------------------------------------------------------------------------

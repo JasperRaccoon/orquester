@@ -1328,7 +1328,9 @@ export class GrokSession {
           // so it wins over the `turn_completed` notification that races it.
           const fromResult = parsePromptResultUsage(response._meta);
           // `prompt_complete` normally says it first; a prompt without one still reports it.
-          this.reportStopFailure(response.stopReason);
+          if (this.turnOf(turnId, epoch) !== null) {
+            this.reportStopFailure(response.stopReason);
+          }
           this.settleTurn(turnId, epoch, {
             stopReason: response.stopReason ?? null,
             // No `prompt_complete` arrived (a locally handled slash command
@@ -1354,26 +1356,10 @@ export class GrokSession {
           }
           if (this.stopped) {
             // A host-initiated stop kills the child, which rejects the parked
-            // prompt. `stop()` has already settled the turn and nulled
-            // `activeTurn`, so without this guard a clean user Stop emits a
-            // spurious `runtime.error` AFTER `session.exited` — breaking
-            // "everything is settled before session.exited".
+            // prompt; `stop()` settles its turn itself, as cancelled.
             return;
           }
-          this.settleTurn(
-            turnId,
-            epoch,
-            { stopReason: null },
-            error instanceof Error ? error.message : String(error)
-          );
-          const reason = acpFailureReason(error);
-          this.emitEvent(
-            this.normalizer.event("runtime.error", {
-              message: error instanceof Error ? error.message : String(error),
-              class: classifyAcpError(error),
-              ...(reason !== undefined ? { reason } : {})
-            })
-          );
+          this.settleTurn(turnId, epoch, { stopReason: null }, error);
         });
       })
     );
@@ -1675,20 +1661,23 @@ export class GrokSession {
     );
   }
 
-  private settleTurn(
-    turnId: string,
-    epoch: number,
-    outcome: GrokTurnOutcome,
-    errorMessage?: string
-  ): void {
+  /**
+   * The open turn, when this prompt may settle it. `null` for a prompt whose
+   * turn is over, or that a steer superseded: its answer is nobody's.
+   */
+  private turnOf(turnId: string, epoch: number): ActiveTurn | null {
     const turn = this.activeTurn;
-    if (turn === null || turn.turnId !== turnId || turn.settled) {
+    return turn !== null && !turn.settled && turn.turnId === turnId && turn.epoch === epoch ? turn : null;
+  }
+
+  /** Settle a prompt's turn, if it is still that prompt's. `error`: what the prompt failed with. */
+  private settleTurn(turnId: string, epoch: number, outcome: GrokTurnOutcome, error?: unknown): void {
+    const turn = this.turnOf(turnId, epoch);
+    if (turn === null) {
       return;
     }
-    if (turn.epoch !== epoch) {
-      // A superseded steer's prompt settling late must not end the live turn.
-      return;
-    }
+    const errorMessage =
+      error === undefined ? undefined : error instanceof Error ? error.message : String(error);
     turn.settled = true;
     this.recordTurn(turn, outcome, errorMessage);
 
@@ -1727,6 +1716,17 @@ export class GrokSession {
       this.status = "ready";
       this.touch();
       this.emitEvent(this.normalizer.event("session.state.changed", { state: "ready" }));
+      if (errorMessage !== undefined) {
+        // Before a waiting wake's turn opens below: a runtime error fails the open turn.
+        const reason = acpFailureReason(error);
+        this.emitEvent(
+          this.normalizer.event("runtime.error", {
+            message: errorMessage,
+            class: classifyAcpError(error),
+            ...(reason !== undefined ? { reason } : {})
+          })
+        );
+      }
       // The CLI moved on to a prompt of its own while this turn was settling.
       this.wakes.turnSettled();
     }

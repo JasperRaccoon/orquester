@@ -1212,7 +1212,7 @@ async fn send_turn_refuses_always_approve() {
     r.dispose().await;
 }
 
-// What the CLI leaves behind (AGENTS.md, "What a Grok CLI starts outlives it"; Grok fixtures README observations 48 and 55)
+// What the CLI leaves behind (Grok fixtures README observations 48 and 55)
 //
 // The real CLI starts its MCP servers and background shells in sessions of their own, so a stop's group signal reaches the CLI alone and they outlive it,
 // reparented to init. The mock's `leftover` scenarios do the same: a helper (`sleep 301`, an MCP server's stand-in) before `session/new` answers, and
@@ -1766,6 +1766,58 @@ async fn a_failed_prompts_message_names_its_reason() {
         let error = failure_of("prompt-error", vec![("GROK_MOCK_PROMPT_ERROR_MESSAGE", message.to_owned())], "runtime.error").await;
         assert_eq!(error.get("reason").map(text), reason, "{message}");
     }
+}
+
+/// a prompt a steer superseded that answers with ${failure} does not fail the steered turn
+#[rt::test]
+async fn a_superseded_prompts_failure_does_not_fail_the_steered_turn() {
+    for failure in [("GROK_MOCK_PROMPT_ERROR_MESSAGE", "Prompt failed"), ("GROK_MOCK_STOP_REASON", "rate_limit")] {
+        let r = rig_with(RigOptions { scenario: "steer-tail", env: vec![(failure.0, failure.1.to_owned())], ..Default::default() }).await;
+        r.start().await;
+        let turn_id = r.turn("count").await;
+        r.events.first("content.delta").await;
+        r.turn("no, say DONE").await;
+        let completed = r.turn_end().await;
+        let events = r.drained().await;
+        assert_eq!(completed["turnId"], turn_id);
+        assert_eq!(completed["payload"]["state"], "completed");
+        assert!(!has(&events, "runtime.error"), "{failure:?}");
+        r.dispose().await;
+    }
+}
+
+/// a failed prompt's error goes out before the turn of the CLI's own waiting prompt opens
+#[rt::test]
+async fn a_failed_prompts_error_goes_out_before_the_waiting_wakes_turn_opens() {
+    let env = vec![("GROK_MOCK_WAKE_CHUNKS", "2".to_owned()), ("GROK_MOCK_PROMPT_ERROR_MESSAGE", "Prompt failed".to_owned())];
+    let r = rig_with(RigOptions { scenario: "wake-held", env, ..Default::default() }).await;
+    r.start().await;
+    let turn_id = r.turn("go").await;
+    r.end_of_other(&turn_id).await;
+    let events = r.drained().await;
+    assert_eq!(turn_marks(&events, &turn_id), OURS_THEN_ANOTHER);
+    let errors = of(&events, "runtime.error");
+    assert_eq!(errors.len(), 1);
+    assert!(absent(&errors[0], "turnId"), "no turn is open any more");
+    let wake = events.iter().position(|event| is("turn.started")(event) && event["turnId"] != turn_id).expect("the wake's turn");
+    assert!(position(&events, "turn.completed").expect("our end") < index_of(&events, &errors[0]));
+    assert!(index_of(&events, &errors[0]) < wake);
+    r.dispose().await;
+}
+
+/// a prompt that fails after its Stop reports nothing: the turn is already interrupted
+#[rt::test]
+async fn a_prompt_that_fails_after_its_stop_reports_nothing() {
+    let env = vec![("GROK_MOCK_PROMPT_ERROR_MESSAGE", "Prompt failed".to_owned())];
+    let r = rig_with(RigOptions { scenario: "slow", env, ..Default::default() }).await;
+    r.start().await;
+    r.turn("go").await;
+    r.interrupt().await;
+    r.events.wait_for(read_marker, "the prompt's error read").await;
+    let events = r.drained().await;
+    assert_eq!(of(&events, "turn.completed")[0]["payload"]["state"], "interrupted");
+    assert!(!has(&events, "runtime.error"));
+    r.dispose().await;
 }
 
 // Session tools

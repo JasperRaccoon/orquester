@@ -1617,7 +1617,9 @@ impl GrokSession {
         let from_result = parse_prompt_result_usage(response.get("_meta"));
         let stop_reason = response.get("stopReason").and_then(Value::as_str);
         // `prompt_complete` normally says it first; a prompt without one still reports it.
-        self.report_stop_failure(stop_reason);
+        if self.turn_of(turn_id, epoch).is_some() {
+            self.report_stop_failure(stop_reason);
+        }
         // No `prompt_complete` arrived (a locally handled slash command produces none, README 18), so the hook the CLI fires on a decline is the
         // only discriminant left.
         let categorised =
@@ -1639,15 +1641,10 @@ impl GrokSession {
             return;
         }
         if self.stopped.get() {
-            // A host-initiated stop kills the child, which rejects the parked prompt. `stop` has already settled the turn, so without this guard a
-            // clean user Stop emits a spurious `runtime.error` AFTER `session.exited`, breaking "everything is settled before
-            // session.exited".
+            // A host-initiated stop kills the child, which rejects the parked prompt; `stop` settles its turn itself, as cancelled.
             return;
         }
-        self.settle_turn(turn_id, epoch, GrokTurnOutcome::default(), Some(error.message()));
-        let mut payload = RuntimeErrorPayload::new(error.message(), classify_acp_error(error));
-        payload.reason = acp_failure_reason(error).map(Into::into);
-        self.emit_body(RuntimeEventBody::RuntimeError(payload));
+        self.settle_turn(turn_id, epoch, GrokTurnOutcome::default(), Some(error));
     }
 
     /// A frame of the thread's own ACP session, not a subagent's child session.
@@ -1867,12 +1864,15 @@ impl GrokSession {
         self.emit_body(RuntimeEventBody::RuntimeError(payload));
     }
 
-    fn settle_turn(self: &Rc<Self>, turn_id: &str, epoch: i64, outcome: GrokTurnOutcome, error_message: Option<&str>) {
-        let Some(turn) = self.active_turn().filter(|turn| turn.turn_id == turn_id && !turn.settled.get()) else { return };
-        if turn.epoch.get() != epoch {
-            // A superseded steer's prompt settling late must not end the live turn.
-            return;
-        }
+    /// The open turn, when this prompt may settle it. `None` for a prompt whose turn is over, or that a steer superseded: its answer is nobody's.
+    fn turn_of(&self, turn_id: &str, epoch: i64) -> Option<Rc<ActiveTurn>> {
+        self.active_turn().filter(|turn| !turn.settled.get() && turn.turn_id == turn_id && turn.epoch.get() == epoch)
+    }
+
+    /// Settle a prompt's turn, if it is still that prompt's. `error`: what the prompt failed with.
+    fn settle_turn(self: &Rc<Self>, turn_id: &str, epoch: i64, outcome: GrokTurnOutcome, error: Option<&Error>) {
+        let Some(turn) = self.turn_of(turn_id, epoch) else { return };
+        let error_message = error.map(Error::message);
         turn.settled.set(true);
         self.record_turn(&turn, &outcome, error_message);
 
@@ -1906,6 +1906,12 @@ impl GrokSession {
             self.status.set(ProviderSessionStatus::Ready);
             self.touch();
             self.emit_body(RuntimeEventBody::SessionStateChanged(SessionStateChangedPayload::new(RuntimeSessionState::Ready)));
+            if let Some(error) = error {
+                // Before a waiting wake's turn opens below: a runtime error fails the open turn.
+                let mut payload = RuntimeErrorPayload::new(error.message(), classify_acp_error(error));
+                payload.reason = acp_failure_reason(error).map(Into::into);
+                self.emit_body(RuntimeEventBody::RuntimeError(payload));
+            }
             // The CLI moved on to a prompt of its own while this turn was settling.
             self.wakes.turn_settled();
         }
