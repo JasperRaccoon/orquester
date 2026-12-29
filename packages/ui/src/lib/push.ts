@@ -97,15 +97,15 @@ export async function enablePush(api: ApiClient): Promise<PushSubscription> {
 }
 
 /**
- * Opt out: unsubscribe this browser and drop the subscription from the daemon
- * (`DELETE /api/push/subscriptions`). No-op when not currently subscribed.
+ * Opt out: drop the subscription from the daemon
+ * (`DELETE /api/push/subscriptions`) and unsubscribe this browser. No-op when not currently subscribed.
  */
 export async function disablePush(api: ApiClient): Promise<void> {
   const subscription = await getSubscription();
   if (!subscription) {
     return;
   }
-  const { endpoint } = subscription;
+  // The daemon first: when it cannot be reached, this browser stays subscribed and still reads as "on".
+  await api.pushUnsubscribe({ endpoint: subscription.endpoint });
   await subscription.unsubscribe();
-  await api.pushUnsubscribe({ endpoint });
 }
