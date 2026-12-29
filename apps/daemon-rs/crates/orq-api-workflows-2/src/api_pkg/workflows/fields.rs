@@ -136,16 +136,9 @@ pub fn node_template_fields(node: &WorkflowNode) -> Vec<TemplateField> {
     out
 }
 
-/// A copy of the block with every template field passed through `rewrite(value, field)`.
-pub fn map_node_template_fields(node: &WorkflowNode, mut rewrite: impl FnMut(&str, &TemplateField) -> String) -> WorkflowNode {
+/// A copy of the block with every template field passed through `rewrite`.
+pub fn map_node_template_fields(node: &WorkflowNode, mut rewrite: impl FnMut(&str) -> String) -> WorkflowNode {
     let mut copy = node.clone();
-    each_template_field!(
-        copy,
-        |path: String, role, value: &mut String| {
-            let field = TemplateField { field: format!("config.{path}"), value: value.clone(), role };
-            *value = rewrite(&field.value, &field);
-        },
-        mut
-    );
+    each_template_field!(copy, |_: String, _, value: &mut String| *value = rewrite(value), mut);
     copy
 }
